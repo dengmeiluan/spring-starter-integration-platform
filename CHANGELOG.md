@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.247 detail-panels 服务端短 TTL 复用 · 2026-11-27）
+
+- **MCP `detail-panels` 此前每次实时读中间件**（Kafka describe / Redis INFO / ES mapping），
+  生产实测稳定 1.26–1.28s。多个 agent 轮询同一资源会把这份代价乘以请求数——既压中间件，
+  也让 MCP 感知延迟贴着 2s 预算。
+- 新增服务端复用窗口（`infrastructure.resource-catalog.detail-panel-cache-seconds`，默认
+  **15s**，`0` = 关闭即恢复每次真读）：键含**权限作用域指纹**（permissions + environments +
+  namespaces）+ resourceKey，不跨作用域共享；**单飞**（同键并发只让一个线程进中间件）；
+  **只缓存成功**（异常照常上抛，下一次立刻重试）；任何真实刷新（refresh-single/refresh-stale）
+  立即失效本缓存。窗口必须小于 provider 下发的 `ttlSeconds`（60s）——实时性不变。
+- 测试 `McpDetailPanelCacheTest` **5/5**（同资源一次 / 不同资源不串 / 不同环境作用域不串 /
+  失败不缓存 / TTL=0 关闭），并做**负控**（禁掉缓存读取 → 命中用例变红）。
+- 后端全量 **4732/0/0/0**。
+
 ### 体验（2.0.246 分节标题/输入命名/分页原语 · 2026-11-27）
 
 - 分节标题行两类类名合并（`connection-preflight-section-heading` → `infra-detail-section-heading`）。
