@@ -128,8 +128,7 @@
   - 真实浏览器门禁（clicks/2s/jitter/CLS/breakpoints）在 2.0.229 未复跑——本次仅后端清理
     链路变更、console 产物未变，最近一次全绿为 2.0.227（124/33/38/…），下轮前端变更时复跑。
 
-2026-11-27 终审追加（2.0.234 线上 `20261127.000254-8287b7e`）：
-- 已关闭：DBX 导出的**结构化环境标识**（`environment` 数组；生产实测 QA 21/UAT 20/QA,UAT 1、
+2026-11-27 终审追加（2.0.234 线上 `20261127.000254-8287b7e`）：- 已关闭：DBX 导出的**结构化环境标识**（`environment` 数组；生产实测 QA 21/UAT 20/QA,UAT 1、
   0 行缺字段、0 密码）→ FULL-STACK-AUDIT §6.25；DBX 上游 `parseConnectionConfigObject`
   对未知键不拒绝（源码级核对）。
 - 已关闭：取消/硬顶守卫的**时序假红**（瞬时断言->≤2s 有界等待，连跑 11/0 稳定）。
@@ -144,3 +143,29 @@
     六档门禁（breakpoints 192/192）覆盖。
   - 宿主导入 iframe 的真实会话交互：本轮在**同构建**（`index-CJp_dBgm.js`）上跑 13 项
     门禁（clicks 124/124 等）；宿主内嵌的父窗 CSP/跨域差异仍需在宿主会话复验。
+
+2026-11-27 detail-panels 缓存轮追加（线上 `20261127.061913-f7290e1`，starter 2.0.247）：
+
+- 已关闭：`detail-panels` 每次实时读中间件（生产 1.26–1.28s）→ **服务端 15s 复用**
+  （生产冷读 1899ms → 命中 **44 / 45 / 91ms**，约 40×）；单测 5/5 + 负控；后端全量
+  4732/0；§6.26。
+- 已关闭（口径）：`credentialScope=meta` 的 key 调 `dbx-config` 会 `connections=0
+  skipped=196（端点不可见）`——**设计使然**，不是缺陷；`endpoint` 档 30 行 / 62 跳过 /
+  生产省略 115。
+- **生产异步/取消无法复验（诚实 SKIP）**：本轮遍历 19 个可达资源（INDEX/TOPIC/
+  CONSUMER_GROUP）的 `detail-panels` 冷读，全部 **268–1283ms**，没有自然越过 2s 软预算
+  的调用——这正是 2s 目标达成后的结果，异步路径无法在生产自然触发。机制证据仍为：
+  服务卡声明（cancelled/180000ms/tasks-get）、`-32004 + taskId + tasks/get` 终态、
+  未知 taskId `-32602`、空取消 202（生产实测），以及 2.0.130 生产真机在飞取消
+  （1957ms 请求 383ms 中止）+ 2.0.234 守卫时序修复（单测 11/0）。
+- **生产凭据卫生盘点（只读，2026-11-27 06:2x）**：`infra_mcp_key` 共 300 行、
+  enabled 且未撤销 **10 把**——3 把已过期（mcp-e2e-full-verify / census-verify-2.0.148 /
+  fresh30min）、5 把当天到期（steady168 / digest175 / digest177 / latency-183 /
+  bounded-live，均为历次验证的只读临时 key，credentialScope=endpoint、无密码权限）、
+  1 把真人试用（dsh-试用只读，exp 11-30，最近使用 11-26 08:13）、1 把并行会话正在用
+  （scan-observe，last 22:15）。本轮自签的 4 把（audit-244-verify ×3 + audit-cancel-verify）
+  **全部已撤销**（enabled=False、revokedAt 置位；撤销后旧 token `-32001`）。
+  **未代他人清理**：过期/临期 key 的所有者或后续维护轮次应撤销，避免凭据长期堆积。
+- **运维脚注**：应用重启后 7788 只监听 tcp6（`:::7788`），SSH `direct-tcpip` 隧道目标
+  必须用 `::1`；用 `127.0.0.1` 会 `Connection refused`（客户端表现为
+  `RemoteDisconnected`）。
