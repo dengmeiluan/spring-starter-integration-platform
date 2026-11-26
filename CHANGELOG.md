@@ -3,7 +3,7 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 修复（2.0.231 MCP 检索缓存键漏过滤维——同关键词不同资源类型串用 · 2026-11-26）
+### 修复（2.0.232 MCP 检索缓存键漏过滤维——同关键词不同资源类型串用 · 2026-11-26）
 
 - **生产实测（2.0.230）**：`infra_resources.search` 同 keyword/env/product/page 的
   TOPIC 查询后，紧随的 CONSUMER_GROUP 查询命中同一缓存（`cache.hit=true`），
