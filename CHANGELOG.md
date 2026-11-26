@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.231 MCP 检索缓存键漏过滤维——同关键词不同资源类型串用 · 2026-11-26）
+
+- **生产实测（2.0.230）**：`infra_resources.search` 同 keyword/env/product/page 的
+  TOPIC 查询后，紧随的 CONSUMER_GROUP 查询命中同一缓存（`cache.hit=true`），
+  返回 TOPIC 载荷 → agent 拿到错类型资源再被 `consumer-group-detail` fail-closed 拒绝。
+  REST 同参对照正常（total 8358/1821 正确），缺陷只在 MCP 短缓存键。
+- 根因：`searchCacheKey` 只拼 keyword/environments/productTypes/pageSize/pageNum/
+  sortBy/sortOrder/cursor，漏了 **resourceTypes/structureStatuses/parentPath/
+  matchMode/locationHealth**。
+- 修：键覆盖全部落入查询的过滤维；回归 `resourceTypeFiltersDoNotShareCache`
+  （同参两问不同资源类型必须两次都 miss）→ 2.0.231。
+- 流程坑记录：Maven 增量编译曾**跳过**改动后的 `McpToolInvoker`（class 时间戳更新但
+  常量池仍是旧键，红测不变）——删 class 后红→绿；发版构建一律 `clean`。
+
 ### 体验（2.0.231 只读代码块统一 CodeBlock · 2026-11-26）
 
 - 同一形态（只读代码/配置文本）此前两套容器：MCP `mcp-code-block`（10×12、无边框、

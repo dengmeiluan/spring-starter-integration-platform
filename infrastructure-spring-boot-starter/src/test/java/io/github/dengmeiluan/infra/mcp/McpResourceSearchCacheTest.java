@@ -46,6 +46,29 @@ class McpResourceSearchCacheTest {
     }
 
     @Test
+    void resourceTypeFiltersDoNotShareCache() {
+        McpToolInvoker invoker = invokerWithRows();
+
+        Map<String, Object> first = search(invoker, args(
+                "keyword", "",
+                "environments", Collections.singletonList("qa"),
+                "productTypes", Collections.singletonList("KAFKA"),
+                "resourceTypes", Collections.singletonList("TOPIC"),
+                "pageSize", 1));
+        Map<String, Object> second = search(invoker, args(
+                "keyword", "",
+                "environments", Collections.singletonList("qa"),
+                "productTypes", Collections.singletonList("KAFKA"),
+                "resourceTypes", Collections.singletonList("CONSUMER_GROUP"),
+                "pageSize", 1));
+
+        assertEquals(Boolean.FALSE, cacheMeta(first).get("hit"));
+        assertEquals(Boolean.FALSE, cacheMeta(second).get("hit"),
+                "仅资源类型不同的两问不得串用缓存（2.0.231 生产缺陷回归）");
+        verify(resources, times(2)).search(any(), any());
+    }
+
+    @Test
     void sameArgumentsHitCacheAndDifferentArgumentsMiss() {
         McpToolInvoker invoker = invokerWithRows();
 

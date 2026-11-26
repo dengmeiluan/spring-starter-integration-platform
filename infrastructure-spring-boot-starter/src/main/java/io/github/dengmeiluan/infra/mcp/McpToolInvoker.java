@@ -2380,8 +2380,16 @@ public class McpToolInvoker implements McpToolDispatcher {
     private static String searchCacheKey(McpPrincipal principal, Map<String, Object> args) {
         StringBuilder builder = new StringBuilder(192);
         builder.append(scopeFingerprint(principal));
-        String[] keys = {"keyword", "environments", "productTypes", "pageSize", "pageNum",
-                "sortBy", "sortOrder", "cursor"};
+        /*
+         * 2.0.231 缺陷修复：键必须覆盖**全部**落入查询的过滤维。此前漏了
+         * resourceTypes/structureStatuses/parentPath/matchMode/locationHealth——
+         * 同 keyword/env/product/page 但不同资源类型的两问会串用同一缓存
+         * （生产实测：TOPIC 查询后紧随的 CONSUMER_GROUP 查询命中 TOPIC 载荷，
+         * 直接导致 agent 拿到错类型资源再被 fail-closed 拒绝）。
+         */
+        String[] keys = {"keyword", "matchMode", "parentPath", "environments", "productTypes",
+                "resourceTypes", "structureStatuses", "locationHealth",
+                "pageSize", "pageNum", "sortBy", "sortOrder", "cursor"};
         for (String argKey : keys) {
             Object value = args.get(argKey);
             builder.append('|').append(argKey).append('=')
