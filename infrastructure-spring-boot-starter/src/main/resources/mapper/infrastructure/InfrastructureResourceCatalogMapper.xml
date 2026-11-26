@@ -302,21 +302,28 @@
          source_key IN 半连接与检索投影同款（V7 等价性：source_key=sha256(源坐标) 单射），
          调用侧因此可安全跳过 Java matchesAllowed 复核。detail 路径仍走全量行。 -->
     <select id="selectActivePositionsByIdentities" resultMap="InfrastructureResourceCatalogMap">
+        <!-- 2.0.197：子查询内 OFFSET 0 防止扁平化——先按 (origin, active, logical_identity)
+             索引取 18 个 identity 的成员，再在外层按授权 source_key 过滤；
+             否则统计缺失期规划器会把 300+ 个 source_key 当成扫描入口（生产实测 >4s）。 -->
         select distinct on (logical_identity, environment, provider_type, region_id,
             registration_alias, instance_id, namespace_id, parent_path, resource_name,
             structure_fingerprint)
         <include refid="BaseColumns"/>
-        from infra_resource_catalog
-        where catalog_origin = #{origin}
-          and active = true
-          and logical_identity in
-          <foreach collection="identities" item="identity" open="(" separator="," close=")">
-              #{identity}
-          </foreach>
-          and source_key in
-          <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
-              #{authzSourceKey}
-          </foreach>
+        from (
+            select <include refid="BaseColumns"/>
+            from infra_resource_catalog
+            where catalog_origin = #{origin}
+              and active = true
+              and logical_identity in
+              <foreach collection="identities" item="identity" open="(" separator="," close=")">
+                  #{identity}
+              </foreach>
+            offset 0
+        ) infra_resource_catalog
+        where infra_resource_catalog.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
         order by logical_identity, environment, provider_type, region_id,
             registration_alias, instance_id, namespace_id, parent_path, resource_name,
             structure_fingerprint, id

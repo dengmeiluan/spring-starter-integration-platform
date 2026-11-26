@@ -57,6 +57,11 @@ public interface InfrastructureResourceCatalogMapper {
      * 2.0.21 列表装配去重查询：DISTINCT ON (物理位置列 + 结构指纹)——同位置多连接
      * 声明只取首行；source_key IN 即权限半连接（与检索投影 EXISTS 同款，调用侧免
      * matchesAllowed 复核）。仅授权下推模式使用，legacy allowed 路径仍走全量方法。
+     *
+     * <p>2.0.197：catalog 重建后统计缺失期，规划器会把 300+ 个授权 source_key 当成
+     * 大范围扫描入口（叠加 10 列 DISTINCT 排序），生产实测单页装配 &gt;4s、检索恒撞
+     * 2s 预算。SQL 改为「子查询 OFFSET 0 先按 identity 索引取成员，外层再按
+     * source_key 过滤」——语义不变、计划钉死在 identity 索引探测上。</p>
      */
     List<InfrastructureResourceCatalog> selectActivePositionsByIdentities(
             @Param("origin") InfrastructureCatalogOrigin origin,
