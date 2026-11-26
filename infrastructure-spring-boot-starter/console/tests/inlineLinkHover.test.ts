@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+/**
+ * 链接悬停语义统一契约（2026-11-27）。
+ *
+ * 实测：`.mcp-link-button`（主色链接）hover → 正文深色、无底色；
+ * antd `type="link"` 走 antd 默认 hover（更浅一档的主色）——同屏两种反馈。
+ * 统一：凡主色链接 hover 一律 `color: var(--qh-text)` + 透明底；
+ * text 按钮保持「次级灰 → 正文色 + 浅填充」档（另一语义，不并入）。
+ */
+const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+const mcp = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8');
+
+test('antd link 与 mcp-link-button 悬停同为「→正文深色、无底色」', () => {
+  assert.match(
+    css,
+    /\.ant-btn-link:not\(:disabled\):hover\s*\{[^}]*color:\s*var\(--qh-text\);[^}]*background:\s*transparent;/,
+    'antd link hover 未统一到「正文深色 + 透明底」',
+  );
+  assert.match(
+    mcp,
+    /\.mcp-link-button:hover\s*\{[^}]*color:\s*var\(--qh-text\)/,
+    'mcp-link-button hover 目标色变了（两族会再次分叉）',
+  );
+});
+
+test('text 按钮保持独立语义（次级灰 + 浅填充），未被误并入链接档', () => {
+  assert.match(
+    css,
+    /\.ant-btn-text:hover\s*\{[^}]*background:\s*var\(--qh-fill\)[^}]*color:\s*var\(--qh-text\)/,
+    'text 按钮的「浅填充」档被改动——它是另一种语义（次级动作），不是链接',
+  );
+});

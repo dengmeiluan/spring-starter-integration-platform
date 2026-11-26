@@ -639,6 +639,13 @@ body .infra-console-shell .ant-btn-text:hover {
 body .infra-console-shell .ant-btn-link {
   color: var(--qh-primary);
 }
+/* 2026-11-27 链接悬停语义统一（实测对位 .mcp-link-button）：主色链接 hover 一律
+   转正文深色、无底色无下划线（antd 默认的 primary-hover 更浅一层，与同屏
+   mcp-link-button 的「→正文色」两种反馈）。text 按钮保持次级灰 + 浅填充档。 */
+body .infra-console-shell .ant-btn-link:not(:disabled):hover {
+  color: var(--qh-text);
+  background: transparent;
+}
 body .infra-console-shell .ant-input,
 body .infra-console-shell .ant-input-affix-wrapper,
 body .infra-console-shell .ant-select-selector,
