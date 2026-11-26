@@ -820,3 +820,23 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - 修复：拆出 `dropRef`（只归还引用、不碰锁）；超时/中断路径走 `dropRef`，重新排队才
   `acquireRef+lock()`。回归测试 `readThatLosesReadLockRaceFallsBackInsteadOfUnlockingUnownedLock`
   先在 HEAD 上复现同款 IMSE（红），修复后单类 **96/0** 全绿；全量待发版批次出具。
+
+### 6.13 2026-11-26 15:0x：用户实报配置中心「表往右拉、内容往左压」——列宽按容器预算钳制（2.0.207）
+
+- **复现（真实 quotehub 数据 + Playwright 1244×695）**：持久化
+  `infra.config.colWidths.v1=[320,300,300,84]` 时，列头轨道为
+  `0px 320px 300px 300px 96px`——首轨（数据文件，`minmax(0,1fr)`）被压到 **0px**，
+  `.config-center-list` `scrollWidth 1081 / clientWidth 680` 出横向滚动条，
+  右缘「与环境对比」被拖出视野。根因：列宽只按 96–480 钳制，从不看容器实宽。
+- **修复（2.0.207）**：`ccTracksBudget`（容器实宽 − 首轨保底 200 − 4×12 gap − 左右 10
+  padding）+ `fitCcColWidths` 等比收缩；**渲染宽度 = fit(偏好, 预算)**，偏好仍持久化、
+  宽窗自动恢复；`ResizeObserver` 跟随容器（左树收展/窗口缩放/iframe）；
+  拖拽/键盘上限改为「预算 − 其余定轨」。K12 契约改钉渲染下发 + 新增预算/RO/上限断言。
+- **实测（本机构建产物 + 本地反代真实 API）**：
+  - 1244：首轨 200px，`sw==cw==680`，对比钮 `right ≤ viewport`，点击弹出「整组对比」抽屉；
+  - 1024：`sw==cw==612`（列头随媒体查询隐藏，行 flex 换行）；
+  - 390：`sw==cw==351`，50 行、行高 68px，无横向滚动；
+  - 拖拽 +400px 被动态上限截停（偏好只前进到预算允许值）；窄→宽恢复偏好
+    （1440：`226px 160px 176px 150px 96px`）。
+  - Console 契约 **2557/0**（skipped 1）；typecheck/lint 守卫 0 新增。
+- **仍未覆盖**：deployed 2.0.207 上线后的同一组测量（发版后补跑，口径同上）。
