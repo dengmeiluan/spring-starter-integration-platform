@@ -356,7 +356,7 @@ public class McpJsonRpcHandler {
                 throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
             }
         } catch (McpException ex) {
-            response = failure(id, ex);
+            response = failureForMcpException(id, ex);
             audit(method, tool, false, false, startedAt, context, principal);
             logDenied(ex, principal, method, context);
             return withProtocolFields(response, context);
@@ -681,7 +681,7 @@ public class McpJsonRpcHandler {
             audit("tools/call", tool, false, true, startedAt, context, principal, argsDigest);
             // R26：拒绝 warning 收敛在 logDenied（warning 起步——拒绝必须可见）
             logDenied(ex, principal, "tools/call", context);
-            return withProtocolFields(failure(id, ex), context);
+            return withProtocolFields(failureForMcpException(id, ex), context);
         } catch (RuntimeException ex) {
             // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
@@ -1443,6 +1443,24 @@ public class McpJsonRpcHandler {
         response.put("id", id);
         response.put("error", error);
         return response;
+    }
+
+    /**
+     * 2026-11-26：域异常已带 DATA_STORE_x 或 SOURCE_TIMEOUT 语义、但没带机读重试节奏时补齐
+     * （reasonCode + retryAfterMs）。AI 客户端据此「等一会儿重发」而不是改参数重试。
+     * 不新增错误 code、不改既有文案前缀，只追加一段可解析括注。
+     */
+    private Map<String, Object> failureForMcpException(Object id, McpException ex) {
+        String message = ex.getMessage() == null ? "" : ex.getMessage();
+        boolean dataStore = message.contains("DATA_STORE_UNAVAILABLE")
+                || message.contains("SOURCE_TIMEOUT");
+        if (dataStore && !message.contains("retryAfterMs=")) {
+            String reason = message.contains("SOURCE_TIMEOUT") ? "SOURCE_TIMEOUT" : "DATA_STORE_UNAVAILABLE";
+            return failure(id, ex.getCode(), message + "（reasonCode=" + reason
+                    + " retryAfterMs=" + DATA_STORE_RETRY_AFTER_MS
+                    + "；这是数据面容量问题，稍后重试同一请求，不是参数错误）");
+        }
+        return failure(id, ex);
     }
 
     /**

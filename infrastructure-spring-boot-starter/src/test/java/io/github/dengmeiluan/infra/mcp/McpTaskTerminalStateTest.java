@@ -99,6 +99,26 @@ class McpTaskTerminalStateTest {
     }
 
     @Test
+    void domainDataStoreErrorGainsRetryHintWhenMissing() {
+        final McpToolDispatcher failing = new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 Map<String, Object> arguments) {
+                throw McpException.internal(
+                        "数据面错误 DATA_STORE_UNAVAILABLE：The infrastructure data store is unavailable");
+            }
+        };
+        McpJsonRpcHandler handler = handlerWith(failing);
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{"
+                + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
+                + "\"keyword\":\"x\",\"pageSize\":1}}}";
+        Map<String, Object> response = asMap(handler.handle(call, "Bearer s3cret"));
+        String message = String.valueOf(asMap(response.get("error")).get("message"));
+        assertTrue(message.contains("reasonCode=DATA_STORE_UNAVAILABLE"), "缺机读域码：" + message);
+        assertTrue(message.contains("retryAfterMs=5000"), "缺机读重试节奏：" + message);
+    }
+
+    @Test
     void syncDataStoreFailureIsMappedToDomainCodeWithoutSqlText() {
         final McpToolDispatcher failing = new McpToolDispatcher() {
             @Override
