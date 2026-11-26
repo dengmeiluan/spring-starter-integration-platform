@@ -143,6 +143,12 @@ public class InfrastructureResourceLocatorServiceImpl
     private static final long HARD_LIVE_TOTAL_TIMEOUT_MILLIS = 30_000L;
     /** 投影查询并行池大小（stats 主+五扩维 6 聚合 + search 2 查询峰值并发；懒创建零闲置）。 */
     private static final int PROJECTION_QUERY_POOL_SIZE = 8;
+    /**
+     * 统计/直方图专用执行器（2.0.187）：控制台轮询的 stats 四~六条子查询每条 0.8–1.6s，
+     * 与检索共用 8 线程执行器时会把检索页查询排到队尾——共享 qa RDS 实测下
+     * 「同一个 SQL 直连 4–10ms，MCP 却恒定 2.1s」。拆池后 stats 最多占 4 线程。
+     */
+    private static final int STATS_QUERY_POOL_SIZE = 4;
     /** 波16 W-C2：stats 并行总预算——自提交起算的等待上限。各子查询 5s statement
      *  timeout 并行后同时起表，预算 = 5s + 装配/网络余量；预算内未返回的子维按
      *  W-C1 降级档收口（主五维零值形态 / 扩维 null），不等满、不 500。 */
@@ -199,6 +205,7 @@ public class InfrastructureResourceLocatorServiceImpl
      * session），allowed 为不可变列表只读共享。stats 子查询另经 statsQueryLimiter
      * 并发闸（见 STATS_QUERY_PARALLELISM）封顶连接占用。 */
     private final ExecutorService projectionQueryExecutor;
+    private final ExecutorService statsQueryExecutor;
     /** 聚合表 mapper：检索/stats 直查预聚合行（逻辑资源维度表已做好，不再依赖内存快照）。 */
     private InfrastructureResourceLogicalGroupMapper groupMapper;
     /** 投影表 mapper（V5）：search 单查投影 + 页内批查 locations（Task 6 N+1 根治）。 */
@@ -296,6 +303,8 @@ public class InfrastructureResourceLocatorServiceImpl
         this.liveSearchExecutor = createLiveSearchExecutor(
                 this.liveWorkers, this.liveCandidateLimit);
         this.projectionQueryExecutor = createProjectionQueryExecutor();
+        this.statsQueryExecutor = java.util.concurrent.Executors.newFixedThreadPool(
+                STATS_QUERY_POOL_SIZE, new ProjectionQueryThreadFactory());
     }
 
     /** 聚合表 mapper 注入：检索/stats 直查预聚合行。 */
@@ -339,6 +348,7 @@ public class InfrastructureResourceLocatorServiceImpl
     void shutdown() {
         liveSearchExecutor.shutdownNow();
         projectionQueryExecutor.shutdownNow();
+        statsQueryExecutor.shutdownNow();
     }
 
     @Override
@@ -4861,19 +4871,26 @@ public class InfrastructureResourceLocatorServiceImpl
      */
     private <T> CompletableFuture<T> submitStatsQuery(
             java.util.function.Supplier<T> query) {
-        return submitProjectionQuery(() -> {
-            try {
-                statsQueryLimiter.acquire();
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new CompletionException(interrupted);
-            }
-            try {
-                return query.get();
-            } finally {
-                statsQueryLimiter.release();
-            }
-        });
+        // 2.0.187：stats 走独立执行器——控制台轮询的聚合查询不再挤占检索页查询的线程
+        java.util.function.Supplier<T> routed =
+                io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(() -> {
+                    try {
+                        statsQueryLimiter.acquire();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new CompletionException(interrupted);
+                    }
+                    try {
+                        return query.get();
+                    } finally {
+                        statsQueryLimiter.release();
+                    }
+                });
+        try {
+            return CompletableFuture.supplyAsync(routed, statsQueryExecutor);
+        } catch (RejectedExecutionException poolUnavailable) {
+            return CompletableFuture.completedFuture(routed.get());
+        }
     }
 
     /**
