@@ -517,7 +517,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   locator 单测 190/0；全量 4711/0。
 - **六页实测（2.0.216，SWR 前）**：connections 959ms、platform-links 465ms、
   sources 504ms、config-center 666ms、mcp 446ms；resource-locator 2984ms
-  （catalog-stats 2605ms）——2.0.217 SWR 上线后复测（见下一条补录）。
+  （catalog-stats 2605ms）。
+- **2.0.217 上线复测（批次 20261126182108，克隆库）**：六页 ready 全部 ≤1.2s——
+  connections 1121ms（list 195ms）、**resource-locator 949ms**（options 252ms、
+  **catalog-stats 96ms**、sources 281ms、search 357ms）、platform-links 479ms、
+  sources 556ms、config-center 610ms、mcp 525ms。DBX 导出 30 行 / 220ms / 0 密码。
+  即：恢复库上「六页 ≤2s」口径达成（冷启动首访亦然，预热 12s 后）。
 
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
