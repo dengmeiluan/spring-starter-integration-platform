@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.193 诚实性：库打嗝不再伪装成「连接不存在」）
+
+- 生产实测：降级列表给出的 connectionId 调 `infra_connections.related` 时收到
+  `INVALID_PARAMS connectionId 不存在或已过期`——实际是存在性检查读库撞 statement
+  timeout，`requirePublishedConnection` 把「读失败」当成「不存在」，MCP 层再翻成参数
+  错误；AI 客户端据此会去改参数，而不是按节奏重试。
+- 读失败改抛 `SNAPSHOT_READ_DEGRADED` 并保留 cause；MCP `related` 归类为
+  `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
+  INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
+  同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
 ### 修复（读路径锁等待上限 + 投影表膨大处置 · 2026-11-26 2.0.190/2.0.191）
 
 - **MCP list 与 HTTP 列表差 100 倍的真凶不是 SQL**：同一服务调用 HTTP 25ms、
