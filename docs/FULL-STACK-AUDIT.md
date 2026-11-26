@@ -1112,6 +1112,37 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   pages 36/36、all-elements 40/40、reflow 12/12、narrow 8/8。（版本号与并行会话
   竞态：2.0.247 被并行占用，本批顺延为 2.0.248。）
 
+**MCP detail-panels 服务端短 TTL 复用（2.0.247 后端 · 2026-11-27 06:2x）**
+
+- **问题（实测驱动）**：`infra_resources.detail-panels` 每次请求都实时读中间件
+  （Kafka describe / Redis INFO / ES mapping），连续三次生产实测稳定
+  **1278 / 1280 / 1263ms**。多个 agent 轮询同一资源时这份代价乘以请求数——既压
+  中间件，也让 MCP 感知延迟贴着 2s 预算（本轮冷读一度 **1899ms**）。
+- **改动**：MCP 层加服务端复用窗口（`infrastructure.resource-catalog.detail-panel-cache-seconds`，
+  默认 **15s**，`0` = 关闭即恢复每次真读）。键 = **权限作用域指纹**
+  （permissions + environments + namespaces）+ resourceKey（不同 key 的可见位置不同，
+  绝不串用）；**单飞**（同键并发只让一个线程进中间件）；**只缓存成功**（异常照常上抛，
+  下一次立刻重试）；`refresh-single` / `refresh-stale` 立即失效本缓存。窗口必须小于
+  provider 下发的 `ttlSeconds`（60s）——那份是「前端多久刷新」，本缓存是「服务端多久内
+  可直接复用同一次真实读取」。
+- **测试**：`McpDetailPanelCacheTest` **5/5**（同资源 TTL 内只真读一次 / 不同 resourceKey
+  不串 / 不同环境作用域不串 / 失败不缓存立即重试 / TTL=0 关闭）；**负控**：禁掉缓存读取
+  → `sameResourceWithinTtlReadsMiddlewareOnce` 变红；恢复 → 5/0。后端全量 **4732/0/0/0**；
+  jar `BOOT-INF=0`。
+- **生产验证（2.0.247 线上）**：版本 `20261127.061913-f7290e1`、嵌套 starter
+  `2.0.247.RELEASE`、`javap` 确认 `McpToolInvoker.class` 含 `detailPanelsCached`/
+  `detailPanelCache` 符号；同一 topic 连续四次调用 **1899ms → 44 / 45 / 91ms**（约 40×），
+  载荷 `sections` 完整（概览 9 条 entries：分区数 1 / 副本 3 / 保留 3 天 / 最大消息 8 MiB）。
+- **MCP 能力闭环复跑**：宿主 **19/19（SKIP 1）**，最慢同步调用 164ms；写动作负控
+  `FORBIDDEN allow-write=false`；撤销后旧 token → `-32001 UNAUTHORIZED`。
+- **运维脚注（实测踩坑）**：应用重启后 7788 只监听 tcp6（`:::7788`），SSH 隧道
+  `direct-tcpip` 目标必须用 `::1` 而非 `127.0.0.1`（后者 `Connection refused`，
+  表现为 `Secsh channel open FAILED` + 客户端 `RemoteDisconnected`）。
+- **临时凭据生命周期（红线）**：本轮共签发 3 把只读 key（meta/全环境/endpoint 三档，
+  用于区分「作用域导致 DBX 0 行」与真实缺陷——结论：`credentialScope=meta` 不含端点坐标，
+  DBX 导出如实跳过 196 行是**设计使然**；`endpoint` 档 30 行 / 62 跳过 / 生产省略 115）。
+  全部已撤销（enabled=False、revokedAt 置位），生产未留任何额外凭据。
+
 
 
 
@@ -1584,6 +1615,6 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 生产可写凭证永不暴露 | ✅ | DBX 42 行 **0 非空密码**、`save_password=false`；生产行 `read_only/is_production/badge`；导出闸门四重（超管+网段+RSA+一次性票据，§6.12） |
 | DBX 全链路/环境标识打通 | ✅ | 导出 → **结构化 `environment`（QA 21/UAT 20/QA,UAT 1，0 缺字段）** → 本机 0.6.75 导入 30/30（无凭据）；DBX 上游解析对未知键不拒绝（源码级，§6.25） |
 | 只挑每类中间件一个连接验证 | ✅ | 本机导入样本覆盖 es/mysql/postgres/redis/mq 各至少一条（§6.11）；生产坐标只用测试连接替换验证 |
-| 元数据新鲜度/低压力/实时性 | ✅ | 20 源/轮、窗口 3600/TTL1500、生产优先、批次复用、结构签名跳过、SWR、源登记对账 prune（§6.18–6.23） |
+| 元数据新鲜度/低压力/实时性 | ✅ | 20 源/轮、窗口 3600/TTL1500、生产优先、批次复用、结构签名跳过、SWR、源登记对账 prune（§6.18–6.23）；**2.0.247** `detail-panels` 服务端 15s 复用（生产 1899ms → **44ms**，§6.26） |
 
 `✅*` = 生产侧按安全红线 fail-closed（只读观测负责生产元数据），拒绝报文给出可行动授权路径。
