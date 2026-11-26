@@ -3,6 +3,12 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.245 分节标题统一 + 输入无障碍命名 · 2026-11-27）
+
+- 「分节标题行」两类类名（infra-detail-section-heading ×10 / connection-preflight-
+  section-heading ×1 ExportDrawer）合并为一份：删孤立样式，≤560 竖排规则改 scope。
+- 三处只有 placeholder 的输入补 aria-label（资源字段搜索 / 命令面板 / 来源弹层筛选）。
+- a11y 探针 **10/10**（h1=1 全页、标题不跳级、控件名齐）；console 2595/0。
 ### 体验（2.0.244 键盘调宽统一 handleResizeKeydown · 2026-11-27）
 
 - 11 处各写「Home 复位 / ←→ ±step / Shift 加速 / 双向钳制」（配置中心列宽与分组栏、
