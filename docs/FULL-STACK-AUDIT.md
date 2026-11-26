@@ -1033,6 +1033,22 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   （2.0.239）；真探针 4/4（出现→12px small spinner→响应后消失）。
 - **验证**：console **2584（2583 pass / 1 skip）**、tsc 0、lint 0。
 
+**组件大一统续轮 V（2.0.240 · 2026-11-27 02:5x）**
+
+- **会话门禁补齐六页**：连接/资源/服务配置此前无 `!token` 门禁（直接打开=接口错误态）。
+  三页在全部 hooks 之后早返回 `ConsoleSessionGate`。真浏览器探针 **18/18**：无 token
+  六页同一门禁（文案+重新加载），有 token 六页均无门禁且页面根在场。
+- **主色链接悬停统一**：antd `type="link"` hover 对齐 `.mcp-link-button`（→正文深色、
+  透明底；实测 #0B7A3B → #191919）；text 按钮保留「次级灰+浅填充」独立档。
+- **Modal 皮肤文档级修复（两个实测坑）**：① antd v6 容器类名是 `.ant-modal-container`
+  ——`.ant-modal-content` 已不存在（实测 padding/radius 全 0）；② 遮罩被
+  `.ant-modal-root .ant-modal-mask`(0,2,0) 压过（单类规则实测仍 0.45）。iframe 嵌入下
+  放文档级；**声明式（批量导入）与静态 `Modal.confirm`（删常用视图）实测同皮肤**：
+  padding 24px / radius 8px / mask 0.35 / title 16px·600。
+- **验证**：console **2587（2586 pass / 1 skip）**、tsc 0、lint 0；门禁 theme-contrast
+  66/66、all-elements 40/40、breakpoints 192/192、reflow-zoom 12/12、pages-render 36/36、
+  keyboard 24/24、narrow-table 8/8、clicks 124/124、load-budget 33/33、jitter 全过。
+
 
 
 
