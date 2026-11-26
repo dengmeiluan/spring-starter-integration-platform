@@ -840,3 +840,28 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
     （1440：`226px 160px 176px 150px 96px`）。
   - Console 契约 **2557/0**（skipped 1）；typecheck/lint 守卫 0 新增。
 - **仍未覆盖**：deployed 2.0.207 上线后的同一组测量（发版后补跑，口径同上）。
+
+### 6.14 2026-11-26 15:0x–15:3x：部署撞 QA PolarDB 存储楔死 → 整站不可用事故 + 2.0.209 启动硬化（诚实记录）
+
+- **时间线**：14:58 发版 2.0.207 重启；14:58:53 新进程 **Application run failed**
+  （Flyway `getConnection()` → `PSQLException: I/O error … EOF`，SQLState 08006）；
+  此后每次重试 15s 内同样失败，门户 7788 自 14:58 起 **DOWN ~35 分钟**。
+  失败 JVM 因非守护线程**不退出**（ps 显示 alive），首版看门狗误判「仍在启动」。
+- **关键证据（推翻「能连就行」的直觉）**：15:31:44 `select 1` 成功（197ms）→
+  移除应急开关重启 → 15:32:03 仍炸在 **`pg_extension` 目录查询**
+  （`IllegalStateException: pg_search 扩展探针查询失败`）。即：连接通 ≠ 目录读得动，
+  PolarDB 楔死在存储层而非网络层。
+- **根因（我方）**：Flyway 与 pg_search 探针把「此刻连不上」当成「配置错/扩展缺」
+  直接判启动失败；`infrastructure.enabled=false` 也救不了——MCP 自动装配只认
+  `infrastructure.mcp.enabled`，缺核心 Bean 反而启动失败（文档承诺的整站停用不可用）。
+- **应急处置**：短时置 `INFRASTRUCTURE_FLYWAY_ENABLED=false` + `INFRASTRUCTURE_SCHEMA_AUTO_DDL=false`
+  降级拉起门户（15:26 / 15:34 两次成功，11s 内就绪）；PG 恢复后移除。
+- **硬化（2.0.209）**：连接级判定 `InfrastructureConnectivityFailures`
+  （SQLState 08*/57P01-03 + 驱动 I/O/EOF/管理端断开报文）；迁移连接级失败→降级 +
+  守护线程补跑（60s 首试，其后 5 分钟×12）；pg_search 探针连接级失败→WARN 跳过
+  （扩展真缺失仍 fail-fast）；MCP 装配条件补上总开关。
+  回归 `InfrastructureStartupResilienceTest` **7/0**；2.0.209 正常配置在同类故障下
+  可启动（迁移待库恢复自动补跑）。
+- **教训沉淀**：① 发版/重启窗口必须校验「库此刻可写目录」而不只是 TCP/select 1；
+  ② fail-fast 只该用于确定性失败，暂时性故障要有降级与后台收敛；
+  ③ 启动失败要确保进程退出（或看门狗按日志判死），否则运维脚本会被「假存活」骗过。
