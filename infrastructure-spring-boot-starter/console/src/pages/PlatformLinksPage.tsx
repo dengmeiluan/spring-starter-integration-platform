@@ -9,6 +9,7 @@ import {
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
@@ -371,12 +372,7 @@ export default function PlatformLinksPage() {
   if (!token) {
     return (
       <div className="platform-links-page page-panel">
-        <Result
-          status="warning"
-          title="未建立控制台会话"
-          subTitle="请从门户「基础设施控制台」入口进入；直接打开本页不带会话凭据。"
-          extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
-        />
+        <ConsoleSessionGate />
       </div>
     );
   }

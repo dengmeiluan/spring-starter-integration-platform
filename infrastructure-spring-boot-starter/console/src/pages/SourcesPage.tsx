@@ -16,6 +16,7 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
@@ -780,12 +781,7 @@ export default function SourcesPage() {
   if (!token) {
     return (
       <div className="sources-page page-panel">
-        <Result
-          status="warning"
-          title="未建立控制台会话"
-          subTitle="请从门户「基础设施控制台」入口进入；直接打开本页不带会话凭据。"
-          extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
-        />
+        <ConsoleSessionGate />
       </div>
     );
   }

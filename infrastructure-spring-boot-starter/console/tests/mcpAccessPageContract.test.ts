@@ -1484,7 +1484,8 @@ test('密钥数据面只用台账端点，且永不回显哈希', () => {
 });
 
 test('四态分离：会话 / 加载 / 403 / 功能未开 / 失败各有落点', () => {
-  assert.match(page, /未建立控制台会话/);
+  // 2026-11-27：门禁块收进 ConsoleSessionGate（文案在组件内；页面只需接线）
+  assert.match(page, /<ConsoleSessionGate \/>/);
   assert.match(page, /infra-state-loading/);
   assert.match(page, /会话或权限状态不可用/);
   assert.match(page, /无 MCP 接入查看权限/);

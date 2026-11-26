@@ -79,6 +79,7 @@ import { notify } from '../components/NoticeHost';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -3603,12 +3604,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   if (!token) {
     return (
       <div className="mcp-tools-page page-panel">
-        <Result
-          status="warning"
-          title="未建立控制台会话"
-          subTitle="请从门户「基础设施控制台」入口进入；直接打开本页不带会话凭据。"
-          extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
-        />
+        <ConsoleSessionGate />
       </div>
     );
   }

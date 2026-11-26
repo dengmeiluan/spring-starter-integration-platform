@@ -1003,7 +1003,8 @@ test('权限四态各有落点：未登录 / 加载中 / 加载失败 / 明确�
   // 2026-11-13（失败态评审）：此前只有「无权限」一条路径——首屏瞬间与网络故障
   // 都会被说成授权问题；无 token 时还会永远转骨架。
   assert.match(page, /const token = useAuthStore\(\(state\) => state\.token\)/);
-  assert.match(page, /if \(!token\) \{[\s\S]{0,200}?未建立控制台会话/);
+  // 2026-11-27：门禁块收进 ConsoleSessionGate（三页同一份，文案在组件内）
+  assert.match(page, /if \(!token\) \{[\s\S]{0,200}?<ConsoleSessionGate \/>/);
   assert.match(page, /if \(!permissionsLoaded && !sessionExpired\) \{[\s\S]{0,200}?infra-state-loading/);
   assert.match(page, /permissionsFailed \|\| sessionExpired \?/);
   assert.match(page, /会话或权限状态不可用/);
