@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.212 读路径有界等待：悬挂型存储故障也走降级 · 2026-11-26）
+
+- §6.15 实测缺口：PolarDB crash recovery 期连接「悬挂」（握手卡住不抛错）时，读路径
+  的 10s 熔断永远 arm 不上——MCP `connections.list` 连续三次都在 2.09s 转异步后超时，
+  L1/stale 兜底完全没被走到。
+- 修法：快照过期且有 stale 兜底时，装载方转后台线程、**最多等 1.2s**；超时/存储类异常
+  按存储故障处理（arm 熔断 + 回 stale 视图 + 降级声明），**不取消**底层装载——它完成即
+  写入缓存，恢复后首个读即新鲜。无 stale（首次装载）才允许阻塞。
+- 回归 `staleSnapshotIsServedWithinBoundedWaitWhenDiscoveryHangs`：HEAD 上 10.2s 失败
+  （红）→ 修复后单类 **97/0**；全量随 2.0.212 发版批次出具。
 ### 修复（2.0.210 连接级判定补 statement_timeout 形态 · 2026-11-26）
 
 - 2.0.209 上线实测暴露缺口：QA 库对 `pg_extension` 目录读先触发库端
