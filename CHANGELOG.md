@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.229 同轮组件统一：同类数据同一套表格/排序/分页/悬停 · 2026-11-26）
+
+- 连接/资源/MCP 调用审计三处曾有**三分页实现**（antd Pagination+摘要 span、antd
+  Pagination+聚合文本、上一页/下一页按钮）与**两种排序符号**（文本 ↕↑↓ vs antd
+  双三角），首点一律升序——时间列点一下跳最旧、耗时列点一下跳最快，与「想看的方向」
+  相反。用户实报「同类数据不同组件、操作方向与数据移动方向相反」。
+- 新增共享 `tableSort.ts`（零 JSX，可单测）+ `tableKit.tsx`：首点方向按列语义
+  （时间/数值降序，文本/状态升序——状态失败在前）、三态循环、`SortCaret`（与 antd
+  表头一致的双三角）、`ConsolePager`（左摘要右翻页 + showLessItems + 快速跳页 +
+  页长档位）。三处全部迁移；审计列头启用 20/50/100 页长。资源/连接的点击首点方向
+  与既有键盘路径（本就从 descend 起步）对齐。
+- 行悬停统一：antd 表格亮色此前 rowHoverBg=transparent（无反馈），配置/来源行有
+  灰底、审计网格无规则——亮色把 antd 行悬停对齐 `--qh-row-hover-bg`（暗色保留
+  专用值），审计网格补 0.15s transition。
+- 契约：新增 `tests/tableKitContract.test.ts`（首点方向/三态/分页能力/四页接线/
+  悬停统一）；console 全量 **2563/0**。
 ### 修复（2.0.229 源登记对账：孤儿登记/状态行不再永久 FAILED · 2026-11-26）
 
 - §6.22 定位的真缺口：来源键随 Nacos 配置更新变化后，旧 `source_key` 的
