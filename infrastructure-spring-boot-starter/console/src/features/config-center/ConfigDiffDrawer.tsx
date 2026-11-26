@@ -374,7 +374,7 @@ export default function ConfigDiffDrawer({
               </Space>
             </Space>
           )}
-          action={<Typography.Link onClick={onRetry}>重试</Typography.Link>}
+          action={<Button size="small" onClick={onRetry}>重试</Button>}
         />
       ) : null}
 
