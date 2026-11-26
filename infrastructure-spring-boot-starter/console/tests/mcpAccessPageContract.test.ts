@@ -2069,9 +2069,10 @@ test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在�
   // 表头每格右缘柄：真 span（可聚焦、进无障碍树），九处使用 + 一处定义
   const handleUses = (page.match(/auditColHandle\(\d, '/g) ?? []).length;
   assert.strictEqual(handleUses, 9, `九列应有九处调宽柄调用，实际 ${handleUses}`);
-  assert.match(page, /className="mcp-audit-col-handle"\s*\n\s*role="separator"/, '列宽柄缺 role=separator');
-  assert.match(page, /aria-valuemin=\{AUDIT_COL_MIN_WIDTH\}/, '列宽柄缺 aria-valuemin');
-  assert.match(page, /aria-valuenow=\{auditColWidths\[index\]\}/, '列宽柄缺 aria-valuenow（读屏播不出当前列宽）');
+  // 2026-11-27：role/aria 收进 <ColumnResizeHandle />（单例契约锁）；页面留几何类与值域绑定。
+  assert.match(page, /<ColumnResizeHandle\s+className="mcp-audit-col-handle"/, '列宽柄未使用统一组件');
+  assert.match(page, /min=\{AUDIT_COL_MIN_WIDTH\}/, '列宽柄缺钳制下界绑定');
+  assert.match(page, /width=\{auditColWidths\[index\]\}/, '列宽柄缺当前宽度绑定');
   assert.match(page, /AUDIT_COL_MIN_WIDTH = 60/, '缺列宽最小钳制（60）');
   assert.match(page, /AUDIT_COL_MAX_WIDTH = 420/, '缺列宽最大钳制（420）');
   // 键盘步长 ±16 / Shift ±48（列宽尺度比 rail 的 ±8/±24 大一档，钉住防漂移）
@@ -2405,12 +2406,12 @@ test('W8：密钥表格视图可拖轨——变量下发 + 表头柄 + 整组持
   const handleDefAt = page.indexOf('const keyColHandle');
   assert.ok(handleDefAt > 0, '找不到 keyColHandle 定义');
   const handleSlice = page.slice(handleDefAt, handleDefAt + 900);
+  // 2026-11-27：role/tabIndex/aria 收进 <ColumnResizeHandle />（单例契约锁）；页面留绑定。
+  assert.match(handleSlice, /<ColumnResizeHandle/, '未使用统一列宽手柄组件');
   assert.match(handleSlice, /className="mcp-audit-col-handle"/, '柄没有复用审计列柄几何（同一列宽柄语言）');
-  assert.match(handleSlice, /role="separator"/, '列宽柄缺 role=separator');
-  assert.match(handleSlice, /tabIndex=\{0\}/, '列宽柄不可聚焦（键盘用户到不了它）');
-  assert.match(handleSlice, /aria-valuemin=\{AUDIT_COL_MIN_WIDTH\}/, '柄没有复用审计列钳制下界（两套边界迟早漂移）');
-  assert.match(handleSlice, /aria-valuemax=\{AUDIT_COL_MAX_WIDTH\}/, '柄没有复用审计列钳制上界');
-  assert.match(handleSlice, /aria-valuenow=\{keyColWidths\[index\]\}/, '柄缺 aria-valuenow（读屏播不出当前列宽）');
+  assert.match(handleSlice, /min=\{AUDIT_COL_MIN_WIDTH\}/, '柄没有复用审计列钳制下界（两套边界迟早漂移）');
+  assert.match(handleSlice, /max=\{AUDIT_COL_MAX_WIDTH\}/, '柄没有复用审计列钳制上界');
+  assert.match(handleSlice, /width=\{keyColWidths\[index\]\}/, '柄缺当前宽度绑定');
   assert.match(handleSlice, /onDoubleClick=\{\(\) => setKeyColWidth\(index, KEY_COL_DEFAULT_WIDTHS\[index\]\)\}/, '柄没有双击复位该列默认');
   // 整组 JSON 数组读写（读回逐项过钳制），键名与登记的 infra.mcp.keyColWidths.v1 一致
   assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.keyColWidths\.v1'\)/, '列宽数组没有按 JSON 读回');

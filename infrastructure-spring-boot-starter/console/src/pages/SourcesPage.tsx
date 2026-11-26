@@ -17,6 +17,7 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
@@ -526,16 +527,14 @@ export default function SourcesPage() {
   }, [dirColWidths, setDirColWidth]);
   /** 表头右缘调宽柄（几何复用 .sources-dir-col-handle，与 MCP 密钥表 keyColHandle 同构的局部包装）。 */
   const dirColHandle = (index: number, label: string) => (
-    <span
+    <ColumnResizeHandle
       className="sources-dir-col-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
-      title={`拖拽或 ←/→ 调整宽度（Shift 加速）；双击恢复 ${DIR_COL_DEFAULT_WIDTHS[index]}px`}
-      tabIndex={0}
-      aria-valuemin={DIR_COL_MIN_WIDTH}
-      aria-valuemax={DIR_COL_MAX_WIDTH}
-      aria-valuenow={dirColWidths[index]}
+      label={label}
+      width={dirColWidths[index]}
+      min={DIR_COL_MIN_WIDTH}
+      max={DIR_COL_MAX_WIDTH}
+      defaultWidth={DIR_COL_DEFAULT_WIDTHS[index]}
+      keyboardHint
       onMouseDown={(event) => startDirColResize(event, index)}
       onDoubleClick={() => setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index])}
       onKeyDown={(event) => {

@@ -70,12 +70,14 @@ test('刀3：来源目录死轨道变量化——容器默认值 + 表头柄 + �
   const handleAt = sources.indexOf('const dirColHandle');
   assert.ok(handleAt > 0, '找不到 dirColHandle 定义');
   const handleSlice = sources.slice(handleAt, handleAt + 900);
+  // 2026-11-27：手柄收进 <ColumnResizeHandle />（role/tabIndex/aria 值域在组件内单源，
+  // 由 columnResizeHandleSingleton.test.ts 锁）；页面侧只留几何类与值域绑定。
+  assert.match(handleSlice, /<ColumnResizeHandle/, '未使用统一列宽手柄组件');
   assert.match(handleSlice, /className="sources-dir-col-handle"/, '柄类名缺失');
-  assert.match(handleSlice, /role="separator"/, '列宽柄缺 role=separator');
-  assert.match(handleSlice, /tabIndex=\{0\}/, '列宽柄不可聚焦');
-  assert.match(handleSlice, /aria-valuemin=\{DIR_COL_MIN_WIDTH\}/, '柄缺钳制下界');
-  assert.match(handleSlice, /aria-valuemax=\{DIR_COL_MAX_WIDTH\}/, '柄缺钳制上界');
-  assert.match(handleSlice, /aria-valuenow=\{dirColWidths\[index\]\}/, '柄缺 aria-valuenow');
+  assert.match(handleSlice, /min=\{DIR_COL_MIN_WIDTH\}/, '柄缺钳制下界');
+  assert.match(handleSlice, /max=\{DIR_COL_MAX_WIDTH\}/, '柄缺钳制上界');
+  assert.match(handleSlice, /width=\{dirColWidths\[index\]\}/, '柄缺当前宽度绑定');
+  assert.match(handleSlice, /keyboardHint/, '来源目录柄缺键盘提示挡（←/→ 可调）');
   assert.match(handleSlice, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长应为 ±8、Shift ±24（契约栏手柄同律）');
   assert.match(handleSlice, /event\.key === 'Home'/, 'Home 应复位列宽');
   // 表头容器不得整块 aria-hidden：柄可聚焦，藏在 aria-hidden 里是可达性禁区

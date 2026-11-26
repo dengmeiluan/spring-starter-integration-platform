@@ -80,6 +80,7 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -1455,16 +1456,13 @@ export default function McpAccessPage() {
     label: string,
     defaultWidth: number,
   ) => (
-    <span
+    <ColumnResizeHandle
       className="mcp-audit-col-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
-      title={`拖拽调整宽度；双击恢复 ${defaultWidth}px`}
-      tabIndex={0}
-      aria-valuemin={AUDIT_COL_MIN_WIDTH}
-      aria-valuemax={AUDIT_COL_MAX_WIDTH}
-      aria-valuenow={cols.widths[index]}
+      label={label}
+      width={cols.widths[index]}
+      min={AUDIT_COL_MIN_WIDTH}
+      max={AUDIT_COL_MAX_WIDTH}
+      defaultWidth={defaultWidth}
       onMouseDown={(event) => cols.startResize(event, index)}
       onDoubleClick={() => cols.resetWidth(index)}
       onKeyDown={(event) => cols.onKeyDown(event, index)}
@@ -5617,17 +5615,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   } as React.CSSProperties;
   /** 表头右缘调宽柄：几何/三态复用 .mcp-audit-col-handle（同一列宽柄语言只写一遍）。 */
   const keyColHandle = (index: number, label: string) => (
-    <span
+    <ColumnResizeHandle
       className="mcp-audit-col-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
-      title={`拖拽调整宽度；双击恢复 ${KEY_COL_DEFAULT_WIDTHS[index]}px`}
-      // ARIA window-splitter：同审计列柄，可调值的 separator 必须可聚焦 + 播报值域。
-      tabIndex={0}
-      aria-valuemin={AUDIT_COL_MIN_WIDTH}
-      aria-valuemax={AUDIT_COL_MAX_WIDTH}
-      aria-valuenow={keyColWidths[index]}
+      label={label}
+      width={keyColWidths[index]}
+      min={AUDIT_COL_MIN_WIDTH}
+      max={AUDIT_COL_MAX_WIDTH}
+      defaultWidth={KEY_COL_DEFAULT_WIDTHS[index]}
       onMouseDown={(event) => startKeyColResize(event, index)}
       onDoubleClick={() => setKeyColWidth(index, KEY_COL_DEFAULT_WIDTHS[index])}
       onKeyDown={(event) => onKeyColHandleKeyDown(event, index)}
@@ -6600,17 +6594,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   } as React.CSSProperties;
   /** 表头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
   const auditColHandle = (index: number, label: string) => (
-    <span
+    <ColumnResizeHandle
       className="mcp-audit-col-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
-      title={`拖拽调整宽度；双击恢复 ${AUDIT_COL_DEFAULT_WIDTHS[index]}px`}
-      // ARIA window-splitter：同 rail/检查器手柄，可调值的 separator 必须可聚焦 + 播报值域。
-      tabIndex={0}
-      aria-valuemin={AUDIT_COL_MIN_WIDTH}
-      aria-valuemax={AUDIT_COL_MAX_WIDTH}
-      aria-valuenow={auditColWidths[index]}
+      label={label}
+      width={auditColWidths[index]}
+      min={AUDIT_COL_MIN_WIDTH}
+      max={AUDIT_COL_MAX_WIDTH}
+      defaultWidth={AUDIT_COL_DEFAULT_WIDTHS[index]}
       onMouseDown={(event) => startAuditColResize(event, index)}
       onDoubleClick={() => setAuditColWidth(index, AUDIT_COL_DEFAULT_WIDTHS[index])}
       onKeyDown={(event) => onAuditColHandleKeyDown(event, index)}

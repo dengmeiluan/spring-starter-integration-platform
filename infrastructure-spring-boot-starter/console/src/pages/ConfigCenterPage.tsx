@@ -83,6 +83,7 @@ import { notify } from '../components/NoticeHost';
 // 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 // 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
 import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
 // 2026-11-21 波9 W-F2b：单文件对比的右侧环境默认值统一走 suggestRightNamespace
@@ -2132,17 +2133,13 @@ export default function ConfigCenterPage() {
   } as React.CSSProperties;
   /** 列头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
   const ccColHandle = (index: number, label: string) => (
-    <span
+    <ColumnResizeHandle
       className="cc-col-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
-      title={`拖拽调整宽度；双击恢复 ${CC_COL_DEFAULT_WIDTHS[index]}px`}
-      // ARIA window-splitter：可调值的 separator 必须可聚焦 + 播报值域（cc-rail-handle 同款）。
-      tabIndex={0}
-      aria-valuemin={CC_COL_MIN_WIDTH}
-      aria-valuemax={CC_COL_MAX_WIDTH}
-      aria-valuenow={ccColWidths[index]}
+      label={label}
+      width={ccColWidths[index]}
+      min={CC_COL_MIN_WIDTH}
+      max={CC_COL_MAX_WIDTH}
+      defaultWidth={CC_COL_DEFAULT_WIDTHS[index]}
       onMouseDown={(event) => startCcColResize(event, index)}
       onDoubleClick={() => setCcColWidth(index, CC_COL_DEFAULT_WIDTHS[index])}
       onKeyDown={(event) => onCcColHandleKeyDown(event, index)}

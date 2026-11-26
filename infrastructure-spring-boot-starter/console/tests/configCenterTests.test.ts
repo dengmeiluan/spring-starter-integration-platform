@@ -649,8 +649,10 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
 
   test('K12：四柄 ARIA window-splitter 可达（separator+tabIndex+值域），轨 1 弹性轨无柄', () => {
     // 手柄是真 span 不是伪元素：键盘/读屏要能聚焦、能播报值域（mcp auditColHandle 同款）。
-    assert.match(pageK12, /className="cc-col-handle"/, '没有列宽手柄类');
-    assert.match(pageK12, /aria-valuemin=\{CC_COL_MIN_WIDTH\}[\s\S]{0,120}aria-valuenow=\{ccColWidths\[index\]\}/, '手柄缺值域播报');
+    // 2026-11-27：role/aria 收进 <ColumnResizeHandle />（单例契约锁）；页面留几何类与值域绑定。
+    assert.match(pageK12, /<ColumnResizeHandle[\s\S]{0,120}className="cc-col-handle"/, '列宽柄未使用统一组件');
+    assert.match(pageK12, /width=\{ccColWidths\[index\]\}[\s\S]{0,160}min=\{CC_COL_MIN_WIDTH\}/, '手柄缺当前宽度绑定');
+    assert.match(pageK12, /max=\{CC_COL_MAX_WIDTH\}/, '手柄缺钳制上界绑定');
     assert.match(pageK12, /const CC_COL_MIN_WIDTH = 96;/, '下限钳制值被改动');
     assert.match(pageK12, /const CC_COL_MAX_WIDTH = 480;/, '上限钳制值被改动');
     // 四枚手柄分别挂 分组/格式/最近变更/对比 四格；数据文件列（1fr 弹性轨吸收余量）不设柄
