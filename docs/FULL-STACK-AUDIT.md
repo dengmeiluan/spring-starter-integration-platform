@@ -1706,7 +1706,15 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **负控**：同一资源、去掉 `export-production` 的 key → `list-configs` 与 `get-config`
   均 **-32003**，报文原文给出「圈 prod + 持 infra:connection:export-production」路径；
   同 key 读 qa 正常（178ms）——证明拒绝是权限维而非功能缺失。
-- **凭据生命周期**：两把临时 key 均已撤销（enabled=False + revokedAt），生产无残留。
+- **脱敏是字段级（「键值是什么」可答的实证）**：`endpoint-account` 档读
+  `international-estate-service.properties`（3102 字符，99ms）——普通键值**明文**
+  （`server.servlet.context-path=/international-estate-service`、
+  `spring.datasource.druid.stat-view-servlet.enabled=true`、
+  `international.datasource.db-type=mysql`、url 为 `${public.mysql_intl_conn.host}` 占位
+  模板），仅 `international.datasource.password=******` 等密码类打码。即 agent 能回答
+  「哪个键变了、值是什么（除密钥）」。
+- **凭据生命周期**：本轮三把临时 key（prod+qa 超管档 / 无权限负控 / endpoint-account）
+  全部撤销（enabled=False + revokedAt），生产无残留。
 
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
