@@ -518,6 +518,11 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **六页实测（2.0.216，SWR 前）**：connections 959ms、platform-links 465ms、
   sources 504ms、config-center 666ms、mcp 446ms；resource-locator 2984ms
   （catalog-stats 2605ms）。
+- **取消/续传/深链（恢复库复验）**：`refresh` 2.19s → ASYNC_ACCEPTED →
+  `notifications/cancelled(requestId)` → tasks/get **CANCELLED**（3 分钟硬断契约同 2.0.184 起）；
+  `console-link(resourceKey, pageType=TOPIC)` **132ms** 返回控制台深链 URL。
+- **真实交互冒烟（恢复库，Playwright 1440）**：连接行抽屉/配置行抽屉均打开；
+  **CLS 0.03**（<0.1 good）；1024/768/390 三档 scrollHeight 抖动 **0**；0 JS 错误。
 - **2.0.217 上线复测（批次 20261126182108，克隆库）**：六页 ready 全部 ≤1.2s——
   connections 1121ms（list 195ms）、**resource-locator 949ms**（options 252ms、
   **catalog-stats 96ms**、sources 281ms、search 357ms）、platform-links 479ms、
