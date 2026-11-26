@@ -2,19 +2,29 @@ package io.github.dengmeiluan.infra.core;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 
 @Component
-public class InfrastructureSnapshotRetentionScheduler {
+public class InfrastructureSnapshotRetentionScheduler
+        implements ApplicationListener<ApplicationReadyEvent> {
 
     private static final Logger log = LoggerFactory.getLogger(
             InfrastructureSnapshotRetentionScheduler.class);
 
     private final InfrastructureSnapshotRetentionService retentionService;
     private final Clock clock;
+    /**
+     * 2.0.200：部署/重启若恰好跨过每小时 :05，本小时就会被漏掉（2026-11-26 13:05 实例：
+     * 进程 13:05:5x 才就绪，cron 直接跳过）。启动后延迟补跑一次，与 hourly cron 幂等叠加。
+     */
+    @org.springframework.beans.factory.annotation.Value(
+            "${infrastructure.snapshots.startup-cleanup-delay-millis:600000}")
+    private long startupCleanupDelayMillis = 600_000L;
 
     public InfrastructureSnapshotRetentionScheduler(
             InfrastructureSnapshotRetentionService retentionService,
@@ -32,6 +42,23 @@ public class InfrastructureSnapshotRetentionScheduler {
      * 记录/结构/facet 三类清理一起落空，旧的快照记录就会持续累积）。改为每小时 :05 跑，
      * 单轮失败下一小时自然重试；清理本身按 batch 幂等。
      */
+    @Override
+    public void onApplicationEvent(ApplicationReadyEvent event) {
+        Thread startupCleanup = new Thread(() -> {
+            if (startupCleanupDelayMillis > 0L) {
+                try {
+                    Thread.sleep(startupCleanupDelayMillis);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            cleanupSnapshots();
+        }, "infra-retention-startup");
+        startupCleanup.setDaemon(true);
+        startupCleanup.start();
+    }
+
     @Scheduled(cron = "0 5 * * * ?", zone = "Asia/Shanghai")
     public void cleanupSnapshots() {
         try {
