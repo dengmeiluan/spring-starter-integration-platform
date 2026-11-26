@@ -481,7 +481,11 @@ public class McpJsonRpcHandler {
     private static boolean isDataStoreFailureText(String text) {
         return text.contains("Error querying database")
                 || text.contains("statement timeout")
-                || text.contains("canceling statement");
+                || text.contains("canceling statement")
+                // 2026-11-27：自家诚实文案也算数据面故障——related 等路径把存储故障
+                // 翻成 McpException 后 cause 链已断，只有报文还能认出是 DATA_STORE。
+                || text.contains("DATA_STORE_UNAVAILABLE")
+                || text.contains("连接快照暂不可读");
     }
 
     /**

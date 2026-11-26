@@ -26,6 +26,13 @@
   `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
   INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
   同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
+### 修复（2.0.199 存储故障分类补自家文案）
+
+- 生产实测：`related` 在快照读库超时时回 `INTERNAL_ERROR: DATA_STORE…`、reasonCode 为空——
+  路径把存储故障翻成 McpException 后 cause 链已断，分类器只看驱动原文（已被我们自己
+  洗掉）便认不出。`isDataStoreFailureText` 增加自家诚实文案识别
+  （`DATA_STORE_UNAVAILABLE` / `连接快照暂不可读`），使其回到「可重试 DATA_STORE +
+  retryAfterMs」档，而不是 INTERNAL_ERROR。
 ### 修复（2.0.198 按 id 投影点查：get 从 2.1s 收口到毫秒级）
 
 - 2.0.197 的「扫 1000 行精确比对」正确但单次 2.1s（列表装配带 count/facets/
