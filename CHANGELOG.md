@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 增强（2.0.234 DBX 导出补结构化环境标识 · 2026-11-26）
+
+- 生产复验（2.0.232）发现：DBX 导出行的环境只出现在 `name` 的 `[QA]` 前缀里，
+  **没有稳定字段**——「环境标识打通识别」在机器侧无法可靠判定（导入方只能正则解析名称）。
+- `DbxConnection` 新增 `environment`（字符串数组；多连接合并时给全部环境的升序去重清单，
+  未标注环境时省略）。`name` 前缀保留（人工在列表里一眼分辨），DBX 侧容忍未知键。
+- 契约测试补断言：每条连接必须下发 `environment` 且与标注一致；导出族测试
+  `InfrastructureDbxConfigExporterTest 10/0`、`ProductionExport{Endpoint,Guard,MultiInstance,PartnerKey}`
+  `6/8/4/3` 全绿。
 ### 体验（2.0.233 空态统一 EmptyState · 2026-11-26）
 
 - 空态是「教下一步」的叙事位，全站已有 `EmptyState` 三件套（柔光圆底 + 主文案 + hint）；

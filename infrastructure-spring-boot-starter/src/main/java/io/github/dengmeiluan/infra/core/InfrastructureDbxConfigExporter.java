@@ -406,6 +406,7 @@ public final class InfrastructureDbxConfigExporter {
                     readOnly,
                     production,
                     note,
+                    new ArrayList<>(uppercaseAll(environments)),
                     mapped.externalConfig);
         }
     }
@@ -464,11 +465,12 @@ public final class InfrastructureDbxConfigExporter {
         private final boolean readOnly;
         private final boolean production;
         private final String note;
+        private final List<String> environments;
         private final Map<String, Object> externalConfig;
 
         DbxConnection(String id, String name, String dbType, String host, int port, String username,
                       String database, boolean readOnly, boolean production, String note,
-                      Map<String, Object> externalConfig) {
+                      List<String> environments, Map<String, Object> externalConfig) {
             this.id = id;
             this.name = name;
             this.dbType = dbType;
@@ -479,6 +481,7 @@ public final class InfrastructureDbxConfigExporter {
             this.readOnly = readOnly;
             this.production = production;
             this.note = note;
+            this.environments = environments;
             this.externalConfig = externalConfig;
         }
 
@@ -551,6 +554,18 @@ public final class InfrastructureDbxConfigExporter {
         @JsonProperty("note")
         public String getNote() {
             return note;
+        }
+
+        /**
+         * 结构化环境标识（2026-11-26，2.0.233）：此前环境只出现在 {@code name} 的
+         * {@code [QA]} 前缀里，机器侧无法可靠识别——「环境标识打通识别」要求一个
+         * 稳定字段。多连接合并时给出全部环境的升序去重清单；未标注环境时缺省。
+         * DBX 侧容忍未知键；保留 name 前缀是为了人工在列表里一眼分辨。
+         */
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        @JsonProperty("environment")
+        public List<String> getEnvironments() {
+            return environments;
         }
 
         @JsonInclude(JsonInclude.Include.NON_NULL)

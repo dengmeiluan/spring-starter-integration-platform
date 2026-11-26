@@ -98,6 +98,10 @@ class InfrastructureDbxConfigExporterTest {
             assertFalse(connection.get("save_password").asBoolean());
             assertTrue(connection.get("url_params") == null, "不得出现 url_params");
             assertTrue(connection.get("connection_secrets") == null, "不得出现 connection_secrets");
+            // 2.0.233：「环境标识打通识别」——机器侧要稳定字段，不能只靠 name 的 [TEST] 前缀。
+            assertEquals(1, connection.get("environment").size(),
+                    "环境必须以结构化字段下发: " + connection.get("name").asText());
+            assertEquals("TEST", connection.get("environment").get(0).asText());
         }
     }
 
