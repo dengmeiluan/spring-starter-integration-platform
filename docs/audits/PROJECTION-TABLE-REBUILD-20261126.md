@@ -113,3 +113,18 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   （1.4M 行 catalog DISTINCT）延迟 120s（`infrastructure.catalog.bootstrap-check-delay-millis`）；
   宿主扫描首轮本就延迟 300s。
 - 实测首分钟：`initialize` 148ms、`census` 955ms（其余被上述外部 LWLock 楔死截断）。
+
+## 9. 保留清理首跑与前端门禁复跑（2026-11-26 12:0x）
+
+- **每小时保留清理（2.0.190/191）首跑 12:05**：`Infrastructure snapshot record retention
+  deleted 54,943 records`（旧快照记录积压一次性清掉）；随后的 facet/结构版本选择在同窗口
+  撞 5s 语句超时（前一步大删除压住了库），按设计只告警、下一小时重试。
+- **启动对账失败重试（2.0.193）**：`tryCheckAndRebuild()` 返回成败，daemon 线程
+  延迟 120s 首跑 + 失败每 10 分钟重试至 3 次；单测 8/8（含成败判据）。
+- **前端门禁复跑（当前构建）**：`verify:clicks` **124/124**、`verify:load-budget`
+  **33/33 ≤2000ms**、`verify-jitter-stability` 全过（drift=0/reversals=0）、
+  `verify-prefs-persist` 全过（密度/列显隐/列宽/两处折叠刷新在且可逆）。
+- 生产 `serverInfo=2.0.193.RELEASE`；后端全量 **4,686/0**。
+- 仍未闭合：外部 `announcement_chunk` 的 LWLock/Lock 楔死（>11.7h）未解除，冻结窗口内
+  MCP/页面按 2s 软预算转异步、列表走最后成功快照兜底；健康窗口仍为
+  search ≤220ms / census 101–234ms。
