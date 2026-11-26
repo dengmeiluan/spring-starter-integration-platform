@@ -80,6 +80,7 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { beginDragResize } from '../utils/beginDragResize';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
@@ -905,16 +906,10 @@ const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => 
     setWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
   }, []);
   const startResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = widths[index];
-    const onMove = (move: MouseEvent) => setWidth(index, startWidth + (move.clientX - startX));
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    beginDragResize(event, {
+      startWidth: widths[index],
+      onChange: (width) => setWidth(index, width),
+    });
   }, [widths, setWidth]);
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
     if (event.key === 'Home') {
@@ -1003,19 +998,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [railCollapsed]);
   const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = railWidth;
-    const onMove = (move: MouseEvent) => {
-      const next = Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, Math.round(startWidth + (move.clientX - startX))));
-      setRailWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: railWidth,
+      minWidth: RAIL_MIN_WIDTH,
+      maxWidth: RAIL_MAX_WIDTH,
+      direction: 1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setRailWidth(width),
+    });
   }, [railWidth]);
   const onRailHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 2026-11-19：键盘调宽——纯拖拽把手柄锁死在鼠标用户身上（兵蚁审查遗留）。
@@ -1070,21 +1062,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [inspectorWidth]);
   const startInspectorResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = inspectorWidth;
-    const onMove = (move: MouseEvent) => {
-      // 检查器在右栏：手柄向左拖（x 减小）才是加宽——与 rail（右缘右拖加宽）方向相反，
-      // 但「拖动方向 = 分隔线移动方向」这条直觉两条手柄一致。
-      const next = Math.min(INSPECTOR_MAX_WIDTH, Math.max(INSPECTOR_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
-      setInspectorWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: inspectorWidth,
+      minWidth: INSPECTOR_MIN_WIDTH,
+      maxWidth: INSPECTOR_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setInspectorWidth(width),
+    });
   }, [inspectorWidth]);
   const onInspectorHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 键盘与拖拽同向（← = 手柄左移 = 加宽）；Shift 加速 ±24；Home 复位 320（与双击同语义）。
@@ -1127,21 +1114,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [toolsWidth]);
   const startToolsResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = toolsWidth;
-    const onMove = (move: MouseEvent) => {
-      // 详情在右栏：手柄向左拖（x 减小）才是加宽——与检查器同向、与 rail 相反，
-      // 「拖动方向 = 分隔线移动方向」的直觉三条手柄一致。
-      const next = Math.min(TOOLS_MAX_WIDTH, Math.max(TOOLS_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
-      setToolsWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: toolsWidth,
+      minWidth: TOOLS_MIN_WIDTH,
+      maxWidth: TOOLS_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setToolsWidth(width),
+    });
   }, [toolsWidth]);
   const onToolsHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 键盘与拖拽同向（← = 手柄左移 = 详情加宽）；Home 复位 560（与双击同语义）；
@@ -1206,21 +1188,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [overviewDoctorCollapsed]);
   const startOverviewSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = overviewSplitWidth;
-    const onMove = (move: MouseEvent) => {
-      // 体检栏在右：手柄向左拖（x 减小）才是加宽——与检查器/工具详情同向，
-      // 「拖动方向 = 分隔线移动方向」的直觉各手柄一致。
-      const next = Math.min(OVERVIEW_SPLIT_MAX_WIDTH, Math.max(OVERVIEW_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
-      setOverviewSplitWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: overviewSplitWidth,
+      minWidth: OVERVIEW_SPLIT_MIN_WIDTH,
+      maxWidth: OVERVIEW_SPLIT_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setOverviewSplitWidth(width),
+    });
   }, [overviewSplitWidth]);
   const onOverviewSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 键盘与拖拽同向（← = 手柄左移 = 体检栏加宽）；Home 复位 400（与双击同语义）；
@@ -1257,20 +1234,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [clientsSplitWidth]);
   const startClientsSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = clientsSplitWidth;
-    const onMove = (move: MouseEvent) => {
-      // 详情栏在右：手柄向左拖（x 减小）才是加宽——与检查器/工具详情同向。
-      const next = Math.min(CLIENTS_SPLIT_MAX_WIDTH, Math.max(CLIENTS_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
-      setClientsSplitWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: clientsSplitWidth,
+      minWidth: CLIENTS_SPLIT_MIN_WIDTH,
+      maxWidth: CLIENTS_SPLIT_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setClientsSplitWidth(width),
+    });
   }, [clientsSplitWidth]);
   const onClientsSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 键盘与拖拽同向（← = 手柄左移 = 详情栏加宽）；Home 复位 640（与双击同语义）。
@@ -1306,20 +1279,16 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [surfaceSplitWidth]);
   const startSurfaceSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = surfaceSplitWidth;
-    const onMove = (move: MouseEvent) => {
-      // 提示词面在右：手柄向左拖（x 减小）才是加宽——与另两条右栏手柄同向。
-      const next = Math.min(SURFACE_SPLIT_MAX_WIDTH, Math.max(SURFACE_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
-      setSurfaceSplitWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: surfaceSplitWidth,
+      minWidth: SURFACE_SPLIT_MIN_WIDTH,
+      maxWidth: SURFACE_SPLIT_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setSurfaceSplitWidth(width),
+    });
   }, [surfaceSplitWidth]);
   const onSurfaceSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     // 键盘与拖拽同向（← = 手柄左移 = 提示词面加宽）；Home 复位 540（与双击同语义）。
@@ -1357,19 +1326,11 @@ export default function McpAccessPage() {
     setAuditColWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
   }, []);
   const startAuditColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = auditColWidths[index];
-    const onMove = (move: MouseEvent) => {
-      // 列右缘柄：向右拖 = 该列加宽（手柄几何方向与宽度变化同向，与另两条手柄同一惯例）。
-      setAuditColWidth(index, startWidth + (move.clientX - startX));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setAuditColWidth。
+    beginDragResize(event, {
+      startWidth: auditColWidths[index],
+      onChange: (width) => setAuditColWidth(index, width),
+    });
   }, [auditColWidths, setAuditColWidth]);
   const onAuditColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
     // 键盘调宽：←/→ ±16、Shift ±48；Home 复位该列默认（与双击同语义，按列独立）。
@@ -1412,19 +1373,11 @@ export default function McpAccessPage() {
     setKeyColWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
   }, []);
   const startKeyColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = keyColWidths[index];
-    const onMove = (move: MouseEvent) => {
-      // 列右缘柄：向右拖 = 该列加宽（与审计列同向）。
-      setKeyColWidth(index, startWidth + (move.clientX - startX));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setKeyColWidth。
+    beginDragResize(event, {
+      startWidth: keyColWidths[index],
+      onChange: (width) => setKeyColWidth(index, width),
+    });
   }, [keyColWidths, setKeyColWidth]);
   const onKeyColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
     // 键盘调宽：←/→ ±16、Shift ±48（复用审计列步长）；Home 复位该列默认（与双击同语义）。

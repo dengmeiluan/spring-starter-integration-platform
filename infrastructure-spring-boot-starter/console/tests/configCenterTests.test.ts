@@ -666,7 +666,8 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
   });
 
   test('K12：拖拽 ±1px 连续步进 + 键盘 ←/→ ±8、Shift ±24、Home/双击复位', () => {
-    assert.match(pageK12, /startWidth \+ \(move\.clientX - startX\)/, '拖拽没有按位移连续步进');
+    // 2026-11-27 拖拽循环统一到 beginDragResize：位移步进在工具内（方向化），页面传起始宽。
+    assert.match(pageK12, /beginDragResize\(event, \{[\s\S]{0,120}?startWidth: ccRenderedWidths\[index\]/, '拖拽没有接统一机制/起始宽');
     assert.match(pageK12, /onDoubleClick=\{\(\) => setCcColWidth\(index, CC_COL_DEFAULT_WIDTHS\[index\]\)\}/, '双击缺复位默认');
     // 锚在回调段内断言：rail 手柄也有同款 `? 24 : 8`，裸查全文会假绿（W8 锚段先例）
     const kdAt = pageK12.indexOf('const onCcColHandleKeyDown');
@@ -713,7 +714,11 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     assert.match(pageK12, /new ResizeObserver\(applyBudget\)[\s\S]{0,120}observer\.observe\(el\)/, '容器 resize 没重算预算');
     assert.match(pageK12, /ref=\{ccListRef\}/, '预算测量点没挂主列表容器');
     assert.match(pageK12, /const ccColMaxFor = useCallback\(\(index: number\)[\s\S]{0,420}budget - others/, '拖拽/键盘上限没扣其余定轨');
-    assert.match(pageK12, /Math\.min\(maxWidth, startWidth \+ \(move\.clientX - startX\)\)/, '拖拽没受动态上限约束');
+    // 2026-11-27 拖拽循环统一到 beginColumnDrag：页面必须把动态上限传进 maxWidth
+    // （钳制在工具内执行，见 utils/beginColumnDrag 与 columnResizeHandleSingleton 契约）。
+    assert.match(pageK12, /beginDragResize\(event, \{[\s\S]{0,200}?maxWidth: ccColMaxFor\(index\)/, '拖拽没受动态上限约束（maxWidth 未传）');
+    const beginDrag = stripComments(readFileSync(new URL('../src/utils/beginDragResize.ts', import.meta.url), 'utf8'));
+    assert.match(beginDrag, /Math\.min\(maxWidth, next\)/, '拖拽工具没有执行 maxWidth 钳制');
     assert.match(pageK12, /Math\.min\(\s*ccColMaxFor\(index\), ccRenderedWidths\[index\] \+ delta\)/, '键盘调宽没受动态上限约束');
   });
 

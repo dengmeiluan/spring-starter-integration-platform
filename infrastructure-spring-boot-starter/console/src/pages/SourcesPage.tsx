@@ -17,6 +17,7 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { beginDragResize } from '../utils/beginDragResize';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
@@ -447,22 +448,16 @@ export default function SourcesPage() {
   }, [contractWidth]);
   // 手柄在契约栏**左缘**：鼠标向左拖 = 变宽（与 ConfigCenter 左栏的向右拖变宽方向相反）。
   const startContractResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = contractWidth;
-    const onMove = (move: MouseEvent) => {
-      const next = Math.min(
-        CONTRACT_RAIL_MAX_WIDTH,
-        Math.max(CONTRACT_RAIL_MIN_WIDTH, Math.round(startWidth + (startX - move.clientX))),
-      );
-      setContractWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：左缘面板向右收窄（direction -1）。
+    beginDragResize(event, {
+      startWidth: contractWidth,
+      minWidth: CONTRACT_RAIL_MIN_WIDTH,
+      maxWidth: CONTRACT_RAIL_MAX_WIDTH,
+      direction: -1,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setContractWidth(width),
+    });
   }, [contractWidth]);
   // ≤1180 时两列收成单列（sources.css @media），手柄没有可调的第二列——不渲染，
   // 也免去它在 flex 列里留出一截幽灵间隔。
@@ -514,16 +509,11 @@ export default function SourcesPage() {
     )));
   }, []);
   const startDirColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = dirColWidths[index];
-    const onMove = (move: MouseEvent) => setDirColWidth(index, startWidth + (move.clientX - startX));
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setDirColWidth。
+    beginDragResize(event, {
+      startWidth: dirColWidths[index],
+      onChange: (width) => setDirColWidth(index, width),
+    });
   }, [dirColWidths, setDirColWidth]);
   /** 表头右缘调宽柄（几何复用 .sources-dir-col-handle，与 MCP 密钥表 keyColHandle 同构的局部包装）。 */
   const dirColHandle = (index: number, label: string) => (

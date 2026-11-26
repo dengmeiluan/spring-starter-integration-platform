@@ -37,6 +37,7 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { beginDragResize } from '../utils/beginDragResize';
 import { copyWithManualFallback, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
@@ -340,19 +341,15 @@ export default function ConfigCenterPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [railCollapsed]);
   const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = railWidth;
-    const onMove = (move: MouseEvent) => {
-      const next = Math.min(520, Math.max(160, Math.round(startWidth + (move.clientX - startX))));
-      setRailWidth(next);
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
+    beginDragResize(event, {
+      startWidth: railWidth,
+      minWidth: 160,
+      maxWidth: 520,
+      round: true,
+      cursor: 'ew-resize',
+      onChange: (width) => setRailWidth(width),
+    });
   }, [railWidth]);
   /*
    * K12 主列表列宽（轨 2/3/4）：整组存 infra.config.colWidths.v1（数组 [分组轨, 格式轨, 对比钮]）。
@@ -410,20 +407,13 @@ export default function ConfigCenterPage() {
       CC_COL_MAX_WIDTH, Math.floor(budget - others)));
   }, [ccRenderedWidths, ccBudget]);
   const startCcColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = ccRenderedWidths[index];
-    const maxWidth = ccColMaxFor(index);
-    const onMove = (move: MouseEvent) => {
-      // 列右缘柄：向右拖 = 该列加宽（手柄方向与宽度变化同向，与 rail/审计列同一惯例）。
-      setCcColWidth(index, Math.min(maxWidth, startWidth + (move.clientX - startX)));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    // 2026-11-27 统一拖拽机制（beginColumnDrag）：向右拖 = 加宽（同向惯例），
+    // 拖拽期 col-resize 光标 + 禁选与 antd 表族一致；精确钳制仍在 setCcColWidth。
+    beginDragResize(event, {
+      startWidth: ccRenderedWidths[index],
+      maxWidth: ccColMaxFor(index),
+      onChange: (width) => setCcColWidth(index, width),
+    });
   }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
   const onCcColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
     // 键盘调宽（cc-rail-handle 同档）：←/→ ±8、Shift ±24；Home 复位该列默认（与双击同语义，按列独立）。

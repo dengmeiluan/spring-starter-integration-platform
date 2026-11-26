@@ -122,9 +122,12 @@ test('W6 批1·拖拽路径：mousedown 起算 + min/max 钳制（右栏手柄�
     const at = page.indexOf(`const ${starter} = useCallback`);
     assert.ok(at > 0, `缺拖拽处理器 ${starter}`);
     const slice = page.slice(at, at + 900);
-    // 与检查器同向：startWidth - (move.clientX - startX)——手柄左移(x 减小)右栏加宽
-    assert.match(slice, /startWidth - \(move\.clientX - startX\)/, `${starter} 的拖拽方向与检查器手柄不一致`);
-    assert.match(slice, /Math\.min\([A-Z_]+_MAX_WIDTH, Math\.max\([A-Z_]+_MIN_WIDTH,/, `${starter} 缺钳制`);
+    // 2026-11-27 拖拽循环统一到 beginDragResize：方向与边界经 options 传入。
+    // 与检查器同向：direction -1（手柄左移 x 减小 → 右栏加宽）；min/max 走本站点常量。
+    assert.match(slice, /beginDragResize\(event, \{/, `${starter} 未走统一拖拽机制`);
+    assert.match(slice, /direction: -1,/, `${starter} 的拖拽方向与检查器手柄不一致`);
+    assert.match(slice, /minWidth: [A-Z_]+,/, `${starter} 缺下限`);
+    assert.match(slice, /maxWidth: [A-Z_]+,/, `${starter} 缺上限`);
     assert.ok(page.includes(`onMouseDown={${starter}}`), `手柄没有绑 ${starter}`);
   }
 });
