@@ -222,3 +222,25 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
 - 结论：**运行时导入验收需一次人工 UI 操作**（或降级到 0.6.7x 才能脚本化）；结构与字段
   兼容性已证，历史 0.6.72/0.6.73 已实测「导入后只读拦截 + 生产徽标 + secrets 0 行」。
 - 已恢复本机状态：验证期间启动的 4 个 `dbx.exe` 进程已全部关闭（本机连接表为空，未被改动）。
+
+## 16. DBX 0.6.75 本机端到端：导入 + 徽标/只读 + DBX MCP 实测（2026-11-26 15:2x）
+
+- **导入（UI：导入/导出 → 导入 DBX 配置）**：我们的 `dbx-config` 载荷被 0.6.75 接受，
+  选择框显示 **30/30**，导入后连接数 **50→80**、类型 6→9；名称带 `[QA]/[UAT]`；
+  全部 `save_password=false`、`password=""`，`connection_secrets` 未新增（**凭据永不出现在导出里**）。
+- **合成生产形态行**（测试域连接伪装，name 前缀 `[PROD-VERIFY]`，不连接真实生产）：
+  导入后 DBX DB 完整保留 `read_only=true / is_production=true / production_badge_scope=connection`；
+  UI 显示红色 **「PROD」徽标 + 「只读」**。验证后已删除（81→80）。
+- **DBX MCP（dbx-mcp.exe 0.4.145，16 工具）实测**：
+  - `dbx_execute_query(select 1)` 打 QA 测试连接 **59ms 到达端点**，仅因「导入不含凭据」
+    在认证处失败（`Access denied for user ''`）——拓扑正确、密码确实没带过去；
+  - 写语句 **12ms 被 `[MCP_READ_ONLY] MCP execution permission ... is read-only. SQL write blocked.`**
+    拒绝（DBX MCP 全局只读策略默认 `readOnly=true`，未触达数据库）；
+  - 合成生产行（ES）`select` **25ms 到达 10.68.24.5**（401 同因缺凭据）。
+- **DBX MCP 的定位（回答"有没有用"）**：有用的三段——①导入后的可用性验证
+  （list/open/describe/execute）；②默认只读执行（与我们生产只读底线同向）；
+  ③可作为"查数据"类问题的下游查询引擎。**它没有导入/删除工具**，导入仍走 UI
+  （或未来 DBX 若提供 CLI）。源码依据：`t8y2/dbx` 的
+  `apps/desktop/src/lib/connection/connectionConfigTransfer.ts#parseConnectionConfigObject`
+  接受 `{format:"dbx-config", connections:[]}`，`ConnectionConfig` 类型含
+  `read_only/is_production/production_badge_scope`。
