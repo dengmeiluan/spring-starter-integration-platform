@@ -1760,6 +1760,51 @@ public final class ConnectionOpsTests {
             verify(connectionSnapshotMapper, times(3)).deleteRecordsBySnapshotIds(any());
         }
 
+        /**
+         * 2.0.190：facet 值域随快照版本累积——保留窗口外的旧版本必须一并清理；
+         * 单批失败只告警不阻断（下一小时周期重试）。
+         */
+        @Test
+        void deletesFacetValuesOfExpiredSnapshotVersionsInBatches() {
+            infrastructureProperties.getSnapshots().setCleanupBatchSize(2);
+            io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
+            InfrastructureSnapshotRetentionService withFacets =
+                    new InfrastructureSnapshotRetentionService(connectionSnapshotMapper,
+                            structureSnapshotMapper, facetMapper, infrastructureProperties);
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenReturn(Arrays.asList("v1", "v2", "v3"));
+            when(structureSnapshotMapper.selectObsoleteStructureIds(2, 2))
+                    .thenReturn(Collections.emptyList());
+
+            withFacets.cleanup(NOW);
+
+            verify(facetMapper).deleteBySnapshotVersions(Arrays.asList("v1", "v2"));
+            verify(facetMapper).deleteBySnapshotVersions(Collections.singletonList("v3"));
+            verify(facetMapper, times(2)).deleteBySnapshotVersions(any());
+        }
+
+        @Test
+        void facetRetentionFailureNeverPropagates() {
+            io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
+            InfrastructureSnapshotRetentionService withFacets =
+                    new InfrastructureSnapshotRetentionService(connectionSnapshotMapper,
+                            structureSnapshotMapper, facetMapper, infrastructureProperties);
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenReturn(Collections.singletonList("v1"));
+            when(facetMapper.deleteBySnapshotVersions(any()))
+                    .thenThrow(new RuntimeException("synthetic facet failure"));
+            when(structureSnapshotMapper.selectObsoleteStructureIds(2, 500))
+                    .thenReturn(Collections.emptyList());
+
+            assertDoesNotThrow(() -> withFacets.cleanup(NOW));
+        }
+
         @Test
         void deletesObsoleteStructureVersionsUntilNoneRemain() {
             infrastructureProperties.getSnapshots().setCleanupBatchSize(3);

@@ -22,6 +22,12 @@
         id, snapshot_version, dimension, value, label, label_lower, value_lower, count, update_time
     </sql>
 
+    <delete id="deleteBySnapshotVersions">
+        delete from infra_facet_value
+        where snapshot_version in
+        <foreach collection="versions" item="version" open="(" separator="," close=")">#{version}</foreach>
+    </delete>
+
     <delete id="deleteBySnapshotVersion">
         DELETE FROM infra_facet_value WHERE snapshot_version = #{snapshotVersion}
     </delete>

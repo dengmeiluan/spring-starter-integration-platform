@@ -426,6 +426,13 @@
         limit 100000 offset #{keepLatest}
     </select>
 
+    <select id="selectExpiredSnapshotVersions" resultType="string">
+        select s.snapshot_version from infra_connection_snapshot s
+        where s.published_at is not null
+        order by s.published_at desc
+        limit 100000 offset #{keepLatest}
+    </select>
+
     <delete id="deleteRecordsBySnapshotIds">
         delete from infra_connection_snapshot_record
         where snapshot_id in

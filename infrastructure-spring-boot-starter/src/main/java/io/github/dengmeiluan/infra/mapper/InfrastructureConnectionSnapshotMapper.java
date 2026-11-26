@@ -121,6 +121,9 @@ public interface InfrastructureConnectionSnapshotMapper {
      */
     List<Long> selectExpiredSnapshotIds(@Param("keepLatest") int keepLatest);
 
+    /** 超出保留窗口的已发布快照版本号（facet 值域清理用，2.0.190）。 */
+    List<String> selectExpiredSnapshotVersions(@Param("keepLatest") int keepLatest);
+
     /**
      * 按快照 id 批量删除快照记录（调用方负责分批控制单批大小）。
      */

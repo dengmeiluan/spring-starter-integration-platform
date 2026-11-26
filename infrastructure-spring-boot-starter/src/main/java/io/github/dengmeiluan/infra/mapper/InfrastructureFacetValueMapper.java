@@ -19,6 +19,13 @@ public interface InfrastructureFacetValueMapper {
     int deleteBySnapshotVersion(@Param("snapshotVersion") String snapshotVersion);
 
     /**
+     * 按快照版本批量删除（2.0.190 保留策略）：facet 值域随每个已发布快照整批写入，
+     * 旧版本的清理此前缺失——生产实测 19 万行/87MB 且按「快照/天」线性增长。
+     * 非空契约由调用方保证（空集合会生成 IN () 非法 SQL）。
+     */
+    int deleteBySnapshotVersions(@Param("versions") List<String> versions);
+
+    /**
      * 批量插入。
      * <p>非空契约：rows 必须非空——空集合会生成 VALUES 后悬空的非法 SQL，
      * 由调用侧（InfrastructureFacetValueRebuildService）的 isEmpty 守卫保证。</p>

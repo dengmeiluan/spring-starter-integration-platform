@@ -27,7 +27,12 @@ public class InfrastructureSnapshotRetentionScheduler {
         this.clock = clock;
     }
 
-    @Scheduled(cron = "0 40 3 * * ?", zone = "Asia/Shanghai")
+    /**
+     * 2.0.190：每日 03:40 一次在共享 RDS 停摆窗口里经常整轮失败（选择语句 5s 超时即放弃，
+     * 记录/结构/facet 三类清理一起落空，旧的快照记录就会持续累积）。改为每小时 :05 跑，
+     * 单轮失败下一小时自然重试；清理本身按 batch 幂等。
+     */
+    @Scheduled(cron = "0 5 * * * ?", zone = "Asia/Shanghai")
     public void cleanupSnapshots() {
         try {
             retentionService.cleanup(clock.instant());

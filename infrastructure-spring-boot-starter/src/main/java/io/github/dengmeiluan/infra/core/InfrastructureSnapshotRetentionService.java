@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
+import io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceStructureSnapshotMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,10 +30,21 @@ public class InfrastructureSnapshotRetentionService {
     private final InfrastructureConnectionSnapshotMapper connectionSnapshotMapper;
     private final InfrastructureResourceStructureSnapshotMapper structureSnapshotMapper;
     private final InfrastructureModuleProperties.Snapshots snapshotProperties;
+    /** 可选（2.0.190）：facet 值域随快照版本累积，保留窗口外的旧版本一并清理。 */
+    private final InfrastructureFacetValueMapper facetValueMapper;
 
     public InfrastructureSnapshotRetentionService(
             InfrastructureConnectionSnapshotMapper connectionSnapshotMapper,
             InfrastructureResourceStructureSnapshotMapper structureSnapshotMapper,
+            InfrastructureModuleProperties infrastructureProperties) {
+        this(connectionSnapshotMapper, structureSnapshotMapper, null, infrastructureProperties);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public InfrastructureSnapshotRetentionService(
+            InfrastructureConnectionSnapshotMapper connectionSnapshotMapper,
+            InfrastructureResourceStructureSnapshotMapper structureSnapshotMapper,
+            InfrastructureFacetValueMapper facetValueMapper,
             InfrastructureModuleProperties infrastructureProperties) {
         if (connectionSnapshotMapper == null || structureSnapshotMapper == null
                 || infrastructureProperties == null
@@ -42,6 +54,7 @@ public class InfrastructureSnapshotRetentionService {
         }
         this.connectionSnapshotMapper = connectionSnapshotMapper;
         this.structureSnapshotMapper = structureSnapshotMapper;
+        this.facetValueMapper = facetValueMapper;
         this.snapshotProperties = infrastructureProperties.getSnapshots();
         this.snapshotProperties.validate();
     }
@@ -52,6 +65,7 @@ public class InfrastructureSnapshotRetentionService {
         }
         snapshotProperties.validate();
         cleanupConnectionSnapshotRecords();
+        cleanupFacetValues();
         cleanupStructureSnapshots();
     }
 
@@ -81,6 +95,42 @@ public class InfrastructureSnapshotRetentionService {
         if (deletedRecords > 0) {
             log.info("Infrastructure snapshot record retention deleted {} records",
                     deletedRecords);
+        }
+    }
+
+    /**
+     * facet 值域保留（2.0.190）：旧快照版本的 facet 行此前永不删除——生产实测
+     * 19 万行/87MB，并按「每次发布 × 12 维度」线性增长。按保留窗口批量删。
+     * 失败只告警（下次周期再试），绝不阻断调度。
+     */
+    private void cleanupFacetValues() {
+        if (facetValueMapper == null) {
+            return;
+        }
+        List<String> versions;
+        try {
+            versions = connectionSnapshotMapper.selectExpiredSnapshotVersions(
+                    snapshotProperties.getKeepLatestSnapshots());
+        } catch (RuntimeException ignored) {
+            log.warn("Infrastructure facet retention version selection failed");
+            return;
+        }
+        if (versions == null || versions.isEmpty()) {
+            return;
+        }
+        int batchSize = snapshotProperties.getCleanupBatchSize();
+        int deleted = 0;
+        for (int from = 0; from < versions.size(); from += batchSize) {
+            List<String> batch = new ArrayList<>(versions.subList(
+                    from, Math.min(from + batchSize, versions.size())));
+            try {
+                deleted += facetValueMapper.deleteBySnapshotVersions(batch);
+            } catch (RuntimeException ignored) {
+                log.warn("Infrastructure facet retention batch delete failed");
+            }
+        }
+        if (deleted > 0) {
+            log.info("Infrastructure facet value retention deleted {} rows", deleted);
         }
     }
 

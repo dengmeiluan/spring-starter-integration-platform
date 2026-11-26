@@ -1023,6 +1023,10 @@ public final class SearchFacetTests {
                 this.deletedVersion = snapshotVersion;
                 return 0;
             }
+            @Override
+            public int deleteBySnapshotVersions(java.util.List<String> versions) {
+                return 0;
+            }
 
             @Override
             public int batchInsert(List<InfrastructureFacetValue> rows) {
