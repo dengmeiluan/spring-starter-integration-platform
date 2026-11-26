@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.231 只读代码块统一 CodeBlock · 2026-11-26）
+
+- 同一形态（只读代码/配置文本）此前两套容器：MCP `mcp-code-block`（10×12、无边框、
+  tag 字阶）与来源 `sources-contract-code`（12×12、有边框、group 字阶）；分词器虽已
+  共用 `configLineTokenize`，容器/字体/横滚仍各写一套。
+- 新增共享 `CodeBlock`：`console-code-block` 基座（背景/边框/圆角/tag 字阶/1.6 行高/
+  细滚动条）+ `is-wrap` 折行档 + `lang: json | properties | plain`；词法统一走
+  `infra-ddl-token-*`。MCP 7 处（示例/客户端配置/明文两段/配置前后/argsDigest）与
+  来源契约/草稿 2 处全部迁移；`ContractCodeLines`、`renderJsonTokens` 退役。
+- 契约：新增 `tests/codeBlockContract.test.ts`（容器/分词器唯一、两页接线）；
+  既有两个来源断言与三个 MCP 断言改钉共享组件。console **2564/0**。
 ### 体验（2.0.230 同类数据同一套表格/排序/分页/悬停 · 2026-11-26）
 
 - 连接/资源/MCP 调用审计三处曾有**三分页实现**（antd Pagination+摘要 span、antd
