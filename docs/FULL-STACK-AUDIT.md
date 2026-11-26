@@ -859,9 +859,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | `config.diff(qa↔uat)` | 42ms，`paired=true / MANUAL` |
 | key 签发/撤销 | 62ms / 24ms（200） |
 
-- 边界（如实）：ROCKETMQ topic 的 `topic-config` 冷调 2021ms → `-32004 ASYNC_ACCEPTED`
-  + taskId（设计内 2s 软预算；KAFKA 同动作 870ms）。异步续传/取消契约沿用
-  2.0.184 起的 `tasks/get` + `notifications/cancelled`（§6.18 已验 CANCELLED）。
+- 边界（如实）：ROCKETMQ topic 的 `topic-config` 冷调 2017–2021ms → `-32004 ASYNC_ACCEPTED`
+  + taskId（设计内 2s 软预算；KAFKA 同动作 870ms）。**续传终态实测**（同 key）：
+  `tasks/get` 9ms → `RUNNING`，约 5s 后 `FAILED`，终态字段
+  `status/error/errorCode=-32603`，`error="INTERNAL_ERROR: 数据面错误 SOURCE_PARTIAL…"`
+  （`resultAvailable=false`，无 SQL 回显）——异步通道与终态契约成立；ROCKETMQ
+  topic-config 的数据面失败是源侧事实，与缓存/过滤修复无关。
 
 
 
