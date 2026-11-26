@@ -1122,6 +1122,18 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   10px 对齐）；诊断弹窗的 0 内衬与其 flush 的 `pre` 内容对齐，保持不动。
 - **验证**：console **2600（2599 pass / 1 skip）**、tsc 0、lint 0。
 
+**组件大一统续轮 XI（2.0.252 · 2026-11-27 06:4x）**
+
+- **分栏手柄统一 SplitterHandle**：11 处手写 `role="separator"` 块（配置中心 rail、
+  MCP rail/inspector/tools/概览·客户端·呈现三 split、来源契约栏、平台链接分组列、
+  配置对比双栏 ×2）属性逐项同构 → 一份组件接管 ARIA window-splitter 语义壳与
+  事件/testid 透传；percent 指针拖与 px 鼠标拖两种机制由宿主处理器保留。
+- 9 条旧契约改锚「使用统一组件 + 值/边界绑定」；新增守卫「除三个语义组件
+  （Splitter/ColumnResize/DrawerResize）外不得手写 role=separator」。
+- 真交互回归：rail 拖拽 **240→300px**、键盘 **240→248→272→240**；
+  console **2603（2602 pass / 1 skip）**、tsc 0、lint 0；门禁 keyboard 24/24、
+  clicks 124/124、breakpoints 192/192。
+
 **MCP detail-panels 服务端短 TTL 复用（2.0.247 后端 · 2026-11-27 06:2x）**
 
 - **问题（实测驱动）**：`infra_resources.detail-panels` 每次请求都实时读中间件
