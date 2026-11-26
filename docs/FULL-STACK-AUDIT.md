@@ -427,6 +427,27 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - 前端：新增授权契约 4 条；`verify:dbx` 6/6（点击 → 403 → authorize → token → 重试 → 下载；成功提示含「生产行需超管授权」）。
 - 权限文档漂移门禁：真实权限串集合 13（新增 export-production），README / AGENTS / QUICKSTART / 根 README 同步；`ConsoleSecurityContext` 同步授予。
 
+
+### 6.15 2026-11-26 16:0x–16:1x：QA PolarDB 进入 crash recovery；恢复期读路径无界等待暴露
+
+- **新事实**：16:01:45 目录读一度恢复（`EXT_OK ms=1 ver=0.22.6`），重启后探针正常；
+  随后 16:12 连接被拒：`FATAL: the database system is not yet accepting connections —
+  Detail: Consistent recovery state has not been yet reached`。即前 14:58–16:01 的
+  「楔死」是集群恢复前兆，现处于 **crash recovery**（供应商侧，不可控）。
+- **表规模异常（恢复期读数，仅作事实记录）**：`infra_resource_structure_snapshot`
+  1.08M 行 / **9.5GB**、`infra_resource_catalog` 1.41M 行 / **6.4GB**、
+  `infra_connection_search_doc` 329 行 / **63MB**；`count(*)` 在 120s 超时（恢复中）。
+  `pg_stat_user_tables` live/dead 全 0（统计被重置），以 `pg_class.reltuples` 为准。
+- **恢复期六页实测（真实宿主，恢复中）**：platform-links 0.39s、config-center 0.65s、
+  mcp 0.48s；connections 3.0s、locator 6.0s、sources 3.1s——后三者全部由
+  `/connections`、`/resource-locator/{options,catalog-stats,search}` 的 **~2.6s** 同款
+  读时延主导（HTTP 200，疑似降级/超时兜底路径）。
+- **体验缺口（待修）**：恢复期 MCP `connections.list` 连续三次都 2.09s 转 ASYNC 后
+  超时（客户端 40s 侧判 TIMEOUT）；**未走到 L1 快照兜底/10s 熔断**——说明读路径在
+  「连接获取悬挂」时没有有界等待：熔断只在异常抛出处生效，悬挂会把 2s 预算耗尽。
+  修法（下一批）：快照装载加硬上限（≈1.2s）＋超时按 store 故障处理（武器化熔断、
+  回 stale 视图、后台继续装载）；无 stale 时才允许阻塞（首次装载）。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
