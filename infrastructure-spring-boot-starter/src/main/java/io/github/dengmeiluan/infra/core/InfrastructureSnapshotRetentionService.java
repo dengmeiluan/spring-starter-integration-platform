@@ -64,9 +64,12 @@ public class InfrastructureSnapshotRetentionService {
             return;
         }
         snapshotProperties.validate();
-        cleanupConnectionSnapshotRecords();
+        /* 2.0.194：先便宜后昂贵——12:05 生产首跑实测，record 大删除（54,943 行）
+           把同一轮后续的 facet/结构清理全部挤进 5s 超时。重排为 facet → structure →
+           record：廉价阶段先落地，最重的 record 删除放最后（失败也幂等，下一小时再来）。 */
         cleanupFacetValues();
         cleanupStructureSnapshots();
+        cleanupConnectionSnapshotRecords();
     }
 
     private void cleanupConnectionSnapshotRecords() {
