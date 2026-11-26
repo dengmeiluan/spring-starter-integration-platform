@@ -999,6 +999,27 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   CSS `index-BWKwnuEK.css` 含 `console-panel-skeleton`、资源页/平台链接页/配置中心页
   chunk 含 `infra-console-layer`（抽屉根类已随产物下发）。
 
+**组件大一统续轮 III（2.0.237 线上 `20261127.021104-a8ab92a`）**
+
+- **抽屉拖拽手柄 18 份 → 1 份**（`components/DrawerResizeHandle`）：18 个抽屉各写一份
+  相同 div，tooltip 分叉两种说法（「拖拽调整抽屉宽度…」13 处 / 「拖拽调整宽度…」5 处）。
+  真交互验收：真鼠标拖拽 **1004→1121px**、真双击复位 **1004px**。
+- **「未建立控制台会话」门禁收敛**（`components/ConsoleSessionGate`）：三页逐字相同的
+  Result 块一份（来源/平台链接/MCP）；三页仍无门禁的缺口已登记待评审。
+- **200% 缩放真实裁字修复（WCAG 1.4.4）**：配置行格式簇第三轨在 720 CSS px 恒 0，
+  「532 字符」被 ellipsis 裁成空（cw=0/sw=47）。≤1024 两轨 + 字符数独占第二行；
+  新增源码守卫；K12 媒体块正则改花括号配平。reflow-zoom **12/12**。
+- **三处漏网预设色 Tag 迁移 SemanticTag**：2026-11-14 那轮单行 grep 漏掉多行写法
+  （KPI 概览域 processing / 扫描阶段 processing / 刷新结果 success·error·warning），
+  实测合成后对比度 5.10:1（≥4.5）；新增跨行正则守卫禁全仓 `<Tag color=>`。
+- **验证**：console **2582（2581 pass / 1 skip）**、tsc 0、lint 0；门禁 load-budget
+  **33/33 ≤2000ms**、clicks **124/124**、all-elements **40/40**、breakpoints **192/192**、
+  reflow-zoom **12/12**、theme-contrast **66/66**、reduce-motion **9/9**；生产静态资源
+  9–10ms（index.html 659B / CSS 258KB）。
+- **生产字节证据**：starter `2.0.237.RELEASE`；`infra-drawer-resize-handle` 在 2 个产物
+  文件（CSS+共享 chunk）、手柄唯一 tooltip 文案 1 处、`config-center-row-size` 在 CSS 与
+  配置中心 chunk。
+
 
 
 
