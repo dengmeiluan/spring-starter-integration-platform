@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.252 分栏手柄统一 SplitterHandle · 2026-11-27）
+
+- 11 处手写 `role="separator"` 块（配置中心 rail、MCP rail/inspector/tools/三 split、
+  来源契约栏、平台链接分组列、配置对比双栏 ×2）属性逐项同构 → 一份
+  components/SplitterHandle（ARIA window-splitter 语义壳 + 事件/testid 透传）；
+  宿主只传几何类/当前值/边界/处理器（percent 指针拖与 px 鼠标拖两种机制不动）。
+- 真交互回归：rail 拖拽 240→300px、键盘 240→248→272→240；9 条旧契约改锚组件接线；
+  新增守卫「除三个语义组件外不得手写 role=separator」。
+- console 2603（2602 pass / 1 skip）、tsc 0、lint 0；门禁 keyboard 24/24、clicks
+  124/124、breakpoints 192/192。
 ### 文档（2.0.251 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
 
 - 工具描述 `detail-panels（每产品实时元信息面板 sections）` 与 2.0.247 的 15s 服务端
