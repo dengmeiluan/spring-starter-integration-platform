@@ -595,6 +595,19 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   可再降到 **168px**。console 契约 2557 全绿；上线 `20261126.203442-4370892`
   （启动 12.7s、health 200、发布脚本需 `PYTHONIOENCODING=utf-8` 规避 GBK `✓` 崩溃）。
   复核六页均正常渲染（mcp 2280 字符、config-center 4688 字符、platform-links 5 条）。
+- **MCP 全链路真实验收（2026-11-26 21:0x，临时只读 key：allow-write=false /
+  credentialScope=meta / 3 个 view 权限）**：initialize 13ms（serverInfo
+  `infrastructure-console 2.0.221/2.0.222.RELEASE`）、tools/list 6 组工具面、
+  `infra_connections.list` 真记录（canal_instance_conn / qa2-config-nacos）、
+  `infra_resources.search`（quickfix datafeed 3 条）、`infra_resources.get` 真资源、
+  `infra_config_center.list-namespaces`（qa/uat/intl-prd/spider/prd）、
+  写入口 `platform_links.create` 与**生产发布**均回 **-32003 FORBIDDEN
+  （allow-write=false）**——生产可写面零触达。发现并修复两个真缺陷：
+  ①**统一检索带授权必炸**：`source_keys && ARRAY[?]` 参数被 pgjdbc 推为 varchar[]，
+  与 text[] 列无 `&&` 运算符 → `-32603 DATA_STORE`（无资源权的 key 走 null 判据分支
+  绕开了它）；2.0.223 显式 `::text[]` + 契约断言；
+  ②首次交互读池冷启动（20:56 read pool 才 `Starting...`）会先吃一次 DATA_STORE，
+  待后续预热读池收口。
 
 
 ### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核
@@ -626,6 +639,21 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **diff 脱敏复核**：受限凭据档 key（credentialScope=endpoint）调用 `config.diff`，
   `*_passwd` 行值实测为 `******`（六星形状核验，未回显原文）——`maskedDiff` 在测试域
   同样生效，上一轮「diff 会漏密码」的担忧撤销，不另改代码。
+
+
+### 6.20 2026-11-26 21:0x：admin 启用复验 + 失败源 TCP 取证
+
+- **admin 启用**：`sys_user(username=admin).status 0→1`（记录前值可回滚，id=1 单行更新）。
+  复验：铸造 admin JWT 打开连接中心，WS `101` 后保持、**无「实时推送已断开」横幅**
+  （此前 status=0 被宿主判冻结导致每轮重连失败）。真实登录用户不受影响。
+- **失败源 TCP 取证（仅建连，不发送中间件协议）**：
+  - **ELASTICSEARCH prod**：抽样 4 个端点，3 个返回 **TCP FAIL**——`172.16.1.1:9200/9300`、
+    `172.16.50.57:9200`（私网 IP，跨 VPC 不可达）；`es_price_conn`（Aliyun 域名）TCP OK。
+    即 3 条 `SOURCE_TIMEOUT` 的 prod ES 源是**网络层不可达**，需打通对端 VPC／改登记可达域名。
+  - **ROCKETMQ prod**：抽样 7 个端点 **全部 TCP OK**（含 privatelink 8080 与 172.16.x:9876），
+    但该源仍 `SOURCE_TIMEOUT` 且 `durationMillis=0`——网络非瓶颈，问题在扫描侧的
+    namesrv 协议调用/超时判定，列为下一批定向排查（先加调用耗时日志，再决定是否调超时）。
+  - qa ES 与 prod ES 同族（私网端点），判定一致。
 
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
