@@ -1062,6 +1062,10 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   语言）vs 全局 antd Segmented；删除确认按信息量三档（Popconfirm / Modal.confirm /
   带 md5 详情的受控 Modal）；展开钮 4 处 padding 6px 微漂移（两档形态）。
 
+- **生产证据**：2.0.240 线上 `20261127.030331-c13c47c`（starter 2.0.240：CSS 含
+  `ant-modal-container` 与 `ant-modal-root .ant-modal-mask`）；2.0.241 线上
+  `20261127.030904-2033100`（starter 2.0.241）。
+
 
 
 
