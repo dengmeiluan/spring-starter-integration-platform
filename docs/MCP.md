@@ -487,7 +487,10 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   未命中如实回报（日志 `[mcp-cancelled] hit=false`）。
 - 软预算 **2s** 超时不再一刀切失败，改回 `ASYNC_ACCEPTED` + `taskId`；**2026-11-25 起**该回执是 `error.code=-32004` 且带结构化 `error.data={asyncAccepted:true, taskId, resumeMethod:"tasks/get", hardCeilingMs}`——客户端读 `data.taskId` 续传，不要去正则抠中文 message（实测确有客户端这么做，文案一改就断）；
   用 **`tasks/get`**（params.taskId）续传：`RUNNING`（带 retryAfterMs）/ `SUCCEEDED`（带 result，
-  取走即删，保留 10 分钟）/ `FAILED`·`CANCELLED`（可行动错误码）。未知或过期 taskId 回
+  取走即删，保留 10 分钟）/ `FAILED`·`CANCELLED`（**一律以 `result.status` 回，不再回 JSON-RPC
+  error**；2026-11-26 修正——生产实测 AI 客户端把「轮询回错」当噪音一直转到 180s）。`FAILED`
+  带 `result.errorCode`、`result.error` 与可枚举 `result.reasonCode`（如 `DATA_STORE_UNAVAILABLE`
+  + `result.retryAfterMs=5000`）；数据面失败文案**不含 SQL/驱动原文**。未知或过期 taskId 回
   `NOT_FOUND` 错误，**不伪装 RUNNING**。
 - 硬上限 **3 分钟（180000ms）**：后台任务到点强制中断并标 CANCELLED，避免长时间占用生产中间件连接。
 - **跨实例续传**（v3.5）：任务快照写入 `InfrastructureCache` 共享 KV（键 `mcp:task:<id>`，
@@ -1031,7 +1034,8 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 
 - **2s 软预算**：`tools/call` 与 `resources/read` 的数据面执行移入受管 daemon 线程。
   2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。取消命中后 **`tasks/get` 回 `result.status=CANCELLED` 的成功回执**（2026-11-25 修正：此前回 `-32800` 错误，轮询方会当失败并重试设置）。回执为 `-32004`，`error.data.taskId` 是机读字段（`resumeMethod=tasks/get`、`hardCeilingMs=180000`）。
-- **续传**：`tasks/get {taskId}` 轮询 `RUNNING / SUCCEEDED / FAILED / CANCELLED`；结果保留
+- **续传**：`tasks/get {taskId}` 轮询 `RUNNING / SUCCEEDED / FAILED / CANCELLED`（**终态一律 `result.status`**：
+  `FAILED` 回 `errorCode` + `reasonCode` + `retryAfterMs`，不回 JSON-RPC error、不含 SQL 原文）；结果保留
   **600s** 供取回；装配共享 `InfrastructureCache` 时支持「任务在 A、查询打到 B」的跨实例续传。
 - **3 分钟硬上限（180000ms）**：到点强制 `cancel(true)` 中断阻塞 IO，任务落 `CANCELLED`——
   避免长期占用生产中间件连接。
