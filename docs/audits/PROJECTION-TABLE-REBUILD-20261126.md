@@ -92,3 +92,24 @@ python -X utf8 prod_latency_183.py
 # 后端全量
 cd infrastructure-spring-boot-starter && mvn -o clean test
 ```
+
+## 7. 2026-11-26 11:3x 追加观测：集群级 LWLock 楔死（外部）
+
+- `pg_stat_activity` 实测（只读）：`announcement_chunk.document_chunk_v2` 的批量 INSERT、
+  其 autovacuum 与 BM25 检索查询同时卡在 `LWLock` / `Lock` 达 **42,000+ 秒（11.7 小时）**，
+  彼此与 autovacuum 互相等待；同实例上我方 1 行查询（published 快照 record count）
+  也要 **70 秒**。
+- 影响：该窗口内所有交互（含我们 48MB 的检索投影）都会被 2s 软预算截断转
+  `ASYNC_ACCEPTED`；健康窗口实测仍为 search 24/24 ≤220ms、census 101–234ms。
+- 处置：非本仓 schema，未介入（不杀他人会话、不做 DDL）。建议库 owner 按
+  pid+query 核对后处置该批会话；我方 2.0.189 起的「最后成功快照兜底 + 10s 熔断」
+  与 2.0.188 起的「空清册不缓存」已保证这种窗口里列表/清册**明确降级而不伪装**。
+
+## 8. 启动洪峰错峰（2.0.192）
+
+- 现场规律：每次重启后前 2–4 分钟所有请求恒 2.1s 转异步，随后恢复 100–200ms。
+- 措施（均可配）：检索预热延迟 15s（`infrastructure.search.warmup-delay-millis`）、
+  连接快照预热延迟 10s（`infrastructure.connection.warmup-delay-millis`）、启动对账
+  （1.4M 行 catalog DISTINCT）延迟 120s（`infrastructure.catalog.bootstrap-check-delay-millis`）；
+  宿主扫描首轮本就延迟 300s。
+- 实测首分钟：`initialize` 148ms、`census` 955ms（其余被上述外部 LWLock 楔死截断）。
