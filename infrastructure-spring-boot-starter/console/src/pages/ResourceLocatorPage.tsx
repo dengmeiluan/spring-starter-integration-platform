@@ -4484,19 +4484,17 @@ const readoutHints = {
             </Tooltip>
           ))}
           {sourceReconcileRows.filter((row) => row.inconsistent).length > RECONCILE_COLLAPSED_ROWS ? (
-            <button
-              type="button"
+            <Button
+              type="link"
+              size="small"
               aria-expanded={reconcileExpanded}
               onClick={() => setReconcileExpanded((current) => !current)}
-              style={{
-                border: 'none', background: 'transparent', padding: '0 4px', fontSize: 12,
-                color: 'var(--qh-primary)', cursor: 'pointer', textDecoration: 'underline',
-              }}
+              style={{ padding: '0 6px', height: 24, minWidth: 24 }}
             >
               {reconcileExpanded
                 ? '收起明细'
                 : `展开其余 ${sourceReconcileRows.filter((row) => row.inconsistent).length - RECONCILE_COLLAPSED_ROWS} 个`}
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}

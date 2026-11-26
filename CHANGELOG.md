@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.227 对账展开按钮 24px 命中盒 · 2026-11-26）
+
+- 2.0.221 的「展开其余 N 个」用了手写 `<button>`（fontSize 12 + padding 0）：
+  实测高约 15px，低于 WCAG 2.5.8 的 24px 命中盒，也与同页既有的
+  「展开其余 N 处位置」antd link-button 形态不一致。
+- 改 `Button type="link" size="small"` + `height/minWidth 24`；
+  `verify:keyboard-targets` **24/24** 全绿。
 ### 修复（2.0.226 扫描「取消未执行」不再伪装成源超时 · 2026-11-26）
 
 - §6.20 取证：prod ROCKETMQ 源 TCP 全通却记 `SOURCE_TIMEOUT`（duration=0、
