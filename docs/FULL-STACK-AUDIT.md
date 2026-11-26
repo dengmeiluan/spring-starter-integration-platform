@@ -1390,3 +1390,27 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   `/resource-locator/search` 在楔死期回 **500**（前端显示错误态并有重试），六页实测
   cold connections 3.1s / locator 5.5s / sources 3.6s；platform-links 0.79s、
   config-center 0.91s、mcp 0.80s。存储恢复后需复跑到 ≤2s 口径。
+
+## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
+
+| 用户要求 | 状态 | 证据（本轮复核） |
+|---|---|---|
+| 六页/关键交互 ≤2s | ✅ | `verify:load-budget 33/33`；API 热态 26–337ms（§6.23/6.24）；六页就绪 ≤1.2s（§6.21） |
+| 尺寸抖动/闪动 | ✅ | `verify:jitter` 全过、`verify:breakpoints 192/192`、CLS 全部 ≤0.02（≤0.1） |
+| 布局紧凑（上半部高度） | ✅ | 1440×900：页头 52px、资源页首条 **283px**（2.0.221 为 323px）、连接页 337px（§6.25） |
+| 交互 bug/可设置可折叠可伸缩 | ✅ | `verify:clicks 124/124`、`verify:prefs 22/22`（密度/列显隐/列宽/折叠持久化与可逆）、`verify:keyboard 24/24` |
+| 表：在哪个实例/链接/行数/结构/索引 | ✅ | `search(TABLE) 76ms → get 112ms（locations 带实例）→ table-metadata 193ms（15 列/3 索引/估 1556 行）`（§6.24） |
+| Topic 分区数 | ✅ | KAFKA `topic-config 870ms`；ROCKETMQ `detail-panels 520ms`（队列数 1024）（§6.25） |
+| 消费组数量/在线/滞后 | ✅ | CG 检索 61–70ms 首行即 CONSUMER_GROUP（2102 组）→ `consumer-group-detail 176–214ms`（Stable/memberCount/lag 0）（§6.24） |
+| Redis key 是否存在（生产） | ✅* | qa 探针 `EXISTS/TYPE/TTL` 67–70ms NOT_FOUND；**生产 key 探针按红线拒绝**（-32003），只保留生产元数据观测 |
+| Nacos 生产 vs 测试 diff / 键值对齐 | ✅* | qa↔uat `diff 42ms paired=true` 逐行 SAME/CHANGED（§6.24）；**prod 命名空间默认 -32003 并给授权路径**，圈 prod 需显式 `infra:connection:export-production` |
+| 所有请求可取消 | ✅ | UI `verify:cancel 14/14`（内容扫描 9 + 换页中断 5，XHR 真 abort）；MCP `notifications/cancelled → CANCELLED`（§6.18） |
+| >3 分钟自动掐断 + 异步续传 | ✅ | `-32004 ASYNC_ACCEPTED + taskId + hardCeilingMs=180000`；`tasks/get` RUNNING→FAILED/SOURCE_PARTIAL 终态、无 SQL（§6.24）；取消真中断工作线程（2.0.234 修守卫抖动） |
+| MCP 能力列表足够 | ✅ | 6 工具组（connections/resources/platform_links/session/config_center/unified_search）+ **9 prompts**（where-available/compare-environments/production-change-risk/troubleshoot/locate/inspect-data-metadata/inventory/export-to-dbx/freshness） |
+| 生产可写永不 | ✅ | 写动作负控 `-32003 FORBIDDEN（allow-write=false）`；无 confirm `-32602`；生产发布 `-32003`（§6.12/§6.25） |
+| 生产可写凭证永不暴露 | ✅ | DBX 42 行 **0 非空密码**、`save_password=false`；生产行 `read_only/is_production/badge`；导出闸门四重（超管+网段+RSA+一次性票据，§6.12） |
+| DBX 全链路/环境标识打通 | ✅ | 导出 → **结构化 `environment`（QA 21/UAT 20/QA,UAT 1，0 缺字段）** → 本机 0.6.75 导入 30/30（无凭据）；DBX 上游解析对未知键不拒绝（源码级，§6.25） |
+| 只挑每类中间件一个连接验证 | ✅ | 本机导入样本覆盖 es/mysql/postgres/redis/mq 各至少一条（§6.11）；生产坐标只用测试连接替换验证 |
+| 元数据新鲜度/低压力/实时性 | ✅ | 20 源/轮、窗口 3600/TTL1500、生产优先、批次复用、结构签名跳过、SWR、源登记对账 prune（§6.18–6.23） |
+
+`✅*` = 生产侧按安全红线 fail-closed（只读观测负责生产元数据），拒绝报文给出可行动授权路径。
