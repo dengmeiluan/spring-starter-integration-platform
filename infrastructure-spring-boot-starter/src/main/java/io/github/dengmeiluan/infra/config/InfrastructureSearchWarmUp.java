@@ -84,6 +84,21 @@ public class InfrastructureSearchWarmUp implements SmartInitializingSingleton {
                 "select resource_type, count(1) from infra_resource_search_doc "
                         + "where catalog_origin = 'REAL' and active = true "
                         + "group by grouping sets ((resource_type), ())");
+        // 2.0.205：检索的真实冷读路径——trgm 关键词页与 positions 装配（用户实测
+        // users/order 首查撞 5s 语句超时，而这两段正是它们的累计 IO）。
+        warmed += probe(dataSource, "trigram keyword page",
+                "select id, display_name from infra_resource_search_doc "
+                        + "where catalog_origin = 'REAL' and active = true "
+                        + "and search_text ilike '%bond%' "
+                        + "order by display_name asc, id asc limit 20");
+        warmed += probe(dataSource, "positions assembly",
+                "select id, logical_identity, source_key from ( "
+                        + "select id, logical_identity, source_key from infra_resource_catalog "
+                        + "where catalog_origin = 'REAL' and active = true "
+                        + "and logical_identity in (select logical_identity from "
+                        + "infra_resource_search_doc where catalog_origin = 'REAL' "
+                        + "order by display_name limit 18) offset 0) infra_resource_catalog "
+                        + "order by logical_identity, id limit 40");
         if (warmed > 0) {
             log.info("[SEARCH-WARMUP] {} queries completed in {}ms",
                     warmed, System.currentTimeMillis() - started);
