@@ -639,9 +639,8 @@ body .infra-console-shell .ant-btn-text:hover {
 body .infra-console-shell .ant-btn-link {
   color: var(--qh-primary);
 }
-/* 2026-11-27 链接悬停语义统一（实测对位 .mcp-link-button）：主色链接 hover 一律
-   转正文深色、无底色无下划线（antd 默认的 primary-hover 更浅一层，与同屏
-   mcp-link-button 的「→正文色」两种反馈）。text 按钮保持次级灰 + 浅填充档。 */
+/* 2026-11-27 链接悬停统一：主色链接 hover → 正文深色、无底色（对位 mcp-link-button）；
+   text 按钮保持次级灰 + 浅填充档（另一语义）。 */
 body .infra-console-shell .ant-btn-link:not(:disabled):hover {
   color: var(--qh-text);
   background: transparent;
@@ -860,16 +859,22 @@ body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-footer {
   border-top: 1px solid var(--qh-border);
   background: var(--qh-panel-bg);
 }
-body .infra-console-shell .ant-modal .ant-modal-content {
+/* 2026-11-27 Modal 与抽屉同病（portal 从未命中）——iframe 嵌入故放文档级，
+   声明式与 Modal.confirm 静态调用同一套皮肤（只挂 rootClassName 会两套）。 */
+/* 2026-11-27 实测：antd v6 弹窗容器类名是 .ant-modal-container（.ant-modal-content 已不存在，
+   实测 padding=0/radius=0）——两条都挂上：当前版本命中 container，content 为兼容保留。 */
+body .ant-modal .ant-modal-container,
+body .ant-modal .ant-modal-content {
   padding: 24px;
   border-radius: var(--infra-radius-lg);
   box-shadow: var(--infra-shadow-overlay);
 }
-body .infra-console-shell .ant-modal .ant-modal-title {
+body .ant-modal .ant-modal-title {
   font-size: var(--infra-font-size-strong);
   font-weight: 600;
 }
-body .infra-console-shell .ant-modal-mask,
+/* v6 遮罩被 .ant-modal-root .ant-modal-mask（0,2,0）压过，带 root 前缀提特异性。 */
+body .ant-modal-root .ant-modal-mask,
 body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-mask {
   background: rgba(0, 0, 0, 0.35);
 }
@@ -1418,12 +1423,13 @@ body .infra-console-shell .infra-tabbar-label {
   body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content {
     border-radius: 0;
   }
-  body .infra-console-shell .ant-modal {
+  body .ant-modal {
     width: calc(100vw - 24px) !important;
     max-width: calc(100vw - 24px);
     margin: 12px auto;
   }
-  body .infra-console-shell .ant-modal .ant-modal-content {
+  body .ant-modal .ant-modal-container,
+  body .ant-modal .ant-modal-content {
     padding: 16px;
   }
   body .infra-console-shell .config-center-body,
@@ -1701,21 +1707,14 @@ body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { b
    统一到 40px（含排序按钮/调宽柄的垂直居中），不改行高（行高由数据密度决定）。 */
 body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items: center; }
 
-/* 2026-11-27 面板首载占位统一（PanelSkeleton）：此前同页面并存 居中转圈(.page-loading+Spin)
-   与两种骨架包装（.infra-resource-skeleton / 裸 Skeleton）——同一「面板未就绪」三种占位，
-   加载节奏与占位高度不一致。收成一份 antd Skeleton + 单一包装类。 */
+/* 2026-11-27 面板首载统一（PanelSkeleton）：同页面曾并存转圈/两种骨架包装。 */
 body :is(.infra-console-shell, .infra-console-layer) .console-panel-skeleton { padding: 16px 4px; }
-/* 行内加载行也会出现在弹出层（常用视图下拉 = .ant-dropdown portal）——根类扩到弹出层，
-   否则字号/颜色落回 UA 默认（实测 14px）。类名是控制台专属，不会误伤宿主。 */
+/* 行内加载行会进弹出层（.ant-dropdown portal，实测落回 14px）——根类扩到弹出层。 */
 body :is(.infra-console-shell, .infra-console-layer, .ant-dropdown, .ant-select-dropdown, .ant-popover, .ant-modal) .console-inline-loading { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--qh-text-secondary); font-size: var(--infra-font-size-group); }
 
-/* 2026-11-27「显示更多 / 加载更多」页脚统一（ShowMoreRow）：配置中心三面板各抄一份
-   手写内联样式 button（其中一份多写 fontSize 12 → 同款控件字阶不一致、且无 hover 态），
-   来源页/平台链接页/跨源抽屉用 antd text 按钮——间距/字阶/加载语义全不同。基座收一份：
-   block=列表页脚整行（顶部发丝线/左对齐/12px/次级色 .75），inline=随文出口（无分隔线）。
-   作用域双根：antd Drawer 内容走 portal 挂 body（实测 .ant-drawer 无 .infra-console-shell
-   祖先，壳前缀选择器够不到抽屉里的页脚），宿主抽屉须挂 rootClassName="infra-console-layer"。
-   2026-11-27 修：字阶用 group 档 12px（tag 11px 只给徽标/摘要；动作文案随行文本）。 */
+/* 2026-11-27 页脚统一（ShowMoreRow）：9 处出口曾 3 套实现（手写内联×3 含死类名 /
+   antd text×3）。block=整行带发丝线，inline=随文；样式双根（抽屉 portal 需
+   rootClassName="infra-console-layer"）；字阶 group 12px（tag 11 只给徽标）。 */
 body :is(.infra-console-shell, .infra-console-layer) .console-show-more { display: block; width: 100%; padding: 8px 8px; background: transparent; border: 0; border-top: 1px solid var(--qh-border-secondary); cursor: pointer; text-align: left; font-size: var(--infra-font-size-group); line-height: 1.6; color: var(--qh-text-secondary); opacity: 0.75; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 body :is(.infra-console-shell, .infra-console-layer) .console-show-more:hover:not(:disabled) { opacity: 1; color: var(--qh-text); }
 body :is(.infra-console-shell, .infra-console-layer) .console-show-more:focus-visible { opacity: 1; color: var(--qh-text); outline: 2px solid var(--qh-primary); outline-offset: -2px; }
