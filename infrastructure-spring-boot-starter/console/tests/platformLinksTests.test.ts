@@ -639,13 +639,13 @@ test('groupPlatformLinks returns an empty array for empty input', () => {
 // ── R44：相对时间主显 + title 绝对全值（2026-11-19） ──────────────
 {
   const view = readFileSync(new URL('../src/pages/platformLinksView.ts', import.meta.url), 'utf8');
-  test('R44 relativePlatformLinkUpdatedAt 三档相对 + 跨界回退绝对', () => {
-    // 相对档位与回退守卫锁源码契约(node 测 ts 视图模型,与既有 platformLinksTests 同风格)
-    assert.match(view, /if \(minutes < 1\) return '刚刚'/, '缺「刚刚」档');
-    assert.match(view, /`\$\{minutes\} 分钟前`/, '缺分钟档');
-    assert.match(view, /`\$\{hours\} 小时前`/, '缺小时档');
-    assert.match(view, /`\$\{Math\.floor\(hours \/ 24\)\} 天前`/, '缺天档');
-    assert.match(view, /diffMs < 0 \|\| diffMs > 30 \* 24 \* 3600 \* 1000/, '缺未来时间/超30天回退守卫');
+  test('R44 相对时间委托共享实现（档位与回退在 utils/datetime 单处定义）', () => {
+    // 2026-11-26：三档相对时间此前在本文件手写一套；现委托 utils/datetime 的
+    // formatRelativeFromEpoch（与配置历史/连接/资源同一份判据）。契约改钉「委托」，
+    // 档位本身由 utils 的单测覆盖（datetime 纯函数可直测）。
+    assert.match(view, /from '\.\.\/utils\/datetime\.ts'/, '未引入共享时间格式化');
+    assert.match(view, /formatRelativeFromEpoch\(time\.getTime\(\), now\.getTime\(\)\)/, '相对时间未委托共享实现');
+    assert.match(view, /formatShortDateTime\(updatedAt, now\)/, '绝对/短日期未委托共享实现');
   });
   test('R44 卡片主显相对、title 悬停绝对', () => {
     const card = readFileSync(new URL('../src/features/platform-links/PlatformLinkCard.tsx', import.meta.url), 'utf8');

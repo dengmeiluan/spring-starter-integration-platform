@@ -1,3 +1,4 @@
+import { formatRelativeFromEpoch, formatShortDateTime } from '../utils/datetime.ts';
 import type {
   InfrastructurePlatformLinkSavePayload,
   InfrastructurePlatformLinkVO,
@@ -96,25 +97,12 @@ export function platformLinkEnvironmentTone(environment: string): PlatformLinkEn
   return 'neutral';
 }
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
-// 卡片页脚时间戳：当年省年份（MM-DD HH:mm），跨年补全年份；
-// null/空白/非法输入一律返回 ''，由调用方决定降级文案（不粉饰成有效时间）。
+// 2026-11-26 统一：短日期格式委托 utils/datetime（此前这里手写 pad2 版本）。
 export function formatPlatformLinkUpdatedAt(
   updatedAt: string | null,
   now: Date = new Date(),
 ): string {
-  if (!updatedAt) {
-    return '';
-  }
-  const time = new Date(updatedAt);
-  if (Number.isNaN(time.getTime())) {
-    return '';
-  }
-  const mdHm = `${pad2(time.getMonth() + 1)}-${pad2(time.getDate())} ${pad2(time.getHours())}:${pad2(time.getMinutes())}`;
-  return time.getFullYear() === now.getFullYear()
-    ? mdHm
-    : `${time.getFullYear()}-${mdHm}`;
+  return formatShortDateTime(updatedAt, now);
 }
 
 /**
@@ -126,6 +114,7 @@ export function relativePlatformLinkUpdatedAt(
   updatedAt: string | null,
   now: Date = new Date(),
 ): string {
+  // 2026-11-26 统一：相对档位与 utils/datetime 同一份实现（≥30 天回退短日期）。
   if (!updatedAt) {
     return '';
   }
@@ -133,16 +122,7 @@ export function relativePlatformLinkUpdatedAt(
   if (Number.isNaN(time.getTime())) {
     return '';
   }
-  const diffMs = now.getTime() - time.getTime();
-  if (diffMs < 0 || diffMs > 30 * 24 * 3600 * 1000) {
-    return formatPlatformLinkUpdatedAt(updatedAt, now);
-  }
-  const minutes = Math.floor(diffMs / 60000);
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
+  return formatRelativeFromEpoch(time.getTime(), now.getTime());
 }
 
 export interface PlatformLinkFormValues {

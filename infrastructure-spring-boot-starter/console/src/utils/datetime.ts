@@ -72,3 +72,47 @@ export function formatDuration(ms: number | null | undefined): string {
   }
   return `${(ms / 1000).toFixed(2)} s`;
 }
+
+/**
+ * epoch millis（后端强类型时间列）→ 同一绝对口径（`YYYY-MM-DD HH:mm:ss`，本地时区）。
+ * 2026-11-26 统一：config-center/history 曾手写 pad 版本，与上面的 Intl 版本并存
+ * 两套；这里合并成一份，历史/审计/链接三处都委托过来。
+ */
+export function formatEpochMillis(epochMillis: number | null | undefined): string {
+  if (epochMillis === null || epochMillis === undefined || !Number.isFinite(epochMillis)) {
+    return '-';
+  }
+  const date = new Date(epochMillis);
+  if (Number.isNaN(date.getTime())) {
+    return '-';
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** epoch millis → 相对时间（同一档位：刚/分/时/天，≥30 天回退绝对）。 */
+export function formatRelativeFromEpoch(epochMillis: number, now = Date.now()): string {
+  const diffMs = now - epochMillis;
+  if (!Number.isFinite(diffMs) || diffMs < 0) {
+    return formatEpochMillis(epochMillis);
+  }
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diffMs < minute) return '刚刚';
+  if (diffMs < hour) return `${Math.floor(diffMs / minute)} 分钟前`;
+  if (diffMs < day) return `${Math.floor(diffMs / hour)} 小时前`;
+  if (diffMs < 30 * day) return `${Math.floor(diffMs / day)} 天前`;
+  return formatEpochMillis(epochMillis);
+}
+
+/** 短日期（当年省年份）：`MM-DD HH:mm` / `YYYY-MM-DD HH:mm`。 */
+export function formatShortDateTime(value: string | number | null | undefined, now = new Date()): string {
+  if (value === null || value === undefined || value === '') return '';
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const mdHm = `${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+  return time.getFullYear() === now.getFullYear() ? mdHm : `${time.getFullYear()}-${mdHm}`;
+}

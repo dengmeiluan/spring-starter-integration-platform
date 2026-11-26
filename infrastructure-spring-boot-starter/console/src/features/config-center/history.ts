@@ -6,6 +6,7 @@
  * api/configCenter → request → axios，组件内函数无法被单测钉住。格式化错一个
  * pad 就会让「2026-11-20 9:5:3」这类时间误导排障，所以放这里可直测。
  */
+import { formatEpochMillis, formatRelativeFromEpoch } from '../../utils/datetime.ts';
 
 /**
  * 归一历史时间戳：epoch millis → `YYYY-MM-DD HH:mm:ss`（本地时区，手写 pad）；
@@ -13,6 +14,7 @@
  * （已是服务端格式化好的展示串，不二次解析编造）。
  */
 export function formatHistoryTimestamp(value: number | string): string {
+  // 2026-11-26 统一：绝对时间只保留 utils/datetime 一份实现（此前这里手写 pad 版本）。
   const millis = typeof value === 'number' ? value : (/^\d{10,}$/.test(value.trim()) ? Number(value) : null);
   if (millis === null || !Number.isFinite(millis)) {
     return typeof value === 'string' ? value : String(value);
@@ -21,9 +23,7 @@ export function formatHistoryTimestamp(value: number | string): string {
   if (Number.isNaN(date.getTime())) {
     return String(value);
   }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return formatEpochMillis(millis);
 }
 
 /**
@@ -40,23 +40,8 @@ export function shortMd5(md5: string): string {
  * 非法/未来时间（时钟漂移）回落 formatHistoryTimestamp 的绝对格式，不编造相对值。
  */
 export function formatRelativeTime(epochMillis: number): string {
-  const delta = Date.now() - epochMillis;
-  if (!Number.isFinite(delta) || delta < 0) {
-    return formatHistoryTimestamp(epochMillis);
-  }
-  if (delta < 60_000) {
-    return '刚刚';
-  }
-  if (delta < 3_600_000) {
-    return `${Math.floor(delta / 60_000)} 分钟前`;
-  }
-  if (delta < 86_400_000) {
-    return `${Math.floor(delta / 3_600_000)} 小时前`;
-  }
-  if (delta < 30 * 86_400_000) {
-    return `${Math.floor(delta / 86_400_000)} 天前`;
-  }
-  return formatHistoryTimestamp(epochMillis);
+  // 2026-11-26 统一：相对档位与 utils/datetime 同一份实现。
+  return formatRelativeFromEpoch(epochMillis);
 }
 
 /**

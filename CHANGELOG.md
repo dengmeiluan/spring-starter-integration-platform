@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.234 时间格式统一 utils/datetime · 2026-11-26）
+
+- 同类数据（时间）三套实现：`utils/datetime`（Intl 版，连接/资源/审计用）、
+  `config-center/history`（手写 pad 版）、`pages/platformLinksView`（另一套 pad2 + 相对档）。
+  档位阈值一致但各写一份，改一处另外两处会静默漂移。
+- 统一：`utils/datetime` 新增 `formatEpochMillis / formatRelativeFromEpoch /
+  formatShortDateTime` 三个 epoch/短日期口径；`history` 与 `platformLinksView`
+  改为**委托**（绝对时间、相对档位、短日期各一处定义）；R44 契约改钉「委托」而非
+  旧实现文本。console **2565/0**。
 ### 增强（2.0.234 DBX 导出补结构化环境标识 · 2026-11-26）
 
 - 生产复验（2.0.232）发现：DBX 导出行的环境只出现在 `name` 的 `[QA]` 前缀里，
