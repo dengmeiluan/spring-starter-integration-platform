@@ -706,6 +706,11 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - 源分布当前：SUCCESS 264 / PARTIAL 38 / FAILED 6——FAILED 即 §6.20 的 4 条死链 ES
   （prod×3、qa×1，待你侧下架登记）与 prod ROCKETMQ×1（网络通、之前被误记超时，
   下一轮重扫将给出真实码）。
+- 交互逐项计时（2.0.226，克隆库）：配置行内容抽屉 **62ms**、组/行差异抽屉 **35ms**
+  （`waitForSelector` 到抽屉正文可见）；连接详情抽屉已在 §6.20 冒烟确认可达。
+- 调度活性（22:09 日志）：ES/Milvus 等来源正在轮询扫描（`[SCAN-UNCHANGED]` 短路正常）；
+  剩余 5 条 FAILED 为旧键/死链存量行（lastAttempt 13:57–14:06，早于 2.0.226 修复），
+  待下一轮全量或登记清理后给出真实码/消失。
 - 六页终验（2.0.226，克隆库）：connections 928ms、resource-locator 978ms
   （options 165 / catalog-stats 107 / sources 140 / search 442ms）、platform-links 454ms、
   sources 574ms、config-center 702ms、mcp 512ms——**全部 ≤1s**。
