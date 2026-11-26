@@ -196,3 +196,17 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   `>= 2.0.204`。本地 m2 中的 2.0.203 已被修复构建的 install 覆盖（仅本机有效）。
 - 宿主当前生产 = 2.0.204（20261126134915），实测 `serverInfo=2.0.204.RELEASE`、
   dbx skipped 62/62 带环境。
+
+## 14. 官方宿主闭环门禁复跑（2.0.205，2026-11-26 14:3x）
+
+- 命令：`node scripts/verify-host-mcp-closure.mjs --base http://127.0.0.1:17888/quotehub/infra-mcp --token <临时只读 key>`
+  （公网 TLS 从本机被重置，改 SSH 直转 17888→宿主 7788；key 验后撤销）。
+- 结果：**14/16 通过 + SKIP 3**。
+  PASS 含：工具册 4 件（connections/resources/config_center/session）、`infra_session` 97ms、
+  connections.list（异步续传）、`infra_config_center.list-namespaces` 94ms、配置读取 50 条 63ms、
+  DBX 载荷 connections=30/skipped=62/omittedProduction=0、写负控 FORBIDDEN 94ms、prompts 可读、
+  所有同步调用 ≤97ms。
+  FAIL 2 项均为**冻结窗口的续传终态失败**：`search(quickfix…)` 异步续传 FAILED
+  （DATA_STORE）、以及随后的 `get` 不存在键检查被同一窗口拖成异步（code=undefined）。
+  门禁判据确认：续传只有 SUCCEEDED 才算可读，FAILED 必判红——即红项属实。
+- SKIP 3：资源检索域为空/数据面来源未注册（环境事实）、目录无该关键词命中。
