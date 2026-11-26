@@ -1,4 +1,4 @@
-import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
+import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Tag, Tooltip, Typography } from 'antd';
 import { SearchBox } from '../../components/SearchBox';
 import { CopyViewLinkButton } from '../../components/CopyViewLinkButton';
 // 2026-11-19：连通状态筛选改用**枚举全量**值域——后端返回的只有"出现过的值"，
@@ -8,6 +8,7 @@ import type { SuggestMenuItem } from './filterChipsView';
 import { useEffect, useRef, useState } from 'react';
 
 import type { ToolbarFiltersProps } from './toolbarFiltersProps';
+import { InlineLoading } from '../../components/console/InlineLoading';
 /* 2026-11-13：41 个 any 的 props 已冻结成类型契约（toolbarFiltersProps.ts）。
    保留 `any` 逃逸口是有意的：本文件内部仍有几处历史 any（下拉回调透传），
    收它们属于另一件独立的事，不在「冻结契约」这一步里顺手改——那是搅局。 */
@@ -245,10 +246,7 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 dropdownRender={(menu) => (
                   <div className="infra-saved-view-menu">
                     {savedViewsLoading ? (
-                      <div className="infra-saved-view-menu-loading">
-                        <Spin size="small" />
-                        <Typography.Text type="secondary">视图列表加载中…</Typography.Text>
-                      </div>
+                      <InlineLoading className="infra-saved-view-menu-loading" text="视图列表加载中…" />
                     ) : savedViewsFailed ? (
                       <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
                         视图列表加载失败（接口暂不可用）——不是没有保存过，可关闭后重开重试

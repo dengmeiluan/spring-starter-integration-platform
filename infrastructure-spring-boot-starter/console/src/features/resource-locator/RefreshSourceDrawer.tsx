@@ -1,4 +1,4 @@
-import {Alert, Button, Drawer, Progress, Spin, Tooltip, Typography} from 'antd';
+import { Alert, Button, Drawer, Progress, Tooltip, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
@@ -7,6 +7,7 @@ import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
 import { useListExpandedPreference } from './ResourceDistributionDrawers.tsx';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { InlineLoading } from '../../components/console/InlineLoading';
 
 /**
  * Plan2-壳瘦身：刷新来源进度抽屉（2.0.36 起自弹窗降级），自 ResourceLocatorPage
@@ -133,10 +134,7 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
               ) : null}
             </div>
           ) : progress.status === 'QUEUED' ? (
-            <div className="infra-refresh-progress">
-              <Spin />
-              <Typography.Text type="secondary">任务已受理，正在发现来源…</Typography.Text>
-            </div>
+            <InlineLoading className="infra-refresh-progress" text="任务已受理，正在发现来源…" />
           ) : (
             <div className="infra-refresh-progress">
               {refreshOutcome ? (

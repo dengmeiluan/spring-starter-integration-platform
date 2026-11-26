@@ -1,5 +1,5 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tooltip, Typography } from 'antd';
+import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
 import { firstSortDirection, type SortKind } from '../components/console/tableKit';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -78,6 +78,7 @@ import { MASKED_SECRET, isSecretExpired, remainingSeconds } from './secretVisibi
 import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS_STAGE_LABELS, SECRET_FIELD_PATTERN, VERIFICATION_FAILED_CONNECTIVITY_STATUSES, connectivityTone, copyLabel, createExportRequestId, displayValue, distributionSegments, facetSelectOptions, queryFingerprint, revealLabel, selectOptions, statusAlertType } from '../features/connections/connectionPagePresentation';
 import { SecretTtlText } from '../features/connections/SecretTtlText';
 import SemanticTag from '../components/SemanticTag';
+import { InlineLoading } from '../components/console/InlineLoading';
 
 const EMPTY_OPTIONS: InfrastructureConnectionOptionsVO = {
   regions: [],
@@ -3064,10 +3065,7 @@ export default function ConnectionsPage() {
               />
             </div>
             {historyLoading ? (
-              <div className="connection-verification-history-loading">
-                <Spin size="small" />
-                <Typography.Text type="secondary">正在加载验证记录</Typography.Text>
-              </div>
+              <InlineLoading className="connection-verification-history-loading" text="正在加载验证记录" />
             ) : null}
             {!historyLoading && historyLoadFailed ? (
               <Alert

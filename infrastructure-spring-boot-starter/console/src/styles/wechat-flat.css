@@ -1698,6 +1698,7 @@ body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items
    与两种骨架包装（.infra-resource-skeleton / 裸 Skeleton）——同一「面板未就绪」三种占位，
    加载节奏与占位高度不一致。收成一份 antd Skeleton + 单一包装类。 */
 body :is(.infra-console-shell, .infra-console-layer) .console-panel-skeleton { padding: 16px 4px; }
+body :is(.infra-console-shell, .infra-console-layer) .console-inline-loading { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--qh-text-secondary); font-size: var(--infra-font-size-group); }
 
 /* 2026-11-27「显示更多 / 加载更多」页脚统一（ShowMoreRow）：配置中心三面板各抄一份
    手写内联样式 button（其中一份多写 fontSize 12 → 同款控件字阶不一致、且无 hover 态），
