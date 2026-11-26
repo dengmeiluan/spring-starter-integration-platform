@@ -621,3 +621,22 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - 结论：检索 2s 门禁当前不成立，归因仍是**共享实例被外部负载+我方历史维护动作放大**；
   我方已把「无上限异步提交」改为 **上限 8 + 快速 429 SERVER_BUSY**（见 2.0.185），
   避免在打嗝期把请求堆进 8 连接池。
+
+### 6.4 2.0.186 上线后仍 2s：证据指向共享引擎的单会话 LWLock 楔死（2026-11-26 02:06）
+
+- 生产已跑 **2.0.186.RELEASE**：`initialize` 177ms，tools 23（10+13），prompts 9。
+- 但检索/连接列表/dbx-config 仍稳定 2094–2140ms 转 `ASYNC_ACCEPTED`。**直连 JDBC 对照**：
+  - `select 1` → **5ms**；`select reltuples …` → **1ms**；
+  - `select count(*) from infra.infra_resource_scan_state`（**308 行**）→ 8s 超时；
+  - `select count(*) from infra.infra_connection_snapshot`（3k 行）→ 8s 超时；
+  - `pg_locks`：infra schema **无任何阻塞性 relation 锁**（AccessExclusive/Share 全无）。
+- 并发快照：一个**外部会话** `pid=1342337193`（`WITH param AS (SELECT $1::DATE …)`）
+  已 active **16,643s（4.6h）**，其中 **9,841s（2.7h）停在 `LWLock: pg_logindex_bloom`**；
+  另有外部查询停在 `IO/SLRURead`、`IO/PolarVfsFileOpen`。多个会话在同一 LWLock 上排队。
+- 结论：这是 PolarDB 引擎级 log-index/bloom LWLock 被单会话卡住后的连锁等待，
+  **不属于本仓 SQL/连接池**（同机还看到 `select count(*) from infra.infra_resource_catalog_new`
+  这类外部探测在排队）。取消/终止该**外部团队**会话属于跨团队破坏性动作，
+  本仓不执行；建议库 owner 处置：`select pg_cancel_backend(1342337193);`（若为只读分析）
+  或由该团队自行结束，随后再删/重建遗留的无效索引 `idx_infra_resource_catalog_shard_sibling`。
+- 我方已就位的能力：2.0.186 的**双池隔离**（交互读不被维护语句挤占）+ **在飞上限 8 /
+  快速 429 SERVER_BUSY** + 控制台首屏 2.6s 上限——实例恢复后即可直接复跑 2s 门禁。
