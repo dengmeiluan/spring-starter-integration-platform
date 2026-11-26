@@ -244,3 +244,11 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   `apps/desktop/src/lib/connection/connectionConfigTransfer.ts#parseConnectionConfigObject`
   接受 `{format:"dbx-config", connections:[]}`，`ConnectionConfig` 类型含
   `read_only/is_production/production_badge_scope`。
+
+### 16.1 本机导入清理（2026-11-26 15:1x）
+
+- 配置文件：`%APPDATA%\com.dbx.app\dbx.db`（SQLite；连接表 `(id, config_json)`）。
+- 备份：`D:/idea_project/_scratch/dbx-db-backup-20261126-151236`（db + wal + shm）。
+- 删除：按导出标记 `note=基础设施控制台导出` 精确删 **30 条连接**（80→50）、
+  清理 `history` 2 条（本次探针）、`sidebar_layout` 30 处 id 引用（递归 scrub），
+  `connection_secrets` 未动（50→50）。回读复核 0 残留，重启 DBX UI 仅见原有 50 条。
