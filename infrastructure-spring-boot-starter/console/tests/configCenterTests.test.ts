@@ -688,11 +688,31 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     // inline 变量挂主列表滚动容器：列头/行/组头/尾钮全在其内；xns/⌘K 面板不吃主列表值
     // （保持 CSS 回退默认）。inline 优先级高于 var() 回退，拖拽值才能盖过默认。
     // 2026-11-21 写侧闭环：+轨 5（最近变更，index 2）；对比尾轨（-4）移到 index 3。
-    assert.match(pageK12, /'--cc-col-w-2': `\$\{ccColWidths\[0\]\}px`/, '轨 2 变量没下发');
-    assert.match(pageK12, /'--cc-col-w-3': `\$\{ccColWidths\[1\]\}px`/, '轨 3 变量没下发');
-    assert.match(pageK12, /'--cc-col-w-5': `\$\{ccColWidths\[2\]\}px`/, '轨 5（最近变更）变量没下发');
-    assert.match(pageK12, /'--cc-col-w-4': `\$\{ccColWidths\[3\]\}px`/, '轨 4（对比尾轨）变量没下发');
+    // 2026-11-26：下发值从「偏好」改为「按容器预算 fit 后的渲染值」——偏好仍写
+    // colWidths.v1，恢复宽窗时原样回放（见下一条容器预算测试）。
+    assert.match(pageK12, /'--cc-col-w-2': `\$\{ccRenderedWidths\[0\]\}px`/, '轨 2 变量没下发');
+    assert.match(pageK12, /'--cc-col-w-3': `\$\{ccRenderedWidths\[1\]\}px`/, '轨 3 变量没下发');
+    assert.match(pageK12, /'--cc-col-w-5': `\$\{ccRenderedWidths\[2\]\}px`/, '轨 5（最近变更）变量没下发');
+    assert.match(pageK12, /'--cc-col-w-4': `\$\{ccRenderedWidths\[3\]\}px`/, '轨 4（对比尾轨）变量没下发');
     assert.match(pageK12, /className="config-center-list"[\s\S]{0,240}style=\{ccColStyle\}/, '变量没挂主列表滚动容器');
+  });
+
+  test('K12：定轨总宽按容器预算钳制（用户实报「表往右拉、内容往左压」）', () => {
+    // 持久化列宽只按 96–480 钳制时，三条定轨可远超列表面宽：首轨（1fr）被压到 0、
+    // 列表出现横向滚动。判据：预算函数扣掉首轨保底 + gap/padding；渲染值走 fit；
+    // 容器 resize 重算；拖拽/键盘上限不能越过预算。
+    assert.match(pageK12, /const CC_FIRST_TRACK_MIN = 200;/, '首轨保底被改动（数据文件列不得再被压成 0）');
+    assert.match(pageK12, /const ccTracksBudget = \(listWidth: number\) =>[\s\S]{0,220}listWidth\) - CC_ROW_GAPS - CC_ROW_PADDING_X - CC_FIRST_TRACK_MIN/,
+      '预算函数缺首轨保底/gap/padding 扣减');
+    assert.match(pageK12, /const fitCcColWidths = \(widths: number\[\], budget: number\)[\s\S]{0,400}CC_COL_MIN_WIDTH/,
+      '渲染宽度没按预算等比收缩');
+    assert.match(pageK12, /const ccRenderedWidths = useMemo\([\s\S]{0,120}fitCcColWidths\(ccColWidths, ccBudget\)/,
+      '渲染宽度没接预算');
+    assert.match(pageK12, /new ResizeObserver\(applyBudget\)[\s\S]{0,120}observer\.observe\(el\)/, '容器 resize 没重算预算');
+    assert.match(pageK12, /ref=\{ccListRef\}/, '预算测量点没挂主列表容器');
+    assert.match(pageK12, /const ccColMaxFor = useCallback\(\(index: number\)[\s\S]{0,420}budget - others/, '拖拽/键盘上限没扣其余定轨');
+    assert.match(pageK12, /Math\.min\(maxWidth, startWidth \+ \(move\.clientX - startX\)\)/, '拖拽没受动态上限约束');
+    assert.match(pageK12, /Math\.min\(\s*ccColMaxFor\(index\), ccRenderedWidths\[index\] \+ delta\)/, '键盘调宽没受动态上限约束');
   });
 
   test('K12：手柄反馈件与 rail 共享选择器组 + ≤1024 随列头整体隐藏', () => {

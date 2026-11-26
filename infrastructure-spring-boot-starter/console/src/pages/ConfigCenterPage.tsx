@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
@@ -173,6 +173,37 @@ const CC_COL_MAX_WIDTH = 480;
 const clampCcColWidth = (width: number) =>
   Math.min(CC_COL_MAX_WIDTH, Math.max(CC_COL_MIN_WIDTH, Math.round(width)));
 
+/*
+ * 2026-11-26 用户实报「表格往右拉、内容往左压」：持久化的拖拽列宽只按 96–480 钳制，
+ * 不看容器实宽——三条定轨一旦超过列表容器，首轨（数据文件，minmax(0,1fr)）被压到
+ * 0px、列表出现横向滚动条，右缘「与环境对比」被拖出视野。修法：定轨总宽按容器
+ * 实测预算再钳一次（首轨保底 CC_FIRST_TRACK_MIN），拖拽/键盘也只能拖到预算内。
+ */
+const CC_FIRST_TRACK_MIN = 200;
+const CC_ROW_GAPS = 12 * 4;
+const CC_ROW_PADDING_X = 10 * 2;
+const ccTracksBudget = (listWidth: number) =>
+  Math.max(
+    CC_COL_MIN_WIDTH * CC_COL_COUNT,
+    Math.floor(listWidth) - CC_ROW_GAPS - CC_ROW_PADDING_X - CC_FIRST_TRACK_MIN,
+  );
+/** 按相对余量等比削到预算内（保留各轨相对宽窄，最低 96）。 */
+const fitCcColWidths = (widths: number[], budget: number): number[] => {
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  if (total <= budget) {
+    return widths;
+  }
+  const capacity = widths.reduce((sum, width) => sum + (width - CC_COL_MIN_WIDTH), 0);
+  if (capacity <= 0) {
+    return widths.map(() => CC_COL_MIN_WIDTH);
+  }
+  const shrink = Math.min(1, (total - budget) / capacity);
+  return widths.map((width) => Math.max(
+    CC_COL_MIN_WIDTH,
+    Math.round(width - (width - CC_COL_MIN_WIDTH) * shrink),
+  ));
+};
+
 /**
  * 列头格包裹层（K12）：轨 2/3/4 格包一层 relative 锚，手柄（.cc-col-handle）
  * 绝对定位在格右缘（mcp-audit-col-handle 同款几何，CSS 只占一行预算）。
@@ -341,13 +372,46 @@ export default function ConfigCenterPage() {
     // 函数式更新：拖拽 mousemove 闭包的是起始宽度，setState 不得再依赖旧 state（mcp 同款）。
     setCcColWidths((current) => current.map((value, i) => (i === index ? clampCcColWidth(width) : value)));
   }, []);
+  /*
+   * 列表容器实测宽度 → 定轨预算（显示期钳制，不改写用户偏好）。
+   * 首帧 layout 前量一次；之后随容器 resize（左树收展/窗口缩放/iframe 宽度变化）
+   * 重新计算：渲染宽度 = fit(偏好, 预算)，保证定轨总宽 + 首轨保底 + gap/padding
+   * 永不超过列表面宽 → 无横向滚动，首轨不被压成 0。放宽窗口后偏好原样恢复。
+   */
+  const ccListRef = useRef<HTMLElement | null>(null);
+  const [ccBudget, setCcBudget] = useState<number>(Number.POSITIVE_INFINITY);
+  useLayoutEffect(() => {
+    const el = ccListRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const applyBudget = () => setCcBudget(ccTracksBudget(el.clientWidth));
+    applyBudget();
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(applyBudget);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const ccRenderedWidths = useMemo(
+    () => fitCcColWidths(ccColWidths, ccBudget), [ccColWidths, ccBudget]);
+  /** 单轨动态上限：预算减去其余定轨（且不越过 480 的全局上限）。 */
+  const ccColMaxFor = useCallback((index: number) => {
+    const others = ccRenderedWidths.reduce(
+      (sum, width, i) => (i === index ? sum : sum + width), 0);
+    const budget = Number.isFinite(ccBudget) ? ccBudget : Number.POSITIVE_INFINITY;
+    return Math.max(CC_COL_MIN_WIDTH, Math.min(
+      CC_COL_MAX_WIDTH, Math.floor(budget - others)));
+  }, [ccRenderedWidths, ccBudget]);
   const startCcColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = ccColWidths[index];
+    const startWidth = ccRenderedWidths[index];
+    const maxWidth = ccColMaxFor(index);
     const onMove = (move: MouseEvent) => {
       // 列右缘柄：向右拖 = 该列加宽（手柄方向与宽度变化同向，与 rail/审计列同一惯例）。
-      setCcColWidth(index, startWidth + (move.clientX - startX));
+      setCcColWidth(index, Math.min(maxWidth, startWidth + (move.clientX - startX)));
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
@@ -355,7 +419,7 @@ export default function ConfigCenterPage() {
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
-  }, [ccColWidths, setCcColWidth]);
+  }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
   const onCcColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
     // 键盘调宽（cc-rail-handle 同档）：←/→ ±8、Shift ±24；Home 复位该列默认（与双击同语义，按列独立）。
     if (event.key === 'Home') {
@@ -369,8 +433,9 @@ export default function ConfigCenterPage() {
     event.preventDefault();
     const step = event.shiftKey ? 24 : 8;
     const delta = event.key === 'ArrowLeft' ? -step : step;
-    setCcColWidth(index, ccColWidths[index] + delta);
-  }, [ccColWidths, setCcColWidth]);
+    setCcColWidth(index, Math.min(
+      ccColMaxFor(index), ccRenderedWidths[index] + delta));
+  }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
@@ -2051,10 +2116,11 @@ export default function ConfigCenterPage() {
    * 不挂更外层，是让 xns/⌘K 面板的行保持 CSS 回退默认，不吃主列表的拖拽值。
    */
   const ccColStyle = {
-    '--cc-col-w-2': `${ccColWidths[0]}px`,
-    '--cc-col-w-3': `${ccColWidths[1]}px`,
-    '--cc-col-w-5': `${ccColWidths[2]}px`,
-    '--cc-col-w-4': `${ccColWidths[3]}px`,
+    /* 下发渲染宽度（偏好按容器预算 fit 后的值），偏好本身仍在 ccColWidths 里持久化。 */
+    '--cc-col-w-2': `${ccRenderedWidths[0]}px`,
+    '--cc-col-w-3': `${ccRenderedWidths[1]}px`,
+    '--cc-col-w-5': `${ccRenderedWidths[2]}px`,
+    '--cc-col-w-4': `${ccRenderedWidths[3]}px`,
   } as React.CSSProperties;
   /** 列头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
   const ccColHandle = (index: number, label: string) => (
@@ -3235,6 +3301,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           className="config-center-list"
           data-roving-selector="button.config-center-row"
           onKeyDown={handleRovingKeyDown}
+          ref={ccListRef}
           /* K12：列宽三轨变量在此下发（列头四轨/行三轨/对比钮尾轨全吃这份值，见 ccColStyle 注释） */
           style={ccColStyle}
         >
