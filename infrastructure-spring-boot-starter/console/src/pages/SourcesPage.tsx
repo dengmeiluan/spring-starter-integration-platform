@@ -28,7 +28,7 @@ import { scanNextAttemptText } from '../features/resource-locator/resourceLocato
 // 2026-11-20 契约/草稿 yml 着色：复用 config-center 的行分类纯函数 classifyConfigLine
 // （其模块头注释已预留共享；跨 feature import 是刻意决策——为一个纯函数下沉共享层
 // 是过度抽象，两页共用同一分词器即无第二真相源，由 sourcesPageContract 守卫钉住）。
-import { classifyConfigLine } from '../features/config-center/configLineTokenize';
+import { CodeBlock } from '../components/console/CodeBlock';
 // 2026-11-20 Sources→连接中心打通（用户令「板块信息打通」）：出口统一在 crossModuleNav。
 // 2026-11-21 补→资源中心动线（来源行「检索此来源资源」，source=sourceId）：同一出口文件。
 import { goConnectionsFromSources, goResourceLocatorFromSources } from './crossModuleNav';
@@ -294,38 +294,6 @@ function GuideBody() {
           </li>
         </ul>
       </div>
-    </>
-  );
-}
-
-/**
- * 契约/草稿 yml 的逐行 token 化渲染（2026-11-20）：此前整块单色（--qh-text），
- * 键值无区分——契约栏是全页唯一的「约定原文」，键值不分色时读者要自己数冒号。
- * 行分类复用 config-center 的 classifyConfigLine（纯函数、8 条单测）：注释弱化、
- * 键中性、分隔符最弱、值主色——色值与 config-center.css 的 cc-key/cc-eq/cc-val
- * 同族 token（跨页同语言），类名是本页私有的 sources-code-*（见 sources.css）。
- * 行 span 是 display:block（换行职责），折行开关（infra.sources.wrapLines.v1）
- * 作用在 pre 的 white-space 上逐行继承——着色不改变折行/横滚行为。
- */
-function ContractCodeLines({ code }: { code: string }) {
-  return (
-    <>
-      {code.split('\n').map((line, index) => {
-        const token = classifyConfigLine(line);
-        if (token.kind === 'comment') {
-          return <span key={index} className="sources-code-line is-comment">{line}</span>;
-        }
-        if (token.kind === 'kv') {
-          return (
-            <span key={index} className="sources-code-line">
-              <span className="sources-code-key">{token.key}</span>
-              <span className="sources-code-eq">{token.separator}</span>
-              <span className="sources-code-val">{token.value}</span>
-            </span>
-          );
-        }
-        return <span key={index} className="sources-code-line">{line}</span>;
-      })}
     </>
   );
 }
@@ -1222,12 +1190,12 @@ export default function SourcesPage() {
                     </Button>
                   </Space>
                 </div>
-                <pre
+                <CodeBlock
+                  lang="properties"
+                  text={selected.contract}
+                  wrap={contractWrapped}
                   className={`sources-contract-code${contractExpanded ? ' is-expanded' : ''}`}
-                  style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
-                >
-                  <ContractCodeLines code={selected.contract} />
-                </pre>
+                />
 
                 {/* 匹配规则：生效值 + 可编辑草稿 + 可复制的 yml。
                     这里不是「展示一张表」——规则是这份配置里唯一需要人反复调的东西，
@@ -1396,14 +1364,15 @@ export default function SourcesPage() {
                         ；控制台不写入配置——复制下面的片段到宿主
                         <code>application.yml</code>，重启后生效。
                       </p>
-                      <pre
+                      <CodeBlock
+                        lang="properties"
+                        /* 草稿 yml 与上方契约同一套 token 化着色；错误态给纯文案
+                           （那是提示语不是配置），容器仍共用。 */
+                        plain={!!draftError}
+                        text={draftError ? '（先修正上面的问题，再复制）' : draftToYaml(selected.sourceId, draft as RuleDraft)}
+                        wrap={contractWrapped}
                         className={`sources-contract-code${contractExpanded ? ' is-expanded' : ''}`}
-                        style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
-                      >
-                        {/* 2026-11-20：草稿 yml 与上方契约同一套 token 化着色（错误态
-                            仍给纯文案——那是提示语不是配置）。 */}
-                        {draftError ? '（先修正上面的问题，再复制）' : <ContractCodeLines code={draftToYaml(selected.sourceId, draft as RuleDraft)} />}
-                      </pre>
+                      />
                     </div>
                   )}
                 </section>

@@ -275,7 +275,6 @@
 .mcp-table > .mcp-table-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
 .mcp-cell-strong { color: var(--qh-text); font-weight: 500; overflow-wrap: anywhere; }
 .mcp-cell-mono { font-family: var(--qh-mono); color: var(--qh-text); overflow-wrap: anywhere; }
-.mcp-code-block { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); overflow-x: auto; max-width: 100%; }
 /* UI 添加型客户端（snippet: 'ui'）的「设置路径 + 操作步骤」小卡：与 mcp-code-block 同
    容器几何（同底、同圆角、同内距），但正文走正文字体——它是要被读懂的操作说明，
    不是要被逐字复制的机器串；步骤内嵌的 URL/Authorization 仍用 mcp-cell-mono 等宽体。 */

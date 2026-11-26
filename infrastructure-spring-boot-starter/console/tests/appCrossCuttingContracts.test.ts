@@ -958,8 +958,13 @@ test('契约骨架可复制，规则以 KV 展开（约定是可读原文，不�
   // 断言从「整标签字面」放宽为「类名 + 内容仍成对出现」。
   // 2026-11-22 波14 W-A4：类名改模板串挂 is-expanded 展开档（infra.sources.contractExpanded.v1），
   // 断言随之放宽到「模板基名 + 内容仍成对出现」。
-  assert.match(page, /className=\{`sources-contract-code\$\{contractExpanded \? ' is-expanded' : ''\}`\}[\s\S]{0,220}?\{selected\.contract\}[\s\S]{0,40}?<\/pre>/);
-  assert.match(page, /whiteSpace: contractWrapped \? 'pre-wrap' : 'pre'/, '折行开关的切换语义丢了');
+  // 2026-11-26：契约代码块改用共享 CodeBlock（容器/词法统一），类名仍带
+  // sources-contract-code 作布局修饰（max-height/展开态）。
+  assert.match(
+    page,
+    /<CodeBlock[\s\S]{0,240}?text=\{selected\.contract\}[\s\S]{0,160}?className=\{`sources-contract-code\$\{contractExpanded \? ' is-expanded' : ''\}`\}/,
+  );
+  assert.match(page, /wrap=\{contractWrapped\}/, '折行开关的切换语义丢了（应传给共享 CodeBlock 的 wrap）');
   assert.match(page, /sources-rule-field/);
   assert.match(page, /sources-rule-op/);
   assert.match(page, /sources-rule-value/);

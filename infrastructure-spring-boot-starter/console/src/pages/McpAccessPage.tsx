@@ -20,6 +20,7 @@ import type { InputRef } from 'antd';
 // 2026-11-20 板块打通（05 审计→连接中心）：跳转出口走 react-router shim 的
 // useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
 import { useNavigate } from 'react-router';
+import { CodeBlock } from '../components/console/CodeBlock';
 import {
   ConsolePager,
   nextSortDirection,
@@ -625,12 +626,6 @@ const doctorValueToneStyle = (raw: string): React.CSSProperties | undefined => {
  * 三种非 JSON 形态——分词器对非 JSON 文本无害降级为 plain（yaml 的 `key:` 串还能
  * 蹭到 identifier 档），不做第二套分词器。
  */
-const renderJsonTokens = (json: string): React.ReactNode =>
-  jsonLineTokens(json).map((token, index) => (token.kind === 'plain'
-    ? <React.Fragment key={index}>{token.text}</React.Fragment>
-    : <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
-  ));
-
 /*
  * 2026-11-20 审计 args（前端半）：argsDigest 是后端打码后的调用参数 JSON 串
  * （≤512 字符，压缩单行）。排障场景要逐行读，先 parse 再 2 空格展开；parse 不动
@@ -4441,7 +4436,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {/* 示例按**当前选中的动作**生成：细粒度视图点哪个动作，这里就是哪个动作的调用形状。
                   以前固定取 actionPolicy[0]，选中 refresh-single 时示例还写着 search——示例与选中项对不上。
                   另：同一份 JSON 原先在按钮与 <pre> 里各拼一遍，两处漂移只是时间问题，现在共用 sampleCall。 */}
-              <pre className="mcp-code-block">{renderJsonTokens(JSON.stringify(sampleCall, null, 2))}</pre>
+              <CodeBlock lang="json" text={JSON.stringify(sampleCall, null, 2)} />
               <p className="mcp-note">
                 试跑请用 CLI / curl：<code>node mcp/infra-mcp-cli.mjs probe --url {'<endpoint>'} --token {'<key>'} --json</code>。
                 本页<b>不做试跑表单</b>——工具面只有 5 组、参数少，表单价值低于它必须发真实请求带来的维护成本；
@@ -4857,7 +4852,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </ol>
             </div>
           ) : (
-            <pre className="mcp-code-block">{renderJsonTokens(clientConfig)}</pre>
+            <CodeBlock lang="json" text={clientConfig} />
           )}
           {onboardingSecret ? (
             // 从一次性明文弹层「去客户端接入」过来时，这一段与「下载配置」写出的文件里
@@ -5485,9 +5480,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </div>
                 <div className="mcp-audit-detail-grid">
                   <span>收窄前</span>
-                  <pre className="mcp-code-block">{scopePreviewModel.configBefore || '—'}</pre>
+                  <CodeBlock lang="properties" text={scopePreviewModel.configBefore || '—'} />
                   <span>收窄后</span>
-                  <pre className="mcp-code-block">{scopePreviewModel.configAfter || '—'}</pre>
+                  <CodeBlock lang="properties" text={scopePreviewModel.configAfter || '—'} />
                 </div>
                 <div className="mcp-actions-row">
                   <span className="mcp-field-label">字段裁决（这个组合下露不露、为什么）</span>
@@ -7204,7 +7199,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                               resourceKey/keyword → 资源中心（q）；规则表见 ARG_LINK_RULES，
                               其它工具/其它参数仍是纯着色文本。renderArgsDigest 内部沿用
                               prettyArgsDigest + jsonLineTokens，零双套分词。 */}
-                          <pre className="mcp-code-block">{renderArgsDigest(call.argsDigest, argLinks?.values ?? [], openArgLink, argLinkLabel)}</pre>
+                          <CodeBlock>{renderArgsDigest(call.argsDigest, argLinks?.values ?? [], openArgLink, argLinkLabel)}</CodeBlock>
                         </>
                       ) : null}
                       <div className="mcp-actions-row">
@@ -7607,7 +7602,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </summary>
               <div className="mcp-details-body">
                 <span className="mcp-field-label">HTTP（Cursor / VS Code / TRAE 等）</span>
-                <pre className="mcp-code-block">{renderJsonTokens(JSON.stringify({
+                <CodeBlock lang="json" text={JSON.stringify({
                   mcpServers: {
                     infrastructure: {
                       type: 'http',
@@ -7615,9 +7610,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       headers: { Authorization: `Bearer ${secretModal.secret}` },
                     },
                   },
-                }, null, 2))}</pre>
+                }, null, 2)} />
                 <span className="mcp-field-label">stdio 桥（只支持 stdio 的客户端）</span>
-                <pre className="mcp-code-block">{renderJsonTokens(JSON.stringify({
+                <CodeBlock lang="json" text={JSON.stringify({
                   mcpServers: {
                     infrastructure: {
                       command: 'node',
@@ -7628,7 +7623,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       },
                     },
                   },
-                }, null, 2))}</pre>
+                }, null, 2)} />
               </div>
             </details>
             <div className="mcp-actions-row mcp-actions-end">

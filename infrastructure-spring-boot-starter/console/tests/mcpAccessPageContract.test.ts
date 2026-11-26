@@ -294,7 +294,7 @@ test('示例调用要跟着选中的动作走，且只有一份 JSON', () => {
   assert.match(page, /copyText\(JSON\.stringify\(sampleCall, null, 2\), '示例 JSON'\)/, '复制按钮没有用同一份示例');
   // 2026-11-20：<pre> 升级为 JSON 着色渲染（renderJsonTokens 分词 + infra-ddl-token-*），
   // 意图不变——仍然只 stringify 这**同一份** sampleCall，不允许第二份手拼 JSON。
-  assert.match(page, /<pre className="mcp-code-block">\{renderJsonTokens\(JSON\.stringify\(sampleCall, null, 2\)\)\}/, '<pre> 没有用同一份示例');
+  assert.match(page, /<CodeBlock lang="json" text=\{JSON\.stringify\(sampleCall, null, 2\)\} \/>/, '示例代码块没有用共享 CodeBlock（同一份示例）');
 });
 
 test('「定位密钥」不许在台帐里找不到 key 时静默跳转', () => {
@@ -319,7 +319,7 @@ test('客户端接入：片段必须排在元数据之前，且完整面不再�
   // 窗口 3000→5000（2026-11-20）：片段区新增 snippet==='ui' 的步骤小卡分支后，
   // mcp-code-block（pre）与「配置路径」之间多了整段三元，3000 已罩不住配置路径行。
   const section = page.slice(sectionStart, sectionStart + 5000);
-  const preIdx = section.indexOf('mcp-code-block');
+  const preIdx = section.indexOf('<CodeBlock');
   const pathIdx = section.indexOf('mcp-detail-label">配置路径');
   const toggleIdx = section.indexOf('aria-label="工具面"');
   assert.ok(preIdx > 0 && pathIdx > 0 && toggleIdx > 0, '详情区块结构变了，请同步这条守卫');

@@ -35,11 +35,13 @@ test('JSON 着色：分词用 config-center 的 jsonLineTokens，着色复用 in
   assert.match(page, /token\.kind === 'plain'[\s\S]{0,80}?<React\.Fragment/, 'plain token 应走无类 Fragment');
 });
 
-test('JSON 着色：四个 mcp-code-block 全部走分词渲染，不允许再出现裸文本 JSON 块', () => {
-  const wrapped = page.match(/<pre className="mcp-code-block">\{renderJsonTokens\(/g) ?? [];
-  assert.ok(wrapped.length >= 4, `走分词渲染的代码块只有 ${wrapped.length} 处，应为 4（02 示例 / 03 配置 / 明文弹窗两段）`);
-  assert.doesNotMatch(page, /mcp-code-block">\{JSON\.stringify/, '仍有 mcp-code-block 直接渲染 JSON.stringify 单色文本');
-  assert.doesNotMatch(page, /mcp-code-block">\{clientConfig\}/, '03 客户端配置块仍是单色整块文本');
+test('JSON 着色：全部 JSON 代码块走共享 CodeBlock（分词在组件内，页面不再自拼）', () => {
+  // 2026-11-26：容器与词法收进 CodeBlock（同一 token 类 infra-ddl-token-*）；
+  // 页面只需声明 lang="json"，不允许再出现直接渲染 JSON.stringify 的单色块。
+  const wrapped = page.match(/<CodeBlock lang="json"/g) ?? [];
+  assert.ok(wrapped.length >= 4, `走共享 CodeBlock 的 JSON 块只有 ${wrapped.length} 处，应为 4（02 示例 / 03 配置 / 明文弹窗两段）`);
+  assert.doesNotMatch(page, /className="mcp-code-block"/, '仍有私有代码块容器');
+  assert.doesNotMatch(page, /<pre[^>]*>\{clientConfig\}/, '03 客户端配置块仍是单色整块文本');
 });
 
 test('审计排障包标签/值分色：奇数子项（标签）降 tertiary，对齐 sources.css 的 dt/dd 范式', () => {

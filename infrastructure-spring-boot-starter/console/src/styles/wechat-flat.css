@@ -1693,3 +1693,18 @@ body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { b
 /* 表头高度对齐：审计网格表头此前 27px，antd 表头 40px——同类数据两种头高。
    统一到 40px（含排序按钮/调宽柄的垂直居中），不改行高（行高由数据密度决定）。 */
 body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items: center; }
+
+/* 2026-11-26 只读代码块统一（CodeBlock）：MCP JSON / 来源 properties 契约此前各有一套
+   容器（10×12 无边框 tag 字阶 vs 12×12 有边框 group 字阶）。基座收成一份；页面只留
+   max-height/展开态等布局修饰。词法着色共用 infra-ddl-token-*（属性键/分隔符/值三档）。 */
+body .infra-console-shell .console-code-block { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border: 1px solid var(--qh-border); border-radius: var(--infra-radius-lg); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); overflow: auto; max-width: 100%; }
+body .infra-console-shell .console-code-block.is-wrap { white-space: pre-wrap; word-break: break-word; }
+body .infra-console-shell .console-code-block::-webkit-scrollbar { height: 6px; width: 6px; }
+body .infra-console-shell .console-code-block::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--infra-radius-circle); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+body .infra-console-shell .console-code-block:hover::-webkit-scrollbar-thumb { background: var(--qh-border); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+body .infra-console-shell .console-code-block::-webkit-scrollbar-track { background: transparent; }
+body .infra-console-shell .console-code-line { display: block; }
+body .infra-console-shell .console-code-line.is-comment { color: var(--qh-text-tertiary); }
+body .infra-console-shell .infra-ddl-token-key { color: var(--qh-text-secondary); }
+body .infra-console-shell .infra-ddl-token-punct { color: var(--qh-text-tertiary); }
+body .infra-console-shell .infra-ddl-token-val { color: var(--qh-primary); }

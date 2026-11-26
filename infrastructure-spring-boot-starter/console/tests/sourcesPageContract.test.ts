@@ -89,7 +89,7 @@ test('折行开关默认不折（yml 层级靠缩进表达），状态记忆', (
     /localStorage\.getItem\('infra\.sources\.wrapLines\.v1'\)==='1'/,
     '折行默认不是「只有显式记忆才折」——默认必须不折',
   );
-  assert.match(packed, /whiteSpace:contractWrapped\?'pre-wrap':'pre'/, '折行切换语义丢了');
+  assert.match(packed, /wrap=\{contractWrapped\}/, '折行切换语义丢了（应传给共享 CodeBlock 的 wrap）');
   assert.match(packed, /aria-pressed=\{contractWrapped\}/, '折行开关缺 aria-pressed（读屏不知道它是开关）');
 });
 
@@ -228,33 +228,25 @@ test('截断 title 三处补全：来源名（内容错位修复）/ 契约栏�
   );
 });
 
-test('契约/草稿 yml 着色：逐行 classifyConfigLine，token 三段 + 注释弱化，不破坏折行', () => {
-  // 分词器必须复用 config-center 的纯函数（跨 feature import 是刻意决策：勿下沉勿复制——
-  // 复制一份分词器就是第二真相源）
-  assert.match(
-    page,
-    /import \{ classifyConfigLine \} from '\.\.\/features\/config-center\/configLineTokenize'/,
-    '没复用 classifyConfigLine',
+test('契约/草稿 yml 着色：分词器唯一（CodeBlock 复用 classifyConfigLine）', () => {
+  // 2026-11-26：页面不再内联行渲染器（ContractCodeLines 退役）；容器与三段着色
+  // 收进共享 CodeBlock —— 分词器仍是 config-center 的纯函数，不得复制第二份。
+  const component = readFileSync(
+    new URL('../src/components/console/CodeBlock.tsx', import.meta.url),
+    'utf8',
   );
-  assert.match(page, /const token = classifyConfigLine\(line\);/, '行渲染没走纯函数分类');
-  for (const anchor of ['sources-code-line', 'sources-code-key', 'sources-code-eq', 'sources-code-val']) {
-    assert.ok(page.includes(anchor), `着色渲染缺 token 类 ${anchor}`);
-  }
-  // 两个 pre（契约 + 草稿）都走同一渲染组件；错误态仍给纯文案（提示语不是配置）
-  assert.match(page, /<ContractCodeLines code=\{selected\.contract\} \/>/, '契约 pre 没走着色渲染');
-  assert.match(
-    page,
-    /draftError \? '（先修正上面的问题，再复制）' : <ContractCodeLines code=\{draftToYaml\(/,
-    '草稿 pre 没走着色渲染',
-  );
-  // 折行不被着色破坏：white-space 仍只由 pre 的内联 style 决定（行 span 不自带折行语义）
-  assert.match(page, /whiteSpace: contractWrapped \? 'pre-wrap' : 'pre'/);
-  // 样式侧：值主色/注释与分隔符最弱——token 与 config-center 的 cc-val/cc-eq 同族
-  assert.match(css, /\.sources-code-val\{color:var\(--qh-primary\)\}/, '值不是主色');
-  assert.match(css, /\.sources-code-key\{color:var\(--qh-text-secondary\)\}/, '键不是中性灰');
-  assert.match(css, /\.sources-code-eq\{color:var\(--infra-text-tertiary\)\}/, '分隔符不是最弱档');
-  assert.match(css, /\.sources-code-line\.is-comment\{color:var\(--infra-text-tertiary\)\}/, '注释没有弱化');
-  assert.match(css, /\.sources-code-line\{display:block\}/, '行 span 不承担换行职责会丢行结构');
+  assert.match(component, /classifyConfigLine/, '共享 CodeBlock 没复用 classifyConfigLine');
+  assert.match(page, /<CodeBlock[\s\S]{0,200}?text=\{selected\.contract\}/, '契约块没走共享 CodeBlock');
+  assert.match(page, /lang="properties"/, '契约块没声明 properties 词法');
+  // 两处（契约 + 草稿）同一组件；错误态仍给纯文案（提示语不是配置）
+  assert.match(page, /plain=\{!!draftError\}/, '草稿错误态没有走纯文本分支');
+  // 样式侧：三段 token 收编到共享类（infra-ddl-token-key/punct/val），值主色/键中性
+  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  assert.match(css, /\.infra-ddl-token-key \{ color: var\(--qh-text-secondary\); \}/, '键不是中性灰');
+  assert.match(css, /\.infra-ddl-token-punct \{ color: var\(--qh-text-tertiary\); \}/, '分隔符不是最弱档');
+  assert.match(css, /\.infra-ddl-token-val \{ color: var\(--qh-primary\); \}/, '值不是主色');
+  assert.match(css, /\.console-code-line\.is-comment \{ color: var\(--qh-text-tertiary\); \}/, '注释没有弱化');
+  assert.match(css, /\.console-code-line \{ display: block; \}/, '行 span 不承担换行职责会丢行结构');
 });
 
 test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary，无 JS 状态）', () => {
