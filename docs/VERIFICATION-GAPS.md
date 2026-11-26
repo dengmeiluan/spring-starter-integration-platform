@@ -87,3 +87,24 @@
 
 > 与 `CONTRIBUTING.md` §8 第八条纪律、`docs/DESIGN-SYSTEM.md` §10.18/§10.20 是一套：
 > 那几条说的是**别把不可靠的测量当证据**，这条说的是**别把没测的当测过**。
+
+## 2026-11-26 生产会话闭环与剩余缺口（本轮增删）
+
+已关闭（生产实测，见 FULL-STACK-AUDIT §6）：
+- ~~MCP `prompts/get` 正文未读回~~ → 9 份 prompt 全部在 114–147ms 读回，字符数入表；
+- ~~异步任务无续传/不可取消~~ → `-32004 + taskId + tasks/get`，`notifications/cancelled`
+  后 1s 内 `CANCELLED`（生产 census 实测）；
+- ~~工具面未逐动作核对~~ → tools/list 23 动作（connections 10 / resources 13）与注册表一致；
+- ~~DBX 导出未实测~~ → `dbx-config` 528ms，默认 `scope=non-production` 并回报
+  `omittedProduction`（生产坐标不外泄的默认档）。
+
+仍缺（不装已验）：
+- **生产控制台「刷新陈旧」真实点击**：已用管理员 JWT 打开生产页面并记录降级错误条，但点击
+  发生在宿主 PG 楔死窗口（见 FULL-STACK-AUDIT §6 事故段），必然失败，**未执行**；恢复后补验。
+- **生产 2s 门禁**：楔死窗口内页面 7.3s（4 读并发 × 5s statement_timeout），归因在共享
+  PolarDB（他人 schema 8.6h 锁堆积）。实例恢复后必须复跑 verify-load-budget + 本页 §6 抽样。
+- **生产写拒绝的第二种形态**：本轮只验到「confirm 缺失」与「环境=prod」；`ALLOW_WRITE=false`
+  key 带 confirm 的正写负控未在 2.0.169 复验（2.0.129 曾验，版本已前进）。
+- **表结构/索引/分区/消费者/Redis-key/Nacos 对比等按题面抽样**：受同一窗口阻塞，仅
+  `census`/`verification-history`/`dbx-config` 跑通；`resources.get/related/search` 全部
+  转异步后无结果可读。恢复后按「每类中间件一条测试连接」补验（用户口径：只用测试域连接）。

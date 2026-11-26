@@ -537,3 +537,40 @@ brand-identity 的「对比度实测」落到 960/898 节点 0 不达标。
 - 微信内置浏览器（X5/WKWebView）的字体、安全区与手势——当前只覆盖 Chrome/Edge。
 - 2 秒门禁是**本机 preview/合成数据**实测；生产真实后端需在宿主环境复测（尤其大目录首查与跨公网 MCP）。
 - 批量写端点已由 REST/前端 API 封装覆盖，但尚未接入 MCP 工具册（见 §2 最后两项）。
+
+## 6. 2026-11-26 生产实测：MCP 闭环复验 + 宿主 PG 楔死事故（诚实记录）
+
+本轮全部证据取自 quotehub 生产（2.0.169，appVersion 20261126.005156）。**除下述事故窗口外，
+未重启进程、未改生产配置**；临时只读 key 全部走「本地签发管理员 JWT → 控制台 API 建 key →
+用后 revoke → 复查 keyword 0 条 active」。生产 `.env` 中的一行一次性质询 key 已随 2.0.169
+回滚清除（marker 计数 0），`.env.verifybak` 已删除，22 个滞留的 `springboot.sh` 包装进程已清理；
+app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverInfo 2.0.169。
+
+| 验证项 | 实测 | 结论 |
+|---|---|---|
+| tools/list | 125ms，`infra_connections` 10 动作 + `infra_resources` 13 动作 | 工具面 = 23 动作 |
+| prompts/list + prompts/get×9 | 114–147ms，字符数 250/297/433/469/362/1606/650/741/1273 | 9 份 AI 操作手册全部可读回 |
+| ASYNC_ACCEPTED | search/sources/census/refresh-stale 达 2s 软预算即回 `-32004` + `taskId` + `resumeMethod=tasks/get` + `hardCeilingMs=180000` | 3 分钟硬断口径在场 |
+| tasks/get | 69–114ms；`RUNNING` 期带 `retryAfterMs` | 续传通道可用 |
+| **客户端取消** | census 转异步 → `notifications/cancelled(requestId)`（HTTP 202 空体）→ 1s 内 `tasks/get` = **CANCELLED**，带 `errorCode`/`error` | 用户点名项闭环 |
+| 负控①生产环境 | `refresh-stale environments=["prod"]` → `-32003 FORBIDDEN`（只读观测负责生产，触发侧不接受 prod） | 生产写永不越过 |
+| 负控②写动作 | 非 dryRun 缺 `confirm=true` → `-32602`；revoke 后同 token → `UNAUTHORIZED` | 写门禁与吊销链路有效 |
+| 能力抽验 | `connections.list` 214 条 / 229ms；`instances` 224ms（带 `fromCache/cacheExpiresAt`）；`census` 153ms；`verification-history` 133ms；**`dbx-config` 528ms 且默认 `scope=non-production`（生产行 omittedProduction 计数）** | 连接/清册/DBX 导出链路可用 |
+| 页面真实会话 | 用管理员 JWT 注入 `quote-hub-admin-auth` 打开生产控制台 → 资源中心在事故窗口内显示两处**行内诚实错误**（「目录统计加载失败（数据存储暂时不可用…DATA_STORE_UNAVAILABLE · HTTP 500），点击重试」/「连接列表加载失败…」） | 降级态不装死、不空白；**「刷新陈旧」点击未执行**（DB 楔死窗口内必然失败，留待恢复后补验） |
+
+### 事故：共享 PolarDB 被他人 schema 楔死（不是应用缺陷）
+
+同一窗口的只读 PG 诊断（JDBC，`SET default_transaction_read_only=on`）实证：
+
+- `announcement_chunk.document_chunk_v2` 的 INSERT/BM25 SELECT 与 autovacuum **卡在
+  `LWLock: BufferContent` 已达 30,962s（≈8.6h）**，排队者持有 `transactionid ShareLock` 等待；
+  另有 `merging` 进程同锁等待约 8.6h（`SLRURead` 3,939s）；一条外部长事务 `xact` 10,680s。
+- 实例级后果：连 `select version()`、`information_schema.columns`、`pg_stat_all_tables`
+  都会 4s 超时；应用侧 5s statement_timeout 被磨满 → 控制台 4 个读请求并发各等 5s，
+  页面 7.3s 才出错误条（**>2s 是真，但归因是宿主容量/锁**）。
+- 我们自己的库也已偏胖（历史写脉冲遗留）：`infra_resource_catalog` 18GB（est 1.4M 行 vs 在线
+  search_doc 49,179 行）、`infra_resource_structure_snapshot` 7.3GB、`search_doc` 1.96GB；
+  待实例恢复后按「保留策略 + VACUUM/ANALYZE」处置（**不在楔死窗口内动 DDL/维护**）。
+- 处置边界：楔死发生在**他人 schema**，杀会话/重启实例属跨团队破坏性动作，本仓不执行；
+  应用侧缓解由并行会话 2.0.172–182 承担（写脉冲治理、摘要持久化、扫描窗口陈旧先回、
+  MCP 搜索缓存）。**2s 门禁在此窗口内不成立，恢复后必须复跑。**
