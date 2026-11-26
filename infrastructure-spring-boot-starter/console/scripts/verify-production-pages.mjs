@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * 生产（或任意已部署宿主）控制台的**真实浏览器 2s 门禁**（2026-11-27）。
+ *
+ * <p>为什么需要单独一条：`verify:load-budget` 跑的是本地 preview（mock 数据），
+ * 证明不了「真实宿主 + 生产数据量」下的就绪时间；而用户对全站的要求是
+ * **所有页面加载与下一步交互 ≤2s**。本脚本以管理员会话 JWT 打开已部署控制台，
+ * 用真实数据量测六页就绪与一个代表性交互。
+ *
+ * <p>判据（先自证，再断言）：
+ * <ul>
+ *   <li>就绪 = 路由**真实内容件**出现（表格行 / 目录行 / MCP 工具组计数），
+ *       不是「body 有字」——空态与骨架都不算就绪；</li>
+ *   <li>六页 × 1440/390 两档，逐条计时 ≤ budget（默认 2000ms）；</li>
+ *   <li>交互样例：MCP 切「工具目录」→ `.mcp-tool-row` 出现（同样 ≤ budget）。</li>
+ * </ul>
+ *
+ * <p>用法（宿主 7788 在隧道 17888 后面时）：
+ * <pre>
+ *   PROD_CONSOLE_TOKEN=&lt;jwt&gt; node scripts/verify-production-pages.mjs \
+ *     --base http://127.0.0.1:17888/quotehub/infrastructure-console/index.html
+ * </pre>
+ * token 走环境变量（不进 ps 命令行）；也接受 `--token`。
+ *
+ * <p>注意：JWT 是**宿主管理员会话令牌**，与 MCP API key 不同；本脚本只读页面。
+ */
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const argOf = (name, fallback) => {
+  const i = process.argv.indexOf('--' + name);
+  return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
+};
+const BASE = argOf('base', process.env.PROD_CONSOLE_URL || '');
+const TOKEN = argOf('token', process.env.PROD_CONSOLE_TOKEN || '');
+const BUDGET = Number(argOf('budget', '2000'));
+if (!BASE || !TOKEN) {
+  console.error('需要 --base <console index.html URL> 与 PROD_CONSOLE_TOKEN/--token（管理员会话 JWT）');
+  process.exit(2);
+}
+
+const ROUTES = [
+  ['connections', () => document.querySelectorAll('tbody tr.ant-table-row').length > 0],
+  ['resource-locator', () => document.querySelectorAll('tbody tr.ant-table-row').length > 0],
+  ['platform-links', () => document.querySelectorAll('.platform-link-card, tbody tr.ant-table-row').length > 0],
+  ['sources', () => document.querySelectorAll('.sources-row').length > 0],
+  ['config-center', () => document.querySelectorAll('.config-center-row').length > 0],
+  // MCP 没有表格：真实内容件是「工具组/客户端」计数已就位（0 组 = 未加载完，不算就绪）。
+  ['mcp', () => {
+    const t = (document.body.innerText || '').replace(/\s+/g, ' ');
+    return /工具组/.test(t) && /客户端/.test(t) && !/工具目录\s*0/.test(t);
+  }],
+];
+const VIEWPORTS = [[1440, 900], [390, 844]];
+
+const results = [];
+const record = (name, ok, detail = '') => {
+  results.push({ name, ok });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+};
+const waitReady = async (page, predicate, budgetMs) => {
+  const started = Date.now();
+  for (let i = 0; i < budgetMs / 50; i += 1) {
+    if (await page.evaluate(predicate).catch(() => false)) return Date.now() - started;
+    await page.waitForTimeout(50);
+  }
+  return -1;
+};
+
+const browser = await chromium.launch();
+try {
+  for (const [width, height] of VIEWPORTS) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    await context.addInitScript((token) => {
+      localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token }, version: 0 }));
+    }, TOKEN);
+    const page = await context.newPage();
+    for (const [route, predicate] of ROUTES) {
+      await page.goto(`${BASE}?vp=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
+      const ms = await waitReady(page, predicate, BUDGET);
+      record(`${route}@${width}`, ms >= 0 && ms <= BUDGET, ms < 0 ? `超 ${BUDGET}ms 未就绪` : `${ms}ms`);
+    }
+    await context.close();
+  }
+  // 交互样例：MCP 切「工具目录」→ 工具行出现。
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript((token) => {
+    localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token }, version: 0 }));
+  }, TOKEN);
+  const page = await context.newPage();
+  await page.goto(`${BASE}?vp=action#/mcp`, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => new Promise((resolve) => {
+    const tick = () => (document.querySelectorAll('.mcp-rail-item').length >= 5 ? resolve() : setTimeout(tick, 50));
+    tick();
+  }));
+  const started = Date.now();
+  await page.evaluate(() => {
+    const target = [...document.querySelectorAll('.mcp-rail-item')]
+      .find((item) => /工具目录/.test(item.innerText || ''));
+    if (target) target.click();
+  });
+  let ms = -1;
+  for (let i = 0; i < BUDGET / 50; i += 1) {
+    if (await page.evaluate(() => document.querySelectorAll('.mcp-tool-row').length > 0).catch(() => false)) {
+      ms = Date.now() - started;
+      break;
+    }
+    await page.waitForTimeout(50);
+  }
+  record('MCP 切「工具目录」出工具行', ms >= 0 && ms <= BUDGET, ms < 0 ? '未出现' : `${ms}ms`);
+  await context.close();
+} finally {
+  await browser.close();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n=== 生产页面 2s 门禁：${results.length - failed.length}/${results.length} 通过（预算 ${BUDGET}ms） ===`);
+if (failed.length) {
+  failed.forEach((r) => console.log(`  - ${r.name}`));
+  process.exitCode = 1;
+}

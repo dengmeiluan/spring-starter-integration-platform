@@ -69,7 +69,8 @@
     "verify:error-state": "node scripts/verify-error-state.mjs",
     "verify:verify-cancel": "node scripts/verify-verify-cancel.mjs",
     "verify:breakpoints": "node scripts/verify-breakpoints.mjs",
-    "verify:instances": "node scripts/verify-connections-instances.mjs"
+    "verify:instances": "node scripts/verify-connections-instances.mjs",
+    "verify:prod-pages": "node scripts/verify-production-pages.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **74** 个脚本，其中 **0** 个缺头注释。
+共 **75** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -69,6 +69,7 @@
 | `verify-original-goal.mjs` | 目标自检：逐条核验原始需求的证据（只读，不改任何文件）。 | — |
 | `verify-pages-render.mjs` | 页面真能渲染守卫（2026-11-14） | Chrome / 自动起预览站 |
 | `verify-prefs-persist.mjs` | 「可设置」持久化门禁（2026-11-24 v3.17）。 | Chrome |
+| `verify-production-pages.mjs` | 生产（或任意已部署宿主）控制台的真实浏览器 2s 门禁（2026-11-27）。 | 宿主在跑 |
 | `verify-quotehub-embed.mjs` | quotehub 嵌入体验验收（2026-11-23 v3.2）。 | Chrome |
 | `verify-reachability-bite.mjs` | 可达性守卫的破坏自检：guardsBite.test.ts 只能跑 node 测试文件， | — |
 | `verify-reachability.mjs` | 可达性检查的自包含入口：自己起预览站 + 自己起 headless Chrome，跑完再收拾干净。 | Chrome / 自动起预览站 |
