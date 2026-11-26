@@ -612,9 +612,17 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
     页面的来源清单可直接据此补凭据/开白名单。
 - **来源清单页实测**：`#/sources` 渲染 108 行，页面直接呈现「失败/部分」状态
   （1440 截图留档 `_sources-scan-1440.png`）；console 契约 **2557/0**。
-  **口径诚实性待办**：`nextAttemptAt` 只是退避输入，不代表「一小时后一定重试」
-  ——生产源的实际扫描节奏受 daily 全量窗口与 production-observation 白名单约束，
-  页面/文档应避免把它读成承诺。
+  **口径诚实性（2.0.222 已收口）**：`nextAttemptAt` 只是退避输入，不代表「一小时后
+  一定重试」——生产源的实际扫描节奏受 daily 全量窗口与 production-observation 白名单
+  约束。页面 hover 现显式说明「退避时刻仅供参考」，契约测试钉住该文案。
+- **MCP 面清点（带 key 的 prompts/resources 视角）**：`tools/list` 3 个（按 key 作用域）、
+  `prompts/list` **9 条**（where-available / compare-environments / production-change-risk /
+  troubleshoot-connection / locate-resource / **inspect-data-metadata**（明确覆盖
+  「实例归属/数据量/结构索引/Topic 分区与消费者在线/Redis key 存在与类型」）/
+  connection-inventory / export-to-dbx / metadata-freshness）、`resources/list` 2 个——
+  用户列举的提问范式均有既定入口，无需新增 prompt。
+  探针教训：key 的 `allowedTools` 写不存在的工具名会让签发静默失败（后续 401
+  「缺少或无效的 MCP 访问令牌」）——census 类探针要先断言 secret 非空。
 - **diff 脱敏复核**：受限凭据档 key（credentialScope=endpoint）调用 `config.diff`，
   `*_passwd` 行值实测为 `******`（六星形状核验，未回显原文）——`maskedDiff` 在测试域
   同样生效，上一轮「diff 会漏密码」的担忧撤销，不另改代码。
