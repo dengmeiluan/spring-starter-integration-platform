@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -378,6 +379,30 @@ class McpConnectionCensusActionTest {
             McpToolInvoker.censusCacheTtlMs = oldTtl;
             McpToolInvoker.censusCacheStaleMs = oldStale;
         }
+    }
+
+    /**
+     * 2.0.188：快照发布窗口内 connections.list 会瞬时看到 0 行——这种「假空清册」
+     * 不得入 15s/5min 缓存（生产实测曾把 0 行旧值端给调用方 5 分钟）。
+     */
+    @Test
+    void emptyCensusIsNotCached() {
+        stubRows();
+        McpToolInvoker invoker = invoker();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> first = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view"), "infra_connections", "census", args());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> second = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view"), "infra_connections", "census", args());
+
+        verify(connections, times(2)).list(any());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> meta = (Map<String, Object>) second.get("cache");
+        assertEquals(Boolean.FALSE, meta.get("hit"), "空清册不得命中缓存");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) first.get("summary");
+        assertEquals(0L, ((Number) summary.get("totalConnections")).longValue());
     }
 
     @Test

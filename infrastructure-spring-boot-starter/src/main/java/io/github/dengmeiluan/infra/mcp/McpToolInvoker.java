@@ -2273,6 +2273,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 @SuppressWarnings("unchecked")
                 Map<String, Object> payload = (Map<String, Object>) connectionCensus(principal, args);
+                if (isEmptyCensus(payload)) {
+                    // 快照发布窗口内 connections.list 会瞬时看到 0 行；这种瞬时形态不入缓存，
+                    // 否则 5 分钟旧值窗口会把「假空清册」端给调用方（2026-11-26 生产实测）。
+                    return withCensusCacheMeta(payload, false, false, 0L);
+                }
                 long created = System.currentTimeMillis();
                 if (censusCache.size() >= CENSUS_CACHE_MAX) {
                     for (Map.Entry<String, CachedCensus> entry : censusCache.entrySet()) {
@@ -2403,6 +2408,19 @@ public class McpToolInvoker implements McpToolDispatcher {
                             ? sorted((java.util.Collection<?>) value) : String.valueOf(value));
         }
         return builder.toString();
+    }
+
+    /** 空清册（0 连接且未截断）= 疑似快照发布窗口的瞬时形态，不作为可缓存结果。 */
+    private static boolean isEmptyCensus(Map<String, Object> payload) {
+        Object summary = payload == null ? null : payload.get("summary");
+        if (!(summary instanceof Map)) {
+            return false;
+        }
+        Map<?, ?> values = (Map<?, ?>) summary;
+        Object total = values.get("totalConnections");
+        Object truncated = values.get("truncated");
+        return total instanceof Number && ((Number) total).longValue() == 0L
+                && !Boolean.TRUE.equals(truncated);
     }
 
     private static String sorted(java.util.Collection<?> values) {
