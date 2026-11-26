@@ -102,7 +102,8 @@ test('W6 批1·双击复位：三处手柄双击回默认宽（与键盘 Home �
     const at = page.indexOf(`const ${handler} = useCallback`);
     assert.ok(at > 0, `缺键盘处理函数 ${handler}`);
     const slice = page.slice(at, at + 900);
-    assert.match(slice, /event\.key === 'Home'[\s\S]{0,80}?Width\(.*_DEFAULT_WIDTH\)/, `${handler} 缺 Home 复位`);
+    // 2026-11-27 键盘统一 handleResizeKeydown：Home 复位走 defaultWidth。
+    assert.match(slice, /defaultWidth: [A-Z_]+_DEFAULT_WIDTH,/, `${handler} 缺 Home 复位`);
   }
 });
 
@@ -111,9 +112,10 @@ test('W6 批1·键盘调宽：←/→ ±16、Shift ±48，方向与检查器手�
     const at = page.indexOf(`const ${handler} = useCallback`);
     const slice = page.slice(at, at + 1100);
     assert.ok(page.includes(`onKeyDown={${handler}}`), `手柄没有绑键盘处理 ${handler}`);
-    assert.match(slice, /const step = event\.shiftKey \? 48 : 16;/, `${handler} 缺键盘步长（±16 / Shift ±48）`);
-    // 右栏宽手柄：← 是加宽（delta 取正）——「箭头 = 手柄几何移动」的既有惯例，防被改反
-    assert.match(slice, /const delta = event\.key === 'ArrowLeft' \? step : -step;/, `${handler} 键盘方向被改反`);
+    // 2026-11-27 键盘统一 handleResizeKeydown：步长/方向走 options。
+    assert.match(slice, /step: 16,\s*shiftStep: 48,/, `${handler} 缺键盘步长（±16 / Shift ±48）`);
+    // 右栏宽手柄：← 是加宽（leftDelta +1）——「箭头 = 手柄几何移动」的既有惯例，防被改反
+    assert.match(slice, /leftDelta: 1,/, `${handler} 键盘方向被改反`);
   }
 });
 

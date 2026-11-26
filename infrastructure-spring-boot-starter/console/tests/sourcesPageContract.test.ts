@@ -28,12 +28,13 @@ test('契约栏拖宽三要素：钳制 260~560 / 双击复位 380 / 记忆键 i
   ]) {
     assert.ok(packed.includes(anchor), `缺少常量 ${anchor}（拖宽边界/默认值必须是有名常量，键盘与鼠标共用）`);
   }
-  // 钳制必须双向 min(max())：只钳一头，另一头能把契约栏拖出屏或拖到没有
-  assert.match(
-    packed,
-    /Math\.min\(CONTRACT_RAIL_MAX_WIDTH,Math\.max\(CONTRACT_RAIL_MIN_WIDTH,/,
-    '拖宽钳制不是双向 min(max())——单边钳制会拖出界',
-  );
+  // 钳制必须双向：主机把上下限同时传给统一拖拽工具（工具内 min(max) 双钳）
+  const dragAt = packed.indexOf('startContractResize');
+  assert.ok(dragAt > 0, '找不到 startContractResize');
+  // packed 是「去空白的源码拼串」——区间里按紧凑形态匹配
+  const dragSlice = packed.slice(dragAt, dragAt + 700);
+  assert.match(dragSlice, /minWidth:CONTRACT_RAIL_MIN_WIDTH,/, '拖宽缺下限（单边钳制会拖到没有）');
+  assert.match(dragSlice, /maxWidth:CONTRACT_RAIL_MAX_WIDTH,/, '拖宽缺上限（单边钳制会拖出屏）');
   // 双击复位必须走默认常量（不是另写一个 380 魔数）
   assert.match(
     packed,
@@ -51,19 +52,20 @@ test('契约栏手柄键盘可调宽（ARIA window-splitter 规范，与 ConfigC
   assert.match(packed, /aria-valuemin=\{CONTRACT_RAIL_MIN_WIDTH\}/, '缺 aria-valuemin');
   assert.match(packed, /aria-valuemax=\{CONTRACT_RAIL_MAX_WIDTH\}/, '缺 aria-valuemax');
   assert.match(packed, /aria-valuenow=\{contractWidth\}/, '缺 aria-valuenow（读屏不知道当前宽度）');
-  // ←/→ ±8、Shift ±24；方向语义与鼠标拖拽一致（手柄在契约栏左缘：向左 = 更宽）
-  assert.match(packed, /event\.key==='ArrowLeft'\|\|event\.key==='ArrowRight'/, '缺 ←/→ 方向键调宽');
-  assert.match(packed, /event\.shiftKey\?24:8/, '缺 Shift 加速档（24/8）');
-  assert.match(packed, /event\.key==='ArrowLeft'\?step:-step/, '← 必须加宽——与「向左拖变宽」的鼠标语义同向');
+  // 2026-11-27 键盘统一 handleResizeKeydown：←/→ ±8、Shift ±24、方向（leftDelta +1 =
+  // ← 加宽，与「向左拖变宽」的鼠标语义同向）与钳制常量都经 options 传入。
+  assert.match(packed, /handleResizeKeydown\(event,\{|handleResizeKeydown\(event, \{/, '缺 ←/→ 方向键调宽');
+  assert.match(packed, /step:8,shiftStep:24,|step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档（24/8）');
+  assert.match(packed, /leftDelta:1,|leftDelta: 1,/, '← 必须加宽——与「向左拖变宽」的鼠标语义同向');
   // 键盘钳制必须复用鼠标那对常量（另写一组数字，两边界迟早漂开）
   assert.match(
     packed,
-    /Math\.min\(CONTRACT_RAIL_MAX_WIDTH,Math\.max\(CONTRACT_RAIL_MIN_WIDTH,contractWidth\+delta\)/,
+    /minWidth:CONTRACT_RAIL_MIN_WIDTH,maxWidth:CONTRACT_RAIL_MAX_WIDTH,|minWidth: CONTRACT_RAIL_MIN_WIDTH,\s*maxWidth: CONTRACT_RAIL_MAX_WIDTH,/,
     '键盘调宽没有钳制，或钳制用了独立数字',
   );
   assert.match(
     packed,
-    /event\.key==='Home'[\s\S]{0,140}?setContractWidth\(CONTRACT_RAIL_DEFAULT_WIDTH\)/,
+    /defaultWidth:CONTRACT_RAIL_DEFAULT_WIDTH,|defaultWidth: CONTRACT_RAIL_DEFAULT_WIDTH,/,
     'Home 缺复位默认（应与双击同语义）',
   );
   // ≤1180 单列时手柄不渲染：单列没有可调的第二列，留着只会是一条幽灵间隔

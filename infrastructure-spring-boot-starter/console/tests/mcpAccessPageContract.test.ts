@@ -1617,9 +1617,10 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   assert.match(page, /const RAIL_DEFAULT_WIDTH = 176;/, '缺默认宽度常量');
   assert.match(page, /RAIL_MIN_WIDTH = 140/, '缺最小宽度钳制（140）');
   assert.match(page, /RAIL_MAX_WIDTH = 320/, '缺最大宽度钳制（320）');
+  // 2026-11-27 统一 beginDragResize：钳制经 options（minWidth/maxWidth）传入。
   assert.match(
     page,
-    /Math\.min\(RAIL_MAX_WIDTH, Math\.max\(RAIL_MIN_WIDTH,/,
+    /beginDragResize\(event, \{[\s\S]{0,200}?minWidth: RAIL_MIN_WIDTH,[\s\S]{0,80}?maxWidth: RAIL_MAX_WIDTH,/,
     '拖拽没有钳制在 140~320——过窄会把短名挤没、过宽吃掉台账',
   );
   assert.match(page, /infra\.mcp\.railWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
@@ -1655,11 +1656,14 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   assert.match(page, /aria-valuemin=\{RAIL_MIN_WIDTH\}/, '手柄缺 aria-valuemin');
   assert.match(page, /aria-valuemax=\{RAIL_MAX_WIDTH\}/, '手柄缺 aria-valuemax');
   assert.match(page, /onKeyDown=\{onRailHandleKeyDown\}/, '手柄没有键盘处理函数');
-  // 断言钉在实现本体（← 负向 / → 正向的 delta 行）而不是 guard 组织形态——
-  // 重组 if/return 不该打破守卫，守卫守的是「←/→ 真的在调宽」。
-  assert.match(page, /const delta = event\.key === 'ArrowLeft' \? -step : step;/, '缺 ←/→ 调宽（键盘用户调不了宽度）');
-  assert.match(page, /event\.shiftKey \? 24 : 8/, '缺 Shift 加速步长（±24/±8）');
-  assert.match(page, /event\.key === 'Home'/, '缺 Home 复位（与双击同语义）');
+  // 2026-11-27 键盘统一 handleResizeKeydown：←/→、Shift 加速与 Home 复位经 options。
+  // 守卫守的是「←/→ 真的在调宽、Home 真的复位」，不守 if/return 的组织形态。
+  const railKdAt = page.indexOf('const onRailHandleKeyDown');
+  assert.ok(railKdAt > 0, '找不到 onRailHandleKeyDown');
+  const railKd = page.slice(railKdAt, railKdAt + 900);
+  assert.match(railKd, /handleResizeKeydown\(event, \{/, '缺 ←/→ 调宽（键盘用户调不了宽度）');
+  assert.match(railKd, /step: 8,\s*shiftStep: 24,/, '缺 Shift 加速步长（±24/±8）');
+  assert.match(railKd, /defaultWidth: RAIL_DEFAULT_WIDTH,/, '缺 Home 复位（与双击同语义）');
   // 可聚焦就必有可见焦点环：没有焦点环的可聚焦元素是「能到却看不见」。
   assert.match(css, /\.mcp-rail-handle:focus-visible/, '手柄缺 :focus-visible 可见焦点环');
 });
@@ -2042,7 +2046,10 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
   assert.match(page, /onKeyDown=\{onInspectorHandleKeyDown\}/, '手柄没有键盘处理函数');
   // 检查器在右栏：← 是加宽（delta 取正）——方向与 rail 相反但与「箭头=手柄几何移动」一致。
   // 钉这条是实现本体，防止将来被「统一成 ←收窄」改反。
-  assert.match(page, /const delta = event\.key === 'ArrowLeft' \? step : -step;/, '键盘方向被改反（← 应加宽右栏检查器）');
+  // 2026-11-27 键盘统一 handleResizeKeydown：方向经 leftDelta 传入（+1 = ← 加宽）。
+  const inspKdAt = page.indexOf('const onInspectorHandleKeyDown');
+  assert.ok(inspKdAt > 0, '找不到 onInspectorHandleKeyDown');
+  assert.match(page.slice(inspKdAt, inspKdAt + 900), /leftDelta: 1,/, '键盘方向被改反（← 应加宽右栏检查器）');
   // 宽度经 CSS 变量下发：默认值声明在组件层（var() 引用守卫要求可解析），JSX 只下发取值
   // ——直接内联 gridTemplateColumns 会压过 ≤1024 媒体查询的单列降级。
   assert.match(css, /--mcp-inspector-w: 320px;/, '检查器宽度默认值没有声明在组件层');
@@ -2076,7 +2083,10 @@ test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在�
   assert.match(page, /AUDIT_COL_MIN_WIDTH = 60/, '缺列宽最小钳制（60）');
   assert.match(page, /AUDIT_COL_MAX_WIDTH = 420/, '缺列宽最大钳制（420）');
   // 键盘步长 ±16 / Shift ±48（列宽尺度比 rail 的 ±8/±24 大一档，钉住防漂移）
-  assert.match(page, /const step = event\.shiftKey \? 48 : 16;/, '缺键盘步长（±16 / Shift ±48）');
+  // 2026-11-27 键盘统一 handleResizeKeydown：步长走 options。
+  const auditKdAt = page.indexOf('const onAuditColHandleKeyDown');
+  assert.ok(auditKdAt > 0, '找不到 onAuditColHandleKeyDown');
+  assert.match(page.slice(auditKdAt, auditKdAt + 900), /step: 16,\s*shiftStep: 48,/, '缺键盘步长（±16 / Shift ±48）');
   assert.match(page, /const AUDIT_COL_DEFAULT_WIDTHS = \[120, 110, 140, 64, 64, 110, 120, 64, 90\];/, '默认列宽数组与原 minmax 最小宽不一致');
   // 九列整组打包持久化（JSON 数组），读回逐项过钳制（老载荷越界就地拉回，不整组丢弃）
   assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.auditColWidths\.v1'\)/, '数组载荷没有按 JSON 读回');
@@ -2441,9 +2451,10 @@ test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下�
   const keyDefAt = page.indexOf('const onToolsHandleKeyDown');
   assert.ok(keyDefAt > 0, '找不到 onToolsHandleKeyDown 定义');
   const keySlice = page.slice(keyDefAt, keyDefAt + 900);
-  assert.match(keySlice, /const delta = event\.key === 'ArrowLeft' \? step : -step;/, '键盘方向被改反（← 应加宽右栏详情）');
-  assert.match(keySlice, /const step = event\.shiftKey \? 48 : 16;/, '缺键盘步长（±16 / Shift ±48）');
-  assert.match(keySlice, /event\.key === 'Home'[\s\S]{0,80}setToolsWidth\(TOOLS_DEFAULT_WIDTH\)/, 'Home 缺复位默认');
+  // 2026-11-27 键盘统一 handleResizeKeydown：方向/步长/复位全走 options。
+  assert.match(keySlice, /leftDelta: 1,/, '键盘方向被改反（← 应加宽右栏详情）');
+  assert.match(keySlice, /step: 16,\s*shiftStep: 48,/, '缺键盘步长（±16 / Shift ±48）');
+  assert.match(keySlice, /defaultWidth: TOOLS_DEFAULT_WIDTH,/, 'Home 缺复位默认');
   // 变量下发纪律：默认值声明在 CSS 组件层（内联 gridTemplateColumns 会压过 ≤1024 单列降级）
   assert.match(css, /--mcp-tools-w: 560px;/, '详情栏宽默认值没有声明在组件层');
   assert.match(css, /\.mcp-split-tools \{[^}]*grid-template-columns: minmax\(0, 1fr\) 6px var\(--mcp-tools-w\);/, '分栏模板没有变量化（或缺 6px 手柄列）');

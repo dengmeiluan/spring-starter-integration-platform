@@ -81,6 +81,7 @@ import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { beginDragResize } from '../utils/beginDragResize';
+import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
@@ -912,17 +913,14 @@ const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => 
     });
   }, [widths, setWidth]);
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setWidth(index, defaults[index]);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 48 : 16);
-    setWidth(index, widths[index] + step);
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档，边界由 setWidth 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: widths[index],
+      defaultWidth: defaults[index],
+      step: 16,
+      shiftStep: 48,
+      onChange: (width) => setWidth(index, width),
+    });
   }, [widths, setWidth, defaults]);
   const resetWidth = useCallback((index: number) => setWidth(index, defaults[index]), [setWidth, defaults]);
   return { widths, startResize, onKeyDown, resetWidth };
@@ -1010,21 +1008,16 @@ export default function McpAccessPage() {
     });
   }, [railWidth]);
   const onRailHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-19：键盘调宽——纯拖拽把手柄锁死在鼠标用户身上（兵蚁审查遗留）。
-    // ←/→ ±8px、Shift 加速 ±24px；Home 复位（与双击同一语义 176）。钳制必须复用
-    // RAIL_MIN/MAX 常量，不许键盘路径另写一套边界——两套边界迟早漂移。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setRailWidth(RAIL_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 24 : 8;
-    const delta = event.key === 'ArrowLeft' ? -step : step;
-    setRailWidth(Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, railWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: railWidth,
+      defaultWidth: RAIL_DEFAULT_WIDTH,
+      step: 8,
+      shiftStep: 24,
+      minWidth: RAIL_MIN_WIDTH,
+      maxWidth: RAIL_MAX_WIDTH,
+      onChange: (width) => setRailWidth(width),
+    });
   }, [railWidth]);
   // 04 密钥工作台的读数带收起：与连接页/服务配置页同一实现，本页记自己的偏好键。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
@@ -1074,20 +1067,17 @@ export default function McpAccessPage() {
     });
   }, [inspectorWidth]);
   const onInspectorHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 键盘与拖拽同向（← = 手柄左移 = 加宽）；Shift 加速 ±24；Home 复位 320（与双击同语义）。
-    // 钳制复用同一对 MIN/MAX 常量，不许键盘路径另写一套边界——两套边界迟早漂移。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setInspectorWidth(INSPECTOR_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 24 : 8;
-    const delta = event.key === 'ArrowLeft' ? step : -step;
-    setInspectorWidth(Math.min(INSPECTOR_MAX_WIDTH, Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: inspectorWidth,
+      defaultWidth: INSPECTOR_DEFAULT_WIDTH,
+      step: 8,
+      shiftStep: 24,
+      leftDelta: 1,
+      minWidth: INSPECTOR_MIN_WIDTH,
+      maxWidth: INSPECTOR_MAX_WIDTH,
+      onChange: (width) => setInspectorWidth(width),
+    });
   }, [inspectorWidth]);
 
   /*
@@ -1126,20 +1116,17 @@ export default function McpAccessPage() {
     });
   }, [toolsWidth]);
   const onToolsHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 键盘与拖拽同向（← = 手柄左移 = 详情加宽）；Home 复位 560（与双击同语义）；
-    // 钳制复用同一对常量，不许键盘路径另写一套边界（同检查器手柄裁决）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setToolsWidth(TOOLS_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? step : -step;
-    setToolsWidth(Math.min(TOOLS_MAX_WIDTH, Math.max(TOOLS_MIN_WIDTH, toolsWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: toolsWidth,
+      defaultWidth: TOOLS_DEFAULT_WIDTH,
+      step: 16,
+      shiftStep: 48,
+      leftDelta: 1,
+      minWidth: TOOLS_MIN_WIDTH,
+      maxWidth: TOOLS_MAX_WIDTH,
+      onChange: (width) => setToolsWidth(width),
+    });
   }, [toolsWidth]);
 
   /*
@@ -1200,20 +1187,17 @@ export default function McpAccessPage() {
     });
   }, [overviewSplitWidth]);
   const onOverviewSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 键盘与拖拽同向（← = 手柄左移 = 体检栏加宽）；Home 复位 400（与双击同语义）；
-    // 钳制复用同一对常量，不许键盘路径另写一套边界——两套边界迟早漂移。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? step : -step;
-    setOverviewSplitWidth(Math.min(OVERVIEW_SPLIT_MAX_WIDTH, Math.max(OVERVIEW_SPLIT_MIN_WIDTH, overviewSplitWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: overviewSplitWidth,
+      defaultWidth: OVERVIEW_SPLIT_DEFAULT_WIDTH,
+      step: 16,
+      shiftStep: 48,
+      leftDelta: 1,
+      minWidth: OVERVIEW_SPLIT_MIN_WIDTH,
+      maxWidth: OVERVIEW_SPLIT_MAX_WIDTH,
+      onChange: (width) => setOverviewSplitWidth(width),
+    });
   }, [overviewSplitWidth]);
 
   const CLIENTS_SPLIT_DEFAULT_WIDTH = 640;
@@ -1246,19 +1230,17 @@ export default function McpAccessPage() {
     });
   }, [clientsSplitWidth]);
   const onClientsSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 键盘与拖拽同向（← = 手柄左移 = 详情栏加宽）；Home 复位 640（与双击同语义）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? step : -step;
-    setClientsSplitWidth(Math.min(CLIENTS_SPLIT_MAX_WIDTH, Math.max(CLIENTS_SPLIT_MIN_WIDTH, clientsSplitWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: clientsSplitWidth,
+      defaultWidth: CLIENTS_SPLIT_DEFAULT_WIDTH,
+      step: 16,
+      shiftStep: 48,
+      leftDelta: 1,
+      minWidth: CLIENTS_SPLIT_MIN_WIDTH,
+      maxWidth: CLIENTS_SPLIT_MAX_WIDTH,
+      onChange: (width) => setClientsSplitWidth(width),
+    });
   }, [clientsSplitWidth]);
 
   const SURFACE_SPLIT_DEFAULT_WIDTH = 540;
@@ -1291,19 +1273,17 @@ export default function McpAccessPage() {
     });
   }, [surfaceSplitWidth]);
   const onSurfaceSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 键盘与拖拽同向（← = 手柄左移 = 提示词面加宽）；Home 复位 540（与双击同语义）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? step : -step;
-    setSurfaceSplitWidth(Math.min(SURFACE_SPLIT_MAX_WIDTH, Math.max(SURFACE_SPLIT_MIN_WIDTH, surfaceSplitWidth + delta)));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
+    handleResizeKeydown(event, {
+      currentWidth: surfaceSplitWidth,
+      defaultWidth: SURFACE_SPLIT_DEFAULT_WIDTH,
+      step: 16,
+      shiftStep: 48,
+      leftDelta: 1,
+      minWidth: SURFACE_SPLIT_MIN_WIDTH,
+      maxWidth: SURFACE_SPLIT_MAX_WIDTH,
+      onChange: (width) => setSurfaceSplitWidth(width),
+    });
   }, [surfaceSplitWidth]);
 
   const [auditColWidths, setAuditColWidths] = useState<number[]>(() => {
@@ -1333,19 +1313,16 @@ export default function McpAccessPage() {
     });
   }, [auditColWidths, setAuditColWidth]);
   const onAuditColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 键盘调宽：←/→ ±16、Shift ±48；Home 复位该列默认（与双击同语义，按列独立）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setAuditColWidth(index, AUDIT_COL_DEFAULT_WIDTHS[index]);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? -step : step;
-    setAuditColWidth(index, auditColWidths[index] + delta);
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档。
+    handleResizeKeydown(event, {
+      currentWidth: auditColWidths[index],
+      defaultWidth: AUDIT_COL_DEFAULT_WIDTHS[index],
+      step: 16,
+      shiftStep: 48,
+      minWidth: AUDIT_COL_MIN_WIDTH,
+      maxWidth: AUDIT_COL_MAX_WIDTH,
+      onChange: (width) => setAuditColWidth(index, width),
+    });
   }, [auditColWidths, setAuditColWidth]);
 
   /*
@@ -1380,19 +1357,16 @@ export default function McpAccessPage() {
     });
   }, [keyColWidths, setKeyColWidth]);
   const onKeyColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 键盘调宽：←/→ ±16、Shift ±48（复用审计列步长）；Home 复位该列默认（与双击同语义）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setKeyColWidth(index, KEY_COL_DEFAULT_WIDTHS[index]);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 16;
-    const delta = event.key === 'ArrowLeft' ? -step : step;
-    setKeyColWidth(index, keyColWidths[index] + delta);
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档（复用审计列步长）。
+    handleResizeKeydown(event, {
+      currentWidth: keyColWidths[index],
+      defaultWidth: KEY_COL_DEFAULT_WIDTHS[index],
+      step: 16,
+      shiftStep: 48,
+      minWidth: AUDIT_COL_MIN_WIDTH,
+      maxWidth: AUDIT_COL_MAX_WIDTH,
+      onChange: (width) => setKeyColWidth(index, width),
+    });
   }, [keyColWidths, setKeyColWidth]);
 
   /*

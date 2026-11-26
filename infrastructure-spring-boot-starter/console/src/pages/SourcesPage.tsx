@@ -18,6 +18,7 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { beginDragResize } from '../utils/beginDragResize';
+import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
@@ -527,16 +528,15 @@ export default function SourcesPage() {
       keyboardHint
       onMouseDown={(event) => startDirColResize(event, index)}
       onDoubleClick={() => setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index])}
-      onKeyDown={(event) => {
-        const step = event.shiftKey ? 24 : 8;
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          event.preventDefault();
-          setDirColWidth(index, dirColWidths[index] + (event.key === 'ArrowLeft' ? -step : step));
-        } else if (event.key === 'Home') {
-          event.preventDefault();
-          setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index]);
-        }
-      }}
+      onKeyDown={(event) => handleResizeKeydown(event, {
+        currentWidth: dirColWidths[index],
+        defaultWidth: DIR_COL_DEFAULT_WIDTHS[index],
+        step: 8,
+        shiftStep: 24,
+        minWidth: DIR_COL_MIN_WIDTH,
+        maxWidth: DIR_COL_MAX_WIDTH,
+        onChange: (width) => setDirColWidth(index, width),
+      })}
     />
   );
 
@@ -1108,20 +1108,16 @@ export default function SourcesPage() {
               aria-valuenow={contractWidth}
               onMouseDown={startContractResize}
               onDoubleClick={() => setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH)}
-              onKeyDown={(event) => {
-                const step = event.shiftKey ? 24 : 8;
-                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                  event.preventDefault();
-                  const delta = event.key === 'ArrowLeft' ? step : -step;
-                  setContractWidth(Math.min(
-                    CONTRACT_RAIL_MAX_WIDTH,
-                    Math.max(CONTRACT_RAIL_MIN_WIDTH, contractWidth + delta),
-                  ));
-                } else if (event.key === 'Home') {
-                  event.preventDefault();
-                  setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH);
-                }
-              }}
+              onKeyDown={(event) => handleResizeKeydown(event, {
+                currentWidth: contractWidth,
+                defaultWidth: CONTRACT_RAIL_DEFAULT_WIDTH,
+                step: 8,
+                shiftStep: 24,
+                leftDelta: 1,
+                minWidth: CONTRACT_RAIL_MIN_WIDTH,
+                maxWidth: CONTRACT_RAIL_MAX_WIDTH,
+                onChange: (width) => setContractWidth(width),
+              })}
             />
           ) : null}
 

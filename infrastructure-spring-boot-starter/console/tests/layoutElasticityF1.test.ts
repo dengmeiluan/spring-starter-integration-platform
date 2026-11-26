@@ -78,8 +78,9 @@ test('刀3：来源目录死轨道变量化——容器默认值 + 表头柄 + �
   assert.match(handleSlice, /max=\{DIR_COL_MAX_WIDTH\}/, '柄缺钳制上界');
   assert.match(handleSlice, /width=\{dirColWidths\[index\]\}/, '柄缺当前宽度绑定');
   assert.match(handleSlice, /keyboardHint/, '来源目录柄缺键盘提示挡（←/→ 可调）');
-  assert.match(handleSlice, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长应为 ±8、Shift ±24（契约栏手柄同律）');
-  assert.match(handleSlice, /event\.key === 'Home'/, 'Home 应复位列宽');
+  // 2026-11-27 键盘统一 handleResizeKeydown：步长/复位走 options。
+  assert.match(handleSlice, /step: 8,\s*shiftStep: 24,/, '键盘步长应为 ±8、Shift ±24（契约栏手柄同律）');
+  assert.match(handleSlice, /defaultWidth: DIR_COL_DEFAULT_WIDTHS\[index\]/, 'Home 应复位列宽');
   // 表头容器不得整块 aria-hidden：柄可聚焦，藏在 aria-hidden 里是可达性禁区
   assert.ok(!sources.includes('className="sources-directory-head" aria-hidden="true"'),
     '表头容器不应整块 aria-hidden（列宽柄可聚焦，纯文本格各自 aria-hidden）');

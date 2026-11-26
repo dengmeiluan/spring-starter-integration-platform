@@ -284,9 +284,11 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     // ←/→ ±8、Shift ±24、Home 复位默认，钳制与鼠标拖拽同界（160~520）。
     assert.match(page, /tabIndex=\{0\}[\s\S]{0,120}aria-valuemin=\{160\}/, '手柄缺键盘可达性（tabIndex/valuemin）');
     assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow');
-    assert.match(page, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/, '缺方向键调宽');
-    assert.match(page, /event\.shiftKey \? 24 : 8/, '缺 Shift 加速档');
-    assert.match(page, /event\.key === 'Home'[\s\S]{0,80}setRailWidth\(RAIL_DEFAULT_WIDTH\)/, 'Home 缺复位默认');
+    // 2026-11-27 键盘统一 handleResizeKeydown：←/→、Shift 加速、Home 复位经 options。
+    assert.match(page, /handleResizeKeydown\(event, \{[\s\S]{0,400}?currentWidth: railWidth/, '缺方向键调宽');
+    assert.match(page, /step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档');
+    assert.match(page, /defaultWidth: RAIL_DEFAULT_WIDTH,/, 'Home 缺复位默认');
+    assert.match(page, /minWidth: 160,\s*maxWidth: 520,/, '键盘钳制与鼠标同界（160~520）');
     assert.match(css, /\.cc-rail-handle:focus-visible/, '键盘焦点不可见');
   });
 
@@ -673,8 +675,10 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     const kdAt = pageK12.indexOf('const onCcColHandleKeyDown');
     assert.ok(kdAt > 0, '找不到列宽手柄键盘回调');
     const kd = pageK12.slice(kdAt, kdAt + 700);
-    assert.match(kd, /event\.shiftKey \? 24 : 8/, '缺 ←/→ ±8 与 Shift 加速 ±24');
-    assert.match(kd, /event\.key === 'Home'[\s\S]{0,120}setCcColWidth\(index, CC_COL_DEFAULT_WIDTHS\[index\]\)/, 'Home 缺复位默认');
+    // 2026-11-27 键盘调宽统一到 handleResizeKeydown：步长/复位经 options 传入。
+    assert.match(kd, /step: 8,\s*shiftStep: 24,/, '缺 ←/→ ±8 与 Shift 加速 ±24');
+    assert.match(kd, /defaultWidth: CC_COL_DEFAULT_WIDTHS\[index\]/, 'Home 缺复位默认（defaultWidth）');
+    assert.match(kd, /maxWidth: ccColMaxFor\(index\)/, '键盘调宽缺动态上限');
   });
 
   test('K12：钳制 96–480 读写同界（读回逐项过钳，越界载荷就地拉回）', () => {
@@ -719,7 +723,10 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     assert.match(pageK12, /beginDragResize\(event, \{[\s\S]{0,200}?maxWidth: ccColMaxFor\(index\)/, '拖拽没受动态上限约束（maxWidth 未传）');
     const beginDrag = stripComments(readFileSync(new URL('../src/utils/beginDragResize.ts', import.meta.url), 'utf8'));
     assert.match(beginDrag, /Math\.min\(maxWidth, next\)/, '拖拽工具没有执行 maxWidth 钳制');
-    assert.match(pageK12, /Math\.min\(\s*ccColMaxFor\(index\), ccRenderedWidths\[index\] \+ delta\)/, '键盘调宽没受动态上限约束');
+    // 键盘路径的上限同样经 options 传入（钳制在工具内）
+    const kdAt2 = pageK12.indexOf('const onCcColHandleKeyDown');
+    assert.ok(kdAt2 > 0, '找不到列宽手柄键盘回调');
+    assert.match(pageK12.slice(kdAt2, kdAt2 + 700), /maxWidth: ccColMaxFor\(index\)/, '键盘调宽没受动态上限约束');
   });
 
   test('K12：手柄反馈件与 rail 共享选择器组 + ≤1024 随列头整体隐藏', () => {

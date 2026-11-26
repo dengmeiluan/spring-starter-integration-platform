@@ -38,6 +38,7 @@ import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { beginDragResize } from '../utils/beginDragResize';
+import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { copyWithManualFallback, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
@@ -416,20 +417,15 @@ export default function ConfigCenterPage() {
     });
   }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
   const onCcColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 键盘调宽（cc-rail-handle 同档）：←/→ ±8、Shift ±24；Home 复位该列默认（与双击同语义，按列独立）。
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setCcColWidth(index, CC_COL_DEFAULT_WIDTHS[index]);
-      return;
-    }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return;
-    }
-    event.preventDefault();
-    const step = event.shiftKey ? 24 : 8;
-    const delta = event.key === 'ArrowLeft' ? -step : step;
-    setCcColWidth(index, Math.min(
-      ccColMaxFor(index), ccRenderedWidths[index] + delta));
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）；上限仍按当前列预算。
+    handleResizeKeydown(event, {
+      currentWidth: ccRenderedWidths[index],
+      defaultWidth: CC_COL_DEFAULT_WIDTHS[index],
+      step: 8,
+      shiftStep: 24,
+      maxWidth: ccColMaxFor(index),
+      onChange: (width) => setCcColWidth(index, width),
+    });
   }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
@@ -2849,17 +2845,15 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             aria-valuenow={railWidth}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
-            onKeyDown={(event) => {
-              const step = event.shiftKey ? 24 : 8;
-              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                event.preventDefault();
-                const delta = event.key === 'ArrowLeft' ? -step : step;
-                setRailWidth(Math.min(520, Math.max(160, railWidth + delta)));
-              } else if (event.key === 'Home') {
-                event.preventDefault();
-                setRailWidth(RAIL_DEFAULT_WIDTH);
-              }
-            }}
+            onKeyDown={(event) => handleResizeKeydown(event, {
+              currentWidth: railWidth,
+              defaultWidth: RAIL_DEFAULT_WIDTH,
+              step: 8,
+              shiftStep: 24,
+              minWidth: 160,
+              maxWidth: 520,
+              onChange: (width) => setRailWidth(width),
+            })}
           />
         )}
         {railCollapsed ? (
