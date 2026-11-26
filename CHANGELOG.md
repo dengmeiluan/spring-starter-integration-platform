@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.194/2.0.195 保留清理重排 · 2026-11-26）
+
+- 每小时保留清理首跑（12:05）实测：record 旧快照删除 **54,943 行**一次落地，但同一轮
+  后续的 facet/结构版本清理被大删除挤进 5s 语句超时（按设计只告警、下轮重试）。
+- 清理顺序改为 **facet → structure → record**：廉价阶段先落地，最重的 record 删除放最后
+  （幂等，失败下一小时再来）。
+- 2.0.195 同时随版带上 2.0.193 诚实性修复（存在性检查读库失败不再回「连接不存在」），
+  该修复此前只提交未发布。全量 **4,687/0**；生产 `serverInfo=2.0.195.RELEASE`。
+- 附现场记录：重建 4 张投影表时曾把 PRIMARY KEY 约束降级为普通唯一索引，在全表发布
+  `dbz_publication` 下导致 1,894 次 `replica identity` 写失败；已用
+  `ADD CONSTRAINT … PRIMARY KEY USING INDEX` 恢复并逐表 no-op UPDATE 自证。
+  **今后重建表必须显式保留 PK 约束并复核 `relreplident`。**
+
 ### 修复（2.0.193 诚实性：库打嗝不再伪装成「连接不存在」）
 
 - 生产实测：降级列表给出的 connectionId 调 `infra_connections.related` 时收到
