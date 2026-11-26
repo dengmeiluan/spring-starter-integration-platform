@@ -721,6 +721,18 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   （options 165 / catalog-stats 107 / sources 140 / search 442ms）、platform-links 454ms、
   sources 574ms、config-center 702ms、mcp 512ms——**全部 ≤1s**。
 
+
+### 6.22 2026-11-26 22:14–22:16：主动强扫观测（`POST /refresh-all`）——5 条存量 FAILED 全数脱离
+
+- 触发：`/api/infrastructure/resource-locator/refresh-all`（prod 优先、异步、单飞）→ 约 100s 后
+  观测点从「5 FAILED」变为 **0**：3×ELASTICSEARCH prod 与 qa ES 恢复为真实状态、
+  prod ROCKETMQ 扫描 **SUCCESS（82 项 / 272ms）**；qa ROCKETMQ 484 项 / 8.5s 正常。
+- **仍有一条 prod ROCKETMQ `SOURCE_TIMEOUT/dur=0`**：定位为 `awaitLiveScan` 的
+  「remaining≤0 且 future 未完成」分支——轮次/总预算在该源开始前耗尽（从未执行），
+  记成源超时并叠 1h 退避。2.0.228 改记 **SOURCE_BUSY**（真正执行后的 get 超时仍记 TIMEOUT）。
+- ES 死链（prod 3 + qa 1）仍建议下架登记；本轮的强扫已把它们从「伪超时」翻成
+  「可达性真实结果」，源健康视图不再误导。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
