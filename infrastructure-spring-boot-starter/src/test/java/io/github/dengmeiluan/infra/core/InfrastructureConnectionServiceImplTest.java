@@ -77,6 +77,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -2425,6 +2426,12 @@ class InfrastructureConnectionServiceImplTest {
         }
 
         @Override
+        public io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc
+                selectByConnectionId(String origin, String connectionId) {
+            return delegate.selectByConnectionId(origin, connectionId);
+        }
+
+        @Override
         public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
                 environmentFacets(String origin, String snapshotVersion) {
             return delegate.environmentFacets(origin, snapshotVersion);
@@ -2533,6 +2540,17 @@ class InfrastructureConnectionServiceImplTest {
         }
 
         @Override
+        public InfrastructureConnectionSearchDoc selectByConnectionId(
+                String origin, String connectionId) {
+            for (InfrastructureConnectionSearchDoc doc : lastMirror) {
+                if (connectionId.equals(doc.getConnectionId())) {
+                    return doc;
+                }
+            }
+            return null;
+        }
+
+        @Override
         public List<InfrastructureConnectionSearchDoc> selectPage(
                 String origin, String snapshotVersion, String whereSql,
                 String orderBySql, int offset, int pageSize) {
@@ -2574,16 +2592,21 @@ class InfrastructureConnectionServiceImplTest {
             return facets(snapshotVersion, InfrastructureConnectionSearchDoc::getArchitecture);
         }
 
+        /** 最近一次镜像出的整表行（selectByConnectionId 桩用：无需版本即可按 id 找）。 */
+        private List<InfrastructureConnectionSearchDoc> lastMirror = Collections.emptyList();
+
         private List<InfrastructureConnectionSearchDoc> mirror(String snapshotVersion) {
-            return cache.findSnapshot(snapshotVersion, clock.instant())
+            List<InfrastructureConnectionSearchDoc> docs = cache.findSnapshot(snapshotVersion, clock.instant())
                     .map(snapshot -> {
-                        List<InfrastructureConnectionSearchDoc> docs = new ArrayList<>();
+                        List<InfrastructureConnectionSearchDoc> rows = new ArrayList<>();
                         for (InfrastructureConnectionVO record : snapshot.getList().getRecords()) {
-                            docs.add(docOf(snapshotVersion, record));
+                            rows.add(docOf(snapshotVersion, record));
                         }
-                        return docs;
+                        return rows;
                     })
                     .orElse(Collections.emptyList());
+            lastMirror = docs;
+            return docs;
         }
 
         private InfrastructureConnectionSearchDoc docOf(
@@ -3172,6 +3195,20 @@ class InfrastructureConnectionServiceImplTest {
         assertFalse(failure.getMessage() != null
                         && failure.getMessage().contains("检索投影暂不可用"),
                 "credentialStatuses 无法在内存忠实过滤时必须原样上抛，不得降级伪装");
+    }
+
+    @Test
+    void findByIdResolvesTheSameRowListReturns() {
+        Fixture fixture = fixture(false);
+        InfrastructureConnectionListVO listed =
+                fixture.service.list(new InfrastructureConnectionQuery());
+        String id = listed.getRecords().get(0).getConnectionId();
+
+        InfrastructureConnectionVO direct = fixture.service.findById(id);
+        assertNotNull(direct, "list 返回的 id 必须能用 findById 解析");
+        assertEquals(id, direct.getConnectionId());
+        assertEquals(listed.getRecords().get(0).getDisplayName(), direct.getDisplayName());
+        assertNull(fixture.service.findById("infra-does-not-exist"));
     }
 
     @Test

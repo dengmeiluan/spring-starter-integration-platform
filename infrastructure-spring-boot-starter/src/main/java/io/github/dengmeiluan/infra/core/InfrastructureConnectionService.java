@@ -5,12 +5,20 @@ import io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionRefreshProgress;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureVerificationHistoryResultVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
 
 import java.util.function.Consumer;
 
 public interface InfrastructureConnectionService {
+
+    /**
+     * 按 connectionId 点查单行（2026-11-27）：投影 uk(catalog_origin, connection_id) 直命中。
+     * null = 不存在（不区分「已下线」与「从未存在」——由调用方文案决定）。
+     */
+    InfrastructureConnectionVO findById(String connectionId);
+
     InfrastructureConnectionListVO list(InfrastructureConnectionQuery query);
 
     /** 实例视图（2026-11-25）：同一份快照按 (productType, instanceId) 去重分组。 */

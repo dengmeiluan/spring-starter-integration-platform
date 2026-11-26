@@ -136,6 +136,14 @@
     </delete>
 
     <!-- whereSql/orderBySql 仅来自 SearchQueryRouter 白名单产物（Task 5），非用户裸输入 -->
+    <select id="selectByConnectionId" resultMap="ConnSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and connection_id = #{connectionId}
+        order by update_time desc nulls last
+        limit 1
+    </select>
+
     <select id="selectPage" resultMap="ConnSearchDocMap">
         select <include refid="BaseColumns"/>
         from infra_connection_search_doc

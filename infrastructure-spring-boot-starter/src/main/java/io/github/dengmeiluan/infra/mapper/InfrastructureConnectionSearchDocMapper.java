@@ -40,6 +40,14 @@ public interface InfrastructureConnectionSearchDocMapper {
 
     int deleteByOrigin(@Param("origin") String origin);
 
+    /**
+     * 按 connectionId 单行点查（2026-11-27 2s 收口）：uk(catalog_origin, connection_id)
+     * 直命中，替代「关键词模糊找 id」与「扫 1000 行精确比对」两条老路。
+     * 多版本残留取最新一行（publish 清旧投影，理论上仅一行）。
+     */
+    InfrastructureConnectionSearchDoc selectByConnectionId(@Param("origin") String origin,
+            @Param("connectionId") String connectionId);
+
     /** whereSql/orderBySql 仅来自 SearchQueryRouter 白名单产物（Task 5），非用户裸输入。 */
     List<InfrastructureConnectionSearchDoc> selectPage(@Param("origin") String origin,
             @Param("snapshotVersion") String snapshotVersion,

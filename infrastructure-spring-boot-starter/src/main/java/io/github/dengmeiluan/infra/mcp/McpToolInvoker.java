@@ -2978,38 +2978,24 @@ public class McpToolInvoker implements McpToolDispatcher {
      * <p>per-key ns 作用域**下推**（S2 判例）：单查缺这一步时，圈了 ns 的 key 按
      * connectionId 仍可单查圈外连接——get/related 就成了 list 口径的旁路（P0）。</p>
      */
-    /** 按 id 精确找行时最多扫的页数（页大小 1000，即最多 5000 行）。 */
-    private static final int LOOKUP_MAX_PAGES = 5;
-
     private InfrastructureConnectionListVO findConnectionPage(
             McpPrincipal principal, String connectionId) {
         /*
-         * 2026-11-26（生产实测）：关键词检索对 connectionId 返回 0 行——
-         * search_text 虽含 id（buildConnectionSearchText），但 BM25 分词不把 70 字符
-         * 哈希切成可检索词元，`keyword=<id>` 恒 0；get/related 因此在 219ms 内回
-         * 「不存在」。按 id 打开连接不能靠关键词模糊匹配：先按页扫描（目录 214 行，
-         * 一页即中）精确比对 id，扫不到再退回关键词路径（兼容按名字找的旧用法）。
+         * 2026-11-27：按 id 打开连接走 uk(catalog_origin, connection_id) 单行点查（<50ms 量级）。
+         * 两条老路都被实测判死：关键词模糊匹配对 70 字符哈希恒 0 命中（BM25 不切词元）；
+         * 「扫 1000 行/页精确比对」单次 2.1s（列表装配带 count/facets/resourceCounts）。
+         * 点查 miss 时仍退回关键词路径——按名字找连接是既有合法用法。
          */
-        InfrastructureConnectionQuery scan = new InfrastructureConnectionQuery();
-        scan.setPageNum(1);
-        scan.setPageSize(McpResourceReader.LOOKUP_PAGE_SIZE);
-        applyConnectionNamespaceScope(principal, scan);
-        for (int i = 0; i < LOOKUP_MAX_PAGES; i++) {
-            InfrastructureConnectionListVO page = connectionService.list(scan);
-            java.util.List<InfrastructureConnectionVO> records =
-                    page == null ? null : page.getRecords();
-            if (records == null || records.isEmpty()) {
-                break;
-            }
-            for (InfrastructureConnectionVO record : records) {
-                if (connectionId.equals(record.getConnectionId())) {
-                    return page;
-                }
-            }
-            if (records.size() < McpResourceReader.LOOKUP_PAGE_SIZE) {
-                break;
-            }
-            scan.setPageNum(i + 2);
+        InfrastructureConnectionVO direct = connectionService.findById(connectionId);
+        if (direct != null) {
+            java.util.List<InfrastructureConnectionVO> single =
+                    new java.util.ArrayList<InfrastructureConnectionVO>();
+            single.add(direct);
+            return new InfrastructureConnectionListVO(single, null,
+                    java.util.Collections.<String>emptyList(), null, true,
+                    direct.getSnapshotVersion(), null, null,
+                    java.util.Collections.<io.github.dengmeiluan.infra.vo
+                            .InfrastructureConnectionSourceStatusVO>emptyList());
         }
         InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
         query.setKeyword(connectionId);

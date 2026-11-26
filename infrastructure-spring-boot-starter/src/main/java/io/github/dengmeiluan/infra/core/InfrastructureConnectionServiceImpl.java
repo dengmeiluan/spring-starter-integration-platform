@@ -663,6 +663,22 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                 discover(snapshotQuery, key, cacheSeconds, progressObserver), effectiveQuery, key));
     }
 
+    @Override
+    public InfrastructureConnectionVO findById(String connectionId) {
+        if (connectionId == null || connectionId.trim().isEmpty()) {
+            return null;
+        }
+        InfrastructureConnectionSearchDoc doc = requireConnDocMapper().selectByConnectionId(
+                InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
+                connectionId.trim());
+        if (doc == null) {
+            return null;
+        }
+        List<InfrastructureConnectionVO> rows = withResourceCounts(
+                Collections.singletonList(toConnectionVO(doc)), doc.getSnapshotVersion());
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     /**
      * 投影侧分页装配：where/orderBy 白名单产物 + count/selectPage + 五维 facets。
      * whereSql/orderBySql 由 {@link #connectionWhere}/{@link #orderByOf} 白名单构造，
