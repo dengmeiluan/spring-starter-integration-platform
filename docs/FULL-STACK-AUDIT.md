@@ -1690,6 +1690,24 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   **1160/1072/1118ms**，随后门禁全绿。即「重启后首访」与「稳态」必须分开读；
   预热/错峰机制见 `scan-batch-reuse-*` 与启动错峰（§6.19）。
 
+**生产配置读取的授权路径实测（线上 `20261127.065120-f13e00b` · 2026-11-27 06:5x）**
+
+- **能力不是「永远 fail-closed」**：`requireConfigNamespaceAllowed` 对生产命名空间
+  （prd / intl-prd…）默认拒绝，但存在明确放行路径——key **显式圈 prod 环境** 且持超管权限
+  `infra:connection:export-production`（与生产导出同一权限串），出参按 key 档位脱敏
+  （`maskProductionSecrets`）。
+- **生产实测（VIEWER + prod/qa + meta 档 + 该权限）**：`list-namespaces` 56ms（识别出
+  `intl-prd` environment=prod）；`list-configs intl-prd` **141ms / 12 个配置**；
+  `get-config mysql_intl_conn.properties` **98ms**——`rw_passwd`/`ro_passwd` 均输出
+  `******`（生产可写凭证明文不出现）；**`diff intl-prd ↔ qa` 127ms**：
+  `paired=true / identical=false / 4 CHANGED + 4 ADDED`（host/rw_user/ro_user/ro_passwd
+  变化 + qa 侧多 flink_user/flink_passwd/id/ro_host），值一律脱敏——「哪些键没对齐」
+  这个问题在授权后可完整回答。
+- **负控**：同一资源、去掉 `export-production` 的 key → `list-configs` 与 `get-config`
+  均 **-32003**，报文原文给出「圈 prod + 持 infra:connection:export-production」路径；
+  同 key 读 qa 正常（178ms）——证明拒绝是权限维而非功能缺失。
+- **凭据生命周期**：两把临时 key 均已撤销（enabled=False + revokedAt），生产无残留。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
@@ -1702,7 +1720,7 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | Topic 分区数 | ✅ | KAFKA `topic-config 870ms`；ROCKETMQ `detail-panels 520ms`（队列数 1024）（§6.25） |
 | 消费组数量/在线/滞后 | ✅ | CG 检索 61–70ms 首行即 CONSUMER_GROUP（2102 组）→ `consumer-group-detail 176–214ms`（Stable/memberCount/lag 0）（§6.24） |
 | Redis key 是否存在（生产） | ✅ | qa 探针 `EXISTS/TYPE/TTL` 67–70ms NOT_FOUND；**生产探针可用**（prod 作用域只读 key 实测 **224ms** NOT_FOUND，回执「生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容」）——只读 O(1) 命令不触碰「生产可写永不允许」；`-32003` 只发生在 key 的 environments 不含 prod 时 |
-| Nacos 生产 vs 测试 diff / 键值对齐 | ✅* | qa↔uat `diff 42ms paired=true` 逐行 SAME/CHANGED（§6.24）；**prod 命名空间默认 -32003 并给授权路径**，圈 prod 需显式 `infra:connection:export-production` |
+| Nacos 生产 vs 测试 diff / 键值对齐 | ✅ | qa↔uat `diff 42ms paired=true` 逐行 SAME/CHANGED（§6.24）；**生产读取有授权路径且已实测**（§6.28）：key 显式圈 prod + 持 `infra:connection:export-production` → `intl-prd` 列表 141ms / 原文 98ms（密码 `******`）/ **prod↔qa diff 127ms（4 CHANGED + 4 ADDED，值按档脱敏）**；无该权限 → -32003 且报文给出授权路径 |
 | 所有请求可取消 | ✅ | UI `verify:cancel 14/14`（内容扫描 9 + 换页中断 5，XHR 真 abort）；MCP `notifications/cancelled → CANCELLED`（§6.18） |
 | >3 分钟自动掐断 + 异步续传 | ✅ | `-32004 ASYNC_ACCEPTED + taskId + hardCeilingMs=180000`；`tasks/get` RUNNING→FAILED/SOURCE_PARTIAL 终态、无 SQL（§6.24）；取消真中断工作线程（2.0.234 修守卫抖动） |
 | MCP 能力列表足够 | ✅ | 6 工具组（connections/resources/platform_links/session/config_center/unified_search）+ **9 prompts**（where-available/compare-environments/production-change-risk/troubleshoot/locate/inspect-data-metadata/inventory/export-to-dbx/freshness） |

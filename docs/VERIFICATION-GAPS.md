@@ -143,10 +143,13 @@
     `sources` 页会把它们如实显示为 FAILED。
   - ROCKETMQ 的 `topic-config`（broker 级配置文本）回 `SOURCE_PARTIAL`；队列数/消费者
     走 `detail-panels`（520ms，队列数 1024）。
-  - 生产命名空间**配置内容**读取按红线 fail-closed（-32003，报错给授权路径）；生产只由
-    只读元数据观测覆盖。**生产 Redis key 探针是允许的**（只读 EXISTS/TYPE/TTL，不读键值；
-    本轮 prod 作用域 key 实测 224ms NOT_FOUND + 回执「生产只读探测」）——此前
-    「生产探针按红线拒绝」的口径已修正：`-32003` 只发生在 key 的 environments 不含 prod。
+  - 生产命名空间**配置内容**读取：**默认拒绝，授权后只读放行且脱敏**（2026-11-27 实测，
+    见 FULL-STACK-AUDIT §6.28）——key 显式圈 prod + 持 `infra:connection:export-production`
+    → `intl-prd` 列表 141ms / 原文 98ms（密码 `******`）/ prod↔qa diff 127ms（4 CHANGED +
+    4 ADDED，值脱敏）；无该权限 → -32003 并给授权路径。此处原写「按红线 fail-closed」
+    过窄，已修正：红线是**可写凭证永不暴露**，只读读取在超管授权下是产品能力。
+    **生产 Redis key 探针同理允许**（只读 EXISTS/TYPE/TTL；prod 作用域 key 实测 224ms
+    NOT_FOUND + 回执「生产只读探测」）。
   - 微信 WebView 真机（X5/iOS）未实测；设计语言以 Chromium 390/768/1024/1440/1920/2560
     六档门禁（breakpoints 192/192）覆盖。
   - 宿主导入 iframe 的真实会话交互：本轮在**同构建**（`index-CJp_dBgm.js`）上跑 13 项
