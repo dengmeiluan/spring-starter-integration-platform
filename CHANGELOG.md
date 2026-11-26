@@ -3,21 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 修复（2.0.219 结构保留清理版本闸门 + V27 覆盖/版本索引 · 2026-11-26）
+### 修复（2.0.220 结构保留清理窗口覆盖索引 · 2026-11-26）
 
-- **克隆库实测**：`infra_resource_structure_snapshot` 1.09M 行 / 5.7GB，**全部
-  schema_version=1、零过期版本**（写入是 `ON CONFLICT (key,version)` 幂等 upsert）。
-  旧清理每轮仍跑全表 `row_number()` 窗口；work_mem=8MB 外排 + 共享存储随机 IO，
-  实测 >120s 被语句超时掐断，中间层 60s 上限还会直接断连（08006）——
-  2.0.218 让维护事务真正生效后，这条重型空跑第一次暴露出来。
-- 修复：保留清理先查 `max(schema_version)`（V27 的 B-tree 右端极值 O(1)）——
-  max ≤ keep 时任何 key 都不可能有超窗旧版本，整轮跳过窗口查询。
-- V27：`idx_infra_structure_window (catalog_origin, resource_key, schema_version
-  DESC) INCLUDE (id)`（窗口查询 index-only：免排序、免回表）与
-  `idx_infra_structure_schema_version (schema_version)`（闸门 O(1)）。
+- **克隆库实测**：`infra_resource_structure_snapshot` 1.09M 行 / 5.7GB，保留清理的
+  `row_number()` 窗口（每 key 保留 N 版）在 V25 点读索引上仍要逐行回表 +
+  work_mem=8MB 外排：实测 >120s 被语句超时掐断，中间层 60s 上限还会直接断连
+  （08006）——2.0.218 让维护事务真正生效后，这条重型查询第一次暴露出来。
+- 修复：V27 补 `(catalog_origin, resource_key, schema_version DESC) INCLUDE (id)`
+  覆盖索引，窗口选择走 **index-only**（免排序免回表），克隆库实测 **1.4s**（原 >120s）。
   线上已 CONCURRENTLY 建同名索引，迁移保证新库同形（V25/V26 同判例）。
-- 单测：闸门「版本未超窗跳过」「空表跳过」2 例，既有窗口用例以阈值 99 显式放行；
-  全量 **4719/0**。
+- 边界：2.0.219 曾试过「max(schema_version) 闸门 + (schema_version) 索引」并在本仓
+  短暂存在；共享 PolarDB 上该索引的 CREATE INDEX CONCURRENTLY 两次异常中止、
+  DROP 等待老事务 279s，无法可靠在线构建。窗口索引单独已把清理降到秒级，
+  2.0.220 撤回闸门与配套索引；**2.0.219 请勿用于任何宿主**（nexus 上仅作历史留档）。
+- 结构阶段失败日志补**最深 cause 摘要**（顶层 MyBatis 消息含 SQL，不能整条入日志）——
+  克隆库 19:05 的 55s 失败只有类名无从定位；单测锁「只取最深 cause」。
+- 全量 **4718/0**。
 ### 修复（2.0.218 事务管理器与 SqlSessionFactory 同源 + 统一检索增量镜像 · 2026-11-26）
 
 - **克隆库实测暴露的链路缺陷**：维护事务管理器绑 `infrastructureDataSource`，而

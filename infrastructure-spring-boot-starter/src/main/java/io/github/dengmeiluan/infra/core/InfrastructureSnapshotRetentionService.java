@@ -193,26 +193,13 @@ public class InfrastructureSnapshotRetentionService {
             });
             return !Boolean.FALSE.equals(ok);
         } catch (RuntimeException failure) {
-            log.warn("Infrastructure structure snapshot retention transaction failed: {}",
-                    failure.getClass().getSimpleName());
+            log.warn("Infrastructure structure snapshot retention transaction failed: {}: {}",
+                    failure.getClass().getSimpleName(), rootCauseSummary(failure));
             return false;
         }
     }
 
     private boolean doCleanupStructureSnapshots() {
-        Integer maxVersion;
-        try {
-            maxVersion = structureSnapshotMapper.selectMaxSchemaVersion();
-        } catch (RuntimeException ignored) {
-            log.warn("Infrastructure structure snapshot retention version probe failed");
-            return false;
-        }
-        // 2.0.219 闸门：所有 key 的 schema_version 都没超过保留窗口时，窗口查询必返回空。
-        // 克隆库实测 1.09M 行全部 version=1（零过期），旧实现每小时仍全表窗口扫 5.7GB——
-        // work_mem=8MB 外排 + 共享存储随机 IO，实测 >120s 被语句超时掐断且烧满连接。
-        if (maxVersion == null || maxVersion.intValue() <= snapshotProperties.getKeepStructureVersions()) {
-            return true;
-        }
         int deletedStructures = 0;
         while (true) {
             List<Long> ids;
@@ -220,8 +207,9 @@ public class InfrastructureSnapshotRetentionService {
                 ids = structureSnapshotMapper.selectObsoleteStructureIds(
                         snapshotProperties.getKeepStructureVersions(),
                         snapshotProperties.getCleanupBatchSize());
-            } catch (RuntimeException ignored) {
-                log.warn("Infrastructure structure snapshot retention selection failed");
+            } catch (RuntimeException failure) {
+                log.warn("Infrastructure structure snapshot retention selection failed: {}: {}",
+                        failure.getClass().getSimpleName(), rootCauseSummary(failure));
                 return false;
             }
             if (ids == null || ids.isEmpty()) {
@@ -244,5 +232,23 @@ public class InfrastructureSnapshotRetentionService {
                     deletedStructures);
         }
         return true;
+    }
+
+    /**
+     * 最深 cause 的摘要（2.0.220）：MyBatis 顶层异常消息里带 SQL，不能整条打日志；
+     * 底层 PSQLException 的消息（如 "canceling statement due to statement timeout" /
+     * 连接断开原因）才是排障需要的那一行。上限 180 字符、换行折平。
+     */
+    static String rootCauseSummary(Throwable failure) {
+        Throwable cause = failure;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage();
+        if (message == null) {
+            return "(no message)";
+        }
+        String flat = message.replace('\n', ' ').replace('\r', ' ').trim();
+        return flat.length() <= 180 ? flat : flat.substring(0, 180) + "…";
     }
 }
