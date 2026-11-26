@@ -1134,6 +1134,49 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   console **2603（2602 pass / 1 skip）**、tsc 0、lint 0；门禁 keyboard 24/24、
   clicks 124/124、breakpoints 192/192。
 
+**组件大一统 · 完成度审计（2026-11-27，2.0.252 线上 `20261127.065120-f13e00b`）**
+
+| # | 同形数据族 | 统一载体 | 守卫 | 真实交互/生产证据 |
+|---|---|---|---|---|
+| 1 | 列表分页 | ConsolePager（摘要「共 N·第 x/y 页·每页 M」，密度档） | paginationSingleton | 摘要实测；h1 探针 |
+| 2 | 列排序 | SortCaret + 首点方向（tableSort） | tableKitContract | 门禁 clicks |
+| 3 | 行悬停/头高/斑马 | 统一 token（--qh-row-hover-bg/--row-bg；40px 头） | cssStructure | all-elements |
+| 4 | 只读代码块 | CodeBlock | codeBlockContract | MCP/来源实测 |
+| 5 | 空态 | EmptyState（antd Empty 计数 0） | emptyStateSingleton | pages-render |
+| 6 | 时间格式 | utils/datetime 委托 | R44 契约 | 2.0.234 生产 |
+| 7 | 展开更多页脚 | ShowMoreRow ×9 | showMoreRowSingleton | 真点击 20→32 条 |
+| 8 | 复制动作 | copyWithManualFallback + copiedToastText | 契约改钉链 | copySecret 为有意例外 |
+| 9 | 面板首载 | PanelSkeleton ×9 | panelSkeletonSingleton | 抽屉骨架 8/8 探针 |
+| 10 | 行内加载 | InlineLoading ×3 | inlineLoadingSingleton | 弹出层 4/4 探针 |
+| 11 | 抽屉皮肤 | 19 抽屉 rootClassName + 双根 | drawerLayerScope | narrow-table/contrast |
+| 12 | Modal 皮肤 | 文档级 + v6 容器类 + 遮罩特异性 | modalSkinScope | 声明式/静态 confirm 同皮肤实测 |
+| 13 | 会话门禁 | ConsoleSessionGate ×6 页 | consoleSessionGateSingleton | 18/18 真浏览器 |
+| 14 | 抽屉手柄 | DrawerResizeHandle ×18 | drawerResizeHandleSingleton | 拖 1004→1121、双击复位 |
+| 15 | 列宽手柄 | ColumnResizeHandle ×4 | columnResizeHandleSingleton | 拖 160→198、键盘 +8 |
+| 16 | 拖拽机制 | beginDragResize ×13 | columnDragSingleton | 拖 240→300、光标 ew-resize |
+| 17 | 键盘调宽 | handleResizeKeydown ×13 | resizeKeydownSingleton | 240→248→272→240 |
+| 18 | 分栏手柄 | SplitterHandle ×11 | splitterHandleSingleton | 拖/键盘/值域回归 |
+| 19 | 状态/环境徽标 | SemanticTag / EnvTag（预设色 0） | tagPresetColorBan | contrast 66/66 |
+| 20 | Toast | NoticeHost（antd 静态 message 0） | noticeHostContract | — |
+| 21 | 链接悬停 | btn-link / mcp-link / a.ant-typography 同块 | inlineLinkHover | 计算样式实测 |
+| 22 | 重试动作 | 小按钮 22 处 | retryActionUniform | — |
+| 23 | 进度条 | Progress small + aria | progressBarUniform | — |
+| 24 | 分节标题 | infra-detail-section-heading 一类 | cssStructure/K12 | — |
+| 25 | 输入命名 | aria-label 补齐 | a11y 探针 10/10 | 真浏览器 |
+
+**门禁总账（最终构建）**：console 2603（2602 pass/1 skip）；clicks 124/124；keyboard
+24/24；breakpoints 192/192；theme-contrast 66/66；all-elements 40/40；reflow 12/12；
+narrow-table 8/8；load-budget 33/33；cancel 14/14；dbx 8/8；instances 13/13；a11y
+10/10；jitter/CLS 全过；宿主持包 starter `2.0.252.RELEASE`、health 200。
+
+**有意保留的差异化（记录不合并）**：MCP 区 28px 自绘 segmented；删除确认按信息量
+三档（Popconfirm / Modal.confirm / 带 md5 受控 Modal）；来源规则卡 `dl` KV（含内嵌
+提示）；两种 Descriptions 密度档；`Input.Search`（内联过滤）vs `SearchBox`（建议
+搜索）两语义；`copySecret` 密钥专属「全选+Ctrl+C」流程；抽屉标题 string/JSX 依内容。
+
+**弱证据披露**：ExportDrawer 分节标题并入统一类未获运行时截图（预检抽屉依赖实时
+通道，预览不可达），以同类的 10 处用法 + 样式/契约守卫覆盖。
+
 **MCP detail-panels 服务端短 TTL 复用（2.0.247 后端 · 2026-11-27 06:2x）**
 
 - **问题（实测驱动）**：`infra_resources.detail-panels` 每次请求都实时读中间件
