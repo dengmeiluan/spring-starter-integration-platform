@@ -82,6 +82,7 @@ import { notify } from '../components/NoticeHost';
 // Button，没法挂 PermissionButton——用同一判据（permissions.includes）直接判，
 // 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
 import { useAuthStore } from '../store/auth';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 // 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
 import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
 // 2026-11-21 波9 W-F2b：单文件对比的右侧环境默认值统一走 suggestRightNamespace
@@ -293,6 +294,7 @@ export default function ConfigCenterPage() {
   const [fromBannerDismissed, setFromBannerDismissed] = useState(false);
   // 2026-11-21 K2F：写路径入口权限（行右键「编辑内容」的菜单项门）。
   const canWriteConfig = useAuthStore((state) => state.permissions.includes('infra:config:write'));
+  const sessionToken = useAuthStore((state) => state.token);
   /*
    * 2026-11-21 K2F：编辑抽屉态。target 每次打开都是新对象（编辑抽屉的 open effect
    * 以引用变化触发重置+拉原文/ETag，见 ConfigEditDrawer 头注释）；发布成功由
@@ -2330,6 +2332,14 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
       setXnsReloadToken((token) => token + 1);
     }
   };
+
+  if (!sessionToken) {
+    return (
+      <div className="infrastructure-config-center-page page-panel">
+        <ConsoleSessionGate />
+      </div>
+    );
+  }
 
   return (
     <div className="infrastructure-config-center-page page-panel">

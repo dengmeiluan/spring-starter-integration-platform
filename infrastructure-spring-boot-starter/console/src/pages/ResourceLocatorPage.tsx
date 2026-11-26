@@ -65,6 +65,7 @@ import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { useColumnWidths } from '../hooks/useColumnWidths';
 import { PANEL_COL_MIN_WIDTH, PANEL_COL_MAX_WIDTH } from '../features/resource-locator/panelTableView';
 import { useAuthStore } from '../store/auth';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { copyWithManualFallback, copiedToastText } from '../utils/manualCopy';
 import { formatDateTime, formatDuration } from '../utils/datetime';
 import { RelativeTime } from '../utils/RelativeTime';
@@ -277,6 +278,7 @@ export default function ResourceLocatorPage() {
   // (REFRESH_PERMISSION) 同一道闸（palette 命令是纯数据，门控在注入侧做）
   const hasRefreshPermission = useAuthStore((state) => state.hasPermission(REFRESH_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  const sessionToken = useAuthStore((state) => state.token);
   const [options, setOptions] = useState<InfrastructureResourceOptionsVO>(EMPTY_OPTIONS);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
   // 目录全局统计：挂载时拉一次驱动 Hero 实时数字；失败保持 null，Hero 回退静态文案
@@ -4007,6 +4009,14 @@ const readoutHints = {
     ),
     hasKeyword: Boolean((query.keyword || '').trim()),
   });
+
+  if (!sessionToken) {
+    return (
+      <div ref={pageRef} className="page-panel infrastructure-resource-locator">
+        <ConsoleSessionGate />
+      </div>
+    );
+  }
 
   return (
     <div ref={pageRef} className="page-panel infrastructure-resource-locator">

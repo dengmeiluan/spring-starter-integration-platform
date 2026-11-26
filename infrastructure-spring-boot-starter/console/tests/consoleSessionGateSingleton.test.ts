@@ -10,17 +10,23 @@ import test from 'node:test';
  * （标题/副标题/重新加载钮），改口径要改三处。现三页只留页面外层 div +
  * <ConsoleSessionGate />，文案与按钮在组件内单源。
  *
- * 已知缺口（登记不修）：连接中心 / 资源中心 / 服务配置三页仍无该门禁——无 token
- * 时它们的表现是接口错误态。补门禁属于行为变更，需与 sessionExpired 语义一起
- * 评审后再动（见 docs/FULL-STACK-AUDIT.md）。
+ * 2026-11-27 补齐：连接中心 / 资源中心 / 服务配置三页也挂同一门禁（此前无 token
+ * 时直接进页面、显示接口错误态）。六页现在同形：无会话 → 同一 Result 块。
  */
 const read = (file: string) => stripComments(
   readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-const HOSTS = ['pages/SourcesPage.tsx', 'pages/PlatformLinksPage.tsx', 'pages/McpAccessPage.tsx'];
+const HOSTS = [
+  'pages/SourcesPage.tsx',
+  'pages/PlatformLinksPage.tsx',
+  'pages/McpAccessPage.tsx',
+  'pages/ConnectionsPage.tsx',
+  'pages/ResourceLocatorPage.tsx',
+  'pages/ConfigCenterPage.tsx',
+];
 
-test('三页门禁走 ConsoleSessionGate，不再各写一份 Result', () => {
+test('六页门禁走 ConsoleSessionGate，不再各写一份 Result', () => {
   for (const file of HOSTS) {
     const source = read(file);
     assert.match(source, /import ConsoleSessionGate from/, `${file}：未 import ConsoleSessionGate`);

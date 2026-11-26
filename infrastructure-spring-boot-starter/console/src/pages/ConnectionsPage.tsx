@@ -21,6 +21,7 @@ import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
 import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
 import { useAuthStore } from '../store/auth';
+import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { useServerPagination } from '../hooks/useServerPagination';
 import { ConnectionBatchBar } from '../features/connections/ConnectionBatchBar';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
@@ -368,6 +369,7 @@ export default function ConnectionsPage() {
   }), []);
   const jobStatusSyncRef = useRef('');
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  const sessionToken = useAuthStore((state) => state.token);
   // 2.0.51：刷新入口按真实权限显隐（响应式——session 权限拉取完成后自动更新）。
   const canRefreshConnections = useAuthStore(
     (state) => state.permissions.includes(REFRESH_PERMISSION),
@@ -3217,6 +3219,14 @@ export default function ConnectionsPage() {
       status: connectionStatusLabel,
     },
   });
+  if (!sessionToken) {
+    return (
+      <div className="page-panel infrastructure-connections-page">
+        <ConsoleSessionGate />
+      </div>
+    );
+  }
+
   return (
     <div className="page-panel infrastructure-connections-page">
       <ConnectionPageChrome
