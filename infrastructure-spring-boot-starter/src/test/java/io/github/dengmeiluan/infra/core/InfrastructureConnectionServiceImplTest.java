@@ -3137,6 +3137,28 @@ class InfrastructureConnectionServiceImplTest {
     }
 
     @Test
+    void staleFallbackEntersShortCooldownAfterStoreFailure() {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+        fixture.docMapper.failProjectionRead = true;
+
+        InfrastructureConnectionListVO degraded =
+                fixture.service.list(new InfrastructureConnectionQuery());
+        assertTrue(degraded.getWarnings().stream().anyMatch(
+                w -> w.contains("检索投影暂不可用")));
+        int mapperReads = fixture.docMapper.observedOffsets.size();
+
+        // 冷却窗口内不再触达投影：停摆期单次投影读 ≥2s，逐页撞=每页都超 2s
+        InfrastructureConnectionListVO cooled =
+                fixture.service.list(new InfrastructureConnectionQuery());
+        assertEquals(mapperReads, fixture.docMapper.observedOffsets.size(),
+                "熔断窗口内不应再发投影查询");
+        assertEquals(1, cooled.getRecords().size());
+        assertTrue(cooled.getWarnings().stream().anyMatch(
+                w -> w.contains("检索投影暂不可用")));
+    }
+
+    @Test
     void listStillFailsWhenFilterCannotBeAppliedInMemory() {
         Fixture fixture = fixture(false);
         fixture.service.list(new InfrastructureConnectionQuery());

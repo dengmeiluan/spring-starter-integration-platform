@@ -259,13 +259,17 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         // 与旧 project 一致（返回装载代际视图）。锁内投影点查开销（<10ms 量级）由
         // Task 16 P95 探针取证。
         return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot =
-                    loadSnapshot(snapshotQuery, key, cacheSeconds);
+            SnapshotLoad load = loadSnapshot(snapshotQuery, key, cacheSeconds);
+            if (canServeFromMemory(effectiveQuery)
+                    && (load.degraded
+                        || System.currentTimeMillis() < storeOutageUntilMillis.get())) {
+                return memoryPage(load.view, effectiveQuery);
+            }
             try {
-                return pageFromProjection(fullSnapshot, effectiveQuery, key);
+                return pageFromProjection(load.view, effectiveQuery, key);
             } catch (RuntimeException projectionFailure) {
                 InfrastructureConnectionListVO fallback =
-                        memoryFallback(fullSnapshot, effectiveQuery, projectionFailure);
+                        memoryFallback(load.view, effectiveQuery, projectionFailure);
                 if (fallback == null) {
                     throw projectionFailure;
                 }
@@ -275,27 +279,45 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
     }
 
     /**
-     * 快照装载 + 数据面停摆兜底（2026-11-26）。
-     *
-     * <p>实测背景：宿主 PolarDB 存储层 IO 停摆时，{@code count(1)} 在 329 行的投影表上
-     * 连续 8s 超时（wait_event=PolarVfsFileOpen/SLRURead），连接列表与资源检索一起
-     * 退化成 DATA_STORE_UNAVAILABLE——而进程里明明有一份几分钟前的完整快照。
-     * 这里只在<b>异常链确实是数据访问故障</b>时改读最后一次成功发布的快照，
-     * 并追加降级警告；其他异常（配置错误、SPI 缺失）照常上抛，不掩盖真故障。
+     * 存储故障短熔断窗口：命中一次数据访问故障后，窗口期内直接用兜底快照应答，
+     * 不再让每个请求都去撞一次 discovery/投影读（停摆时单次 ≥2s，连续撞=每页都超 2s，
+     * 还会把更多扫描压到已经停摆的库上）。窗口过后恢复真实读取，成功即自然退出。
      */
-    private InfrastructureConnectionListVO loadSnapshot(
+    private static final long STORE_OUTAGE_COOLDOWN_MILLIS = 10_000L;
+
+    private final AtomicLong storeOutageUntilMillis = new AtomicLong(0L);
+
+    /** 快照装载结果：degraded=true 表示本次视图来自「最后成功发布」的兜底副本。 */
+    private static final class SnapshotLoad {
+        private final InfrastructureConnectionListVO view;
+        private final boolean degraded;
+
+        private SnapshotLoad(InfrastructureConnectionListVO view, boolean degraded) {
+            this.view = view;
+            this.degraded = degraded;
+        }
+    }
+
+    private SnapshotLoad loadSnapshot(
             InfrastructureConnectionQuery snapshotQuery, DiscoveryKey key, long cacheSeconds) {
         java.util.Optional<CachedSnapshot> fresh = cache.get(key, clock.instant());
         if (fresh.isPresent()) {
-            return cachedView(fresh.get().getList());
+            return new SnapshotLoad(cachedView(fresh.get().getList()), false);
+        }
+        InfrastructureConnectionListVO stale = staleViewOrNull(key);
+        if (stale != null && System.currentTimeMillis() < storeOutageUntilMillis.get()) {
+            return new SnapshotLoad(stale, true);
         }
         try {
-            return snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds);
+            return new SnapshotLoad(
+                    snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds), false);
         } catch (RuntimeException storeFailure) {
-            InfrastructureConnectionListVO stale = staleViewOrNull(key);
             if (stale != null && isStoreFailure(storeFailure)) {
-                log.warn("CONN_SNAPSHOT_STALE_FALLBACK version={}", stale.getSnapshotVersion());
-                return stale;
+                storeOutageUntilMillis.set(
+                        System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+                log.warn("CONN_SNAPSHOT_STALE_FALLBACK version={}",
+                        stale.getSnapshotVersion());
+                return new SnapshotLoad(stale, true);
             }
             throw storeFailure;
         }
@@ -333,11 +355,23 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             InfrastructureConnectionListVO fullSnapshot,
             InfrastructureConnectionQuery query,
             RuntimeException failure) {
-        if (fullSnapshot == null || !isStoreFailure(failure)
-                || (query.getCredentialStatuses() != null
-                    && !query.getCredentialStatuses().isEmpty())) {
+        if (fullSnapshot == null || !isStoreFailure(failure) || !canServeFromMemory(query)) {
             return null;
         }
+        storeOutageUntilMillis.set(
+                System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+        return memoryPage(fullSnapshot, query);
+    }
+
+    /** 内存兜底能否对本次筛选保持忠实：credentialStatuses 无对应 VO 字段，非空即放弃。 */
+    private static boolean canServeFromMemory(InfrastructureConnectionQuery query) {
+        return query.getCredentialStatuses() == null || query.getCredentialStatuses().isEmpty();
+    }
+
+    /** 纯内存筛选分页（不含故障判定）：调用方已确认数据面故障或处于熔断窗口。 */
+    private InfrastructureConnectionListVO memoryPage(
+            InfrastructureConnectionListVO fullSnapshot,
+            InfrastructureConnectionQuery query) {
         List<InfrastructureConnectionVO> all = fullSnapshot.getRecords() == null
                 ? Collections.<InfrastructureConnectionVO>emptyList()
                 : fullSnapshot.getRecords();
@@ -450,7 +484,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         long cacheSeconds = cacheSeconds();
         return coordinated(key, () -> {
             InfrastructureConnectionListVO fullSnapshot =
-                    loadSnapshot(snapshotQuery, key, cacheSeconds);
+                    loadSnapshot(snapshotQuery, key, cacheSeconds).view;
             return InfrastructureConnectionInstanceGrouper.group(
                     fullSnapshot, effective);
         });
@@ -468,7 +502,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         long cacheSeconds = cacheSeconds();
         return coordinated(key, () -> {
             InfrastructureConnectionListVO fullSnapshot =
-                    loadSnapshot(snapshotQuery, key, cacheSeconds);
+                    loadSnapshot(snapshotQuery, key, cacheSeconds).view;
             InfrastructureConnectionListVO scoped = scopeForInstances(
                     fullSnapshot, scopeNamespaces, scopeEnvironments);
             return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
@@ -1383,7 +1417,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                 cache.put(key, published.get());
                 return cachedView(published.get().getList());
             }
-            throw new BizException(SNAPSHOT_PUBLISH_FAILED);
+            throw new BizException(SNAPSHOT_PUBLISH_FAILED, exception);
         }
         cache.put(key, new CachedSnapshot(result, locators, expiresAt));
         return result;
