@@ -763,7 +763,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return translateCatalogException(null, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return resourcesSearchResult(principal, args);
+                        return resourcesSearchCached(principal, args);
                     }
                 });
             }
@@ -2219,6 +2219,14 @@ public class McpToolInvoker implements McpToolDispatcher {
     private final java.util.Set<String> censusRefreshing =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    /** 资源检索短缓存（2.0.183）：扫描写窗口内 search 会被拖到语句超时，按作用域+参数分桶。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedCensus> searchCache =
+            new java.util.concurrent.ConcurrentHashMap<String, CachedCensus>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> searchLocks =
+            new java.util.concurrent.ConcurrentHashMap<String, Object>();
+    private final java.util.Set<String> searchRefreshing =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
 
     @javax.annotation.PreDestroy
     void shutdownCensusRefresher() {
@@ -2237,9 +2245,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
     }
 
-    /** 任何真实刷新之后立刻失效 census 缓存——15s 窗口不该把「刚刷完」挡在门外。 */
+    /** 任何真实刷新之后立刻失效 census / search 缓存——15s 窗口不该把「刚刷完」挡在门外。 */
     private void invalidateCensusCache() {
         censusCache.clear();
+        searchCache.clear();
     }
 
     private Object connectionCensusCached(McpPrincipal principal, Map<String, Object> args) {
@@ -2280,17 +2289,111 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
     }
 
-    /** key 身份 + 生效权限 + 作用域 + 影响取数的全部参数；列表参数排序后入键。 */
-    private static String censusCacheKey(McpPrincipal principal, Map<String, Object> args) {
+    /**
+     * 资源检索短缓存（2.0.183）：扫描写窗口内 search 偶发被拖到语句超时（闭包门禁 2027ms）。
+     * 键 = 生效权限 + 作用域 + 取数参数（**不含 keyId**：同权限的多把 key 共享结果，
+     * 也不跨权限泄漏）；15s 新鲜 + 5min 旧值先回、后台单飞刷新。
+     */
+    private Object resourcesSearchCached(McpPrincipal principal, Map<String, Object> args) {
+        final String key = searchCacheKey(principal, args);
+        long now = System.currentTimeMillis();
+        CachedCensus cached = searchCache.get(key);
+        if (cached != null && cached.expiresAt > now) {
+            return withCacheMeta(cached.payload, true, false, now - cached.createdAt);
+        }
+        if (cached != null && (now - cached.createdAt) <= censusCacheStaleMs) {
+            scheduleSearchRefresh(key, principal, args);
+            return withCacheMeta(cached.payload, true, true, now - cached.createdAt);
+        }
+        Object lock = searchLocks.computeIfAbsent(key, ignored -> new Object());
+        try {
+            synchronized (lock) {
+                now = System.currentTimeMillis();
+                cached = searchCache.get(key);
+                if (cached != null && cached.expiresAt > now) {
+                    return withCacheMeta(cached.payload, true, false, now - cached.createdAt);
+                }
+                Map<String, Object> payload = storeSearchResult(key, principal, args);
+                if (payload == null) {
+                    return null;
+                }
+                return withCacheMeta(payload, false, false, 0L);
+            }
+        } finally {
+            searchLocks.remove(key, lock);
+        }
+    }
+
+    private Map<String, Object> storeSearchResult(String key, McpPrincipal principal,
+                                                  Map<String, Object> args) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) resourcesSearchResult(principal, args);
+        if (payload == null) {
+            return null;
+        }
+        long created = System.currentTimeMillis();
+        if (searchCache.size() >= CENSUS_CACHE_MAX) {
+            for (Map.Entry<String, CachedCensus> entry : searchCache.entrySet()) {
+                if (entry.getValue().expiresAt <= created) {
+                    searchCache.remove(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        searchCache.put(key, new CachedCensus(payload, created, created + censusCacheTtlMs));
+        return payload;
+    }
+
+    private void scheduleSearchRefresh(final String key, final McpPrincipal principal,
+                                       final Map<String, Object> args) {
+        if (!searchRefreshing.add(key)) {
+            return;
+        }
+        censusRefresher.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    storeSearchResult(key, principal, args);
+                } catch (RuntimeException failure) {
+                    org.slf4j.LoggerFactory.getLogger(McpToolInvoker.class).warn(
+                            "search 后台刷新失败（保留旧值）key={} type={}", key,
+                            failure.getClass().getSimpleName());
+                } finally {
+                    searchRefreshing.remove(key);
+                }
+            }
+        });
+    }
+
+    private static String searchCacheKey(McpPrincipal principal, Map<String, Object> args) {
         StringBuilder builder = new StringBuilder(192);
-        builder.append(principal.getKeyId() == null
-                ? "n:" + principal.getName() : "k:" + principal.getKeyId());
+        builder.append(scopeFingerprint(principal));
+        String[] keys = {"keyword", "environments", "productTypes", "pageSize", "pageNum",
+                "sortBy", "sortOrder", "cursor"};
+        for (String argKey : keys) {
+            Object value = args.get(argKey);
+            builder.append('|').append(argKey).append('=')
+                    .append(value instanceof java.util.Collection
+                            ? sorted((java.util.Collection<?>) value) : String.valueOf(value));
+        }
+        return builder.toString();
+    }
+
+    /** 生效权限 + 作用域（不含 key 身份）——同权限的多把 key 共享缓存结果。 */
+    private static String scopeFingerprint(McpPrincipal principal) {
+        StringBuilder builder = new StringBuilder(96);
         java.util.List<String> permissions = new ArrayList<String>(principal.getPermissions());
         java.util.Collections.sort(permissions);
-        builder.append("|p:").append(permissions);
+        builder.append("p:").append(permissions);
         McpCredentialPolicy policy = principal.getCredentialPolicy();
         builder.append("|e:").append(sorted(policy == null ? null : policy.getEnvironments()));
         builder.append("|n:").append(sorted(policy == null ? null : policy.getNamespaces()));
+        return builder.toString();
+    }
+
+    /** key 身份 + 生效权限 + 作用域 + 影响取数的全部参数；列表参数排序后入键。 */
+    private static String censusCacheKey(McpPrincipal principal, Map<String, Object> args) {
+        StringBuilder builder = new StringBuilder(192);
+        builder.append(scopeFingerprint(principal));
         String[] keys = {"keyword", "environments", "productTypes", "healthState",
                 "maxConnections", "freshnessWindowSeconds"};
         for (String argKey : keys) {
@@ -2349,6 +2452,12 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     private static Object withCensusCacheMeta(Map<String, Object> payload, boolean hit,
                                               boolean stale, long ageMs) {
+        return withCacheMeta(payload, hit, stale, ageMs);
+    }
+
+    /** 通用缓存元信息（census / search 共用）；始终返回独立副本。 */
+    private static Object withCacheMeta(Map<String, Object> payload, boolean hit,
+                                        boolean stale, long ageMs) {
         // 必须复制外壳：缓存里的是「无 cache 元信息」的原件，命中/未命中都返回独立副本——
         // 直接改共享 payload 会让先返回的调用方在第二次调用后看到 hit=true（单测已钉）。
         Map<String, Object> copy = new LinkedHashMap<String, Object>(payload);
