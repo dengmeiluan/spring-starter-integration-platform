@@ -3,6 +3,28 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.209 启动抗数据面抖动：连接级故障降级 + 迁移后台补跑 · 2026-11-26）
+
+- **生产事故（15:0x–15:34）**：QA PolarDB 存储楔死期间部署 2.0.207，Flyway 与 pg_search
+  探针在 `getConnection()`/`pg_extension` 读取上撞 `I/O error … EOF`（SQLState 08006），
+  两者都按 fail-fast 判启动失败——**与 PG 无关的门户整站不可用 ~35 分钟**；失败 JVM 还因
+  非守护线程悬着不退出，运维脚本误判「仍在启动」。选定 `select 1` 正常时
+  `pg_extension` 目录查询仍被楔死，证明「能连 ≠ 目录读得动」。
+- **硬化**：
+  - `InfrastructureConnectivityFailures`：连接级判定（SQLState 08*/57P01-03 + PG 驱动
+    I/O/EOF/拒绝/管理端断开报文），确定性失败（checksum、扩展缺失、约束冲突）不误判；
+  - `InfrastructureSchemaMigrator`：连接级失败 → ERROR 留痕、**不阻断启动**、
+    守护线程补跑（60s 后首试，其后每 5 分钟 ×12）；确定性失败仍 fail-fast；
+  - `InfrastructurePgSearchGuard`：连接级失败 → WARN 跳过（检索面在库恢复前报
+    DATA_STORE 类错误）；扩展真缺失仍 fail-fast；
+  - `InfrastructureMcpAutoConfiguration`：条件改为
+    `infrastructure.enabled and infrastructure.mcp.enabled`——此前只认后者，
+    宿主置总开关 false 时因缺核心 Bean 启动失败（文档承诺的整站停用实际不可用）。
+- 回归：`InfrastructureStartupResilienceTest` 7/0（分类器正反例、迁移降级+补跑、
+  确定性失败 fail-fast、探针跳过 vs 扩展缺失失败、总开关退场）；随全量出具。
+- 运维处置（诚实记录）：事故期为保门户，短时置 `INFRASTRUCTURE_FLYWAY_ENABLED=false`
+  + `INFRASTRUCTURE_SCHEMA_AUTO_DDL=false` 降级启动；PG 恢复后移除；2.0.209 起
+  正常配置即可在同类故障下存活（迁移后台补跑）。
 ### 修复（2.0.207 配置中心列宽按容器预算钳制 · 2026-11-26）
 
 - 用户实报「表格往右拉、内容往左压」：主列表列宽只按 96–480 钳制、不看容器实宽，

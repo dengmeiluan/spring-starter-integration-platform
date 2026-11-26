@@ -28,15 +28,31 @@ public class InfrastructurePgSearchGuard implements SmartInitializingSingleton {
             log.info("[Infrastructure] flyway/auto-ddl 关闭，pg_search 探针跳过");
             return;
         }
-        requirePgSearch(() -> {
-            try (Connection conn = dataSource.getConnection();
-                 Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT extversion FROM pg_extension WHERE extname = 'pg_search'")) {
-                return rs.next() ? rs.getString(1) : null;
+        try {
+            requirePgSearch(() -> {
+                try (Connection conn = dataSource.getConnection();
+                     Statement st = conn.createStatement();
+                     ResultSet rs = st.executeQuery(
+                             "SELECT extversion FROM pg_extension WHERE extname = 'pg_search'")) {
+                    return rs.next() ? rs.getString(1) : null;
+                }
+            });
+            log.info("[Infrastructure] pg_search 探针通过");
+        } catch (RuntimeException failure) {
+            /*
+             * 2026-11-26 生产事故硬化：数据库此刻连不上（握手 EOF / 连接拒绝 / 管理端断开）
+             * 不等于「扩展没装」——前者是暂时故障，后者才是部署前置缺失。前者降级放行
+             * （检索面在数据库恢复前会报可行动的 DATA_STORE 类错误），不拖垮整个门户。
+             * 注意 requirePgSearch 抛出的「扩展缺失」文案不含连接特征，仍会原样上抛。
+             */
+            if (InfrastructureConnectivityFailures.isConnectivity(failure)) {
+                log.warn("[Infrastructure] pg_search 探针因数据库连接故障跳过（降级启动）；"
+                        + "数据库恢复后重启应用即会重跑探针。原因：{}",
+                        failure.getClass().getSimpleName());
+                return;
             }
-        });
-        log.info("[Infrastructure] pg_search 探针通过");
+            throw failure;
+        }
     }
 
     /** 包内可见纯函数，供测试直调；探针查询由调用方注入，NULL 查询 = 跳过。 */

@@ -30,7 +30,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -48,7 +48,15 @@ import javax.sql.DataSource;
  * （实测过 {@code mcpAccessService} 这类通用名直接撞车启动失败）。
  */
 @Configuration
-@ConditionalOnProperty(prefix = "infrastructure.mcp", name = "enabled", havingValue = "true")
+/*
+ * 2026-11-26 生产事故修正：此前只认 infrastructure.mcp.enabled，不认总开关——宿主置
+ * infrastructure.enabled=false 时核心 Bean（InfrastructureConnectionService 等）不装配，
+ * 而 MCP 装配仍要它们，于是「文档承诺的整站停用」变成启动失败
+ * （Parameter 1 of method mcpToolDispatcher required a bean of type
+ * InfrastructureConnectionService）。改为两个开关都放行才装配；属性缺省值与
+ * 总开关缺省一致（enabled=true / mcp.enabled=false）。
+ */
+@ConditionalOnExpression("${infrastructure.enabled:true} and ${infrastructure.mcp.enabled:false}")
 @EnableConfigurationProperties(McpProperties.class)
 public class InfrastructureMcpAutoConfiguration {
 

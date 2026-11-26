@@ -38,6 +38,27 @@ public class InfrastructureSchemaMigrator implements SmartInitializingSingleton 
         this.properties = properties;
     }
 
+    /**
+     * 连接级故障时的后台补跑节奏（2026-11-26 事故硬化）：首轮 60s，其后每 5 分钟，
+     * 最多 12 次（约 1 小时）。只对「连不上/被断开」生效——checksum、SQL 语法、扩展
+     * 缺失等确定性失败仍立即上抛（跳过只会把问题推迟成运行期怪象）。
+     */
+    private static final long RETRY_FIRST_DELAY_MILLIS = 60_000L;
+    private static final long RETRY_INTERVAL_MILLIS = 5 * 60_000L;
+    private static final int RETRY_MAX_ATTEMPTS = 12;
+
+    private final java.util.concurrent.atomic.AtomicBoolean retryScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** 测试钩子：把 60s/5min 的补跑节奏压到毫秒级（生产路径不调用）。 */
+    private volatile long retryFirstDelayMillis = RETRY_FIRST_DELAY_MILLIS;
+    private volatile long retryIntervalMillis = RETRY_INTERVAL_MILLIS;
+
+    void overrideRetryDelaysForTest(long firstMillis, long intervalMillis) {
+        this.retryFirstDelayMillis = Math.max(1L, firstMillis);
+        this.retryIntervalMillis = Math.max(1L, intervalMillis);
+    }
+
     @Override
     public void afterSingletonsInstantiated() {
         InfrastructureProperties.Flyway flyway = properties.getFlyway();
@@ -45,6 +66,65 @@ public class InfrastructureSchemaMigrator implements SmartInitializingSingleton 
             log.info("[Infrastructure] infrastructure.flyway.enabled=false，schema 迁移跳过");
             return;
         }
+        migrateOrDegrade(flyway, 0);
+    }
+
+    /**
+     * 迁移执行 + 连接级降级。attempt=0 为启动同步轮；连接级失败 → ERROR 留痕、不阻断
+     * 启动、起守护线程补跑；其它失败原样上抛（保持既有 fail-fast 语义）。
+     */
+    private void migrateOrDegrade(InfrastructureProperties.Flyway flyway, int attempt) {
+        try {
+            runMigration(flyway);
+        } catch (RuntimeException failure) {
+            if (!InfrastructureConnectivityFailures.isConnectivity(failure)) {
+                throw failure;
+            }
+            log.error("[Infrastructure] schema 迁移因连接级故障暂缓（第 {} 次）：{} —— "
+                    + "应用继续启动（降级），后台每 5 分钟重试，数据库恢复后自动补跑。",
+                    attempt + 1, failure.getClass().getSimpleName());
+            retryMigrationInBackground(flyway, attempt + 1);
+        }
+    }
+
+    private void retryMigrationInBackground(InfrastructureProperties.Flyway flyway, int attempt) {
+        if (attempt > RETRY_MAX_ATTEMPTS || !retryScheduled.compareAndSet(false, true)) {
+            if (attempt > RETRY_MAX_ATTEMPTS) {
+                log.error("[Infrastructure] schema 迁移重试已达上限（{} 次），放弃；"
+                        + "数据库恢复后请重启应用或手工执行迁移。", RETRY_MAX_ATTEMPTS);
+            }
+            return;
+        }
+        Thread retry = new Thread(() -> {
+            long delay = attempt <= 1 ? retryFirstDelayMillis : retryIntervalMillis;
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            retryScheduled.set(false);
+            if (attempt > RETRY_MAX_ATTEMPTS) {
+                return;
+            }
+            try {
+                runMigration(flyway);
+                log.info("[Infrastructure] schema 迁移补跑成功（第 {} 次重试）", attempt);
+            } catch (RuntimeException failure) {
+                if (InfrastructureConnectivityFailures.isConnectivity(failure)) {
+                    log.warn("[Infrastructure] schema 迁移补跑仍失败（第 {} 次）：{}",
+                            attempt, failure.getClass().getSimpleName());
+                    retryMigrationInBackground(flyway, attempt + 1);
+                } else {
+                    log.error("[Infrastructure] schema 迁移补跑出现非连接级失败，停止重试", failure);
+                }
+            }
+        }, "infra-schema-migrate-retry");
+        retry.setDaemon(true);
+        retry.start();
+    }
+
+    void runMigration(InfrastructureProperties.Flyway flyway) {
         String locations = flyway.getLocations();
         // 预检按「有无脚本」而非「目录是否存在」判定：ClassPathResource.exists() 对打进
         // jar 的目录（无目录条目）返回 false，会把该跑的迁移静默跳过（false-negative）。
