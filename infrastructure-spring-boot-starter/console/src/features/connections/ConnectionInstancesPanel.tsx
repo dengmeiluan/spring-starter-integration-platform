@@ -255,7 +255,7 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
         <ConsolePager
           className="connection-instances-pager"
           size="small"
-          summary={`共 ${total.toLocaleString()} 个实例`}
+          summary={`共 ${total.toLocaleString()} 个实例 · 第 ${pageNum}/${Math.max(1, Math.ceil(total / pageSize))} 页 · 每页 ${pageSize} 个`}
           page={pageNum}
           pageSize={pageSize}
           total={total}

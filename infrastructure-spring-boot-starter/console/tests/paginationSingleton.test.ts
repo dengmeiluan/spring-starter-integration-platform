@@ -40,6 +40,13 @@ test('除 ConsolePager 外不得直连 antd <Pagination>', () => {
   assert.deepEqual(offenders, [], `直连 Pagination 回潮（统一走 ConsolePager）：${offenders.join(', ')}`);
 });
 
+test('列表页摘要口径统一为「共 N · 第 x/y 页 · 每页 M」', () => {
+  for (const file of ['features/connections/ConnectionTableRegion.tsx', 'pages/McpAccessPage.tsx', 'features/connections/ConnectionInstancesPanel.tsx']) {
+    const source = stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
+    assert.match(source, /summary=\{[\s\S]{0,260}?共 [\s\S]{0,160}?第 [\s\S]{0,80}?页[\s\S]{0,80}?每页/, `${file}：摘要缺「共 N · 第 x/y 页 · 每页 M」完整口径`);
+  }
+});
+
 test('ConsolePager 提供密度档并透传', () => {
   const source = stripComments(readFileSync(new URL('../src/components/console/tableKit.tsx', import.meta.url), 'utf8'));
   assert.match(source, /size\?: 'small' \| 'middle' \| 'large';/, '缺密度档 prop');

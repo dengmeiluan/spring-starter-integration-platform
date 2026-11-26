@@ -380,7 +380,10 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
         pageSizeOptions={table.pageSizeOptions as unknown as number[]}
         summary={
           <>
-            共 {table.total.toLocaleString()} 条{table.total > 0 ? ` · 每页 ${table.pageSize.toLocaleString()} 条` : ''}
+            共 {table.total.toLocaleString()} 条
+            {table.total > 0
+              ? ` · 第 ${table.pageNum}/${Math.max(1, Math.ceil(table.total / table.pageSize))} 页 · 每页 ${table.pageSize.toLocaleString()} 条`
+              : ''}
           </>
         }
         onChange={(page, nextPageSize) => {

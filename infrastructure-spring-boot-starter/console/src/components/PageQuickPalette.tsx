@@ -152,7 +152,7 @@ export default function PageQuickPalette({
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
             title={expanded ? '收起结果区，回到前几条' : `展开全部 ${matches.length} 条（当前区高度受限于弹窗内滚动）`}
-            style={{ display: 'block', width: '100%', padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+            style={{ display: 'block', width: '100%', padding: '4px 10px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
           >
             {expanded ? '收起 ‹' : `展开全部 ${matches.length} 条 ›`}
           </button>
