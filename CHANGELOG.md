@@ -26,6 +26,15 @@
   `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
   INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
   同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
+### 修复（2.0.197 按 id 打开连接：get/related 不再「不存在」）
+
+- 生产实测（§6.10）：`list` 返回的 id 交给 `get`/`related` 全部报「不存在」。
+  直测关键词路径：`keyword=<完整 id>` 与 `<id 前缀>` 均 **0 行**，而 `keyword=canal` /
+  `canal_instance_conn` 命中——根因不是存储，而是 `findConnectionPage` 用
+  **关键词模糊匹配来按 id 找行**：`search_text` 虽含 id，BM25 分词不把 70 字符哈希
+  切成可检索词元，恒 0 命中。
+- 改为**先按页精确扫描比对 connectionId**（页 1000，最多 5 页；目录 214 行一页即中），
+  扫不到再退回关键词路径（保留按名字找的旧用法）。
 ### 修复（反查存在性闸门与 get/list 同口径 · 2026-11-26，随下一版发布）
 
 - 生产实测（§6.9）：同一 `connectionId`，`infra_connections.get` 121ms 成功，
