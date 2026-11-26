@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.241 重试形态 + MCP 复制链收敛 · 2026-11-27）
+
+- **「重试」形态统一**：全仓 22 处重试动作 21 处是 Alert action 内小按钮，仅配置对比
+  抽屉用 `Typography.Link`——现统一，新增守卫（禁链接态 + 主形态数量下限）。
+- **MCP copyText 收敛全站复制链**：此前自写回执（无内容摘要、unverified 文案不同）、
+  失败二次重试再落抽屉、缺「再点一次直接开窗」逃生链。改走
+  `copyWithManualFallback` + `copiedToastText` 单源。`copySecret` 保持密钥专属
+  「全选 + Ctrl+C」流程（有意例外）。
 ### 体验（2.0.240 六页会话门禁 + 链接悬停统一 + Modal 皮肤 · 2026-11-27）
 
 - **会话门禁补齐六页同形**：连接/资源/服务配置此前无 `!token` 门禁（直接打开显示
