@@ -158,6 +158,25 @@ public class InfrastructureConnectionSnapshotCache {
         return false;
     }
 
+    /** 按 id 取整行（与 list 同源：本进程正在服务的快照；不看 TTL，理由同 containsConnection）。 */
+    Optional<InfrastructureConnectionVO> findConnection(String connectionId) {
+        if (connectionId == null || connectionId.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        for (CachedSnapshot snapshot : snapshots.values()) {
+            InfrastructureConnectionListVO list = snapshot.getList();
+            if (list == null || list.getRecords() == null) {
+                continue;
+            }
+            for (InfrastructureConnectionVO record : list.getRecords()) {
+                if (record != null && connectionId.equals(record.getConnectionId())) {
+                    return Optional.of(record);
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
     Optional<SourceLocator> findLocator(String connectionId, Instant now) {
         for (Map.Entry<DiscoveryKey, CachedSnapshot> entry : snapshots.entrySet()) {
             CachedSnapshot snapshot = entry.getValue();

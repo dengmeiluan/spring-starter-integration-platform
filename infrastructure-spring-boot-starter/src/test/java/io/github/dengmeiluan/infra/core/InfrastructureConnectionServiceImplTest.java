@@ -2542,6 +2542,7 @@ class InfrastructureConnectionServiceImplTest {
         @Override
         public InfrastructureConnectionSearchDoc selectByConnectionId(
                 String origin, String connectionId) {
+            maybeFailProjection();
             for (InfrastructureConnectionSearchDoc doc : lastMirror) {
                 if (connectionId.equals(doc.getConnectionId())) {
                     return doc;
@@ -3209,6 +3210,22 @@ class InfrastructureConnectionServiceImplTest {
         assertEquals(id, direct.getConnectionId());
         assertEquals(listed.getRecords().get(0).getDisplayName(), direct.getDisplayName());
         assertNull(fixture.service.findById("infra-does-not-exist"));
+    }
+
+    @Test
+    void findByIdFallsBackToLiveSnapshotWhenProjectionReadFails() {
+        Fixture fixture = fixture(false);
+        InfrastructureConnectionListVO warm =
+                fixture.service.list(new InfrastructureConnectionQuery());
+        String id = warm.getRecords().get(0).getConnectionId();
+
+        fixture.docMapper.failProjectionRead = true;
+        InfrastructureConnectionVO fromL1 = fixture.service.findById(id);
+        assertNotNull(fromL1, "投影点读停摆时必须回落到 L1 快照（与 list 同源）");
+        assertEquals(id, fromL1.getConnectionId());
+        assertThrows(RuntimeException.class,
+                () -> fixture.service.findById("infra-not-in-any-snapshot"),
+                "两处都没有时不得凭空返回 null 伪装「不存在」");
     }
 
     @Test

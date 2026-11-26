@@ -26,6 +26,15 @@
   `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
   INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
   同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
+### 修复（2.0.200 get 与 list 同源兜底：列表里看得到的 id，打开必出）
+
+- 生产实测：投影点读在存储停摆时 5s 超时（DATA_STORE_UNAVAILABLE 语义已正确），但 list
+  一直能出 214 行（L1 内存快照）——「列表里看得到的 id，打开报存储不可用」仍是体验断裂。
+- `findById` 改为：熔断窗口外先点查（<50ms），失败即armed 10s；点查失败/熔断中回落到
+  **L1 快照按 id 取行**（与 list 同源，毫秒级）；两处都没有时——
+  - 投影成功返回 null → 真不存在（null）；
+  - 投影失败或熔断中 → 抛「连接快照暂不可读」（DATA_STORE 档），不伪装成不存在。
+- 契约测试 +1（投影故障下 L1 兜底 / 两处皆无不得伪装），本类 95/0。
 ### 修复（2.0.199 存储故障分类补自家文案）
 
 - 生产实测：`related` 在快照读库超时时回 `INTERNAL_ERROR: DATA_STORE…`、reasonCode 为空——

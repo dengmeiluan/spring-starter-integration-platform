@@ -668,15 +668,44 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         if (connectionId == null || connectionId.trim().isEmpty()) {
             return null;
         }
-        InfrastructureConnectionSearchDoc doc = requireConnDocMapper().selectByConnectionId(
-                InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                connectionId.trim());
-        if (doc == null) {
-            return null;
+        String id = connectionId.trim();
+        RuntimeException projectionFailure = null;
+        if (System.currentTimeMillis() >= storeOutageUntilMillis.get()) {
+            try {
+                InfrastructureConnectionSearchDoc doc = requireConnDocMapper().selectByConnectionId(
+                        InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN, id);
+                if (doc != null) {
+                    List<InfrastructureConnectionVO> rows = withResourceCounts(
+                            Collections.singletonList(toConnectionVO(doc)), doc.getSnapshotVersion());
+                    return rows.isEmpty() ? null : rows.get(0);
+                }
+            } catch (RuntimeException ex) {
+                projectionFailure = ex;
+                if (isStoreFailure(ex)) {
+                    storeOutageUntilMillis.set(
+                            System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+                }
+            }
         }
-        List<InfrastructureConnectionVO> rows = withResourceCounts(
-                Collections.singletonList(toConnectionVO(doc)), doc.getSnapshotVersion());
-        return rows.isEmpty() ? null : rows.get(0);
+        // 与 list 同源兜底（2026-11-27）：投影点读在存储停摆时 5s 超时，而 list 一直能出
+        // 214 行（L1 内存快照）——「列表里看得到的 id，打开必须看得到」。
+        java.util.Optional<InfrastructureConnectionVO> cached = cache.findConnection(id);
+        if (cached.isPresent()) {
+            if (projectionFailure != null) {
+                log.warn("CONN_FIND_BY_ID_L1_FALLBACK version={}",
+                        cached.get().getSnapshotVersion());
+            }
+            return cached.get();
+        }
+        if (projectionFailure != null) {
+            throw projectionFailure;
+        }
+        if (System.currentTimeMillis() < storeOutageUntilMillis.get()) {
+            // 熔断窗口内点查被跳过、L1 也没有：这是「库打嗝 + 快照里没有」，不是干净的不存在。
+            // 返回 null 会让 MCP 报 INVALID_PARAMS「不存在」——把故障伪装成参数错误。
+            throw new BizException("连接快照暂不可读（数据存储故障，稍后重试）");
+        }
+        return null;
     }
 
     /**
