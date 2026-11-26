@@ -875,6 +875,34 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   （`resultAvailable=false`，无 SQL 回显）——异步通道与终态契约成立；ROCKETMQ
   topic-config 的数据面失败是源侧事实，与缓存/过滤修复无关。
 
+### 6.25 2026-11-27 00:0x：2.0.234 上线——DBX 导出补结构化环境标识（生产实测）
+
+**缺口（2.0.232 复验发现）**
+- DBX 导出 42 行的环境只存在于 `name` 的 `[QA]` 前缀里，**没有稳定字段**：
+  导入方只能正则解析名称，「环境标识打通识别」在机器侧不成立。
+
+**修复**
+- `DbxConnection` 新增 `environment`（字符串数组）：多连接合并时给全部环境的
+  升序去重清单，未标注时省略；`name` 前缀保留（人工一眼分辨），DBX 端容忍未知键。
+- 契约测试钉住「每条连接必须下发 environment 且与标注一致」；导出族
+  `DbxConfigExporter 10/0`、`ProductionExport{Endpoint,Guard,MultiInstance,PartnerKey} 6/8/4/3`。
+- 顺带修一处守卫抖动：`McpCancellationTest` 的「取消/硬顶必须真中断」原为**瞬时断言**
+  （终态先落库、线程稍后观察到中断是合法时序），高负载下两次全量各红不同一条；
+  改为 ≤2s 有界等待，连跑 3 轮 11/0；契约语义不变。
+
+**上线（并行会话发布，批次 `20261127.000254-8287b7e`）**
+- `initialize` 回 **2.0.234.RELEASE**；quotehub pin 提交 `8287b7e`（含本项与 console
+  datetime 统一）；nexus 2.0.234 jar 经 `javap` 核对确含 `getEnvironments()`。
+- 我方 `mvn deploy` 因 nexus 已有同版本（并行会话先传）回 400——按「版本以线上为准」
+  不再重传、不抢版本；构建侧仍以本地全量 4727/0 为证。
+
+**生产复验（宿主本机；临时 VIEWER key，qa/uat 作用域，验后撤销）**
+- `infra_connections.dbx-config`：**237ms / 42 行 / scope=all / omittedProduction=0**。
+- **结构化环境分布**：`[QA]` 21 行、`[UAT]` 20 行、`[QA,UAT]` 1 行（合并连接）；
+  **0 行缺 environment**；**0 行非空密码**（`password=""`、`save_password=false`）。
+- 样例：`{"name":"[QA] es_excel_conn / …","environment":["QA"],"host":"10.68.24.4…"}`
+  ——环境标识从「只能解析文案」变为「可直接按字段消费」。
+
 
 
 
