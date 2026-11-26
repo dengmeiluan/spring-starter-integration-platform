@@ -1670,14 +1670,15 @@ record('MCP 接入', '展开收起按钮两态不偏移',
   JSON.stringify({ before: mcpToggleBefore, after: mcpToggleAfter }));
 await clickText('展开信号链|收起信号链');
 await sleep(500);
-for (const [label, token] of [['02', '工具目录'], ['03', '客户端接入'], ['04', '密钥'], ['05', '调用审计']]) {
-  const clicked = await clickText(`^${label}`);
+// 2026-11-26：rail 编号已移除（用户口味），导航改按可见标签点；步骤名保留编号便于对账旧报告。
+for (const [no, token] of [['02', '工具目录'], ['03', '客户端接入'], ['04', '密钥'], ['05', '调用审计']]) {
+  const clicked = await clickText(`^${token}`);
   await sleep(1200);
   const body = await visibleText('.infra-console-main, main, body');
-  record('MCP 接入', `tab ${label} 可切到${token}`, clicked && body.includes(token), '');
+  record('MCP 接入', `tab ${no} 可切到${token}`, clicked && body.includes(token), '');
 }
 // 撤销/轮换：只验到确认步（不真撤），确认层在即证明能力可复现
-await clickText('^04');
+await clickText('^密钥');
 await sleep(900);
 await clickText('cursor-readonly');
 await sleep(700);
@@ -1745,7 +1746,7 @@ await clickText('^收起$', { scope: 'section.mcp-form' });
 await sleep(400);
 // 体检结论落在行内 .mcp-verdict（role=status）；从总览 tab 起跑（换 tab 后按钮不在原位）。
 await openRoute('mcp', '[role=tab]');
-await clickText('^01');
+await clickText('^接入总览');
 await sleep(900);
 const doctorClicked = await clickText('^运行体检$');
 await sleep(2000);
@@ -1758,7 +1759,7 @@ record('MCP 接入', '协议自检有结果', selfCheckClicked && selfCheckText.
 await dismiss();
 
 // 参数表跨行列对齐（用户：「类列表格式都不对齐」）
-await clickText('^02');
+await clickText('^工具目录');
 await sleep(1000);
 await clickText('infra_connections');
 await sleep(900);
@@ -1775,7 +1776,7 @@ const paramAligned = Array.isArray(paramAlign.xs) && paramAlign.xs.length >= 2
 record('MCP 接入', '参数表跨行列对齐', paramAligned, JSON.stringify(paramAlign));
 
 // 客户端矩阵：渐进截断可展开，chip 可切换，右侧配置片段随所选客户端变（不是一张静态图）
-await clickText('^03');
+await clickText('^客户端接入');
 await sleep(1100);
 const clientsExpanded = await clickText('^显示全部');
 await sleep(600);
@@ -1848,7 +1849,7 @@ record('MCP 接入', '下载客户端配置真产出文件',
 await dismiss();
 
 // 调用审计：状态筛选真作用（触发器变 + 出现「清空筛选」），明细 CSV 真产出文件
-await clickText('^05');
+await clickText('^调用审计');
 await sleep(1000);
 // antd Select 的触发器是 div[role=combobox]，clickText 的候选集里没有它——按 mousedown 打开
 const statusMenuOpened = await evalJs(`(() => {
