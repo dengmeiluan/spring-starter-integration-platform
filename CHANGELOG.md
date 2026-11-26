@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.238 预设色 Tag 补漏 + 行内加载行统一 · 2026-11-27）
+
+- **三处漏网的 antd 预设色 Tag 迁移 SemanticTag**：2026-11-14 那轮单行 grep 漏掉多行
+  写法（KPI 概览域 processing / 扫描阶段 processing / 刷新结果 success·error·warning），
+  实测合成背景后对比度 5.10:1（≥4.5）；SemanticTag 补 className 透传；新增跨行正则
+  守卫禁全仓 `<Tag color=>`（多行也拦）。
+- **行内加载行统一 InlineLoading**：保存视图下拉 / 验证记录 / 来源刷新排队三处
+  Spin+文案手拼（尺寸档不一）→ 一份组件（small + `role=status` + 双根样式类）；
+  与 PanelSkeleton 分界：整面板首载给骨架、小动作等待给行内加载行。
+- 验证：console **2584（2583 pass / 1 skip）**、tsc 0、lint 0。
 ### 体验（2.0.237 手柄统一 + 会话门禁收敛 + 200% 缩放裁字修复 · 2026-11-27）
 
 - **抽屉拖拽手柄 18 份 → 1 份**：18 个抽屉各写一份相同 div，分叉出两种 tooltip
