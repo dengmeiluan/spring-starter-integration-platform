@@ -26,6 +26,14 @@
   `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
   INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
   同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
+### 修复（2.0.198 按 id 投影点查：get 从 2.1s 收口到毫秒级）
+
+- 2.0.197 的「扫 1000 行精确比对」正确但单次 2.1s（列表装配带 count/facets/
+  resourceCounts）。新增投影点查 mapper `selectByConnectionId`
+  （uk(catalog_origin, connection_id) 直命中）+ service `findById`；MCP
+  `findConnectionPage` 先点查、miss 退回关键词路径。
+- 契约测试 `findByIdResolvesTheSameRowListReturns`：list 返回的 id 必须可被
+  findById 解析；未知 id 返回 null。本类 94/0。
 ### 修复（2.0.197 按 id 打开连接：get/related 不再「不存在」）
 
 - 生产实测（§6.10）：`list` 返回的 id 交给 `get`/`related` 全部报「不存在」。
