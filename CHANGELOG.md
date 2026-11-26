@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.243 列宽手柄 + 拖拽机制双统一 · 2026-11-27）
+
+- **列宽手柄 ColumnResizeHandle**：四处 10 属性同构 span（配置中心 / MCP 审计 ×2 /
+  密钥台账 / 来源目录）收进一份组件（ARIA 值域与两档文案单源）。
+- **拖拽机制 beginDragResize**：4 处列宽 + 7 处导航栏/分栏 + 来源契约栏共 12 处手写
+  `mousedown→mousemove→mouseup` 收口；补上自定义族缺失的拖拽期光标
+  （列宽 col-resize / 分栏 ew-resize）与禁选，方向/上下限/取整走 options。
+- 真交互：列宽拖拽 160→198px、双击复位、键盘 +8；轨道拖拽 240→300px，拖拽期
+  cursor=ew-resize、松手复位；console 2593/0、tsc 0、lint 0。
 ### 体验（2.0.242 列宽手柄统一 ColumnResizeHandle · 2026-11-27）
 
 - 四处表头列宽手柄（配置中心 / MCP 审计表 ×2 / 密钥台账 / 来源目录）是 10 属性同构
