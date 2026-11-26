@@ -1760,6 +1760,32 @@ public final class ConnectionOpsTests {
             verify(connectionSnapshotMapper, times(3)).deleteRecordsBySnapshotIds(any());
         }
 
+        /** 2.0.211：阶段失败（多为 5s 选择超时）在短延迟后重试一次。 */
+        @Test
+        void transientSelectionFailureIsRetriedOnce() throws Exception {
+            io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
+            InfrastructureSnapshotRetentionService withFacets =
+                    new InfrastructureSnapshotRetentionService(connectionSnapshotMapper,
+                            structureSnapshotMapper, facetMapper, infrastructureProperties);
+            java.lang.reflect.Field delay = InfrastructureSnapshotRetentionService.class
+                    .getDeclaredField("phaseRetryDelayMillis");
+            delay.setAccessible(true);
+            delay.setLong(withFacets, 0L);
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenThrow(new RuntimeException("statement timeout"))
+                    .thenReturn(Collections.singletonList("v1"));
+            when(structureSnapshotMapper.selectObsoleteStructureIds(2, 500))
+                    .thenReturn(Collections.emptyList());
+
+            withFacets.cleanup(NOW);
+
+            verify(connectionSnapshotMapper, times(2)).selectExpiredSnapshotVersions(50);
+            verify(facetMapper).deleteBySnapshotVersions(Collections.singletonList("v1"));
+        }
+
         /**
          * 2.0.210：结构快照保留阶段在维护事务内执行并先 SET LOCAL 120s——
          * 连接级 5s 超时下该全表窗口排序每轮必失败（facet/record 同轮成功可证非冻结）。
@@ -1823,7 +1849,7 @@ public final class ConnectionOpsTests {
         }
 
         @Test
-        void facetRetentionFailureNeverPropagates() {
+        void facetRetentionFailureNeverPropagates() throws Exception {
             io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
                     mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
             InfrastructureSnapshotRetentionService withFacets =
@@ -1833,6 +1859,10 @@ public final class ConnectionOpsTests {
                     .thenReturn(Collections.emptyList());
             when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
                     .thenReturn(Collections.singletonList("v1"));
+            java.lang.reflect.Field retryDelay = InfrastructureSnapshotRetentionService.class
+                    .getDeclaredField("phaseRetryDelayMillis");
+            retryDelay.setAccessible(true);
+            retryDelay.setLong(withFacets, 0L);
             when(facetMapper.deleteBySnapshotVersions(any()))
                     .thenThrow(new RuntimeException("synthetic facet failure"));
             when(structureSnapshotMapper.selectObsoleteStructureIds(2, 500))
@@ -1880,7 +1910,11 @@ public final class ConnectionOpsTests {
         }
 
         @Test
-        void snapshotSelectionFailureStillCleansStructureSnapshots() {
+        void snapshotSelectionFailureStillCleansStructureSnapshots() throws Exception {
+            java.lang.reflect.Field retryDelay = InfrastructureSnapshotRetentionService.class
+                    .getDeclaredField("phaseRetryDelayMillis");
+            retryDelay.setAccessible(true);
+            retryDelay.setLong(service, 0L);
             when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
                     .thenThrow(new RuntimeException("synthetic database failure"));
             when(structureSnapshotMapper.selectObsoleteStructureIds(2, 500))

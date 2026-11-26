@@ -30,6 +30,10 @@ public class InfrastructureSnapshotRetentionService {
 
     private static final Logger log = LoggerFactory.getLogger(
             InfrastructureSnapshotRetentionService.class);
+    /** 2.0.211：阶段级短重试——共享库的停摆常是数秒级突发，单次选择失败不代表本轮必败。 */
+    private static final int PHASE_ATTEMPTS = 2;
+    /** 实例字段（非 final）：单测可置 0 避免等待；运行时默认 15s。 */
+    private long phaseRetryDelayMillis = 15_000L;
 
     private final InfrastructureConnectionSnapshotMapper connectionSnapshotMapper;
     private final InfrastructureResourceStructureSnapshotMapper structureSnapshotMapper;
@@ -78,23 +82,42 @@ public class InfrastructureSnapshotRetentionService {
         snapshotProperties.validate();
         /* 2.0.194：先便宜后昂贵——12:05 生产首跑实测，record 大删除（54,943 行）
            把同一轮后续的 facet/结构清理全部挤进 5s 超时。重排为 facet → structure →
-           record：廉价阶段先落地，最重的 record 删除放最后（失败也幂等，下一小时再来）。 */
-        cleanupFacetValues();
-        cleanupStructureSnapshots();
-        cleanupConnectionSnapshotRecords();
+           record：廉价阶段先落地，最重的 record 删除放最后（失败也幂等，下一小时再来）。
+           2.0.211：每个阶段失败（多为 5s 选择超时）在 15s 后重试一次。 */
+        runPhase("facet", this::cleanupFacetValues);
+        runPhase("structure", this::cleanupStructureSnapshots);
+        runPhase("record", this::cleanupConnectionSnapshotRecords);
     }
 
-    private void cleanupConnectionSnapshotRecords() {
+    private void runPhase(String phase, java.util.function.BooleanSupplier action) {
+        for (int attempt = 1; attempt <= PHASE_ATTEMPTS; attempt++) {
+            if (action.getAsBoolean()) {
+                return;
+            }
+            if (attempt < PHASE_ATTEMPTS) {
+                try {
+                    Thread.sleep(phaseRetryDelayMillis);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+        log.warn("Infrastructure snapshot retention phase failed after {} attempts: {}",
+                PHASE_ATTEMPTS, phase);
+    }
+
+    private boolean cleanupConnectionSnapshotRecords() {
         List<Long> snapshotIds;
         try {
             snapshotIds = connectionSnapshotMapper.selectExpiredSnapshotIds(
                     snapshotProperties.getKeepLatestSnapshots());
         } catch (RuntimeException ignored) {
             log.warn("Infrastructure snapshot retention snapshot selection failed");
-            return;
+            return false;
         }
         if (snapshotIds == null || snapshotIds.isEmpty()) {
-            return;
+            return true;
         }
         int batchSize = snapshotProperties.getCleanupBatchSize();
         int deletedRecords = 0;
@@ -111,6 +134,7 @@ public class InfrastructureSnapshotRetentionService {
             log.info("Infrastructure snapshot record retention deleted {} records",
                     deletedRecords);
         }
+        return true;
     }
 
     /**
@@ -118,9 +142,9 @@ public class InfrastructureSnapshotRetentionService {
      * 19 万行/87MB，并按「每次发布 × 12 维度」线性增长。按保留窗口批量删。
      * 失败只告警（下次周期再试），绝不阻断调度。
      */
-    private void cleanupFacetValues() {
+    private boolean cleanupFacetValues() {
         if (facetValueMapper == null) {
-            return;
+            return true;
         }
         List<String> versions;
         try {
@@ -128,10 +152,10 @@ public class InfrastructureSnapshotRetentionService {
                     snapshotProperties.getKeepLatestSnapshots());
         } catch (RuntimeException ignored) {
             log.warn("Infrastructure facet retention version selection failed");
-            return;
+            return false;
         }
         if (versions == null || versions.isEmpty()) {
-            return;
+            return true;
         }
         int batchSize = snapshotProperties.getCleanupBatchSize();
         int deleted = 0;
@@ -147,26 +171,27 @@ public class InfrastructureSnapshotRetentionService {
         if (deleted > 0) {
             log.info("Infrastructure facet value retention deleted {} rows", deleted);
         }
+        return true;
     }
 
-    private void cleanupStructureSnapshots() {
+    private boolean cleanupStructureSnapshots() {
         if (maintenanceTransactionTemplate == null) {
-            doCleanupStructureSnapshots();
-            return;
+            return doCleanupStructureSnapshots();
         }
         try {
-            maintenanceTransactionTemplate.execute(status -> {
+            Boolean ok = maintenanceTransactionTemplate.execute(status -> {
                 structureSnapshotMapper.setMaintenanceStatementTimeout();
-                doCleanupStructureSnapshots();
-                return null;
+                return Boolean.valueOf(doCleanupStructureSnapshots());
             });
+            return !Boolean.FALSE.equals(ok);
         } catch (RuntimeException failure) {
             log.warn("Infrastructure structure snapshot retention transaction failed: {}",
                     failure.getClass().getSimpleName());
+            return false;
         }
     }
 
-    private void doCleanupStructureSnapshots() {
+    private boolean doCleanupStructureSnapshots() {
         int deletedStructures = 0;
         while (true) {
             List<Long> ids;
@@ -176,7 +201,7 @@ public class InfrastructureSnapshotRetentionService {
                         snapshotProperties.getCleanupBatchSize());
             } catch (RuntimeException ignored) {
                 log.warn("Infrastructure structure snapshot retention selection failed");
-                break;
+                return false;
             }
             if (ids == null || ids.isEmpty()) {
                 break;
@@ -197,5 +222,6 @@ public class InfrastructureSnapshotRetentionService {
             log.info("Infrastructure structure snapshot retention deleted {} rows",
                     deletedStructures);
         }
+        return true;
     }
 }
