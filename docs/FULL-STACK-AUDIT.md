@@ -741,3 +741,20 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   「record 行 ∪ L1 locator ∪ 已发布快照头」同口径，并补一条同 id 双接口一致性契约测试。
 - 同批已上线（本人）：存在性检查**读库失败**不再伪装成「不存在」（2.0.193 诚实性修复，
   读失败 → `DATA_STORE_UNAVAILABLE` + reasonCode；只有真不存在才 INVALID_PARAMS）。
+
+### 6.10 2026-11-26 12:16：2.0.196 上线；不一致已从 related 移到 get（同一根：list 从 L1 供数）
+
+- 2.0.196 已发版（含并行会话 positions 索引钉死 + 本人反查存在性同口径修复）；
+  在**独立 worktree** 跑全量：**4688/0 BUILD SUCCESS**（隔离并行会话共享 target 的 clean 竞态）。
+- 线上实测（同一 id，均来自 list 的返回）：
+  - `infra_connections.list` **173ms**（total=214，正常路径）
+  - `infra_connections.get` **2137ms → INVALID_PARAMS「不存在」**
+  - `infra_connections.related` **178ms → INVALID_PARAMS「不存在」**
+  → `related` 现在与 `get` 一致（说明闸门统一生效），但暴露**更深一层**：
+  `list` 从 L1 快照供数，而 `get` 走 PUBLISHED 投影/记录，两侧仍是两个事实源。
+- 探测脚本口径纠正：`infra_connection_snapshot_record` **没有 snapshot_version 列**
+  （此前探测 SQL 假设错误）；snapshot 头表查询仍撞 5s 超时，说明存储停摆未解除。
+- 下一步（单一口径收口）：`get`/`related`/`verify`/`reveal` 的存在性与取数统一到
+  「本进程正在服务的那份快照」（与 list 同源），并加一条**跨接口一致性契约**：
+  「list 返回的每一个 connectionId，get/related 必须可解析」——这条比单点修复更能防止
+  再次分叉。
