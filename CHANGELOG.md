@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.225 读池预热按名取 bean · 2026-11-26）
+
+- 2.0.224 的 `InfrastructureReadPoolWarmup` 用 `ObjectProvider<DataSource>` +
+  `@Qualifier` 注入，**实测静默跳过**（21:09 部署后读池仍由首个 HTTP 请求在
+  21:10:03 冷启动）——starter 的数据源 bean 被 candidateGuard 标记
+  `setAutowireCandidate(false)`，候选标记连 `@Qualifier` 一并屏蔽（与
+  SqlSessionFactory/事务管理器的既定判例同源；类注释已写明）。
+- 修：改 `BeanFactory.containsBean/getBean("infrastructureReadDataSource")` 按名直取；
+  单测改为 mock BeanFactory（含「bean 缺席=静默跳过」用例）。
 ### 修复（2.0.224 统一检索授权强转 + 交互读池启动预热 · 2026-11-26）
 
 - **统一检索带授权必炸（2.0.223 产物，随 2.0.224 发布）**：生产 MCP 实测

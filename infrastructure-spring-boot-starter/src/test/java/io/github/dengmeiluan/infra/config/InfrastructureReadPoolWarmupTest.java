@@ -1,7 +1,7 @@
 package io.github.dengmeiluan.infra.config;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.BeanFactory;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -16,11 +17,13 @@ import static org.mockito.Mockito.when;
 
 class InfrastructureReadPoolWarmupTest {
 
-    private static ObjectProvider<DataSource> provider(DataSource dataSource) {
-        @SuppressWarnings("unchecked")
-        ObjectProvider<DataSource> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(dataSource);
-        return provider;
+    private static BeanFactory factory(DataSource dataSource) {
+        BeanFactory factory = mock(BeanFactory.class);
+        when(factory.containsBean(InfrastructureReadPoolWarmup.READ_DATASOURCE_BEAN))
+                .thenReturn(dataSource != null);
+        when(factory.getBean(eq(InfrastructureReadPoolWarmup.READ_DATASOURCE_BEAN),
+                eq(DataSource.class))).thenReturn(dataSource);
+        return factory;
     }
 
     @Test
@@ -32,7 +35,7 @@ class InfrastructureReadPoolWarmupTest {
         when(connection.createStatement()).thenReturn(statement);
         when(statement.execute(anyString())).thenReturn(true);
 
-        new InfrastructureReadPoolWarmup(provider(dataSource), 0L, 3).warm();
+        new InfrastructureReadPoolWarmup(factory(dataSource), 0L, 3).warm();
 
         verify(dataSource, times(1)).getConnection();
         verify(statement).execute("select 1");
@@ -49,15 +52,15 @@ class InfrastructureReadPoolWarmupTest {
         when(connection.createStatement()).thenReturn(statement);
         when(statement.execute(anyString())).thenReturn(true);
 
-        // warm() 是包级可见的纯函数入口：失败重试后成功，且不向调用方抛。
-        new InfrastructureReadPoolWarmup(provider(dataSource), 0L, 2).warm();
+        new InfrastructureReadPoolWarmup(factory(dataSource), 0L, 2).warm();
 
         verify(dataSource, times(2)).getConnection();
     }
 
     @Test
     void missingReadPoolIsANoOpRatherThanAFailure() {
-        new InfrastructureReadPoolWarmup(provider(null), 0L, 3).warm();
+        // 未启用路由双池（无 datasource.url 场景）时按名查不到 bean：静默跳过。
+        new InfrastructureReadPoolWarmup(factory(null), 0L, 3).warm();
     }
 
     @Test
@@ -65,7 +68,7 @@ class InfrastructureReadPoolWarmupTest {
         DataSource dataSource = mock(DataSource.class);
         when(dataSource.getConnection()).thenThrow(new SQLException("down"));
 
-        new InfrastructureReadPoolWarmup(provider(dataSource), 0L, 2).warm();
+        new InfrastructureReadPoolWarmup(factory(dataSource), 0L, 2).warm();
 
         verify(dataSource, times(2)).getConnection();
     }
