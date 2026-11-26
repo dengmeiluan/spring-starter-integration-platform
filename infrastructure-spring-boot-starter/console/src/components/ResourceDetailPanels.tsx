@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Input, Spin, Table, Tooltip, Typography } from 'antd';
+import { Alert, Button, Descriptions, Input, Table, Tooltip, Typography } from 'antd';
 import { DownOutlined, EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
+import { PanelSkeleton } from './console/PanelSkeleton';
 import { InlineSearch } from './InlineSearch';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
@@ -281,7 +282,7 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
           </Tooltip>
         ) : null}
       </div>
-      {loading ? <div className="page-loading"><Spin /></div> : null}
+      {loading ? <PanelSkeleton rows={6} ariaLabel="正在加载资源详情面板" /> : null}
       {resourceNote ? (
         <ResourceNoteSection
           resourceKey={resourceKey}

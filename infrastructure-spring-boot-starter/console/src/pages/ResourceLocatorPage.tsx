@@ -1,5 +1,5 @@
 import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined, StopOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
@@ -19,6 +19,7 @@ import { RefreshSourceDrawer } from '../features/resource-locator/RefreshSourceD
 import { SettingOutlined } from '@ant-design/icons';
 import { DrawerFooter } from '../components/DrawerFooter';
 import { EmptyState } from '../components/EmptyState';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
@@ -2645,7 +2646,7 @@ export default function ResourceLocatorPage() {
                 {databaseTables ? `共 ${databaseTables.total.toLocaleString()} 张` : ''}
               </Typography.Text>
             </div>
-            {databaseTablesLoading ? <div className="page-loading"><Spin /></div> : null}
+            {databaseTablesLoading ? <PanelSkeleton rows={5} ariaLabel="正在加载库表清单" /> : null}
             {!databaseTablesLoading && databaseTablesError ? (
               <Alert
                 type="error"
@@ -3231,7 +3232,7 @@ export default function ResourceLocatorPage() {
             )}
           </Typography.Text>
         </div>
-        {tableMetadataLoading ? <div className="page-loading"><Spin /></div> : null}
+        {tableMetadataLoading ? <PanelSkeleton rows={5} ariaLabel="正在加载表元数据" /> : null}
         {tableMetadataErrorCode ? (() => {
           const presentation = errorPresentation(tableMetadataErrorCode);
           return (
@@ -3304,7 +3305,7 @@ export default function ResourceLocatorPage() {
                   A·结构 #{variantIndexOf(effectiveVariantId)} 对比 B·结构 #{variantIndexOf(diffVariantB)} · {structureDiffSummary(diffRows)}
                 </Typography.Text>
               </div>
-              {compareLoading ? <div className="page-loading"><Spin /></div> : null}
+              {compareLoading ? <PanelSkeleton rows={5} ariaLabel="正在加载结构对比" /> : null}
               {compareErrorCode ? (() => {
                 const presentation = errorPresentation(compareErrorCode);
                 return (
@@ -3734,7 +3735,7 @@ export default function ResourceLocatorPage() {
             : 'Mapping & Settings',
         children: (
           <div className="infra-detail-stack">
-            {definitionLoading ? <div className="page-loading"><Spin /></div> : null}
+            {definitionLoading ? <PanelSkeleton rows={6} ariaLabel="正在加载结构定义" /> : null}
             {definitionError ? (
               <Alert
                 showIcon
@@ -5083,9 +5084,7 @@ const readoutHints = {
 
 
       {loading && !records.length ? (
-        <div className="infra-resource-skeleton" aria-label="正在加载逻辑资源目录">
-          <Skeleton active paragraph={{ rows: 8 }} title={false} />
-        </div>
+        <PanelSkeleton rows={8} ariaLabel="正在加载逻辑资源目录" />
       ) : showLocatorHero ? (
         <>
           <LocatorHero
@@ -5410,6 +5409,7 @@ const readoutHints = {
       )}
 
       <Drawer
+      rootClassName="infra-console-layer"
         className="infra-resource-drawer"
         width={drawerWidth ?? 'min(1080px, 100vw)'}
         title={detail ? (() => {
@@ -5592,9 +5592,7 @@ const readoutHints = {
           />
         ) : null}
         {detailLoading ? (
-          <div className="page-loading" aria-label="正在加载资源详情">
-            <Skeleton active title paragraph={{ rows: 6 }} />
-          </div>
+          <PanelSkeleton rows={6} ariaLabel="正在加载资源详情" />
         ) : null}
         {!detailLoading && detail ? (
           <Tabs

@@ -835,20 +835,20 @@ body .infra-console-shell .connection-quick-actions .ant-btn {
 }
 
 /* ── 抽屉 / 弹窗 / 通知 ─────────────────────────────────────────────────── */
-body .infra-console-shell .ant-drawer-content {
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content {
   border-radius: var(--infra-radius-lg) 0 0 var(--infra-radius-lg);
   background: var(--qh-panel-bg);
 }
-body .infra-console-shell .ant-drawer-header {
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-header {
   padding: 16px 24px;
   border-bottom: 1px solid var(--qh-border);
 }
-body .infra-console-shell .ant-drawer-title {
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-title {
   font-size: var(--infra-font-size-strong);
   font-weight: 600;
   color: var(--qh-text);
 }
-body .infra-console-shell .ant-drawer-footer {
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-footer {
   padding: 12px 24px;
   border-top: 1px solid var(--qh-border);
   background: var(--qh-panel-bg);
@@ -863,7 +863,7 @@ body .infra-console-shell .ant-modal .ant-modal-title {
   font-weight: 600;
 }
 body .infra-console-shell .ant-modal-mask,
-body .infra-console-shell .ant-drawer-mask {
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-mask {
   background: rgba(0, 0, 0, 0.35);
 }
 body .infra-console-shell .ant-dropdown-menu,
@@ -1404,11 +1404,11 @@ body .infra-console-shell .infra-tabbar-label {
   body .infra-console-shell .ant-table-tbody > tr > td .ant-typography {
     white-space: normal;
   }
-  body .infra-console-shell .ant-drawer-content-wrapper {
+  body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content-wrapper {
     width: 100vw !important;
     max-width: 100vw !important;
   }
-  body .infra-console-shell .ant-drawer-content {
+  body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content {
     border-radius: 0;
   }
   body .infra-console-shell .ant-modal {
@@ -1693,6 +1693,11 @@ body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { b
 /* 表头高度对齐：审计网格表头此前 27px，antd 表头 40px——同类数据两种头高。
    统一到 40px（含排序按钮/调宽柄的垂直居中），不改行高（行高由数据密度决定）。 */
 body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items: center; }
+
+/* 2026-11-27 面板首载占位统一（PanelSkeleton）：此前同页面并存 居中转圈(.page-loading+Spin)
+   与两种骨架包装（.infra-resource-skeleton / 裸 Skeleton）——同一「面板未就绪」三种占位，
+   加载节奏与占位高度不一致。收成一份 antd Skeleton + 单一包装类。 */
+body :is(.infra-console-shell, .infra-console-layer) .console-panel-skeleton { padding: 16px 4px; }
 
 /* 2026-11-27「显示更多 / 加载更多」页脚统一（ShowMoreRow）：配置中心三面板各抄一份
    手写内联样式 button（其中一份多写 fontSize 12 → 同款控件字阶不一致、且无 hover 态），

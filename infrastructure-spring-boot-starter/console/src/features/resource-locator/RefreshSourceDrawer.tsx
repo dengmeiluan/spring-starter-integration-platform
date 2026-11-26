@@ -42,6 +42,7 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
         {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。
             2026-11-20 W3：宽度可拖（左缘手柄，双击复位）。 */}
         <Drawer
+      rootClassName="infra-console-layer"
           width={drawerWidth ?? 'min(720px, 100vw)'}
           title={INFRA_TERMS.refreshSources}
           open={refreshModalOpen}

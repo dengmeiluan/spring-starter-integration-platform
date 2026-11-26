@@ -16,10 +16,11 @@
  * K4 子波3 未上线时不装数据，给空态或整区隐藏（沿列漏斗契约⑧口径）。
  */
 import React from 'react';
-import { Button, Drawer, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Button, Drawer, Tag, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import EmptyState from '../../components/EmptyState';
 import { ShowMoreRow } from '../../components/console/ShowMoreRow';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import EnvTag from '../../components/EnvTag';
 import SemanticTag from '../../components/SemanticTag';
 import { scanBadgeDotClass } from './ScanStatusBadge';
@@ -175,7 +176,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
         onMouseDown={startDrawerResize}
         onDoubleClick={resetDrawerWidth}
       />
-      {loading ? <div className="page-loading" aria-label="正在加载实例类型矩阵"><Spin /></div> : null}
+      {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载实例类型矩阵" /> : null}
       {!loading && !view.rows.length ? (
         /* 旧后端无该端点 / 聚合为空：诚实空态，不拿当前页冒充（契约⑧口径） */
         <EmptyState
@@ -358,7 +359,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
         onMouseDown={startDrawerResize}
         onDoubleClick={resetDrawerWidth}
       />
-      {loading ? <div className="page-loading" aria-label="正在加载跨源审计"><Spin /></div> : null}
+      {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载跨源审计" /> : null}
       {!loading && !audit ? (
         <EmptyState
           compact

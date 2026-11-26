@@ -154,6 +154,7 @@ export default function PlatformLinkEditModal({
     // 居中 Modal——8 字段纵向平铺在 720p 下 footer（保存主操作）完全出视口（实测
     // 截图 g2）。转右侧抽屉：body 全高、主操作常驻 footer。
     <Drawer
+      rootClassName="infra-console-layer"
       title={editing ? `编辑平台链接：${editing.linkName}` : '新增平台链接'}
       open={open}
       onClose={handleCancel}

@@ -283,6 +283,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       placement="top"
       /* 2026-11-20 W-P2#2：height 数值实际被 connections.css 的浮卡化规则
          （.ant-drawer-content-wrapper:has(> .command-palette-drawer) 的

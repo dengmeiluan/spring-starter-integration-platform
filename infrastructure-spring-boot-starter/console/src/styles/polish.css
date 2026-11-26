@@ -730,16 +730,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
 /* ② 行进场：2.0.53 第七轮删除——翻页/筛选到 1000 行页会同时启动 1000 个动画对象
    （合成器压力造成首帧掉帧），且换新反馈已由 LoadingTopline 承担；页面级淡入保留 */
 
-/* ③ 抽屉/面板加载占位（.page-loading 此前无规则——审计 #55 遗留） */
-.page-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 120px;
-  padding: 24px;
-  color: var(--qh-text-secondary);
-}
+/* ③ 抽屉/面板加载占位：2026-11-27 收进 PanelSkeleton(.console-panel-skeleton)，原 .page-loading 规则删除 */
 
 /* 资源表所在区块同为 topline 定位锚（光条贴表格区顶部） */
 .infra-resource-table-wrap {

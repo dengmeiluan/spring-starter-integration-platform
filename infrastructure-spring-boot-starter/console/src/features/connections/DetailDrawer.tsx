@@ -128,6 +128,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.drawerWidth.v1');
   return (
         <Drawer
+      rootClassName="infra-console-layer"
           className="infrastructure-drawer"
           width={drawerWidth ?? 'min(1080px, 100vw)'}
           title={selected ? (

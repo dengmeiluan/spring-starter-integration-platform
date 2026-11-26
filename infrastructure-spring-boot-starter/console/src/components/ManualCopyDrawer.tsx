@@ -64,6 +64,7 @@ export default function ManualCopyDrawer() {
 
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       open={open}
       onClose={closeManualCopy}
       title={`${label}——手动复制`}

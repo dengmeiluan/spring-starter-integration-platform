@@ -12,6 +12,7 @@ export function HotkeyPanel({ open, onClose }: { open: boolean; onClose: () => v
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.app.hotkeyPanel.width.v1');
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
       title="键盘速查"

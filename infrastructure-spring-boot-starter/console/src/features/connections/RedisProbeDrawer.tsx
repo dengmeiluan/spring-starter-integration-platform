@@ -37,6 +37,7 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
     <>
         {/* 2.0.47 无弹窗收尾:最后两个弹窗转右侧抽屉(与预检/刷新同款,点遮罩即关) */}
         <Drawer
+      rootClassName="infra-console-layer"
           width={drawerWidth ?? 'min(520px, 100vw)'}
           title={probeTarget ? `Redis Key 探活：${probeTarget.displayName}` : 'Redis Key 探活'}
           open={Boolean(probeTarget)}

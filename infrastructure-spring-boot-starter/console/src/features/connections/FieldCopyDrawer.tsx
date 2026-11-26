@@ -29,6 +29,7 @@ export function FieldCopyDrawer(props: FieldCopyDrawerProps) {
   return (
     <>
         <Drawer
+      rootClassName="infra-console-layer"
           width={drawerWidth ?? 'min(520px, 100vw)'}
           title="复制所选字段"
           open={fieldCopyOpen}

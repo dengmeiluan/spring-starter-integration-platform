@@ -157,6 +157,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
       2.0.53：宽度钳制 100vw——窄视口/iframe 下固定 1040px 溢出出横向滚动。
       2026-11-20 W3：宽度可拖（左缘手柄，双击复位），记忆 infra.connections.exportDrawer.width.v1。 */}
   <Drawer
+      rootClassName="infra-console-layer"
     width={drawerWidth ?? 'min(1040px, 100vw)'}
     title="本地调试方案 · 导出预检"
     open={preflightOpen}

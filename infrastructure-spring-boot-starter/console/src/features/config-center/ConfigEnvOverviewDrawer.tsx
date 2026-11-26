@@ -131,6 +131,7 @@ export default function ConfigEnvOverviewDrawer({
 
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
       // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 720 在窄视口/606px iframe 直接溢出

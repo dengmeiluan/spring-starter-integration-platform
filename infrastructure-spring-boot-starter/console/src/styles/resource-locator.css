@@ -680,14 +680,7 @@
   outline-offset: 2px;
 }
 
-.infra-resource-skeleton {
-  flex: 1 1 auto;
-  min-height: 360px;
-  padding: 16px;
-  border-block: 1px solid var(--qh-border);
-  background: var(--qh-muted-bg);
-}
-
+/* .infra-resource-skeleton：2026-11-27 并入 PanelSkeleton(.console-panel-skeleton) */
 /* 2.0.53 修：虚拟行是 div 无 td，选中高亮需双形态；原生行底已由 --row-bg
    统一供给（软蓝），这里只保留虚拟模式兜底。 */
 .infra-resource-table .ant-table-tbody-virtual .ant-table-row.infra-resource-row-selected > .ant-table-cell {

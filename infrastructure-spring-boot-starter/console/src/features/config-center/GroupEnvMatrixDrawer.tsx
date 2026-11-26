@@ -291,6 +291,7 @@ export default function GroupEnvMatrixDrawer({
 
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
       width={drawerWidth ?? 'min(1080px, 100vw)'}
