@@ -758,3 +758,20 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   「本进程正在服务的那份快照」（与 list 同源），并加一条**跨接口一致性契约**：
   「list 返回的每一个 connectionId，get/related 必须可解析」——这条比单点修复更能防止
   再次分叉。
+
+### 6.11 2026-11-26 13:5x：DBX 导出→本机导入 + 生产导出闸门负控（全链路只读验证）
+
+- **导出**：qa/uat 作用域 VIEWER key 调 `infra_connections.dbx-config` →
+  30 条连接（elasticsearch 3 / milvus 2 / mysql 8 / postgres 4 / redis 9 / mq 4）、
+  62 条 skipped 均带可读原因、`omittedProduction=0`；**全部 `password=""`、
+  `save_password=false`**；名称带 `[QA]/[UAT]` 环境标识。
+- **本机 DBX 导入**：dbx-web（`D:\_scratch\dbx-verify\dbx-web.exe`，:4324）
+  `POST /api/connection/save` **200**，`GET /api/connection/list` **30 条**，
+  0 条含密码（脚本 `import-from-quotehub.mjs`，载荷 `_scratch/dbx-config.json`）。
+- **生产导出闸门负控（关键）**：
+  - 仅 `infra:connection:view`（prod 作用域）→ rows=0、`scope=non-production`、
+    `omittedProduction=115`、可行动 note（一次性 exportToken audience=mcp 120s 或
+    宿主 allow-mcp-production-export + `infra:connection:export-production`），165ms；
+  - **持有 `infra:connection:export-production`（超管标记）但不给 ticket** → 仍 rows=0、omitted=115；
+  - **给一个假 ticket** → 仍 rows=0（ticket 校验失败不放行）。
+  → 「超管 ≠ 放行；必须宿主开关或一次性票据」在生产上成立，且全程 0 凭据。
