@@ -20,6 +20,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', '8896'], { stdio: 'ignore' });
 await sleep(4200);
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8896);
 const page = await (await fetch('http://127.0.0.1:9333/json/new?about:blank', { method: 'PUT' })).json();
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r, j) => { ws.addEventListener('open', r, { once: true }); ws.addEventListener('error', j, { once: true }); });
@@ -39,10 +40,10 @@ const clickAt = async (box) => {
 
 await send('Runtime.enable'); await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-await send('Page.navigate', { url: 'http://127.0.0.1:8896/index.html#/connections' });
+await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html#/connections` });
 await sleep(1500);
 await ev(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'narrow-check' }, version: 0 }))`);
-await send('Page.navigate', { url: 'http://127.0.0.1:8896/index.html?inst=3#/connections' });
+await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html?inst=3#/connections` });
 await sleep(2800);
 
 rec('视图切换条存在', await ev(`Boolean(document.querySelector('.connection-view-switch'))`));

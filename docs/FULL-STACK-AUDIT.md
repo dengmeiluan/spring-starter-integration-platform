@@ -910,6 +910,28 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   级接口），不是 MCP 通道问题；按 2s 软预算转异步、终态如实回错误码。KAFKA 的
   `topic-config` 870ms 正常（cleanup.policy/retention 真值）。
 
+**前端门禁复跑（2.0.234 部署构建 `index-CJp_dBgm.js`，8898 与部署 static 同哈希）**
+
+| 门禁 | 结果 |
+|---|---|
+| verify:load-budget | **33/33 ≤ 2000ms** |
+| verify:jitter | 全过（静态稳定 / 尺寸往返 / 交互不推挤） |
+| verify:cls | 加载期与交互期全部 **0.000–0.02**（≤0.1） |
+| verify:clicks | **124/124**（含窄档 390 弹层与暗色扫面） |
+| verify:pages-render | **36/36** |
+| verify:narrow-table | **8/8** |
+| verify:instances | **13/13**（修掉假红后；见下） |
+| verify:breakpoints | **192/192** |
+| verify:theme-contrast | **66/66** |
+| verify:keyboard-targets | **24/24** |
+| verify:prefs | **22/22** |
+
+- **假红与修法**：`verify-connections-instances.mjs` 硬编码自起预览端口 8896，本次无人
+  监听 → 页面未挂载、1/13 全崩（连视图切换条都没有）。补起 8896 后 **13/13**；
+  脚本已改为 `PREVIEW_PORT` 可覆盖（与 pages-render 同口径），防下次再假红。
+- **上半部密度（1440×900，部署构建实测）**：页头 **52px**；首条数据距顶
+  **资源页 283px**（2.0.221 为 323px，继续收紧）、**连接页 337px**。
+
 
 
 
