@@ -839,7 +839,9 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   - 拖拽 +400px 被动态上限截停（偏好只前进到预算允许值）；窄→宽恢复偏好
     （1440：`226px 160px 176px 150px 96px`）。
   - Console 契约 **2557/0**（skipped 1）；typecheck/lint 守卫 0 新增。
-- **仍未覆盖**：deployed 2.0.207 上线后的同一组测量（发版后补跑，口径同上）。
+- **deployed 复验（2.0.210，真实宿主）**：种子宽值 `[320,300,300,84]` 下
+  `.config-center-list` `sw==cw==680`、列头首轨 **200px**、对比钮 `right ≤ viewport`、
+  `docOverflow=0`，偏好原样保留（`[320,300,300,96]`）；1024 档 `sw==cw==612`。
 
 ### 6.14 2026-11-26 15:0x–15:3x：部署撞 QA PolarDB 存储楔死 → 整站不可用事故 + 2.0.209 启动硬化（诚实记录）
 
@@ -865,3 +867,13 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **教训沉淀**：① 发版/重启窗口必须校验「库此刻可写目录」而不只是 TCP/select 1；
   ② fail-fast 只该用于确定性失败，暂时性故障要有降级与后台收敛；
   ③ 启动失败要确保进程退出（或看门狗按日志判死），否则运维脚本会被「假存活」骗过。
+- **2.0.209 缺口与 2.0.210 收口（实测驱动）**：2.0.209 上线时库端
+  `statement_timeout` 对 `pg_extension` 目录读先报 **57014**（`canceling statement due to
+  statement timeout`），分类器未含该形态 → 仍 fail-fast。2.0.210 补 57014 与报文；
+  发版实测（批次 20261126155219，正常配置、楔死仍在）：迁移完成 → pg_search
+  **「连接故障跳过（降级启动）」WARN** → `Started in 21.13s` → 门户 401、`serverInfo=2.0.210`。
+  即「同类故障下部署不再拖垮整站」的生产实证。全量 4706/0。
+- **尚存（存储楔死窗口内的诚实数字）**：`/resource-locator/sources` 与
+  `/resource-locator/search` 在楔死期回 **500**（前端显示错误态并有重试），六页实测
+  cold connections 3.1s / locator 5.5s / sources 3.6s；platform-links 0.79s、
+  config-center 0.91s、mcp 0.80s。存储恢复后需复跑到 ≤2s 口径。
