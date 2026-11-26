@@ -8,6 +8,7 @@ import { diffLinesForView } from './diffView';
 import { classifyConfigLine, configValueKind } from './configLineTokenize';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { SplitterHandle } from '../../components/SplitterHandle';
 
 /**
  * 跨环境配置对比抽屉。
@@ -210,18 +211,15 @@ export default function ConfigDiffDrawer({
   };
   /** 分割手柄 JSX：两抽屉同构视图共用同一形态（ConfigEditDrawer 同款逐字）。 */
   const splitHandle = (
-    <div
+        <SplitterHandle
       className="cc-diff-split-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="拖拽调整对比左右列宽，双击恢复各半"
+      label="拖拽调整对比左右列宽，双击恢复各半"
       title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
-      tabIndex={0}
-      aria-valuemin={DIFF_SPLIT_MIN}
-      aria-valuemax={DIFF_SPLIT_MAX}
-      aria-valuenow={splitPct}
+      value={splitPct}
+      min={DIFF_SPLIT_MIN}
+      max={DIFF_SPLIT_MAX}
       style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
-      data-testid="cc-diff-split-handle"
+      testId="cc-diff-split-handle"
       onPointerDown={startSplitResize}
       onDoubleClick={resetSplit}
       onKeyDown={(event) => {

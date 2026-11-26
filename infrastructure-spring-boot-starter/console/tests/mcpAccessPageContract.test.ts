@@ -1626,8 +1626,9 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   assert.match(page, /infra\.mcp\.railWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
   assert.match(page, /infra\.mcp\.railCollapsed\.v1/, '收起状态没有写 localStorage');
   assert.match(page, /onDoubleClick=\{\(\) => setRailWidth\(RAIL_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 176');
-  assert.match(page, /role="separator"/, '拖拽手柄缺 role=separator（读屏不知道它是调宽控件）');
-  assert.match(page, /aria-label="拖拽调整工作台导航宽度，双击恢复默认"/, '手柄缺可访问名');
+  // 2026-11-27 语义壳统一 SplitterHandle：role 在组件内；页面留几何类与可访问名。
+  assert.match(page, /<SplitterHandle[\s\S]{0,160}?className="mcp-rail-handle"/, '拖拽手柄未使用统一分栏手柄');
+  assert.match(page, /label="拖拽调整工作台导航宽度，双击恢复默认"/, '手柄缺可访问名');
   assert.match(page, /aria-label="展开工作台导航"/, '收起后没有「展开」入口');
   assert.match(page, /aria-label="收起工作台导航"/, '缺「收起」入口');
   // 列模板必须走 CSS 变量而不是内联 gridTemplateColumns：
@@ -1649,12 +1650,10 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   // 2026-11-19 兵蚁审查遗留补齐：手柄键盘调宽（纯拖拽把纯键盘用户锁死）。
   // ARIA window-splitter：separator 可调值时须可聚焦 + 播报值域（aria-valuenow），
   // ←/→ ±8px、Shift ±24px、Home 复位（与双击同语义 176）。
-  // tabIndex={0} 绑定 aria-valuemin 语境：页面上另有两处裸 tabIndex={0}，
-  // 单独断言会被它们误满足，守卫必须钉到手柄 JSX 上。
-  assert.match(page, /tabIndex=\{0\}\s*aria-valuemin=\{RAIL_MIN_WIDTH\}/, '手柄不可聚焦（键盘用户到不了它）');
-  assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow（读屏播不出当前宽度）');
-  assert.match(page, /aria-valuemin=\{RAIL_MIN_WIDTH\}/, '手柄缺 aria-valuemin');
-  assert.match(page, /aria-valuemax=\{RAIL_MAX_WIDTH\}/, '手柄缺 aria-valuemax');
+  // 2026-11-27 语义壳统一 SplitterHandle：tabIndex/值域在组件内单源；页面留绑定。
+  assert.match(page, /<SplitterHandle[\s\S]{0,220}?className="mcp-rail-handle"[\s\S]{0,120}?value=\{railWidth\}/, '手柄不可聚焦或当前值未绑定（SplitterHandle 接线）');
+  assert.match(page, /min=\{RAIL_MIN_WIDTH\}/, '手柄缺 min 绑定');
+  assert.match(page, /max=\{RAIL_MAX_WIDTH\}/, '手柄缺 max 绑定');
   assert.match(page, /onKeyDown=\{onRailHandleKeyDown\}/, '手柄没有键盘处理函数');
   // 2026-11-27 键盘统一 handleResizeKeydown：←/→、Shift 加速与 Home 复位经 options。
   // 守卫守的是「←/→ 真的在调宽、Home 真的复位」，不守 if/return 的组织形态。
@@ -2037,11 +2036,15 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
   assert.match(page, /INSPECTOR_MIN_WIDTH = 260/, '缺最小宽度钳制（260）');
   assert.match(page, /INSPECTOR_MAX_WIDTH = 560/, '缺最大宽度钳制（560）');
   assert.match(page, /infra\.mcp\.inspectorWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
-  // 手柄钉在专用类上：裸查 role="separator" 会被 rail 手柄误满足
-  assert.match(page, /className="mcp-inspector-handle"\s*\n\s*role="separator"/, '检查器手柄缺 role=separator');
-  assert.match(page, /aria-valuemin=\{INSPECTOR_MIN_WIDTH\}/, '检查器手柄缺 aria-valuemin（读屏播不出值域）');
-  assert.match(page, /aria-valuemax=\{INSPECTOR_MAX_WIDTH\}/, '检查器手柄缺 aria-valuemax');
-  assert.match(page, /aria-valuenow=\{inspectorWidth\}/, '检查器手柄缺 aria-valuenow');
+  // 2026-11-27 语义壳统一 SplitterHandle：值域在组件内，页面留绑定与几何类。
+  const inspAt = page.indexOf('label="拖拽调整检查器宽度，双击恢复默认"');
+  assert.ok(inspAt > 0, '检查器手柄缺可访问名');
+  const inspSlice = page.slice(Math.max(0, inspAt - 400), inspAt + 700);
+  assert.match(inspSlice, /<SplitterHandle/, '检查器手柄未使用统一分栏手柄');
+  assert.match(inspSlice, /className="mcp-inspector-handle"/, '检查器手柄几何类丢失');
+  assert.match(inspSlice, /min=\{INSPECTOR_MIN_WIDTH\}/, '检查器手柄缺钳制下界绑定');
+  assert.match(inspSlice, /max=\{INSPECTOR_MAX_WIDTH\}/, '检查器手柄缺钳制上界绑定');
+  assert.match(inspSlice, /value=\{inspectorWidth\}/, '检查器手柄缺当前值绑定');
   assert.match(page, /onDoubleClick=\{\(\) => setInspectorWidth\(INSPECTOR_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 320');
   assert.match(page, /onKeyDown=\{onInspectorHandleKeyDown\}/, '手柄没有键盘处理函数');
   // 检查器在右栏：← 是加宽（delta 取正）——方向与 rail 相反但与「箭头=手柄几何移动」一致。
@@ -2059,7 +2062,7 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
   assert.match(css, /\.mcp-inspector-handle \{ display: none; \}/, '窄档没有藏检查器手柄');
   assert.match(css, /\.mcp-inspector-handle:focus-visible/, '检查器手柄缺 :focus-visible 可见焦点环');
   // 可聚焦 + 值域绑定在专用类上（裸查 tabIndex={0} 会被 rail 手柄误满足）
-  assert.match(page, /className="mcp-inspector-handle"[\s\S]{0,400}?tabIndex=\{0\}/, '检查器手柄不可聚焦（键盘用户到不了它）');
+  assert.match(page, /<SplitterHandle[\s\S]{0,220}?className="mcp-inspector-handle"/, '检查器手柄不可聚焦（键盘用户到不了它；SplitterHandle 自带 tabIndex）');
 });
 
 test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在场 + 整组持久化（2026-11-19）', () => {
@@ -2437,15 +2440,15 @@ test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下�
   assert.match(page, /infra\.mcp\.toolsSplitWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
   // 手柄复用 .mcp-inspector-handle 几何（02/04 两处分栏同一手柄语言）：切片钉在
   // 工具手柄的 aria-label 上（裸查 className/role 会被台账检查器手柄误满足）。
-  const toolsHandleAt = page.indexOf('aria-label="拖拽调整工具详情宽度');
+  const toolsHandleAt = page.indexOf('label="拖拽调整工具详情宽度');
   assert.ok(toolsHandleAt > 0, '找不到工具分栏手柄');
-  const handleSlice = page.slice(Math.max(0, toolsHandleAt - 400), toolsHandleAt + 500);
+  const handleSlice = page.slice(Math.max(0, toolsHandleAt - 400), toolsHandleAt + 700);
+  // 2026-11-27 语义壳统一 SplitterHandle：role/tabIndex/值域在组件内；页面留绑定。
+  assert.match(handleSlice, /<SplitterHandle/, '工具手柄未使用统一分栏手柄');
   assert.match(handleSlice, /className="mcp-inspector-handle"/, '手柄没有复用检查器手柄几何类');
-  assert.match(handleSlice, /role="separator"/, '手柄缺 role=separator');
-  assert.match(handleSlice, /tabIndex=\{0\}/, '手柄不可聚焦（键盘用户到不了它）');
-  assert.match(handleSlice, /aria-valuemin=\{TOOLS_MIN_WIDTH\}/, '手柄缺 aria-valuemin');
-  assert.match(handleSlice, /aria-valuemax=\{TOOLS_MAX_WIDTH\}/, '手柄缺 aria-valuemax');
-  assert.match(handleSlice, /aria-valuenow=\{toolsWidth\}/, '手柄缺 aria-valuenow');
+  assert.match(handleSlice, /min=\{TOOLS_MIN_WIDTH\}/, '手柄缺钳制下界绑定');
+  assert.match(handleSlice, /max=\{TOOLS_MAX_WIDTH\}/, '手柄缺钳制上界绑定');
+  assert.match(handleSlice, /value=\{toolsWidth\}/, '手柄缺当前值绑定');
   assert.match(handleSlice, /onDoubleClick=\{\(\) => setToolsWidth\(TOOLS_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 560');
   // 详情在右栏：← 是加宽（与检查器同向、与 rail 相反）——钉住方向防被「统一成 ←收窄」改反。
   const keyDefAt = page.indexOf('const onToolsHandleKeyDown');

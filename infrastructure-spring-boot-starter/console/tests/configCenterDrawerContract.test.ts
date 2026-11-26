@@ -113,8 +113,9 @@ test('契约⑦（R149-FE）：忽略空白/注释开关存在、参数名逐字
  */
 test('契约⑧：diff 左右分割手柄——两抽屉同构接线 + ARIA separator 键盘 + 双击复位', () => {
   for (const [name, source] of [['对比抽屉', diffDrawer], ['编辑抽屉', editDrawer]] as const) {
-    assert.match(source, /data-testid="cc-diff-split-handle"/, `${name}缺分割手柄锚`);
-    assert.match(source, /className="cc-diff-split-handle"[\s\S]{0,200}role="separator"/, `${name}手柄缺 role=separator（rail 手柄同 ARIA 模式）`);
+    // 2026-11-27 语义壳统一 SplitterHandle（role/tabIndex/值域在组件内单源）
+    assert.match(source, /testId="cc-diff-split-handle"/, `${name}缺分割手柄锚`);
+    assert.match(source, /<SplitterHandle[\s\S]{0,160}?className="cc-diff-split-handle"/, `${name}未使用统一分栏手柄`);
     assert.match(source, /onPointerDown=\{startSplitResize\}/, `${name}手柄必须走 pointer 事件拖拽`);
     assert.match(source, /event\.shiftKey \? 16 : 4/, `${name}键盘步进必须 ←→ ±4%、Shift ±16%`);
     assert.match(source, /onDoubleClick=\{resetSplit\}/, `${name}双击必须复位 50/50`);

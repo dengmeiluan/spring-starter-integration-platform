@@ -80,6 +80,7 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { SplitterHandle } from '../components/SplitterHandle';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
@@ -3717,16 +3718,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           {/* R185 W-F1 刀8：收起态手柄与体检栏一起下岗（单列没有右栏左缘可拖），
               展开按钮顶替 aside 的 grid 位——按钮位置恒定（矩阵卡正下方）。 */}
           {overviewDoctorCollapsed ? null : (
-          <div
+                    <SplitterHandle
             className="mcp-inspector-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整体检栏宽度，双击恢复默认"
+            label="拖拽调整体检栏宽度，双击恢复默认"
             title="拖拽调整宽度；双击恢复 400px"
-            tabIndex={0}
-            aria-valuemin={OVERVIEW_SPLIT_MIN_WIDTH}
-            aria-valuemax={OVERVIEW_SPLIT_MAX_WIDTH}
-            aria-valuenow={overviewSplitWidth}
+            value={overviewSplitWidth}
+            min={OVERVIEW_SPLIT_MIN_WIDTH}
+            max={OVERVIEW_SPLIT_MAX_WIDTH}
             onMouseDown={startOverviewSplitResize}
             onDoubleClick={() => setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)}
             onKeyDown={onOverviewSplitKeyDown}
@@ -4137,17 +4135,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           中间列），全套照 .mcp-split-ledger 的检查器手柄（role=separator + 双击复位
           560 + 键盘路径 onToolsHandleKeyDown）。≤1024 单列降级由 CSS 藏柄。
         */}
-        <div
+                <SplitterHandle
           className="mcp-inspector-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整工具详情宽度，双击恢复默认"
+          label="拖拽调整工具详情宽度，双击恢复默认"
           title="拖拽调整宽度；双击恢复 560px"
-          // ARIA window-splitter：separator 可调值时必须可聚焦且播报值域（同检查器手柄）。
-          tabIndex={0}
-          aria-valuemin={TOOLS_MIN_WIDTH}
-          aria-valuemax={TOOLS_MAX_WIDTH}
-          aria-valuenow={toolsWidth}
+          value={toolsWidth}
+          min={TOOLS_MIN_WIDTH}
+          max={TOOLS_MAX_WIDTH}
           onMouseDown={startToolsResize}
           onDoubleClick={() => setToolsWidth(TOOLS_DEFAULT_WIDTH)}
           onKeyDown={onToolsHandleKeyDown}
@@ -4472,16 +4466,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           W6 批1：资源面/提示词面之间的拖宽手柄（原两栏等宽锁死），全套照 .mcp-split-ledger
           的检查器手柄（role=separator + 双击复位 540 + 键盘路径 onSurfaceSplitKeyDown）。
         */}
-        <div
+                <SplitterHandle
           className="mcp-inspector-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整提示词面宽度，双击恢复默认"
+          label="拖拽调整提示词面宽度，双击恢复默认"
           title="拖拽调整宽度；双击恢复 540px"
-          tabIndex={0}
-          aria-valuemin={SURFACE_SPLIT_MIN_WIDTH}
-          aria-valuemax={SURFACE_SPLIT_MAX_WIDTH}
-          aria-valuenow={surfaceSplitWidth}
+          value={surfaceSplitWidth}
+          min={SURFACE_SPLIT_MIN_WIDTH}
+          max={SURFACE_SPLIT_MAX_WIDTH}
           onMouseDown={startSurfaceSplitResize}
           onDoubleClick={() => setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH)}
           onKeyDown={onSurfaceSplitKeyDown}
@@ -4687,16 +4678,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           W6 批1：矩阵/详情之间的拖宽手柄（6px 独立列），全套照 .mcp-split-ledger 的
           检查器手柄（role=separator + 双击复位 640 + 键盘路径 onClientsSplitKeyDown）。
         */}
-        <div
+                <SplitterHandle
           className="mcp-inspector-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整客户端详情宽度，双击恢复默认"
+          label="拖拽调整客户端详情宽度，双击恢复默认"
           title="拖拽调整宽度；双击恢复 640px"
-          tabIndex={0}
-          aria-valuemin={CLIENTS_SPLIT_MIN_WIDTH}
-          aria-valuemax={CLIENTS_SPLIT_MAX_WIDTH}
-          aria-valuenow={clientsSplitWidth}
+          value={clientsSplitWidth}
+          min={CLIENTS_SPLIT_MIN_WIDTH}
+          max={CLIENTS_SPLIT_MAX_WIDTH}
           onMouseDown={startClientsSplitResize}
           onDoubleClick={() => setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH)}
           onKeyDown={onClientsSplitKeyDown}
@@ -6406,17 +6394,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           不是检查器内 absolute——sticky/滚动语境会裁掉越界子元素。role=separator +
           双击复位 320px，键盘路径见 onInspectorHandleKeyDown，全套与 rail 手柄同语言。
         */}
-        <div
+                <SplitterHandle
           className="mcp-inspector-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整检查器宽度，双击恢复默认"
+          label="拖拽调整检查器宽度，双击恢复默认"
           title="拖拽调整宽度；双击恢复 320px"
-          // ARIA window-splitter：separator 可调值时必须可聚焦且播报值域（同 rail 手柄）。
-          tabIndex={0}
-          aria-valuemin={INSPECTOR_MIN_WIDTH}
-          aria-valuemax={INSPECTOR_MAX_WIDTH}
-          aria-valuenow={inspectorWidth}
+          value={inspectorWidth}
+          min={INSPECTOR_MIN_WIDTH}
+          max={INSPECTOR_MAX_WIDTH}
           onMouseDown={startInspectorResize}
           onDoubleClick={() => setInspectorWidth(INSPECTOR_DEFAULT_WIDTH)}
           onKeyDown={onInspectorHandleKeyDown}
@@ -7409,18 +7393,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           role=separator + 双击复位 176px，aria-label 说清它是什么。
         */}
         {railCollapsed ? null : (
-          <div
+                    <SplitterHandle
             className="mcp-rail-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整工作台导航宽度，双击恢复默认"
+            label="拖拽调整工作台导航宽度，双击恢复默认"
             title="拖拽调整宽度；双击恢复 176px"
-            // 2026-11-19：ARIA window-splitter 规范——separator 可调值时必须可聚焦
-            // 且播报值域，否则读屏用户不知道这根条能调宽。键盘路径见 onRailHandleKeyDown。
-            tabIndex={0}
-            aria-valuemin={RAIL_MIN_WIDTH}
-            aria-valuemax={RAIL_MAX_WIDTH}
-            aria-valuenow={railWidth}
+            value={railWidth}
+            min={RAIL_MIN_WIDTH}
+            max={RAIL_MAX_WIDTH}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
             onKeyDown={onRailHandleKeyDown}

@@ -17,6 +17,7 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { SplitterHandle } from '../components/SplitterHandle';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
@@ -1096,16 +1097,13 @@ export default function SourcesPage() {
             方向语义也与拖拽一致：手柄在契约栏左缘，← = 更宽、→ = 更窄。
           */}
           {wideLayout ? (
-            <div
+                        <SplitterHandle
               className="sources-rail-handle"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="拖拽或用左右方向键调整契约栏宽度，双击恢复默认"
+              label="拖拽或用左右方向键调整契约栏宽度，双击恢复默认"
               title="拖拽或 ←/→ 调整宽度（Shift 加速）；双击恢复 380px"
-              tabIndex={0}
-              aria-valuemin={CONTRACT_RAIL_MIN_WIDTH}
-              aria-valuemax={CONTRACT_RAIL_MAX_WIDTH}
-              aria-valuenow={contractWidth}
+              value={contractWidth}
+              min={CONTRACT_RAIL_MIN_WIDTH}
+              max={CONTRACT_RAIL_MAX_WIDTH}
               onMouseDown={startContractResize}
               onDoubleClick={() => setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH)}
               onKeyDown={(event) => handleResizeKeydown(event, {

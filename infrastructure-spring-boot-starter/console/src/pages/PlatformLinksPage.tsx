@@ -9,6 +9,7 @@ import {
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
+import { SplitterHandle } from '../components/SplitterHandle';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
@@ -599,16 +600,13 @@ export default function PlatformLinksPage() {
           R159-P1 手柄（cc 左树 rail-handle 判例 + 键盘调宽）：←/→ ±8、Shift ±24、
           Home 复位（与双击同语义），钳制与鼠标拖拽同界。
         */}
-        <div
+                <SplitterHandle
           className="platform-links-group-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整分组标签列宽度，双击恢复默认"
+          label="拖拽调整分组标签列宽度，双击恢复默认"
           title="拖拽调整分组标签列宽度；双击恢复 148px"
-          tabIndex={0}
-          aria-valuemin={96}
-          aria-valuemax={320}
-          aria-valuenow={groupColWidth}
+          value={groupColWidth}
+          min={96}
+          max={320}
           onMouseDown={startGroupColResize}
           onDoubleClick={() => setGroupColWidth(GROUP_COL_DEFAULT)}
           onKeyDown={(event) => {

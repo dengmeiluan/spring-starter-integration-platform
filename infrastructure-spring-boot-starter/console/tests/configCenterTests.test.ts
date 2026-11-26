@@ -282,8 +282,9 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
   test('分组栏手柄键盘可调宽（ARIA window-splitter 规范）', () => {
     // 兵蚁审查遗留：role=separator 无 tabIndex/键盘操作=键盘用户无法调宽。
     // ←/→ ±8、Shift ±24、Home 复位默认，钳制与鼠标拖拽同界（160~520）。
-    assert.match(page, /tabIndex=\{0\}[\s\S]{0,120}aria-valuemin=\{160\}/, '手柄缺键盘可达性（tabIndex/valuemin）');
-    assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow');
+    // 2026-11-27 语义壳统一 SplitterHandle：tabIndex/值域在组件内单源；页面留绑定。
+    assert.match(page, /<SplitterHandle[\s\S]{0,200}?min=\{160\}/, '手柄缺键盘可达性接线（min 绑定）');
+    assert.match(page, /value=\{railWidth\}/, '手柄缺当前值绑定');
     // 2026-11-27 键盘统一 handleResizeKeydown：←/→、Shift 加速、Home 复位经 options。
     assert.match(page, /handleResizeKeydown\(event, \{[\s\S]{0,400}?currentWidth: railWidth/, '缺方向键调宽');
     assert.match(page, /step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档');

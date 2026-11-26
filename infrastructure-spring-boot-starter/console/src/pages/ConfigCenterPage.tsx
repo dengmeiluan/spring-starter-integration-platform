@@ -85,6 +85,7 @@ import { notify } from '../components/NoticeHost';
 // 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { SplitterHandle } from '../components/SplitterHandle';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 // 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
 import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
@@ -2833,16 +2834,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           ←/→ ±8、Shift+←/→ ±24、Home 复位默认（与双击同语义），钳制与鼠标拖拽同界。
         */}
         {railCollapsed ? null : (
-          <div
+                    <SplitterHandle
             className="cc-rail-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整分组栏宽度，双击恢复默认"
+            label="拖拽调整分组栏宽度，双击恢复默认"
             title="拖拽调整宽度；双击恢复 240px"
-            tabIndex={0}
-            aria-valuemin={160}
-            aria-valuemax={520}
-            aria-valuenow={railWidth}
+            value={railWidth}
+            min={160}
+            max={520}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
             onKeyDown={(event) => handleResizeKeydown(event, {

@@ -35,7 +35,7 @@ const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url)
 test('W6 批1·手柄在场：三处新分栏各有一把 6px 手柄（aria-label 逐一可寻）', () => {
   // 三把新手柄的可访问名（与既有「检查器宽度」「工具详情宽度」两把不撞名）
   for (const label of ['拖拽调整体检栏宽度', '拖拽调整提示词面宽度', '拖拽调整客户端详情宽度']) {
-    assert.ok(page.includes(`aria-label="${label}`), `缺「${label}」手柄（01/02/03 三处硬分栏仍不可拖）`);
+    assert.ok(page.includes(`label="${label}`), `缺「${label}」手柄（01/02/03 三处硬分栏仍不可拖）`);
   }
   // 全页 .mcp-inspector-handle 手柄总数：既有 2（02 工具详情 + 04 检查器）+ 本批 3
   const handles = (page.match(/className="mcp-inspector-handle"/g) ?? []).length;
@@ -79,10 +79,11 @@ test('W6 批1·钳制常量：三处 min/max 与默认值齐备（键盘/拖拽/
     assert.ok(page.includes(max), `缺 ${max}`);
     assert.ok(page.includes(def), `缺 ${def}`);
     // aria 值域绑定同一对常量（读屏播报的界与实际钳制界必须同源）
+    // 2026-11-27 SplitterHandle：值域经 min/max props 绑定同一对常量
     const stem = min.split(' = ')[0].replace('_MIN_WIDTH', '');
     assert.ok(
-      page.includes(`aria-valuemin={${stem}_MIN_WIDTH}`) && page.includes(`aria-valuemax={${stem}_MAX_WIDTH}`),
-      `${stem} 手柄的 aria 值域没有绑定钳制常量`,
+      page.includes(`min={${stem}_MIN_WIDTH}`) && page.includes(`max={${stem}_MAX_WIDTH}`),
+      `${stem} 手柄的值域没有绑定钳制常量`,
     );
   }
 });

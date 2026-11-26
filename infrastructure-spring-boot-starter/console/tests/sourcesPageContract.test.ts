@@ -48,10 +48,11 @@ test('契约栏拖宽三要素：钳制 260~560 / 双击复位 380 / 记忆键 i
 
 test('契约栏手柄键盘可调宽（ARIA window-splitter 规范，与 ConfigCenter 分组栏手柄同款）', () => {
   // role=separator 没有 tabIndex 就是键盘不可达的装饰；valuemin/max/now 让读屏知道界与当前值
-  assert.match(packed, /className="sources-rail-handle"[\s\S]{0,400}?tabIndex=\{0\}/, '手柄缺 tabIndex（键盘不可达）');
-  assert.match(packed, /aria-valuemin=\{CONTRACT_RAIL_MIN_WIDTH\}/, '缺 aria-valuemin');
-  assert.match(packed, /aria-valuemax=\{CONTRACT_RAIL_MAX_WIDTH\}/, '缺 aria-valuemax');
-  assert.match(packed, /aria-valuenow=\{contractWidth\}/, '缺 aria-valuenow（读屏不知道当前宽度）');
+  // 2026-11-27 语义壳统一 SplitterHandle：tabIndex/值域在组件内；页面留绑定与几何类。
+  assert.match(packed, /<SplitterHandle[\s\S]{0,200}?className="sources-rail-handle"/, '手柄未使用统一分栏手柄');
+  assert.match(packed, /min:CONTRACT_RAIL_MIN_WIDTH,|min=\{CONTRACT_RAIL_MIN_WIDTH\}/, '缺钳制下界绑定');
+  assert.match(packed, /max=\{CONTRACT_RAIL_MAX_WIDTH\}/, '缺钳制上界绑定');
+  assert.match(packed, /value=\{contractWidth\}/, '缺当前值绑定');
   // 2026-11-27 键盘统一 handleResizeKeydown：←/→ ±8、Shift ±24、方向（leftDelta +1 =
   // ← 加宽，与「向左拖变宽」的鼠标语义同向）与钳制常量都经 options 传入。
   assert.match(packed, /handleResizeKeydown\(event,\{|handleResizeKeydown\(event, \{/, '缺 ←/→ 方向键调宽');

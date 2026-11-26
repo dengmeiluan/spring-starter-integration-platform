@@ -34,6 +34,7 @@ import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT
 import { InlineSearch } from '../../components/InlineSearch';
 import { notify } from '../../components/NoticeHost';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { SplitterHandle } from '../../components/SplitterHandle';
 
 /**
  * 配置编辑抽屉（2026-11-21 K2F，写路径四步走：草稿 → diff 预览 → 校验门 → 受控发布）。
@@ -827,18 +828,15 @@ export default function ConfigEditDrawer({
               ref={diffBoxRef}
             >
               {/* 左右列宽拖拽手柄（2026-11-22）：与 ConfigDiffDrawer 同构同键，见上方 splitPct 注释 */}
-              <div
+                            <SplitterHandle
                 className="cc-diff-split-handle"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="拖拽调整对比左右列宽，双击恢复各半"
+                label="拖拽调整对比左右列宽，双击恢复各半"
                 title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
-                tabIndex={0}
-                aria-valuemin={DIFF_SPLIT_MIN}
-                aria-valuemax={DIFF_SPLIT_MAX}
-                aria-valuenow={splitPct}
+                value={splitPct}
+                min={DIFF_SPLIT_MIN}
+                max={DIFF_SPLIT_MAX}
                 style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
-                data-testid="cc-diff-split-handle"
+                testId="cc-diff-split-handle"
                 onPointerDown={startSplitResize}
                 onDoubleClick={resetSplit}
                 onKeyDown={(event) => {

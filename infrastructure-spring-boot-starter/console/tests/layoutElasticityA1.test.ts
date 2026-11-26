@@ -151,7 +151,7 @@ test('P1 平台链接分组标签列：列宽变量化 + 拖拽手柄 + 组名 t
   assert.match(platformLinksCss, /\.platform-links-group-handle/, '应有拖拽手柄样式（cc-col-handle 同配方）');
   assert.match(linksPage, /title=\{group\.group \|\| '未分组'\}/, '组名应挂 title');
   assert.match(linksPage, /platform-links-group-handle/, '页面应渲染手柄');
-  assert.match(linksPage, /aria-valuenow=\{groupColWidth\}/, '手柄应带 ARIA 分隔条语义');
+  assert.match(linksPage, /value=\{groupColWidth\}/, '手柄应带当前值绑定（SplitterHandle）');
   assert.match(
     linksPage,
     /window\.localStorage\.getItem\('infra\.platform-links\.groupColWidth\.v1'\)/,
