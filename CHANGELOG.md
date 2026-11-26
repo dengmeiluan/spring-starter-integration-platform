@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.216 结构快照点读索引 V25 · 2026-11-26）
+
+- 克隆库（11-24 20:00）实测：`infra_resource_structure_snapshot` 1.08M 行 / **9.5GB**，
+  只有 pkey 与 version 唯一键——`selectByResourceKey`（catalog_origin+resource_key,
+  order by schema_version）与保留清理的 `row_number()` 窗口都退化为全表扫
+  （count 14s、按 key 读 1.2s 且 0 命中），`resources.get`/`table-metadata` 撞 5s
+  语句超时被翻成 `DATA_STORE_UNAVAILABLE`。
+- V25 迁移补 `idx_infra_structure_origin_resource (catalog_origin, resource_key,
+  schema_version DESC)`；线上克隆库已以 `CONCURRENTLY` 建同名索引（迁移在新库同形、
+  已存在则 IF NOT EXISTS 跳过）。
 ### 修复（2.0.215 positions 子查询缺 logical_identity 投影 · 2026-11-26）
 
 - **克隆库切换后的生产首跑炸点**：`infra_resources.search` 回
