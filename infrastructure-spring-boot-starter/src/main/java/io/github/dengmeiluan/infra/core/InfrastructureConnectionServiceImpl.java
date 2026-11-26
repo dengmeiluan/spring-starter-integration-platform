@@ -50,6 +50,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -258,24 +259,105 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         // 完成投影读取，不被后续 refresh 的整 origin 投影重写清除——旧 flight 响应语义
         // 与旧 project 一致（返回装载代际视图）。锁内投影点查开销（<10ms 量级）由
         // Task 16 P95 探针取证。
-        return coordinated(key, () -> {
-            SnapshotLoad load = loadSnapshot(snapshotQuery, key, cacheSeconds);
-            if (canServeFromMemory(effectiveQuery)
-                    && (load.degraded
-                        || System.currentTimeMillis() < storeOutageUntilMillis.get())) {
-                return memoryPage(load.view, effectiveQuery);
-            }
-            try {
-                return pageFromProjection(load.view, effectiveQuery, key);
-            } catch (RuntimeException projectionFailure) {
-                InfrastructureConnectionListVO fallback =
-                        memoryFallback(load.view, effectiveQuery, projectionFailure);
-                if (fallback == null) {
-                    throw projectionFailure;
-                }
+        return coordinatedRead(key,
+                () -> {
+                    SnapshotLoad load = loadSnapshot(snapshotQuery, key, cacheSeconds);
+                    if (canServeFromMemory(effectiveQuery)
+                            && (load.degraded
+                                || System.currentTimeMillis() < storeOutageUntilMillis.get())) {
+                        return memoryPage(load.view, effectiveQuery);
+                    }
+                    try {
+                        return pageFromProjection(load.view, effectiveQuery, key);
+                    } catch (RuntimeException projectionFailure) {
+                        InfrastructureConnectionListVO fallback =
+                                memoryFallback(load.view, effectiveQuery, projectionFailure);
+                        if (fallback == null) {
+                            throw projectionFailure;
+                        }
+                        return fallback;
+                    }
+                },
+                () -> {
+                    // 锁等待超时（刷新发布持有 coordinated 锁期间）：不排队，直接按
+                    // 最近一次快照内存分页应答；服务日志实测 MCP 线程在此锁上等 2.5s。
+                    InfrastructureConnectionListVO cached = lockFreeSnapshotView(key);
+                    if (cached == null || !canServeFromMemory(effectiveQuery)) {
+                        return null;
+                    }
+                    log.warn("CONN_READ_LOCK_TIMEOUT_FALLBACK version={}",
+                            cached.getSnapshotVersion());
+                    return memoryPage(cached, effectiveQuery);
+                });
+    }
+
+    /** 读路径的锁等待上限：超过即走降级视图，不排在刷新发布后面。 */
+    private static final long READ_LOCK_WAIT_MILLIS = 800L;
+
+    /**
+     * 读路径协调执行（2026-11-26）：与 {@link #coordinated} 不同，最多等
+     * {@link #READ_LOCK_WAIT_MILLIS}；拿不到锁先尝试 {@code degraded} 应答，
+     * degraded 返回 null（例如没有可用快照或筛选无法忠实兜底）才退回阻塞等待——
+     * 宁可变慢也不能拿不忠实的结果冒充。
+     */
+    private <T> T coordinatedRead(DiscoveryKey key, Supplier<T> action, Supplier<T> degraded) {
+        LockRef ref = acquireRef(key);
+        boolean locked = false;
+        try {
+            locked = ref.lock.tryLock(READ_LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (!locked) {
+            releaseRef(key, ref);
+            T fallback = degraded.get();
+            if (fallback != null) {
                 return fallback;
             }
+            ref = acquireRef(key);
+            ref.lock.lock();
+        }
+        try {
+            return action.get();
+        } finally {
+            releaseRef(key, ref);
+        }
+    }
+
+    /** 无锁读取最近快照：L1 有效优先，否则用跨 TTL 的最后成功发布副本。 */
+    private InfrastructureConnectionListVO lockFreeSnapshotView(DiscoveryKey key) {
+        java.util.Optional<CachedSnapshot> fresh = cache.get(key, clock.instant());
+        if (fresh.isPresent()) {
+            InfrastructureConnectionListVO view = cachedView(fresh.get().getList());
+            List<String> warnings = new ArrayList<>(view.getWarnings());
+            warnings.add(PROJECTION_FALLBACK_WARNING);
+            return new InfrastructureConnectionListVO(
+                    view.getRecords(), view.getOptions(), warnings,
+                    view.getCacheExpiresAt(), true, view.getSnapshotVersion(),
+                    view.getLastAttemptAt(), view.getLastSuccessfulRefreshAt(),
+                    view.getSourceStatuses(), view.getTotal(),
+                    view.getFacets(), view.getScopeSummary());
+        }
+        return staleViewOrNull(key);
+    }
+
+    private LockRef acquireRef(DiscoveryKey key) {
+        return keyLocks.compute(key, (ignored, existing) -> {
+            LockRef current = existing == null ? new LockRef() : existing;
+            current.references.incrementAndGet();
+            return current;
         });
+    }
+
+    private void releaseRef(DiscoveryKey key, LockRef ref) {
+        try {
+            ref.lock.unlock();
+        } finally {
+            keyLocks.compute(key, (ignored, current) -> {
+                int remaining = ref.references.decrementAndGet();
+                return current == ref && remaining == 0 ? null : current;
+            });
+        }
     }
 
     /**
@@ -1938,24 +2020,13 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
     }
 
     private LockRef acquire(DiscoveryKey key) {
-        LockRef ref = keyLocks.compute(key, (ignored, existing) -> {
-            LockRef current = existing == null ? new LockRef() : existing;
-            current.references.incrementAndGet();
-            return current;
-        });
+        LockRef ref = acquireRef(key);
         ref.lock.lock();
         return ref;
     }
 
     private void release(DiscoveryKey key, LockRef ref) {
-        try {
-            ref.lock.unlock();
-        } finally {
-            keyLocks.compute(key, (ignored, current) -> {
-                int remaining = ref.references.decrementAndGet();
-                return current == ref && remaining == 0 ? null : current;
-            });
-        }
+        releaseRef(key, ref);
     }
 
     private static final class LockRef {
