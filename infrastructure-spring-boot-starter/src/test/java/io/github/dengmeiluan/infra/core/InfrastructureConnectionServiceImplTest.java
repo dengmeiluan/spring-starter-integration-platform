@@ -914,6 +914,52 @@ class InfrastructureConnectionServiceImplTest {
         }
     }
 
+    /**
+     * 2.0.214：无快照可兜底时，二次排队必须有界——持锁装载线程卡在悬挂存储里
+     * 不能让读线程永久 park（生产 jstack 实证 list &gt;40s）。超时回 DATA_STORE 快速失败。
+     */
+    @Test
+    void listFailsFastWithDataStoreWhenNoSnapshotAndLockHolderStuck() throws Exception {
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        InfrastructureConnectionResolver resolver = new MetadataOnlyResolver() {
+            @Override
+            public List<SourceLocator> discoverSources(InfrastructureConnectionQuery query) {
+                firstEntered.countDown();
+                try {
+                    releaseFirst.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return Collections.singletonList(unknownSource("stuck-id", "stuck_conn.yaml"));
+            }
+        };
+        InfrastructureConnectionServiceImpl service = service(resolver);
+        InfrastructureConnectionQuery shared = query("same-key");
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<InfrastructureConnectionListVO> holder = executor.submit(() -> service.list(shared));
+            assertTrue(firstEntered.await(2, TimeUnit.SECONDS));
+
+            long started = System.nanoTime();
+            io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException failure =
+                    assertThrows(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException.class,
+                            () -> service.list(shared));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            assertEquals(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode
+                            .DATA_STORE_UNAVAILABLE,
+                    failure.getErrorCode());
+            assertTrue(elapsedMs < 4000, "有界等待必须远小于挂死（实际 " + elapsedMs + "ms）");
+
+            releaseFirst.countDown();
+            // 兜底断言只看「未卡死」：装载线程被释放后未来必须完成（记录内容不属本用例判据）。
+            org.junit.jupiter.api.Assertions.assertNotNull(holder.get(3, TimeUnit.SECONDS));
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     @Test
     void optionsAlwaysComeFromConfiguredAllowlistsAndParseFailuresStaySafe() {
         Fixture fixture = fixture(false);

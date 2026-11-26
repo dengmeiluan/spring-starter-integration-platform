@@ -293,6 +293,13 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
 
     /** 读路径的锁等待上限：超过即走降级视图，不排在刷新发布后面。 */
     private static final long READ_LOCK_WAIT_MILLIS = 800L;
+    /**
+     * 2.0.214：degraded 无法忠实兜底时的二次排队上限。此前是无界 lock()——
+     * 持锁线程卡在悬挂存储里（断连期 GET 不返回）时，所有读线程永久 park
+     * （16:5x 生产 jstack 实证：多个 http-nio-exec 同锁排队，list &gt;40s 挂死）。
+     * 超时即抛 DATA_STORE（快速失败、可重试），绝不把请求挂死。
+     */
+    private static final long READ_LOCK_REQUEUE_MILLIS = 1_200L;
 
     /**
      * 读路径协调执行（2026-11-26）：与 {@link #coordinated} 不同，最多等
@@ -319,7 +326,17 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                 return fallback;
             }
             ref = acquireRef(key);
-            ref.lock.lock();
+            boolean requeued = false;
+            try {
+                requeued = ref.lock.tryLock(READ_LOCK_REQUEUE_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (!requeued) {
+                dropRef(key, ref);
+                throw new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
+                        io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE);
+            }
         }
         try {
             return action.get();
