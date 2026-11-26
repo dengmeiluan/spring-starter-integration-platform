@@ -42,7 +42,7 @@ test('InlineLoading 基座：small 档 + status 语义 + 双根样式', () => {
   const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
   assert.match(
     css,
-    /body :is\(\.infra-console-shell, \.infra-console-layer\) \.console-inline-loading/,
+    /body :is\(\.infra-console-shell, \.infra-console-layer, \.ant-dropdown, \.ant-select-dropdown, \.ant-popover, \.ant-modal\) \.console-inline-loading/,
     'CSS 必须双根（抽屉 portal 也命中）',
   );
 });
