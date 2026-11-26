@@ -205,11 +205,16 @@ public class InfrastructureConnectionRelationService {
         } catch (RuntimeException ex) {
             // 2026-11-26 诚实性收口：读库失败 ≠ 连接不存在。此前一律按「不存在」上报，
             // MCP 层再翻成 INVALID_PARAMS——库打嗝被伪装成参数错误，AI 客户端会去改参数。
-            // 保留 cause，让上层按数据面故障分类（DATA_STORE_UNAVAILABLE + retryAfterMs）。
+            // 2026-11-27：异常分支同样要过 L1 第二来源（此前只有「返回 null」才过）——
+            // 生产里读库是抛 57014，于是 L1 里明明有的连接也在 related 上被判不可读。
             log.warn("[Infrastructure] 连接存在性检查读取失败 connectionId={} ex={}: {}",
                     connectionId, ex.getClass().getName(),
                     InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
-            throw new BizException(SNAPSHOT_READ_DEGRADED, ex);
+            if (knownConnection != null && knownConnection.test(connectionId)) {
+                exists = true;
+            } else {
+                throw new BizException(SNAPSHOT_READ_DEGRADED, ex);
+            }
         }
         if (!exists && knownConnection != null) {
             exists = knownConnection.test(connectionId);

@@ -239,6 +239,33 @@ class InfrastructureConnectionRelationServiceTest {
     }
 
     @Test
+    void publishedExistenceReadFailureFallsBackToLiveSnapshotMembership() {
+        // 2.0.200 实测遗留：读库是抛 57014 而不是返回 null——异常分支此前不过 L1 第二来源，
+        // 于是 related 对 list 里明明存在的连接判「快照暂不可读」。
+        org.mockito.Mockito.when(snapshotMapper.selectPublishedRecordByConnectionId(anyString()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
+                        "statement timeout"));
+        org.mockito.Mockito.when(
+                snapshotMapper.selectResourceLocationsByConnectionId(anyString(), anyString()))
+                .thenReturn(Collections.<InfrastructureConnectionResourceLocationProjection>emptyList());
+        loginWithResourcePermission(true);
+
+        InfrastructureConnectionRelationService lenient =
+                new InfrastructureConnectionRelationService(
+                        snapshotMapper, securityContext, runtime,
+                        new java.util.function.Predicate<String>() {
+                            @Override
+                            public boolean test(String id) {
+                                return "conn-live".equals(id);
+                            }
+                        });
+        List<InfrastructureConnectionRelatedResourceVO> rows =
+                lenient.relatedResources("conn-live", true);
+        assertNotNull(rows, "读库异常时 L1 有该连接也必须放行");
+        assertEquals(0, rows.size());
+    }
+
+    @Test
     void publishedRecordMissFallsBackToLiveSnapshotMembership() {
         // §6.9：get/list 从 L1 快照服务，反查只看 PUBLISHED 记录行——重启后两边短暂不齐时，
         // 同一个 id 会「看得到、反查说没有」。存在性闸门现在接受第二来源。
