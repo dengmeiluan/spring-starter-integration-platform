@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.210 连接级判定补 statement_timeout 形态 · 2026-11-26）
+
+- 2.0.209 上线实测暴露缺口：QA 库对 `pg_extension` 目录读先触发库端
+  `statement_timeout`（SQLState **57014**，`canceling statement due to statement
+  timeout`），未在连接级分类器集合内 → 探针仍按 fail-fast 抛错、启动失败。
+  实测同刻 `select 1` 313ms、目录读 8s 超时：这是「库此刻读不动」的又一形态。
+- 分类器补 `57014` 与 statement timeout 报文；回归用例 +1（PSQLState.QUERY_CANCELED
+  包装在 IllegalStateException 里也要认出）。
 ### 修复（2.0.209 启动抗数据面抖动：连接级故障降级 + 迁移后台补跑 · 2026-11-26）
 
 - **生产事故（15:0x–15:34）**：QA PolarDB 存储楔死期间部署 2.0.207，Flyway 与 pg_search

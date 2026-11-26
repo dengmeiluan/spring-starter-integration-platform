@@ -30,7 +30,10 @@ final class InfrastructureConnectivityFailures {
                 if (state != null
                         && (state.startsWith("08")
                             || "57P01".equals(state) || "57P02".equals(state)
-                            || "57P03".equals(state))) {
+                            || "57P03".equals(state)
+                            // 2026-11-26 事故补丁：库端 statement_timeout（5s）对目录读
+                            // （pg_extension）先于驱动 I/O 报错——同样是「这个库此刻读不动」。
+                            || "57014".equals(state))) {
                     return true;
                 }
             }
@@ -41,7 +44,9 @@ final class InfrastructureConnectivityFailures {
                         || message.contains("EOFException")
                         || message.contains("The connection attempt failed")
                         || message.contains("connection has been closed")
-                        || message.contains("terminating connection due to administrator"))) {
+                        || message.contains("terminating connection due to administrator")
+                        || message.contains("canceling statement due to statement timeout")
+                        || message.contains("statement timeout"))) {
                 return true;
             }
             Throwable cause = cursor.getCause();

@@ -48,6 +48,10 @@ class InfrastructureStartupResilienceTest {
                 new RuntimeException("wrapped", new SQLException("Connection refused", PSQLState.CONNECTION_FAILURE.getState()))));
         assertTrue(InfrastructureConnectivityFailures.isConnectivity(
                 new IllegalStateException("cause chain", new RuntimeException("EOFException"))));
+        assertTrue(InfrastructureConnectivityFailures.isConnectivity(
+                new IllegalStateException("pg_search probe", new PSQLException(
+                        "ERROR: canceling statement due to statement timeout",
+                        PSQLState.QUERY_CANCELED))));
     }
 
     @Test
