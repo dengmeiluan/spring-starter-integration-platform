@@ -629,7 +629,11 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   **全部 CLS ≤0.1**（加载期六页 × 1440/390 + 交互期五例 × 1440/390，最大 0.020）。
   另：`verify:dbx` **8/8**（入口/真下载 Blob/`format=dbx-config`/生产行 read_only+无密码/
   提示含条数与导入位置）、`verify:cancel` **14/14**（内容扫描取消 9 条 + 换页中断 5 条：
-  XHR 真 abort、服务端观测 canceled≥1、不误报失败提示）。
+  XHR 真 abort、服务端观测 canceled≥1、不误报失败提示）、`verify:pages-render`
+  **36/36**（端口口径坑：8899 被别的服务占着返回 `not found`，整片 root 未挂载 →
+  该脚本补 `PREVIEW_PORT` 覆盖口后对 8898 真构建全绿）、`verify:narrow-table` **8/8**
+  （390 卡片格右缘在视口、抽屉 0,86→390,731、7/7 控件可命中）、
+  `verify:instances` **13/13**（实例视图切换/展开/子行抽屉/390 无横溢）。
 
 
 ### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核

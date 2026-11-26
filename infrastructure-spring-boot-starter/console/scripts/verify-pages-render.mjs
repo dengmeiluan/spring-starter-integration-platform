@@ -15,8 +15,10 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const CDP_PORT = 9333;
-const PREVIEW_PORT = 8899;
+const CDP_PORT = Number(process.env.CDP_PORT || 9333);
+// 2026-11-26：8899 可能被别的预览/nothing 服务占着（实测返回 not found 造成整片假红）——
+// 与其他门禁一致的 PREVIEW_PORT 覆盖口，默认值不变。
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
 const ROUTES = (process.argv[2]
   || 'connections,resource-locator,platform-links,sources,config-center,mcp').split(',');
 
