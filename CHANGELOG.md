@@ -3,6 +3,24 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.236 首载占位统一 PanelSkeleton + 抽屉皮肤 portal 双根治本 · 2026-11-27）
+
+- **面板/抽屉首载占位**同一语义三种实现：居中转圈 `.page-loading`+`<Spin />`（资源详情
+  Tabs 四面板 / 分布抽屉 ×2 / 资源详情面板，共 8 处）、资源目录自造包装
+  `.infra-resource-skeleton`、相邻面板裸 Skeleton——同一「面板未就绪」三种节奏，
+  加载时页面先跳一下。统一 `components/console/PanelSkeleton`（antd Skeleton，
+  尊重 prefers-reduced-motion；`role=status` + aria 标签；双根包装类
+  `.console-panel-skeleton`），删两个旧包装规则，9 处全迁移。
+- **抽屉皮肤从未生效的根因修复**：antd Drawer 内容走 portal 挂 body，`.ant-drawer`
+  无 `.infra-console-shell` 祖先——wechat-flat.css 里 7 条抽屉皮肤规则（左圆角/
+  发丝线头脚/遮罩 0.35）**从未命中过任何抽屉**；统一类（ShowMoreRow/PanelSkeleton）
+  落进抽屉也退回 UA 默认（实测 14px 字阶/2px 边框）。全部 19 个控制台抽屉挂
+  `rootClassName="infra-console-layer"`，皮肤规则改双根
+  `:is(.infra-console-shell, .infra-console-layer)`；新增契约钉「抽屉数 == 根类数」。
+- 验证：console **2575 契约（2574 pass / 1 skip）**、tsc 0、lint 0；真实交互探针
+  **8/8**（详情抽屉骨架出现→消失、aria=正在加载资源详情、16px 包装命中；审计抽屉同）；
+  门禁 narrow-table **8/8**、cancel **14/14**、theme-contrast **66/66**、
+  reduce-motion **9/9**（首跑共享 CDP 假红，复跑绿）、jitter 全过。
 ### 体验（2.0.235 显示更多/加载更多页脚统一 ShowMoreRow · 2026-11-27）
 
 - 同一件事（列表尾部展开更多）**9 处出口、3 套实现**：配置中心三面板各抄一份
