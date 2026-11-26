@@ -124,3 +124,24 @@ node scripts/verify-mcp-export-token.mjs
 # 宿主闭环（需只读 key）
 node scripts/verify-host-mcp-closure.mjs --base <host>/quotehub/infra-mcp --token <key>
 ```
+
+## 8. 增量审计（2026-11-26 12:00–14:00，版本 2.0.185–2.0.204）
+
+| 要求 | 证据（本轮实测/门禁） |
+|---|---|
+| 检索 ≤2s（数据面） | 2.0.196 把列表装配 `selectActivePositionsByIdentities` 改为「子查询 OFFSET 0 先走 identity 索引、外层 source_key 过滤」，生产 `EXPLAIN` **0.18ms**（此前该语句 >4s，是「页 14ms、MCP 恒 2.1s」的最后一环）；健康窗口 24/24 ≤220ms（p95 152ms） |
+| 清册（census）≤2s | 健康窗口 **101–313ms / 214 行**；2.0.188 起「瞬时空清册（发布窗口 0 行）不入缓存」；2.0.189 起快照兜底 + 10s 熔断（冻结窗口按设计 fail-fast/async） |
+| 请求可取消 / 异步续传 / 3 分钟硬顶 | 2.0.197 生产实测：`notifications/cancelled` → `tasks/get` **CANCELLED 910ms**；async 触发 `-32004 + taskId`；终态 **FAILED** 带 `reasonCode=DATA_STORE_UNAVAILABLE`、`retryAfterMs=5000`，返回体**不含 SQL**；同步 -32603 分支自 2.0.197 起带机读 `error.data` |
+| DBX 一键导入（测试域、只读、无密码） | 2.0.204 生产：`connections=30 / skipped=62`，`unique(name,environment)=62 / missingEnv=0 / 环境={qa,uat}`（此前 62/32 的「重复」实为 qa/uat 同名成对，缺环境列）；`password` 恒空或无字段、`save_password` 不出现；`scope=all + omittedProduction=0` 语义为「没有生产行被省略」 |
+| 保留清理（快照记录/facet/结构） | 12:05 首跑删 **54,943** 条旧快照记录；2.0.190 起 facet 按版本保留清理（一次性 189,957→1,600 行）；2.0.194 起顺序改 facet→structure→record（大删除不再饿死廉价阶段）；2.0.201 起 **部署跨过 :05 时启动后 10 分钟补跑**（13:29 实测触发） |
+| 启动不拖死首轮请求 | 2.0.192 预热延迟 15s/10s、启动对账延迟 120s；2.0.193 对账失败 10 分钟重试 ×3（13:21→13:31 实测）；2.0.198 对账先比廉价行数，相等跳过 1.4M 行 DISTINCT |
+| 全量回归 | `mvn -o clean test` **4,697/0**（2.0.203 源）；生产 `serverInfo=2.0.204.RELEASE`（20261126134915） |
+| 前端真实交互 | 当前构建复跑：clicks **124/124**、2s **33/33**、jitter 全过（drift=0）、prefs 全过 |
+
+**未闭合（环境/协作）**
+
+1. 共享 qa PolarDB 周期性冻结（邻居 `announcement_chunk` LWLock/`WITH param` 2.3h+）：
+   冻结窗口内数据面工具按设计 fail-fast/async；健康窗口指标见上表。**非本仓可修**。
+2. **`2.0.203.RELEASE` 在 nexus 上是半包（0 业务 class），禁止 pin**；有效版本 ≥ 2.0.204
+   （nexus release-only 拒覆盖，修复包只能在本机 m2）。
+3. 冻结窗口的「完整闭环三关键词 ≤2s 且 total 真实」仍需一段连续健康期复测（计划已验证）。
