@@ -1020,6 +1020,19 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   文件（CSS+共享 chunk）、手柄唯一 tooltip 文案 1 处、`config-center-row-size` 在 CSS 与
   配置中心 chunk。
 
+**组件大一统续轮 IV（2.0.238 线上 `20261127.0214xx` / 2.0.239 待发）**
+
+- **预设色 Tag 补漏**：2026-11-14 那轮单行 grep 漏掉多行写法，2026-11-27 跨行复扫又抓到
+  3 处（KPI 概览域 `processing`、扫描阶段 `processing`、刷新结果 `success/error/warning`）。
+  迁移 SemanticTag（合成后对比度实测 **5.10:1** ≥4.5）；SemanticTag 补 className 透传；
+  新增跨行正则守卫（多行也拦）。
+- **行内加载行统一 `InlineLoading`**：保存视图下拉 / 验证记录 / 来源刷新排队（Spin 尺寸档
+  不一）→ 一份组件（small + `role=status` + 文案单源）；与 PanelSkeleton 分界写明。
+- **portal 第三类根**：常用视图下拉是 `.ant-dropdown` portal，2.0.238 的双根够不到——
+  实测行内加载行落回 UA 14px。控制台专属类名扩到 dropdown/select-dropdown/popover/modal
+  （2.0.239）；真探针 4/4（出现→12px small spinner→响应后消失）。
+- **验证**：console **2584（2583 pass / 1 skip）**、tsc 0、lint 0。
+
 
 
 
