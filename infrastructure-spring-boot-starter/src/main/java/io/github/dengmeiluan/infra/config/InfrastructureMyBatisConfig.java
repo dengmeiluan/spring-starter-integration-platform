@@ -40,7 +40,9 @@ public class InfrastructureMyBatisConfig {
     @Bean("infrastructureSqlSessionFactory")
     public SqlSessionFactoryBean infrastructureSqlSessionFactory(
             org.springframework.beans.factory.BeanFactory beanFactory) throws Exception {
-        DataSource dataSource = beanFactory.getBean("infrastructureDataSource", DataSource.class);
+        DataSource dataSource = beanFactory.containsBean("infrastructureRoutingDataSource")
+                ? beanFactory.getBean("infrastructureRoutingDataSource", DataSource.class)
+                : beanFactory.getBean("infrastructureDataSource", DataSource.class);
         SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
         factoryBean.setDataSource(dataSource);
         // mapper 目录暂为空：classpath* 通配零匹配返回空数组，SqlSessionFactoryBean 跳过装载不报错；
@@ -73,9 +75,12 @@ public class InfrastructureMyBatisConfig {
     @Bean
     public static BeanFactoryPostProcessor infrastructureDataSourceCandidateGuard() {
         return beanFactory -> {
-            if (beanFactory.containsBeanDefinition("infrastructureDataSource")) {
-                beanFactory.getBeanDefinition("infrastructureDataSource")
-                        .setAutowireCandidate(false);
+            String[] names = {"infrastructureDataSource", "infrastructureReadDataSource",
+                    "infrastructureRoutingDataSource"};
+            for (String name : names) {
+                if (beanFactory.containsBeanDefinition(name)) {
+                    beanFactory.getBeanDefinition(name).setAutowireCandidate(false);
+                }
             }
         };
     }

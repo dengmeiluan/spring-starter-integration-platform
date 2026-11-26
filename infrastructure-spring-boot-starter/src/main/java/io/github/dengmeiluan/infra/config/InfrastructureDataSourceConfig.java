@@ -39,6 +39,47 @@ public class InfrastructureDataSourceConfig {
     @Bean(DATASOURCE_BEAN)
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = DATASOURCE_BEAN)
     public DataSource infrastructureDataSource(InfrastructureProperties properties) {
+        return buildPool(properties, "infrastructure-pg", false);
+    }
+
+    /** 交互读独立池（2.0.185）：HTTP 请求线程专用，连接等待 1.5s 快速失败。 */
+    @Bean(name = "infrastructureReadDataSource")
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "infrastructure.datasource", name = "url")
+    @ConditionalOnMissingBean(name = "infrastructureReadDataSource")
+    public DataSource infrastructureReadDataSource(InfrastructureProperties properties) {
+        return buildPool(properties, "infrastructure-pg-read", true);
+    }
+
+    /**
+     * 按线程路由的双池数据源（2.0.185）：HTTP 交互走 read 池，调度/扫描/预热走维护池。
+     * 只给 infrastructureSqlSessionFactory 使用；事务管理器仍绑维护池（写路径优先一致）。
+     */
+    @Bean(name = "infrastructureRoutingDataSource")
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "infrastructure.datasource", name = "url")
+    @ConditionalOnMissingBean(name = "infrastructureRoutingDataSource")
+    public DataSource infrastructureRoutingDataSource(final BeanFactory beanFactory) {
+        DataSource maintenance = beanFactory.getBean(DATASOURCE_BEAN, DataSource.class);
+        DataSource read = beanFactory.getBean("infrastructureReadDataSource", DataSource.class);
+        org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource routing =
+                new org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource() {
+                    @Override
+                    protected Object determineCurrentLookupKey() {
+                        return InfrastructureReadRoute.interactive() ? "read" : "maintenance";
+                    }
+                };
+        java.util.Map<Object, Object> targets = new java.util.HashMap<Object, Object>();
+        targets.put("read", read);
+        targets.put("maintenance", maintenance);
+        routing.setTargetDataSources(targets);
+        routing.setDefaultTargetDataSource(maintenance);
+        routing.afterPropertiesSet();
+        return routing;
+    }
+
+    private HikariDataSource buildPool(InfrastructureProperties properties, String poolName,
+                                       boolean interactive) {
         InfrastructureProperties.Datasource ds = properties.getDatasource();
         if (!StringUtils.hasText(ds.getUrl())) {
             throw new IllegalStateException(
@@ -52,7 +93,11 @@ public class InfrastructureDataSourceConfig {
         dataSource.setJdbcUrl(ds.getUrl());
         dataSource.setUsername(ds.getUsername());
         dataSource.setPassword(ds.getPassword());
-        dataSource.setPoolName("infrastructure-pg");
+        dataSource.setPoolName(poolName);
+        if (interactive) {
+            // 卡顿期快速失败：交互读宁可在 1.5s 报「取连接超时」，也不在队列里吃满 2s 软预算
+            dataSource.setConnectionTimeout(1_500L);
+        }
         // 目录检索/扫描写并发不高；池上限保守，PG 实例连接资源留给业务
         dataSource.setMaximumPoolSize(8);
         dataSource.setMinimumIdle(1);

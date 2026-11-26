@@ -4842,10 +4842,14 @@ public class InfrastructureResourceLocatorServiceImpl
      */
     private <T> CompletableFuture<T> submitProjectionQuery(
             java.util.function.Supplier<T> query) {
+        // 2.0.185：把提交时的「交互读」标记带进池线程——请求线程提交的查询仍走 read 池，
+        // 否则扫描/预热在维护池排队时交互检索会跟着被拖过 2s。
+        java.util.function.Supplier<T> routed =
+                io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(query);
         try {
-            return CompletableFuture.supplyAsync(query, projectionQueryExecutor);
+            return CompletableFuture.supplyAsync(routed, projectionQueryExecutor);
         } catch (RejectedExecutionException poolUnavailable) {
-            return CompletableFuture.completedFuture(query.get());
+            return CompletableFuture.completedFuture(routed.get());
         }
     }
 
