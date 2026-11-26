@@ -210,3 +210,15 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   （DATA_STORE）、以及随后的 `get` 不存在键检查被同一窗口拖成异步（code=undefined）。
   门禁判据确认：续传只有 SUCCEEDED 才算可读，FAILED 必判红——即红项属实。
 - SKIP 3：资源检索域为空/数据面来源未注册（环境事实）、目录无该关键词命中。
+
+## 15. DBX 0.6.74 本机复核（2026-11-26 15:0x）
+
+- 载荷（2.0.204 生产）：`format=dbx-config`、`connections=30`、`skipped` 带环境，文件不含密码。
+- 本机 DBX **0.6.74** 变化：**不再暴露本地 HTTP API**（0.6.73 时 `127.0.0.1:4324/api/connection/save`
+  可用的导入自动化路径已失效；4224/56580 仅内部 socket，非 CDP/HTTP）。
+- 可用证据：`dbx.exe` 二进制内识别 `save_password`/`is_production`/`read_only`/
+  `production_badge_scope` 四个字段；`app_settings.mcp_global_policy.readOnly=true`
+  （DBX 侧 MCP 全局只读）；`dbx-mcp.exe 0.4.145` 工具面 16 个只读/执行工具、无导入工具。
+- 结论：**运行时导入验收需一次人工 UI 操作**（或降级到 0.6.7x 才能脚本化）；结构与字段
+  兼容性已证，历史 0.6.72/0.6.73 已实测「导入后只读拦截 + 生产徽标 + secrets 0 行」。
+- 已恢复本机状态：验证期间启动的 4 个 `dbx.exe` 进程已全部关闭（本机连接表为空，未被改动）。
