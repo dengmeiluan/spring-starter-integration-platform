@@ -170,6 +170,18 @@ class InfrastructureDbxConfigExporterTest {
         assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("未支持")));
     }
 
+    /** 2.0.202：分页降级可能回同页——输入重复行不得让 skipped 出现重复条目。 */
+    @Test
+    void duplicateInputRowsProduceSingleSkippedEntry() {
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u")),
+                        conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u"))),
+                FIXED);
+
+        assertEquals(1, result.getSkipped().size(), "重复输入只应产生一条 skipped");
+    }
+
     @Test
     void rocketMqUsesNamesrvShape() {
         InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(

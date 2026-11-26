@@ -49,8 +49,18 @@ public final class InfrastructureDbxConfigExporter {
     public static ExportResult export(List<InfrastructureConnectionVO> records, Clock clock) {
         Map<String, Merged> merged = new LinkedHashMap<>();
         List<Skipped> skipped = new ArrayList<>();
+        /*
+         * 2.0.202：按 connectionId 先做输入去重——检索分页在降级兜底路径下可能回同页，
+         * 生产实测 dbx-config 的 skipped 出现每条 ×2（62 条仅 32 个唯一）。连接侧靠
+         * 四元组去重看不出问题，skipped 却会重复；出口统一去重，与分页实现解耦。
+         */
+        java.util.Set<String> seenConnectionIds = new java.util.HashSet<>();
         for (InfrastructureConnectionVO record : records) {
             if (record == null) {
+                continue;
+            }
+            if (record.getConnectionId() != null
+                    && !seenConnectionIds.add(record.getConnectionId())) {
                 continue;
             }
             Mapped mapped = map(record);
