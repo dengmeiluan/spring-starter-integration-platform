@@ -688,6 +688,18 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   duration=0」的来源。扫描与验证两路改记 **SOURCE_BUSY**；真实 deadline 超时不变。
   协调器测试 41/0。
 
+
+### 6.21 2026-11-26 21:5x：2.0.226 上线终验
+
+- `serverInfo=2.0.226.RELEASE`（批次 20261126215028）；扫描/验证的「取消未执行」改记
+  SOURCE_BUSY 已生效（后续尝试生效；存量状态保留旧码至下一轮重扫，属记录事实）。
+- 源分布当前：SUCCESS 264 / PARTIAL 38 / FAILED 6——FAILED 即 §6.20 的 4 条死链 ES
+  （prod×3、qa×1，待你侧下架登记）与 prod ROCKETMQ×1（网络通、之前被误记超时，
+  下一轮重扫将给出真实码）。
+- 六页终验（2.0.226，克隆库）：connections 928ms、resource-locator 978ms
+  （options 165 / catalog-stats 107 / sources 140 / search 442ms）、platform-links 454ms、
+  sources 574ms、config-center 702ms、mcp 512ms——**全部 ≤1s**。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
