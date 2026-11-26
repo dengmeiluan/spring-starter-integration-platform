@@ -510,6 +510,7 @@ export function listInfrastructureConnections(params: InfrastructureConnectionQu
   return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', params, {
     suppressGlobalError: true,
     readOnlyPost: true,
+    ...CATALOG_READ_CONFIG,
   });
 }
 
@@ -554,6 +555,7 @@ export function fetchConnectionsPage(
     signal,
     suppressGlobalError: true,
     readOnlyPost: true,
+    ...CATALOG_READ_CONFIG,
   });
 }
 
@@ -1311,10 +1313,19 @@ export interface InfrastructureConsoleLinkVO {
   url: string;
 }
 
+/**
+ * 交互首屏读预算（2026-11-26）：健康态实测 133–300ms（最坏单次 2.13s，见审计 §6）。
+ * 共享 PG 被挤住时服务端要等满 5s statement_timeout 才失败、控制台 4 个读并发
+ * 7.3s 才出错误条——用户看到的是「转圈 7 秒」。2.6s 上限把这段时间换成
+ * 「可点重试的诚实失败」；写请求/显式长任务仍走 15s/180s 两档，不受影响。
+ */
+export const CATALOG_READ_TIMEOUT_MS = 2600;
+const CATALOG_READ_CONFIG = { timeout: CATALOG_READ_TIMEOUT_MS } as const;
+
 export function getInfrastructureResourceOptions() {
   return request.get<unknown, InfrastructureResourceOptionsVO>(
     '/infrastructure/resource-locator/options',
-    { suppressGlobalError: true },
+    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   );
 }
 
@@ -1323,7 +1334,7 @@ export function searchInfrastructureResources(params: InfrastructureResourceQuer
   return request.post<unknown, { total: number; totalReliable?: boolean; records: InfrastructureResourceGroupVO[] }>(
     '/infrastructure/resource-locator/search',
     params,
-    { suppressGlobalError: true, readOnlyPost: true },
+    { suppressGlobalError: true, readOnlyPost: true, ...CATALOG_READ_CONFIG },
   );
 }
 
@@ -1442,7 +1453,7 @@ export function saveInfrastructureResourceNote(
 export function getCatalogStats() {
   return request.get<unknown, CatalogStats>(
     '/infrastructure/resource-locator/catalog-stats',
-    { suppressGlobalError: true },
+    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   );
 }
 
@@ -1561,7 +1572,7 @@ export interface ResourceSourceDescriptor {
 export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {
   const payload = await request.get<unknown, { sources: ResourceSourceDescriptor[] }>(
     '/infrastructure/resource-locator/sources',
-    { suppressGlobalError: true },
+    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   );
   return Array.isArray(payload?.sources) ? payload.sources : [];
 }
