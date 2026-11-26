@@ -16,6 +16,12 @@
   （同参两问不同资源类型必须两次都 miss）→ 2.0.231。
 - 流程坑记录：Maven 增量编译曾**跳过**改动后的 `McpToolInvoker`（class 时间戳更新但
   常量池仍是旧键，红测不变）——删 class 后红→绿；发版构建一律 `clean`。
+- **上线（2026-11-26 23:36，批次 `20261126.233503-f3c051a`）**：`initialize` 9ms
+  回 `2.0.232.RELEASE`；宿主复验：CG 检索 61–70ms 首行即 CONSUMER_GROUP（total 2102）、
+  `consumer-group-detail` 176ms（Stable/memberCount=1/lag 0）、KAFKA topic-config 870ms、
+  TABLE 76/112/193ms（15 列/3 索引/估 1556 行）、redis 70ms、config diff 42ms。
+  ROCKETMQ topic-config 冷调 2021ms → ASYNC_ACCEPTED（2s 软预算，按设计转异步）。
+  2.0.231 属并行会话只读代码块发布；本修复因此在 nexus 占用 2.0.231 后改挂 2.0.232。
 
 ### 体验（2.0.231 只读代码块统一 CodeBlock · 2026-11-26）
 

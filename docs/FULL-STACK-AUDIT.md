@@ -815,6 +815,55 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - 探针坑记录：`/sources` 载荷键是 `data.sources`（此前按 `records/items` 计数
   得到「0 条」是误读，空态不能当证据）。
 
+### 6.24 2026-11-26 23:36：2.0.232 上线——MCP 检索缓存键漏过滤维（生产缺陷）修复
+
+**缺陷（生产实测，2.0.230/2.0.231）**
+- `infra_resources.search` 同 keyword/env/product/page/sort 的 TOPIC 查询后，紧随的
+  CONSUMER_GROUP 查询返回 `cache.hit=true` 且载荷仍为 TOPIC → agent 拿到错类型
+  `resourceKey`，再被 `consumer-group-detail` 的 fail-closed 拒绝（-32602）。
+- REST 同参对照正确（CG 过滤 total 8358→1821、首行 `agent-recharge-group`），
+  缺陷仅在 MCP 短缓存键：`searchCacheKey` 只拼 8 个参数，漏了
+  **resourceTypes/structureStatuses/parentPath/matchMode/locationHealth**。
+
+**修复与本地证据**
+- 键覆盖全部落入查询的过滤维；新增回归 `resourceTypeFiltersDoNotShareCache`
+  （同参两问仅资源类型不同 → 两次都必须 miss）。全量 **4727/0**。
+- 流程坑：Maven 增量编译曾**跳过**改动后的 `McpToolInvoker`（class 时间戳更新但
+  常量池仍是旧键）→ 删 class 后红转绿；此后发版构建一律 `clean`。
+
+**上线（批次 `20261126.233503-f3c051a`，starter 2.0.232 → nexus → pin → release.py）**
+- `Started in 11.163s`、`health=200`、远端 jar md5 与本地一致；公网版本回读再次
+  TLS EOF（已知本机环境形态），改宿主本机 `initialize`：**2.0.232.RELEASE**。
+- 版本链竞态（如实记录）：2.0.231 属并行会话的「只读代码块统一 CodeBlock」发布
+  （23:26 上 nexus、23:3x 上线），本修复因此在 nexus 已占用 2.0.231 后改挂 2.0.232；
+  2.0.232 包含 2.0.231 的 console 产物（静态产物 23:21 构建，早于其后续 WIP）。
+- 发布闸门：`deploy2.py` 脏树闸门以 `QUOTEHUB_ALLOW_DIRTY=1` 放行——当时并行会话
+  有 3 个 console 源文件 WIP（ConnectionsTable/PlatformLinks/ResourceLocator），
+  其 console 契约 **2564/0/1 skip** 全绿；应用包消费 nexus 里的 starter，
+  WIP 不会进入部署产物。
+
+**生产复验（宿主本机；临时 VIEWER key，qa/uat 作用域，验后撤销）**
+
+| 调用 | 实测 |
+|---|---|
+| `initialize` | 9ms，serverInfo **2.0.232.RELEASE**；tools/list 10ms（6 组工具） |
+| `infra_connections.list(qa)` | 97ms |
+| `redis-key-probe`（qa） | 70ms → `NOT_FOUND` |
+| `resources.search(TABLE, qa)` | 76ms（total 2585）→ `get` 112ms（locations 带实例） |
+| `table-metadata` | 193ms，columns=15 / indexes=3 / estimatedRows=1556 |
+| `resources.search(TOPIC, KAFKA)` | 53–114ms → `topic-config` **870ms**（真实 cleanup.policy/retention） |
+| **`resources.search(CONSUMER_GROUP, KAFKA)`** | **61–70ms，首行 resourceType=CONSUMER_GROUP（total 2102）——串用已消失** |
+| `consumer-group-detail` | 176–214ms，`state=Stable / memberCount=1 / committedPartitions=1 / lag 0` |
+| `config.list-namespaces` | 26ms（qa/uat/…） |
+| `config.list-configs(qa)` | 34ms（total 491） |
+| `config.diff(qa↔uat)` | 42ms，`paired=true / MANUAL` |
+| key 签发/撤销 | 62ms / 24ms（200） |
+
+- 边界（如实）：ROCKETMQ topic 的 `topic-config` 冷调 2021ms → `-32004 ASYNC_ACCEPTED`
+  + taskId（设计内 2s 软预算；KAFKA 同动作 870ms）。异步续传/取消契约沿用
+  2.0.184 起的 `tasks/get` + `notifications/cancelled`（§6.18 已验 CANCELLED）。
+
+
 
 
 | 级别 | 限制 | 说明 |
