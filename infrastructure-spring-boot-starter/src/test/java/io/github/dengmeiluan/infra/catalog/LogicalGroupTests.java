@@ -131,6 +131,20 @@ public final class LogicalGroupTests {
             verify(maintenance, never()).rebuildAll(InfrastructureCatalogOrigin.REAL);
         }
 
+        /** 2.0.198：doc 行数 == 组行数时跳过 1.4M 行 DISTINCT（廉价 count 闸门）。 */
+        @Test
+        void equalCheapCountsSkipCatalogDistinctEntirely() {
+            when(groupMapper.countByOrigin(InfrastructureCatalogOrigin.REAL)).thenReturn(2L);
+            when(docMapper.countByOrigin(InfrastructureCatalogOrigin.REAL)).thenReturn(2L);
+
+            checker().checkAndRebuild();
+
+            verify(catalogMapper, never())
+                    .selectDistinctActiveIdentities(InfrastructureCatalogOrigin.REAL);
+            verify(maintenance, never()).rebuildAll(InfrastructureCatalogOrigin.REAL);
+            verify(docMaintainer, never()).rebuildProjection(any());
+        }
+
         /** 2.0.193：启动对账重试判据——成功 true、停摆期异常 false（供 10 分钟重试循环）。 */
         @Test
         void tryCheckReportsSuccessAndFailureForRetryLoop() {

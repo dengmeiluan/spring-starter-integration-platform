@@ -121,6 +121,19 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
         }
         try {
             long groupRows = groupMapper.countByOrigin(runtime.origin());
+            /*
+             * 2.0.198：先比「投影 doc 行数 vs 组行数」两个廉价 count(1)（24/48MB 表），
+             * 相等即跳过 catalog 的 1.4M 行 DISTINCT——共享 qa 库实测这步冷读要分钟级，
+             * 每次重启都把首轮用户请求一起拖死。行数不等（真漂移的常见形态）仍走完整
+             * 校验；身份级偷换（等量增删）留给 reconcile 的 upsert 自愈，代价可接受。
+             */
+            long docRowsBefore = docMapper.countByOrigin(runtime.origin());
+            if (docRowsBefore == groupRows) {
+                log.info("[LOGICAL-GROUP] bootstrap check consistent by cheap counts groups={}",
+                        groupRows);
+                checkUnifiedSearchDocProjection();
+                return true;
+            }
             List<String> identities = catalogMapper.selectDistinctActiveIdentities(runtime.origin());
             int catalogGroups = identities == null ? -1 : identities.size();
             if (catalogGroups >= 0 && groupRows == catalogGroups) {
