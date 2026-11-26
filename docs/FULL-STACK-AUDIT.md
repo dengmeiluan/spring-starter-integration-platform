@@ -1085,6 +1085,19 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   边界经 options）。真键盘验收：轨道 **240→248(→)→272(Shift→)→240(Home)**；
   列宽 ArrowRight +8。console 2595/0。
 
+**组件大一统续轮 VIII（2.0.245/246 · 2026-11-27 04:5x）**
+
+- **分节标题行统一**：`infra-detail-section-heading`（10 处）与
+  `connection-preflight-section-heading`（1 处 ExportDrawer）合并；删孤立规则，
+  ≤560 竖排规则改 scope 到 `.connection-preflight-items`（ExportDrawer 视觉验证受
+  WS 依赖限制：预检抽屉需实时通道，预览不可达，以契约+样式核验为准）。
+- **输入无障碍命名**：资源字段搜索 / 命令面板 / 来源弹层筛选三处补 aria-label；
+  a11y 探针 **10/10**（h1=1 全页、标题不跳级、控件名齐）。
+- **分页原语**：连接实例子表直连 antd `<Pagination>` → 并入 `ConsolePager`（新增密度档
+  `size`，默认 middle 保持既有三表不变）；守卫「除 ConsolePager 外不得直连 Pagination」。
+  实例分页在 mock（<页长）不渲染，采用契约级验证。
+- **验证**：console **2597/0**、tsc 0、lint 0。
+
 
 
 
