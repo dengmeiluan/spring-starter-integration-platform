@@ -246,6 +246,65 @@ public final class SearchIndexingTests {
             assertEquals(1, captor.getAllValues().get(1).size());
         }
 
+        // ===================== 增量镜像（2.0.218） =====================
+
+        /**
+         * 资源对账逐批调用增量镜像：只按给定 identity 批次 upsert，不整分区
+         * delete+重灌。此前 RESOURCE 分区只在启动对账全量重灌，持续扫描期统一检索
+         * 落后资源投影（克隆库实测 unified=48343 vs docs=48348 且差距继续拉大）。
+         */
+        @Test
+        void incrementalResourceMirrorUpsertsOnlyTheGivenIdentitiesInBatches() {
+            List<String> identities = new ArrayList<>();
+            for (int i = 0; i < InfraUnifiedSearchDocMaintainer.UPSERT_BATCH + 1; i++) {
+                identities.add("id-" + i);
+            }
+
+            assertTrue(maintainer.upsertResourceDocsQuietly(
+                    InfrastructureCatalogOrigin.REAL, identities));
+
+            ArgumentCaptor<List<String>> captor = ArgumentCaptor.forClass(List.class);
+            verify(docMapper, times(2)).upsertResourceDocsByIdentities(
+                    eq(InfrastructureCatalogOrigin.REAL), captor.capture());
+            assertEquals(InfraUnifiedSearchDocMaintainer.UPSERT_BATCH,
+                    captor.getAllValues().get(0).size());
+            assertEquals(1, captor.getAllValues().get(1).size());
+            verify(docMapper, never()).deleteByObjectType(anyString());
+        }
+
+        @Test
+        void incrementalResourceMirrorDeletesOnlyTheGivenIdentities() {
+            assertTrue(maintainer.deleteResourceDocsQuietly(Arrays.asList("a", "b")));
+
+            verify(docMapper).deleteResourceDocsByIdentities(Arrays.asList("a", "b"));
+            verify(docMapper, never()).deleteByObjectType(anyString());
+        }
+
+        /** 空集合/空 origin 都是无操作——不发非法空 IN 列表，也不碰库。 */
+        @Test
+        void incrementalResourceMirrorWithEmptyInputIsANoOp() {
+            assertTrue(maintainer.upsertResourceDocsQuietly(
+                    InfrastructureCatalogOrigin.REAL, new ArrayList<>()));
+            assertTrue(maintainer.upsertResourceDocsQuietly(null, Arrays.asList("a")));
+            assertTrue(maintainer.deleteResourceDocsQuietly(null));
+
+            verify(docMapper, never()).upsertResourceDocsByIdentities(any(), any());
+            verify(docMapper, never()).deleteResourceDocsByIdentities(any());
+        }
+
+        /** 增量镜像与其它入口同一降级方向：失败只返回 false，绝不上抛阻断对账事务。 */
+        @Test
+        void incrementalResourceMirrorDegradesInsteadOfThrowing() {
+            doThrow(new IllegalStateException("db down")).when(docMapper)
+                    .upsertResourceDocsByIdentities(any(), any());
+            doThrow(new IllegalStateException("db down")).when(docMapper)
+                    .deleteResourceDocsByIdentities(any());
+
+            assertFalse(maintainer.upsertResourceDocsQuietly(
+                    InfrastructureCatalogOrigin.REAL, Arrays.asList("a")));
+            assertFalse(maintainer.deleteResourceDocsQuietly(Arrays.asList("a")));
+        }
+
         // ===================== 降级方向（本任务最重要的一条） =====================
 
         /**

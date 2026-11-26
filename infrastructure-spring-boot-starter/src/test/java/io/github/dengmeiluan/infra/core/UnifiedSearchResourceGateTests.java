@@ -155,6 +155,18 @@ public final class UnifiedSearchResourceGateTests {
         }
 
         @Override
+        public int upsertResourceDocsByIdentities(
+                io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin origin,
+                List<String> identities) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deleteResourceDocsByIdentities(List<String> identities) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public int rebuildPlatformLinkDocs() {
             throw new UnsupportedOperationException();
         }

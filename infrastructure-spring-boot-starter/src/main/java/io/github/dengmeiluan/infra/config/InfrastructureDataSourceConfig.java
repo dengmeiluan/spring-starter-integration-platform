@@ -53,7 +53,8 @@ public class InfrastructureDataSourceConfig {
 
     /**
      * 按线程路由的双池数据源（2.0.185）：HTTP 交互走 read 池，调度/扫描/预热走维护池。
-     * 只给 infrastructureSqlSessionFactory 使用；事务管理器仍绑维护池（写路径优先一致）。
+     * 只给 infrastructureSqlSessionFactory 与事务管理器使用（2.0.218 起事务管理器
+     * 与 SqlSessionFactory 必须同源，否则事务内语句不共享连接——见事务管理器 Bean 注释）。
      */
     @Bean(name = "infrastructureRoutingDataSource")
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
@@ -173,12 +174,23 @@ public class InfrastructureDataSourceConfig {
      * （防宿主按类型双候选），候选标记连 @Qualifier 也一并屏蔽——与
      * infrastructureSqlSessionFactory 同款按名 getBean 直取（实测教训：@Qualifier
      * 注入报 No qualifying bean of type 'javax.sql.DataSource'）。</p>
+     * <p>2.0.218 修正：事务管理器必须绑 <b>MyBatis 实际使用的路由数据源</b>。
+     * 此前绑 infrastructureDataSource，而 SqlSessionFactory 用
+     * infrastructureRoutingDataSource——Spring 按 DataSource 实例身份绑定连接，
+     * 二者不是同一对象，事务内的 mapper 语句因此各自取新连接 autocommit：
+     * ①维护事务里的 {@code SET LOCAL statement_timeout=120000} 落在另一条连接且
+     * 非事务块内无效（克隆库实测结构保留选择仍按 5s 被杀）；
+     * ②快照发布/投影双写的「原子事务」名存实亡，中断后可停在半写状态
+     * （克隆库实测统一检索分区反复漂移重建）。路由键在取连接时按线程判定：
+     * HTTP 交互线程走 read 池，调度/扫描/维护线程走维护池，与读路径分流口径一致。</p>
      */
     @Bean(TRANSACTION_MANAGER_BEAN)
     @ConditionalOnMissingBean(name = TRANSACTION_MANAGER_BEAN)
     public PlatformTransactionManager infrastructureTransactionManager(BeanFactory beanFactory) {
-        return new DataSourceTransactionManager(
-                beanFactory.getBean(DATASOURCE_BEAN, DataSource.class));
+        DataSource transactionDataSource = beanFactory.containsBean("infrastructureRoutingDataSource")
+                ? beanFactory.getBean("infrastructureRoutingDataSource", DataSource.class)
+                : beanFactory.getBean(DATASOURCE_BEAN, DataSource.class);
+        return new DataSourceTransactionManager(transactionDataSource);
     }
 
     /**

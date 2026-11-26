@@ -54,6 +54,56 @@
             update_time = CURRENT_TIMESTAMP
     </insert>
 
+    <!-- 2.0.218 增量镜像（资源对账逐批调用）：与 rebuildResourceDocs 同一 SELECT 口径，
+         只加 identity 过滤 + ON CONFLICT。此前 RESOURCE 分区只在启动对账时全量重灌，
+         扫描持续新增/下线的资源在两次启动之间不会反映到统一检索（克隆库实测
+         unified=48343 落后 docs=48348 且随扫描继续拉大）。 -->
+    <insert id="upsertResourceDocsByIdentities">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, source_keys, update_time)
+        SELECT 'RESOURCE',
+               d.logical_identity,
+               d.display_name,
+               d.parent_path,
+               d.search_text,
+               CASE WHEN array_length(d.environments, 1) = 1
+                    THEN d.environments[1] ELSE NULL END,
+               d.product_type,
+               NULL,
+               (SELECT array_agg(DISTINCT c.source_key::text)
+                FROM infra_resource_catalog c
+                WHERE c.catalog_origin = d.catalog_origin
+                  AND c.active = true
+                  AND c.logical_identity = d.logical_identity),
+               CURRENT_TIMESTAMP
+        FROM infra_resource_search_doc d
+        WHERE d.catalog_origin = #{origin}
+          AND d.active = true
+          AND d.logical_identity IN
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="deleteResourceDocsByIdentities">
+        delete from infra_unified_search_doc
+        where object_type = 'RESOURCE'
+          and object_key in
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+    </delete>
+
     <delete id="deleteByObjectType">
         delete from infra_unified_search_doc where object_type = #{objectType}
     </delete>

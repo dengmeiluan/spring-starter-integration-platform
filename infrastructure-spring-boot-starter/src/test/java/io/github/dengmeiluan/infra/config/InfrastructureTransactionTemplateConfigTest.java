@@ -2,8 +2,11 @@ package io.github.dengmeiluan.infra.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.BeanFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import javax.sql.DataSource;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,5 +36,38 @@ class InfrastructureTransactionTemplateConfigTest {
 
         assertSame(infraManager, template.getTransactionManager(),
                 "发布事务模板必须显式绑 infra PG 事务管理器（宿主 @Primary 是 MySQL）");
+    }
+
+    @Test
+    void transactionManagerBindsRoutingDataSourceWhenPresent() {
+        // 2.0.218 回归锁：事务管理器与 SqlSessionFactory 必须绑同一个 DataSource 实例，
+        // 否则事务内 mapper 语句各自取新连接 autocommit——SET LOCAL 豁免无效、
+        // 原子双写失效（克隆库实测：结构保留选择仍按 5s 被杀、统一检索分区反复漂移）。
+        InfrastructureDataSourceConfig config = new InfrastructureDataSourceConfig();
+        DataSource routing = mock(DataSource.class);
+        BeanFactory beanFactory = mock(BeanFactory.class);
+        when(beanFactory.containsBean("infrastructureRoutingDataSource")).thenReturn(true);
+        when(beanFactory.getBean("infrastructureRoutingDataSource", DataSource.class))
+                .thenReturn(routing);
+
+        PlatformTransactionManager manager = config.infrastructureTransactionManager(beanFactory);
+
+        assertSame(routing, ((DataSourceTransactionManager) manager).getDataSource(),
+                "事务管理器必须与 SqlSessionFactory 共用路由数据源，事务内语句才共享连接");
+    }
+
+    @Test
+    void transactionManagerFallsBackToMaintenanceDataSourceWithoutRouting() {
+        InfrastructureDataSourceConfig config = new InfrastructureDataSourceConfig();
+        DataSource maintenance = mock(DataSource.class);
+        BeanFactory beanFactory = mock(BeanFactory.class);
+        when(beanFactory.containsBean("infrastructureRoutingDataSource")).thenReturn(false);
+        when(beanFactory.getBean(InfrastructureDataSourceConfig.DATASOURCE_BEAN, DataSource.class))
+                .thenReturn(maintenance);
+
+        PlatformTransactionManager manager = config.infrastructureTransactionManager(beanFactory);
+
+        assertSame(maintenance, ((DataSourceTransactionManager) manager).getDataSource(),
+                "未启用路由双池（无 datasource.url 场景）时必须回退维护池，保持旧语义");
     }
 }

@@ -127,6 +127,48 @@ public class InfraUnifiedSearchDocMaintainer {
         });
     }
 
+    /**
+     * 增量重写 RESOURCE 分区的一批 identity（2.0.218）。调用时机：资源对账主事务
+     * **提交之后**（与全量重灌同一契约：次级索引晚若干毫秒可见，失败不外抛）。
+     * 用 identity 过滤代替全分区 delete+重灌——对账每批只变几百个 identity，
+     * 全量重灌在持续扫描期会让该分区反复进出空窗。
+     */
+    public boolean upsertResourceDocsQuietly(final InfrastructureCatalogOrigin origin,
+                                             final List<String> identities) {
+        if (origin == null || identities == null || identities.isEmpty()) {
+            return true;
+        }
+        final List<String> all = new ArrayList<String>(identities);
+        return runQuietly(RESOURCE, new Runnable() {
+            @Override
+            public void run() {
+                for (int from = 0; from < all.size(); from += UPSERT_BATCH) {
+                    int to = Math.min(from + UPSERT_BATCH, all.size());
+                    docMapper.upsertResourceDocsByIdentities(
+                            origin, new ArrayList<String>(all.subList(from, to)));
+                }
+            }
+        });
+    }
+
+    /** 增量删除 RESOURCE 分区的一批 identity（与 upsert 成对；空集合=无操作）。 */
+    public boolean deleteResourceDocsQuietly(final List<String> identities) {
+        if (identities == null || identities.isEmpty()) {
+            return true;
+        }
+        final List<String> all = new ArrayList<String>(identities);
+        return runQuietly(RESOURCE, new Runnable() {
+            @Override
+            public void run() {
+                for (int from = 0; from < all.size(); from += UPSERT_BATCH) {
+                    int to = Math.min(from + UPSERT_BATCH, all.size());
+                    docMapper.deleteResourceDocsByIdentities(
+                            new ArrayList<String>(all.subList(from, to)));
+                }
+            }
+        });
+    }
+
     /** 重写 PLATFORM_LINK 分区（set-based；软删的链接同步消失）。 */
     public boolean refreshPlatformLinkDocsQuietly() {
         return runQuietly(PLATFORM_LINK, new Runnable() {

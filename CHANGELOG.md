@@ -3,6 +3,28 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.218 事务管理器与 SqlSessionFactory 同源 + 统一检索增量镜像 · 2026-11-26）
+
+- **克隆库实测暴露的链路缺陷**：维护事务管理器绑 `infrastructureDataSource`，而
+  SqlSessionFactory 用 `infrastructureRoutingDataSource`——Spring 按 DataSource
+  **实例身份**绑定事务连接，两者不是同一对象，事务内 mapper 语句各自取新连接
+  autocommit：
+  - `SET LOCAL statement_timeout=120000` 落在另一条连接且非事务块内无效——结构快照
+    保留选择仍被 5s 掐断（18:14/18:24 连续两轮 `selection failed`）；
+  - 快照发布/投影双写的「原子事务」名存实亡——统一检索 RESOURCE 分区出现
+    `unified=0` 或整段残留的中间态，启动对账反复 `diverged — rebuilding`。
+- 修复：事务管理器优先绑 `infrastructureRoutingDataSource`（未启用路由双池时回退
+  维护池）。事务语句与 `SET LOCAL` 同连接生效；路由键仍按线程判定（HTTP→read 池、
+  扫描/调度/维护→维护池）。
+- **统一检索 RESOURCE 分区补增量镜像**：资源对账每批 identity 在主事务**提交后**
+  upsert/delete 对应统一文档行（失败只降级不抛，与全量重灌同一契约）。此前该分区
+  只在启动对账时全量重灌——持续扫描期统一检索落后资源投影（克隆库实测
+  unified=48,343 vs docs=48,348 且差距随扫描拉大）。
+- **V26 迁移**：`infra_resource_catalog (catalog_origin, active, logical_identity,
+  source_key)` 覆盖索引——`adoptedGroupTotal`（catalog-stats 多源组全量计数）此前
+  热缓存 1.97s / 冷 4.3s（逐行回表取 source_key），启动预热期被并行预算降级 null。
+  线上已以 `CONCURRENTLY` 建同名索引，迁移保证新库同形（V25 同判例）。
+- 单测：事务管理器同源 2 例、增量镜像 4 例（分批/精确删除/空操作/降级）；全量 **4717/0**。
 ### 性能（2.0.217 聚合面 stale-while-revalidate + 资源目录预热 · 2026-11-26）
 
 - 克隆库实测：`resource-locator.catalog-stats` 单次重算 **2.6s**（1.4M 行列的

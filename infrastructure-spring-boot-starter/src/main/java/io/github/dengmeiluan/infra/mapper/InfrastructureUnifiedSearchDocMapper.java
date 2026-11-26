@@ -45,6 +45,22 @@ public interface InfrastructureUnifiedSearchDocMapper {
     int rebuildResourceDocs(@Param("origin") InfrastructureCatalogOrigin origin);
 
     /**
+     * 增量镜像：按 identity 子集从 infra_resource_search_doc 重算 RESOURCE 分区行
+     * （2.0.218）。与 {@link #rebuildResourceDocs} 同一 SELECT 口径，只多 identity 过滤
+     * 与 ON CONFLICT——资源对账每次只变一批 identity，逐批镜像不必全分区重灌。
+     * 必须先有对应 search_doc 行（调用侧在事实事务提交后按同一批 identity 调用）。
+     */
+    int upsertResourceDocsByIdentities(@Param("origin") InfrastructureCatalogOrigin origin,
+                                       @Param("identities") java.util.List<String> identities);
+
+    /**
+     * 增量删除：identity 对应的 RESOURCE 分区行（2.0.218）。与 upsert 成对使用。
+     * 按 object_type + object_key 精确删——口径与 {@link #deleteByObjectType} 的
+     * RESOURCE 分区一致（本分区只承载单一 origin 的资源文档）。
+     */
+    int deleteResourceDocsByIdentities(@Param("identities") java.util.List<String> identities);
+
+    /**
      * set-based 平台链接投影重算：从 infra_platform_link 推导 PLATFORM_LINK 分区。
      * 只取 deleted = false —— 软删的链接必须同步从命令面板消失。
      * 必须与 deleteByObjectType('PLATFORM_LINK') 同事务调用。

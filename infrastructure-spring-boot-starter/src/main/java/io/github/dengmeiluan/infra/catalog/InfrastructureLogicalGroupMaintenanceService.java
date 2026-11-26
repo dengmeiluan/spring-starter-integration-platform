@@ -68,6 +68,10 @@ public class InfrastructureLogicalGroupMaintenanceService {
     /** 检索投影同事务维护（V5 infra_resource_search_doc）；与本类同条件装配，恒非 null。 */
     private final InfraSearchDocMaintainer searchDocMaintainer;
 
+    /** 统一检索分区增量镜像（2.0.218）：可缺省（测试/精简装配），缺省时跳过。 */
+    @Autowired(required = false)
+    private InfraUnifiedSearchDocMaintainer unifiedDocMaintainer;
+
     @Autowired
     public InfrastructureLogicalGroupMaintenanceService(
             InfrastructureResourceCatalogMapper catalogMapper,
@@ -203,6 +207,43 @@ public class InfrastructureLogicalGroupMaintenanceService {
         searchDocMaintainer.upsertResourceDocs(origin, toUpsert);
         if (!toDelete.isEmpty()) {
             searchDocMaintainer.deleteResourceDocs(origin, toDelete);
+        }
+        mirrorUnifiedResourceDocs(origin, toUpsert, toDelete);
+    }
+
+    /**
+     * 统一检索 RESOURCE 分区增量镜像（2.0.218）。契约与 {@link InfraUnifiedSearchDocMaintainer}
+     * 一致：主事务**提交之后**才写、失败只降级不抛。此前该分区只在启动对账时全量重灌，
+     * 持续扫描期统一检索看不到新资源（克隆库实测 unified 落后 docs 且差距随扫描拉大）。
+     */
+    private void mirrorUnifiedResourceDocs(final InfrastructureCatalogOrigin origin,
+            List<InfrastructureResourceLogicalGroup> upserted, List<String> deleted) {
+        if (unifiedDocMaintainer == null || (upserted.isEmpty() && deleted.isEmpty())) {
+            return;
+        }
+        final List<String> upsertIdentities = new ArrayList<>();
+        for (InfrastructureResourceLogicalGroup group : upserted) {
+            if (group.getLogicalIdentity() != null) {
+                upsertIdentities.add(group.getLogicalIdentity());
+            }
+        }
+        final List<String> deleteIdentities = new ArrayList<>(deleted);
+        Runnable mirror = new Runnable() {
+            @Override
+            public void run() {
+                unifiedDocMaintainer.upsertResourceDocsQuietly(origin, upsertIdentities);
+                unifiedDocMaintainer.deleteResourceDocsQuietly(deleteIdentities);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    mirror.run();
+                }
+            });
+        } else {
+            mirror.run();
         }
     }
 
