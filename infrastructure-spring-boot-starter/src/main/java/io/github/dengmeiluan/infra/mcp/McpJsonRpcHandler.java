@@ -102,6 +102,16 @@ public class McpJsonRpcHandler {
         return thread;
     });
 
+    /**
+     * 异步放在飞上限（2026-11-26 生产实测）：宿主 PG 连接池 8；无上限的异步提交在
+     * 数据面打嗝时会全部排在池外等连接，每个请求都吃满 2s 再转异步——越转越堵。
+     * 超过上限直接回 429（-32029 + Retry-After）+ 可枚举 SERVER_BUSY，
+     * 让客户端等 5s 重发，而不是把压力继续灌进连接池。
+     */
+    static final int MAX_INFLIGHT_TOOL_TASKS = 8;
+    private static final java.util.concurrent.atomic.AtomicInteger INFLIGHT_TOOL_TASKS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
 
     /** 实现基线（协议身份仍以 {@link McpProtocol#BASELINE} 为唯一真相）。 */
     public static final String PROTOCOL_VERSION = McpProtocol.BASELINE;
@@ -823,7 +833,21 @@ public class McpJsonRpcHandler {
         final McpTaskStore.Task asyncTask = tasks.create(label);
         // 客户端取消不只是断线程：任务状态也要落 CANCELLED，否则 tasks/get 一直 RUNNING。
         entry.onCancel(() -> tasks.cancel(asyncTask, "客户端已取消"));
-        Future<T> future = TOOL_EXECUTOR.submit(() -> {
+        // 2026-11-26：在飞上限——数据面打嗝时宁可快速回 429，也不把请求堆在池外等连接。
+        if (INFLIGHT_TOOL_TASKS.incrementAndGet() > MAX_INFLIGHT_TOOL_TASKS) {
+            INFLIGHT_TOOL_TASKS.decrementAndGet();
+            inFlight.release(entry);
+            tasks.fail(asyncTask, McpException.RATE_LIMITED_CODE,
+                    "SERVER_BUSY：并发读已达上限（" + MAX_INFLIGHT_TOOL_TASKS + "），本次未执行；"
+                            + "数据面恢复后重试同一请求。", "SERVER_BUSY", DATA_STORE_RETRY_AFTER_MS);
+            throw McpException.rateLimited("MCP_SERVER_BUSY",
+                    "SERVER_BUSY: " + label + " 并发读已达上限（" + MAX_INFLIGHT_TOOL_TASKS
+                            + "），本次未执行；这是数据面繁忙，不是参数错误。"
+                            + "请 " + (DATA_STORE_RETRY_AFTER_MS / 1000L) + " 秒后重试同一请求。", 5);
+        }
+        Future<T> future;
+        try {
+            future =TOOL_EXECUTOR.submit(() -> {
             try {
                 if (entry.isCancelled() || Thread.currentThread().isInterrupted()) {
                     throw McpException.cancelled(label);
@@ -852,8 +876,16 @@ public class McpJsonRpcHandler {
                 // 软预算超时后 withBudget 已退出，在飞条目只能由工作线程收尾——
                 // 漏了这句，每个异步任务都会在注册表里永久留一条（取消表变垃圾场）。
                 inFlight.release(entry);
+                INFLIGHT_TOOL_TASKS.decrementAndGet();
             }
         });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            // 停机/执行器拒绝：名额与在飞条目都要还回去，否则计数泄漏会让后续请求全 429
+            inFlight.release(entry);
+            INFLIGHT_TOOL_TASKS.decrementAndGet();
+            tasks.fail(asyncTask, -32603, "服务端执行器不可用（可能正在停机）", null, 0L);
+            throw McpException.internal("执行器不可用（正在停机）：" + label);
+        }
         entry.attach(future);
         try {
             T value = future.get(TOOL_BUDGET_MS, TimeUnit.MILLISECONDS);
