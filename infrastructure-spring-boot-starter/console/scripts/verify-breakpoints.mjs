@@ -30,6 +30,8 @@ const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8892);
 const BASE = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
+/** 定点复验：BP_ONLY=resource-locator@1440（或 route 前缀），与 PREVIEW_PORT 同款只读开关。 */
+const BP_ONLY = (process.env.BP_ONLY || '').trim();
 const SIZES = [
   { w: 390, h: 844, name: '390' },
   { w: 768, h: 1024, name: '768' },
@@ -94,6 +96,7 @@ console.log('=== 断点矩阵：六页 × 390/768/1024/1440/1920/2560 ===');
 for (const route of ROUTES) {
 for (const size of SIZES) {
   const tag = `${route}@${size.name}`;
+  if (BP_ONLY && !tag.startsWith(BP_ONLY)) continue;
   await send('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${BASE}?bp=${route}-${size.name}-${Date.now()}#/${route}` });
 
