@@ -521,6 +521,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **取消/续传/深链（恢复库复验）**：`refresh` 2.19s → ASYNC_ACCEPTED →
   `notifications/cancelled(requestId)` → tasks/get **CANCELLED**（3 分钟硬断契约同 2.0.184 起）；
   `console-link(resourceKey, pageType=TOPIC)` **132ms** 返回控制台深链 URL。
+- **WS 实时推送口径（恢复库复验）**：用 `sys_user.status=1` 的真实启用用户 token，
+  WS `101` 后**保持连接**、页面无「实时推送已断开」横幅；用铸造的 `admin` JWT 时
+  WS 被宿主拒绝——生产 `admin` 行 `status=0`（宿主语义=冻结，`notifyAndKickIfDisabled`
+  同口径），HTTP 侧仅验签故 API 正常。**结论：实时推送对真实登录用户正常**；
+  内置 admin 的冻结态属数据现状，如需 admin 也能 WS，应由宿主决定置 `status=1`
+  或显式放行内置账号（不在本次改动范围）。
 - **真实交互冒烟（恢复库，Playwright 1440）**：连接行抽屉/配置行抽屉均打开；
   **CLS 0.03**（<0.1 good）；1024/768/390 三档 scrollHeight 抖动 **0**；0 JS 错误。
 - **2.0.217 上线复测（批次 20261126182108，克隆库）**：六页 ready 全部 ≤1.2s——
