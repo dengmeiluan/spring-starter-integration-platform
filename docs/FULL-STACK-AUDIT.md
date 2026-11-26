@@ -1049,6 +1049,19 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   66/66、all-elements 40/40、breakpoints 192/192、reflow-zoom 12/12、pages-render 36/36、
   keyboard 24/24、narrow-table 8/8、clicks 124/124、load-budget 33/33、jitter 全过。
 
+**组件大一统续轮 VI（2.0.241 · 2026-11-27 03:0x）**
+
+- **「重试」形态统一**：全仓 22 处重试动作 21 处是 Alert action 内
+  `<Button size="small">`，唯配置对比抽屉用 `Typography.Link`——统一 + 守卫
+  （禁链接态重试、小按钮主形态下限）。
+- **MCP copyText 收敛全站复制链**：此前自写回执（无内容摘要、unverified 文案不同）、
+  失败二次重试再落抽屉、缺「再点一次直接开窗」逃生链。改走
+  `copyWithManualFallback + copiedToastText`；`copySecret` 保留密钥专属
+  「全选 + Ctrl+C」流程（有意例外）。契约改钉链式断言。
+- **有意保留的差异化（记录不合并）**：MCP 区 4 处自绘 28px 密度 segmented（该区块既定
+  语言）vs 全局 antd Segmented；删除确认按信息量三档（Popconfirm / Modal.confirm /
+  带 md5 详情的受控 Modal）；展开钮 4 处 padding 6px 微漂移（两档形态）。
+
 
 
 
