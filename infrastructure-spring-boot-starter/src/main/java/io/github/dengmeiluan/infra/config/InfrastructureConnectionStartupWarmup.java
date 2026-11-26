@@ -30,12 +30,17 @@ public class InfrastructureConnectionStartupWarmup
 
     private final ObjectProvider<InfrastructureConnectionService> connectionService;
     private final InfrastructureModuleProperties properties;
+    /** 2.0.192：启动洪峰错峰（见 SearchWarmUp 同款注释）。 */
+    private final long warmupDelayMillis;
 
     public InfrastructureConnectionStartupWarmup(
             ObjectProvider<InfrastructureConnectionService> connectionService,
-            InfrastructureModuleProperties properties) {
+            InfrastructureModuleProperties properties,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${infrastructure.connection.warmup-delay-millis:10000}") long warmupDelayMillis) {
         this.connectionService = connectionService;
         this.properties = properties;
+        this.warmupDelayMillis = Math.max(0L, warmupDelayMillis);
     }
 
     @Override
@@ -49,6 +54,14 @@ public class InfrastructureConnectionStartupWarmup
     }
 
     private void warm() {
+        if (warmupDelayMillis > 0L) {
+            try {
+                Thread.sleep(warmupDelayMillis);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
         InfrastructureConnectionService service = connectionService.getIfAvailable();
         if (service == null) {
             return;

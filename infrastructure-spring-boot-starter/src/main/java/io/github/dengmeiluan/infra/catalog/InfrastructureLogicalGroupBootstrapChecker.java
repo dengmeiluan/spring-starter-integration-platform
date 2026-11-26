@@ -33,6 +33,14 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
     private final InfraSearchDocMaintainer docMaintainer;
     private final InfrastructureUnifiedSearchDocMapper unifiedDocMapper;
     private final InfraUnifiedSearchDocMaintainer unifiedDocMaintainer;
+    /**
+     * 2.0.192：启动洪峰错峰——本检查要扫 1.4M 行 catalog 的 DISTINCT（共享 qa 库实测
+     * 冷读数分钟），启动即跑会把首轮用户请求一起拖死。延迟执行（默认 2 分钟），
+     * 期间交互读先拿到热池；检查本身幂等，晚 2 分钟不影响正确性。
+     */
+    @org.springframework.beans.factory.annotation.Value(
+            "${infrastructure.catalog.bootstrap-check-delay-millis:120000}")
+    private long bootstrapCheckDelayMillis = 120_000L;
 
     public InfrastructureLogicalGroupBootstrapChecker(
             InfrastructureModuleProperties properties,
@@ -64,7 +72,17 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
 
     @Override
     public void afterSingletonsInstantiated() {
-        Thread checker = new Thread(this::checkAndRebuild, "infrastructure-logical-group-check");
+        Thread checker = new Thread(() -> {
+            if (bootstrapCheckDelayMillis > 0L) {
+                try {
+                    Thread.sleep(bootstrapCheckDelayMillis);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            checkAndRebuild();
+        }, "infrastructure-logical-group-check");
         checker.setDaemon(true);
         checker.start();
     }

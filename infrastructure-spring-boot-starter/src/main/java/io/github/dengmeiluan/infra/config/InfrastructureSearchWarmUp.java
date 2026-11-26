@@ -33,10 +33,16 @@ public class InfrastructureSearchWarmUp implements SmartInitializingSingleton {
             LoggerFactory.getLogger(InfrastructureSearchWarmUp.class);
 
     private final BeanFactory beanFactory;
+    /** 2.0.192：启动洪峰错峰——预热不必抢在用户请求前面，先让交互读拿到热池与热缓存。 */
+    private final long warmupDelayMillis;
 
     @Autowired
-    public InfrastructureSearchWarmUp(BeanFactory beanFactory) {
+    public InfrastructureSearchWarmUp(
+            BeanFactory beanFactory,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${infrastructure.search.warmup-delay-millis:15000}") long warmupDelayMillis) {
         this.beanFactory = beanFactory;
+        this.warmupDelayMillis = Math.max(0L, warmupDelayMillis);
     }
 
     @Override
@@ -47,6 +53,14 @@ public class InfrastructureSearchWarmUp implements SmartInitializingSingleton {
     }
 
     private void warmUp() {
+        if (warmupDelayMillis > 0L) {
+            try {
+                Thread.sleep(warmupDelayMillis);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
         DataSource dataSource;
         try {
             dataSource = beanFactory.getBean(
