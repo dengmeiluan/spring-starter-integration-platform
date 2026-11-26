@@ -724,8 +724,21 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
       '手柄几何行被改动（mcp-audit-col-handle 同款 14px 热区，绝对定位不占列宽）');
     // ≤1024 藏柄沿 mcp-inspector-handle 判例——本页列头在窄档因分组列隐藏、四轨不再
     // 对应行结构而整行 display:none，手柄在列头内随之消失，无需单写藏柄规则。
-    const narrow = /@media \(max-width: 1024px\)\s*\{[\s\S]{0,500}?\n\}/.exec(cssK12)?.[0] ?? '';
-    assert.ok(narrow, '找不到 ≤1024 媒体块');
+    // 2026-11-27：取媒体块不能用非贪婪正则（块内新增规则会让首个 `\n}` 提前截断），
+    // 改为从 @media 起点按花括号配平取整块。
+    const at = cssK12.indexOf('@media (max-width: 1024px)');
+    assert.ok(at >= 0, '找不到 ≤1024 媒体块');
+    let depth = 0;
+    let end = -1;
+    for (let i = cssK12.indexOf('{', at); i < cssK12.length; i += 1) {
+      if (cssK12[i] === '{') depth += 1;
+      else if (cssK12[i] === '}') {
+        depth -= 1;
+        if (depth === 0) { end = i; break; }
+      }
+    }
+    assert.ok(end > at, '≤1024 媒体块花括号不配平');
+    const narrow = cssK12.slice(at, end + 1);
     assert.match(narrow, /\.config-center-list-head\s*\{[^}]*display:\s*none/, '≤1024 列头没有整行隐藏（手柄藏匿的前提）');
   });
 }

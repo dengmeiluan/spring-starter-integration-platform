@@ -358,6 +358,17 @@
     flex: 0 1 auto;
   }
 
+  /* 2026-11-27 reflow-zoom 实测（200% 缩放=720 CSS px）：格式簇可用宽只剩 ~121px，
+     三轨 96+64+1fr 里第三轨恒 0——「532 字符」被 antd ellipsis 裁成空（cw=0/sw=47）。
+     窄档改为两轨 + 字符数独占第二行（宽度够放整串），文字不再被裁。 */
+  .config-center-row-format {
+    grid-template-columns: minmax(0, 96px) minmax(0, 64px);
+  }
+
+  .config-center-row-format > .config-center-row-size {
+    grid-column: 1 / -1;
+  }
+
   .config-center-row > .ant-typography:last-child {
     flex: 0 0 auto;
   }
