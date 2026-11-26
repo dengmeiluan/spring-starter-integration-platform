@@ -1673,7 +1673,7 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   cold connections 3.1s / locator 5.5s / sources 3.6s；platform-links 0.79s、
   config-center 0.91s、mcp 0.80s。存储恢复后需复跑到 ≤2s 口径。
 
-**生产页面 2s 门禁（2.0.253 线上 `20261127.065120-f13e00b` · 2026-11-27 06:5x）**
+**生产页面 2s 门禁（starter 2.0.252 线上 `20261127.065120-f13e00b` · 2026-11-27 06:5x）**
 
 - **新增 `verify:prod-pages`**（`console/scripts/verify-production-pages.mjs`）：以管理员会话
   JWT 打开**已部署**控制台（隧道 17888），六页 × 1440/390 用路由**真实内容件**判就绪
