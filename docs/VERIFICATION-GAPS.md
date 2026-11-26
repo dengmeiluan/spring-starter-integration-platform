@@ -112,6 +112,18 @@
 2026-11-26 追加：
 - 已关闭：`infra_config_center` 的 `list-namespaces / list-configs / get-config / diff` 生产实测
   （132–150ms），prod 命名空间读被 `-32003` 拒绝且报错给出授权路径（见 FULL-STACK-AUDIT §6.1）。
-- 仍缺：**表行数预估 / Kafka 分区数与消费者在线 / Redis key EXISTS** 的载荷级样本——
-  `get(TABLE)`、`table-metadata`、`index-mapping`、`topic-config`、`consumer-group-detail`
-  在事故窗口内全部转异步未完成；`redis-key-probe` 因连接清单本身被挤成异步而未能定位连接 id。
+- ~~仍缺：**表行数预估 / Kafka 分区数与消费者在线 / Redis key EXISTS** 的载荷级样本~~ →
+  **已关闭（§6.18/§6.25）**：`table-metadata` 258ms（columns=15 / indexes=3 / estimatedRows=1556）、
+  `topic-config` 190ms + `detail-panels` 1.28s（分区 3）、`consumer-group-detail` 218–296ms
+  （Stable / memberCount / lag）、`redis-key-probe` 79–181ms（EXISTS/TYPE/TTL，测试域）。
+
+2026-11-26 22:53 追加（2.0.229 登记对账上线）：
+- 已关闭：孤儿登记行无 prune 路径（§6.22 待做项）→ 2.0.229 对账上线，谓词级场景验证通过
+  （H2 PG 模式 `6 6 0 1 6`），生产未误删任何行（见 FULL-STACK-AUDIT §6.23）。
+- 口径修正：当前 6 条 FAILED 均为**在册且被尝试**的真实失败源（4 条死链 ES + qa ES +
+  prod ROCKETMQ + uat MYSQL 单次超时），不是孤儿行。
+- 仍缺（外部/宿主侧，不在本仓权限内）：
+  - 4 条死链 ES 需在各自 `*_conn.properties` 下架或改登记可达端点（生产配置写）；
+  - prod ROCKETMQ 的 namesrv 协议层排查（TCP 全通，扫描侧仍超时）；
+  - 真实浏览器门禁（clicks/2s/jitter/CLS/breakpoints）在 2.0.229 未复跑——本次仅后端清理
+    链路变更、console 产物未变，最近一次全绿为 2.0.227（124/33/38/…），下轮前端变更时复跑。

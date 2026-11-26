@@ -33,7 +33,18 @@
 - 新增配置：`infrastructure.resource-catalog.source-retire-enabled`（默认 true）、
   `source-retire-after-seconds`（默认 21600 ≈ 6h，范围 600–604800）。
 - 测试：`ScanPolicyTests` 新增 4 例（成功作用域退役+状态跟随、PARTIAL 不退役、
-  空发现集 fail-safe、开关关闭）→ **23/0**。
+  空发现集 fail-safe、开关关闭）→ **23/0**；全量 **4726/0**。
+- **上线（2026-11-26 22:53，批次 `20261126.225213-e63b8c6`）**：MCP overview
+  `serverVersion=2.0.229.RELEASE`、`productionWrite=BLOCKED_BY_POLICY`；宿主本机回读
+  `/api/app/version` 一致；六接口热态 33–241ms（connections 107 / options 48 /
+  catalog-stats 53 / sources 120 / search 241 / config 33 / mcp 36）。
+  源清单 **308 条：SUCCESS 265 / PARTIAL 37 / FAILED 6**——6 条 FAILED 的
+  `lastAttemptAt` 均为 14:36–14:52（最近 20 分钟内），即**真实在册但失败**的源
+  （4 条死链 ES + qa ES + prod ROCKETMQ），不是孤儿行；对账**未误删任何行**
+  （无 `[REGISTRY-RETIRE]` 日志）。
+- 谓词级验证：隔离 H2（PostgreSQL 模式）同形 SQL 种子场景 →
+  第一步恰好挑出 `{fresh, orphan}`（2/2）；终态 `registry=6 / states=6 /
+  leaked=0 / freshState=1 / protected=6`，年龄阈值、作用域隔离、发现集保护三护栏成立。
 ### 修复（2.0.228 轮次预算耗尽不再伪装源超时 · 2026-11-26）
 
 - 强制全量观测复跑（22:15）：5 条存量 FAILED 全部脱离（ES 三条由死链扫描给出真实可达性、

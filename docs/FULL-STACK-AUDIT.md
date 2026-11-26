@@ -742,7 +742,58 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   守卫 = 发现无全局失败 + 年龄阈值；之后这 5 行才会真正消失。
   当前活跃键的 ROCKETMQ 已实扫成功（qa 484 项/8.5s、prod 82 项/272ms），能力本身无碍。
 
-## 2.1 已知限制（本轮复核确认，未在代码层解决）
+### 6.23 2026-11-26 22:53：2.0.229 上线——源登记对账（唯一 prune 路径）+ 6 条 FAILED 归因修正
+
+**上线**
+- 批次 `20261126.225213-e63b8c6`（starter 2.0.229 → nexus → quotehub pin → release.py）：
+  `Started in 15.283s`、`health=200`、远端 jar md5 与本地一致。
+  公网 `HEALTH_URL` 版本回读再次撞 **TLS EOF**（本机环境已知形态，见 §6.12/6.14），
+  改宿主本机回读：`/api/app/version = 20261126.225213-e63b8c6`。
+- MCP `overview`：`serverVersion=2.0.229.RELEASE`、`productionWrite=BLOCKED_BY_POLICY`。
+- 发布闸门说明：`deploy2.py` 的脏树闸门以 `QUOTEHUB_ALLOW_DIRTY=1` 放行——
+  当时 starter 仓有**并行会话**的 hover 修复 WIP（wechat-flat.css + 其契约），
+  而 quotehub 应用包消费的是 **nexus 里的 2.0.229 starter**（非工作区源码），
+  该 WIP 不会进入应用包；console 契约在发布链路中实际跑了且全绿。
+
+**2s 预算（宿主本机 curl，管理员 JWT，热态）**
+
+| 接口 | 耗时 |
+|---|---|
+| connections?pageSize=5 | 107ms |
+| resource-locator/options | 48ms |
+| resource-locator/catalog-stats | 53ms |
+| resource-locator/sources | 120ms |
+| resource-locator/search?pageSize=20 | 241ms |
+| config-center/namespaces | 33ms |
+| mcp/overview | 36ms |
+
+**源清单口径修正（重要）**
+- `/sources` 回到 **308 条**：SUCCESS 265 / PARTIAL 37 / **FAILED 6**。
+  6 条 FAILED（3×ES prod、1×ES qa、1×ROCKETMQ prod、1×MYSQL uat）的
+  `lastAttemptAt` 全在 **14:36–14:52**（最近 20 分钟内），`consecutiveFailures` 1–4139。
+  → 它们是**在册且被持续尝试但真实失败**的源（死链 ES 端点见 §6.20；ROCKETMQ
+  协议侧；uat MYSQL 单次超时），**不是孤儿登记行**。§6.22 的「孤儿行」假设
+  未被重启后的数据证实：没有出现「长期未尝试」的 FAILED 行。
+- 对账上线后**零删除**（无 `[REGISTRY-RETIRE]` 日志）：发现集非空 + 每条登记行
+  都在发现集内 → fail-safe 生效，没有把真实在册源误删。
+- 处置建议不变：4 条死链 ES 需在各自 `*_conn.properties` 下架/改登记（生产配置写，
+  由你侧执行）；ROCKETMQ prod 的网络是通的，按 §6.20 的定向排查继续。
+
+**谓词级验证（隔离环境，不触碰真实库）**
+- 容器方案受阻（Docker Hub 在本机 WSL 不可达），改用 **H2 1.4.200（MODE=PostgreSQL）**
+  跑与 XML 同形的两步 SQL（挑孤儿键 → 按键删除 → 状态行跟随），种子场景覆盖：
+  发现集内（live/backoff/multi）、真孤儿（orphan）、注册新但状态老（fresh）、
+  注册行新（freshreg）、跨作用域（otherscope）。
+- 结果：step1 恰好 `{fresh, orphan}`（2/2）；终态 `registry=6 / states=6 /
+  leaked=0 / freshState=1 / protected=6` → 年龄阈值、作用域隔离、发现集保护
+  三护栏成立；残留状态行仅缺 orphan，fresh 的更新态状态行被年龄护栏保留。
+- 工具坑记录：H2 1.4.200 在 PG 模式下「多行 VALUES + typed timestamp」解析异常；
+  `CASE ... THEN 1 ELSE 1/0` 会被常量折叠成编译期除零——改为逐行 INSERT 与
+  结果断言（输出 `6 6 0 1 6` 即通过）。
+- 探针坑记录：`/sources` 载荷键是 `data.sources`（此前按 `records/items` 计数
+  得到「0 条」是误读，空态不能当证据）。
+
+
 
 | 级别 | 限制 | 说明 |
 |---|---|---|
