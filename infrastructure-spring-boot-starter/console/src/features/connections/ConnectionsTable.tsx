@@ -11,6 +11,7 @@ import {
   connectionHealthReasonText,
 } from './connectionCapabilities';
 import { connectionProductLabel, type ConnectionEmptyState } from './connectionsView';
+import { EmptyState } from '../../components/EmptyState';
 import { connectionHealthRowPresentation } from './connectionsView';
 import SemanticTag from '../../components/SemanticTag';
 import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
@@ -289,7 +290,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
     }
     if (emptyState.canReset && !listLoadFailed) {
       return (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配当前筛选的连接">
+        <EmptyState description="没有匹配当前筛选的连接">
           <Space size={8} wrap>
             <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
             {keyword ? (
@@ -298,18 +299,13 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
               </Button>
             ) : null}
           </Space>
-        </Empty>
+        </EmptyState>
       );
     }
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={(
-          <div className="connection-empty-state">
-            <Typography.Text strong>{emptyState.title}</Typography.Text>
-            <Typography.Text type="secondary">{emptyState.description}</Typography.Text>
-          </div>
-        )}
+      <EmptyState
+        description={<Typography.Text strong>{emptyState.title}</Typography.Text>}
+        hint={<Typography.Text type="secondary">{emptyState.description}</Typography.Text>}
       >
         {emptyState.canReset ? (
           <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
@@ -345,7 +341,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
             ) : null}
           </Space>
         ) : null}
-      </Empty>
+      </EmptyState>
     );
   })();
 

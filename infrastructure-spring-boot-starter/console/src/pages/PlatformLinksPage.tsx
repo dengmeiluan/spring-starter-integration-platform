@@ -555,18 +555,18 @@ export default function PlatformLinksPage() {
       )}
 
       {!loading && !loadError && links.length === 0 && (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
+        <EmptyState
           description={canConfig
             ? '还没有平台链接：登记公司内部平台（如 hermes、loki、代码扫描）的地址与凭据后，团队即可在此一站跳转'
             : '还没有平台链接；如需登记，请联系有配置权限的管理员'}
+          hint="下一步：新增第一条后，团队可在此一站跳转"
         >
           {canConfig && (
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               新增第一条
             </Button>
           )}
-        </Empty>
+        </EmptyState>
       )}
 
       {!loading && !loadError && links.length > 0 && groups.length === 0 && (keyword.trim() || envFilter) ? (

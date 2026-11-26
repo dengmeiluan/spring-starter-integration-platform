@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.233 空态统一 EmptyState · 2026-11-26）
+
+- 空态是「教下一步」的叙事位，全站已有 `EmptyState` 三件套（柔光圆底 + 主文案 + hint）；
+  但连接表（2 处）、资源表（2 处）、平台链接（1 处）仍直引 antd `Empty`
+  （PRESENTED_IMAGE_SIMPLE），与其它页两套观感。
+- 五处全部改走 `EmptyState`：连接表补主文案+hint 两档（原两段 Typography 拆为
+  description/hint）；资源「库内暂无表」与资源选择器空态收编为 compact 档；
+  平台链接首建空态补「下一步」hint。
+- 契约：新增 `emptyStateSingleton`（扫描 src 全部 .tsx，禁止 `<Empty` 直引）；
+  原有 `emptyStateContract` 保持不动。console **2565/0**。
 ### 修复（2.0.232 MCP 检索缓存键漏过滤维——同关键词不同资源类型串用 · 2026-11-26）
 
 - **生产实测（2.0.230）**：`infra_resources.search` 同 keyword/env/product/page 的

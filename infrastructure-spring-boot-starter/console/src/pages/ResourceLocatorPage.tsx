@@ -2660,19 +2660,11 @@ export default function ResourceLocatorPage() {
               />
             ) : null}
             {!databaseTablesLoading && databaseTables && databaseTables.records.length === 0 ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={null}
-              >
-                <div className="infra-resource-empty-state">
-                  <Typography.Text type="secondary">
-                    目录中暂无该库的表：来源扫描尚未覆盖到这里，或该库确实没有建表
-                  </Typography.Text>
-                  <Typography.Text type="secondary">
-                    下一步：在来源健康确认扫描完成后回到本页重新查看
-                  </Typography.Text>
-                </div>
-              </Empty>
+              <EmptyState
+                compact
+                description="目录中暂无该库的表：来源扫描尚未覆盖到这里，或该库确实没有建表"
+                hint="下一步：在来源健康确认扫描完成后回到本页重新查看"
+              />
             ) : null}
             {databaseTables && databaseTables.records.length ? (
               <div className="infra-database-tables-list">
@@ -5300,7 +5292,7 @@ const readoutHints = {
                     )
                     : (
                       <div className="infra-resource-empty-state">
-                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
+                        <EmptyState compact description={null} />
                         <Typography.Text type="secondary">
                           {emptyResultGuidance(guidanceBreakdown, Boolean((query.keyword || '').trim()))}
                         </Typography.Text>
