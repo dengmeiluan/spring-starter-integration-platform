@@ -3295,6 +3295,48 @@ class InfrastructureConnectionServiceImplTest {
         }
     }
 
+    // ---------------------------------------------------------------
+    // 2026-11-26 §6.15：悬挂型存储故障（连接握手卡住而非抛错）必须按有界等待降级——
+    // 熔断只在异常处 arm，悬挂会把 2s 预算耗尽且永远不触发兜底。
+    // ---------------------------------------------------------------
+
+    @Test
+    void staleSnapshotIsServedWithinBoundedWaitWhenDiscoveryHangs() throws Exception {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+        fixture.clock.advanceSeconds(120);
+
+        java.util.concurrent.CountDownLatch unblock =
+                new java.util.concurrent.CountDownLatch(1);
+        fixture.gateway.onDiscovery = () -> {
+            try {
+                unblock.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        long started = System.nanoTime();
+        InfrastructureConnectionListVO view;
+        try {
+            view = fixture.service.list(new InfrastructureConnectionQuery());
+        } finally {
+            unblock.countDown();
+        }
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+
+        assertTrue(elapsedMs < 3000L,
+                "悬挂型存储故障必须按有界等待（≈1.2s）降级，实测 " + elapsedMs + "ms");
+        assertEquals(1, view.getRecords().size());
+        assertTrue(view.getWarnings().stream().anyMatch(
+                        w -> w.contains("检索投影暂不可用")),
+                "有界等待降级必须显式声明：" + view.getWarnings());
+
+        int reads = fixture.gateway.discoveryCount;
+        fixture.service.list(new InfrastructureConnectionQuery());
+        assertEquals(reads, fixture.gateway.discoveryCount,
+                "超时后熔断窗口内不得再打 discovery（悬挂源不得被反复撞）");
+    }
+
     @Test
     void storeFailureClassifierDistinguishesDataAccessFromRealFaults() {
         assertTrue(InfrastructureConnectionServiceImpl.isStoreFailure(

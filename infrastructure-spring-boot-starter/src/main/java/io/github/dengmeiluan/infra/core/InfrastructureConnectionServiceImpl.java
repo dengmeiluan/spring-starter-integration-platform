@@ -390,6 +390,21 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         }
     }
 
+    /*
+     * 2026-11-26 事故硬化（§6.15）：读路径有界等待。快照过期后若数据库「悬挂」
+     * （连接握手卡住而不是抛错），熔断永远 arm 不上，请求会耗尽 2s 预算才转异步。
+     * 有 stale 兜底时装载最多等 SNAPSHOT_LOAD_WAIT_MILLIS；超时按存储故障处理
+     * （arm 熔断 + 回 stale），装载任务转入后台继续，完成即写入缓存供下一跳使用。
+     */
+    private static final long SNAPSHOT_LOAD_WAIT_MILLIS = 1_200L;
+
+    private static final java.util.concurrent.ExecutorService SNAPSHOT_LOADER =
+            java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
+                Thread thread = new Thread(runnable, "infra-snapshot-load");
+                thread.setDaemon(true);
+                return thread;
+            });
+
     private SnapshotLoad loadSnapshot(
             InfrastructureConnectionQuery snapshotQuery, DiscoveryKey key, long cacheSeconds) {
         java.util.Optional<CachedSnapshot> fresh = cache.get(key, clock.instant());
@@ -400,18 +415,53 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         if (stale != null && System.currentTimeMillis() < storeOutageUntilMillis.get()) {
             return new SnapshotLoad(stale, true);
         }
+        if (stale != null) {
+            SnapshotLoad bounded = loadBounded(snapshotQuery, key, cacheSeconds, stale);
+            return bounded != null ? bounded : new SnapshotLoad(stale, true);
+        }
         try {
             return new SnapshotLoad(
                     snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds), false);
         } catch (RuntimeException storeFailure) {
-            if (stale != null && isStoreFailure(storeFailure)) {
+            throw storeFailure;
+        }
+    }
+
+    /**
+     * 有 stale 兜底时的装载：最多等 {@link #SNAPSHOT_LOAD_WAIT_MILLIS}。
+     * 超时/存储类异常 → arm 熔断并返回 null（调用方回 stale 视图）；确定性异常照常上抛。
+     * 超时**不取消**底层任务——让它完成并写缓存，恢复后首个读即新鲜。
+     */
+    private SnapshotLoad loadBounded(InfrastructureConnectionQuery snapshotQuery,
+                                     DiscoveryKey key, long cacheSeconds,
+                                     InfrastructureConnectionListVO stale) {
+        java.util.concurrent.Future<InfrastructureConnectionListVO> future = SNAPSHOT_LOADER.submit(
+                () -> snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds));
+        try {
+            return new SnapshotLoad(
+                    future.get(SNAPSHOT_LOAD_WAIT_MILLIS, TimeUnit.MILLISECONDS), false);
+        } catch (java.util.concurrent.TimeoutException slowStore) {
+            storeOutageUntilMillis.set(
+                    System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+            log.warn("CONN_SNAPSHOT_LOAD_TIMEOUT_FALLBACK version={} waitMillis={}",
+                    stale.getSnapshotVersion(), SNAPSHOT_LOAD_WAIT_MILLIS);
+            return null;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (java.util.concurrent.ExecutionException failed) {
+            Throwable cause = failed.getCause() == null ? failed : failed.getCause();
+            if (isStoreFailure(cause)) {
                 storeOutageUntilMillis.set(
                         System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
                 log.warn("CONN_SNAPSHOT_STALE_FALLBACK version={}",
                         stale.getSnapshotVersion());
-                return new SnapshotLoad(stale, true);
+                return null;
             }
-            throw storeFailure;
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new IllegalStateException(cause);
         }
     }
 
