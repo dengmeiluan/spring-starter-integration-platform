@@ -3,7 +3,7 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 文档（2.0.249 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
+### 文档（2.0.250 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
 
 - 工具描述 `detail-panels（每产品实时元信息面板 sections）` 与 2.0.247 的 15s 服务端
   复用不一致——对 agent 是「每次实时」的假承诺。改为「近实时——服务端对同一资源
