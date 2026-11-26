@@ -730,6 +730,9 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **仍有一条 prod ROCKETMQ `SOURCE_TIMEOUT/dur=0`**：定位为 `awaitLiveScan` 的
   「remaining≤0 且 future 未完成」分支——轮次/总预算在该源开始前耗尽（从未执行），
   记成源超时并叠 1h 退避。2.0.228 改记 **SOURCE_BUSY**（真正执行后的 get 超时仍记 TIMEOUT）。
+- **2.0.228 已上线**（批次 20261126221944，`serverInfo=2.0.228.RELEASE`）：轮次预算耗尽
+  （`remaining≤0` 未执行）改记 SOURCE_BUSY；与 2.0.226 的 begin-false 修复同判例，
+  「未执行」在扫描器全路径不再被说成「超时」。
 - **口径修正（22:2x 复查）**：强扫结束约数分钟后 5 条 FAILED **原样复现**，且
   `lastAttemptAt` 仍是 13:57–14:15——它们**本轮根本没被尝试**：这是「发现集已不存在、
   但登记/状态行仍在」的**孤儿登记行**（源键随 Nacos 更新变化），列表把它们当活源展示，
