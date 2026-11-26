@@ -77,7 +77,7 @@ class McpResourceDetailPanelActionsTest {
         // InfrastructureCatalogException(CATALOG_NOT_READY)。修复前它落到 handler 的
         // catch(RuntimeException)，agent 只看到「服务端内部错误 + requestId」——无法判断
         // 该等还是该改参数。修复后必须是可行动文案：域名 + 「尚未就绪」+ 处置。
-        when(resources.tableMetadata(eq("k1"), eq("unfingerprinted"), any()))
+        when(resources.tableMetadata(eq("k1"), eq("unfingerprinted"), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.CATALOG_NOT_READY));
 
@@ -95,14 +95,14 @@ class McpResourceDetailPanelActionsTest {
     @Test
     void tableMetadataInvokesServiceWithBothRequiredArgs() {
         InfrastructureTableMetadataVO vo = tableMetadata();
-        when(resources.tableMetadata(eq("k1"), eq("abc123def456"), any()))
+        when(resources.tableMetadata(eq("k1"), eq("abc123def456"), any(), any()))
                 .thenReturn(vo);
         Object result = invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
                 args("resourceKey", "k1", "structureVariantId", "abc123def456"));
         assertSame(vo, result, "返回结构对齐 REST VO（service 直通，不复制业务逻辑）");
         ArgumentCaptor<InfrastructureAccessScope> scope =
                 ArgumentCaptor.forClass(InfrastructureAccessScope.class);
-        verify(resources).tableMetadata(eq("k1"), eq("abc123def456"), scope.capture());
+        verify(resources).tableMetadata(eq("k1"), eq("abc123def456"), any(), scope.capture());
         assertTrue(scope.getValue().isViewAllowed(), "viewAllowed 恒真（已前置校验权限）");
     }
 
@@ -112,7 +112,7 @@ class McpResourceDetailPanelActionsTest {
                 invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
                         args("structureVariantId", "abc123def456")));
         assertEquals(-32602, ex.getCode(), "resourceKey 必填");
-        verify(resources, never()).tableMetadata(any(), any(), any());
+        verify(resources, never()).tableMetadata(any(), any(), any(), any());
     }
 
     @Test
@@ -122,7 +122,7 @@ class McpResourceDetailPanelActionsTest {
                         args("resourceKey", "k1")));
         assertEquals(-32602, ex.getCode(), "structureVariantId 必填（与 REST @RequestParam 同名同义）");
         assertTrue(ex.getMessage().contains("structureVariantId"));
-        verify(resources, never()).tableMetadata(any(), any(), any());
+        verify(resources, never()).tableMetadata(any(), any(), any(), any());
     }
 
     @Test
@@ -133,7 +133,7 @@ class McpResourceDetailPanelActionsTest {
                                 "keyword", "orders")));
         assertEquals(-32602, ex.getCode(), "白名单 fail-closed：search 的参数混进单查动作");
         assertTrue(ex.getMessage().contains("keyword"));
-        verify(resources, never()).tableMetadata(any(), any(), any());
+        verify(resources, never()).tableMetadata(any(), any(), any(), any());
     }
 
     // ── 三个定义面（topic-config / consumer-group-detail / index-mapping） ──
@@ -173,11 +173,11 @@ class McpResourceDetailPanelActionsTest {
     @Test
     void detailPanelsInvokesServiceAndReturnsPanel() {
         InfrastructureResourcePanelVO vo = panel();
-        when(resources.detailPanels(eq("k1"), any())).thenReturn(vo);
+        when(resources.detailPanels(eq("k1"), any(), any())).thenReturn(vo);
         Object result = invoker.invoke(principal(VIEW), "infra_resources", "detail-panels",
                 args("resourceKey", "k1"));
         assertSame(vo, result, "面板 VO 直通（sections 结构与 REST 同源）");
-        verify(resources).detailPanels(eq("k1"), any());
+        verify(resources).detailPanels(eq("k1"), any(), any());
     }
 
     /** 每个 action 各自的权限拒（无 RESOURCE_VIEW → -32003，service 零调用）。 */
@@ -197,11 +197,11 @@ class McpResourceDetailPanelActionsTest {
                     invoker.invoke(otherDomain, "infra_resources", action, call));
             assertEquals(-32003, ex.getCode(), action + " 权限 fail-closed");
         }
-        verify(resources, never()).tableMetadata(any(), any(), any());
+        verify(resources, never()).tableMetadata(any(), any(), any(), any());
         verify(resources, never()).topicConfigs(any(), any());
         verify(resources, never()).consumerGroupDetails(any(), any());
         verify(resources, never()).indexMapping(any(), any());
-        verify(resources, never()).detailPanels(any(), any());
+        verify(resources, never()).detailPanels(any(), any(), any());
     }
 
     /** 每个 action 各自的 resourceKey 必填（-32602，service 零调用）。 */
@@ -215,17 +215,17 @@ class McpResourceDetailPanelActionsTest {
             assertEquals(-32602, ex.getCode(), action + " 的 resourceKey 必填");
             assertTrue(ex.getMessage().contains("resourceKey"));
         }
-        verify(resources, never()).tableMetadata(any(), any(), any());
+        verify(resources, never()).tableMetadata(any(), any(), any(), any());
         verify(resources, never()).topicConfigs(any(), any());
         verify(resources, never()).consumerGroupDetails(any(), any());
         verify(resources, never()).indexMapping(any(), any());
-        verify(resources, never()).detailPanels(any(), any());
+        verify(resources, never()).detailPanels(any(), any(), any());
     }
 
     /** 每个 action 各自的「查无此键 → -32602」（与 get 同判例，报文带回原键）。 */
     @Test
     void eachDetailActionUnknownResourceKeyIsInvalidParams() {
-        when(resources.tableMetadata(any(), any(), any()))
+        when(resources.tableMetadata(any(), any(), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND));
         when(resources.topicConfigs(any(), any()))
@@ -237,7 +237,7 @@ class McpResourceDetailPanelActionsTest {
         when(resources.indexMapping(any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND));
-        when(resources.detailPanels(any(), any()))
+        when(resources.detailPanels(any(), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND));
 
@@ -276,7 +276,7 @@ class McpResourceDetailPanelActionsTest {
     /** detail-panels 的能力缺口（产品未覆盖/scanner 未实现）也是 REST 400 → -32602。 */
     @Test
     void unsupportedTypeMapsToInvalidParams() {
-        when(resources.detailPanels(any(), any()))
+        when(resources.detailPanels(any(), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE));
         McpException ex = assertThrows(McpException.class, () ->
@@ -293,7 +293,7 @@ class McpResourceDetailPanelActionsTest {
      */
     @Test
     void sourceDisabledKeepsDomainCodeAndGuidance() {
-        when(resources.tableMetadata(any(), eq("unfingerprinted"), any()))
+        when(resources.tableMetadata(any(), eq("unfingerprinted"), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.SOURCE_DISABLED));
         McpException ex = assertThrows(McpException.class, () ->
@@ -322,7 +322,7 @@ class McpResourceDetailPanelActionsTest {
     /** 数据面错误（REST 503/500）→ -32603 且带域码名：agent 的含义是稍后重试，不是改参数。 */
     @Test
     void dataPlaneErrorMapsToInternalWithDomainCode() {
-        when(resources.tableMetadata(any(), any(), any()))
+        when(resources.tableMetadata(any(), any(), any(), any()))
                 .thenThrow(new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.SOURCE_TIMEOUT));
         McpException ex = assertThrows(McpException.class, () ->

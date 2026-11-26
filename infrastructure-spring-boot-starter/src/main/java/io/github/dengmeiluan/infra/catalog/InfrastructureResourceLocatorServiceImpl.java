@@ -2398,6 +2398,19 @@ public class InfrastructureResourceLocatorServiceImpl
             String resourceKey,
             String structureVariantId,
             InfrastructureAccessScope access) {
+        return tableMetadata(resourceKey, structureVariantId, null, access);
+    }
+
+    /**
+     * 2026-11-27：按环境取表结构（跨环境对比）。族内选位置后按 environment 过滤——
+     * null/空保持原 fail-over 行为；非空只在目标环境里选，无匹配 → SOURCE_DISABLED。
+     */
+    @Override
+    public InfrastructureTableMetadataVO tableMetadata(
+            String resourceKey,
+            String structureVariantId,
+            String environment,
+            InfrastructureAccessScope access) {
         requireView(access);
         runtime.requireRealProviderAction();
         requireResourceKey(resourceKey);
@@ -2420,6 +2433,10 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
                 persisted, allowed, InfrastructureCatalogAction.DETAIL,
                 access, true);
+        locations = filterLocationsByEnvironment(locations, environment);
+        if (locations.isEmpty()) {
+            throw sourceDisabled();
+        }
         InfrastructureResourceCatalog representative = null;
         String fullFingerprint = null;
         boolean placeholderVariant = UNFINGERPRINTED_VARIANT.equals(structureVariantId);
@@ -2588,6 +2605,16 @@ public class InfrastructureResourceLocatorServiceImpl
     @Override
     public io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
             String resourceKey, InfrastructureAccessScope access) {
+        return detailPanels(resourceKey, null, access);
+    }
+
+    /**
+     * 2026-11-27：按环境取实时面板（跨环境定位：同一 topic/实例在 qa 与 prod 的分区/配置/
+     * 消费组对比）。null/空保持原 fail-over 行为；非空只在该环境的位置里选。
+     */
+    @Override
+    public io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
+            String resourceKey, String environment, InfrastructureAccessScope access) {
         requireView(access);
         runtime.requireRealProviderAction();
         requireResourceKey(resourceKey);
@@ -2604,6 +2631,7 @@ public class InfrastructureResourceLocatorServiceImpl
         policy.requireProductionLocation(persisted, InfrastructureCatalogAction.DETAIL, access);
         List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
                 persisted, allowed, InfrastructureCatalogAction.DETAIL, access, true);
+        locations = filterLocationsByEnvironment(locations, environment);
         if (locations.isEmpty()) {
             throw sourceDisabled();
         }
@@ -3668,6 +3696,27 @@ public class InfrastructureResourceLocatorServiceImpl
             return instant(groupMapper.selectMaxLastSeenAt(runtime.origin()));
         }
         return latestFilteredCatalogTime(allowed);
+    }
+
+    /**
+     * 2026-11-27：按环境过滤位置候选（跨环境定位）。null/空 = 不过滤（原 fail-over 行为）。
+     * 未标环境（environment=null）的位置**不匹配**任何显式环境——它本来就不属于任何环境，
+     * 不能拿它冒充「生产」或「测试」。
+     */
+    static List<InfrastructureResourceCatalog> filterLocationsByEnvironment(
+            List<InfrastructureResourceCatalog> locations, String environment) {
+        if (environment == null || environment.trim().isEmpty()) {
+            return locations;
+        }
+        String target = environment.trim();
+        List<InfrastructureResourceCatalog> filtered = new ArrayList<>();
+        for (InfrastructureResourceCatalog location : locations) {
+            String value = location.getEnvironment();
+            if (value != null && value.trim().equalsIgnoreCase(target)) {
+                filtered.add(location);
+            }
+        }
+        return filtered;
     }
 
     private List<InfrastructureResourceCatalog> authorizedGroupLocations(

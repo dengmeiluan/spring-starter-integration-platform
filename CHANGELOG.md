@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 能力（2.0.253 资源元数据跨环境定位 · 2026-11-27）
+
+- **table-metadata / detail-panels 新增可选 `environment` 参数**：此前两者在
+  logical family 内按 environment asc **自动 fail-over**——「同一张表在 qa 与 prod
+  各多少行、结构差多少」这个问题拿不到确定答案（传 prod 行也可能先打 qa）。
+  现在 `environment` 非空只在该环境的位置里选（大小写不敏感；未标环境的位置不冒充
+  任何环境），无匹配 → SOURCE_DISABLED；null/空 = 原行为零变化。
+- 接口用 **default 重载**实现（指定环境时默认抛 UnsupportedOperationException，
+  绝不静默忽略）；`detail-panels` 的 15s 缓存键补环境维（2.0.232 同类教训：
+  漏过滤维会把「指定 qa」与「指定 prod」串用）。
+- 测试：`EnvironmentLocationFilterTest` 4/4（null/空不过滤、大小写不敏感、未标环境
+  不冒充、无匹配空集）+ `differentEnvironmentsDoNotShareCache`；**负控**（禁掉过滤
+  → 3/4 变红）；后端全量 **4738/0/0/0**。
+- 工具描述与参数 schema 同步（`environment` 三义：live-search 必填 / 两动作可选过滤）。
+
 ### 体验（2.0.252 分栏手柄统一 SplitterHandle · 2026-11-27）
 
 - 11 处手写 `role="separator"` 块（配置中心 rail、MCP rail/inspector/tools/三 split、

@@ -63,7 +63,7 @@ class McpDetailPanelCacheTest {
         panels(invoker, principal("p:view"), RESOURCE_KEY);
         panels(invoker, principal("p:view"), RESOURCE_KEY);
 
-        verify(resources, times(1)).detailPanels(anyString(), any());
+        verify(resources, times(1)).detailPanels(anyString(), any(), any());
     }
 
     @Test
@@ -74,7 +74,7 @@ class McpDetailPanelCacheTest {
         panels(invoker, principal("p:view"), RESOURCE_KEY);
         panels(invoker, principal("p:view"), "rk-another");
 
-        verify(resources, times(2)).detailPanels(anyString(), any());
+        verify(resources, times(2)).detailPanels(anyString(), any(), any());
     }
 
     @Test
@@ -86,7 +86,7 @@ class McpDetailPanelCacheTest {
         panels(invoker, principal("p:view", "qa"), RESOURCE_KEY);
         panels(invoker, principal("p:view", "uat"), RESOURCE_KEY);
 
-        verify(resources, times(2)).detailPanels(anyString(), any());
+        verify(resources, times(2)).detailPanels(anyString(), any(), any());
     }
 
     @Test
@@ -100,7 +100,7 @@ class McpDetailPanelCacheTest {
         assertThrows(RuntimeException.class,
                 () -> panels(invoker, principal("p:view"), RESOURCE_KEY));
 
-        verify(resources, times(2)).detailPanels(anyString(), any());
+        verify(resources, times(2)).detailPanels(anyString(), any(), any());
     }
 
     @Test
@@ -111,7 +111,21 @@ class McpDetailPanelCacheTest {
         panels(invoker, principal("p:view"), RESOURCE_KEY);
         panels(invoker, principal("p:view"), RESOURCE_KEY);
 
-        verify(resources, times(2)).detailPanels(anyString(), any());
+        verify(resources, times(2)).detailPanels(anyString(), any(), any());
+    }
+
+    @Test
+    void differentEnvironmentsDoNotShareCache() {
+        // 2.0.232 同类教训：键漏了环境维会让「指定 qa」与「指定 prod」串用同一份面板。
+        McpToolInvoker.detailPanelCacheTtlMs = 60_000L;
+        McpToolInvoker invoker = invokerReturning(panel());
+
+        panels(invoker, principal("p:view"), RESOURCE_KEY, "qa");
+        panels(invoker, principal("p:view"), RESOURCE_KEY, "prod");
+        panels(invoker, principal("p:view"), RESOURCE_KEY, "qa"); // 命中 qa 桶
+        panels(invoker, principal("p:view"), RESOURCE_KEY);        // 无环境桶另算
+
+        verify(resources, times(3)).detailPanels(anyString(), any(), any());
     }
 
     @Test
@@ -132,12 +146,12 @@ class McpDetailPanelCacheTest {
     // ───────────────────────── 夹具 ─────────────────────────
 
     private McpToolInvoker invokerReturning(InfrastructureResourcePanelVO payload) {
-        when(resources.detailPanels(anyString(), any())).thenReturn(payload);
+        when(resources.detailPanels(anyString(), any(), any())).thenReturn(payload);
         return new McpToolInvoker(platform, connections, resources);
     }
 
     private McpToolInvoker invokerThrowing(RuntimeException failure) {
-        when(resources.detailPanels(anyString(), any())).thenThrow(failure);
+        when(resources.detailPanels(anyString(), any(), any())).thenThrow(failure);
         return new McpToolInvoker(platform, connections, resources);
     }
 
@@ -147,8 +161,16 @@ class McpDetailPanelCacheTest {
     }
 
     private static Object panels(McpToolInvoker invoker, McpPrincipal principal, String resourceKey) {
+        return panels(invoker, principal, resourceKey, null);
+    }
+
+    private static Object panels(McpToolInvoker invoker, McpPrincipal principal,
+                                 String resourceKey, String environment) {
         Map<String, Object> args = new HashMap<String, Object>();
         args.put("resourceKey", resourceKey);
+        if (environment != null) {
+            args.put("environment", environment);
+        }
         return invoker.invoke(principal, "infra_resources", "detail-panels", args);
     }
 

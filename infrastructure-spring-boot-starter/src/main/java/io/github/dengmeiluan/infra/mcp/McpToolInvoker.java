@@ -936,11 +936,13 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 final String key = resourceKey;
                 final String variant = structureVariantId;
+                // 2026-11-27：可选环境维（跨环境定位）——null/空 = 族内 fail-over 原行为。
+                final String environment = str(args, "environment");
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
                         return resourceLocatorService.tableMetadata(
-                                key, variant, resourceScope(principal));
+                                key, variant, environment, resourceScope(principal));
                     }
                 });
             }
@@ -980,10 +982,11 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("detail-panels".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 final String resourceKey = requireResourceKeyArg(args);
+                final String environment = str(args, "environment");
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return detailPanelsCached(principal, resourceKey);
+                        return detailPanelsCached(principal, resourceKey, environment);
                     }
                 });
             }
@@ -2358,12 +2361,15 @@ public class McpToolInvoker implements McpToolDispatcher {
      * <p>单飞：同一键并发请求只让一个线程进中间件，其余等效串行复用结果——这也是
      * 对中间件压力的直接削减（agent 并发轮询同一 topic 时不再各打一遍 describe）。</p>
      */
-    private Object detailPanelsCached(McpPrincipal principal, String resourceKey) {
+    private Object detailPanelsCached(McpPrincipal principal, String resourceKey, String environment) {
         long ttlMs = detailPanelCacheTtlMs;
         if (ttlMs <= 0L) {
-            return resourceLocatorService.detailPanels(resourceKey, resourceScope(principal));
+            return resourceLocatorService.detailPanels(
+                    resourceKey, environment, resourceScope(principal));
         }
-        final String key = scopeFingerprint(principal) + "|rk=" + resourceKey;
+        // 环境维必须进键（2.0.232 同类教训：漏过滤维会让「指定 qa」与「指定 prod」串用缓存）。
+        final String key = scopeFingerprint(principal) + "|rk=" + resourceKey
+                + "|env=" + (environment == null ? "" : environment.trim().toLowerCase(java.util.Locale.ROOT));
         long now = System.currentTimeMillis();
         CachedPanel cached = detailPanelCache.get(key);
         if (cached != null && cached.expiresAt > now) {
@@ -2378,7 +2384,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                     return cached.payload;
                 }
                 Object payload = resourceLocatorService.detailPanels(
-                        resourceKey, resourceScope(principal));
+                        resourceKey, environment, resourceScope(principal));
                 long created = System.currentTimeMillis();
                 if (detailPanelCache.size() >= CENSUS_CACHE_MAX) {
                     for (Map.Entry<String, CachedPanel> entry : detailPanelCache.entrySet()) {
@@ -4918,7 +4924,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         // table-metadata 比 REST 的 @RequestParam 多不了任何参数，其余四个只收
         // resourceKey。confirm 一概不收：只读动作收 confirm 说明调用端拼错了动作）。
         registerKnownArguments(known, "infra_resources.table-metadata",
-                "resourceKey", "structureVariantId");
+                "resourceKey", "structureVariantId", "environment");
         registerKnownArguments(known, "infra_resources.topic-config",
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.consumer-group-detail",
@@ -4926,7 +4932,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         registerKnownArguments(known, "infra_resources.index-mapping",
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.detail-panels",
-                "resourceKey");
+                "resourceKey", "environment");
         // 2026-11-21 波9 W-J2（registry 欠账回收）：资源只读探针族三支——与 REST
         // POST /resource-locator/{verify,live-search,console-link} 的 body 字段同名同义。
         // 只读动作一概不收 confirm（与详情面板族同款 fail-closed）。

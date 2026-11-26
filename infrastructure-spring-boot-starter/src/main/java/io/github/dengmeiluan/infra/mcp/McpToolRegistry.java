@@ -113,7 +113,10 @@ public class McpToolRegistry {
                         + "consumer-group-detail（CONSUMER_GROUP 的 state/成员/lag 快照）、"
                         + "index-mapping（ES INDEX 的 mapping JSON 原文）、detail-panels（每产品"
                         + "近实时元信息面板 sections——服务端对同一资源 15 秒内复用上次真实读取以"
-                        + "护住中间件；页端按回执 ttlSeconds(60) 刷新）。每个动作只对各自资源类型开放——类型不符或"
+                        + "护住中间件；页端按回执 ttlSeconds(60) 刷新）。"
+                        + "**跨环境对比**：table-metadata / detail-panels 可带 environment 只取该环境"
+                        + "的位置（空=族内 fail-over）——「生产这张表多少行、和测试差多少」就分别用"
+                        + "prod 与 qa 各调一次；无该环境位置回 SOURCE_DISABLED。每个动作只对各自资源类型开放——类型不符或"
                         + "resourceKey 不存在按 -32602 报（语义与 REST 400/404 对齐），可先用 "
                         + "infra_resources.get 确认 resourceType。"
                         + "2026-11-21 波9 起只读探针族三支（与 REST POST /resource-locator 的 "
@@ -734,7 +737,9 @@ public class McpToolRegistry {
         properties.put("scope", property("string",
                 "探活范围（仅 verify 必填）：RESOURCE_ONLY=只探资源本身 / ALL_LOCATIONS=探全部所在位置"));
         properties.put("environment", property("string",
-                "环境（仅 live-search 必填）：dev|qa|uat——实时探测是非生产动作，prod 一律拒绝"));
+                "环境：live-search 必填（dev|qa|uat——实时探测是非生产动作，prod 一律拒绝）；"
+                        + "table-metadata / detail-panels 为可选过滤——空=族内自动 fail-over，"
+                        + "非空只取该环境的位置（跨环境对比用，如 qa 与 prod 各调一次）"));
         properties.put("productType", property("string",
                 "产品类型枚举名（仅 live-search 必填，单值）：如 MYSQL/KAFKA/ELASTICSEARCH/REDIS"));
         properties.put("resourceType", property("string",

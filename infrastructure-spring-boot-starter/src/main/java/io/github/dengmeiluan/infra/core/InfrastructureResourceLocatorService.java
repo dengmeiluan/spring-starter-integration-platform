@@ -105,6 +105,24 @@ public interface InfrastructureResourceLocatorService {
             String resourceKey, String structureVariantId,
             InfrastructureAccessScope access);
 
+    /**
+     * 2026-11-27：**按环境**取表结构（跨环境定位：同一张表在 qa 与 prod 的行数/结构/索引
+     * 对比）。`environment` null/空 = 原行为（族内按 environment asc fail-over）；
+     * 非空则只在 environment 相等的位置里选（大小写不敏感），无匹配 → SOURCE_DISABLED。
+     *
+     * <p>默认实现抛 {@link UnsupportedOperationException}——**不允许静默忽略**：
+     * 忽略会让调用方以为拿到的是目标环境的数据。只有真正实现过滤的存储才应支持本重载。</p>
+     */
+    default InfrastructureTableMetadataVO tableMetadata(
+            String resourceKey, String structureVariantId, String environment,
+            InfrastructureAccessScope access) {
+        if (environment != null && !environment.trim().isEmpty()) {
+            throw new UnsupportedOperationException(
+                    "environment-scoped table metadata is not supported by this implementation");
+        }
+        return tableMetadata(resourceKey, structureVariantId, access);
+    }
+
     /** 1.0.5：TOPIC 配置定义（懒加载端点；白名单 KV 文本）。 */
     io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO topicConfigs(
             String resourceKey, InfrastructureAccessScope access);
@@ -120,6 +138,21 @@ public interface InfrastructureResourceLocatorService {
     /** 2026-09-04：资源元信息实时面板（ResourceDetailPanelProvider SPI 分发；TTL 由 provider 下发）。 */
     io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
             String resourceKey, InfrastructureAccessScope access);
+
+    /**
+     * 2026-11-27：**按环境**取实时面板（跨环境定位：同一 topic/实例在 qa 与 prod 的分区、
+     * 配置、消费组对比）。语义与 {@link #tableMetadata(String, String, String,
+     * InfrastructureAccessScope)} 同款：null/空 = 原行为（族内 fail-over），非空只在该环境
+     * 的位置里选，无匹配 → SOURCE_DISABLED。默认实现抛 {@link UnsupportedOperationException}。
+     */
+    default io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
+            String resourceKey, String environment, InfrastructureAccessScope access) {
+        if (environment != null && !environment.trim().isEmpty()) {
+            throw new UnsupportedOperationException(
+                    "environment-scoped detail panels are not supported by this implementation");
+        }
+        return detailPanels(resourceKey, access);
+    }
 
     /**
      * 2026-09-01 单资源刷新（用户拍板「要支持资源本身单刷新」）：定向重扫该资源
