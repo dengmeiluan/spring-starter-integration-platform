@@ -2096,6 +2096,9 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   `api/app/version` 是发版时刻戳文件，后端-only 发布不会刷新它（本轮它一直报 130734，
   而实际产物在 13:14 一度是 2.0.202）。指纹取法：`index.html → assets/index-*.js →
   ResourceLocatorPage-*.js` 内新旧文案串。
+- **恢复后的能力复核（13:2x）**：`verify:host-mcp-actions` 在恢复的 2.0.268 上 **46/46**——
+  写六动作全 `allow-write=false`、`topic-config`（ROCKETMQ）走异步终态带 reasonCode、
+  KAFKA 同动作同步 200 真值；prod-pages **38/38**（含新三项收起/展开/再收起）。
 
 **全站表头普查（2.0.269 · 2026-11-27 抽屉/定义表排序 + 排印二次收口）**
 
