@@ -2253,6 +2253,10 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 
 **MCP cloud-api 官方 SDK 落地（2.0.276 · 2026-11-27 并行提交上收）**
 
+> 上线核验（2026-11-27 16:16）：`release.py --mode deploy` → `发版完成: 20261127161415`；
+> `GET /api/app/version` = `20261127.161415`；console 指纹 `index-BAoTsBIZ.js` 与 nexus 2.0.276 jar
+> 内嵌静态逐字节一致；控制台 200；无鉴权 API 401（安全链在线）。
+
 - 云 OpenAPI 兜底由手写签名切换到官方 SDK：RocketMQ5（`rocketmq20220801:5.0.0`）与
   AMQP（`amqp-open:1.0.0`），同 AK 实连（`prd-rmq-trade` / `amqp-cn-zvp2ct6pk004`）；
   凭据按环境域、默认关（quotehub `12e5294` 已配 env 映射）。
