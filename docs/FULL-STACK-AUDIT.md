@@ -2240,6 +2240,10 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 导出预检明细 | 无排序 | ✓ | 同上（infra-console-layer 已覆盖） | ConsolePager；空态 ✓ EmptyState compact | layoutElasticityA1、resizePagerCensus |
 | 反查/监听者/MCP 检查器子表 | 自定义行式（非列轨表格，不适用） | 不适用 | 行内排印走 token | n/a | 源码核查（无 ant-table/列轨） |
 
+**渲染级终审判据**：`verify:table-consistency`（7 路由 × antd/自定义表头——12/600/secondary/40/0.02、
+caret 与 aria-sort 唯一、行内动作 ≤30、预设色 Tag 0）实测 **30/30**；`--self-test` 用 11px/47px/三级灰
+三种旧形态证明会判红。
+
 **防再漏的三条普查（源码派生，不按名单点名）**：`headerSortCensus`（全部 sorter 列必须
 caret/三态/文案单源）、`resizePagerCensus`（全部列宽锚宿主必须共享手柄；禁止手写 th 级
 separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5）、`emptyValueConsistency`
