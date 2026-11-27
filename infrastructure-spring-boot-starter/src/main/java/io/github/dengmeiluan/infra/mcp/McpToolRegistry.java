@@ -151,8 +151,10 @@ public class McpToolRegistry {
                         + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-detail/"
                         + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。"
                         + "hosting（只读，2026-11-27）回答「这个资源在哪个实例」：位置分 direct（真实直连实例）"
-                        + "与 configDerived（配置文本派生，providerType=NACOS）；verdict=DIRECT 时按 direct[0] 回答，"
-                        + "CONFIG_ONLY 时明确「仅配置文本识别、尚未在任何直连实例入库」，不要把配置实例当承载实例。",
+                        + "与 configDerived（位置登记在配置中心）；并结合 relatedConnections 给 connections 清单与 "
+                        + "verdict=DIRECT|CONNECTED|CONFIG_ONLY|UNKNOWN——CONNECTED 表示由某条连接解析且可达，"
+                        + "回答实例要用连接名/连接端点，providerType=NACOS 只是「连接定义登记在配置中心」，"
+                        + "不是承载实例。",
                 Arrays.asList("search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels", "cloud-detail",

@@ -2426,3 +2426,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   得到的直连位置没有出现在 detail 里），不是展示层问题。下一步：读 `InfrastructureResourceLocatorServiceImpl`
   的 locations 合并逻辑（按 resourceKey 汇聚多源位置）并修「同名资源只保留先到/配置源位置」的分支，再用
   hosting 回归证明出现 DIRECT。
+
+**上一条根因线索的更正 + CONNECTED 判据（2.0.292 · 发版 20261127200553）**
+
+- 更正：读 `InfrastructureResourceLocatorServiceImpl.detail()/toLocation()` 后确认——`providerType=NACOS`
+  **不是**「资源来自配置文本」，它表示「连接定义登记在配置中心（instanceId=mse-*）」；这条连接本身仍可以是
+  真 JDBC（MYSQL/PG）。也就是说 locations 的坐标回答的是「连接登记在哪」，不是「表在哪个库实例」。
+- 修复：`hosting` 并入 `detail.relatedConnections`，新增 `connections[]`（connectionId/name/providerType）与
+  `verdict=CONNECTED`（优先级 DIRECT > CONNECTED > CONFIG_ONLY > UNKNOWN）；hint 明确「回答实例用连接名/
+  连接端点，不要把 mse-* 配置实例说成数据库实例」。
+- 线上实测（2.0.292，表 `gp_toolkit.__gp_user_data_tables`）：`verdict=CONNECTED`，
+  `connections=[{name:pg_onshore_conn, providerType:TENCENT_MSE}, …]`——「这个表在哪个实例」现在能答到
+  「由连接 pg_onshore_conn 解析可达」，而不是「在 qa2-config-nacos」。
+- 单测 `McpHostingViewTest` 4 例（新增 CONNECTED）；全量 clean test **4774/0/6 skipped**。

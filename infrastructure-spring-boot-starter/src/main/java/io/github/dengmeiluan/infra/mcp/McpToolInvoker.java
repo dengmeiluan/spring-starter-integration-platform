@@ -987,7 +987,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                         detail.getResource().getResourceType() == null
                                 ? "" : detail.getResource().getResourceType().name(),
                         detail.getResource().getLogicalResourceName(),
-                        detail.getLocations());
+                        detail.getLocations(), detail.getRelatedConnections());
             }
             /*
              * 2026-11-21：资源详情面板族五个只读 action（REST /resource-locator/{resourceKey}/
@@ -2097,6 +2097,18 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     static Map<String, Object> hostingView(String resourceKey, String resourceType, String resourceName,
                                            List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations) {
+        return hostingView(resourceKey, resourceType, resourceName, locations, null);
+    }
+
+    /**
+     * 2026-11-27 修订：`providerType=NACOS` 的语义是「连接定义登记在配置中心」，**不等于资源没有直连**——
+     * MYSQL/PG 连接本身可以注册在 Nacos 上（instanceId=mse-*），扫描仍是 JDBC。所以可访问性判据用
+     * detail.relatedConnections（由哪条连接解析出来）：有连接 = CONNECTED（按连接端点回答），
+     * 无连接且无直连位置 = CONFIG_ONLY（只有配置文本引用）。
+     */
+    static Map<String, Object> hostingView(String resourceKey, String resourceType, String resourceName,
+                                           List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations,
+                                           List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO> connections) {
         List<Map<String, Object>> direct = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> derived = new ArrayList<Map<String, Object>>();
         Set<String> seen = new LinkedHashSet<String>();
@@ -2129,10 +2141,27 @@ public class McpToolInvoker implements McpToolDispatcher {
         out.put("resourceName", resourceName);
         out.put("direct", direct);
         out.put("configDerived", derived);
-        String verdict = !direct.isEmpty() ? "DIRECT" : (derived.isEmpty() ? "UNKNOWN" : "CONFIG_ONLY");
+        List<Map<String, Object>> connectionRows = new ArrayList<Map<String, Object>>();
+        if (connections != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO connection : connections) {
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                row.put("connectionId", connection.getId());
+                row.put("name", connection.getName());
+                row.put("providerType", connection.getProvider());
+                connectionRows.add(row);
+            }
+        }
+        out.put("connections", connectionRows);
+        String verdict = !direct.isEmpty() ? "DIRECT"
+                : (!connectionRows.isEmpty() ? "CONNECTED"
+                : (derived.isEmpty() ? "UNKNOWN" : "CONFIG_ONLY"));
         out.put("verdict", verdict);
         if ("DIRECT".equals(verdict)) {
             out.put("hint", "可直接在 direct[0] 的实例上查询该资源（detail-panels/table-metadata/cloud-detail 以此为坐标）");
+        } else if ("CONNECTED".equals(verdict)) {
+            out.put("hint", "该资源由 connections 中的连接解析/可达（位置坐标的 providerType=NACOS 表示"
+                    + "「连接定义登记在配置中心」，实际端点在连接上；回答实例时用连接名/连接详情端点，"
+                    + "不要把 mse-* 配置实例说成数据库实例）");
         } else if ("CONFIG_ONLY".equals(verdict)) {
             String tip = ("TOPIC".equals(resourceType) || "CONSUMER_GROUP".equals(resourceType))
                     ? "可再用 cloud-detail 按名称反查承载它的云 MQ 实例（只读、有界 2.2s）"

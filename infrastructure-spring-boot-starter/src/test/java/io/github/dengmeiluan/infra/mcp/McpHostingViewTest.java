@@ -55,6 +55,21 @@ public class McpHostingViewTest {
     }
 
     @Test
+    public void connectionBackedResourceIsConnectedNotConfigOnly() {
+        List<InfrastructureResourceLocationVO> locations = Arrays.asList(
+                location(InfrastructureProviderType.NACOS, InfrastructureProductType.POSTGRESQL,
+                        "mse-95a386b0", "uat2-config-nacos"));
+        List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO> connections =
+                Arrays.asList(new io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO(
+                        "c-1", "pg_uat_conn", "NACOS"));
+        Map<String, Object> view = McpToolInvoker.hostingView(
+                "rk", "TABLE", "__gp_user_data_tables", locations, connections);
+        assertEquals("CONNECTED", view.get("verdict"));
+        assertEquals(1, ((List<?>) view.get("connections")).size());
+        assertTrue(String.valueOf(view.get("hint")).contains("连接"));
+    }
+
+    @Test
     public void emptyLocationsIsUnknownNotDirect() {
         Map<String, Object> view = McpToolInvoker.hostingView("rk", "TABLE", "t", null);
         assertEquals("UNKNOWN", view.get("verdict"));
