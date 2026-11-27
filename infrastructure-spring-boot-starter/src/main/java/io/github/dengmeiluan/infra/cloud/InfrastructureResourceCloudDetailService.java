@@ -33,12 +33,15 @@ public class InfrastructureResourceCloudDetailService {
 
     private final InfrastructureResourceLocatorService locator;
     private final InfrastructureCloudMetadataService cloud;
+    private final InfrastructureCloudTopicLocator topicLocator;
 
     public InfrastructureResourceCloudDetailService(
             ObjectProvider<InfrastructureResourceLocatorService> locatorProvider,
-            ObjectProvider<InfrastructureCloudMetadataService> cloudProvider) {
+            ObjectProvider<InfrastructureCloudMetadataService> cloudProvider,
+            ObjectProvider<InfrastructureCloudTopicLocator> topicLocatorProvider) {
         this.locator = locatorProvider.getIfAvailable();
         this.cloud = cloudProvider.getIfAvailable();
+        this.topicLocator = topicLocatorProvider.getIfAvailable();
     }
 
     public Map<String, Object> detail(String resourceKey, String operation, String topic, String groupId,
@@ -102,6 +105,52 @@ public class InfrastructureResourceCloudDetailService {
             out.put("code", "GROUP_ID_UNRESOLVED");
             out.put("hint", "消费组详情需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
             return out;
+        }
+
+        // 目录里的 TOPIC 常来自 Nacos 配置文本，位置记的是配置实例（mse-*）——对云 MQ 实例
+        // 逐个试必然全灭。此处先按 topic 反查承载它的云实例（只读、有界、带缓存），
+        // 命中后直接拿到真实位点；未命中则快速诚实失败，不再白跑五个候选。
+        boolean explicitTopic = !blank(topic);
+        if (topicName != null && topicLocator != null && !looksLikeCloudInstance(loc.getInstanceId())
+                && ("TOPIC".equals(resourceType) || explicitTopic)) {
+            try {
+                Map<String, Object> located = topicLocator.locate(topicName, loc.getRegionId());
+                out.put("locate", located);
+                if (Boolean.TRUE.equals(located.get("found"))) {
+                    Map<String, Object> resolvedArgs = new LinkedHashMap<String, Object>();
+                    resolvedArgs.put("region", located.get("region"));
+                    resolvedArgs.put("instanceId", located.get("instanceId"));
+                    resolvedArgs.put("environment", env == null ? "" : env);
+                    resolvedArgs.put("limit", 20);
+                    resolvedArgs.put("offset", 0);
+                    resolvedArgs.put("topic", topicName);
+                    if (groupName != null) {
+                        resolvedArgs.put("groupId", groupName);
+                    }
+                    Map<String, Object> result = cloud.query((String) located.get("provider"),
+                            (String) located.get("product"), op, resolvedArgs);
+                    if (result.get("code") == null && !hasErrorEnvelope(result)) {
+                        location.put("regionId", located.get("region"));
+                        location.put("instanceId", located.get("instanceId"));
+                        location.remove("instanceName");
+                        location.put("resolvedBy", "topic-scan");
+                        out.put("available", Boolean.TRUE);
+                        out.put("provider", located.get("provider"));
+                        out.put("product", located.get("product"));
+                        out.put("result", result);
+                        out.put("attempts", new ArrayList<Map<String, Object>>());
+                        return out;
+                    }
+                    out.put("locateQuery", result);
+                }
+                out.put("available", Boolean.TRUE);
+                out.put("code", "CLOUD_TOPIC_LOCATE_FAILED");
+                out.put("hint", "该 Topic 在候选云实例中未定位到（见 locate.scanned/ms）；"
+                        + "可先刷新对应 MQ 连接把 Topic 以云实例坐标入库，或显式指定 provider/product");
+                return out;
+            } catch (RuntimeException ignored) {
+                // 定位失败不阻断既有候选链：继续下面的常规尝试
+            }
         }
 
         List<String[]> candidates = orderedByInstance(candidates(provider, product), loc.getInstanceId());
@@ -238,6 +287,16 @@ public class InfrastructureResourceCloudDetailService {
             }
         }
         return ordered;
+    }
+
+    /** 云 MQ 实例 id 的已知形态（阿里云/腾讯云）。不匹配的多半是 Nacos/MSE 等非 MQ 承载面。 */
+    static boolean looksLikeCloudInstance(String instanceId) {
+        if (blank(instanceId)) {
+            return false;
+        }
+        String id = instanceId.trim().toLowerCase(java.util.Locale.ROOT);
+        return id.startsWith("rmq-") || id.startsWith("amqp-") || id.startsWith("mq_inst_")
+                || id.startsWith("alikafka_") || id.startsWith("alikafka-") || id.startsWith("ckafka-");
     }
 
     private static InfrastructureResourceLocationVO pickLocation(List<InfrastructureResourceLocationVO> locations,

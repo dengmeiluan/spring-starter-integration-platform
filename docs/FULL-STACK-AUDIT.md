@@ -2359,3 +2359,19 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 守卫教训：新样式写 `font-size: 11px` 与 `var(--qh-text-tertiary, #8a8f99)` 会被字阶令牌守卫与
   HARDCOLOR 基线守卫咬中（3 红）；改 `var(--infra-font-size-tag)` 并去掉裸色 fallback 后全绿。
 - 本地：console 2665 pass / 0 fail / 1 skipped（含两条会改写源码的串行 bite 测试）；tsc/eslint 全绿。
+
+**TOPIC 反查云实例：从「位置记错」到能拿实时位点（2.0.285 · 发版 20261127183953）**
+
+- 根因：资源目录的 TOPIC 多来自 Nacos 配置文本，locations 只记了配置实例（`mse-*`，一处资源甚至 20 条
+  重复同名位置），`cloud-detail` 打在 Nacos 实例上五个候选必然全灭——用户「拿到 topic 打开面板看位点」落空。
+- 新增 `InfrastructureCloudTopicLocator`：按 topic 在「地域 × 候选产品（ALIKAFKA/ROCKETMQ5/ONS）」的实例上
+  并发（6 路）试 `topic-detail`，命中即短路；实例清单缓存 5 分钟、命中缓存 2 分钟，整体预算 2200ms，
+  超时诚实返回 `TOPIC_LOCATE_BUDGET_EXCEEDED` + `scanned`。实例 id 用递归 JSON 收集（tea 模型键大小写不一）。
+- `cloud-detail` 接入：位置不像云 MQ 实例（`rmq-/amqp-/mq_inst_/alikafka_/ckafka-` 前缀之外）时先反查；
+  命中后用真实坐标取详情并标 `location.resolvedBy=topic-scan`（清掉旧 `instanceName` 防误导）；未命中快速
+  `CLOUD_TOPIC_LOCATE_FAILED`，不再白跑五个候选。
+- 线上实测（2.0.285，MCP `infra_resources.cloud-detail`，topic=`datasync_plus-broker_quotation_i_tps_offshore_bond_quote_flow`）：
+  冷启动 **1673ms** → `provider=aliyun, product=ALIKAFKA, instanceId=alikafka_serverless-cn-0gl50ubpy01`；
+  二次 **292ms**（缓存）；`attempts=[]` 且 `available=true`。
+- 单测：`InfrastructureCloudTopicLocatorTest` 5 例（命中短路/缓存零调用/未命中给 scanned/空 topic 零调用/前缀路由）
+  + `InfrastructureResourceCloudDetailServiceTest` 6 例；全量 clean test **4769/0/6 skipped**。
