@@ -192,6 +192,45 @@ try {
   await measureDrawer('config-center', '.config-center-row', 0, '配置原文抽屉');
 
   /*
+   * 移动档（390×844）的详情抽屉（2026-11-27）：微信场景移动优先——桌面抽屉 ≤2s 不代表
+   * 窄档成立（卡片式行、全屏抽屉、不同的触发布点）。独立 context，只计点击→真实内容。
+   */
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await mobile.addInitScript((token) => {
+    localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token }, version: 0 }));
+  }, TOKEN);
+  const mobilePage = await mobile.newPage();
+  await mobilePage.goto(`${BASE}?vp=${Date.now()}#/connections`, { waitUntil: 'domcontentloaded' });
+  let mobileRows = 0;
+  for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+    mobileRows = await mobilePage.evaluate(() => document.querySelectorAll('tbody tr.ant-table-row').length).catch(() => 0);
+    if (mobileRows > 0) break;
+    await mobilePage.waitForTimeout(50);
+  }
+  if (mobileRows > 0) {
+    const mobileStarted = Date.now();
+    await mobilePage.evaluate(() => {
+      const row = document.querySelector('tbody tr.ant-table-row');
+      const cell = row?.querySelectorAll('td')[2] || row;
+      if (cell) cell.click();
+    });
+    let mobileOpen = -1;
+    for (let i = 0; i < BUDGET / 50; i += 1) {
+      const ok = await mobilePage.evaluate(() => {
+        const body = document.querySelector('.ant-drawer .ant-drawer-body');
+        return Boolean(body && (body.innerText || '').trim().length > 80);
+      }).catch(() => false);
+      if (ok) { mobileOpen = Date.now() - mobileStarted; break; }
+      await mobilePage.waitForTimeout(50);
+    }
+    record('390 连接详情抽屉', mobileOpen >= 0 && mobileOpen <= BUDGET,
+      mobileOpen < 0 ? '抽屉无真实内容' : `${mobileOpen}ms`);
+  } else {
+    record('390 连接详情抽屉', false, '窄档未渲染出行');
+  }
+  await mobile.close();
+
+  /*
    * 关键 REST 读端点的接口级 2s（2026-11-27）：页面门禁只证明「页面能就绪」，
    * 不区分某个慢接口被缓存/并发掩盖。这里直接打端点本身——六个面各一条代表，
    * 都是页面首屏/下一步交互会走的那条链。
