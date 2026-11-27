@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.271 抽屉子表拖宽收编——可见手柄 + 右侧让位 + 键盘 · 2026-11-27）
+
+- **遗留拖宽面第一批**：详情抽屉子表（ES 分片路由 / Segment 明细、MySQL 分片成员…）列宽此前是
+  「8px 隐形热区 + 只改本列」——无可见手柄、无 ←/→/Home，拖宽挤压整表。现与列表同一语言：
+  `HeaderResizeGrip` 可见手柄 + `beginTableColumnResize`（右侧让位）+ `yieldedPanelWidths`
+  （按列序让位、只写变化列）+ Home 清该列偏好；`useColumnWidths` 增批量写入
+  （一次落两列，ref 先行防连续拖丢步）。
+- **手柄位置取证**：冻结列右缘被相邻滚动表头覆盖（elementFromPoint 不可达），「贴列右缘」是
+  不可点的假手柄——实测回退到「标题尾部」锚点，并把原因钉进 CSS 注释防再优化。
+- 纯函数 `yieldedPanelWidths` + 6 条单测（右邻让位/左邻不动/触底即止/收窄归还/零变化不写回/
+  越界安全）；新增 `detailPanelResizeContract` 三门禁；`panelTests` 契约更新到新接线。
+- 实测：契约 2633/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、clicks 124/124；
+  抽屉子表真浏览器：手柄可命中（10px）、→ +8/右邻 −8、Shift +24/右邻 −24、总宽守常、Home 清偏好、
+  鼠标拖 +30/右邻 −30。
+
 ### 界面（2.0.270 覆盖度口径修正 + 构建可 lint · 2026-11-27）
 
 - 资源页覆盖度微条 tooltip：「部分成功」后注明「其中未启用 N」——SOURCE_DISABLED
