@@ -1961,3 +1961,19 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **实测**：conn.name +60/−60、res.resourceName +60/−60、cfg.group +38/−38、
   mcp.auditKey +60/−60、sources.source +36/−36；门禁 5/5 + SELF-TEST PASS；
   console 2618/0、tsc 0、lint 0；clicks 124/124、keyboard 24/24、contrast 66/66。
+
+**读路径复用收敛（2.0.265 · 2026-11-27 11:2x 上线 `20261127.112301-2d41f5b`）**
+
+- **动机**：`detail-panels`（2.0.247）与配置定义三端点（2.0.262）各自实现了同构的
+  「TTL 内复用 + single-flight + 成功才写入」缓存；`search-content` 与其余读端点仍是每调必扫。
+  AI Agent 追问式对话（同参连问）在 2s 软预算里吃亏。
+- **改动**：三份实现收敛为一个 `cachedByKey(key, loader)`（并发单飞、过期剪枝、
+  `CENSUS_CACHE_MAX` 上限、TTL 上限 60s）；`search-content` 接入，键含
+  作用域指纹 + keyword + namespaceId + group + pageSize——**不同参数不共享**。
+- **生产实测**（temp key `audit-sc-cache`，闸门后已撤销 `enabled=false`）：
+  同参连调 server 词——冷 **821ms** → 命中 **49 / 55ms**；
+  换词 datasource——**1903ms**（真扫，未串键），证明键区分有效。
+- **巡检闸门**：`verify:host-mcp-actions` 46 动作补异步续传闭环断言——凡 `-32004`
+  回执必须经 `tasks/get` 轮询到终态（SUCCEEDED，或带 `reasonCode` 的 FAILED），
+  不得停留在 RUNNING 或只看回执判过。
+- **配套**：verify:prod-pages 30 项（新增 390 移动档详情抽屉 357ms）；DBX 8/8、partner 7/7。
