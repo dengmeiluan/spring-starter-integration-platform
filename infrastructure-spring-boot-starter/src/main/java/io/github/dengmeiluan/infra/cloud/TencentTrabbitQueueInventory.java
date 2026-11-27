@@ -40,6 +40,16 @@ public class TencentTrabbitQueueInventory implements RabbitMqCloudQueueInventory
     }
 
     @Override
+    public boolean supports(String host) {
+        if (host == null) {
+            return false;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        return value.contains(".amqp.tencenttdmq.com")
+                || (!value.contains(".mq-amqp.") && (value.startsWith("amqp-") || value.startsWith("amqps-")));
+    }
+
+    @Override
     public List<String> listQueues(String environment, String region, String instanceId, String virtualHost) {
         InfrastructureCloudMetadataService cloud = cloudProvider.getIfAvailable();
         if (cloud == null || region == null || region.trim().isEmpty()

@@ -3,6 +3,24 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.298 阿里云 AMQP 队列经云 OpenAPI 入库 + 多厂商云名单路由 · 2026-11-28）
+
+- **第三个真缺口（同族）**：阿里云 AMQP 主机是
+  `amqp-cn-xxxx.mq-amqp.<region>-….aliyuncs.com`（云托管，**没有 15672**），通用分支
+  `GET /api/queues` 恒空 → 生产 `QUEUE=0` 的另一侧。阿里云 `amqp-open ListQueues` 其实可用。
+- **生产实测可行性**（只读，临时 key 已撤销）：`virtual-hosts` 回 `[{name:"/"}]`；
+  `queues`（vhost=`/`）**真实返回业务队列** `area_news_content_queue` / `blockuser` /
+  `bond.abnormal.broker.deal` 等（`ownerId=amqp-cn-zvp2ct6pk004`）。
+- **修法**：新增 `AliyunAmqpQueueInventory`（复用 `cloud-api` 的 `aliyun/AMQP/queues`，
+  vhost 缺省 `/`，只认 `queues[].name` 且要求 queue 形状键，避免把 vhost 的 name 当队列）；
+  `RabbitMqCloudQueueInventory` 增加 `supports(host)`（**默认 false，fail-closed**），
+  扫描器改为按 host 在多实现里路由，不再硬编码厂商，也不再把未适配主机误送云 API。
+- 测试：`AliyunAmqpQueueInventoryTest` 5 例（主机识别正负、**生产实采响应结构**解析、
+  空载荷、未配置必须空）；扫描器新增阿里云 AMQP 端到端用例（队列 → QUEUE 行 + SUCCESS，
+  且不触 management HTTP）；TDMQ 用例入参改类型化 `getArgument(0, String.class)`。
+- 顺带修正：旧 TDMQ「无云名单」用例的期望从 PARTIAL 改为 SUCCESS（实例行在、不臆造队列），
+  与新语义一致。
+
 ### 修复（2.0.297 TDMQ 云实例 id 取自主机段 + 生产取证 · 2026-11-28）
 
 - **第二个真缺陷**：2.0.296 把 `source.getInstanceId()`（连接**登记**的 Nacos 实例 `mse-*`）

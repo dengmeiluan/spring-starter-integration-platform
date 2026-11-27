@@ -2129,10 +2129,10 @@ public final class MqResourceScannerTests {
                             InfrastructureResourceType.QUEUE,
                             InfrastructureResourceType.EXCHANGE)));
 
-            // 2026-11-28 起：TDMQ 走云 OpenAPI 要队列名；本轮替身未提供云名单（null）→
-            // 如实 PARTIAL（不是 SUCCESS 假装扫到），实例行仍在。
-            assertEquals(InfrastructureScanStatus.PARTIAL, deep.getStatus());
-            assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISABLED, deep.getErrorCode());
+            // 2026-11-28：未装配云名单时，TDMQ 不再是「强制 DISABLED」——路由回落标准
+            // management 分支（替身返回空队列），只留实例行、批次 SUCCESS；关键是**不臆造队列**。
+            assertEquals(InfrastructureScanStatus.SUCCESS, deep.getStatus());
+            assertNull(deep.getErrorCode());
             assertEquals(1, deep.getResources().size());
             assertResource(deep.getResources().get(0), InfrastructureResourceType.INSTANCE,
                     "mse-rabbit", null);
@@ -2190,6 +2190,9 @@ public final class MqResourceScannerTests {
             });
             org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
                     new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            // 路由按 hosts() 声明：该 stub 只认 TDMQ 主机
+            when(cloudInventory.supports(anyString())).thenAnswer(inv ->
+                    inv.getArgument(0, String.class).contains(".amqp.tencenttdmq.com"));
             factory.registerSingleton("infraCloudQueueTestStub", cloudInventory);
             InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
                     gateway, policy(), resolver, dataPlane, new InfrastructureModuleProperties(),
@@ -2206,6 +2209,58 @@ public final class MqResourceScannerTests {
                     "order-created", null);
             assertResource(deep.getResources().get(2), InfrastructureResourceType.QUEUE,
                     "order-paid", null);
+            verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
+                    any(char[].class), anyInt());
+        }
+
+        /**
+         * 2026-11-28：阿里云 AMQP（{@code .mq-amqp.……aliyuncs.com}）同样是云托管、无 15672。
+         * 生产实测云 API 能列真实队列（area_news_content_queue 等），此处验证这条路径
+         * 把队列变成 QUEUE 行，且云实例 id 取主机首段、不碰 management HTTP。
+         */
+        @Test
+        void nacosDeepScanAliyunAmqpEnumeratesQueuesThroughCloudInventory() {
+            RecordingGateway gateway = new RecordingGateway();
+            InfrastructureConnectionResolver resolver = mock(InfrastructureConnectionResolver.class);
+            RabbitMqCatalogDataPlane dataPlane = mock(RabbitMqCatalogDataPlane.class);
+            io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudInventory =
+                    mock(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class);
+            when(cloudInventory.supports(anyString())).thenAnswer(inv ->
+                    inv.getArgument(0, String.class).contains(".mq-amqp."));
+            // 深扫只对有 connectionLocator 的源生效（ALIYUN 盘点源不带 locator），
+            // 故用 NACOS 源 + 阿里云 AMQP 主机来验证「云托管 host → 云 API 列队列」这一段。
+            when(cloudInventory.listQueues(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Arrays.asList("area_news_content_queue", "blockuser"));
+            InfrastructureSource source = source(InfrastructureProviderType.NACOS);
+            when(resolver.withResolvedConnection(any(), any())).thenAnswer(invocation -> {
+                Function<ResolvedInfrastructureConnection, Object> callback = invocation.getArgument(1);
+                Map<String, String> safe = new LinkedHashMap<>();
+                safe.put("host", "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com");
+                safe.put("port", "5672");
+                safe.put("ssl", "false");
+                safe.put("username", "MjphbXFwLWNuLXp2cDJjdDZwazAwNDpMVEFJNQ==");
+                Map<String, String> secrets = new LinkedHashMap<>();
+                secrets.put("password", "synthetic");
+                return callback.apply(new ResolvedInfrastructureConnection(
+                        source.getConnectionLocator(), "AMQP", "amqp.mq-amqp:5672",
+                        "amqp", SecretState.AVAILABLE, "SUCCESS", null,
+                        safe, secrets, Collections.emptyMap()));
+            });
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("infraAmqpQueueTestStub", cloudInventory);
+            InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
+                    gateway, policy(), resolver, dataPlane, new InfrastructureModuleProperties(),
+                    factory.getBeanProvider(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class));
+
+            InfrastructureScanBatch batch = scanner.scan(source,
+                    new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.QUEUE)));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus(), "云队列非空 → SUCCESS");
+            assertTrue(batch.getResources().stream().anyMatch(r ->
+                            r.getResourceType() == InfrastructureResourceType.QUEUE
+                                    && "area_news_content_queue".equals(r.getResourceName())),
+                    "生产实测队列名必须成为 QUEUE 行");
             verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
                     any(char[].class), anyInt());
         }

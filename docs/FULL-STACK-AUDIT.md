@@ -2597,3 +2597,24 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   不是代码缺陷；换有权限的账号或登记该实例所属账号凭据后即可产出。
 - 仍缺（下一步）：云实例盘点来源为空（`aliyun-sources: {}`、无 `tencent-sources`），
   资源 `locations` 仍全部指向 `mse-*` 登记实例而非承载实例。
+
+**阿里云 AMQP 队列经云 OpenAPI 入库（2.0.298 · 2026-11-28）**
+
+- **同族第三个缺口**：阿里云 AMQP 主机 `amqp-cn-xxxx.mq-amqp.<region>-….aliyuncs.com`
+  同为云托管（**无 15672**），扫描器走通用分支 `GET /api/queues` 恒空 → `QUEUE=0` 另一半。
+- **生产实测可行性**（临时只读 MCP key，验后已撤销）：`cloud-api(aliyun, AMQP, virtual-hosts,
+  instanceId=amqp-cn-zvp2ct6pk004)` → `{"virtualHosts":[{"name":"/"}]}`；再
+  `operation=queues, virtualHost=/` → 真实业务队列 `area_news_content_queue` / `blockuser` /
+  `bond.abnormal.broker.deal` …（`ownerId` 与实例一致）——链路在真实账号上成立。
+- **修法**：`RabbitMqCloudQueueInventory` 增 `supports(host)`（**default false，fail-closed**，
+  未声明不接管）；新增 `AliyunAmqpQueueInventory`（`supports` 只认
+  `amqp-cn-… .mq-amqp.*aliyuncs.com` 主机形态，vhost 缺省 `/`，分页 100）；扫描器从
+  「硬编码 TDMQ」改为「按 host 在多实现间路由」，取不到云实例 id / 空名单仍 `SOURCE_PARTIAL`，
+  绝不臆造队列行。
+- **解析防误判**：`extractQueueNames` 只认带 queue 形状键（`ownerId`/`vhostName`/
+  `autoDeleteState`）对象里的 `name`，避免把 `virtualHosts[].name` 当队列。
+- 测试：`AliyunAmqpQueueInventoryTest` 5 例（主机正负样本、**生产实采响应结构**、
+  垃圾载荷、未配置域必须空、空参短路）+ 扫描器用例（阿里云 AMQP 主机 → `area_news_content_queue`
+  QUEUE 行 + `SUCCESS`，`verify(dataPlane, never())` 证明不触 management HTTP）。
+- 既有用例语义同步：TDMQ「云名单为空」由 PARTIAL 改 SUCCESS（实例行仍在、不臆造队列），
+  与新 fail-closed 路由一致。

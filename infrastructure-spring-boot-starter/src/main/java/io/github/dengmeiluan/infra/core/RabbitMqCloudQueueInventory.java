@@ -17,6 +17,18 @@ import java.util.List;
 public interface RabbitMqCloudQueueInventory {
 
     /**
+     * 这条连接的主机是否归本实现负责（多厂商路由）。
+     *
+     * <p>为什么需要：阿里云 AMQP（{@code .mq-amqp.……aliyuncs.com}）与腾讯 TDMQ
+     * （{@code .amqp.tencenttdmq.com}）都是「云托管、无 15672」，但云 API 完全不同；
+     * 扫描器不应硬编码厂商判断，交给实现自己声明。</p>
+     */
+    default boolean supports(String host) {
+        // fail-closed：不声明就不接管，避免某个未适配的主机被误送进云 API。
+        return false;
+    }
+
+    /**
      * 列出云 RabbitMQ 实例在某虚拟主机下的队列名。
      *
      * @param environment 环境（决定云凭据域）
