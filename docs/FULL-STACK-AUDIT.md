@@ -2071,3 +2071,16 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   对账明细带为数据驱动（生产 28 个来源不一致）；本轮改为默认收起后，
   按带高**推算**同口径首行为 **357px**（本地注入同构数据的实测是 311↔359：
   mock 读数带比生产矮 46px）——**生产数字待下次发版以 prod-pages 密度项复测**。
+
+**2.0.268 上线：资源中心首屏 405→357px（线上 `20261127.130734`，2026-11-27 13:1x）**
+
+- **上线实测（真浏览器、生产数据）**：resource-locator 首行 top **357px**（pre 前 405），
+  chip「扫描对账 **29 个不一致** /308 来源 ▾ 展开明细」、`aria-expanded=false`、明细带不渲染；
+  点击展开 → top **405px**、带高 **48px**、aria=true；再点收起 → **357px**。页头/其它五页不变
+  （connections 337 / platform-links 121 / sources 203 / config-center 292 / mcp 149）。
+- **发布链**：clean worktree（HEAD + 本提交）console build → 2.0.268 jar
+  （`BOOT-INF`=0、`ResourceLocatorPage-*.js` 内含「展开明细」串）→ nexus → quotehub pin →
+  `发版完成: 20261127130734`；**上游 4741/0/0/0**。
+- **同时**：`verify:prod-pages` **35/35**（六页两档 + 两档详情抽屉 + 刷新陈旧五断言 + 8 API）。
+- **残留（并行会话）**：本轮发布按纪律只含已提交 HEAD；并行会话的未提交 WIP（详情抽屉排序/
+  CSS）不含在本线上产物中，待其自行发布。
