@@ -29,6 +29,30 @@ class AliyunOnsKafkaSdkLiveTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "ALY_SDK_AK", matches = ".+")
+    void kafkaConsumerDetailReachable() throws Exception {
+        ObjectMapper om = new ObjectMapper();
+        AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
+                System.getenv("ALY_SDK_AK"), System.getenv("ALY_SDK_SK"), REGION, om);
+        JsonNode instances = om.readTree(client.listInstances());
+        JsonNode list = instances.path("instanceList").path("instanceVO");
+        if (!list.isArray() || list.size() == 0) {
+            return;
+        }
+        String instanceId = list.get(0).path("instanceId").asText(null);
+        if (instanceId == null || instanceId.isEmpty()) {
+            return;
+        }
+        JsonNode consumers = om.readTree(client.listConsumers(instanceId, null, 1, 10));
+        JsonNode groups = consumers.path("consumerList").path("consumerVO");
+        if (groups.isArray() && groups.size() > 0) {
+            String group = groups.get(0).path("consumerId").asText(null);
+            String detail = client.consumerDetail(instanceId, group);
+            assertFalse(detail.contains("AccessKey"), "响应不得回显凭据");
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ALY_SDK_AK", matches = ".+")
     void kafkaInstancesReachable() throws Exception {
         AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
                 System.getenv("ALY_SDK_AK"), System.getenv("ALY_SDK_SK"), REGION, new ObjectMapper());

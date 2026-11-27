@@ -56,7 +56,8 @@ public class McpToolRegistry {
                         + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
                         + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups)、AMQP(instances/virtual-hosts/queues)、"
-                        + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数；"
+                        + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
+                        + "consumer-detail（带 groupId）回在线状态/堆积量；"
                         + "tencent: TROCKET(instances/topics/consumer-groups)、CKAFKA(instances/topics)、"
                         + "TRABBIT(consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
                         + "部分操作需 instanceId（AMQP queues 可再带 virtualHost），limit≤200。"
@@ -669,7 +670,7 @@ public class McpToolRegistry {
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
-                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|queues|virtual-hosts|consumers"));
+                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|queues|virtual-hosts|consumers"));
         properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
         properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|TROCKET|CKAFKA|TRABBIT"));
         properties.put("topic", property("string", "Topic 名称（ONS/ALIKAFKA 的 topics 过滤或 topic-detail 必填）"));

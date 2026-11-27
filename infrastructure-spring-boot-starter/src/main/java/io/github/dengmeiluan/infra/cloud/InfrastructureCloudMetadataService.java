@@ -81,7 +81,7 @@ public class InfrastructureCloudMetadataService {
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
-                || "topic-detail".equals(op);
+                || "topic-detail".equals(op) || "consumer-detail".equals(op);
         if (needsInstance) {
             instanceId = requireInstance(instanceId);
         }
@@ -145,6 +145,7 @@ public class InfrastructureCloudMetadataService {
                 if ("topics".equals(operation)) return parse(client.listTopics(id, topic));
                 if ("consumer-groups".equals(operation)) return parse(client.listGroups(id, groupId));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
+                if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
             if ("ALIKAFKA".equals(product)) {
                 AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
@@ -154,6 +155,7 @@ public class InfrastructureCloudMetadataService {
                 if ("topics".equals(operation)) return parse(client.listTopics(id, topic, page(limit, offset), limit));
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), limit));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
+                if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
             throw new IllegalArgumentException("aliyun 不支持 product=" + product + " operation=" + operation);
         }
@@ -209,6 +211,13 @@ public class InfrastructureCloudMetadataService {
     /** 1 基页码：阿里云 tea SDK 用 pageNumber/pageSize，不接受 pageSize=0。 */
     private static int page(int limit, int offset) {
         return offset / Math.max(1, limit) + 1;
+    }
+
+    private static String requireGroup(String groupId) {
+        if (groupId == null || groupId.trim().isEmpty()) {
+            throw new IllegalArgumentException("consumer-detail 需要 groupId 参数（消费组 id）");
+        }
+        return groupId.trim();
     }
 
     private static String requireTopic(String topic) {

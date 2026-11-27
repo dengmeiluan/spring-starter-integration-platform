@@ -3,6 +3,8 @@ package io.github.dengmeiluan.infra.aliyun;
 import com.aliyun.credentials.Client;
 import com.aliyun.credentials.models.Config;
 import com.aliyun.ons20190214.models.OnsGroupListRequest;
+import com.aliyun.ons20190214.models.OnsConsumerAccumulateRequest;
+import com.aliyun.ons20190214.models.OnsConsumerAccumulateResponse;
 import com.aliyun.ons20190214.models.OnsGroupListResponse;
 import com.aliyun.ons20190214.models.OnsInstanceInServiceListRequest;
 import com.aliyun.ons20190214.models.OnsInstanceInServiceListResponse;
@@ -56,6 +58,12 @@ public final class AliyunOnsSdkClient {
             request.setGroupId(groupId);
         }
         OnsGroupListResponse response = client.onsGroupList(request);
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String consumerDetail(String instanceId, String groupId) throws Exception {
+        OnsConsumerAccumulateResponse response = client.onsConsumerAccumulate(
+                new OnsConsumerAccumulateRequest().setInstanceId(instanceId).setGroupId(groupId).setDetail(true));
         return mapper.writeValueAsString(response.getBody());
     }
 

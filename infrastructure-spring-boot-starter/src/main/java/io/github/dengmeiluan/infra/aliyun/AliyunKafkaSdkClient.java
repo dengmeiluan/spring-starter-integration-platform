@@ -1,6 +1,8 @@
 package io.github.dengmeiluan.infra.aliyun;
 
 import com.aliyun.alikafka20190916.models.GetConsumerListRequest;
+import com.aliyun.alikafka20190916.models.GetConsumerProgressRequest;
+import com.aliyun.alikafka20190916.models.GetConsumerProgressResponse;
 import com.aliyun.alikafka20190916.models.GetConsumerListResponse;
 import com.aliyun.alikafka20190916.models.GetInstanceListRequest;
 import com.aliyun.alikafka20190916.models.GetInstanceListResponse;
@@ -66,6 +68,12 @@ public final class AliyunKafkaSdkClient {
             request.setConsumerId(consumerId);
         }
         GetConsumerListResponse response = client.getConsumerList(request);
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String consumerDetail(String instanceId, String consumerId) throws Exception {
+        GetConsumerProgressResponse response = client.getConsumerProgress(
+                new GetConsumerProgressRequest().setInstanceId(instanceId).setRegionId(region).setConsumerId(consumerId));
         return mapper.writeValueAsString(response.getBody());
     }
 
