@@ -69,9 +69,12 @@ test('窗口同步 effect 仍在，且由 records.length 驱动', () => {
     assert.match(rule[0], /right:\s*-7px/, `${name} 手柄必须横跨列右缘两侧`);
     assert.match(rule[0], /border-left:\s*1px solid/, `${name} 手柄必须有常显中线`);
   }
+  // 2026-11-27 两页拖拽统一进 utils/tableColumnResize（右侧让位版）：8px 热区判定在共享实现里。
+  const resizeUtil = readFileSync(new URL('../src/utils/tableColumnResize.ts', import.meta.url), 'utf8');
+  assert.match(resizeUtil, /event\.clientX < rect\.right - 8/,
+    '右缘判定阈值必须是 8px（与手柄几何配套）');
   for (const [name, page] of [['连接表', connectionsPage], ['资源表', locatorPage]]) {
-    assert.match(page, /event\.clientX < rect\.right - 8/,
-      `${name} 的右缘判定阈值必须是 8px（与手柄几何配套）`);
+    assert.match(page, /beginTableColumnResize\(/, `${name} 未接统一列宽拖拽工具`);
   }
 }
 

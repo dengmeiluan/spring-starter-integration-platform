@@ -20,6 +20,7 @@ import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { SplitterHandle } from '../components/SplitterHandle';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
+import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
@@ -505,10 +506,12 @@ export default function SourcesPage() {
     } catch { /* 隐私模式：只失去记忆，不影响本次会话 */ }
   }, [dirColWidths]);
   const setDirColWidth = useCallback((index: number, width: number) => {
-    // 函数式更新：拖拽 mousemove 闭包起始宽度，不能让 setState 依赖旧 state（MCP 审计列同裁决）。
-    setDirColWidths((current) => current.map((value, i) => (
-      i === index ? Math.min(DIR_COL_MAX_WIDTH, Math.max(DIR_COL_MIN_WIDTH, Math.round(width))) : value
-    )));
+    // 2026-11-27 右侧让位：来源列加宽只压匹配字段列，左侧优先级轨不动。
+    setDirColWidths((current) => yieldResizeWidths(
+      current.map((value, i) => ({ key: String(i), width: value, min: DIR_COL_MIN_WIDTH, max: DIR_COL_MAX_WIDTH })),
+      index,
+      width,
+    ).map((column) => Math.round(column.width)));
   }, []);
   const startDirColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
     // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setDirColWidth。

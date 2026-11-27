@@ -1,5 +1,7 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { firstSortDirection, type SortKind } from '../components/console/tableKit';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -1395,68 +1397,48 @@ export default function ConnectionsPage() {
   // 列宽拖拽记忆（2026-09-06）：拖拽跟随由表头 mousedown 驱动（右缘热区判定，
   // 防 sorter 列点击误触）。实时跟随走直改 colgroup col 宽（零 React 重渲），
   // 松手才写 state+storage——拖拽过程不落盘。
-  const applyColumnWidth = useCallback((key: string, px: number) => {
-    const clamped = Math.min(1200, Math.max(40, Math.round(px)));
-    applyTablePrefs({
-      ...tablePrefs,
-      widths: { ...tablePrefs.widths, [key]: clamped },
+
+  const applyColumnWidths = useCallback((widths: Record<string, number>) => {
+    const next = { ...tablePrefs.widths };
+    Object.entries(widths).forEach(([key, px]) => {
+      next[key] = Math.min(1200, Math.max(40, Math.round(px)));
     });
+    applyTablePrefs({ ...tablePrefs, widths: next });
   }, [applyTablePrefs, tablePrefs]);
 
+  /** 单列设定（列菜单加宽/恢复）也走右侧让位：从当前表头实测宽快照计算，一次提交。 */
+  const applyColumnWidth = useCallback((key: string, px: number) => {
+    const scope = document.querySelector('.infrastructure-connections-page');
+    const ths = Array.from(
+      scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]') ?? [],
+    );
+    const columns = ths.map((cell) => ({
+      key: cell.getAttribute('data-resizable') ?? '',
+      width: Math.round(cell.getBoundingClientRect().width),
+      min: 40,
+      max: 1200,
+    }));
+    const index = columns.findIndex((column) => column.key === key);
+    if (index < 0) {
+      applyColumnWidths({ [key]: px });
+      return;
+    }
+    const next = yieldResizeWidths(columns, index, px);
+    const widths: Record<string, number> = {};
+    next.forEach((column) => { widths[column.key] = column.width; });
+    applyColumnWidths(widths);
+  }, [applyColumnWidths]);
+
+  /** 提交一批列宽（右侧让位后的本列+右邻一起并入偏好；40..1200 同旧界）。 */
   const startColumnResize = useCallback((
-    event: React.MouseEvent<HTMLTableCellElement>,
+    event: React.MouseEvent<HTMLElement>,
     key: string,
     baseWidth: number,
   ) => {
-    // 右缘 8px 热区才进入拖拽（th 其余区域保持排序/说明图标原语义）
-    const th = event.currentTarget;
-    const rect = th.getBoundingClientRect();
-    if (event.clientX < rect.right - 8) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const startX = event.clientX;
-    const table = th.closest('.ant-table');
-    // 2026-11-24：与资源主表同修——取该 .ant-table 下所有 table 的 colgroup
-    // 按 cellIndex 同列一起改（分体表/测量行下只改一份会让表体不跟）；
-    // 松手清内联宽交回受控 state。
-    const colCells = (): Array<HTMLTableColElement | undefined> => {
-      const own = th.closest('table');
-      const others = table
-        ? Array.from(table.querySelectorAll<HTMLTableElement>('table'))
-        : [];
-      const tables = (own ? [own, ...others] : others).filter(
-        (candidate, index, list) => list.indexOf(candidate) === index,
-      );
-      return tables.map((candidate) => candidate
-        .querySelectorAll<HTMLTableColElement>('colgroup > col')[th.cellIndex]);
-    };
-    const onMouseMove = (move: MouseEvent) => {
-      const next = Math.min(1200, Math.max(40, baseWidth + move.clientX - startX));
-      colCells().forEach((col) => {
-        if (col) {
-          col.style.width = `${next}px`;
-        }
-      });
-    };
-    const onMouseUp = (up: MouseEvent) => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      colCells().forEach((col) => {
-        if (col) {
-          col.style.width = '';
-        }
-      });
-      applyColumnWidth(key, baseWidth + up.clientX - startX);
-    };
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  }, [applyColumnWidth]);
+    // 2026-11-27 统一「右侧让位」拖拽：用户实报向右拖却压左侧（1fr 数据列被压扁）。
+    // 拖拽期按 yieldResizeWidths 同步目标+右邻列宽，松手一次提交宽度 map。
+    beginTableColumnResize({ event, key, baseWidth, onCommit: applyColumnWidths });
+  }, [applyColumnWidths]);
 
   const toggleColumnVisibility = useCallback((visibleKeys: string[]) => {
     const visible = new Set(visibleKeys);

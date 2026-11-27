@@ -84,6 +84,7 @@ import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { SplitterHandle } from '../components/SplitterHandle';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
+import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
@@ -905,8 +906,12 @@ const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => 
     } catch { /* 隐私模式：忽略 */ }
   }, [storageKey, widths]);
   const setWidth = useCallback((index: number, width: number) => {
-    // 函数式更新：拖拽 mousemove 闭包起始宽度，setState 不能依赖旧 state（同审计列）。
-    setWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
+    // 2026-11-27 右侧让位（同审计列）。
+    setWidths((current) => yieldResizeWidths(
+      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
+      index,
+      width,
+    ).map((column) => Math.round(column.width)));
   }, []);
   const startResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
     beginDragResize(event, {
@@ -1304,8 +1309,12 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [auditColWidths]);
   const setAuditColWidth = useCallback((index: number, width: number) => {
-    // 函数式更新：拖拽路径的 mousemove 里闭包的是起始宽度，不能让 setState 再依赖旧 state。
-    setAuditColWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
+    // 2026-11-27 右侧让位：向右拖只压右侧邻列，绝不向左借宽（用户实报方向反了）。
+    setAuditColWidths((current) => yieldResizeWidths(
+      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
+      index,
+      width,
+    ).map((column) => Math.round(column.width)));
   }, []);
   const startAuditColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
     // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setAuditColWidth。
@@ -1348,8 +1357,12 @@ export default function McpAccessPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [keyColWidths]);
   const setKeyColWidth = useCallback((index: number, width: number) => {
-    // 函数式更新：拖拽 mousemove 闭包起始宽度，不能让 setState 依赖旧 state（同审计列）。
-    setKeyColWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
+    // 2026-11-27 右侧让位（同审计列）。
+    setKeyColWidths((current) => yieldResizeWidths(
+      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
+      index,
+      width,
+    ).map((column) => Math.round(column.width)));
   }, []);
   const startKeyColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
     // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setKeyColWidth。

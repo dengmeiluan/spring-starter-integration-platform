@@ -62,6 +62,8 @@ import { TableContextMenu } from '../components/TableContextMenu';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { useColumnWidths } from '../hooks/useColumnWidths';
 import { PANEL_COL_MIN_WIDTH, PANEL_COL_MAX_WIDTH } from '../features/resource-locator/panelTableView';
 import { useAuthStore } from '../store/auth';
@@ -1746,12 +1748,27 @@ export default function ResourceLocatorPage() {
   // 列宽拖拽记忆（2026-09-06 第三十三轮上量到资源页）：与连接中心同构——右缘 8px
   // 热区判定防 sorter/列头说明误触；实时跟随直改 colgroup col 宽（virtual 滚动下
   // 表头仍是普通 colgroup，实测验证见 7.0-18）；松手才写 state+storage。
+  /** 单列设定（键盘/列菜单）也走右侧让位：表头实测宽快照 + yield，一次提交。 */
   const applyColumnWidth = useCallback((key: string, px: number) => {
-    const clamped = Math.min(1200, Math.max(40, Math.round(px)));
-    applyTablePrefs({
-      ...tablePrefs,
-      widths: { ...tablePrefs.widths, [key]: clamped },
+    const scope = document.querySelector('.infrastructure-resource-locator');
+    const ths = Array.from(
+      scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]') ?? [],
+    );
+    const columns = ths.map((cell) => ({
+      key: cell.getAttribute('data-resizable') ?? '',
+      width: Math.round(cell.getBoundingClientRect().width),
+      min: 40,
+      max: 1200,
+    }));
+    const index = columns.findIndex((column) => column.key === key);
+    const next = index >= 0
+      ? yieldResizeWidths(columns, index, px)
+      : [{ key, width: px }];
+    const widths = { ...tablePrefs.widths };
+    next.forEach((column) => {
+      widths[column.key] = Math.min(1200, Math.max(40, Math.round(column.width)));
     });
+    applyTablePrefs({ ...tablePrefs, widths });
   }, [applyTablePrefs, tablePrefs]);
 
   /* R9 排序下推单口（2026-11-19，CMP es 法则 8/19；连接中心 applyTableSort 对位）：
@@ -1787,56 +1804,20 @@ export default function ResourceLocatorPage() {
     key: string,
     baseWidth: number,
   ) => {
-    const th = event.currentTarget;
-    const rect = th.getBoundingClientRect();
-    if (event.clientX < rect.right - 8) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const startX = event.clientX;
-    const table = th.closest('.ant-table');
-    // 2026-11-24 用户实报「伸缩效果不作用列表」：该表是「表头表 + 表体表」双 table，
-    // 各有一份 colgroup——只改 th 所在那份时表体完全不跟（实测 th 410 / td 318）。
-    // 取该 .ant-table 下所有 table 的 colgroup，按 th.cellIndex 同列一起改，拖拽全程同步；
-    // 表头表末尾的滚动条占位列在表体没有对应列，index 越界自然跳过。
-    const colCells = (): Array<HTMLTableColElement | undefined> => {
-      const own = th.closest('table');
-      const others = table
-        ? Array.from(table.querySelectorAll<HTMLTableElement>('table'))
-        : [];
-      const tables = (own ? [own, ...others] : others).filter(
-        (candidate, index, list) => list.indexOf(candidate) === index,
-      );
-      return tables.map((candidate) => candidate
-        .querySelectorAll<HTMLTableColElement>('colgroup > col')[th.cellIndex]);
-    };
-    const onMouseMove = (move: MouseEvent) => {
-      const next = Math.min(1200, Math.max(40, baseWidth + move.clientX - startX));
-      colCells().forEach((col) => {
-        if (col) {
-          col.style.width = `${next}px`;
-        }
-      });
-    };
-    const onMouseUp = (up: MouseEvent) => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      // 清掉拖拽期内联宽，交回受控 state（否则越界钳制/复位会被内联值压住）。
-      colCells().forEach((col) => {
-        if (col) {
-          col.style.width = '';
-        }
-      });
-      applyColumnWidth(key, baseWidth + up.clientX - startX);
-    };
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  }, [applyColumnWidth]);
+    // 2026-11-27 统一「右侧让位」拖拽（连接表同款）：拖右缘向右只压右侧邻列。
+    beginTableColumnResize({
+      event,
+      key,
+      baseWidth,
+      onCommit: (widths) => {
+        const next = { ...tablePrefs.widths };
+        Object.entries(widths).forEach(([target, px]) => {
+          next[target] = Math.min(1200, Math.max(40, Math.round(px)));
+        });
+        applyTablePrefs({ ...tablePrefs, widths: next });
+      },
+    });
+  }, [applyTablePrefs, tablePrefs]);
 
   /** onHeaderCell 工厂：th 上标记可拖拽列并接 mousedown（右缘热区在 startColumnResize 判定）。
    *  二百四十四批（E 批）：同工厂挂列头右键菜单（列管理组）。 */

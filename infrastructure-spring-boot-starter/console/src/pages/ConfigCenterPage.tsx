@@ -38,6 +38,7 @@ import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { SortCaret } from '../components/console/tableKit';
+import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { sortHeaderLabel } from '../components/console/tableSort';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
@@ -376,8 +377,13 @@ export default function ConfigCenterPage() {
     } catch { /* 隐私模式：忽略 */ }
   }, [ccColWidths]);
   const setCcColWidth = useCallback((index: number, width: number) => {
-    // 函数式更新：拖拽 mousemove 闭包的是起始宽度，setState 不得再依赖旧 state（mcp 同款）。
-    setCcColWidths((current) => current.map((value, i) => (i === index ? clampCcColWidth(width) : value)));
+    // 2026-11-27 右侧让位（yieldResizeWidths）：向右拖只压右侧邻列，左侧「数据文件」弹性轨
+    // 不再被预算 fit 压扁（用户实报「拖分组，左边被挤」）。函数式更新保持 mousemove 闭包安全。
+    setCcColWidths((current) => yieldResizeWidths(
+      current.map((value, i) => ({ key: String(i), width: value, min: CC_COL_MIN_WIDTH, max: CC_COL_MAX_WIDTH })),
+      index,
+      width,
+    ).map((column) => Math.round(column.width)));
   }, []);
   /*
    * 列表容器实测宽度 → 定轨预算（显示期钳制，不改写用户偏好）。

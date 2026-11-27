@@ -14,6 +14,7 @@ import type {
   InfrastructureStructureStatus,
 } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
+import { HeaderResizeGrip } from '../../components/table/HeaderResizeGrip';
 import EnvTag from '../../components/EnvTag';
 import HitSegments from '../../components/HitSegments';
 import { HighlightText } from '../../components/HighlightText';
@@ -363,8 +364,19 @@ export function buildResourceColumns(
         ?? (column as { key?: string }).key
         ?? '',
     );
+    const resizeFactory = key !== 'actions'
+      ? ((column as unknown as { onHeaderCell?: () => { onMouseDown?: (e: React.MouseEvent<HTMLElement>) => void } }).onHeaderCell)
+      : undefined;
     return {
       ...column,
+      // 2026-11-27 可见右缘手柄（冻结列右缘会被滚动表头覆盖，坐标热区不可达）；
+      // 手柄点击抑制列排序（拖完不触发 sort）。
+      title: resizeFactory ? (
+        <span className="ant-col-title-wrap">
+          {column.title as React.ReactNode}
+          <HeaderResizeGrip onMouseDown={(event) => resizeFactory().onMouseDown?.(event)} />
+        </span>
+      ) : column.title,
       onCell: () => ({ 'data-label': MOBILE_LABELS[key] ?? key } as unknown as TdHTMLAttributes<HTMLTableCellElement>),
     };
   });

@@ -46,6 +46,7 @@
     "verify:load-budget": "node scripts/verify-load-budget.mjs",
     "verify:quotehub": "node scripts/verify-quotehub-embed.mjs",
     "verify:jitter": "node scripts/verify-jitter-stability.mjs",
+    "verify:col-resize": "node scripts/verify-col-resize.mjs",
     "verify:density": "node scripts/verify-density.mjs",
     "verify:prefs": "node scripts/verify-prefs-persist.mjs",
     "verify:cls": "node scripts/verify-cls.mjs",

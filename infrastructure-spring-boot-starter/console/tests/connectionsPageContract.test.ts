@@ -1787,14 +1787,14 @@ test('第三十二轮：列宽拖拽记忆——onHeaderCell 热区接线+widths
   assert.match(connectionColumnsSource, /'data-resizable': def\.key/);
   assert.match(connectionColumnsSource, /onMouseDown: \(event: React\.MouseEvent<HTMLTableCellElement>\) => \{/);
   assert.match(connectionColumnsSource, /startColumnResize\(event, def\.key, widthOf\(def, tablePrefs\.widths\)\)/);
-  // 右缘 8px 热区判定（防 sorter 列点击误触）+松手持久化
-  assert.match(source, /event\.clientX < rect\.right - 8/);
-  assert.match(source, /applyColumnWidth\(key, baseWidth \+ up\.clientX - startX\)/);
-  // 实时跟随=直改 colgroup col 宽（零 React 重渲），松手才写 state+storage
-  assert.match(source, /col\.style\.width = `\$\{next\}px`/);
-  assert.match(source, /widths: \{ \.\.\.tablePrefs\.widths, \[key\]: clamped \},/);
-  // 持久化载荷带 widths（widthOf 覆写解析校验在 connectionTablePrefs.test 锁）
-  assert.match(source, /widths: next\.widths,/);
+  // 2026-11-27 统一右侧让位拖拽：两个页面的 startColumnResize 都调用共享工具。
+  assert.match(source, /beginTableColumnResize\(\{ event, key, baseWidth, onCommit: applyColumnWidths \}\)/);
+  const resizeUtil = readFileSync(new URL('../src/utils/tableColumnResize.ts', import.meta.url), 'utf8');
+  assert.match(resizeUtil, /event\.clientX < rect\.right - 8/, '右缘 8px 热区判定在共享工具里');
+  assert.match(resizeUtil, /col\.style\.width = `/, '实时跟随=直改 colgroup col 宽（零 React 重渲）');
+  // 松手一次提交全列实测宽（右侧让位后的本列+右邻），并入偏好
+  assert.match(source, /widths: next \}/, '提交必须并入 tablePrefs.widths');
+  assert.match(source, /const next = \{ \.\.\.tablePrefs\.widths \};/);
 });
 
 test('二百四十六批：测量行按列宽签名重挂——表头 colgroup 随宽度变更收敛（横滚割裂根治）', () => {

@@ -7,6 +7,7 @@ import type { TableProps } from 'antd';
 import type { TdHTMLAttributes } from 'react';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
+import { HeaderResizeGrip } from '../../components/table/HeaderResizeGrip';
 import { computeLastColumnFill } from '../windowedTable';
 import { applyColumnOrder } from '../tablePrefs';
 import { ANT_TABLE_INJECTED_COLUMN_WIDTH } from './connectionPagePresentation';
@@ -52,7 +53,7 @@ export interface ConnectionColumnDeps {
   /** 受控排序态：表头 sortOrder 点亮与 URL 恢复一致。 */
   tableSort: ConnectionColumnSortState | null;
   /** 列头右缘拖拽启动（页面 startColumnResize，含 8px 热区判定）。 */
-  startColumnResize: (event: React.MouseEvent<HTMLTableCellElement>, key: string, baseWidth: number) => void;
+  startColumnResize: (event: React.MouseEvent<HTMLElement>, key: string, baseWidth: number) => void;
   /** 表内容实测宽——宽屏列填充（连接名列吃差值）。 */
   tableContentWidth: number;
   /** 打开列头右键菜单（列管理组）。 */
@@ -91,7 +92,14 @@ export function buildConnectionColumns(
     ...columnRenderers[def.key],
     // 2.0.30 列头字段含义：hint 按 key 挂在装配层（prefs 的 title 是列设置勾选框
     // 用的纯文案，真正渲染列头的是这里）；无 hint 的列零噪音。
-    title: <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />,
+    title: (
+      <span className="ant-col-title-wrap">
+        <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />
+        <HeaderResizeGrip
+          onMouseDown={(event) => startColumnResize(event, def.key, widthOf(def, tablePrefs.widths))}
+        />
+      </span>
+    ),
     key: def.key,
     // 微信级扁平 v3（2026-11-23）：给每个单元格挂中文列名，≤640 时 CSS 把它
     // 变成卡片行的左侧标签。桌面端该属性无视觉影响，仅作为移动语义来源。

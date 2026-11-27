@@ -223,7 +223,9 @@
 .sources-directory-head > span { position: relative; }
 /* 2026-11-26 修表头错行：`> span`(0,1,1) 压过柄的 absolute(0,1,0) → 柄回流内多占两格，
    标签挤到第二行/整体右移。柄改回格内兄弟，7 标签与行 7 格一一对应。 */
-.sources-directory-head > span.sources-dir-col-handle { position: absolute; top: 0; right: -6px; bottom: 0; width: 12px; cursor: col-resize; z-index: 1; }
+/* 选择器跟一步：手柄现由 ColumnResizeHandle 渲染在 .sources-head-cell 内（非 head 直子），
+   旧 `> span` 失配导致落成整条内联带。 */
+.sources-directory-head .sources-dir-col-handle { position: absolute; top: 0; right: -6px; bottom: 0; width: 12px; cursor: col-resize; z-index: 1; }
 .sources-directory-head > span.sources-head-cell { display: block; }
 .sources-dir-col-handle::before { content: ''; display: block; width: 2px; height: 100%; margin: 0 auto; background: var(--qh-border-secondary); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .sources-dir-col-handle:hover { background: var(--qh-border); }

@@ -253,7 +253,8 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-.config-center-list-head span:last-child { text-align: center; }
+/* 2026-11-27 表头操作列对齐统一：对比列表头原居中、单元格内容却左对齐（自相矛盾）。
+   连接/资源两表的操作列均「表头与单元格同左对齐」，此处对齐同一规则。 */
 /* 主搜框的分组命中 chips：柔底小签（扁平语言 v2 通道一），点选即改分组过滤并清关键字 */
 .config-center-kw-group-hits { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 8px; }
 .config-center-kw-group-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
