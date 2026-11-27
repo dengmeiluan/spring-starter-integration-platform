@@ -1881,6 +1881,23 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   生产复现「业务失败 + 超 2s」依赖间歇慢（6 次冷调均 55–403ms 未触发），该分支以
   单测+负控为准；正常异步（若再现）会被巡检自动验证续传闭环。
 
+**DBX 全链路本机复验（2.0.264 线上 + 本机 DBX 0.6.75 · 2026-11-27 11:0x）**
+
+- **本机 DBX 版本**：`0.6.75-beta.20261125.2`（进程在 4301/4310；旧 4324 save API 不存在——
+  与 0.6.74+ 一致，导入走 UI/文件）。
+- **伙伴签名链 `verify:dbx-partner-pull` 7/7**：RSA 私钥签名导出落盘；生产行带
+  `read_only=true + badge=connection`；文件无密码；**错机器（公钥未登记）/重放（同 nonce）/
+  时间戳超容差全拒**；仅测试域导出不含生产行且省略数如实。
+- **导出载荷 `verify:dbx` 8/8**：入口两档（全部/仅测试）、Blob 真下载、`format=dbx-config`、
+  生产行只读三件套、密码恒空、环境前缀进名称、未标环境按只读兜底、提示说清条数/跳过/导入位置。
+- **生产 REST（`GET /connections/dbx-config`）**：缺省与 `scope=all` → **403
+  `PRODUCTION_EXPORT_FORBIDDEN_IP`**（超管权限已授予，但本机出口 IP 不在允许网段；
+  回执带 requirements.permissionGranted/ipAllowed/allowedCidrCount——闸门逐项可见）；
+  `scope=non-production` → 200：**42 行 / skipped 18 / omittedProduction 115**，
+  环境 QA 21 / UAT 20 / QA,UAT 1（0 缺失），**0 非空密码、0 生产标记行、42/42 名称带 [环境] 前缀**。
+- **本机 DBX 库卫生（只读）**：`dbx.db` 50 条连接为清理后的原状，**0 条我们的导出残留、
+  0 非空密码**（历史清理法生效）。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.260 线上 `20261127.095404-dcc33b6`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
