@@ -312,6 +312,62 @@ try {
   }
 
   /*
+   * 资源页「扫描对账」明细默认收起（2026-11-27 上线 2.0.268）：摘要 chip 常驻、
+   * 明细 48px 只在点击后出现。数据驱动——无不一致（chip 非 button）记 SKIP 不记红。
+   */
+  {
+    await page.goto(`${BASE}?vp=${Date.now()}#/resource-locator`, { waitUntil: 'domcontentloaded' });
+    // 行先到、目录观测（catalog-stats）后到：必须等 chip 本体出现再判，
+    // 否则会把「统计还没加载」误判成「当前无不一致」（本轮实测踩过）。
+    let ready = false;
+    for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+      ready = await page.evaluate(() => document.querySelectorAll('tbody tr.ant-table-row').length > 0
+        && [...document.querySelectorAll('.infra-member-histogram')].some((el) => /扫描对账/.test(el.textContent || ''))).catch(() => false);
+      if (ready) break;
+      await page.waitForTimeout(50);
+    }
+    const state = () => page.evaluate(() => {
+      const row = document.querySelector('tbody tr.ant-table-row');
+      const chip = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
+      const strip = document.querySelector('.infra-reconcile-strip');
+      return {
+        tableTop: row ? Math.round(row.getBoundingClientRect().top) : null,
+        hasToggle: Boolean(chip),
+        ariaExpanded: chip ? chip.getAttribute('aria-expanded') : null,
+        stripH: strip ? Math.round(strip.getBoundingClientRect().height) : 0,
+      };
+    });
+    if (!ready) {
+      record('资源页「扫描对账」明细收起', false, '资源行或目录观测未渲染');
+    } else {
+      const s0 = await state();
+      if (!s0.hasToggle) {
+        console.log('  SKIP  资源页「扫描对账」明细收起 — 当前无不一致来源（chip 非按钮态），数据不满足');
+      } else {
+        record('对账明细默认收起', s0.ariaExpanded === 'false' && s0.stripH === 0,
+          `aria=${s0.ariaExpanded} strip=${s0.stripH}px top=${s0.tableTop}`);
+        await page.evaluate(() => {
+          const c = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
+          if (c) c.click();
+        });
+        await page.waitForTimeout(300);
+        const s1 = await state();
+        record('对账明细可展开（48px 带）', s1.ariaExpanded === 'true' && s1.stripH >= 20,
+          `aria=${s1.ariaExpanded} strip=${s1.stripH}px top=${s1.tableTop}`);
+        await page.evaluate(() => {
+          const c = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
+          if (c) c.click();
+        });
+        await page.waitForTimeout(200);
+        const s2 = await state();
+        record('对账明细再收起回到紧凑首屏', s2.ariaExpanded === 'false' && s2.stripH === 0
+          && s0.tableTop != null && s2.tableTop === s0.tableTop,
+          `aria=${s2.ariaExpanded} strip=${s2.stripH}px top=${s2.tableTop}`);
+      }
+    }
+  }
+
+  /*
    * 关键 REST 读端点的接口级 2s（2026-11-27）：页面门禁只证明「页面能就绪」，
    * 不区分某个慢接口被缓存/并发掩盖。这里直接打端点本身——六个面各一条代表，
    * 都是页面首屏/下一步交互会走的那条链。
