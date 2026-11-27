@@ -2262,3 +2262,27 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   凭据按环境域、默认关（quotehub `12e5294` 已配 env 映射）。
 - 后端全量 **clean test 4749/0**；`McpToolingTests` 动作清单含 `cloud-api`；
   前端无新表面（未引入新的表格/表头实现）。
+
+**cloud-api 六个只读动作生产实连通（2.0.277 · 2026-11-27 16:16 发版 20261127161603）**
+
+> 两个实战根因先记录，避免再次误判：
+> ① RocketMQ5 曾 400 `Specified parameter pageSize is not valid` —— 不是权限/参数域问题，
+> 是服务层把 `limit/offset` 按旧签名直接传进 `listInstances(pageNumber,pageSize)`，
+> 结果 pageSize=offset(0)。2.0.277 起统一 `page(limit,offset)=offset/limit+1` 且 pageSize=limit。
+> ② AMQP 曾抛 `NoSuchMethodError: setSysProtocol` —— 宿主 quotehub 直接依赖
+> `aliyun-java-sdk-core:3.4.0`（CDN SDK 时代），按最近优先压过 starter 传递的 4.6.1；
+> 宿主已升 4.6.1（4.x 对 3.x 服务 SDK 二进制兼容，CDN 客户端只用 setProtocol/setConnectTimeout 等两代共有 API），
+> 且客户端改用跨版本 `setProtocol`。
+
+- 生产 MCP `infra_connections action=cloud-api` 实测（all via SSH 隧道直连宿主 7788）：
+  - `availability` 98ms：aliyun/tencent 均 `testConfigured=true, prodConfigured=false`，products 如实列出。
+  - 阿里云 ROCKETMQ5（cn-shanghai，test 域凭据）：
+    `instances` 164ms（6 实例，首条 `prd-rmq-trade` / `rmq-cn-1wy4lxloi03`）、
+    `topics` 139ms（首条 FIFO `群聊消息中心顺序加…`）、`consumer-groups` 70ms
+    （`broker-trading-engine_nlp_group_ordered_msg`，CLUSTERING）。
+  - 阿里云 AMQP：`instances` 229ms（`amqp-cn-zvp2ct6pk004`，PROFESSIONAL/SERVING）、
+    `virtual-hosts` 202ms（`/`）、`queues` 106ms（`area_news_content_queue` 等，含 x-ordered 属性）。
+  - 腾讯云 TROCKET（ap-shanghai）：`consumer-groups` 221ms，uat2 实例 291 个消费组。
+- 语义：`available=true` + `code=CLOUD_API_FAILED/MISSING` 只表示云侧拒绝/参数缺失，凭据永不回显；
+  未配置域返回 `available:false, code=CLOUD_API_NOT_CONFIGURED` 且零云调用。
+- 后端全量 clean test **4753/0**（Skipped 1）；quotehub pin 2.0.277（`343c1c4`）。
