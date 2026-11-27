@@ -76,6 +76,26 @@ public final class TencentOpenApiClient {
         return call("DescribeRabbitMQServerlessConsumers", payload);
     }
 
+    public String describeTrocketTopic(String instanceId, String topic) throws IOException {
+        return call("DescribeTopic", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"Topic\":\"" + escape(topic) + "\"}");
+    }
+
+    public String describeTrocketConsumerGroup(String instanceId, String groupId) throws IOException {
+        return call("DescribeConsumerGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"ConsumerGroup\":\"" + escape(groupId) + "\"}");
+    }
+
+    public String describeCkafkaGroups(String instanceId, int limit, int offset) throws IOException {
+        return call("DescribeGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
+    public String describeCkafkaConsumerGroup(String instanceId, String groupName) throws IOException {
+        return call("DescribeConsumerGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"GroupName\":\"" + escape(groupName) + "\"}");
+    }
+
     public String describeCkafkaTopics(String instanceId, int limit, int offset) throws IOException {
         return call("DescribeTopic", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");

@@ -58,7 +58,7 @@ public class McpToolRegistry {
                         + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail 深查)、AMQP(instances/virtual-hosts/queues)、"
                         + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
                         + "consumer-detail（带 groupId）回在线状态/堆积量；"
-                        + "tencent: TROCKET(instances/topics/consumer-groups)、CKAFKA(instances/topics)、"
+                        + "tencent: TROCKET(instances/topics/consumer-groups，另有 topic-detail/consumer-detail)、CKAFKA(instances/topics/consumer-groups/consumer-detail)、"
                         + "TRABBIT(consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
                         + "部分操作需 instanceId（AMQP queues 可再带 virtualHost），limit≤200。"
                         + "凭据按 environment 取域（prod/prd→prod，其余→test），未配置时结构化返回 "

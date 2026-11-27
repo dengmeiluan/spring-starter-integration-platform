@@ -171,6 +171,8 @@ public class InfrastructureCloudMetadataService {
                         "{\"InstanceId\":\"" + esc(id) + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}"));
                 if ("consumer-groups".equals(operation)) return parse(client.call("DescribeConsumerGroupList",
                         "{\"InstanceId\":\"" + esc(id) + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}"));
+                if ("topic-detail".equals(operation)) return parse(client.describeTrocketTopic(id, requireTopic(topic)));
+                if ("consumer-detail".equals(operation)) return parse(client.describeTrocketConsumerGroup(id, requireGroup(groupId)));
             }
             if ("CKAFKA".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.ckafka(
@@ -178,6 +180,8 @@ public class InfrastructureCloudMetadataService {
                 if ("instances".equals(operation)) return parse(client.call("DescribeInstances", paging(limit, offset)));
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.describeCkafkaTopics(id, limit, offset));
+                if ("consumer-groups".equals(operation)) return parse(client.describeCkafkaGroups(id, limit, offset));
+                if ("consumer-detail".equals(operation)) return parse(client.describeCkafkaConsumerGroup(id, requireGroup(groupId)));
             }
             if ("TRABBIT".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.trabbit(
