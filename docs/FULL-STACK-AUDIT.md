@@ -1867,6 +1867,20 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **门禁**：`verify:prod-pages` 增六页「首内容 ≤ **480px**」（当前最大 405，余量 75px；
   负控：把预算压到 400 → 资源页如实变红，恢复 480 → 绿）。总项 23 → **29**。
 
+**异步终态 FAILED 补 reasonCode（2.0.264 线上 `20261127.110350-dc6d97a` · 2026-11-27 11:0x）**
+
+- **发现（巡检时间断言轮）**：`topic-config` 2050ms 转异步后，`tasks/get` 回 `FAILED`
+  但**无 reasonCode**——轮询方无从判断「重试有用（数据面）」还是「改请求」。
+- **根因**：worker 业务失败与执行器拒绝两条 `tasks.fail(...)` 为 4 参（reasonCode=null →
+  snapshot 不含该字段）；数据面失败路径的 `DATA_STORE_UNAVAILABLE/5000` 本来正确。
+- **处置**：业务失败 → `TOOL_FAILED` + `retryAfterMs=0`（不要原样重试）；执行器拒绝 →
+  `EXECUTOR_UNAVAILABLE` + `5000`。测试 `asyncBusinessFailureAlsoCarriesReasonCode`；
+  **负控**（撤掉 reasonCode → 红）；后端全量 **4740/0/0/0**。
+- **巡检侧**：`verify:host-mcp-actions` 现在对 async 结果**必须**轮询 `tasks/get` 到终态
+  （SUCCEEDED 或带 reasonCode 的 FAILED；CANCELLED/30s 未终态 → BAD）。
+  生产复现「业务失败 + 超 2s」依赖间歇慢（6 次冷调均 55–403ms 未触发），该分支以
+  单测+负控为准；正常异步（若再现）会被巡检自动验证续传闭环。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.260 线上 `20261127.095404-dcc33b6`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
