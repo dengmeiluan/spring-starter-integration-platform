@@ -1759,6 +1759,17 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   且不进包），按发布文档例外 `QUOTEHUB_SKIP_CONSOLE_TESTS=1` 放行并已说明。
 - **后续建议（用户侧）**：该只读口令在修复前曾明文下发，按最小扩散原则建议轮换。
 
+**配置中心 UI「跨环境对比」生产实测（2.0.253–2.0.256 线上 · 2026-11-27 08:5x）**
+
+- **路径**：配置中心 → 命名空间树选 `intl-prd` → 打开 `mysql_intl_conn.properties`
+  → 「跨环境对比」→ 目标环境从默认 `spider` 切到 `qa`。
+- **实测**：请求真发 `.../config-center/diff?leftNamespaceId=intl-prd&leftGroup=public&leftDataId=mysql_intl_conn.properties&rightNamespaceId=qa`；
+  渲染「同名配对 **+4 / −0 / ~6**」并两侧逐行展示（`prod · public` ↔ `qa · intl-public`），
+  **5 处 `******` 脱敏**（含 `ro_passwd`，2.0.256 修复生效）。
+- **含义**：用户点名的「生产 vs 测试配置拉下来、看哪些键值没对齐」在页面侧完整闭环，
+  不再只靠 MCP。连接坐标（host/user）按 full 档语义明文（与连接中心 view 同口径），
+  密码类一律打码。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
