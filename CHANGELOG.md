@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.276 MCP cloud-api 官方 SDK 落地 · 2026-11-27）
+
+- `cloud-api` 只读兜底接入阿里云官方 SDK：RocketMQ5（`rocketmq20220801` 5.0.0）与
+  AMQP（`amqp-open` 1.0.0）；同 AK 实连验证（`prd-rmq-trade` / `amqp-cn-zvp2ct6pk004`）。
+  凭据按环境域（test/uat 与 prod 分档）、未配置结构化返回 `available:false`；宿主默认关。
+- 本版同时携带 2.0.275 的全部表格/表头统一（生产 `20261127.152756` 已验证）与
+  2.0.274 的接入链路页并入；`McpToolingTests` 动作清单已含 `cloud-api`。
+
 ### 修复（2.0.275 新增接入链路页并入统一列表语言 + 无值/动作口径收口 · 2026-11-27）
 
 - **新页并入统一契约**（此前是名单外的新表面）：`#/pipeline` 接入链路页——预设色 `<Tag color>` 全部

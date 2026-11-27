@@ -2248,3 +2248,11 @@ caret 与 aria-sort 唯一、行内动作 ≤30、预设色 Tag 0）实测 **30/
 caret/三态/文案单源）、`resizePagerCensus`（全部列宽锚宿主必须共享手柄；禁止手写 th 级
 separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5）、`emptyValueConsistency`
 （无值占位单一常量）。
+
+**MCP cloud-api 官方 SDK 落地（2.0.276 · 2026-11-27 并行提交上收）**
+
+- 云 OpenAPI 兜底由手写签名切换到官方 SDK：RocketMQ5（`rocketmq20220801:5.0.0`）与
+  AMQP（`amqp-open:1.0.0`），同 AK 实连（`prd-rmq-trade` / `amqp-cn-zvp2ct6pk004`）；
+  凭据按环境域、默认关（quotehub `12e5294` 已配 env 映射）。
+- 后端全量 **clean test 4749/0**；`McpToolingTests` 动作清单含 `cloud-api`；
+  前端无新表面（未引入新的表格/表头实现）。
