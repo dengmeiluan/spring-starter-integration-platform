@@ -2235,9 +2235,9 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 来源目录 | 无排序（按设计） | ✓（sources 手柄） | 同上（secondary/40 已修） | 无分页（源数量小，整表展示） | layoutElasticityF1、detailPanelSortContract 排印 |
 | 平台链接 | 无排序（按设计） | 卡片/分组形态，无列轨（不适用） | 同上 | 无分页（分组卡） | pages、clicks |
 | 接入链路（新） | ✓（6 列三态） | ✓（键已登记） | 同上 | ConsolePager / EmptyState | headerSortCensus、pipeline 实测、pages 42/42、keyboard 28/28 |
-| 抽屉子表（ES 分片/Segment 等） | ✓ | ✓ | 同上 | 无分页；**空态样式待核**（纯文本 vs antd Empty） | detailPanelSort/ResizeContract、真浏览器 |
-| 定义/索引/扫描/对比 | 定义表 ✓；扫描/对比无排序（按设计） | ✓ | 同上 | 无分页；**空态样式待核** | layoutElasticityF1/A1、扫描表实测 |
-| 导出预检明细 | 无排序 | ✓ | 同上（infra-console-layer 已覆盖） | ConsolePager | layoutElasticityA1、resizePagerCensus |
+| 抽屉子表（ES 分片/Segment 等） | ✓ | ✓ | 同上 | 无分页；空态 ✓ EmptyState compact | detailPanelSort/ResizeContract、panelTests、真浏览器 |
+| 定义/索引/扫描/对比 | 定义表 ✓；扫描/对比无排序（按设计） | ✓ | 同上 | 无分页；空态 ✓（定义/扫描/索引已有 EmptyState 闸门，对比表补 locale） | layoutElasticityF1/A1、扫描表实测 |
+| 导出预检明细 | 无排序 | ✓ | 同上（infra-console-layer 已覆盖） | ConsolePager；空态 ✓ EmptyState compact | layoutElasticityA1、resizePagerCensus |
 | 反查/监听者/MCP 检查器子表 | 自定义行式（非列轨表格，不适用） | 不适用 | 行内排印走 token | n/a | 源码核查（无 ant-table/列轨） |
 
 **防再漏的三条普查（源码派生，不按名单点名）**：`headerSortCensus`（全部 sorter 列必须

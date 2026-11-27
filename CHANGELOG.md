@@ -22,6 +22,8 @@
 - 实测：契约 2656/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、clicks 124/124；
   新页真浏览器：表头 40/12/600/secondary/0.02em、caret 三态 aria asc→desc→null、圆点 24×24、
   预设色 Tag 0、列宽 → +8/右 −8。
+- 子表空态统一：抽屉子表由纯文本改 `EmptyState compact`，对比/导出表补 `locale.emptyText`
+  同款空态（定义/扫描/索引已有 EmptyState 闸门）。
 - 导出预检明细分页并入 `ConsolePager`（原 ad-hoc 每页 8）；新增 `resizePagerCensus`——
   源码派生全部列宽锚宿主必须共享手柄、禁止手写 th 级 separator、分页只允许 `pagination={false}`。
 - 同版并入（并行提交 `bca5cbf5`）：MCP `cloud-api` 只读兜底——aliyun（RocketMQ5 / AMQP）与

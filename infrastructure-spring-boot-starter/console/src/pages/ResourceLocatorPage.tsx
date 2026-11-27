@@ -3453,6 +3453,7 @@ export default function ResourceLocatorPage() {
                   rowKey="name"
                   components={{ header: { cell: defResizeCell } }}
                   pagination={false}
+                  locale={{ emptyText: <EmptyState compact description="暂无数据" /> }}
                   dataSource={diffRows}
                   columns={[
                     {

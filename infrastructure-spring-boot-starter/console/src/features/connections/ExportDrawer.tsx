@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ConsolePager } from '../../components/console/tableKit';
+import EmptyState from '../../components/EmptyState';
 import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
@@ -344,6 +345,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
             dataSource={pagedPreItems}
             scroll={{ x: preScrollX, y: 240 }}
             pagination={false}
+            locale={{ emptyText: <EmptyState compact description="暂无数据" /> }}
             columns={[
               {
                 title: '连接',

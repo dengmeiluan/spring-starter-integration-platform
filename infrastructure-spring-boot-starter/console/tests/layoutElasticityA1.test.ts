@@ -105,6 +105,10 @@ test('R168/R213 导出预检明细表拖拽并入统一手柄：可见手柄 + �
   assert.doesNotMatch(exportDrawer, /role: 'separator'/, 'th 不再自带 separator（语义已在手柄）');
 });
 
+test('导出预检空态与全站同款：EmptyState compact', () => {
+  assert.match(exportDrawer, /locale=\{\{ emptyText: <EmptyState compact description="暂无数据" \/> \}\}/, '空明细应走共享 EmptyState');
+});
+
 test('ExportDrawer 裸 Tag 收编：antd Tag 退场，计数走 tabular-nums', () => {
   assert.ok(!exportDrawer.includes('<Tag'), '裸 antd Tag 应全部收编为 SemanticTag');
   assert.ok(!/\bTag,/.test(exportDrawer.split('\n')[1] ?? ''), 'antd Tag import 应已移除');
