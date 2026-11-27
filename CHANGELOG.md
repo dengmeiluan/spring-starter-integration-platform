@@ -11,6 +11,12 @@
   **生产（prod/prd/production）默认对 qa**、qa 对 uat、uat 对 prod；未标环境回退列表相邻。
 - 单文件对比与整组对比共用同一推断（`groupDiff.suggestRightNamespace`，签名收为
   `{namespaceId, environment}` 行数组）；契约与单测同步（生产→qa、归一、回退、null）。
+- **提示词同步两条新能力**：`infra_compare_config_environments` 现在先要求
+  `list-namespaces` 拿真实 namespaceId 与 environment（生产 id 常不是字面 `prd`，如
+  `intl-prd`；猜错会 CONFIG_NOT_FOUND），并写明生产读取的授权条件与「密码已按策略打码、
+  不要说拿不到值」的口径；`infra_inspect_data_metadata` 在表结构与 topic 分区两处补
+  「跨环境对比加 `environment`，各环境各调一次」（不带环境会族内 fail-over 到别的环境）。
+  提示词 parity 8/8、后端全量 4738/0。
 - 本版因并行会话未提交的排序 WIP 暂缓发布（契约红与本次改动无关）。
 
 ### 安全（2.0.256 生产配置只读口令不再豁免脱敏 · 2026-11-27）

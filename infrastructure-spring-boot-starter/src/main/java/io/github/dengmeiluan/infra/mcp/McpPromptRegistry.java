@@ -164,12 +164,21 @@ public final class McpPromptRegistry {
             String group = value(args, "group", null);
             description = "按 Data ID 对比两套环境的配置差异";
             text = "请用 infra_config_center（action=diff）对比配置："
+                    + (left.startsWith("{{") || right.startsWith("{{")
+                            ? "**先**用 infra_config_center（action=list-namespaces）拿真实 namespaceId 与 "
+                            + "environment 字段——生产命名空间 id 常不是字面「prd」（如 intl-prd / xxx-prd），"
+                            + "不要凭环境名猜 id，猜错会 CONFIG_NOT_FOUND；再按下面参数调用。"
+                            : "")
                     + "leftNamespaceId=" + left + "，rightNamespaceId=" + right + "，"
                     + "leftDataId=" + dataId + "，rightDataId=" + dataId
                     + (group == null ? "" : "，group=" + group) + "。"
                     + "拿到结果后：①先看 paired 字段——paired=false 表示两边没配上对，"
                     + "**绝不能解释成「两边一样」**，而要说明配对失败的原因并建议显式给 rightDataId；"
-                    + "②paired=true 时按 diff 逐条列出差异并判断影响面；③只读取原文，不要尝试写入。";
+                    + "②paired=true 时按 diff 逐条列出差异并判断影响面；③只读取原文，不要尝试写入。"
+                    + "生产侧读取：调用方的 key 必须显式圈 prod 环境且持 "
+                    + "infra:connection:export-production（否则 -32003 并给出授权路径）；"
+                    + "回包已按生产纪律脱敏——密码类一律 ******，回答里不要声称「拿不到值」，"
+                    + "而是说明「密钥按安全策略打码，键名与结构完整」；连接坐标（host/user）按 key 档位可见。";
         } else if (PRODUCTION_RISK.equals(name)) {
             String tool = value(args, "tool", "{{tool}}");
             String action = value(args, "action", "{{action}}");
@@ -217,7 +226,8 @@ public final class McpPromptRegistry {
                     + "读列/索引/DDL，并读 estimatedRows——它是 statistics 目录（MySQL "
                     + "information_schema.TABLE_ROWS / PG pg_class.reltuples）的**采样估算**，"
                     + "回答必须说「约 N 行」并注明口径；estimatedRows 为 null 时答「统计不可得」，"
-                    + "**绝不能说 0 行**；" + nl
+                    + "**绝不能说 0 行**；**跨环境对比时加 environment 参数**（如 qa 与 prod 各调一次——"
+                    + "不带 environment 会在族内自动 fail-over，可能拿到别的环境）；" + nl
                     + "④ 「在哪个实例」直接读 get 的 **locations[]**（environment / instanceId / "
                     + "instanceName / registrationAlias / namespaceId / group / dataId）逐条回答；"
                     + "需要可点链接时：ALIYUN 资源目录与 SELF_HOSTED 集群用 console-link 拿厂商直链；"
@@ -233,7 +243,9 @@ public final class McpPromptRegistry {
                     + "（含各组状态/成员数/堆积）用 infra_resources（action=detail-panels，"
                     + "resourceKey=本 topic）里的「关联消费组」段——最多列 50 组，超限会附截断说明，"
                     + "「没命中」不等于「没有」；单组的分区级明细再走 "
-                    + "infra_resources（action=consumer-group-detail，resourceKey=消费组资源键）；" + nl
+                    + "infra_resources（action=consumer-group-detail，resourceKey=消费组资源键）；"
+                    + "**跨环境对比分区数时给 detail-panels 加 environment**（同一 topic 在 qa 与 prod 的"
+                    + "分区数可以不同，各调一次再比）；" + nl
                     + "⑥ 若是 REDIS：infra_connections（action=redis-key-probe，connectionId+key）"
                     + "只发 EXISTS/TYPE/TTL 三个 O(1) 只读命令——**只回存在性/类型/TTL，不回键值内容**；"
                     + "因此生产连接同样可用（回执会注明「生产只读探测：不读取键值内容」）；"
