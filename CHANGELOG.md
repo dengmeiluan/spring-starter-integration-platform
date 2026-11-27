@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.297 TDMQ 云实例 id 取自主机段 + 生产取证 · 2026-11-28）
+
+- **第二个真缺陷**：2.0.296 把 `source.getInstanceId()`（连接**登记**的 Nacos 实例 `mse-*`）
+  当云实例 id 传给云 API，生产实测 `InvalidParameter: instance does not exist`。
+  新增 `tdmqInstanceId(host)`：只认连接串主机首段（`amqp-5xbxzjrj-sh-…` → `amqp-5xbxzjrj`）；
+  解析不出则如实 PARTIAL，不盲调。
+- 测试：`tdmqInstanceIdComesFromHostHeadNotRegistryInstance` 正负样本 6 条；
+  TDMQ 入库用例把入参三项**钉死**（env / 云实例 id / vhost），防静默漂移。
+- **诚实边界（生产取证，只读）**：`TRABBIT instances` 在 ap-shanghai / ap-guangzhou /
+  ap-beijing / ap-nanjing 四地域均 `TotalCount=0`（成都 UnsupportedRegion）；
+  宿主连接串里的 `amqp-5xbxzjrj` 在本账号下 `instance does not exist` ——
+  **该腾讯账号看不到这条 TDMQ 实例**，故生产 QUEUE 仍为 0，属账号/权限现状而非代码缺陷。
+- 行为对照证据：同一源刷新前 `SOURCE_DISABLED`（旧代码 TDMQ 恒让位）、刷新后
+  `SOURCE_PARTIAL`（云调用已发出）——证明新路径已生效。
+
 ### 修复（2.0.296 腾讯 TDMQ RabbitMQ 队列入库 + 云盘点缺口澄清 · 2026-11-28）
 
 - **实报缺口**：生产来源 308 条全部是 Nacos 配置文本派生（`aliyun-prod` 108 / `tencent-qa` 101 /

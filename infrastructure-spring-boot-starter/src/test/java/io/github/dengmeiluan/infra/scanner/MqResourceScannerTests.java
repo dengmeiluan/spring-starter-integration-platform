@@ -2142,6 +2142,20 @@ public final class MqResourceScannerTests {
                     any(char[].class), anyInt());
         }
 
+        @Test
+        void tdmqInstanceIdComesFromHostHeadNotRegistryInstance() {
+            // 生产实证的两种主机：带地域后缀 / 不带
+            assertEquals("amqp-5xbxzjrj", InfrastructureRabbitMqResourceScanner.tdmqInstanceId(
+                    "amqp-5xbxzjrj-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            assertEquals("amqp-zpqokqwp", InfrastructureRabbitMqResourceScanner.tdmqInstanceId(
+                    "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            // 负样本：非 amqp-* / 无段 / 空
+            assertNull(InfrastructureRabbitMqResourceScanner.tdmqInstanceId(
+                    "rabbit.example.invalid"));
+            assertNull(InfrastructureRabbitMqResourceScanner.tdmqInstanceId("amqp-bare"));
+            assertNull(InfrastructureRabbitMqResourceScanner.tdmqInstanceId(null));
+        }
+
         /**
          * 2026-11-28：TDMQ 主机**不再整段让位**。旧实现这里恒 SOURCE_DISABLED、目录 QUEUE=0；
          * 云名单返回队列名后必须成为 QUEUE 行、批次 SUCCESS，且仍不触碰 management HTTP 面。
@@ -2153,7 +2167,10 @@ public final class MqResourceScannerTests {
             RabbitMqCatalogDataPlane dataPlane = mock(RabbitMqCatalogDataPlane.class);
             io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudInventory =
                     mock(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class);
-            when(cloudInventory.listQueues(anyString(), anyString(), anyString(), any()))
+            // 云实例 id 必须来自主机首段（amqp-zpqokqwp），不是登记实例 mse-*
+            // 入参三项都钉死：环境随 source、实例取自主机首段、vhost 透传——防未来静默漂移。
+            // source(provider) 的默认环境是 dev（见 source() 构造），不是 uat。
+            when(cloudInventory.listQueues(eq("dev"), anyString(), eq("amqp-zpqokqwp"), eq("/")))
                     .thenReturn(Arrays.asList("order-created", "order-paid"));
             InfrastructureSource source = source(InfrastructureProviderType.NACOS);
             when(resolver.withResolvedConnection(any(), any())).thenAnswer(invocation -> {
@@ -2171,11 +2188,12 @@ public final class MqResourceScannerTests {
                         "dm", SecretState.AVAILABLE, "SUCCESS", null,
                         safe, secrets, Collections.emptyMap()));
             });
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("infraCloudQueueTestStub", cloudInventory);
             InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
                     gateway, policy(), resolver, dataPlane, new InfrastructureModuleProperties(),
-                    new org.springframework.beans.factory.support.DefaultListableBeanFactory() {{
-                        registerSingleton("cloudQueue", cloudInventory);
-                    }}.getBeanProvider(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class));
+                    factory.getBeanProvider(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class));
 
             InfrastructureScanBatch deep = scanner.scan(source,
                     new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.QUEUE)));

@@ -211,13 +211,22 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                             + "inventory not assembled sourceKey={}", source.getSourceKey());
                                     return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
                                 }
+                                // 2026-11-28 真缺陷：source.getInstanceId() 是**连接登记**的 Nacos 实例
+                                // （mse-*），不是云实例。拿它调云 API 必回 instance does not exist。
+                                // 云实例 id 只在连接串主机名首段（amqp-xxxx.…tencenttdmq.com）。
+                                String cloudInstanceId = tdmqInstanceId(host);
+                                if (cloudInstanceId == null) {
+                                    log.warn("[RABBITMQ-DEEP-SCAN] Tencent TDMQ host 无实例段 host={} "
+                                            + "sourceKey={}", host, source.getSourceKey());
+                                    return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
+                                }
                                 List<String> cloudQueues = cloudQueueInventory.listQueues(
                                         source.getEnvironment(), source.getRegionId(),
-                                        source.getInstanceId(), fields.get("virtualHost"));
+                                        cloudInstanceId, fields.get("virtualHost"));
                                 log.info("[RABBITMQ-DEEP-SCAN] Tencent TDMQ via cloud-api queues={} "
-                                                + "sourceKey={} instance={}",
+                                                + "sourceKey={} cloudInstance={} (registryInstance={})",
                                         cloudQueues.size(), source.getSourceKey(),
-                                        source.getInstanceId());
+                                        cloudInstanceId, source.getInstanceId());
                                 if (cloudQueues.isEmpty()) {
                                     return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
                                 }
@@ -300,9 +309,8 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
     /**
      * Tencent TDMQ instances advertise RabbitMQ-compatible AMQP endpoints but do
      * not expose the standard management HTTP API ({@code /api/queues}). Deep
-     * enumeration would hang against the conventional 15672/15671 port, so those
-     * sources stay instance-only instead of pretending to fail closed after a
-     * connection timeout.
+     * enumeration over 15672/15671 would hang, so QUEUE 走云 OpenAPI（见上），
+     * 交换机/绑定在云侧无对应读接口时如实缺席。
      */
     private static boolean isTencentTdmq(String host) {
         if (host == null || host.trim().isEmpty()) {
@@ -312,6 +320,32 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         return value.contains(".amqp.tencenttdmq.com")
                 || value.startsWith("amqp-")
                 || value.startsWith("amqps-");
+    }
+
+    /**
+     * 从 TDMQ 主机名首段取**云实例 id**（{@code amqp-5xbxzjrj-sh-…} → {@code amqp-5xbxzjrj}）。
+     *
+     * <p>不能用 {@code source.getInstanceId()}：那是连接登记所在的 Nacos 实例（{@code mse-*}），
+     * 拿它调云 API 会被判 {@code instance does not exist}（2026-11-28 生产实证）。</p>
+     */
+    static String tdmqInstanceId(String host) {
+        if (host == null) {
+            return null;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        int dot = value.indexOf('.');
+        String head = dot > 0 ? value.substring(0, dot) : value;
+        if (!head.startsWith("amqp-") && !head.startsWith("amqps-")) {
+            return null;
+        }
+        // amqp-<8 位实例码>-<地域>-<更长后缀>：实例码后紧跟 '-' + 地域段
+        int first = head.indexOf('-');
+        int second = head.indexOf('-', first + 1);
+        if (first < 0 || second < 0) {
+            return null;
+        }
+        String id = head.substring(0, second);
+        return id.length() > "amqp-".length() ? id : null;
     }
 
     private void appendStrings(

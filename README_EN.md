@@ -65,7 +65,7 @@ npm run design-review:sheet           # one contact sheet + per-shot geometry as
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.296.RELEASE</version>
+    <version>2.0.297.RELEASE</version>
 </dependency>
 ```
 
@@ -95,7 +95,7 @@ strings to your roles.
 
 | Directory | Coordinates | State |
 |---|---|---|
-| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.296.RELEASE` | Active |
+| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.297.RELEASE` | Active |
 
 **Layout convention: sibling directories, no cross-references.** There is no aggregating Maven pom at the
 repository root; each starter is a top-level directory whose pom inherits `spring-boot-starter-parent`

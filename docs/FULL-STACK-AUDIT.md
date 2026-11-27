@@ -2578,3 +2578,22 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - **诚实边界**：本仓未登记腾讯云盘点 provider（`aliyun-sources` 在宿主为 `{}`），
   因此来源层「云实例清单」仍为空；本次修的是「已有 MQ 源深扫时队列能入库」这一段。
   要把云实例盘点接成来源，需要 `tencent-sources` 配置项 + 供应商，属下一步。
+
+**TDMQ 队列入库的第二个真缺陷：云实例 id 取错（2.0.297 · 2026-11-28）**
+
+- **生产现象**：2.0.296 上线后 QUEUE 仍为 0；刷新 uat/tencent RABBITMQ 源返回
+  `SOURCE_PARTIAL`（2 源全失败）。
+- **定位**（只读探针，非猜测）：
+  - 该源连接串主机 = `amqp-5xbxzjrj-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com`；
+  - 但连接行 `instanceId = mse-95a386b0`（Nacos **登记**实例，providerType=TENCENT_MSE）；
+  - 2.0.296 把后者当云实例 id → `DescribeRabbitMQServerlessQueues` 回
+    `InvalidParameter: instance does not exist`。
+- **修法**：`tdmqInstanceId(host)` 只取主机首段（`amqp-<8位>-<region>-…`）；取不到即 PARTIAL。
+  测试把 env/实例/vhost 三项入参钉死。
+- **行为对照（同一源刷新前后）**：`SOURCE_DISABLED` → `SOURCE_PARTIAL` ——
+  旧代码 TDMQ 分支恒让位，新代码云调用确实发出。
+- **诚实边界**：`TRABBIT instances` 四地域全 0、`amqp-5xbxzjrj` 在本账号
+  `instance does not exist` —— 该账号看不到此 TDMQ 实例。QUEUE 仍为 0 是**账号/权限现状**，
+  不是代码缺陷；换有权限的账号或登记该实例所属账号凭据后即可产出。
+- 仍缺（下一步）：云实例盘点来源为空（`aliyun-sources: {}`、无 `tencent-sources`），
+  资源 `locations` 仍全部指向 `mse-*` 登记实例而非承载实例。
