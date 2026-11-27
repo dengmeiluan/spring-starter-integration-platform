@@ -1791,6 +1791,21 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   半成品打进包——本次在**独立 git worktree（HEAD）** 构建部署（node_modules junction），
   核 `BOOT-INF=0` + console 入口后 pin 发布；宿主回读 starter **2.0.257**。worktree 已移除。
 
+**2.0.260 上线验证 + 「页面请求可取消」覆盖清单（线上 `20261127.095404-dcc33b6` · 2026-11-27 09:5x）**
+
+- **新增可取消面**：连接详情「同源资源/同源配置」（`related-resources` / `related-configs`）与
+  资源「配置定义」页签（`topic-config` / `index-mapping` / `consumer-group-detail`）——
+  此前只有序号守卫（丢弃响应），请求仍在后台跑完。
+- **生产实测**：TOPIC 资源点「配置定义」→ 关抽屉 → `topic-config` **net::ERR_ABORTED**；
+  同款（预览站）对 `related-resources`、`table-metadata`、`detail-panels` 逐一验证；
+  **负控**：禁用 unmount abort / 删 API signal → 契约红，恢复 → 绿。
+- **当前覆盖（页面侧）**：内容全量扫描（手动取消）、换页中断慢导出、资源详情
+  table-metadata/detail-panels、配置定义三端点、连接详情同源反查、配置原文/历史 diff。
+  契约 `detailRequestCancelContract` **5 条**。
+- **发布纪律复验**：2.0.259 被并行会话先传（400）→ 按规则顺延 2.0.260；主树有并行 CSS
+  WIP 使样式契约 3 红（与本次无关），在**干净 worktree** 验证 HEAD 契约 **2611/0/1** 后
+  以 worktree 构建部署，`BOOT-INF=0` + console 入口核对通过；宿主回读 starter 2.0.260。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
