@@ -111,10 +111,13 @@ public class InfrastructureResourceCloudDetailService {
         // 逐个试必然全灭。此处先按 topic 反查承载它的云实例（只读、有界、带缓存），
         // 命中后直接拿到真实位点；未命中则快速诚实失败，不再白跑五个候选。
         boolean explicitTopic = !blank(topic);
-        if (topicName != null && topicLocator != null && !looksLikeCloudInstance(loc.getInstanceId())
-                && ("TOPIC".equals(resourceType) || explicitTopic)) {
+        boolean consumerOnly = "CONSUMER_GROUP".equals(resourceType) && !explicitTopic && !blank(groupName);
+        if (topicLocator != null && !looksLikeCloudInstance(loc.getInstanceId())
+                && (consumerOnly || (topicName != null && ("TOPIC".equals(resourceType) || explicitTopic)))) {
             try {
-                Map<String, Object> located = topicLocator.locate(topicName, loc.getRegionId());
+                Map<String, Object> located = consumerOnly
+                        ? topicLocator.locateConsumer(groupName, loc.getRegionId())
+                        : topicLocator.locate(topicName, loc.getRegionId());
                 out.put("locate", located);
                 if (Boolean.TRUE.equals(located.get("found"))) {
                     Map<String, Object> resolvedArgs = new LinkedHashMap<String, Object>();
@@ -123,8 +126,12 @@ public class InfrastructureResourceCloudDetailService {
                     resolvedArgs.put("environment", env == null ? "" : env);
                     resolvedArgs.put("limit", 20);
                     resolvedArgs.put("offset", 0);
-                    resolvedArgs.put("topic", topicName);
-                    if (groupName != null) {
+                    if (consumerOnly) {
+                        resolvedArgs.put("groupId", groupName);
+                    } else if (topicName != null) {
+                        resolvedArgs.put("topic", topicName);
+                    }
+                    if (!consumerOnly && groupName != null) {
                         resolvedArgs.put("groupId", groupName);
                     }
                     Map<String, Object> result = cloud.query((String) located.get("provider"),

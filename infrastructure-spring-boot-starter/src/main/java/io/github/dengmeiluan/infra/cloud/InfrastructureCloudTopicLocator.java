@@ -59,9 +59,21 @@ public class InfrastructureCloudTopicLocator {
 
     /** 定位结果；found=false 时 scanned 是「参与尝试的实例数」，用于区分「确定不存在」与「预算内没扫完」。 */
     public Map<String, Object> locate(String topic, String preferredRegion) {
+        return locateWith(topic, preferredRegion, "topic-detail", "topic");
+    }
+
+    /**
+     * 消费组反查（同一套有界并行+缓存）：resourceKey 语义是 CONSUMER_GROUP 时按组名找承载实例，
+     * 命中后 consumer-detail 即可拿位点；组名与 topic 名通常不同，不能复用 topic 反查。
+     */
+    public Map<String, Object> locateConsumer(String groupId, String preferredRegion) {
+        return locateWith(groupId, preferredRegion, "consumer-detail", "consumer-group");
+    }
+
+    private Map<String, Object> locateWith(String rawName, String preferredRegion, String operation, String kind) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("topic", topic);
-        if (topic == null || topic.trim().isEmpty()) {
+        out.put("topic", rawName);
+        if (rawName == null || rawName.trim().isEmpty()) {
             out.put("found", Boolean.FALSE);
             out.put("code", "TOPIC_REQUIRED");
             return out;
@@ -72,8 +84,9 @@ public class InfrastructureCloudTopicLocator {
             out.put("code", "CLOUD_SERVICE_NOT_ASSEMBLED");
             return out;
         }
-        String name = topic.trim();
-        String cacheKey = name + "|" + (preferredRegion == null ? "" : preferredRegion.trim().toLowerCase(Locale.ROOT));
+        String name = rawName.trim();
+        String cacheKey = kind + "|" + name + "|"
+                + (preferredRegion == null ? "" : preferredRegion.trim().toLowerCase(Locale.ROOT));
         Hit cached = hitCache.get(cacheKey);
         if (cached != null && !cached.isExpired()) {
             return cached.toMap();
@@ -87,7 +100,7 @@ public class InfrastructureCloudTopicLocator {
                 List<String> instances = instances(cloud, region, product, deadline);
                 List<Future<Map<String, Object>>> futures = new ArrayList<Future<Map<String, Object>>>();
                 for (final String instanceId : instances) {
-                    futures.add(pool.submit(() -> tryOne(cloud, region, product, instanceId, name)));
+                    futures.add(pool.submit(() -> tryOne(cloud, region, product, instanceId, name, operation)));
                 }
                 for (Future<Map<String, Object>> future : futures) {
                     long remaining = deadline - System.currentTimeMillis();
@@ -118,7 +131,8 @@ public class InfrastructureCloudTopicLocator {
         Map<String, Object> miss = new LinkedHashMap<String, Object>();
         miss.put("topic", name);
         miss.put("found", Boolean.FALSE);
-        miss.put("code", timedOut ? "TOPIC_LOCATE_BUDGET_EXCEEDED" : "TOPIC_NOT_FOUND");
+        miss.put("code", timedOut ? "TOPIC_LOCATE_BUDGET_EXCEEDED"
+                : ("consumer-group".equals(kind) ? "CONSUMER_GROUP_NOT_FOUND" : "TOPIC_NOT_FOUND"));
         miss.put("scanned", scanned);
         miss.put("ms", System.currentTimeMillis() - started);
         hitCache.put(cacheKey, new Hit(miss, System.currentTimeMillis() + MISS_TTL_MS));
@@ -175,15 +189,15 @@ public class InfrastructureCloudTopicLocator {
         return ids;
     }
 
-    /** 命中判定用 topic-detail 直接问，不拉全量 topic 清单（1 实例 1 次调用）。 */
+    /** 命中判定用 detail 直接问（1 实例 1 次调用），不拉全量清单。 */
     private Map<String, Object> tryOne(InfrastructureCloudMetadataService cloud, String region, String product,
-                                       String instanceId, String topic) {
+                                       String instanceId, String name, String operation) {
         Map<String, Object> args = new LinkedHashMap<String, Object>();
         args.put("region", region);
         args.put("instanceId", instanceId);
-        args.put("topic", topic);
+        args.put("consumer-detail".equals(operation) ? "groupId" : "topic", name);
         try {
-            Map<String, Object> result = cloud.query("aliyun", product, "topic-detail", args);
+            Map<String, Object> result = cloud.query("aliyun", product, operation, args);
             if (result.get("code") != null || result.get("available") == Boolean.FALSE) {
                 return null;
             }

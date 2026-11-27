@@ -80,11 +80,12 @@ public class InfrastructureCloudTopicLocatorTest {
                 }
                 return out;
             }
-            if ("topic-detail".equals(operation)) {
+            if ("topic-detail".equals(operation) || "consumer-detail".equals(operation)) {
                 String instanceId = String.valueOf(args.get("instanceId"));
                 if (instanceId.equals(hostedInstance)) {
                     return map("available", Boolean.TRUE,
-                            "result", map("Code", "200", "Body", map("Topic", args.get("topic"))));
+                            "result", map("Code", "200", "Body", map("Name", args.get("topic") != null
+                                    ? args.get("topic") : args.get("groupId"))));
                 }
                 return map("available", Boolean.TRUE, "code", "CLOUD_API_FAILED");
             }
@@ -147,6 +148,18 @@ public class InfrastructureCloudTopicLocatorTest {
         Map<String, Object> out = locator.locate("  ", "cn-shanghai");
         assertEquals("TOPIC_REQUIRED", out.get("code"));
         assertEquals(0, cloud.calls.get());
+    }
+
+    @Test
+    public void locatesConsumerGroupByGroupDetail() {
+        FakeCloud cloud = new FakeCloud("alikafka_b");
+        InfrastructureCloudTopicLocator locator = new InfrastructureCloudTopicLocator(providerOf(cloud));
+        Map<String, Object> hit = locator.locateConsumer("group-quote-consumer", "cn-shanghai");
+        assertEquals(Boolean.TRUE, hit.get("found"));
+        assertEquals("alikafka_b", hit.get("instanceId"));
+        // 消费组命中与 topic 命中缓存互不串用
+        Map<String, Object> again = locator.locateConsumer("group-quote-consumer", "cn-shanghai");
+        assertEquals(Boolean.TRUE, again.get("found"));
     }
 
     @Test

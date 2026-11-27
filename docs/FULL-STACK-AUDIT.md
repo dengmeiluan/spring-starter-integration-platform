@@ -2388,3 +2388,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 顺带发现（待修）：`#/resource-locator?source=...` 这种「query 写在 hash 里」的直载会被
   ConsoleApp 的 `currentHash()` 判成未知路由并回落连接中心（query 必须放在 `location.search`）。
   从门户进入不受影响；深链规范需在下一版归一化。
+
+**深链归一化 + 消费组反查 + 两道真机门禁（2.0.288/2.0.289）**
+
+- `currentHash()` 先按第一个 `?` 拆 hash：路由键照常匹配，hash 内 query 迁到 `location.search`
+  （幂等 replaceState），页面只读 search 的老契约不变；未知路由不再吞筛选。
+  真浏览器（flat-preview）：`#/resource-locator?source=src_demo_alpha` 直达资源页并渲染
+  `来源：src_demo` 回声条，点「清除全部筛选」后条带消失（2909s 轮次实测）。
+- 消费组反查：`locateConsumer(groupId)` 复用同一有界并行/缓存管线，按 `consumer-detail` 逐实例试；
+  `cloud-detail` 对 CONSUMER_GROUP 资源（无显式 topic）走该路径，命中后标 `resolvedBy=topic-scan`。
+  线上实测（2.0.289，资源 `ae6466bf…`）：`found=true, provider=aliyun, product=ALIKAFKA,
+  instanceId=alikafka_pre-cn-2r42i01eu007, scanned=1, available=true`（consumer-groups 返回 code=200）。
+- 门禁：跨页表格一致性 **34/34**（新构建）；生产 2s 门禁 **45/45**（2.0.288 线上，预算 2000ms：
+  抽屉 429/158/215ms、API 41–546ms）；全量 clean test **4770/0/6 skipped**（新增消费组反查用例）。
