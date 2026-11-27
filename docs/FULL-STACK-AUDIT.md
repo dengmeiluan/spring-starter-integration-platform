@@ -2099,6 +2099,10 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **恢复后的能力复核（13:2x）**：`verify:host-mcp-actions` 在恢复的 2.0.268 上 **46/46**——
   写六动作全 `allow-write=false`、`topic-config`（ROCKETMQ）走异步终态带 reasonCode、
   KAFKA 同动作同步 200 真值；prod-pages **38/38**（含新三项收起/展开/再收起）。
+- **2.0.269 终态（13:24 并行会话发布，线上 jar 内嵌 starter 2.0.269）**：本仓复跑
+  `verify:host-mcp-actions` **46/46**、prod-pages **42/42**（38 项之上新增：生产视口往返
+  CLS≤0.1 实测 **0**、往返后首行同几何 351→351、加载期 CLS connections **0.0147** /
+  resource-locator **0.0261**）；服务出的 `ResourceLocatorPage-*.js` 含「展开明细」且无旧串。
 
 **全站表头普查（2.0.269 · 2026-11-27 抽屉/定义表排序 + 排印二次收口）**
 
