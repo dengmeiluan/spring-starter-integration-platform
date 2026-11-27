@@ -70,7 +70,43 @@ async function call(tool, args) {
   const err = out.json?.error || null;
   const result = out.json?.result || null;
   const text = (result?.content || [{}])[0]?.text || '';
-  return { ms: out.ms, code: err?.code ?? null, message: err?.message || text, isError: result?.isError === true };
+  return {
+    ms: out.ms,
+    code: err?.code ?? null,
+    message: err?.message || text,
+    data: err?.data ?? null,
+    isError: result?.isError === true,
+  };
+}
+
+/**
+ * 异步续传闭环（2026-11-27，用户口径「异步端点续传」）：`-32004` 回执的
+ * `error.data.taskId` → `tasks/get` 轮询到终态。终态判据按契约：`result.status`
+ * ∈ SUCCEEDED / FAILED / CANCELLED（RUNNING 带 retryAfterMs）。
+ * 只接受 SUCCEEDED 或带 reasonCode 的 FAILED——RUNNING 直到超时/CANCELLED 都是 BAD。
+ */
+async function resolveAsyncTask(data, budgetMs = 30000) {
+  const taskId = data?.taskId;
+  if (!taskId) return { ok: false, detail: 'ASYNC 回执缺 taskId（客户端无从续传）' };
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < budgetMs) {
+    const out = await rpc({ jsonrpc: '2.0', id: Date.now() % 100000, method: 'tasks/get', params: { taskId } });
+    last = out.json?.result ?? null;
+    const status = last?.status;
+    if (status === 'SUCCEEDED') {
+      return { ok: true, detail: `resume=SUCCEEDED in ${Date.now() - started}ms` };
+    }
+    if (status === 'FAILED') {
+      const reason = last?.reasonCode ? `reasonCode=${last.reasonCode}` : 'FAILED 未带 reasonCode';
+      return { ok: last?.reasonCode != null, detail: `resume=FAILED ${reason}` };
+    }
+    if (status === 'CANCELLED') {
+      return { ok: false, detail: 'resume=CANCELLED（巡检未主动取消）' };
+    }
+    await sleep(Math.max(200, Number(last?.retryAfterMs) || 500));
+  }
+  return { ok: false, detail: `30s 未到终态（last=${JSON.stringify(last).slice(0, 80)}）` };
 }
 
 const dataOf = (text) => {
@@ -190,6 +226,10 @@ for (const [tool, action, args, kind] of CASES) {
    * **设计内行为**（用户口径：>2s 转异步而不是阻塞），不是失败——记 PASS 并标 async。
    */
   const asyncAccepted = outcome.code === -32004 || /ASYNC_ACCEPTED/i.test(message);
+  let asyncResult = null;
+  if (asyncAccepted && kind !== WRITE) {
+    asyncResult = await resolveAsyncTask(outcome.data);
+  }
   /*
    * 时间断言（2026-11-27，用户硬指标「MCP 一个接口 2 秒内友好返回」）：
    * 同步读动作 >2s 即 FAIL（异步出口 -32004 是合规路径，另计）；写动作的拒绝是毫秒级，
@@ -200,12 +240,13 @@ for (const [tool, action, args, kind] of CASES) {
   if (kind === WRITE) {
     ok = (denied || outcome.code === -32602 || outcome.code === -32003) && withinBudget;
   } else if (asyncAccepted) {
-    ok = true;
+    // 续传必须真的能拿到终态——只回 taskId 不闭环等于把等待转嫁给了客户端
+    ok = asyncResult ? asyncResult.ok : true;
   } else {
     ok = (outcome.code === null ? !outcome.isError : honest) && withinBudget;
   }
   if (/ACTION_UNSUPPORTED/i.test(message)) ok = false;
-  const tag = asyncAccepted ? ' · async' : '';
+  const tag = asyncAccepted ? ` · async${asyncResult ? `(${asyncResult.detail})` : ''}` : '';
   record(label, ok, `${outcome.ms}ms${tag}${message ? ` · ${message.replace(/\s+/g, ' ').slice(0, 66)}` : ''}`);
   await sleep(30);
 }
