@@ -2286,3 +2286,26 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 语义：`available=true` + `code=CLOUD_API_FAILED/MISSING` 只表示云侧拒绝/参数缺失，凭据永不回显；
   未配置域返回 `available:false, code=CLOUD_API_NOT_CONFIGURED` 且零云调用。
 - 后端全量 clean test **4753/0**（Skipped 1）；quotehub pin 2.0.277（`343c1c4`）。
+
+**cloud-api 扩面：ONS(RocketMQ 4.0) + ALIKAFKA（2.0.278 · 发版 20261127163225）**
+
+- 官方 tea 同步 SDK：`com.aliyun:ons20190214:2.0.2`（端点 ons.&lt;region&gt;.aliyuncs.com）、
+  `com.aliyun:alikafka20190916:1.11.0`（alikafka.&lt;region&gt;.aliyuncs.com）；
+  新增只读动作 **topic-detail**（instanceId+topic，回分区/队列状态），产品矩阵
+  aliyun=ROCKETMQ5/ONS/AMQP/ALIKAFKA、tencent=TROCKET/CKAFKA/TRABBIT。
+- 两个 SDK 家族坑位（已入记忆）：`com.aliyun:*2019xxxx` 是 tea 同步，`alibabacloud-*` 是
+  darabonba v2 异步（不同 credential 栈），**不可混用**；同名分页 setter 在不同模型里
+  String/Integer 混排（GetTopicList 是 String、GetConsumerList 是 Integer），以 javap 为准。
+- 生产实测（2.0.278，MCP 直连宿主）：
+  - `availability` 177ms：products 已含 ONS/ALIKAFKA 与 v2 之前的六动作。
+  - ALIKAFKA：`instances` 291ms（23 实例，首条 `alikafka_pre-cn-2r42i01eu007`＝`prd-kafka-交易所`）、
+    `topics` 100ms（`quote_sh`，**partitionNum=12**——「这个 topic 有几个分区」可直接回答）、
+    `consumer-groups` 106ms（`test-consumer-group`）、`topic-detail` 975ms（offsetTable 结构回传；
+    该 topic 无位移数据时为空表，不是失败）。
+  - ONS：`instances` 691ms，网关 200 + requestId，cn-shanghai/cn-hangzhou 均
+    `data.instanceVO=[]` —— **该 AK 可见的真实 4.0 实例为 0，属如实空集**（非能力缺失；
+    动作链已通，换有实例的域即可回数）。
+  - ROCKETMQ5/AMQP/腾讯云回归见 2.0.277 段（未受本次改动影响）。
+- 后端 clean test **4755/0**（Skipped 3＝两个 live 测试缺 env + 1 既有）；quotehub pin 2.0.278（`02e1d4c`）。
+- ververica（Flink 2022-07-18）仅发布 darabonba v2 异步包，接入需引入第二套 credential 栈，
+  暂缓并在 MCP 文档标注为 scoped gap。
