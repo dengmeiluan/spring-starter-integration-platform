@@ -122,10 +122,31 @@ const ANT_THEME = {
 
 export default function ConsoleApp() {
   // 手改未知 hash（如 #/connecton）：渲染连接页但导航高亮为空，URL 与视图长期脱钩——
-  // 归一到合法路由
+  // 归一到合法路由。
+  // 2026-11-27：部分外部/AI 深链把筛选写在 hash 里（`#/resource-locator?source=x`）。
+  // 路由键不含 query，旧实现整串不命中 → 回落连接中心且筛选全丢。这里把 hash 内
+  // query 迁到 location.search（页面只读 search），hash 只留路由键；幂等 replaceState。
   const currentHash = () => {
-    const value = window.location.hash || '#/connections';
-    return Object.prototype.hasOwnProperty.call(ROUTES, value) ? value : '#/connections';
+    const raw = window.location.hash || '#/connections';
+    const split = raw.indexOf('?');
+    const base = split >= 0 ? raw.slice(0, split) : raw;
+    const inline = split >= 0 ? raw.slice(split + 1) : '';
+    const route = Object.prototype.hasOwnProperty.call(ROUTES, base) ? base : '#/connections';
+    if (inline) {
+      const merged = new URLSearchParams(window.location.search);
+      new URLSearchParams(inline).forEach((value, key) => {
+        if (!merged.has(key)) {
+          merged.set(key, value);
+        }
+      });
+      const search = merged.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${search ? `?${search}` : ''}${route}`,
+      );
+    }
+    return route;
   };
   const [hash, setHash] = useState(currentHash);
   const [spineCollapsed, setSpineCollapsed] = useState<boolean>(() => {
