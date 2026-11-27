@@ -2001,3 +2001,13 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **构建证据**：聚焦测试 37/0（含 `configWritePermissionGrantsAllowWrite`）；
   后端全量 **4741/0/0/0**；jar `BOOT-INF`=0；从 nexus 重新解析 2.0.266 后 `javap`
   复核 `McpKeyPermissions` 常量池含 5 个写权限串。临时 key 三把（nw1/nw2/nw3）全部撤销。
+- **上线后闭环复验（线上 `20261127.115914`，同一批临时 key，全部已撤销）**：
+  - `verify:prod-pages` **35/35**（六页 ×1440/390、两档详情抽屉、刷新陈旧五断言、8 条 API）；
+  - `verify:host-mcp-actions` **46/46**：配置写三动作全部 `FORBIDDEN allow-write=false`（只读巡检 key，
+    底线保持）；唯一异步项 `topic-config`（ROCKETMQ 两条 topic）→ `-32004` → `tasks/get`
+    `FAILED/TOOL_FAILED`，报文含 `SOURCE_PARTIAL` 原文（**已知限制**：ROCKETMQ broker 级配置文本
+    不可得，队列/消费者走 `detail-panels`）；同一动作对 KAFKA topic **同步 200** 带真实
+    cleanup.policy/retention（三 topic 对照，非回归）；
+  - 生产**在飞取消**实测：ROCKETMQ `topic-config` → `-32004 taskId` →
+    `notifications/cancelled` **HTTP 202 / 23ms** → `tasks/get` **CANCELLED / 92ms**
+    （此前该门禁因「全部 ≤2s 无异步可取消」记 SKIP，本轮强制慢调用补齐）；
