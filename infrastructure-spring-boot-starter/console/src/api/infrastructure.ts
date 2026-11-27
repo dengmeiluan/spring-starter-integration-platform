@@ -1870,3 +1870,20 @@ export function queryCloudMetadata(params: CloudQueryParams) {
     suppressGlobalError: true,
   });
 }
+
+/** 资源级实时数据（资源抽屉「实时」卡）：resourceKey → 云坐标 → 厂商 OpenAPI 实时位点。 */
+export interface ResourceCloudDetailParams {
+  operation?: string;
+  topic?: string;
+  groupId?: string;
+  provider?: string;
+  product?: string;
+  environment?: string;
+}
+
+export function fetchResourceCloudDetail(resourceKey: string, params: ResourceCloudDetailParams = {}) {
+  return request.get<unknown, Record<string, unknown>>('/infrastructure/cloud/resource-detail', {
+    params: { resourceKey, ...params },
+    suppressGlobalError: true,
+  });
+}

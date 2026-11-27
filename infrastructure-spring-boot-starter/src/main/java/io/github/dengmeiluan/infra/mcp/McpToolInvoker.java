@@ -255,6 +255,15 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.cloudMetadataService = cloudMetadataService;
     }
 
+    /** 资源级实时数据（2026-11-27）：已入库 TOPIC/消费组 → 云 OpenAPI 位点；REST 抽屉同链。 */
+    private io.github.dengmeiluan.infra.cloud.InfrastructureResourceCloudDetailService resourceCloudDetailService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceCloudDetailService(
+            io.github.dengmeiluan.infra.cloud.InfrastructureResourceCloudDetailService resourceCloudDetailService) {
+        this.resourceCloudDetailService = resourceCloudDetailService;
+    }
+
     /**
      * detail-panels 复用窗口的属性接线（软注入，判例同上方 setter）：宿主未提供属性对象时
      * 保留静态默认 15s。值 &lt;=0 = 关闭缓存（每次实时读中间件）。
@@ -1035,6 +1044,27 @@ public class McpToolInvoker implements McpToolDispatcher {
                                 });
                     }
                 });
+            }
+            /*
+             * 2026-11-27 资源级实时数据（infra_resources.cloud-detail）：resourceKey → 资源目录里的
+             * 云坐标（regionId/instanceId/环境）→ 厂商 OpenAPI 实时 Topic/消费组/位点。
+             * 厂商/产品未指定时按候选表逐个试（attempts 留证）；无云坐标不发起云调用。只读。
+             */
+            if ("cloud-detail".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                if (resourceCloudDetailService == null) {
+                    throw McpException.forbidden(
+                            "资源级云实时数据未装配：infrastructure.enabled=false 时该动作不可用");
+                }
+                final String resourceKey = requireResourceKeyArg(args);
+                try {
+                    return resourceCloudDetailService.detail(
+                            resourceKey, str(args, "operation"), str(args, "topic"), str(args, "groupId"),
+                            str(args, "provider"), str(args, "product"), str(args, "environment"),
+                            resourceScope(principal));
+                } catch (IllegalArgumentException e) {
+                    throw McpException.invalidParams(e.getMessage());
+                }
             }
             if ("detail-panels".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
@@ -5037,6 +5067,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.detail-panels",
                 "resourceKey", "environment");
+        registerKnownArguments(known, "infra_resources.cloud-detail",
+                "resourceKey", "operation", "topic", "groupId", "provider", "product", "environment");
         // 2026-11-21 波9 W-J2（registry 欠账回收）：资源只读探针族三支——与 REST
         // POST /resource-locator/{verify,live-search,console-link} 的 body 字段同名同义。
         // 只读动作一概不收 confirm（与详情面板族同款 fail-closed）。

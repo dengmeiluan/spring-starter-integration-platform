@@ -146,10 +146,13 @@ public class McpToolRegistry {
                         + "**本控制台资源详情深链**（…?resourceKey=…），未配置则如实报 "
                         + "CONSOLE_LINK_UNAVAILABLE——回答「在哪个实例」请用 get 返回的 locations[]"
                         + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
-                        + "三个动作都是只读探针：不吃 allow-write、不收 confirm。",
+                        + "三个动作都是只读探针：不吃 allow-write、不收 confirm。"
+                        + "cloud-detail（只读，2026-11-27）把已入库 TOPIC/消费组资源接到厂商 OpenAPI 实时位点："
+                        + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-detail/"
+                        + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。",
                 Arrays.asList("search", "get", "refresh-single", "refresh-stale", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
-                        "index-mapping", "detail-panels",
+                        "index-mapping", "detail-panels", "cloud-detail",
                         "verify", "live-search", "console-link"), false,
                 resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",

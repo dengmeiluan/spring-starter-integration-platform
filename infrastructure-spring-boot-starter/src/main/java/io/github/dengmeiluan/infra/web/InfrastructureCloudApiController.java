@@ -1,17 +1,24 @@
 package io.github.dengmeiluan.infra.web;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
+import io.github.dengmeiluan.infra.cloud.InfrastructureResourceCloudDetailService;
 import io.github.dengmeiluan.infra.common.Result;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -26,10 +33,55 @@ import java.util.Map;
 @RequestMapping("/api/infrastructure/cloud")
 public class InfrastructureCloudApiController {
 
-    private final InfrastructureCloudMetadataService cloudMetadataService;
+    private static final String VIEW = "infra:resource-locator:view";
+    private static final String CONFIG = "infra:resource-locator:config";
 
-    public InfrastructureCloudApiController(InfrastructureCloudMetadataService cloudMetadataService) {
+    private final InfrastructureCloudMetadataService cloudMetadataService;
+    private final InfrastructureResourceCloudDetailService resourceCloudDetailService;
+
+    public InfrastructureCloudApiController(InfrastructureCloudMetadataService cloudMetadataService,
+                                            InfrastructureResourceCloudDetailService resourceCloudDetailService) {
         this.cloudMetadataService = cloudMetadataService;
+        this.resourceCloudDetailService = resourceCloudDetailService;
+    }
+
+    /**
+     * 资源级实时数据（资源抽屉「实时」卡）：由已入库资源坐标解析 regionId/instanceId/topic，
+     * 厂商/产品未指定时按候选表逐个试（attempts 留证）；无云坐标不发起云调用。
+     */
+    @GetMapping("/resource-detail")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<Map<String, Object>>> resourceDetail(
+            @RequestParam("resourceKey") String resourceKey,
+            @RequestParam(value = "operation", required = false) String operation,
+            @RequestParam(value = "topic", required = false) String topic,
+            @RequestParam(value = "groupId", required = false) String groupId,
+            @RequestParam(value = "provider", required = false) String provider,
+            @RequestParam(value = "product", required = false) String product,
+            @RequestParam(value = "environment", required = false) String environment) {
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(Result.ok(resourceCloudDetailService.detail(
+                            resourceKey, operation, topic, groupId, provider, product, environment, accessScope())));
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
+        }
+    }
+
+    private static InfrastructureAccessScope accessScope() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Collection<? extends GrantedAuthority> authorities = authentication == null
+                ? Collections.<GrantedAuthority>emptyList() : authentication.getAuthorities();
+        return new InfrastructureAccessScope(contains(authorities, VIEW), contains(authorities, CONFIG));
+    }
+
+    private static boolean contains(Collection<? extends GrantedAuthority> authorities, String expected) {
+        for (GrantedAuthority authority : authorities) {
+            if (authority != null && expected.equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @GetMapping("/availability")

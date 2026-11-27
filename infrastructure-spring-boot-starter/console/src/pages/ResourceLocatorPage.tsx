@@ -46,6 +46,7 @@ import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
 import LoadingTopline from '../components/LoadingTopline';
 import { ResourceDetailPanels } from '../components/ResourceDetailPanels';
+import { ResourceCloudLiveSection } from '../components/ResourceCloudLiveSection';
 import { RESOURCE_DEFAULT_COLUMNS, RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs } from '../features/resource-locator/resourceTablePrefs';
 import { buildResourceColumns } from '../features/resource-locator/resourceColumns';
 import { DENSITIES, applyColumnOrder, type Density, type TablePrefs } from '../features/tablePrefs';
@@ -3932,20 +3933,28 @@ export default function ResourceLocatorPage() {
         key: 'panels',
         label: '元信息',
         children: (
-          <ResourceDetailPanels
-            onCopy={copySafeIdentifier}
-            onCopyJson={(json, label) => void copySafeIdentifier(json, label)}
-            onNavigate={navigatePanelTarget}
-            resourceKey={detail.resource.resourceKey}
-            environment={sourceEnvironment}
-            active={detailTabKey === 'panels'}
-            resourceNote={{
-              ownerName: detail.ownerName ?? null,
-              note: detail.note ?? null,
-            }}
-            canEditNote={hasConfigPermission}
-            onNoteSaved={() => { void loadDetail(detail.resource.resourceKey); }}
-          />
+          <>
+            <ResourceDetailPanels
+              onCopy={copySafeIdentifier}
+              onCopyJson={(json, label) => void copySafeIdentifier(json, label)}
+              onNavigate={navigatePanelTarget}
+              resourceKey={detail.resource.resourceKey}
+              environment={sourceEnvironment}
+              active={detailTabKey === 'panels'}
+              resourceNote={{
+                ownerName: detail.ownerName ?? null,
+                note: detail.note ?? null,
+              }}
+              canEditNote={hasConfigPermission}
+              onNoteSaved={() => { void loadDetail(detail.resource.resourceKey); }}
+            />
+            <ResourceCloudLiveSection
+              resourceKey={detail.resource.resourceKey}
+              resourceType={detail.resource.resourceType}
+              environment={sourceEnvironment}
+              active={detailTabKey === 'panels'}
+            />
+          </>
         ),
       });
     }
@@ -3954,7 +3963,7 @@ export default function ResourceLocatorPage() {
   }, [
     actionLoading, columnKeyword, compareErrorCode, compareLoading, compareMetadata, copySafeIdentifier,
     databaseTables, databaseTablesError, databaseTablesLoading,
-    defColWidths, defResizeProps, defSortProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
+    defColWidths, defResizeCell, defResizeProps, defSortProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
     definitionNeedle, definitionView,
     detail, detailTabKey, diffVariantB, goConnections, hasConfigPermission, idxScrollX,
     loadCompareMetadata, loadDatabaseTables, loadDetail,
