@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { ConsolePager } from '../../components/console/tableKit';
 import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
@@ -105,6 +106,14 @@ export function ExportDrawer(props: ExportDrawerProps) {
    * 同 2026-11-22 资源分布抽屉三列表「各自记键」判例。 */
   const { expanded: ddlExpanded, toggle: toggleDdlExpanded } =
     useExpandedPreference('infra.conn.ddlExpanded.v1');
+  /* 2026-11-27 分页统一：预检明细表原 ad-hoc antd Pagination（每页 8）→ ConsolePager（同全站语言）。 */
+  const [prePage, setPrePage] = useState(1);
+  const [prePageSize, setPrePageSize] = useState(8);
+  const preItems = preflight?.items ?? [];
+  const pagedPreItems = useMemo(
+    () => preItems.slice((prePage - 1) * prePageSize, prePage * prePageSize),
+    [preItems, prePage, prePageSize],
+  );
   const preColWidth = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
     widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths);
   /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
@@ -160,6 +169,9 @@ export function ExportDrawer(props: ExportDrawerProps) {
   const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
     .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
+  useEffect(() => {
+    setPrePage(1);
+  }, [preflight]);
   const runItemPreview = async (connectionId: string) => {
     if (!previewTemplateKey || !preflight) {
       return;
@@ -329,9 +341,9 @@ export function ExportDrawer(props: ExportDrawerProps) {
             size="small"
             rowKey="connectionId"
             components={{ header: { cell: preResizeCell } }}
-            dataSource={preflight.items}
+            dataSource={pagedPreItems}
             scroll={{ x: preScrollX, y: 240 }}
-            pagination={preflight.items.length > 8 ? { pageSize: 8, size: 'small' } : false}
+            pagination={false}
             columns={[
               {
                 title: '连接',
@@ -417,6 +429,18 @@ export function ExportDrawer(props: ExportDrawerProps) {
               },
             ]}
           />
+          {preItems.length > 8 ? (
+            <ConsolePager
+              size="small"
+              total={preItems.length}
+              page={prePage}
+              pageSize={prePageSize}
+              onChange={(nextPage, nextSize) => {
+                setPrePage(nextPage);
+                setPrePageSize(nextSize);
+              }}
+            />
+          ) : null}
         </section>
         {previewState.open && (
           <section className="connection-preflight-reasons" aria-label="模板内容预览">
