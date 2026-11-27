@@ -1736,6 +1736,10 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   页签出现 → 下拉值「自动（首个可达）」→ 选项含 `qa/uat` → 选 qa 请求真带
   `...table-metadata?structureVariantId=unfingerprinted&environment=qa`；切回「自动」后
   请求**不带** environment（负控）——「前端设了环境却发不出去」的静默缺陷被排除。
+- **抽屉级环境（2.0.255 上线实测）**：「来源环境」从表结构页签提升为抽屉级，元信息 tab
+  同步跟随。生产真浏览器：选 `uat` → 表结构 `table-metadata?structureVariantId=..&environment=uat`；
+  切「元信息」→ `detail-panels?environment=uat`；停在元信息切环境 → 重新拉取且不复用旧环境
+  数据（缓存键 `resourceKey|environment`）。同抽屉两 tab 不再各自看到不同环境的数据。
 - **测试**：`EnvironmentLocationFilterTest` 4/4 + `differentEnvironmentsDoNotShareCache`；
   **负控**（禁掉过滤 → 3/4 变红）；后端全量 **4738/0/0/0**。临时 key 已撤销。
 
