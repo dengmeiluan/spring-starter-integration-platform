@@ -3,6 +3,25 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.274 新增接入链路页并入统一列表语言 + 无值/动作口径收口 · 2026-11-27）
+
+- **新页并入统一契约**（此前是名单外的新表面）：`#/pipeline` 接入链路页——预设色 `<Tag color>` 全部
+  换 `SemanticTag`（生命周期/解析状态）；补排序（`consoleSortIcon` + 三态含默认序 + `sortCycleLabel`
+  + 受控 aria-sort，6 列）、列宽（可见手柄 + 右侧让位 + ←→ ±8/Shift ±24/Home，键 `infra.pipeline.colWidths.v1`）、
+  `ConsolePager` 统一分页、`EmptyState` 空态、页标题 `h1`；五段圆点命中盒 13px → **24×24**。
+- **真缺陷：scroll.x 小于容器时浏览器等比压缩列宽**（240 渲染成 231），拖拽/键盘的 +8 被缩放吞掉
+  （实测 +8 只涨 0/-1）→ 改 `scroll={{ x: 'max-content' }}`，列宽 1:1；实测 → +8/右邻 −8 精确、
+  prefs 与渲染同值、总宽守常。
+- **全站「无值」单一口径**：连接侧 `value || '-'`（顺带把数字 0 画成占位）与资源侧 `'-'`、抽屉 `'—'`
+  三套字形 → 统一 `EMPTY_VALUE='—'`（`utils/emptyValue.ts`），两侧 presentation 只转出共享实现；
+  一并修正 0 被判空的缺陷。
+- **行内动作尺寸统一**：资源表「查看定位」30px、名称格图标钮 30×30 vs 连接表 24×28 → 全部 **28px 高**
+  （图标钮 28×28）。
+- **防漏装**：接入链路页纳入 `verify:pages-render`（42/42）与 `verify:keyboard-targets`（28/28）路由；
+  排序普查名单加入 `PipelinePage`。
+- 实测：契约 2652/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、clicks 124/124；
+  新页真浏览器：表头 40/12/600/secondary/0.02em、caret 三态 aria asc→desc→null、圆点 24×24、
+  预设色 Tag 0、列宽 → +8/右 −8。
 ### 修复（2.0.272 遗留拖宽面全部收编——定义/索引/扫描/对比 + 导出预检 · 2026-11-27）
 
 - **最后两族旧拖宽面**：资源页定义字段表/索引表/扫描状态表/结构对比表 + 连接导出预检表此前是
