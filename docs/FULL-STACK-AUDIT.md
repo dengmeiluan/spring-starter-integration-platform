@@ -1730,6 +1730,12 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   `uat` **1156ms → 1 个**——**真值差异**，此前自动 fail-over 只会给其中环境之一。
   同环境重复调用 **90ms**（缓存命中）。负控：`environment=no-such-env` →
   `-32603 SOURCE_DISABLED`（无该环境位置，fail-closed 而非编造）。
+- **前端闭环（2.0.254，线上 `20261127.073820-dffaa6c` starter 2.0.254）**：资源详情
+  「表结构」页签新增「结构来源环境」下拉（自动 / prd / qa / uat…），只在资源族跨多环境时
+  出现。**生产真浏览器实测**（`__check_missing_files`，qa+uat 双位置）：
+  页签出现 → 下拉值「自动（首个可达）」→ 选项含 `qa/uat` → 选 qa 请求真带
+  `...table-metadata?structureVariantId=unfingerprinted&environment=qa`；切回「自动」后
+  请求**不带** environment（负控）——「前端设了环境却发不出去」的静默缺陷被排除。
 - **测试**：`EnvironmentLocationFilterTest` 4/4 + `differentEnvironmentsDoNotShareCache`；
   **负控**（禁掉过滤 → 3/4 变红）；后端全量 **4738/0/0/0**。临时 key 已撤销。
 
