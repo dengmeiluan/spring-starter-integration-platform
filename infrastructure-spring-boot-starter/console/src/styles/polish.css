@@ -1138,9 +1138,13 @@ body :is(summary.sources-guide-title, .mcp-details-summary, pre.sources-contract
 
 /* WCAG 2.5.8 目标尺寸（2026-11-25「所有元素都是范围内」）：视觉尺寸保持扁平紧凑，
    命中盒用伪元素扩到 ≥24×24（AA 允许，且不改变排版）。
-   覆盖实测不足的三族：链接钮 12.6px、筛选 chip 17.8px、20px 的勾选/开关/展开钮。 */
+   覆盖实测不足的三族：链接钮 12.6px、筛选 chip 17.8px、20px 的勾选/开关/展开钮。
+   ⚠ 2026-11-27 antd6 回归修正：checkbox/radio 的勾号与圆点已从 `-inner` 移到
+   **根元素 ::after**（Checkbox 源码注释 "Styles moved from inner"）。原先对
+   `.ant-checkbox/.ant-radio` 用 ::after 铺命中盒会把勾号/圆点整块替换掉——
+   实拍就是「选中态变成实心黑块」。两者移出列表，命中区改用透明 input 对称外扩。 */
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
-  .infra-resource-summary-chip, .ant-checkbox, .ant-radio, .ant-switch-small,
+  .infra-resource-summary-chip, .ant-switch-small,
   .ant-table-row-expand-icon, .mcp-sort-button,
   .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
@@ -1148,7 +1152,7 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
   position: relative;
 }
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
-  .infra-resource-summary-chip, .ant-checkbox, .ant-radio, .ant-switch-small,
+  .infra-resource-summary-chip, .ant-switch-small,
   .ant-table-row-expand-icon, .mcp-sort-button,
   .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
@@ -1161,6 +1165,9 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
   width: max(100%, 24px);
   height: max(100%, 24px);
 }
+/* antd6 勾选/单选命中区：input 本就 absolute+透明；宿主盒 20px 含 1px 描边，
+   定位包含块是 18px 的 padding box → inset -3px 恰好 24px 命中，零布局位移。 */
+body .infra-console-shell :is(.ant-checkbox-input, .ant-radio-input) { inset: -3px; }
 
 /* 320px 重排（WCAG 1.4.10，2026-11-25）：横幅标题是长句，单行 nowrap 会把整块
    顶出视口 7px。允许换行，容器已由 .ant-alert-content 提供 min-width:0。 */
@@ -1328,7 +1335,8 @@ body :is(button, a, [role='button'], [role='tab'], [role='menuitem'],
 .mcp-dot {
   border: 1px solid var(--qh-border-secondary);
 }
-body .ant-checkbox-inner, body .ant-radio-inner { border-color: var(--qh-control-border); }
+/* antd6：选择框/单选的边界画在根元素上（不再有 -inner 内部盒） */
+body .ant-checkbox:not(.ant-checkbox-checked), body .ant-radio:not(.ant-radio-checked) { border-color: var(--qh-control-border); }
 body .infra-console-shell .ant-btn-primary:disabled, body .infra-console-shell .ant-btn-primary.ant-btn-disabled { --ant-button-solid-text-color: var(--qh-text-tertiary); background: var(--qh-fill-secondary); border-color: var(--qh-control-border); color: var(--qh-text-tertiary); }
 /* 选中态的非文本边界：分页当前页/分段选中块靠软色底（1.0–1.1:1）无法辨识，补 3:1 边界 */
 /* 特异性须高于 antd 的 :where(.css-x).ant-pagination .ant-pagination-item{outline:0}（0,2,0）与本站扁平规则 .ant-pagination-item{border:0}——故用 shell 作用域（0,2,1）并置于其后 */
@@ -1676,6 +1684,71 @@ html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(ci
   .cc-groupdiff-body
 ) {
   scrollbar-gutter: stable;
+}
+
+/* ===== 共享列表页布局契约（2026-11-27）=====
+   固定高页面 → 表区内部纵向滚动 → 粘性不透明表头 → 表尾常驻分页/口径。
+   不套契约的列表页，超出视口的内容会被 .page-panel 的 overflow:hidden **静默裁掉**
+   （接入链路页 2.0.277 实测：翻页器与口径说明整块不可达，滚动鼠标毫无反应）。
+   连接/资源/配置中心的既有切片是同一契约的历史实现；新页面一律用这一组类，
+   布局普查门禁 verify:table-scroll 按此契约逐路由实测。 */
+body .infra-console-shell .infra-list-page.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: max(calc(100vh - var(--infra-shell-budget)), 400px);
+  overflow: hidden;
+}
+.infra-list-page > .page-masthead,
+.infra-list-page > .ant-alert { flex: 0 0 auto; }
+.infra-list-region {
+  flex: 1 1 auto;
+  min-height: min(240px, 15vh);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: clip;
+}
+.infra-list-region .ant-table-wrapper,
+.infra-list-region .ant-spin,
+.infra-list-region .ant-spin-nested-loading,
+.infra-list-region .ant-spin-container,
+.infra-list-region .ant-table,
+.infra-list-region .ant-table-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.infra-list-region .ant-table-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* rc-table 仅传 scroll.x 时给 content 打内联 overflow-y:hidden——压回，纵向滚动归表区。 */
+  overflow-y: auto !important;
+}
+.infra-list-region .ant-table-content > table { min-width: 0 !important; }
+/* 粘性表头：特异性必须 > wechat-flat.css 的 th position:relative 兜底 (0,3,1)。 */
+body .infra-console-shell .infra-list-region .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  /* 粘性表头必须不透明：透明 = 滚动时数据行从表头文字里透出来（「行压表头」实测痛点）。 */
+  background-color: var(--qh-table-fixed-bg) !important;
+  border-bottom: 1px solid var(--qh-border);
+}
+/* antd6 fixed 列 z-index 高于表头（列数+2），压回表头之下，避免固定格整格盖住列头。 */
+.infra-list-region .ant-table-tbody > tr > td.ant-table-cell-fix { z-index: 2; }
+.infra-list-page > .infra-list-pager {
+  flex: 0 0 auto;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--qh-border-secondary);
+}
+.infra-list-page > .infra-list-footnote {
+  flex: 0 0 auto;
+  margin: 4px 0 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 16px;
 }
 
 /* 深色下抽屉「连接坐标」描述列表整块发白（2026-11-24 用户实拍，kafka_csci_conn 抽屉）：

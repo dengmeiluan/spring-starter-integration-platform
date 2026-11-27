@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Input, Result, Select, Skeleton, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
+import PageFamilyTabs from '../components/PageFamilyTabs';
 import { fetchConnectionsPage, getLocatorSources } from '../api/infrastructure';
 import type { InfrastructureConnectionVO } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
@@ -29,8 +30,8 @@ import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { yieldedRowWidths } from '../utils/panelColumnYield';
 import { formatDateTime } from '../utils/datetime';
 import {
-  STAGE_ORDER, applyFilters, matchScan, summarizeStages, toPipelineRow,
-  type PipelineRow, type StageKey, type StageStatus,
+  STAGE_ORDER, TRIAGE_ORDER, applyFilters, scanContextOf, summarizeStages, toPipelineRow,
+  type PipelineRow, type StageKey, type StageStatus, type TriageKey,
 } from '../features/pipeline/pipelineView';
 
 const VIEW_PERMISSION = 'infra:connection:view';
@@ -42,24 +43,31 @@ const STATUS_COLOR: Record<StageStatus, string> = {
   warn: 'var(--qh-warning)',
   fail: 'var(--qh-error)',
   unknown: 'var(--qh-text-tertiary)',
+  na: 'var(--qh-text-tertiary)',
 };
 
 const STAGE_DOT_GLYPH: Record<StageStatus, string> = {
-  ok: '●', warn: '◐', fail: '✕', unknown: '○',
+  ok: '●', warn: '◐', fail: '✕', unknown: '○', na: '—',
 };
 
 /** 列表语言统一（2026-11-27）：列宽注册表 + 排序 kind + 语义色调映射。 */
 const PIPELINE_COL_DEFAULT_WIDTHS: Record<string, number> = {
-  name: 240, stages: 200, lifecycle: 96, parse: 110, connectivity: 120, scan: 130, resource: 90, verifiedAt: 150, actions: 120,
+  name: 240, stages: 200, lifecycle: 96, triage: 110, parse: 110, connectivity: 120, scan: 130, resource: 90, verifiedAt: 150, actions: 120,
 };
 const PIPELINE_SORT_KIND: Record<string, SortKind> = {
-  name: 'text', lifecycle: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
+  name: 'text', lifecycle: 'text', triage: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
 };
 const lifecycleTone = (state: string): SemanticTagTone => (
   state === 'offline' ? 'error' : state === 'degraded' ? 'warning' : state === 'unreachable' ? 'warning' : state === 'ok' ? 'success' : 'neutral'
 );
 const stageTone = (status: StageStatus): SemanticTagTone => (
   status === 'ok' ? 'success' : status === 'warn' ? 'warning' : status === 'fail' ? 'error' : 'neutral'
+);
+const triageTone = (key: TriageKey): SemanticTagTone => (
+  key === 'ok' ? 'success'
+    : key === 'offline' || key === 'unparsed' ? 'error'
+      : key === 'incomplete' || key === 'unreachable' || key === 'mismatch' ? 'warning'
+        : 'neutral'
 );
 
 interface ScanSource { scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
@@ -92,6 +100,7 @@ const PipelinePage: React.FC = () => {
   const [onlyGaps, setOnlyGaps] = useState(false);
   const [includeOffline, setIncludeOffline] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageKey | null>(null);
+  const [attributions, setAttributions] = useState<TriageKey[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   /* 列表语言统一（2026-11-27）：受控三态排序 + 列宽记忆（可见手柄/右侧让位/键盘）+ 统一分页/空态。 */
   const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
@@ -181,7 +190,10 @@ const PipelinePage: React.FC = () => {
         }),
         scanStatus: s.scanStatus, errorCode: s.errorCode, lastAttemptAt: s.lastAttemptAt,
       }));
-      const built = records.map((c) => toPipelineRow(c, matchScan(c, scanSources)));
+      const built = records.map((c) => {
+        const ctx = scanContextOf(c, scanSources);
+        return toPipelineRow(c, ctx.matched, ctx);
+      });
       if (!controller.signal.aborted) {
         setRows(built);
         setUpdatedAt(Date.now());
@@ -211,21 +223,29 @@ const PipelinePage: React.FC = () => {
   const envOptions = useMemo(() => [...new Set(rows.map((r) => r.env).filter(Boolean))].sort(), [rows]);
   const productOptions = useMemo(() => [...new Set(rows.map((r) => r.product).filter(Boolean))].sort(), [rows]);
   const filtered = useMemo(
-    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, includeOffline }),
-    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, includeOffline],
+    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, attributions, includeOffline }),
+    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, attributions, includeOffline],
   );
   useEffect(() => {
     setPage(1);
-  }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, includeOffline]);
+  }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, attributions, includeOffline]);
   const paged = useMemo(
     () => filtered.slice((page - 1) * pageSize, page * pageSize),
     [filtered, page, pageSize],
   );
   const gapTotal = useMemo(
-    () => rows.filter((r) => STAGE_ORDER.some(({ key }) => r.stages[key].status !== 'ok')).length,
+    () => rows.filter((r) => STAGE_ORDER.some(({ key }) => {
+      const s = r.stages[key].status;
+      return s === 'warn' || s === 'fail' || s === 'unknown';
+    })).length,
     [rows],
   );
   const offlineTotal = useMemo(() => rows.filter((r) => r.lifecycle.state === 'offline').length, [rows]);
+  const triageCounts = useMemo(() => {
+    const counts = new Map<TriageKey, number>();
+    for (const r of rows) counts.set(r.triage.key, (counts.get(r.triage.key) || 0) + 1);
+    return counts;
+  }, [rows]);
 
   if (sessionExpired) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
   if (!permissionsLoaded && !permissionsFailed) {
@@ -239,9 +259,9 @@ const PipelinePage: React.FC = () => {
   }
 
   const resetFilters = () => {
-    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null); setIncludeOffline(false);
+    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null); setIncludeOffline(false); setAttributions([]);
   };
-  const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0);
+  const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0) + (attributions.length ? 1 : 0);
 
   const columns = [
     {
@@ -314,16 +334,31 @@ const PipelinePage: React.FC = () => {
       },
     },
     {
-      title: '解析状态',
+      title: '归因',
+      key: 'triage',
+      width: colWidthOf('triage'),
+      onHeaderCell: () => resizeHeaderOf('triage'),
+      ...sortPropsOf('triage', '归因'),
+      sorter: (a: PipelineRow, b: PipelineRow) => a.triage.label.localeCompare(b.triage.label),
+      render: (_: unknown, row: PipelineRow) => (
+        <Tooltip title={row.triage.detail}>
+          <SemanticTag tone={triageTone(row.triage.key)}>{row.triage.label}</SemanticTag>
+        </Tooltip>
+      ),
+    },
+    {
+      title: '聚合解析',
       key: 'parse',
       width: colWidthOf('parse'),
       onHeaderCell: () => resizeHeaderOf('parse'),
-      ...sortPropsOf('parse', '解析状态'),
+      ...sortPropsOf('parse', '聚合解析'),
       sorter: (a: PipelineRow, b: PipelineRow) => String(a.parseStatus || '').localeCompare(String(b.parseStatus || '')),
       render: (_: unknown, row: PipelineRow) => (
-        <SemanticTag tone={stageTone(row.stages.config.status)}>
-          {row.parseStatus || '未知'}
-        </SemanticTag>
+        <Tooltip title={row.stages.config.detail}>
+          <SemanticTag tone={stageTone(row.stages.config.status)}>
+            {row.parseStatus || '未产出'}
+          </SemanticTag>
+        </Tooltip>
       ),
     },
     {
@@ -398,12 +433,12 @@ const PipelinePage: React.FC = () => {
   ];
 
   return (
-    <div className="pipeline-page page-panel">
+    <div className="pipeline-page page-panel infra-list-page">
       <header className="page-masthead">
         <div className="page-masthead-main">
           <Typography.Title level={1} className="page-masthead-title">接入链路</Typography.Title>
           <Typography.Text type="secondary">
-            实例 → 命名空间 → 配置 → 连接 → 资源 五段解析健康；点漏斗或圆点可下钻，每 60 秒自动刷新
+            实例 → 命名空间 → 连接（聚合）→ 连通 → 资源；每 60 秒自动刷新
           </Typography.Text>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -416,11 +451,12 @@ const PipelinePage: React.FC = () => {
           </Button>
         </div>
       </header>
+      <PageFamilyTabs active="pipeline" />
 
       {loadError ? <Alert type="error" showIcon style={{ marginTop: 8 }} message="加载失败" description={loadError} /> : null}
 
       {/* 五段漏斗：每格显示 已解析/告警/失败/未知 计数，点击下钻 */}
-      <section aria-label="五段链路漏斗" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 8 }}>
+      <section className="pipeline-funnel" aria-label="五段链路漏斗" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 8, flex: '0 0 auto' }}>
         {summary.map((stage) => {
           const active = stageFilter === stage.key;
           const fixed = stage.ok + stage.warn + stage.fail;
@@ -430,6 +466,9 @@ const PipelinePage: React.FC = () => {
               type="button"
               onClick={() => setStageFilter(active ? null : stage.key)}
               aria-pressed={active}
+              title={stage.total
+                ? `${stage.label}：${stage.ok}/${stage.total} 适用连接正常${stage.na ? `；${stage.na} 条不适用（不计入分母）` : ''}`
+                : `${stage.label}：当前连接类型均不适用（不计入分母）`}
               style={{
                 textAlign: 'left', cursor: 'pointer', padding: '8px 10px',
                 border: `1px solid ${active ? 'var(--qh-primary)' : 'var(--qh-border)'}`,
@@ -451,17 +490,31 @@ const PipelinePage: React.FC = () => {
                 {stage.warn ? <span style={{ color: 'var(--qh-warning)' }}>告警 {stage.warn}</span> : null}
                 {stage.fail ? <span style={{ color: 'var(--qh-error)' }}>失败 {stage.fail}</span> : null}
                 {stage.unknown ? <span>未知 {stage.unknown}</span> : null}
-                {!fixed && !stage.unknown ? <span>无数据</span> : null}
+                {stage.na ? <span title="产品/环境对该环节不适用，不计入分母">不适用 {stage.na}</span> : null}
+                {!fixed && !stage.unknown && !stage.na ? <span>无数据</span> : null}
               </div>
             </button>
           );
         })}
       </section>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10 }}>
+      <div className="pipeline-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10, flex: '0 0 auto' }}>
         <Input.Search allowClear placeholder="连接名 / 实例 / 命名空间" style={{ width: 260 }} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
         <Select mode="multiple" allowClear placeholder="环境" style={{ minWidth: 140 }} value={envFilter} onChange={setEnvFilter} options={envOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select mode="multiple" allowClear placeholder="产品" style={{ minWidth: 180 }} value={productFilter} onChange={setProductFilter} options={productOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
+        <Select
+          mode="multiple"
+          allowClear
+          placeholder="归因"
+          style={{ minWidth: 150 }}
+          value={attributions}
+          onChange={setAttributions}
+          maxTagCount={1}
+          options={TRIAGE_ORDER.filter((t) => triageCounts.has(t.key)).map((t) => ({
+            value: t.key,
+            label: `${t.label}（${triageCounts.get(t.key)}）`,
+          }))}
+        />
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <Switch size="small" checked={onlyGaps} onChange={setOnlyGaps} /> 只看有缺口（{gapTotal}）
         </label>
@@ -479,45 +532,51 @@ const PipelinePage: React.FC = () => {
         </span>
       </div>
 
-      <Table<PipelineRow>
-        size="small"
-        rowKey="id"
-        loading={loading}
-        components={{ header: { cell: resizeCell } }}
-        columns={columns}
-        dataSource={paged}
-        pagination={false}
-        onChange={(_pagination, _filters, sorter) => {
-          const single = Array.isArray(sorter) ? sorter[0] : sorter;
-          const order = single?.order;
-          setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
-        }}
-        /* x:'max-content'：表宽=列宽合计（1:1），避免 scroll.x 小于容器时浏览器等比压缩列宽，
-           否则偏好宽 ≠ 渲染宽，拖拽/键盘的 +8 会被缩放吞掉（2026-11-27 实测）。 */
-        scroll={{ x: 'max-content' }}
-        locale={{
-          emptyText: (
-            <EmptyState description="没有匹配当前筛选的接入链路">
-              <Button size="small" onClick={resetFilters}>清除全部筛选</Button>
-            </EmptyState>
-          ),
-        }}
-        style={{ marginTop: 8 }}
-      />
-      <ConsolePager
-        total={filtered.length}
-        page={page}
-        pageSize={pageSize}
-        onChange={(nextPage, nextSize) => {
-          setPage(nextPage);
-          setPageSize(nextSize);
-        }}
-      />
+      <div className="infra-list-region" style={{ marginTop: 8 }}>
+        <Table<PipelineRow>
+          className="infrastructure-table"
+          size="small"
+          rowKey="id"
+          loading={loading}
+          components={{ header: { cell: resizeCell } }}
+          columns={columns}
+          dataSource={paged}
+          pagination={false}
+          onChange={(_pagination, _filters, sorter) => {
+            const single = Array.isArray(sorter) ? sorter[0] : sorter;
+            const order = single?.order;
+            setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
+          }}
+          /* x:'max-content'：表宽=列宽合计（1:1），避免 scroll.x 小于容器时浏览器等比压缩列宽，
+             否则偏好宽 ≠ 渲染宽，拖拽/键盘的 +8 会被缩放吞掉（2026-11-27 实测）。 */
+          scroll={{ x: 'max-content' }}
+          locale={{
+            emptyText: (
+              <EmptyState description="没有匹配当前筛选的接入链路">
+                <Button size="small" onClick={resetFilters}>清除全部筛选</Button>
+              </EmptyState>
+            ),
+          }}
+        />
+      </div>
+      <div className="infra-list-pager">
+        <ConsolePager
+          total={filtered.length}
+          page={page}
+          pageSize={pageSize}
+          onChange={(nextPage, nextSize) => {
+            setPage(nextPage);
+            setPageSize(nextSize);
+          }}
+        />
+      </div>
 
-      <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginTop: 8 }}>
-        口径：<strong>—（未知）≠ 0（确实没有）</strong>；SOURCE_DISABLED（未启用）单列灰色、不算失败；生产连接不主动探测，
-        其连通结论来自平台只读扫描证据。五段圆点：●正常 ◐告警 ✕失败 ○未知。
-        <strong>已下线</strong>（连通与扫描双证据失败）默认不参与匹配、不在本视图显示。
+      <Typography.Paragraph type="secondary" className="infra-list-footnote">
+        口径：<strong>连接解析</strong>=连接聚合解析结果（parseStatus）；<strong>连通验证</strong>=只读探测，生产不主动探测；
+        <strong>不适用</strong>（产品无验证器 / 无扫描源 / 本环境未接入扫描）不计入分母，也不算缺口；
+        <strong>—（未知）≠ 0（确实没有）</strong>；SOURCE_DISABLED（未启用）单列灰色、不算失败。
+        归因：已下线（连通+扫描双证据失败，默认不参与匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
+        连通失败、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
     </div>
   );

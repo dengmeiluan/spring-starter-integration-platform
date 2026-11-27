@@ -108,7 +108,9 @@ const targetProbe = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
     && !el.closest('nav, [role=tablist], .infra-filter-chip-row');
   const small = [];
   for (const raw of document.querySelectorAll('button, [role=button], a, input[type=checkbox], input[type=radio], .ant-switch, .ant-select-selector, [role=tab]')) {
-    // antd 的 input[type=checkbox] 是 20px 透明覆盖层，真实目标盒是 .ant-checkbox / .ant-radio
+    // antd6 的 input[type=checkbox] 是透明覆盖层，命中盒由 CSS 扩到 24×24（inset -3px）；
+    // 勾选视觉（勾号）已移到 .ant-checkbox::after，不能再借 ::after 当命中盒——命中盒取
+    // 「根盒与 input 覆盖层中较大的那个」。
     const el = raw.matches('input[type=checkbox]') ? (raw.closest('.ant-checkbox') || raw)
       : raw.matches('input[type=radio]') ? (raw.closest('.ant-radio') || raw) : raw;
     if (!vis(el)) continue;
@@ -118,7 +120,11 @@ const targetProbe = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
     if (el.matches('.ant-tag') && !el.closest('button, a, [role=button], [tabindex="0"]')) continue;
     if (isInlineLink(el)) continue;
     if (el.matches('.ant-select-selector') && el.closest('.ant-select-sm')) { /* 小号 select 仍要判断 */ }
-    const r = el.getBoundingClientRect();
+    let r = el.getBoundingClientRect();
+    if (raw !== el) {
+      const ir = raw.getBoundingClientRect();
+      if (ir.width > r.width || ir.height > r.height) r = ir;
+    }
     if (r.width < 1 || r.height < 1) continue;
     // 2.5.8 允许多种达标方式：元素本身够大，或其 ::after 命中盒扩到 ≥24×24
     let w = r.width, h = r.height;

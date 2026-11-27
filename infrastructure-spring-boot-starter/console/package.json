@@ -73,7 +73,8 @@
     "verify:instances": "node scripts/verify-connections-instances.mjs",
     "verify:prod-pages": "node scripts/verify-production-pages.mjs",
     "verify:host-mcp-actions": "node scripts/verify-host-mcp-actions.mjs",
-    "verify:table-consistency": "node scripts/verify-table-consistency.mjs"
+    "verify:table-consistency": "node scripts/verify-table-consistency.mjs",
+    "verify:table-scroll": "node scripts/verify-table-scroll.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

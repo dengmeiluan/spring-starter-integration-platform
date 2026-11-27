@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classify, summarizeStages, applyFilters, matchScan, toPipelineRow, scanVerdict, lifecycleOf,
+  classify, summarizeStages, applyFilters, matchScan, scanContextOf, toPipelineRow, scanVerdict, lifecycleOf, triageOf,
 } from '../src/features/pipeline/pipelineView.ts';
 
 const goodConn = {
@@ -128,4 +128,112 @@ test('默认视图排除已下线行；includeOffline/onlyOffline 可显式查�
 test('toPipelineRow 保留 null 与 0 的区别', () => {
   assert.equal(toPipelineRow({ ...goodConn, resourceCount: null }, null).resourceCount, null);
   assert.equal(toPipelineRow({ ...goodConn, resourceCount: 0 }, null).resourceCount, 0);
+});
+
+/* ── 2026-11-27 用户判词：不是每类连接都需要每个环节；归因要能区分
+      「真匹配不上 / 已下线 / bug 没解析出来」 ─────────────────────────── */
+
+const sourcesOf = (list) => list.map((s) => ({
+  productType: s.productType || 'MYSQL', environment: s.environment || 'qa',
+  instanceName: s.instanceName ?? null, scanStatus: s.scanStatus || null,
+  errorCode: s.errorCode ?? null, lastAttemptAt: s.lastAttemptAt || null,
+}));
+
+test('不适用：产品无连通验证器 → 连通段 na（不参与分母）', () => {
+  const s = classify({ ...goodConn, connectivityStatus: 'UNSUPPORTED' }, null);
+  assert.equal(s.connect.status, 'na');
+  assert.equal(s.connect.label, '不适用');
+});
+
+test('不适用：产品从未登记扫描源 → 资源段 na；其它环境有源 → 本环境未扫描 na', () => {
+  const none = classify({ ...goodConn, productType: 'DINGTALK', resourceCount: null }, null, scanContextOf({ productType: 'DINGTALK', environment: 'qa' }, sourcesOf([{ productType: 'MYSQL' }])));
+  assert.equal(none.resource.status, 'na');
+  assert.equal(none.resource.label, '无扫描源');
+  const otherEnv = classify(
+    { ...goodConn, resourceCount: null }, null,
+    scanContextOf({ productType: 'MYSQL', environment: 'qa' }, sourcesOf([{ productType: 'MYSQL', environment: 'uat' }])),
+  );
+  assert.equal(otherEnv.resource.status, 'na');
+  assert.equal(otherEnv.resource.label, '本环境未扫描');
+});
+
+test('真匹配不上：产品+环境有扫描源但实例对不上 → 资源段 fail「未匹配来源」，且不升级下线', () => {
+  const sources = sourcesOf([{ productType: 'MYSQL', environment: 'qa', instanceName: 'other-inst', scanStatus: 'SUCCESS' }]);
+  const ctx = scanContextOf({ productType: 'MYSQL', environment: 'qa', instanceName: 'qa-inst' }, sources);
+  assert.equal(ctx.productSources, true);
+  assert.equal(ctx.productEnvSources, true);
+  assert.equal(ctx.matched, null);
+  const s = classify({ ...goodConn, resourceCount: null, connectivityStatus: 'UNREACHABLE', parseStatus: 'SUCCESS' }, null, ctx);
+  assert.equal(s.resource.status, 'fail');
+  assert.equal(s.resource.label, '未匹配来源');
+  const row = toPipelineRow({ ...goodConn, resourceCount: null, parseStatus: 'SUCCESS' }, null, ctx);
+  assert.equal(row.triage.key, 'mismatch');
+  assert.equal(row.triage.label, '匹配不上');
+  // 连通也失败时归因优先连通失败，但「未匹配来源」不构成下线双证据
+  const both = toPipelineRow({ ...goodConn, resourceCount: null, connectivityStatus: 'UNREACHABLE', parseStatus: 'SUCCESS' }, null, ctx);
+  assert.equal(both.triage.key, 'unreachable');
+  assert.notEqual(both.lifecycle.state, 'offline');
+});
+
+test('漏斗分母排除不适用；na 单独计数', () => {
+  const ctxNoSource = scanContextOf({ productType: 'DINGTALK', environment: 'qa' }, sourcesOf([{ productType: 'MYSQL' }]));
+  const rows = [
+    toPipelineRow(goodConn, null),
+    toPipelineRow({ ...goodConn, displayName: 'dingtalk_a', productType: 'DINGTALK', connectivityStatus: 'UNSUPPORTED', resourceCount: null }, null, ctxNoSource),
+  ];
+  const by = Object.fromEntries(summarizeStages(rows).map((s) => [s.key, s]));
+  assert.equal(by.connect.total, 1, '不适用不计入分母');
+  assert.equal(by.connect.na, 1);
+  assert.equal(by.resource.total, 1);
+  assert.equal(by.resource.na, 1);
+  assert.equal(by.instance.total, 2);
+});
+
+test('归因：未解析（聚合无状态/ERROR）、仅元数据、扫描失败、未验证、正常', () => {
+  const noParse = toPipelineRow({ ...goodConn, parseStatus: '' }, null);
+  assert.equal(noParse.triage.key, 'unparsed');
+  const parseError = toPipelineRow({ ...goodConn, parseStatus: 'ERROR' }, null);
+  assert.equal(parseError.triage.key, 'unparsed');
+  const metadata = toPipelineRow({ ...goodConn, parseStatus: 'METADATA_ONLY' }, null);
+  assert.equal(metadata.triage.key, 'incomplete');
+  const scanFail = toPipelineRow({ ...goodConn, resourceCount: null }, { scanStatus: 'FAILED', errorCode: 'SOURCE_UNREACHABLE' });
+  assert.equal(scanFail.triage.key, 'unreachable');
+  const zero = toPipelineRow({ ...goodConn, resourceCount: 0 }, { scanStatus: 'SUCCESS' });
+  assert.equal(zero.triage.key, 'mismatch');
+  assert.equal(zero.triage.label, '零资源');
+  const unverified = triageOf({
+    stages: classify({ ...goodConn, connectivityStatus: 'NOT_VERIFIED', resourceCount: null }, null),
+    lifecycle: { state: 'unknown', label: '未验证', detail: '', excludeFromMatching: false },
+    parseStatus: 'SUCCESS',
+  });
+  assert.equal(unverified.key, 'unverified');
+  assert.equal(toPipelineRow(goodConn, { scanStatus: 'SUCCESS' }).triage.key, 'ok');
+});
+
+test('归因筛选与缺口口径：na 不算缺口，阶段筛选忽略 na', () => {
+  const ctxNoSource = scanContextOf({ productType: 'DINGTALK', environment: 'qa' }, sourcesOf([{ productType: 'MYSQL' }]));
+  const rows = [
+    toPipelineRow(goodConn, { scanStatus: 'SUCCESS' }),
+    toPipelineRow({ ...goodConn, connectionId: 'c2', displayName: 'dingtalk_b', productType: 'DINGTALK', connectivityStatus: 'UNSUPPORTED', resourceCount: null }, null, ctxNoSource),
+    toPipelineRow({ ...goodConn, connectionId: 'c3', displayName: 'redis_c', connectivityStatus: 'NOT_VERIFIED', resourceCount: null }, null),
+  ];
+  assert.equal(rows[1].triage.key, 'ok', '适用环节全绿即正常（na 不影响结论）');
+  assert.equal(rows[2].triage.key, 'unverified');
+  assert.equal(applyFilters(rows, { onlyGaps: true }).length, 1, 'na 行不算缺口，未验证行算');
+  assert.equal(applyFilters(rows, { stage: 'connect' }).length, 1, 'na 不命中阶段下钻，未验证命中');
+  assert.equal(applyFilters(rows, { attributions: ['ok'] }).length, 2);
+  assert.equal(applyFilters(rows, { attributions: ['unverified'] }).length, 1);
+});
+
+test('scanContextOf：产品/环境两级存在性与最近一次匹配', () => {
+  const sources = sourcesOf([
+    { productType: 'MYSQL', environment: 'qa', instanceName: 'qa-inst', scanStatus: 'SUCCESS' },
+    { productType: 'MYSQL', environment: 'uat', instanceName: 'uat-inst', scanStatus: 'FAILED', errorCode: 'SOURCE_TIMEOUT' },
+  ]);
+  const qa = scanContextOf({ productType: 'MYSQL', environment: 'qa', instanceName: 'qa-inst' }, sources);
+  assert.deepEqual({ p: qa.productSources, pe: qa.productEnvSources, matched: qa.matched?.scanStatus }, { p: true, pe: true, matched: 'SUCCESS' });
+  const dev = scanContextOf({ productType: 'MYSQL', environment: 'dev' }, sources);
+  assert.deepEqual({ p: dev.productSources, pe: dev.productEnvSources, matched: dev.matched }, { p: true, pe: false, matched: null });
+  const redis = scanContextOf({ productType: 'REDIS', environment: 'qa' }, sources);
+  assert.deepEqual({ p: redis.productSources, pe: redis.productEnvSources }, { p: false, pe: false });
 });

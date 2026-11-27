@@ -1,18 +1,27 @@
 /**
  * 「接入链路」监控页的纯投影层（2026-11-27）。
  *
- * 五段链路：实例解析 → 命名空间解析 → 配置解析 → 连接解析（连通）→ 资源解析。
+ * 五段链路：实例解析 → 命名空间解析 → 连接解析（聚合 parseStatus）→ 连通验证 → 资源解析。
  * 数据全部来自既有只读接口（connections 列表 + 来源扫描状态），本模块只做
- * 「每段是否解析出来 / 是否失败」的判定与聚合，判定口径在这里锁死、页面只渲染。
+ * 「每段是否解析出来 / 是否失败 / 是否适用」的判定与聚合，判定口径在这里锁死、页面只渲染。
  *
  * 三态纪律（与项目既有判例一致）：
  * - null / 缺字段 = 未知（灰），不是 0，也不是失败；
  * - 有值但值表示失败（UNREACHABLE / METADATA_ONLY / resourceCount=0）= 失败或告警；
  * - DISABLED（未启用）单列灰色，不并入失败——它是有意不扫，不是坏了。
+ *
+ * 不适用（na）纪律（2026-11-27 用户判词「不是每类连接都需要每个环节的匹配」）：
+ * - 产品没有连通验证器（connectivityStatus=UNSUPPORTED）→ 连通验证「不适用」；
+ * - 产品没有任何扫描源登记 → 资源解析「无扫描源」；产品有源但本环境没接 → 「本环境未扫描」；
+ * - 产品+环境有源但这连接实例对不上 → 「未匹配来源」（真·匹配不上，不是不适用）。
+ * 不适用环节不参与漏斗分母，也不算「有缺口」。
+ *
+ * 归因（triage）：离线 / 未解析（聚合没产出或 ERROR）/ 仅元数据 / 连通失败 / 匹配不上 /
+ * 未验证 / 正常——用户排查定位先看归因，不再需要自己合成五列。
  */
 
 export type StageKey = 'instance' | 'namespace' | 'config' | 'connect' | 'resource';
-export type StageStatus = 'ok' | 'warn' | 'fail' | 'unknown';
+export type StageStatus = 'ok' | 'warn' | 'fail' | 'unknown' | 'na';
 
 export interface StageVerdict {
   status: StageStatus;
@@ -73,16 +82,18 @@ export interface PipelineRow {
   lastVerifiedAt: string | null;
   resourceCount: number | null;
   scan: ScanLike | null;
+  scanContext: ScanContext | null;
   stages: Record<StageKey, StageVerdict>;
   lifecycle: LifecycleVerdict;
+  triage: Triage;
 }
 
 export const STAGE_ORDER: Array<{ key: StageKey; label: string; hint: string }> = [
   { key: 'instance', label: '实例解析', hint: '连接来自哪个实例（instanceId / instanceName）' },
   { key: 'namespace', label: '命名空间解析', hint: 'Nacos 命名空间（namespaceId / namespaceName）' },
-  { key: 'config', label: '配置解析', hint: '连接配置文件是否解析成功（SUCCESS；METADATA_ONLY=仅元数据）' },
-  { key: 'connect', label: '连接解析', hint: '只读连通验证（AVAILABLE / UNREACHABLE / 未验证）' },
-  { key: 'resource', label: '资源解析', hint: '扫描生成的归属资源数（null=未知，0=零资源）' },
+  { key: 'config', label: '连接解析', hint: '连接聚合解析结果（parseStatus：SUCCESS / METADATA_ONLY / ERROR）' },
+  { key: 'connect', label: '连通验证', hint: '只读连通验证（AVAILABLE / UNREACHABLE / 不适用）' },
+  { key: 'resource', label: '资源解析', hint: '扫描生成的归属资源数（null=未知，0=零资源，不适用=未接入扫描）' },
 ];
 
 const present = (v: string | null | undefined): boolean => Boolean(v && String(v).trim());
@@ -103,7 +114,42 @@ export const scanVerdict = (scan: ScanLike | null): { status: StageStatus; label
   return { status: 'unknown', label: '未扫描' };
 };
 
-export const classify = (c: ConnectionLike, scan: ScanLike | null): Record<StageKey, StageVerdict> => {
+export interface ScanSourceLike extends ScanLike {
+  productType?: string | null;
+  environment?: string | null;
+  instanceName?: string | null;
+  sourceLabel?: string | null;
+}
+
+/** 来源口径的匹配上下文：区分「没有扫描源（不适用）」与「有源但对不上（真匹配不上）」。 */
+export interface ScanContext {
+  matched: ScanLike | null;
+  /** 该产品在任意环境是否登记了扫描源。 */
+  productSources: boolean;
+  /** 该产品 + 本环境是否登记了扫描源（不论实例是否对上）。 */
+  productEnvSources: boolean;
+}
+
+export const scanContextOf = (c: ScanMatchKey, sources: ReadonlyArray<ScanSourceLike>): ScanContext => {
+  const product = String(c.productType || '').toUpperCase();
+  const env = String(c.environment || '').toLowerCase();
+  let productSources = false;
+  let productEnvSources = false;
+  for (const s of sources) {
+    const sp = String(s.productType || '').toUpperCase();
+    if (!product || sp !== product) continue;
+    productSources = true;
+    if (String(s.environment || '').toLowerCase() !== env) continue;
+    productEnvSources = true;
+  }
+  return { matched: matchScan(c, sources), productSources, productEnvSources };
+};
+
+export const classify = (
+  c: ConnectionLike,
+  scan: ScanLike | null,
+  scanContext?: ScanContext | null,
+): Record<StageKey, StageVerdict> => {
   const instance: StageVerdict = present(c.instanceId) || present(c.instanceName)
     ? { status: 'ok', label: '已解析', detail: [c.instanceName, c.instanceId].filter(present).join(' / ') }
     : { status: 'unknown', label: '缺实例', detail: 'instanceId 与 instanceName 均缺失——无法回答「属于哪个实例」' };
@@ -114,9 +160,9 @@ export const classify = (c: ConnectionLike, scan: ScanLike | null): Record<Stage
 
   const ps = String(c.parseStatus || '').toUpperCase();
   let config: StageVerdict;
-  if (!ps) config = { status: 'unknown', label: '未知', detail: '没有解析状态' };
+  if (!ps) config = { status: 'unknown', label: '未产出', detail: '连接聚合没有产出解析状态（疑似未执行或漏解析）' };
   else if (ps === 'SUCCESS') config = { status: 'ok', label: '成功', detail: `dataId=${c.dataId || '-'}` };
-  else if (ps === 'METADATA_ONLY') config = { status: 'warn', label: '仅元数据', detail: '配置文件只能解析出元数据（缺端点/凭据）——连接不可用' };
+  else if (ps === 'METADATA_ONLY') config = { status: 'warn', label: '仅元数据', detail: '聚合只解析出元数据（缺端点/凭据）——连接不可用' };
   else config = { status: 'fail', label: '解析失败', detail: `parseStatus=${ps}` };
 
   const cs = String(c.connectivityStatus || '').toUpperCase();
@@ -129,8 +175,8 @@ export const classify = (c: ConnectionLike, scan: ScanLike | null): Record<Stage
       label: '不可达',
       detail: `连通验证失败${c.reasonCode ? `（${c.reasonCode}）` : ''}${hs ? ` · 健康=${hs}` : ''}`,
     };
-  } else if (cs === 'UNSUPPORTED') connect = { status: 'unknown', label: '不适用', detail: '该产品没有连通验证器' };
-  else connect = { status: 'unknown', label: '未验证', detail: '从未执行只读连通验证（NOT_VERIFIED）' };
+  } else if (cs === 'UNSUPPORTED') connect = { status: 'na', label: '不适用', detail: '该产品没有只读连通验证器——本环节不适用' };
+  else connect = { status: 'unknown', label: '未验证', detail: '从未执行只读连通验证（生产环境不主动探测）' };
 
   const n = c.resourceCount;
   const sv = scanVerdict(scan);
@@ -140,12 +186,18 @@ export const classify = (c: ConnectionLike, scan: ScanLike | null): Record<Stage
     resource = sv && sv.status === 'fail'
       ? { status: 'fail', label: '零资源', detail: `扫描失败（${scan?.errorCode || ''}），因此没有资源` }
       : { status: 'warn', label: '零资源', detail: '确实一个资源都没有（0 ≠ 未知）' };
+  } else if (sv && sv.status === 'fail') {
+    resource = { status: 'fail', label: sv.label, detail: `资源数未知 · 扫描失败：${scan?.errorCode || ''}` };
+  } else if (sv && sv.status === 'unknown' && sv.label === '未启用') {
+    resource = { status: 'unknown', label: '未启用', detail: '来源未启用，不参与扫描' };
+  } else if (!sv && scanContext && !scanContext.productSources) {
+    resource = { status: 'na', label: '无扫描源', detail: '该产品没有登记任何资源扫描源——本环节不适用' };
+  } else if (!sv && scanContext && !scanContext.productEnvSources) {
+    resource = { status: 'na', label: '本环境未扫描', detail: '该产品在其它环境有扫描源，本环境未接入扫描——本环节不适用' };
+  } else if (!sv && scanContext && scanContext.productEnvSources) {
+    resource = { status: 'fail', label: '未匹配来源', detail: '该产品+环境有扫描源，但没有任何来源对得上本连接的实例——真·匹配不上（不是不适用）' };
   } else {
-    resource = sv && sv.status === 'fail'
-      ? { status: 'fail', label: sv.label, detail: `资源数未知 · 扫描失败：${scan?.errorCode || ''}` }
-      : sv && sv.status === 'unknown' && sv.label === '未启用'
-        ? { status: 'unknown', label: '未启用', detail: '来源未启用，不参与扫描' }
-        : { status: 'unknown', label: '未知', detail: '没有资源计数（源未扫描或无资源读权限）' };
+    resource = { status: 'unknown', label: '未知', detail: '没有资源计数（源未扫描或无资源读权限）' };
   }
 
   return { instance, namespace, config, connect, resource };
@@ -185,33 +237,95 @@ export const matchScan = (
 export interface StageSummary {
   key: StageKey;
   label: string;
+  /** 适用连接数（不适用 na 不计入分母）。 */
   total: number;
   ok: number;
   warn: number;
   fail: number;
   unknown: number;
+  na: number;
 }
 
 export const summarizeStages = (rows: ReadonlyArray<PipelineRow>): StageSummary[] => STAGE_ORDER.map(({ key, label }) => {
-  let ok = 0; let warn = 0; let fail = 0; let unknown = 0;
+  let ok = 0; let warn = 0; let fail = 0; let unknown = 0; let na = 0;
   for (const r of rows) {
     const s = r.stages[key].status;
     if (s === 'ok') ok += 1;
     else if (s === 'warn') warn += 1;
     else if (s === 'fail') fail += 1;
+    else if (s === 'na') na += 1;
     else unknown += 1;
   }
-  return { key, label, total: rows.length, ok, warn, fail, unknown };
+  return { key, label, total: ok + warn + fail + unknown, ok, warn, fail, unknown, na };
 });
+
+/** 归因（排查定位的第一层）：用户不需要自己合成五列。 */
+export type TriageKey = 'offline' | 'unparsed' | 'incomplete' | 'unreachable' | 'mismatch' | 'unverified' | 'ok';
+
+export interface Triage {
+  key: TriageKey;
+  label: string;
+  detail: string;
+}
+
+export const TRIAGE_ORDER: Array<{ key: TriageKey; label: string }> = [
+  { key: 'offline', label: '已下线' },
+  { key: 'unparsed', label: '未解析' },
+  { key: 'incomplete', label: '仅元数据' },
+  { key: 'unreachable', label: '连通失败' },
+  { key: 'mismatch', label: '匹配不上' },
+  { key: 'unverified', label: '未验证' },
+  { key: 'ok', label: '正常' },
+];
+
+export const triageOf = (row: {
+  stages: Record<StageKey, StageVerdict>;
+  lifecycle: LifecycleVerdict;
+  parseStatus: string;
+}): Triage => {
+  const { stages, lifecycle } = row;
+  if (lifecycle.state === 'offline') {
+    return { key: 'offline', label: '已下线', detail: lifecycle.detail };
+  }
+  const ps = String(row.parseStatus || '').toUpperCase();
+  if (!ps) {
+    return { key: 'unparsed', label: '未解析', detail: '连接聚合没有产出解析状态（疑似未执行或漏解析）' };
+  }
+  if (stages.config.status === 'fail') {
+    return { key: 'unparsed', label: '未解析', detail: stages.config.detail };
+  }
+  if (stages.config.status === 'warn') {
+    return { key: 'incomplete', label: '仅元数据', detail: stages.config.detail };
+  }
+  if (stages.connect.status === 'fail') {
+    return { key: 'unreachable', label: '连通失败', detail: stages.connect.detail };
+  }
+  if (stages.resource.status === 'fail' && stages.resource.label === '未匹配来源') {
+    return { key: 'mismatch', label: '匹配不上', detail: stages.resource.detail };
+  }
+  if (stages.resource.status === 'fail') {
+    return { key: 'unreachable', label: '扫描失败', detail: stages.resource.detail };
+  }
+  if (stages.resource.status === 'warn' && stages.resource.label === '零资源') {
+    return { key: 'mismatch', label: '零资源', detail: stages.resource.detail };
+  }
+  const applicable = Object.values(stages).filter((s) => s.status !== 'na');
+  if (applicable.length && applicable.every((s) => s.status === 'ok')) {
+    return { key: 'ok', label: '正常', detail: '所有适用环节均正常' };
+  }
+  return { key: 'unverified', label: '未验证', detail: '尚无连通/扫描证据（生产环境不主动探测）' };
+};
 
 export interface PipelineFilters {
   environments?: string[];
   productTypes?: string[];
   keyword?: string;
-  /** 只看有缺口（warn/fail/unknown 任一）的行。 */
+  /** 只看有缺口（warn/fail/unknown 任一；不适用 na 不算缺口）。 */
   onlyGaps?: boolean;
-  /** 只看某一阶段出问题的行。 */
+  /** 只看某一阶段出问题的行（不适用行不算）。 */
   stage?: StageKey | null;
+  /** 只看这些归因（empty=全部）。 */
+  attributions?: TriageKey[];
   /** 只看「已下线」（默认排除下线行）。 */
   onlyOffline?: boolean;
   /** 显示已下线行（默认 false=下线即不参与当前视图/匹配）。 */
@@ -226,12 +340,16 @@ export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilter
     if (f.environments?.length && !f.environments.includes(r.env)) return false;
     if (f.productTypes?.length && !f.productTypes.includes(r.product)) return false;
     if (kw && !(`${r.name} ${r.instanceName} ${r.namespaceId}`.toLowerCase().includes(kw))) return false;
+    if (f.attributions?.length && !f.attributions.includes(r.triage.key)) return false;
     if (f.stage) {
       const s = r.stages[f.stage].status;
-      if (s === 'ok') return false;
+      if (s !== 'warn' && s !== 'fail' && s !== 'unknown') return false;
     }
     if (f.onlyGaps) {
-      const any = STAGE_ORDER.some(({ key }) => r.stages[key].status !== 'ok');
+      const any = STAGE_ORDER.some(({ key }) => {
+        const s = r.stages[key].status;
+        return s === 'warn' || s === 'fail' || s === 'unknown';
+      });
       if (!any) return false;
     }
     return true;
@@ -241,13 +359,17 @@ export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilter
 /**
  * 生命周期判定（保守，只用既有事实）：
  * - 下线：连通验证不可达 **且** 扫描同样不可达/超时（两条独立证据同时指向环境消失）；
+ *   资源段「未匹配来源（真·匹配不上）」「零资源」是归属问题，不是环境消失，不升级下线；
  * - 未验证但扫描已不可达/超时：标「不可达」（单证据，不升级为下线）；
  * - 仅连通不可达：标「降级」；两者都正常：ok；全程未验证且无扫描失败：unknown。
  */
 export const lifecycleOf = (row: { stages: Record<StageKey, StageVerdict>; scan: ScanLike | null }): LifecycleVerdict => {
   const connectFail = row.stages.connect.status === 'fail';
   const scanCode = String(row.scan?.errorCode || '').toUpperCase();
-  const scanFail = scanCode === 'SOURCE_UNREACHABLE' || scanCode === 'SOURCE_TIMEOUT' || row.stages.resource.status === 'fail';
+  const resourceFail = row.stages.resource.status === 'fail';
+  const resourceLabel = row.stages.resource.label;
+  const scanFail = scanCode === 'SOURCE_UNREACHABLE' || scanCode === 'SOURCE_TIMEOUT'
+    || (resourceFail && resourceLabel !== '未匹配来源' && resourceLabel !== '零资源');
   if (connectFail && scanFail) {
     return { state: 'offline', label: '已下线', excludeFromMatching: true, detail: `连通不可达且扫描失败（${scanCode || row.stages.resource.label}）——两条独立证据指向该环境已消失，默认不参与匹配` };
   }
@@ -266,20 +388,28 @@ export const lifecycleOf = (row: { stages: Record<StageKey, StageVerdict>; scan:
 export const toPipelineRow = (
   c: ConnectionLike,
   scan: ScanLike | null,
-): PipelineRow => ({
-  id: String(c.connectionId || c.displayName || ''),
-  name: String(c.displayName || c.connectionId || ''),
-  env: String(c.environment || ''),
-  product: String(c.productType || ''),
-  instanceName: String(c.instanceName || ''),
-  namespaceId: String(c.namespaceId || c.namespaceName || ''),
-  parseStatus: String(c.parseStatus || ''),
-  connectivityStatus: String(c.connectivityStatus || ''),
-  healthState: String(c.healthState || ''),
-  reasonCode: c.reasonCode || null,
-  lastVerifiedAt: c.lastVerifiedAt || null,
-  resourceCount: typeof c.resourceCount === 'number' ? c.resourceCount : null,
-  scan,
-  stages: classify(c, scan),
-  lifecycle: lifecycleOf({ stages: classify(c, scan), scan }),
-});
+  scanContext?: ScanContext | null,
+): PipelineRow => {
+  const stages = classify(c, scan, scanContext);
+  const lifecycle = lifecycleOf({ stages, scan });
+  const parseStatus = String(c.parseStatus || '');
+  return {
+    id: String(c.connectionId || c.displayName || ''),
+    name: String(c.displayName || c.connectionId || ''),
+    env: String(c.environment || ''),
+    product: String(c.productType || ''),
+    instanceName: String(c.instanceName || ''),
+    namespaceId: String(c.namespaceId || c.namespaceName || ''),
+    parseStatus,
+    connectivityStatus: String(c.connectivityStatus || ''),
+    healthState: String(c.healthState || ''),
+    reasonCode: c.reasonCode || null,
+    lastVerifiedAt: c.lastVerifiedAt || null,
+    resourceCount: typeof c.resourceCount === 'number' ? c.resourceCount : null,
+    scan,
+    scanContext: scanContext ?? null,
+    stages,
+    lifecycle,
+    triage: triageOf({ stages, lifecycle, parseStatus }),
+  };
+};

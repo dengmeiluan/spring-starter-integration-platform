@@ -3,6 +3,36 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（列表页滚动/表头遮挡/选择框黑块 + 接入链路解析口径 · 2026-11-27）
+
+- **用户实报「表头都往下滚遮挡了」根因**：表头统一时加的 `th{position:relative}` (0,4,2)
+  压过了所有 `position:sticky` 表头规则（连接页/抽屉/共享契约均 (0,3,2) 档）——滚动时表头
+  跟着内容滚走。祖先段改 `:where()` 降为 (0,3,1) 兜底，连接页/抽屉/新契约的粘性表头恢复；
+  滚动 300px 后 th 顶 ≡ 表区顶、不透明底、命中点仍在该列（真浏览器实测）。
+- **用户实报「下面翻页都看不到了」根因**：接入链路页是唯一没有「固定高 page-panel + 表区
+  flex:1 内部滚动 + 表尾常驻分页」契约的列表页，超出视口的内容被 `.page-panel` 的
+  overflow:hidden 静默裁掉（连滚动都没有）。抽出共享类 `.infra-list-page / .infra-list-region /
+  .infra-list-pager / .infra-list-footnote` 并接入管线段；606（quotehub iframe 实高）与
+  1680×900 两档实测：分页器在视口内、表区可滚、表头钉顶。
+- **用户实报「勾选变黑块」根因**：antd 6.7.2 把勾号从 `-inner` 移到了 `.ant-checkbox::after`，
+  而 WCAG 24px 命中区规则正好用同一伪元素铺空盒——勾号被整块替换。命中区改由透明 input
+  对称外扩（inset −3px = 24×24）承担，勾选/单选底色与白勾恢复；`verify-table-scroll`
+  逐项断言（勾号 opacity/浅色笔画/命中盒）。
+- **接入链路解析口径按用户判词重做**：①「连接解析」段改接**连接聚合解析**（parseStatus），
+  不再是 0/329 的连通探测；「连通验证」单独成段；②新增**不适用（na）**态并排除出漏斗分母：
+  产品无验证器（connectivityStatus=UNSUPPORTED）→ 连通不适用；产品无扫描源 →「无扫描源」；
+  有源但本环境没接 →「本环境未扫描」；产品+环境有源但实例对不上 →「未匹配来源」
+  （真·匹配不上，不是不适用，且不升级为下线）；③新增**归因**列与筛选：已下线 / 未解析
+  （聚合无状态或 ERROR）/ 仅元数据 / 连通失败 / 匹配不上（零资源或未匹配来源）/ 未验证 / 正常；
+  缺口与阶段下钻均不再把 na 当缺口。
+- 防漏装：新增 `verify:table-scroll`（7 路由 × 606/1680 两档 + 粘性表头 + 选择框皮肤，
+  80/80，`--self-test` 对「relative 滚走/透明底/行盖表头/黑块勾选」坏样本判红）；
+  键盘目标尺寸探针改为「根盒与 input 覆盖层取大」；接入链路页纳入同一门禁。
+- 实测：契约 2665/0、tsc 0；table-consistency 34/34、table-scroll 80/80、pages 42/42、
+  keyboard 28/28、clicks 124/124、all-elements 40/40、theme-contrast 66/66。
+- 诚实 mock：预览站补 `/infrastructure/cloud/availability`（未配置）与
+  `/infrastructure/cloud/resource-detail`（available:false + hint），不编造云位点；
+  README/QUICKSTART 版本同步到当前 pom。
 ### 功能（2.0.276 MCP cloud-api 官方 SDK 落地 · 2026-11-27）
 
 - `cloud-api` 只读兜底接入阿里云官方 SDK：RocketMQ5（`rocketmq20220801` 5.0.0）与

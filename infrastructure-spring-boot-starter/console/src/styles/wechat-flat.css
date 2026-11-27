@@ -633,8 +633,14 @@ body .infra-console-shell .config-center-list-head button { min-height: 24px; di
 body .infra-console-shell .config-center-list-head { min-height: 40px; align-items: center; padding: 0 10px; font-size: var(--infra-font-size-group); font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--qh-text-secondary); }
 /* antd 自带 colorTextSecondary（98/103/110）差一档——表头同角色必须同令牌。 */
 body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell, body .infra-console-layer .ant-table-thead > tr > th.ant-table-cell, body .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell, body .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
-/* 列宽可拖可见性：自定义网格有悬停中线手柄，antd 仅隐形 8px 热区——补悬停右缘线。 */
-body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-console-layer .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infrastructure-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-resource-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
+/* 列宽可拖可见性：自定义网格有悬停中线手柄，antd 仅隐形 8px 热区——补悬停右缘线。
+   ⚠ 2026-11-27 实测回归：本规则原为 (0,4,2) 特异性，**压过了所有 position:sticky
+   的表头规则**（连接页/抽屉/共享列表契约均为 (0,3,2) 档），滚动时表头跟着内容
+   滚走——用户实报「表头都往下滚遮挡了」。relative 的唯一用途是给 ::after 右缘线
+   与手柄当定位祖先，sticky 同样建立定位祖先，两者不冲突。故祖先段整体进 :where()
+   （零特异性），保留 (0,3,1) 兜底：无 sticky 的普通表头仍是 relative，
+   有 sticky 的规则以同等类数+多元素级胜出（勿再把它改回高特异性）。 */
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column)::after { content: ''; position: absolute; top: 10px; bottom: 10px; right: 0; width: 2px; border-radius: var(--infra-radius-sm); background: transparent; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column):hover::after { background: var(--qh-border); }
 /* 表头右缘可见手柄（antd 表统一到自定义表的可见手柄语言；冻结列靠它才可拖） */
@@ -685,9 +691,13 @@ body .infra-console-shell .ant-tag {
   border-radius: var(--infra-radius-md);
   font-size: var(--infra-font-size-tag);
 }
-body .infra-console-shell .ant-checkbox-checked .ant-checkbox-inner,
-body .infra-console-shell .ant-radio-checked .ant-radio-inner {
+/* antd6：勾选/单选视觉在根元素（-inner 已移除）；选中态由 antd 自绘 ::after
+   勾号/圆点，这里只把底色与边界钉回品牌令牌。 */
+body .infra-console-shell .ant-checkbox.ant-checkbox-checked {
   background: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+body .infra-console-shell .ant-radio.ant-radio-checked {
   border-color: var(--qh-primary);
 }
 
@@ -1710,7 +1720,7 @@ body .infra-console-shell .infra-spine-collapse.ant-btn {
 }
 
 /* 全元素收口（2026-11-25）：控件边界统一 ≥3:1，压过上面各页的高特异性扁平规则 */
-body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-checkbox-inner, .ant-radio-inner, .ant-pagination-item) { border-color: var(--qh-control-border); }
+body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-checkbox, .ant-radio, .ant-pagination-item) { border-color: var(--qh-control-border); }
 
 /* 2026-11-26 表格共享原语（tableKit）：分页条与排序符号的共享视觉；页面类名继续
    承载位置性差异（粘底/预留高度）。结构与行为在 components/console/tableKit.tsx。 */

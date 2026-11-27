@@ -842,6 +842,18 @@ function api(path, search, requestBody) {
       search.get('dataId') || 'quote-trade-service.properties',
     );
   }
+  if (path.endsWith('/infrastructure/cloud/availability')) {
+    // 诚实空态：预览站没有云 OpenAPI 凭据，不得伪装成「已配置/可用」。
+    return {
+      aliyun: { testConfigured: false, prodConfigured: false },
+      tencent: { testConfigured: false, prodConfigured: false },
+      products: {},
+    };
+  }
+  if (path.endsWith('/infrastructure/cloud/resource-detail')) {
+    // 实时卡按 available=false + hint 渲染「暂无云坐标」；预览站不编造位点数据。
+    return { available: false, hint: '预览站无云坐标（mock）' };
+  }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return freshSnapshot(CONNECTION_MOCK);
   if (path.endsWith('/infrastructure/connections/dbx-config/authorization')) {
