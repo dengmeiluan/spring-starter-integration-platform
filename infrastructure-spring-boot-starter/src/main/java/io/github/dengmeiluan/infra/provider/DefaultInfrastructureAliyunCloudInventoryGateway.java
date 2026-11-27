@@ -1,6 +1,9 @@
 package io.github.dengmeiluan.infra.provider;
 
 import com.aliyun.tea.TeaException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
 import com.aliyun.teaopenapi.models.Config;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
@@ -90,9 +93,37 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                         cap(kafkaClient(domain, region).getInstanceList(
                                 new InstanceRequest(region, null, 1, pageSize())))));
             case ROCKETMQ:
-                return invoke("onsInstanceInServiceList", () -> toInstances(
-                        cap(rocketClient(domain, region).onsInstanceInServiceList(
-                                new InstanceRequest(region, null, 1, pageSize())))));
+                return invoke("onsInstanceInServiceList", () -> {
+                    List<CloudInfrastructureInstance> merged = new ArrayList<>(toInstances(
+                            cap(rocketClient(domain, region).onsInstanceInServiceList(
+                                    new InstanceRequest(region, null, 1, pageSize())))));
+                    // 2026-11-27：RocketMQ 4.0(ONS) 与 5.0(rocketmq20220801) 并集——同一产品下列实例不再漏 5.0。
+                    try {
+                        Set<String> seen = new HashSet<>();
+                        for (CloudInfrastructureInstance instance : merged) {
+                            seen.add(instance.getInstanceId());
+                        }
+                        JsonNode body = MAPPER.readTree(rocketMq5Client(domain, region).listInstances(1, 100));
+                        for (JsonNode node : body.path("data").path("list")) {
+                            String id = node.path("instanceId").asText("");
+                            if (id.isEmpty() || !seen.add(id)) {
+                                continue;
+                            }
+                            Map<String, String> attributes = new LinkedHashMap<>();
+                            attributes.put("cloudProduct", "ROCKETMQ5");
+                            merged.add(new CloudInfrastructureInstance(
+                                    id,
+                                    node.path("instanceName").asText(id),
+                                    node.path("status").asText(""),
+                                    node.path("version").asText(""),
+                                    "",
+                                    attributes));
+                        }
+                    } catch (Exception ignored) {
+                        // 5.0 权限/网络不可得时保持 4.0 结果，不把整轮盘点打成失败
+                    }
+                    return merged;
+                });
             case ELASTICSEARCH:
                 return invoke("listInstance", () -> toInstances(
                         loadPages((page, size) -> esClient(domain, region)
@@ -211,6 +242,10 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                 QueryOperation.LIST_ROCKETMQ_TOPICS);
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
+        if (isRocketMq5Instance(instance)) {
+            return invoke("rocketmq5ListTopics", () -> parseRocketMq5Names(
+                    rocketMq5Client(domain, region).listTopics(instance, 1, 100), "topicName"));
+        }
         return invoke("onsTopicList", () -> toNamedResources(cap(
                 rocketClient(domain, region).onsTopicList(
                         new NamedRequest(region, instance, null, 1, pageSize())))));
@@ -224,6 +259,10 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                 QueryOperation.LIST_ROCKETMQ_GROUPS);
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
+        if (isRocketMq5Instance(instance)) {
+            return invoke("rocketmq5ListConsumerGroups", () -> parseRocketMq5Names(
+                    rocketMq5Client(domain, region).listConsumerGroups(instance, 1, 100), "consumerGroupId"));
+        }
         return invoke("onsGroupList", () -> toNamedResources(cap(
                 rocketClient(domain, region).onsGroupList(
                         new NamedRequest(region, instance, null, 1, pageSize())))));
@@ -571,6 +610,34 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
             }
             return existing;
         }
+    }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static boolean isRocketMq5Instance(String instanceId) {
+        return instanceId != null && instanceId.toLowerCase(Locale.ROOT).startsWith("rmq-");
+    }
+
+    private AliyunRocketMq5SdkClient rocketMq5Client(
+            AliyunCredentialDomain domain, String region) throws Exception {
+        com.aliyun.credentials.Client credential = credentialProvider.create(domain);
+        String accessKeyId = credential.getAccessKeyId();
+        String accessKeySecret = credential.getAccessKeySecret();
+        if (accessKeyId == null || accessKeySecret == null) {
+            throw new IllegalStateException("aliyun credential missing for rocketmq5");
+        }
+        return new AliyunRocketMq5SdkClient(accessKeyId, accessKeySecret, region, MAPPER);
+    }
+
+    private static List<CloudNamedResource> parseRocketMq5Names(String json, String field) throws Exception {
+        List<CloudNamedResource> names = new ArrayList<>();
+        for (JsonNode node : MAPPER.readTree(json).path("data").path("list")) {
+            String name = node.path(field).asText("");
+            if (!name.isEmpty()) {
+                names.add(new CloudNamedResource(name, Collections.<String, String>emptyMap()));
+            }
+        }
+        return names;
     }
 
     private Config config(

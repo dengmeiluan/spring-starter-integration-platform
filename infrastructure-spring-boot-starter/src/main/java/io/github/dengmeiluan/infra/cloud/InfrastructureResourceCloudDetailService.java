@@ -104,7 +104,7 @@ public class InfrastructureResourceCloudDetailService {
             return out;
         }
 
-        List<String[]> candidates = candidates(provider, product);
+        List<String[]> candidates = orderedByInstance(candidates(provider, product), loc.getInstanceId());
         List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>();
         Map<String, Object> last = null;
         for (String[] candidate : candidates) {
@@ -129,7 +129,7 @@ public class InfrastructureResourceCloudDetailService {
                 attempt.put("code", result.get("code"));
                 attempt.put("ms", System.currentTimeMillis() - startedAt);
                 attempts.add(attempt);
-                if (result.get("code") == null) {
+                if (result.get("code") == null && !hasErrorEnvelope(result)) {
                     out.put("available", Boolean.TRUE);
                     out.put("provider", candidate[0]);
                     out.put("product", candidate[1]);
@@ -174,6 +174,60 @@ public class InfrastructureResourceCloudDetailService {
             picked.add(candidate);
         }
         return picked;
+    }
+
+    /**
+     * 腾讯云错误体是 {@code {"Response":{"Error":{...}}}}（无顶层 code）；
+     * 阿里云 tea 错误通常带顶层 code。两者都算失败，避免「假成功」。
+     */
+    private static boolean hasErrorEnvelope(Map<String, Object> result) {
+        if (result == null) {
+            return false;
+        }
+        Object response = result.get("Response");
+        if (response instanceof Map) {
+            Object error = ((Map<?, ?>) response).get("Error");
+            if (error instanceof Map && !((Map<?, ?>) error).isEmpty()) {
+                return true;
+            }
+        }
+        Object error = result.get("Error");
+        return error instanceof Map && !((Map<?, ?>) error).isEmpty();
+    }
+
+    /** 按实例前缀把最可能的产品排前（rmq-*→TROCKET/CKAFKA 变体、amqp-*、MQ_INST_*、alikafka_*、ckafka-*、mse-*）。 */
+    private static List<String[]> orderedByInstance(List<String[]> base, String instanceId) {
+        if (blank(instanceId)) {
+            return base;
+        }
+        String id = instanceId.toLowerCase();
+        String first = null;
+        if (id.startsWith("ckafka-")) {
+            first = "CKAFKA";
+        } else if (id.startsWith("amqp-")) {
+            first = "AMQP";
+        } else if (id.startsWith("mq_inst_")) {
+            first = "ONS";
+        } else if (id.startsWith("alikafka_") || id.startsWith("alikafka-")) {
+            first = "ALIKAFKA";
+        } else if (id.startsWith("rmq-")) {
+            first = "TROCKET";
+        }
+        if (first == null) {
+            return base;
+        }
+        List<String[]> ordered = new ArrayList<String[]>();
+        for (String[] candidate : base) {
+            if (first.equals(candidate[1])) {
+                ordered.add(candidate);
+            }
+        }
+        for (String[] candidate : base) {
+            if (!first.equals(candidate[1])) {
+                ordered.add(candidate);
+            }
+        }
+        return ordered;
     }
 
     private static InfrastructureResourceLocationVO pickLocation(List<InfrastructureResourceLocationVO> locations,
