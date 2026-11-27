@@ -2439,3 +2439,8 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `connections=[{name:pg_onshore_conn, providerType:TENCENT_MSE}, …]`——「这个表在哪个实例」现在能答到
   「由连接 pg_onshore_conn 解析可达」，而不是「在 qa2-config-nacos」。
 - 单测 `McpHostingViewTest` 4 例（新增 CONNECTED）；全量 clean test **4774/0/6 skipped**。
+- 门禁（2.0.292 线上 `20261127200553`）：宿主 MCP 全动作 **46/46**；生产 2s 门禁 **45/45**
+  （connections@1440 1342ms）。**假红教训**：紧接着 MCP 全动作清扫再跑页面门禁，connections@1440
+  连续两次 2911/2140ms；同轮 API 仅 104/184ms，且本机累计 242 个上几轮 Playwright 残留 headless
+  Chrome（chrome_left 31 为真人窗口）。只杀 `--headless` 并等待负载回落后复跑即 45/45——
+  以后页面门禁前先清 headless 残留、且不要与 MCP 清扫紧邻。
