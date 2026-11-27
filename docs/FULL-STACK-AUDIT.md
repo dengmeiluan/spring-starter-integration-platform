@@ -2444,3 +2444,11 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   连续两次 2911/2140ms；同轮 API 仅 104/184ms，且本机累计 242 个上几轮 Playwright 残留 headless
   Chrome（chrome_left 31 为真人窗口）。只杀 `--headless` 并等待负载回落后复跑即 45/45——
   以后页面门禁前先清 headless 残留、且不要与 MCP 清扫紧邻。
+
+**7 入口信息架构真机验收（2.0.292 线上）**
+
+- 真实浏览器（1440×900，admin JWT）：左轨 **3 个组标题**逐字为「连接与资源 / 接入治理 / 配置与集成」，
+  导航项 **7** 个；点折叠开关左轨 **208→58px**、组标题退化为 `·`，再点恢复。
+- 跨页页签：导航点「平台链接」→ `#/platform-links`；页内 `.infra-family-tabs` 三项逐字
+  「接入与规则 / 平台链接 / 接入链路」，点「接入链路」→ `#/pipeline` 且五段漏斗已渲染（funnel=1）。
+- 移动档（390×844）：底部 `.infra-tabbar` **7 项**全在，`scrollWidth - innerWidth = 0`（无横向溢出）。
