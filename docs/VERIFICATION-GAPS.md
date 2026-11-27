@@ -158,6 +158,11 @@
 - 仍缺（均为外部/红线内，非产品缺陷）：
   - 4 条死链 ES 需在各自 `*_conn.properties` 下架/改登记（生产配置写，用户侧执行）；
     `sources` 页会把它们如实显示为 FAILED。
+    **2026-11-27 13:2x 复核（308 源）**：SUCCESS 264 / PARTIAL 22（真部分）/
+    **SOURCE_DISABLED 6（RABBITMQ，计入「部分成功」）** / SOURCE_UNREACHABLE 5（MYSQL
+    qa/uat/prod，近一轮瞬时不可达，consecutiveFailures=0）/ READONLY_VERIFICATION_FAILED 5 /
+    SOURCE_TIMEOUT 5（**4 条死链 ES + 1 ROCKETMQ**）/ READONLY_CREDENTIAL_REQUIRED 1。
+    即「6 FAILED」的旧口径已过期；当前真失败是 TIMEOUT 5 条。
   - ROCKETMQ 的 `topic-config`（broker 级配置文本）回 `SOURCE_PARTIAL`；队列数/消费者
     走 `detail-panels`（520ms，队列数 1024）。
   - 生产命名空间**配置内容**读取：**默认拒绝，授权后只读放行且脱敏**（2026-11-27 实测，
