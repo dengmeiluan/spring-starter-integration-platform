@@ -17,7 +17,7 @@
 - 真浏览器：四表面 health/instance/lastMod/ms 全部 desc→asc→none；连接名 asc→desc→none。
   console 2610/0、tsc 0、lint 0；clicks 124/124、keyboard 24/24、contrast 66/66、
   breakpoints 192/192。
-### 体验（2.0.258 连接详情反查请求可取消 · 2026-11-27）
+### 体验（2.0.260 连接详情反查 + 配置定义请求可取消 · 2026-11-27）
 
 - 连接详情「同源资源 / 同源配置」两节的请求再补 `signal`：此前关抽屉靠
   `destroyOnHidden` 卸载（旧响应落到已卸载组件是 no-op），但**请求本身仍跑完**。
