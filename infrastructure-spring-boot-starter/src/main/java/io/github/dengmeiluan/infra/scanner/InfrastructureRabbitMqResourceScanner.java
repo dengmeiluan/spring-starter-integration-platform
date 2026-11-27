@@ -62,6 +62,11 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
     private final InfrastructureResourcePolicy policy;
     private final InfrastructureConnectionResolver resolver;
     private final RabbitMqCatalogDataPlane dataPlane;
+    /**
+     * 2026-11-28：云侧 RabbitMQ（TDMQ）队列名单。webTDMQ 无 management API，
+     * 旧实现整段让位 → 目录 QUEUE=0。这里只取「队列名」这一种身份，属性留给实时卡。
+     */
+    private final io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudQueueInventory;
     private final InfrastructureModuleProperties properties;
     private final InfrastructureResourceIdentityValidator identityValidator =
             new InfrastructureResourceIdentityValidator();
@@ -76,6 +81,19 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             InfrastructureConnectionResolver resolver,
             RabbitMqCatalogDataPlane dataPlane,
             InfrastructureModuleProperties properties) {
+        this(cloudGateway, policy, resolver, dataPlane, properties, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public InfrastructureRabbitMqResourceScanner(
+            AliyunCloudInventoryGateway cloudGateway,
+            InfrastructureResourcePolicy policy,
+            InfrastructureConnectionResolver resolver,
+            RabbitMqCatalogDataPlane dataPlane,
+            InfrastructureModuleProperties properties,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory> cloudQueueProvider) {
+        this.cloudQueueInventory = cloudQueueProvider == null ? null : cloudQueueProvider.getIfAvailable();
         if (cloudGateway == null || policy == null || resolver == null
                 || dataPlane == null || properties == null) {
             throw new IllegalArgumentException("RabbitMQ scanner dependencies are required");
@@ -185,10 +203,29 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                             return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
                         }
                         if (isTencentTdmq(host)) {
-                            log.info("[RABBITMQ-DEEP-SCAN] Tencent TDMQ host has no standard "
-                                    + "RabbitMQ management API, keeping instance-only sourceKey={}",
-                                    source.getSourceKey());
-                            return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                            // 2026-11-28：TDMQ 无标准 management API，但云 OpenAPI 能列队列。
+                            // 走 cloud-api 同链（只回名字），目录才有 QUEUE 行可点开实时卡。
+                            if (deep.contains(InfrastructureResourceType.QUEUE)) {
+                                if (cloudQueueInventory == null) {
+                                    log.info("[RABBITMQ-DEEP-SCAN] Tencent TDMQ but cloud queue "
+                                            + "inventory not assembled sourceKey={}", source.getSourceKey());
+                                    return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                                }
+                                List<String> cloudQueues = cloudQueueInventory.listQueues(
+                                        source.getEnvironment(), source.getRegionId(),
+                                        source.getInstanceId(), fields.get("virtualHost"));
+                                log.info("[RABBITMQ-DEEP-SCAN] Tencent TDMQ via cloud-api queues={} "
+                                                + "sourceKey={} instance={}",
+                                        cloudQueues.size(), source.getSourceKey(),
+                                        source.getInstanceId());
+                                if (cloudQueues.isEmpty()) {
+                                    return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
+                                }
+                                appendStrings(resources, identities,
+                                        InfrastructureResourceType.QUEUE, cloudQueues);
+                            }
+                            // 交换机/绑定 TDMQ OpenAPI 未提供：如实缺席，不臆造。
+                            return null;
                         }
                         String virtualHost = fields.get("virtualHost");
                         String username = fields.get("username");

@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.296 腾讯 TDMQ RabbitMQ 队列入库 + 云盘点缺口澄清 · 2026-11-28）
+
+- **实报缺口**：生产来源 308 条全部是 Nacos 配置文本派生（`aliyun-prod` 108 / `tencent-qa` 101 /
+  `tencent-uat` 99），**没有一条来自云 OpenAPI 盘点**；目录里 `QUEUE=0`。
+- **根因（代码注释即证据）**：`InfrastructureRabbitMqResourceScanner` 对
+  `*.amqp.tencenttdmq.com` 主机整段返回 `SOURCE_DISABLED`——理由是「TDMQ 无标准 RabbitMQ
+  management API」，而云侧其实已有 `DescribeRabbitMQServerlessQueues`。
+- **修法**：新增只读 SPI `RabbitMqCloudQueueInventory` 与实现 `TencentTrabbitQueueInventory`
+  （走既有 `cloud-api` 同链，产品 `TRABBIT`/操作 `queues`，凭据按环境域，**只回队列名**——
+  消息数/消费者等易漂移属性交给实时卡按需拉）；TDMQ 分支改为「有云名单 → QUEUE 行 +
+  SUCCESS；云侧空/未配置 → 仍如实 PARTIAL」，绝不臆造行、不触碰 management HTTP。
+- 兼容：扫描器保留 5 参构造（测试与宿主直建不破），Spring 走 6 参 `ObjectProvider` 注入。
+- 测试：新增 `TencentTrabbitQueueInventoryTest` 4 例（腾讯真实响应结构解析/空与垃圾载荷/
+  未配置域必须空/空参数短路）；`MqResourceScannerTests` 新增 TDMQ 云队列入库正面用例，
+  并把旧用例断言更新为「无云名单仍 PARTIAL」。
+
 ### 功能（2.0.295 阿里云实时计算 Flink（Ververica）只读读链 · 2026-11-28）
 
 - `cloud-api` 新增产品 **VERVERICA**（REST `/cloud/query` 与 MCP `infra_connections.cloud-api` 同链）：

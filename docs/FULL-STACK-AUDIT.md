@@ -2559,3 +2559,22 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   响应不含 SK——证明生产宿主已加载 2.0.295 的 Ververica 读链，参数/凭据域/端点/解析全通；
   账号测试域无同名 Flink 工作空间，属诚实业务失败而非链路故障。
 - MCP 全动作巡检 46/46（同一只读 key；写动作仍 `allow-write=false`）。
+
+**对齐缺口：云盘点来源缺失与 TDMQ 队列未入库（2.0.296 · 2026-11-28）**
+
+- **取证（生产只读）**：`/resource-locator/sources` 308 条，按标签尾部分组
+  `aliyun-prod 108 / tencent-qa 101 / tencent-uat 99` —— 全部是 Nacos 配置文本派生，
+  **没有一条云 OpenAPI 盘点来源**；目录 `TOPIC=5760 / CONSUMER_GROUP=8406 / QUEUE=0`。
+- **根因（源码级）**：`InfrastructureRabbitMqResourceScanner` 遇 `*.amqp.tencenttdmq.com`
+  直接 `SOURCE_DISABLED`（注释写明「TDMQ has no standard RabbitMQ management API」），
+  而腾讯云 `DescribeRabbitMQServerlessQueues` 早在 2.0.294 就接进了 `cloud-api`。
+  即「能力在、入库路断」——用户「所有 topic、consumer 等元信息正确入库」的 RabbitMQ 分支落空。
+- **修法**：`RabbitMqCloudQueueInventory`（只读 SPI）+ `TencentTrabbitQueueInventory`
+  （复用 `cloud-api` 的 `tencent/TRABBIT/queues`，只取 `QueueName`，去重/超长/空名过滤，
+  未配置域返回空）；扫描器 TDMQ 分支改为云名单入库，空则仍 PARTIAL；5 参构造保留兼容。
+- 测试：新 4 例（腾讯结构解析、垃圾载荷、未配置必须空、空参短路）+ 扫描器正面用例
+  （云名单 → 2 条 QUEUE 行 + SUCCESS，且全程不触 management HTTP）；旧用例改为
+  「无云名单仍 PARTIAL」——负控与正控都在。
+- **诚实边界**：本仓未登记腾讯云盘点 provider（`aliyun-sources` 在宿主为 `{}`），
+  因此来源层「云实例清单」仍为空；本次修的是「已有 MQ 源深扫时队列能入库」这一段。
+  要把云实例盘点接成来源，需要 `tencent-sources` 配置项 + 供应商，属下一步。

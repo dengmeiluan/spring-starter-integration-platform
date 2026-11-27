@@ -2129,6 +2129,8 @@ public final class MqResourceScannerTests {
                             InfrastructureResourceType.QUEUE,
                             InfrastructureResourceType.EXCHANGE)));
 
+            // 2026-11-28 起：TDMQ 走云 OpenAPI 要队列名；本轮替身未提供云名单（null）→
+            // 如实 PARTIAL（不是 SUCCESS 假装扫到），实例行仍在。
             assertEquals(InfrastructureScanStatus.PARTIAL, deep.getStatus());
             assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISABLED, deep.getErrorCode());
             assertEquals(1, deep.getResources().size());
@@ -2137,6 +2139,56 @@ public final class MqResourceScannerTests {
             verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
                     any(char[].class), anyInt());
             verify(dataPlane, never()).listExchanges(anyString(), anyString(), anyString(),
+                    any(char[].class), anyInt());
+        }
+
+        /**
+         * 2026-11-28：TDMQ 主机**不再整段让位**。旧实现这里恒 SOURCE_DISABLED、目录 QUEUE=0；
+         * 云名单返回队列名后必须成为 QUEUE 行、批次 SUCCESS，且仍不触碰 management HTTP 面。
+         */
+        @Test
+        void nacosDeepScanTdmqEnumeratesQueuesThroughCloudInventory() {
+            RecordingGateway gateway = new RecordingGateway();
+            InfrastructureConnectionResolver resolver = mock(InfrastructureConnectionResolver.class);
+            RabbitMqCatalogDataPlane dataPlane = mock(RabbitMqCatalogDataPlane.class);
+            io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudInventory =
+                    mock(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class);
+            when(cloudInventory.listQueues(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Arrays.asList("order-created", "order-paid"));
+            InfrastructureSource source = source(InfrastructureProviderType.NACOS);
+            when(resolver.withResolvedConnection(any(), any())).thenAnswer(invocation -> {
+                Function<ResolvedInfrastructureConnection, Object> callback = invocation.getArgument(1);
+                Map<String, String> safe = new LinkedHashMap<>();
+                safe.put("host", "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com");
+                safe.put("port", "5672");
+                safe.put("ssl", "false");
+                safe.put("username", "dm");
+                safe.put("virtualHost", "/");
+                Map<String, String> secrets = new LinkedHashMap<>();
+                secrets.put("password", "synthetic");
+                return callback.apply(new ResolvedInfrastructureConnection(
+                        source.getConnectionLocator(), "TDMQ", "amqp.tdmq:5672",
+                        "dm", SecretState.AVAILABLE, "SUCCESS", null,
+                        safe, secrets, Collections.emptyMap()));
+            });
+            InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
+                    gateway, policy(), resolver, dataPlane, new InfrastructureModuleProperties(),
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory() {{
+                        registerSingleton("cloudQueue", cloudInventory);
+                    }}.getBeanProvider(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class));
+
+            InfrastructureScanBatch deep = scanner.scan(source,
+                    new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.QUEUE)));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, deep.getStatus());
+            assertEquals(3, deep.getResources().size());
+            assertResource(deep.getResources().get(0), InfrastructureResourceType.INSTANCE,
+                    "mse-rabbit", null);
+            assertResource(deep.getResources().get(1), InfrastructureResourceType.QUEUE,
+                    "order-created", null);
+            assertResource(deep.getResources().get(2), InfrastructureResourceType.QUEUE,
+                    "order-paid", null);
+            verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
                     any(char[].class), anyInt());
         }
 
