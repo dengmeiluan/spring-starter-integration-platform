@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classify, summarizeStages, applyFilters, matchScan, toPipelineRow, scanVerdict,
+  classify, summarizeStages, applyFilters, matchScan, toPipelineRow, scanVerdict, lifecycleOf,
 } from '../src/features/pipeline/pipelineView.ts';
 
 const goodConn = {
@@ -101,6 +101,28 @@ test('扫描匹配：产品+环境+实例名，同键取最近一次尝试', () 
   const hit = matchScan({ productType: 'MYSQL', environment: 'qa', instanceName: 'qa-inst' }, sources);
   assert.equal(hit.scanStatus, 'SUCCESS');
   assert.equal(matchScan({ productType: 'REDIS', environment: 'qa' }, sources), null);
+});
+
+test('生命周期：连通不可达+扫描失败=已下线（默认不参与匹配）', () => {
+  const offline = toPipelineRow({ ...goodConn, connectivityStatus: 'UNREACHABLE', resourceCount: null }, { scanStatus: 'FAILED', errorCode: 'SOURCE_UNREACHABLE' });
+  assert.equal(offline.lifecycle.state, 'offline');
+  assert.equal(offline.lifecycle.excludeFromMatching, true);
+  const degraded = toPipelineRow({ ...goodConn, connectivityStatus: 'UNREACHABLE' }, null);
+  assert.equal(degraded.lifecycle.state, 'degraded');
+  assert.equal(degraded.lifecycle.excludeFromMatching, false);
+  const scanOnly = toPipelineRow({ ...goodConn, connectivityStatus: 'NOT_VERIFIED', resourceCount: null }, { scanStatus: 'FAILED', errorCode: 'SOURCE_TIMEOUT' });
+  assert.equal(scanOnly.lifecycle.state, 'unreachable');
+  assert.equal(lifecycleOf({ stages: classify(goodConn, null), scan: null }).state, 'ok');
+});
+
+test('默认视图排除已下线行；includeOffline/onlyOffline 可显式查看', () => {
+  const rows = [
+    toPipelineRow(goodConn, null),
+    toPipelineRow({ ...goodConn, connectionId: 'c9', displayName: 'dead_conn', connectivityStatus: 'UNREACHABLE', resourceCount: null }, { scanStatus: 'FAILED', errorCode: 'SOURCE_TIMEOUT' }),
+  ];
+  assert.equal(applyFilters(rows, {}).length, 1);
+  assert.equal(applyFilters(rows, { includeOffline: true }).length, 2);
+  assert.equal(applyFilters(rows, { onlyOffline: true }).length, 1);
 });
 
 test('toPipelineRow 保留 null 与 0 的区别', () => {

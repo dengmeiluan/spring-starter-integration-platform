@@ -68,6 +68,7 @@ const PipelinePage: React.FC = () => {
   const [envFilter, setEnvFilter] = useState<string[]>([]);
   const [productFilter, setProductFilter] = useState<string[]>([]);
   const [onlyGaps, setOnlyGaps] = useState(false);
+  const [includeOffline, setIncludeOffline] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageKey | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -124,13 +125,14 @@ const PipelinePage: React.FC = () => {
   const envOptions = useMemo(() => [...new Set(rows.map((r) => r.env).filter(Boolean))].sort(), [rows]);
   const productOptions = useMemo(() => [...new Set(rows.map((r) => r.product).filter(Boolean))].sort(), [rows]);
   const filtered = useMemo(
-    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter }),
-    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter],
+    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, includeOffline }),
+    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, includeOffline],
   );
   const gapTotal = useMemo(
     () => rows.filter((r) => STAGE_ORDER.some(({ key }) => r.stages[key].status !== 'ok')).length,
     [rows],
   );
+  const offlineTotal = useMemo(() => rows.filter((r) => r.lifecycle.state === 'offline').length, [rows]);
 
   if (sessionExpired) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
   if (!permissionsLoaded && !permissionsFailed) {
@@ -144,7 +146,7 @@ const PipelinePage: React.FC = () => {
   }
 
   const resetFilters = () => {
-    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null);
+    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null); setIncludeOffline(false);
   };
   const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0);
 
@@ -184,6 +186,20 @@ const PipelinePage: React.FC = () => {
           })}
         </span>
       ),
+    },
+    {
+      title: '链路状态',
+      key: 'lifecycle',
+      width: 96,
+      render: (_: unknown, row: PipelineRow) => {
+        const lc = row.lifecycle;
+        const color = lc.state === 'offline' ? 'red' : lc.state === 'degraded' ? 'volcano' : lc.state === 'unreachable' ? 'gold' : lc.state === 'ok' ? 'green' : 'default';
+        return (
+          <Tooltip title={lc.detail}>
+            <Tag color={color} style={{ marginInlineEnd: 0 }}>{lc.label}</Tag>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '解析状态',
@@ -322,6 +338,9 @@ const PipelinePage: React.FC = () => {
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <Switch size="small" checked={onlyGaps} onChange={setOnlyGaps} /> 只看有缺口（{gapTotal}）
         </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }} title="已下线=连通与扫描两条独立证据均失败；默认不参与匹配，也不出现在本视图">
+          <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
+        </label>
         {stageFilter ? (
           <Tag closable onClose={() => setStageFilter(null)} color="processing">
             下钻：{STAGE_ORDER.find((s) => s.key === stageFilter)?.label}
@@ -340,13 +359,14 @@ const PipelinePage: React.FC = () => {
         columns={columns}
         dataSource={filtered}
         pagination={{ pageSize: 30, showSizeChanger: false, showTotal: (n) => `共 ${n} 行` }}
-        scroll={{ x: 1000 }}
+        scroll={{ x: 1120 }}
         style={{ marginTop: 8 }}
       />
 
       <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginTop: 8 }}>
         口径：<strong>—（未知）≠ 0（确实没有）</strong>；SOURCE_DISABLED（未启用）单列灰色、不算失败；生产连接不主动探测，
         其连通结论来自平台只读扫描证据。五段圆点：●正常 ◐告警 ✕失败 ○未知。
+        <strong>已下线</strong>（连通与扫描双证据失败）默认不参与匹配、不在本视图显示。
       </Typography.Paragraph>
     </div>
   );

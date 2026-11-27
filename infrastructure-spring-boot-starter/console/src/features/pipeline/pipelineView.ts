@@ -48,6 +48,17 @@ export interface ScanLike {
   lastAttemptAt?: string | null;
 }
 
+/** 连接生命周期标签（2026-11-27 用户判词：识别到下线就直接打标、不再匹配）。 */
+export type LifecycleState = 'ok' | 'degraded' | 'unreachable' | 'offline' | 'unknown';
+
+export interface LifecycleVerdict {
+  state: LifecycleState;
+  label: string;
+  detail: string;
+  /** 是否应从匹配/分配中排除（下线=排除；不可达=保留但告警）。 */
+  excludeFromMatching: boolean;
+}
+
 export interface PipelineRow {
   id: string;
   name: string;
@@ -63,6 +74,7 @@ export interface PipelineRow {
   resourceCount: number | null;
   scan: ScanLike | null;
   stages: Record<StageKey, StageVerdict>;
+  lifecycle: LifecycleVerdict;
 }
 
 export const STAGE_ORDER: Array<{ key: StageKey; label: string; hint: string }> = [
@@ -200,11 +212,17 @@ export interface PipelineFilters {
   onlyGaps?: boolean;
   /** 只看某一阶段出问题的行。 */
   stage?: StageKey | null;
+  /** 只看「已下线」（默认排除下线行）。 */
+  onlyOffline?: boolean;
+  /** 显示已下线行（默认 false=下线即不参与当前视图/匹配）。 */
+  includeOffline?: boolean;
 }
 
 export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilters): PipelineRow[] => {
   const kw = (f.keyword || '').trim().toLowerCase();
   return rows.filter((r) => {
+    if (f.onlyOffline) return r.lifecycle.state === 'offline';
+    if (!f.includeOffline && r.lifecycle.state === 'offline') return false;
     if (f.environments?.length && !f.environments.includes(r.env)) return false;
     if (f.productTypes?.length && !f.productTypes.includes(r.product)) return false;
     if (kw && !(`${r.name} ${r.instanceName} ${r.namespaceId}`.toLowerCase().includes(kw))) return false;
@@ -218,6 +236,31 @@ export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilter
     }
     return true;
   });
+};
+
+/**
+ * 生命周期判定（保守，只用既有事实）：
+ * - 下线：连通验证不可达 **且** 扫描同样不可达/超时（两条独立证据同时指向环境消失）；
+ * - 未验证但扫描已不可达/超时：标「不可达」（单证据，不升级为下线）；
+ * - 仅连通不可达：标「降级」；两者都正常：ok；全程未验证且无扫描失败：unknown。
+ */
+export const lifecycleOf = (row: { stages: Record<StageKey, StageVerdict>; scan: ScanLike | null }): LifecycleVerdict => {
+  const connectFail = row.stages.connect.status === 'fail';
+  const scanCode = String(row.scan?.errorCode || '').toUpperCase();
+  const scanFail = scanCode === 'SOURCE_UNREACHABLE' || scanCode === 'SOURCE_TIMEOUT' || row.stages.resource.status === 'fail';
+  if (connectFail && scanFail) {
+    return { state: 'offline', label: '已下线', excludeFromMatching: true, detail: `连通不可达且扫描失败（${scanCode || row.stages.resource.label}）——两条独立证据指向该环境已消失，默认不参与匹配` };
+  }
+  if (connectFail) {
+    return { state: 'degraded', label: '不可达', excludeFromMatching: false, detail: '连通验证不可达（扫描尚未失败）——排查中，仍保留匹配' };
+  }
+  if (scanFail) {
+    return { state: 'unreachable', label: '扫描失败', excludeFromMatching: false, detail: `扫描失败（${scanCode || row.stages.resource.label}），连通尚未验证` };
+  }
+  if (row.stages.connect.status === 'ok' || row.stages.resource.status === 'ok') {
+    return { state: 'ok', label: '在役', excludeFromMatching: false, detail: '连通或资源证据正常' };
+  }
+  return { state: 'unknown', label: '未验证', excludeFromMatching: false, detail: '尚无连通/扫描证据' };
 };
 
 export const toPipelineRow = (
@@ -238,4 +281,5 @@ export const toPipelineRow = (
   resourceCount: typeof c.resourceCount === 'number' ? c.resourceCount : null,
   scan,
   stages: classify(c, scan),
+  lifecycle: lifecycleOf({ stages: classify(c, scan), scan }),
 });
