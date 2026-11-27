@@ -124,10 +124,12 @@ public class InfrastructureCloudMetadataService {
             if ("ROCKETMQ5".equals(product)) {
                 AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
-                if ("instances".equals(operation)) return parse(client.listInstances(page(limit, offset), limit));
+                if ("instances".equals(operation)) return parse(client.listInstances(page(limit, offset), sdkPageSize(limit)));
                 String id = requireInstance(instanceId);
-                if ("topics".equals(operation)) return parse(client.listTopics(id, page(limit, offset), limit));
-                if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, page(limit, offset), limit));
+                if ("topics".equals(operation)) return parse(client.listTopics(id, page(limit, offset), sdkPageSize(limit)));
+                if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, page(limit, offset), sdkPageSize(limit)));
+                if ("topic-detail".equals(operation)) return parse(client.topicDetail(id, requireTopic(topic)));
+                if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
             if ("AMQP".equals(product)) {
                 AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
@@ -152,8 +154,8 @@ public class InfrastructureCloudMetadataService {
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
                 if ("instances".equals(operation)) return parse(client.listInstances());
                 String id = requireInstance(instanceId);
-                if ("topics".equals(operation)) return parse(client.listTopics(id, topic, page(limit, offset), limit));
-                if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), limit));
+                if ("topics".equals(operation)) return parse(client.listTopics(id, topic, page(limit, offset), sdkPageSize(limit)));
+                if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), sdkPageSize(limit)));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
@@ -211,6 +213,11 @@ public class InfrastructureCloudMetadataService {
     /** 1 基页码：阿里云 tea SDK 用 pageNumber/pageSize，不接受 pageSize=0。 */
     private static int page(int limit, int offset) {
         return offset / Math.max(1, limit) + 1;
+    }
+
+    /** tea 分页产品（ROCKETMQ5/ALIKAFKA）整页大小：实测可接受区间 10–100，越界网关直接 400。 */
+    private static int sdkPageSize(int limit) {
+        return Math.max(10, Math.min(limit, 100));
     }
 
     private static String requireGroup(String groupId) {

@@ -44,4 +44,41 @@ class AliyunRocketMq5SdkLiveTest {
         System.out.println("[aliyun-amqp-live] bytes=" + json.length()
                 + " head=" + json.substring(0, Math.min(200, json.length())));
     }
+
+    @Test
+    void topicAndConsumerDetailReachable() throws Exception {
+        String ak = System.getenv("ALY_SDK_AK");
+        String sk = System.getenv("ALY_SDK_SK");
+        String region = System.getenv().getOrDefault("ALY_SDK_REGION", "cn-shanghai");
+        AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(ak, sk, region, new ObjectMapper());
+        com.fasterxml.jackson.databind.JsonNode inst = new ObjectMapper().readTree(client.listInstances(1, 10));
+        com.fasterxml.jackson.databind.JsonNode list = inst.path("data").path("list");
+        if (!list.isArray() || list.size() == 0) {
+            return;
+        }
+        String instanceId = list.get(0).path("instanceId").asText(null);
+        if (instanceId == null || instanceId.isEmpty()) {
+            return;
+        }
+        com.fasterxml.jackson.databind.JsonNode topics = new ObjectMapper().readTree(client.listTopics(instanceId, 1, 10));
+        com.fasterxml.jackson.databind.JsonNode tArr = topics.path("data").path("list");
+        if (tArr.isArray() && tArr.size() > 0) {
+            String topic = tArr.get(0).path("topicName").asText(null);
+            if (topic != null && !topic.isEmpty()) {
+                String detail = client.topicDetail(instanceId, topic);
+                assertFalse(detail.contains(sk), "响应不得回显 secret");
+                assertTrue(detail.length() > 10, "topicDetail 响应不应为空");
+            }
+        }
+        com.fasterxml.jackson.databind.JsonNode groups = new ObjectMapper().readTree(client.listConsumerGroups(instanceId, 1, 10));
+        com.fasterxml.jackson.databind.JsonNode gArr = groups.path("data").path("list");
+        if (gArr.isArray() && gArr.size() > 0) {
+            String group = gArr.get(0).path("consumerGroupId").asText(null);
+            if (group != null && !group.isEmpty()) {
+                String detail = client.consumerDetail(instanceId, group);
+                assertFalse(detail.contains(sk), "响应不得回显 secret");
+                assertTrue(detail.length() > 10, "consumerDetail 响应不应为空");
+            }
+        }
+    }
 }

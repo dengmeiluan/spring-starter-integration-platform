@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.aliyun;
 
 import com.aliyun.credentials.Client;
 import com.aliyun.credentials.models.Config;
+import com.aliyun.rocketmq20220801.models.GetConsumerGroupResponse;
+import com.aliyun.rocketmq20220801.models.GetTopicResponse;
 import com.aliyun.rocketmq20220801.models.ListConsumerGroupsRequest;
 import com.aliyun.rocketmq20220801.models.ListConsumerGroupsResponse;
 import com.aliyun.rocketmq20220801.models.ListInstancesRequest;
@@ -45,6 +47,16 @@ public final class AliyunRocketMq5SdkClient {
         ListTopicsResponse response = client.listTopics(instanceId, new ListTopicsRequest()
                 .setPageNumber(pageNumber)
                 .setPageSize(pageSize));
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String topicDetail(String instanceId, String topic) throws Exception {
+        GetTopicResponse response = client.getTopic(instanceId, topic);
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String consumerDetail(String instanceId, String consumerGroupId) throws Exception {
+        GetConsumerGroupResponse response = client.getConsumerGroup(instanceId, consumerGroupId);
         return mapper.writeValueAsString(response.getBody());
     }
 
