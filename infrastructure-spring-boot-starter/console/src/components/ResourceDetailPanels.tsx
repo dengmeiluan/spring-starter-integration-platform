@@ -857,9 +857,8 @@ function ChildTable({
     }
   });
   if (columns.length === 0 || rows.length === 0) {
-    return (
-      <Typography.Text type="secondary">暂无数据</Typography.Text>
-    );
+    // 空态只经共享 EmptyState（compact 档，抽屉 Tab 等嵌套位）——不直引 antd Empty。
+    return <EmptyState compact description="暂无数据" />;
   }
   return (
     <>

@@ -136,6 +136,11 @@ test('child table wires resize handles on both branches with controlled width', 
   assert.ok(src.includes('yieldedPanelWidths({'));
 });
 
+test('子表空态走共享 EmptyState（compact）', () => {
+  const src = normalized(rendererSource);
+  assert.ok(src.includes('<EmptyState compact description="暂无数据" />'), 'ChildTable 空态应走共享 EmptyState（compact）');
+});
+
 test('resize handle css sits on panel th without breaking sticky head', () => {
   assert.ok(cssSource.includes('th[data-panel-resizable]::after'));
   assert.ok(cssSource.includes('cursor: col-resize;'));
