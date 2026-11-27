@@ -1829,6 +1829,21 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   ③契约解析器坑：`apiParamMappingContracts` 只认单内联 params，`(params, options)` 双参
   会被误并入 → signal 收进 `params.signal`（既过守卫又保住「传了却静默丢」的检测）。
 
+**MCP 全动作巡检（2026-11-27，2.0.261 线上 · `verify:host-mcp-actions`）**
+
+- **46/46**：tools/list 声明的每个 action 真实调用一次。
+  - **写动作（6）全部 DENIED**：`connections.refresh` / `resources.refresh-single` /
+    `platform_links.create·update·delete` / `config.publish-config·delete-config·rollback-config`
+    → `FORBIDDEN: allow-write=false`——写底线逐条实测，不是抽一条。
+  - **读动作**：29–1790ms；`search-content` 1790ms（2s 扫描预算内）、`sources` 1013ms（冷）、
+    其余 29–277ms；`topic-config` **2086ms → -32004 ASYNC_ACCEPTED（taskId）**——2s 软预算的
+    合规出口，巡检判据把它记 PASS/async 而不是失败。
+  - 缺样本（qa 无 REDIS 时探针退化、`get-history` 无历史）如实 `HISTORY_NOT_AVAILABLE` 等
+    结构化降级，不冒充成功。
+- **排障两课（均已固化为注释）**：①巡检脚本漏把 `action` 放进 arguments → 24 条
+  `ACTION_UNSUPPORTED: <tool>.null`，**curl 单发立刻证伪服务端问题**（教训：先怀疑探针）；
+  ②`requestsPerMinute=30` 的 VIEWER key 会被 ~45 次调用打爆（-32029）——巡检用 OPERATOR 档。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.260 线上 `20261127.095404-dcc33b6`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
