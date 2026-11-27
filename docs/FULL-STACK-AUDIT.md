@@ -1769,6 +1769,14 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **含义**：用户点名的「生产 vs 测试配置拉下来、看哪些键值没对齐」在页面侧完整闭环，
   不再只靠 MCP。连接坐标（host/user）按 full 档语义明文（与连接中心 view 同口径），
   密码类一律打码。
+- **默认对端修正（2026-11-27，待随下一版发布）**：旧推断按命名空间**列表顺序**取相邻
+  → `intl-prd` 的下一个是自定义命名空间 `spider`，打开即「未配对」。改为按
+  `environment` 字段的方向链：**prod→qa、qa→uat、uat→prod**，未标环境回退列表相邻。
+  预览站真实交互实测：prd 命名空间打开对比 → 请求 `rightNamespaceId=ns-qa-0001`（qa），
+  不再指向列表相邻的 uat/spider；单测覆盖 prod/prd/production 归一、回退与 null 分支。
+- **提示词同步**：`infra_compare_config_environments` 要求先 `list-namespaces` 拿真实
+  id（生产常是 `intl-prd` 而非 `prd`）；`infra_inspect_data_metadata` 在两处补
+  「跨环境对比加 environment，各环境各调一次」。parity 8/8。
 
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
