@@ -2510,3 +2510,29 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `consumer-detail/consumer-lag 需 groupId`、`topic-detail 需 topic`（报文即修法）；
   聚焦用例复跑绿；重跑整套 **4777/0/0/7 skipped**（`mvn -o test`，MVN_EXIT=0）。
 - 文档：`docs/MCP.md` 两处动作清单同步 `consumer-lag` 与 TRABBIT 三操作；CHANGELOG 2.0.294。
+
+**2.0.294 上线与两张用户清单（2026-11-28 00:17）**
+
+- 线上版本 `20261128.001700-fc2026a`（宿主 pin `fc2026a`），控制台 index 200；本机直连
+  `https://quotehub.innodealing.com` 版本回读仍 TLS EOF（已知本机网络问题），经 SSH 隧道
+  `127.0.0.1:17889` 回读 `{"version":"20261128.001700-fc2026a"}` 确认发的是刚落盘的包。
+  （17888 被一个不可终止的历史 `python.exe` 占着；旁路 17889 起同款隧道，不动旧进程。）
+- **生产页面 2s 门禁 46/46**（`verify:prod-pages`，1440/390 两档 + 抽屉 + 8 API + 对账开合）：
+  既有「不可达清单」点选 112ms；`detail-panels` 冷→热 cold=479ms / warm=134ms。
+- **两张用户清单（生产真机导出，329 条连接）**：
+  - `可达但连不上（0）` → `显示 0 / 329`，表格 0 行；
+  - `不可达（32）` → `显示 32 / 329`，表格 32 行；全部 `归因=连通失败`、`聚合解析=SUCCESS`，
+    覆盖 CANAL/ELASTICSEARCH/KAFKA/KETTLEPACK/MILVUS/MYSQL/ORACLE/POLARDB_POSTGRESQL/REDIS/
+    ROCKETMQ/SQLSERVER 十二类连接（qa 18 / uat 14），其中 12 条 ROCKETMQ 与 2 条 MYSQL 在
+    qa/uat 同名成对。报告文件：`_scratch/connection-lists-2026-11-27-16-22-50.md`（不入库）。
+  - 语义核对：`不可达` 与「按归因=连通失败/双证据已下线」一致；`可达但连不上`（connect=ok 且
+    未解析/仅元数据/匹配不上）为 0 说明当前没有「连得上却解析不出」的连接，与 2.0.293 一致。
+- **MCP 全动作巡检 46/46**（只读 OPERATOR key，120/min，qa/uat，1 天有效期，验后已撤销
+  `AePqRZ1Ul48ORCxg`）：三个配置写动作全部 `FORBIDDEN allow-write=false`；
+  `topic-config` 2071ms 走 async 终态 `FAILED/TOOL_FAILED`（ROCKETMQ broker 配置文本不可得的诚实失败）；
+  其余读动作 40–226ms（search-content 1441ms）。
+- **MCP `cloud-detail(consumer-lag)` 生产闭环**：资源目录 `CONSUMER_GROUP` 搜索 `total=8406`；
+  取 `agent-recharge-group`（KAFKA，qa/uat）→ `cloud-detail` 反查命中
+  `aliyun/ALIKAFKA/cn-shanghai/alikafka_pre-cn-2r42i01eu007`（scanned=1, 1241ms）→
+  `operation=consumer-lag` 调 `GetConsumerProgress` 回 `code=200 success=true`（该组当前无消费进度，
+  `consumerProgress=null` 属诚实空值）。证明「拿到已入库 topic/consumer → 打开/调用即实时位点，MCP 同步」。
