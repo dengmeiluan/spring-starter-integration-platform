@@ -3,7 +3,7 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 修复（2.0.263 异步终态 FAILED 必带 reasonCode · 2026-11-27）
+### 修复（2.0.264 异步终态 FAILED 必带 reasonCode · 2026-11-27）
 
 - **巡检实测缺陷**：`topic-config` 转异步后 `tasks/get` 回 `FAILED` 但**无 reasonCode**
   ——轮询方无从判断「重试有用（数据面）」还是「重试无用（改请求）」，违背「FAILED 必须
