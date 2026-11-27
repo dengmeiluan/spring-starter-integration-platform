@@ -48,7 +48,7 @@ test('任务1：keyset 分页接线——判定/推进/清空三态 + cursor 不
 test('任务2：成员数列——physicalResourceCount 列头 + memberCount 服务端排序受控 + 排序键映射', () => {
   assert.match(columnsTsx, /dataIndex: 'physicalResourceCount'/);
   assert.match(columnsTsx, /query\.sortBy === 'memberCount' \? \(query\.sortOrder === 'desc' \? 'descend' : 'ascend'\) : null/);
-  assert.match(columnsTsx, /sorter: true,\s*\n\s*sortDirections/);
+  assert.match(columnsTsx, /sorter: true,[\s\S]{0,240}?sortDirections: \['descend', 'ascend', null\]/);
   assert.match(locatorPage, /field === 'physicalResourceCount' \? 'memberCount' : null/, '列键→服务端排序键映射（VO 字段名≠投影列名）');
 });
 

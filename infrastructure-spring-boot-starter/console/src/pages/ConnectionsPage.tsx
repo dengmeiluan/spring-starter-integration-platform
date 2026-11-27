@@ -71,7 +71,7 @@ import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
 import { ConnectionListControls } from '../features/connections/ConnectionListControls';
-import { buildConnectionColumns } from '../features/connections/connectionColumns';
+import { buildConnectionColumns, CONNECTION_SORT_FIELD_BY_COLUMN_KEY, type ConnectionSortField } from '../features/connections/connectionColumns';
 import { drawerStateOf } from '../features/connections/connectionDrawerView';
 import { type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
 import { chipsOfQuery, searchOfChips } from '../search/filterState.ts';
@@ -181,7 +181,7 @@ const CREDENTIAL_STATUS_LABELS: Record<string, string> = Object.fromEntries(
 // W3：服务端排序（sortBy 白名单 name/verifiedAt/latency 由后端约束）。前端只持
 // 状态并映射 sortBy/sortOrder；列头 sorter 布尔形式，排序变更回第一页并重载。
 type TableSortState = {
-  field: 'name' | 'verifiedAt' | 'latency';
+  field: ConnectionSortField;
   order: 'ascend' | 'descend';
 };
 const TABLE_SORT_FIELD_LABELS: Record<TableSortState['field'], string> = {
@@ -197,14 +197,7 @@ const TABLE_SORT_KIND: Record<TableSortState['field'], SortKind> = {
   verifiedAt: 'time',
   latency: 'number',
 };
-const SORT_FIELD_BY_COLUMN_KEY: Record<string, TableSortState['field']> = {
-  name: 'name',
-  verified: 'verifiedAt',
-  // 审计#4：健康排查最高频诉求「按最近验证排」——后端白名单/文案/映射三要素齐备
-  // 但 UI 无入口（DEFAULT_COLUMNS 无 verified 列致 verified 映射是死代码）。
-  // 入口挂健康列（key=health），零后端改动
-  health: 'verifiedAt',
-};
+/** 列 key→排序字段映射的唯一来源在列构建处（受控 sortOrder 点亮同用一份）。 */
 
 /** 前序列表请求被新请求 abort 时的哨兵：axios CanceledError 经拦截器已丢失 code，
  * 在 fetcher 包装层判 signal.aborted 后抛出，页面静默让位（loading 保持，新请求在途）。 */
@@ -1332,7 +1325,7 @@ export default function ConnectionsPage() {
     columnKey: string | undefined,
     order: 'ascend' | 'descend' | undefined,
   ) => {
-    const field = columnKey ? SORT_FIELD_BY_COLUMN_KEY[columnKey] : undefined;
+    const field = columnKey ? CONNECTION_SORT_FIELD_BY_COLUMN_KEY[columnKey] : undefined;
     // 2026-11-26 统一排序语义（tableKit）：首点方向按列类型——文本升序；
     // 时间/数值降序（先看最近验证/最慢），与资源/MCP 审计同一份判据。
     let resolved = order;

@@ -374,10 +374,13 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
   test('主列表三列可排序：button + aria-sort + 点击循环，行渲染吃排序视图', () => {
     // 排序列头必须是可聚焦的 button（连接表 R9 模式），列头容器不得 aria-hidden
     assert.doesNotMatch(page, /config-center-list-head" aria-hidden/, '列头容器还盖着 aria-hidden，排序列头键盘不可达');
-    for (const field of ['dataId', 'group', 'format'] as const) {
-      assert.match(page, new RegExp(`aria-sort=\\{ariaSortOf\\(listSort, '${field}'\\)\\}`), `${field} 列缺 aria-sort`);
+    // 2026-11-27 表头排序统一：aria-sort 只落当前排序列（WAI-ARIA），可排序性与当前态由
+    // 同句法 label 表达（sortHeaderLabel，四类表格共用）；按钮仍可点。
+    for (const [field, name] of [['dataId', '数据文件'], ['group', '分组'], ['format', '格式'], ['lastModified', '最近变更']] as const) {
+      assert.match(page, new RegExp(`aria-label=\\{listSortLabel\\('${field}', '${name}'\\)\\}`), `${field} 列缺排序无障碍名`);
       assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleListSort\\('${field}'\\)\\}`), `${field} 列不可点排序`);
     }
+    assert.doesNotMatch(page, /aria-sort=\{ariaSortOf\(listSort/, '按钮上又挂回 aria-sort（位置不符合 WAI-ARIA）');
     // 排序必须真的作用于行渲染（不是只亮表头），且与抽屉上/下一条同源
     assert.match(page, /const sortedEntries = useMemo\(\(\) => applyListSort\(entries, listSort\), \[entries, listSort\]\)/, '没有排序视图 memo');
     // 2026-11-19：行渲染改吃 visibleEntries（排序视图再过分组筛选；导出 CSV 与它同一份行集）。

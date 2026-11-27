@@ -37,6 +37,7 @@ import {
 import { productFamilyTone } from '../connections/connectionPagePresentation';
 import { shardBadge, truncateAroundKeyword } from './resourceNameView';
 import { widthOf } from './resourceTablePrefs';
+import { consoleSortIcon, sortCycleLabel } from '../../components/console/tableKit';
 
 /** onHeaderCell 工厂的返回值形状（页面 resourceColumnResize 同构）。 */
 export interface ResourceColumnHeaderCell {
@@ -206,8 +207,10 @@ export function buildResourceColumns(
       // 二百四十四批 F：服务端跨页排序下推（客户端 sorter 在窗口化切片上是假排序，已摘除）；
       // sortOrder 受控由 query.sortBy/sortOrder 驱动，URL r-sort/dir 往返
       sorter: true,
-      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortIcon: consoleSortIcon,
+      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
       sortOrder: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      showSorterTooltip: { title: sortCycleLabel('实例数', 'number') },
       onHeaderCell: () => resourceColumnResize('instanceCount', widthOf({ key: 'instanceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
     /* 2026-11-21 波8 B3（排序白名单扩 memberCount）：物理成员数列（physicalResourceCount
        = 投影表 member_count，与「实例数」不同维——成员数=活跃物理行，实例数=distinct
@@ -217,8 +220,10 @@ export function buildResourceColumns(
        未登记列原样放行，操作列同款先例）。 */
     { title: <ColumnTitle title="成员数" hint="该逻辑资源名下的活跃物理成员行数（分片表合并组的成员规模）；服务端跨页排序" />, dataIndex: 'physicalResourceCount', width: widthOf({ key: 'physicalResourceCount', width: 90 }, tablePrefs.widths), align: 'right',
       sorter: true,
-      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortIcon: consoleSortIcon,
+      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
       sortOrder: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      showSorterTooltip: { title: sortCycleLabel('成员数', 'number') },
       onHeaderCell: () => resourceColumnResize('physicalResourceCount', widthOf({ key: 'physicalResourceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
     // 2026-11-23 用户裁决：目录状态在数据面回的是未收录枚举（如 'OK'）时整列 15 行
     // 都是「未知状态（OK）」——与「负责人」同类的零信息列。仅当本页至少一行命中
@@ -273,8 +278,10 @@ export function buildResourceColumns(
       // 213 批审计#5：相对时间为主文案（多久没见了一眼即得），绝对时间进 Tooltip；
       // 二百四十四批 F：服务端跨页排序下推（窗口化切片上的客户端假排序已摘除）
       sorter: true,
-      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortIcon: consoleSortIcon,
+      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
       sortOrder: query.sortBy === 'lastSeenAt' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      showSorterTooltip: { title: sortCycleLabel('最近发现', 'time') },
       render: (value: string | null) => <RelativeTime value={value} />,
     },
     {

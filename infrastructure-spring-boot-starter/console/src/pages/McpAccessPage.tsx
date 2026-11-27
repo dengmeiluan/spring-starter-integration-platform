@@ -28,6 +28,7 @@ import {
   type SortDirection,
   type SortKind,
 } from '../components/console/tableKit';
+import { sortHeaderLabel } from '../components/console/tableSort';
 import {
   buildConfigCenterUrl,
   buildConnectionUrlQuery,
@@ -6428,9 +6429,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     });
     setCallPage(0);
   };
+  // WAI-ARIA：aria-sort 只落在当前排序列（其余列省略；可排序性由按钮 label 表达）。
   const sortAria = (by: AuditSortBy) => (callSort?.by === by
     ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
-    : 'none' as const);
+    : undefined);
   /**
    * 排序按钮的可读名称。
    *
@@ -6438,12 +6440,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * 只能从字形看出来。给它一句完整的话：既让读屏能听懂，也让自动化探针有个稳定的选择器
    * （我 2026-11-19 在这张表上点错容器两次，都是因为只能靠 class+文字去猜）。
    */
-  const sortLabel = (by: AuditSortBy, name: string) => {
-    if (!callSort || callSort.by !== by) {
-      return `按${name}排序（当前未按此列）`;
-    }
-    return `按${name}排序（当前${callSort.dir === 'asc' ? '升序' : '降序'}）`;
-  };
+  const sortLabel = (by: AuditSortBy, name: string) => (
+    sortHeaderLabel(name, AUDIT_SORT_KIND[by], callSort?.by === by ? callSort.dir : null)
+  );
 
   /**
    * 在展开按钮之间用 ↑/↓ 跳行。
@@ -6877,25 +6876,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {/* 每格右缘的调宽柄（auditColHandle）只做调宽，不碰排序按钮的语义与键盘路径：
                   柄绝对定位在列边界上，不进 Tab 序列之前的内容流（列头先读、柄后读）。 */}
               <span role="columnheader" aria-sort={sortAria('at')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('at', '时间')} onClick={() => toggleCallSort('at')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('at', '时间')} title={sortLabel('at', '时间')} onClick={() => toggleCallSort('at')}>
                   时间<SortCaret direction={callSort?.by === 'at' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(0, '时间')}
               </span>
               <span role="columnheader" aria-sort={sortAria('key')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('key', 'KEY')} onClick={() => toggleCallSort('key')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('key', 'KEY')} title={sortLabel('key', 'KEY')} onClick={() => toggleCallSort('key')}>
                   KEY<SortCaret direction={callSort?.by === 'key' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(1, 'KEY')}
               </span>
               <span role="columnheader" aria-sort={sortAria('tool')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('tool', '方法·工具')} onClick={() => toggleCallSort('tool')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('tool', '方法·工具')} title={sortLabel('tool', '方法·工具')} onClick={() => toggleCallSort('tool')}>
                   方法·工具<SortCaret direction={callSort?.by === 'tool' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(2, '方法·工具')}
               </span>
               <span role="columnheader" aria-sort={sortAria('ok')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ok', '状态')} onClick={() => toggleCallSort('ok')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ok', '状态')} title={sortLabel('ok', '状态')} onClick={() => toggleCallSort('ok')}>
                   状态<SortCaret direction={callSort?.by === 'ok' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(3, '状态')}
@@ -6915,7 +6914,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 {auditColHandle(6, 'UA·HTTP')}
               </span>
               <span role="columnheader" aria-sort={sortAria('ms')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ms', '耗时')} onClick={() => toggleCallSort('ms')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ms', '耗时')} title={sortLabel('ms', '耗时')} onClick={() => toggleCallSort('ms')}>
                   耗时<SortCaret direction={callSort?.by === 'ms' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(7, '耗时')}

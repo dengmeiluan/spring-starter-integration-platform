@@ -19,11 +19,19 @@ test('首点方向：时间/数值降序，文本/状态升序', () => {
 });
 
 test('三态循环：无 → 首点方向 → 反向 → 无；换列按 kind 重新起步', () => {
+  // 2026-11-27 修正：降序起的列也必须走「反向」再回默认（旧实现 desc→null 两态，与另外三表不一致）。
   assert.equal(nextSortDirection(null, 'time'), 'desc');
-  assert.equal(nextSortDirection('desc', 'time'), null);
+  assert.equal(nextSortDirection('desc', 'time'), 'asc');
+  assert.equal(nextSortDirection('asc', 'time'), null);
+  assert.equal(nextSortDirection(null, 'number'), 'desc');
+  assert.equal(nextSortDirection('desc', 'number'), 'asc');
+  assert.equal(nextSortDirection('asc', 'number'), null);
   assert.equal(nextSortDirection(null, 'text'), 'asc');
   assert.equal(nextSortDirection('asc', 'text'), 'desc');
   assert.equal(nextSortDirection('desc', 'text'), null);
+  assert.equal(nextSortDirection(null, 'status'), 'asc');
+  assert.equal(nextSortDirection('asc', 'status'), 'desc');
+  assert.equal(nextSortDirection('desc', 'status'), null);
 });
 
 test('统一分页条：左摘要右翻页、showLessItems、快速跳页与页长档位都在共享实现里', () => {

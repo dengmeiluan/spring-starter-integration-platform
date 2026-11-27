@@ -10,6 +10,14 @@
  * 与 groupPrefix / treeKeyboard 同理：边界写进纯函数、钉进单测，页面只接线。
  */
 export type ConfigCenterSortField = 'dataId' | 'group' | 'format' | 'lastModified';
+
+/** 列类型（首点方向按 kind，与连接健康/资源最近发现/MCP 耗时同一份 tableSort 语义）。 */
+export const LIST_SORT_KIND: Record<ConfigCenterSortField, 'text' | 'time'> = {
+  dataId: 'text',
+  group: 'text',
+  format: 'text',
+  lastModified: 'time',
+};
 export type ConfigCenterSortOrder = 'asc' | 'desc';
 
 export interface ConfigCenterListSort {
@@ -33,22 +41,25 @@ export function nextListSort(
   current: ConfigCenterListSort | null,
   field: ConfigCenterSortField,
 ): ConfigCenterListSort | null {
+  // 2026-11-27 首点方向按列类型（时间列降序起，与连接健康/资源最近发现/MCP 耗时同语义）。
+  const first: ConfigCenterSortOrder = LIST_SORT_KIND[field] === 'time' ? 'desc' : 'asc';
+  const second: ConfigCenterSortOrder = first === 'asc' ? 'desc' : 'asc';
   if (!current || current.field !== field) {
-    return { field, order: 'asc' };
+    return { field, order: first };
   }
-  if (current.order === 'asc') {
-    return { field, order: 'desc' };
+  if (current.order === first) {
+    return { field, order: second };
   }
   return null;
 }
 
-/** aria-sort 值：仅当前排序列给升/降，其余列 'none'（ARIA 惯例：方向信息只在排序列上）。 */
+/** aria-sort 值：只落在当前排序列（WAI-ARIA 惯例；可排序性由按钮 label 表达）。 */
 export function ariaSortOf(
   sort: ConfigCenterListSort | null,
   field: ConfigCenterSortField,
-): 'ascending' | 'descending' | 'none' {
+): 'ascending' | 'descending' | undefined {
   if (sort?.field !== field) {
-    return 'none';
+    return undefined;
   }
   return sort.order === 'asc' ? 'ascending' : 'descending';
 }

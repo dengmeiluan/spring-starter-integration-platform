@@ -47,12 +47,12 @@ test('applyListSort：无排序态原样返回（不重建引用），且绝不�
   assert.notEqual(sorted, rows);
 });
 
-test('ariaSortOf：方向只在当前排序列上报，其余列 none', () => {
+test('ariaSortOf：方向只在当前排序列上报，其余列省略（WAI-ARIA；可排序性由按钮 label 表达）', () => {
   const sort = { field: 'format', order: 'desc' } as const;
   assert.equal(ariaSortOf(sort, 'format'), 'descending');
   assert.equal(ariaSortOf({ field: 'dataId', order: 'asc' }, 'dataId'), 'ascending');
-  assert.equal(ariaSortOf(sort, 'dataId'), 'none');
-  assert.equal(ariaSortOf(null, 'group'), 'none');
+  assert.equal(ariaSortOf(sort, 'dataId'), undefined);
+  assert.equal(ariaSortOf(null, 'group'), undefined);
 });
 
 test('URL 排序字段白名单：非法字段不认（防手改 URL 造出假排序态）', () => {

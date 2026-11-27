@@ -620,6 +620,15 @@ body .infra-console-shell .ant-btn-default:hover {
   border-color: transparent !important;
   color: var(--qh-text) !important;
 }
+/* 2026-11-27 表头排序指示器位置统一（SortCaret 单源 = 配置中心/MCP 的「标题后随」）：
+   antd 默认 space-between 把 sorter 推到列右缘，视觉上贴近右邻列标题（「连接名」的
+   双三角看起来像「提供方」的图标）。改 shrink-wrap + 自动外边距：左对齐列贴左、
+   右对齐数值列（th 带 text-align: right）贴右，指示器始终紧跟标题。 */
+body .infra-console-shell .ant-table-column-sorters { width: max-content; max-width: 100%; flex: 0 0 auto; justify-content: flex-start; gap: 4px; margin-inline: 0 auto; }
+body .infra-console-shell .ant-table-column-sorters > .ant-table-column-title { flex: 0 1 auto; }
+body .infra-console-shell .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters { margin-inline: auto 0; justify-content: flex-end; }
+body .infra-console-shell .ant-table-column-sorter { margin: 0; margin-inline-start: 0; }
+
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);
   color: #ffffff;

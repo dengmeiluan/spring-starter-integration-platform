@@ -6,6 +6,11 @@ import type { SortDirection } from './tableSort';
 export * from './tableSort';
 
 /** 与 antd 表头一致的排序符号：未排序双三角淡显，选中方向一枚点亮。 */
+/** antd Table 列 sortIcon 适配：把受控 sortOrder 映射到统一 SortCaret（表头排序指示器单源）。 */
+export function consoleSortIcon({ sortOrder }: { sortOrder?: 'ascend' | 'descend' | null }) {
+  return <SortCaret direction={sortOrder === 'ascend' ? 'asc' : sortOrder === 'descend' ? 'desc' : null} />;
+}
+
 export function SortCaret({ direction }: { direction: SortDirection | null }) {
   return (
     <span className="console-sort-caret" aria-hidden="true" data-sort={direction ?? 'none'}>

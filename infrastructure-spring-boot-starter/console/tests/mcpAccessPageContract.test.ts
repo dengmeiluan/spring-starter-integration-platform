@@ -1345,7 +1345,9 @@ test('审计表的两个可排序列：按钮能点、aria-sort 跟着走', () =
   // 给它一句完整的话，顺带让自动化探针有个稳定选择器（这张表上的探针我点错过两次）。
   assert.match(page, /aria-label=\{sortLabel\('at', '时间'\)\}/, '时间列的排序按钮没有可读名称');
   assert.match(page, /aria-label=\{sortLabel\('ms', '耗时'\)\}/, '耗时列的排序按钮没有可读名称');
-  assert.match(page, /按\$\{name\}排序（当前\$\{callSort\.dir === 'asc' \? '升序' : '降序'\}）/, '可读名称没说清当前方向');
+  // 2026-11-27 可读名称统一走 tableSort.sortHeaderLabel（含当前态与循环语义），不再自拼。
+  assert.match(page, /const sortLabel = \(by: AuditSortBy, name: string\) => \(\s*\n\s*sortHeaderLabel\(name, AUDIT_SORT_KIND\[by\], callSort\?\.by === by \? callSort\.dir : null\)/,
+    '可读名称没有走统一句法（sortHeaderLabel）');
 });
 
 test('一次性明文弹层：关闭即从页面消失，全选与复制都给到那一串', () => {

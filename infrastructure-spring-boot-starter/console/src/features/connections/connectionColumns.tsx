@@ -14,10 +14,26 @@ import { compactColumns, visibleColumns, widthOf } from './connectionTablePrefs'
 import type { TablePrefs } from './connectionTablePrefs';
 
 /** 服务端排序态（页面 TableSortState 的结构镜像，只读 field/order 两项）。 */
+/** 服务端排序字段白名单（页面 TableSortState 同源）。 */
+export type ConnectionSortField = 'name' | 'verifiedAt' | 'latency';
+
 export interface ConnectionColumnSortState {
-  field: string;
+  field: ConnectionSortField;
   order: 'ascend' | 'descend';
 }
+
+/**
+ * 列 key → 服务端排序字段（白名单 name/verifiedAt/latency）。
+ *
+ * 健康列的排序入口挂在 `health` 列上，但服务端键是 `verifiedAt`——受控 sortOrder 的
+ * 点亮比较必须经此映射（2026-11-27 实测缺陷：直接用 field===def.key 比较时，点「健康」
+ * URL 已写 c-sort=verifiedAt，表头却永不点亮、三态第三下也没法回到默认）。
+ */
+export const CONNECTION_SORT_FIELD_BY_COLUMN_KEY: Record<string, ConnectionSortField> = {
+  name: 'name',
+  verified: 'verifiedAt',
+  health: 'verifiedAt',
+};
 
 /** 列头右键菜单落点（页面 colMenu 状态的结构镜像）。 */
 export interface ConnectionColumnMenuTarget {
@@ -99,7 +115,7 @@ export function buildConnectionColumns(
     }),
     // 2.0.53 排序受控：URL 恢复排序（c-sort/c-order）时表头必须点亮——
     // 此前数据有序而表头灰态，排序状态只活在表上方一行 12px 灰字里。
-    sortOrder: tableSort?.field === def.key ? tableSort.order : null,
+    sortOrder: tableSort && CONNECTION_SORT_FIELD_BY_COLUMN_KEY[def.key] === tableSort.field ? tableSort.order : null,
   }));
   // 71 轮续（宽屏列填充·React 状态驱动）：容器宽于列宽和时差值并入列——
   // 列定义直接携带最终宽度（rc-table 重渲自带，无 DOM mutation 漂移）。

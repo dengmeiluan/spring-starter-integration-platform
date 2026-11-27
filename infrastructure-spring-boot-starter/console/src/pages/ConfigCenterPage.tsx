@@ -37,6 +37,8 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { SortCaret } from '../components/console/tableKit';
+import { sortHeaderLabel } from '../components/console/tableSort';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { copyWithManualFallback, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
@@ -59,6 +61,7 @@ import {
   nextListSort,
   type ConfigCenterListSort,
   type ConfigCenterSortField,
+  LIST_SORT_KIND,
 } from '../features/config-center/listSort';
 // 主列表组聚簇（2026-11-20）：默认序（=服务端返回序=分组聚集态）时按 group 聚簇
 // 渲染组头行——检索六入口都在，但纯平铺让「检索得到、读不按组」。聚簇边界在
@@ -2101,9 +2104,12 @@ export default function ConfigCenterPage() {
   }, []);
   /** 方向箭头：当前排序列实心方向，其余列淡显 ⇅（无 CSS 预算时的可点性暗示）。 */
   const sortArrow = (field: ConfigCenterSortField) => (
-    <span aria-hidden="true" style={{ opacity: listSort?.field === field ? 1 : 0.45 }}>
-      {listSort?.field === field ? (listSort.order === 'asc' ? '↑' : '↓') : '↕'}
-    </span>
+    <SortCaret direction={listSort?.field === field ? (listSort.order === 'asc' ? 'asc' : 'desc') : null} />
+  );
+  /** 表头排序的无障碍名/title：四类表格共用 tableSort 同句法（含当前态与循环语义）。 */
+  const listSortLabel = (field: ConfigCenterSortField, name: string) => (
+    sortHeaderLabel(name, LIST_SORT_KIND[field], listSort?.field === field ? listSort.order : null)
+      + (field === 'lastModified' ? '；数据面没给时间的行恒排最后' : '')
   );
   /*
    * K12：三轨宽度 → CSS 变量挂主列表滚动容器（列头/行/组头/对比钮全在其内，
@@ -3315,8 +3321,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               <button
                 type="button"
                 style={SORT_HEAD_BUTTON_STYLE}
-                aria-sort={ariaSortOf(listSort, 'dataId')}
-                title="按数据文件排序（升序 → 降序 → 默认序）"
+                aria-label={listSortLabel('dataId', '数据文件')}
+                title={listSortLabel('dataId', '数据文件')}
                 onClick={() => toggleListSort('dataId')}
               >
                 <span>数据文件</span>
@@ -3326,8 +3332,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 <button
                   type="button"
                   style={SORT_HEAD_BUTTON_STYLE}
-                  aria-sort={ariaSortOf(listSort, 'group')}
-                  title="按分组排序（升序 → 降序 → 默认序）"
+                  aria-label={listSortLabel('group', '分组')}
+                  title={listSortLabel('group', '分组')}
                   onClick={() => toggleListSort('group')}
                 >
                   <span>分组</span>
@@ -3339,8 +3345,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 <button
                   type="button"
                   style={SORT_HEAD_BUTTON_STYLE}
-                  aria-sort={ariaSortOf(listSort, 'format')}
-                  title="按格式排序（升序 → 降序 → 默认序）"
+                  aria-label={listSortLabel('format', '格式')}
+                  title={listSortLabel('format', '格式')}
                   onClick={() => toggleListSort('format')}
                 >
                   <span>格式</span>
@@ -3356,8 +3362,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 <button
                   type="button"
                   style={SORT_HEAD_BUTTON_STYLE}
-                  aria-sort={ariaSortOf(listSort, 'lastModified')}
-                  title="按最近变更时间排序（升序 → 降序 → 默认序；数据面没给时间的行恒排最后）"
+                  aria-label={listSortLabel('lastModified', '最近变更')}
+                  title={listSortLabel('lastModified', '最近变更')}
                   onClick={() => toggleListSort('lastModified')}
                 >
                   <span>最近变更</span>

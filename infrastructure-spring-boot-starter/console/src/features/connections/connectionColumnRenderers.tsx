@@ -18,6 +18,7 @@ import { connectionArchitectureLabel, connectionClientConfigBlockedReason, conne
 import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
 import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from './connectionPagePresentation';
 import SemanticTag from '../../components/SemanticTag';
+import { consoleSortIcon, sortCycleLabel } from '../../components/console/tableKit';
 
 const navigateInConsole = navigateConsoleRoute();
 
@@ -191,7 +192,10 @@ export function buildConnectionColumnRenderers(
       title: '连接名',
       dataIndex: 'displayName',
       sorter: true,
-      sortDirections: ['descend', 'ascend'],
+      sortIcon: consoleSortIcon,
+      // 2026-11-27 三态循环（首点→反向→默认序）+ 同句法 tooltip，与配置/MCP 表头一致。
+      sortDirections: ['ascend', 'descend', null],
+      showSorterTooltip: { title: sortCycleLabel('连接名', 'text') },
       render: (_: string, record) => {
         const identity = resolveRowIdentity(record);
         // Plan2-B3 槽 1 = 连接名+环境。2.0.53：改上下堆叠（水平 flex 里 tag 组与名称
@@ -263,7 +267,9 @@ export function buildConnectionColumnRenderers(
       // 审计#4：入口挂健康列——「按最近验证排」是健康排查最高频排序诉求，
       // 后端白名单早有 verifiedAt（服务端排序，与 name 列同机制）
       sorter: true,
-      sortDirections: ['descend', 'ascend'],
+      sortIcon: consoleSortIcon,
+      sortDirections: ['descend', 'ascend', null],
+      showSorterTooltip: { title: sortCycleLabel('健康', 'time') },
       render: (_: string | null, record) => {
         const row = connectionHealthRowPresentation(record);
         // 健康即沉默（机械守卫）：HEALTHY 行渲染 null——主行零状态元素。
