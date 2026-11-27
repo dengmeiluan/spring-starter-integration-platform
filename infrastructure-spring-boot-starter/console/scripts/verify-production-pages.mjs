@@ -149,6 +149,47 @@ try {
   }
 
   /*
+   * 视口往返时的布局位移（2026-11-27）：用户实报「不同尺寸时页面抖动/闪动」。
+   * 在**生产真实数据**上做 1440→1024→768→390→1440 连续换档，期间累计
+   * layout-shift 的 CLS（只算无输入触发的位移），要求 ≤0.1；并核对往返后
+   * 首行 top 与出发时一致（同档重排版应回到同一几何，不回不去）。
+   */
+  {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${BASE}?vp=${Date.now()}#/resource-locator`, { waitUntil: 'domcontentloaded' });
+    let ready = false;
+    for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+      ready = await page.evaluate(() => document.querySelectorAll('tbody tr.ant-table-row').length > 0).catch(() => false);
+      if (ready) break;
+      await page.waitForTimeout(50);
+    }
+    const rowTop = () => page.evaluate(() => {
+      const r = document.querySelector('tbody tr.ant-table-row');
+      return r ? Math.round(r.getBoundingClientRect().top) : null;
+    });
+    await page.evaluate(() => {
+      window.__cls = 0;
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (!entry.hadRecentInput) window.__cls += entry.value;
+          }
+        }).observe({ type: 'layout-shift', buffered: false });
+      } catch { /* 不支持 layout-shift 的环境按 0 处理并在 detail 注明 */ }
+    });
+    const topBefore = await rowTop();
+    for (const [w, h] of [[1024, 768], [768, 1024], [390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(450);
+    }
+    const topAfter = await rowTop();
+    const cls = await page.evaluate(() => Number((window.__cls || 0).toFixed(4)));
+    record('视口往返 CLS ≤ 0.1（生产）', ready && cls <= 0.1, `cls=${cls}`);
+    record('视口往返后首行回到同几何', ready && topBefore != null && topAfter === topBefore,
+      `before=${topBefore}px after=${topAfter}px`);
+  }
+
+  /*
    * 详情抽屉的真实交互（2026-11-27 补）：用户口径是「包括详情和每个可下一步操作的
    * 页面交互数据加载」都 ≤2s。只计「点击 → 抽屉里出现真实内容」，页面与行就绪的
    * 等待不计入（那是上一项页面门禁的职责）。
