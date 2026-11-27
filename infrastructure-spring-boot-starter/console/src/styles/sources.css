@@ -210,12 +210,14 @@
   display: grid;
   grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px minmax(150px, 1.2fr);
   gap: 12px;
-  padding: 6px 10px 8px;
+  min-height: 40px;
+  align-items: center;
+  padding: 0 10px;
   border-bottom: 1px solid var(--qh-border-secondary);
   font-size: var(--infra-font-size-group);
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--qh-text-tertiary);
+  color: var(--qh-text-secondary);
 }
 
 /* 表头格给列宽柄当定位锚；柄= mcp-audit-col-handle 同配方（右缘热区、2px 中线、

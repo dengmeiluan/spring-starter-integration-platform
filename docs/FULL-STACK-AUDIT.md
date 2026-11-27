@@ -2084,3 +2084,28 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **同时**：`verify:prod-pages` **35/35**（六页两档 + 两档详情抽屉 + 刷新陈旧五断言 + 8 API）。
 - **残留（并行会话）**：本轮发布按纪律只含已提交 HEAD；并行会话的未提交 WIP（详情抽屉排序/
   CSS）不含在本线上产物中，待其自行发布。
+
+**全站表头普查（2.0.269 · 2026-11-27 抽屉/定义表排序 + 排印二次收口）**
+
+- **触发**：用户贴「分片路由 / Segment 明细」表截图质问「这类表格为什么没审视到」。定位：该表是
+  抽屉 `ChildTable`（ES 索引元信息面板与 MySQL 分片面板同一组件），线上 2.0.268 仍是 antd 默认
+  双三角 + 两态 + 指示器贴右缘——上一轮「四面统一」按表面点名，新长出来的表天然在名单外。
+- **处置（同类全收）**：抽屉子表 + 资源页「定义字段表」统一 `consoleSortIcon` + 三态（含默认序）
+  + 受控 sortOrder（aria-sort）+ `sortCycleLabel` 文案 + 抽屉作用域「标题后随」布局；另修
+  「默认值」列比较器复制粘贴缺陷（原按 comment 排），补 TS VO 缺失的 defaultValue。
+- **排印二次普查（六面实测，修复前 → 后）**：
+  | 表面 | 字距 | 字色 | 高度 |
+  |---|---|---|---|
+  | antd 连接 | 0.24px | secondary | 40 |
+  | antd 资源 | 0.24px | secondary | **47 → 40**（漏斗按钮 30 → 24） |
+  | 配置中心 | **normal → 0.24px** | secondary | 40 |
+  | MCP 审计 | **normal → 0.24px** | secondary | 40 |
+  | 来源目录 | 0.24px | **tertiary → secondary** | **29 → 40** |
+  | 抽屉子表 | 0.24px（继承） | **tertiary → secondary** | ~40 |
+  六面现统一 **12px/600 · secondary · 40px · 0.02em**（资源表 41px 为 24px 控件+16 内衬+1 分隔线，
+  视觉不可辨，契约改钉「漏斗按钮 24px」这个根因）。
+- **结构性补装**：`headerSortCensus` 门禁从源码派生全部 `sorter:` 列——caret/三态/文案缺一即红；
+  新增可排序表必须进普查面，杜绝「按名单审计」再次漏网。
+- **实测**：契约 2624/0、tsc 0；keyboard 24/24、contrast 66/66、col-resize 27/27、all-elements 40/40、
+  clicks 124/124；抽屉子表真浏览器三态循环（aria-sort ascending→descending→null）与 caret
+  asc→desc→none 一致，指示器距标题 4px（标题后随）。

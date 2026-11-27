@@ -270,7 +270,7 @@
 }
 .mcp-table-actions .mcp-table-row-3.is-head > [role='columnheader'],
 .mcp-table-params .mcp-table-row-3.is-head > [role='columnheader'] { position: relative; }
-.mcp-table-row.is-head { font-weight: 600; color: var(--qh-text-tertiary); padding-bottom: 6px; }
+.mcp-table-row.is-head { font-weight: 600; letter-spacing: 0.02em; color: var(--qh-text-secondary); padding-bottom: 6px; }
 /* 斑马：整表渲染（DOM 奇偶稳定），色带不会随滚动窗口漂移 */
 .mcp-table > .mcp-table-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
 .mcp-cell-strong { color: var(--qh-text); font-weight: 500; overflow-wrap: anywhere; }

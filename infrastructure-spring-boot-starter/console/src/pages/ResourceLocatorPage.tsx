@@ -34,7 +34,9 @@ import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, Infrastruc
 import { BackToTop } from '../components/BackToTop';
 import {
   ConsolePager,
+  consoleSortIcon,
   firstSortDirection,
+  sortCycleLabel,
   type SortDirection,
   type SortKind,
 } from '../components/console/tableKit';
@@ -1698,6 +1700,8 @@ export default function ResourceLocatorPage() {
   // R185 W-F1：解构键盘调宽回调——扫描状态/结构对比两张新拖表照 ExportDrawer（R168）
   // 范式给柄补 ←/→ ±8、Shift ±24、Home 复位（复制既有实现，钳制由 hook 内收敛）。
   const { colWidths: defColWidths, startColumnResize: startDefColResize, resetColumnWidth: resetDefColWidth, nudgeColumnWidth: nudgeDefColWidth } = useColumnWidths('infra.locator.defColWidths.v1');
+  /** 定义字段表排序（受控）：caret/三态/文案/aria 与列表同一语言（2026-11-27）。 */
+  const [defSort, setDefSort] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
   // 第六十三轮：索引表横向滚动宽随列宽记忆联动（拖宽后滚动范围同步）
   const idxScrollX = (defColWidths['idx|name'] ?? 200)
     + (defColWidths['idx|type'] ?? 80);
@@ -1729,6 +1733,20 @@ export default function ResourceLocatorPage() {
       }
     },
   }), [resetDefColWidth, startDefColResize, nudgeDefColWidth]);
+  /** 定义字段表排序并入全站统一语言（2026-11-27）：与抽屉子表同一套 caret/三态/文案。 */
+  const defSortProps = (key: string, title: string, kind: SortKind) => {
+    const current = defSort?.key === key ? defSort.order : null;
+    const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
+      ? ['ascend', 'descend', null]
+      : ['descend', 'ascend', null];
+    return {
+      sortIcon: consoleSortIcon,
+      sortDirections,
+      sortOrder: current,
+      // 与四张列表同一句法（sortCycleLabel 单源；状态由 sortOrder/aria-sort 表达）。
+      showSorterTooltip: { title: sortCycleLabel(title, kind) },
+    };
+  };
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
     try {
       return mergeResourceTablePrefs(
@@ -3542,11 +3560,17 @@ export default function ResourceLocatorPage() {
               rowKey="name"
               pagination={false}
               dataSource={filteredColumns}
+              onChange={(_pagination, _filters, sorter) => {
+                const single = Array.isArray(sorter) ? sorter[0] : sorter;
+                const order = single?.order;
+                setDefSort(order ? { key: String(single.columnKey ?? ''), order } : null);
+              }}
               columns={[
                 {
                   title: '字段', dataIndex: 'name',
                   width: defColWidths['def|name'] ?? 200, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|name', defColWidths['def|name'] ?? 200),
+                  ...defSortProps('name', '字段', 'text'),
                   sorter: (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')),
                   // 波7 K5 分层：主键字段 strong（主色）对齐预览 infra-tag-key 强调；其余 plain
                   render: (value: string, record) => (
@@ -3562,6 +3586,7 @@ export default function ResourceLocatorPage() {
                   title: '类型', dataIndex: 'type',
                   width: defColWidths['def|type'] ?? 140, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|type', defColWidths['def|type'] ?? 140),
+                  ...defSortProps('type', '类型', 'text'),
                   sorter: (a, b) => String(a.type ?? '').localeCompare(String(b.type ?? '')),
                   // 波7 K5 分层：类型本体 muted（次级），长度 (n) 是数值读数 numeric（主色等宽）
                   // 波8 B3（任务8 类型色卡，A2 移交）：类型本体套 typeTagProps 单源档位
@@ -3582,6 +3607,7 @@ export default function ResourceLocatorPage() {
                     title: '可空', dataIndex: 'nullable',
                     width: defColWidths['def|nullable'] ?? 60,
                     onHeaderCell: () => defResizeProps('def|nullable', defColWidths['def|nullable'] ?? 60),
+                    ...defSortProps('nullable', '可空', 'text'),
                     sorter: (a, b) => Number(b.nullable ?? 0) - Number(a.nullable ?? 0),
                     render: (value: boolean | null) => {
                       // 波7 K5 分层：占位符 '-' 走 muted（panelCellTone 双判据），文案本体 plain
@@ -3593,6 +3619,7 @@ export default function ResourceLocatorPage() {
                   title: '备注', dataIndex: 'comment',
                   width: defColWidths['def|comment'] ?? 220, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|comment', defColWidths['def|comment'] ?? 220),
+                  ...defSortProps('comment', '备注', 'text'),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
                   render: (value: string | null) => {
                     const text = displayValue(value);
@@ -3603,7 +3630,9 @@ export default function ResourceLocatorPage() {
                   title: '默认值', dataIndex: 'defaultValue',
                   width: defColWidths['def|defaultValue'] ?? 140, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|defaultValue', defColWidths['def|defaultValue'] ?? 140),
-                  sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
+                  ...defSortProps('defaultValue', '默认值', 'text'),
+                  // 2026-11-27 修正：此前误比 a.comment（复制粘贴缺陷），「默认值」实际按备注排。
+                  sorter: (a, b) => String(a.defaultValue ?? '').localeCompare(String(b.defaultValue ?? '')),
                   render: (value: string | null) => {
                     const text = displayValue(value);
                     return <Typography.Text {...panelCellStyle(panelCellTone('默认值', text))}>{text}</Typography.Text>;

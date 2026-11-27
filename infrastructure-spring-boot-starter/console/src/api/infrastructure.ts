@@ -1231,6 +1231,7 @@ export interface InfrastructureTableColumnVO {
   precision: number | null;
   scale: number | null;
   nullable: boolean;
+  defaultValue: string | null;
   primaryKeyPosition: number | null;
   generated: boolean;
   autoIncrement: boolean;

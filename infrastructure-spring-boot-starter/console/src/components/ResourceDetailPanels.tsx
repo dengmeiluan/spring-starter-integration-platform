@@ -5,6 +5,8 @@ import { ApiError } from '../api/request';
 import { isRequestCancelled } from '../api/apiError';
 import EmptyState from './EmptyState';
 import { PanelSkeleton } from './console/PanelSkeleton';
+import { consoleSortIcon } from './console/tableKit';
+import { sortCycleLabel, type SortKind } from './console/tableSort';
 import { InlineSearch } from './InlineSearch';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
@@ -816,6 +818,22 @@ function ChildTable({
   const visibleRows = lowerNeedle
     ? rows.filter((row) => row.some((cell) => (cell || '').toLowerCase().includes(lowerNeedle)))
     : rows;
+  /**
+   * 抽屉子表排序并入全站统一语言（2026-11-27）：此前是 antd 默认双三角 + 两态，
+   * 与四张列表的三个状态/caret/文案不一致。受控 sortState + sortIcon=consoleSortIcon
+   * + 三态 sortDirections + sortHeaderLabel 文案，与列表同一套循环与读屏播报。
+   * 列 kind 数据驱动：整列可解析为数值 → 首点降序（与列表数值列同律），否则文本升序。
+   */
+  const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
+  useEffect(() => {
+    setSortState(null);
+  }, [section.key, panelKind]);
+  const columnSortKind = (columnIndex: number): SortKind => {
+    const values = visibleRows
+      .map((row) => row[columnIndex] ?? '')
+      .filter((value) => value !== '' && value !== '—');
+    return values.length > 0 && values.every((value) => barValueOf(value) !== null) ? 'number' : 'text';
+  };
   const barMaxByColumn = new Map<number, number>();
   columns.forEach((title, columnIndex) => {
     if (!BAR_COLUMN_KEYWORDS.some((keyword) => title.includes(keyword))) {
@@ -851,6 +869,11 @@ function ChildTable({
       size="small"
       rowKey={(_, index) => String(index)}
       pagination={false}
+      onChange={(_pagination, _filters, sorter) => {
+        const single = Array.isArray(sorter) ? sorter[0] : sorter;
+        const order = single?.order;
+        setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
+      }}
       dataSource={visibleRows.map((row, rowIndex) => {
         const record: Record<string, string> = {};
         columns.forEach((_, columnIndex) => {
@@ -874,6 +897,19 @@ function ChildTable({
           ? PANEL_NAV_TARGETS[panelKind]?.[section.key]
           : undefined;
         const navigable = !!(navTarget && onNavigate && navTarget.columnIndex === columnIndex);
+        const sortKey = `c${columnIndex}`;
+        const kind = columnSortKind(columnIndex);
+        const currentOrder = sortState?.key === sortKey ? sortState.order : null;
+        const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
+          ? ['ascend', 'descend', null]
+          : ['descend', 'ascend', null];
+        const sortProps = {
+          sortIcon: consoleSortIcon,
+          sortDirections,
+          sortOrder: currentOrder,
+          // 文案与四张列表同一句法（sortCycleLabel 单源；状态由 sortOrder/aria-sort 表达）。
+          showSorterTooltip: { title: sortCycleLabel(title, kind) },
+        };
         if (navigable && navTarget && onNavigate) {
           // 跳转语义位优先于复制（点击即查该资源，复制仍有 toast 链可用其余列）；
           // 局部非可选量收窄，闭包内不含可空引用。
@@ -888,6 +924,7 @@ function ChildTable({
             width: colWidths?.[widthKey],
             // 第四十七轮：列宽拖拽记忆（右缘 8px 热区在 hook 内判定，sorter 不受影响）
             onHeaderCell: () => resizeHeaderProps,
+            ...sortProps,
             // 第四十三轮：全列可排序（纯视图层，默认保持服务端展示序）
             sorter: (a, b) => compareCellValues(
               (a as Record<string, string>)[`c${columnIndex}`],
@@ -913,6 +950,7 @@ function ChildTable({
           className: 'infra-panel-cell',
           width: colWidths?.[widthKey],
           onHeaderCell: () => resizeHeaderProps,
+          ...sortProps,
           // 第四十三轮：全列可排序（数值列数值序/'—'沉尾/文本中文序；纯视图层，
           // 不设 sortOrder 默认保持服务端展示序——堆积降序等语义在未排序时不变）
           sorter: (a, b) => compareCellValues(

@@ -39,6 +39,7 @@
 | 几何不抖动 | 静态稳定 / 尺寸往返 / 交互不推挤，三类零容忍 | `console/scripts/verify-jitter-stability.mjs` |
 | 页面与交互 ≤ 2s | 29 项（含各页详情与下一步交互）全部 ≤ 2000ms | `console/scripts/verify-load-budget.mjs` |
 | 列宽拖拽方向 + 键盘 | 5 个可拖表面：真拖 +60（目标 +≥15 / 右邻 −≥15 / 左邻 ±≤2 / 总宽 ±≤3 / 其余列 0）；键盘 ←/→ +8、Shift +24、Home 复位到初始、aria 与实际宽一致（`--self-test` 对「左缩右不动」「整表等宽化」两种缺陷形状必须判红） | `console/scripts/verify-col-resize.mjs` |
+| 可排序表头普查 | 源码派生**全部** `sorter:` 列：统一 caret / 三态（含默认序）/ 单源文案，缺一即红；名单外新表直接红 | `console/tests/headerSortCensus.test.ts` |
 | 「可设置」改了真生效且刷新还在 | 22 条：密度三档 / 列显隐 / 列宽真实拖拽 / 资源中心密度 / 两处折叠状态，含可逆 | `console/scripts/verify-prefs-persist.mjs` |
 | 不挤（密度审计） | 间距中位数 ≥ 4px、过密占比 ≤ 55% | `console/scripts/verify-density.mjs` |
 | 关键能力可见 | 工具名/生产写禁令在页面上可见，键盘焦点有视觉反馈 | `console/scripts/verify-capability-visible.mjs` |

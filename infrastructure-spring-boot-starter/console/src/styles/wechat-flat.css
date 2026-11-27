@@ -622,16 +622,16 @@ body .infra-console-shell .ant-btn-default:hover {
 }
 /* 表头排序指示器位置统一（SortCaret 单源「标题后随」）：antd 默认 space-between 把
    sorter 推到列右缘、视觉上贴着右邻列标题；shrink-wrap + 自动外边距贴标题（右对齐列贴右）。 */
-body .infra-console-shell .ant-table-column-sorters { width: max-content; max-width: 100%; flex: 0 0 auto; justify-content: flex-start; gap: 4px; margin-inline: 0 auto; }
-body .infra-console-shell .ant-table-column-sorters > .ant-table-column-title { flex: 0 1 auto; }
-body .infra-console-shell .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters { margin-inline: auto 0; justify-content: flex-end; }
-body .infra-console-shell .ant-table-column-sorter { margin: 0; margin-inline-start: 0; }
+body .infra-console-shell .ant-table-column-sorters, body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorters, body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorters { width: max-content; max-width: 100%; flex: 0 0 auto; justify-content: flex-start; gap: 4px; margin-inline: 0 auto; }
+body .infra-console-shell .ant-table-column-sorters > .ant-table-column-title, body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorters > .ant-table-column-title, body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorters > .ant-table-column-title { flex: 0 1 auto; }
+body .infra-console-shell .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters, body .infrastructure-drawer .ant-drawer-body .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters, body .infra-resource-drawer .ant-drawer-body .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters { margin-inline: auto 0; justify-content: flex-end; }
+body .infra-console-shell .ant-table-column-sorter, body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorter, body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorter { margin: 0; margin-inline-start: 0; }
 /* SortCaret 比文本箭头矮（实测掉到 22px）→排序表头按钮保底 24px（keyboard 门禁抓的）。 */
 body .infra-console-shell .config-center-list-head button { min-height: 24px; display: inline-flex; align-items: center; gap: 4px; }
 /* 2026-11-27 表头排印统一（实测三档 12/600·11/400·11/600）→ 12px/600/secondary/40px。 */
-body .infra-console-shell .config-center-list-head { min-height: 40px; align-items: center; padding: 0 10px; font-size: var(--infra-font-size-group); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--qh-text-secondary); }
+body .infra-console-shell .config-center-list-head { min-height: 40px; align-items: center; padding: 0 10px; font-size: var(--infra-font-size-group); font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--qh-text-secondary); }
 /* antd 自带 colorTextSecondary（98/103/110）差一档——表头同角色必须同令牌。 */
-body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
+body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell, body .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell, body .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
 /* 列宽可拖可见性：自定义网格有悬停中线手柄，antd 仅隐形 8px 热区——补悬停右缘线。 */
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column)::after { content: ''; position: absolute; top: 10px; bottom: 10px; right: 0; width: 2px; border-radius: var(--infra-radius-sm); background: transparent; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }

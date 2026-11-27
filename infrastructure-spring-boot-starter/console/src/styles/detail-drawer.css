@@ -841,13 +841,6 @@
   background: var(--qh-table-fixed-bg);
   border-bottom: 1px solid var(--qh-border-secondary);
 }
-.infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th .ant-table-column-title,
-.infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th .ant-table-column-title {
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--qh-text-tertiary);
-}
 .infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td,
 .infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td {
   background: transparent;

@@ -651,8 +651,12 @@
    在首列边界形成一道竖缝）；悬停也统一到 muted，冻结格不能透出滚动内容仍用
    !important 保不透明。 */
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table-thead > tr > th {
+  padding-top: 8px;
+  padding-bottom: 8px;
   background: var(--qh-card-bg);
 }
+/* 表头漏斗按钮 30px 会把表头撑到 47px（其余五面 40px）——降到 24px，与排序按钮同档。 */
+.infrastructure-resource-locator .ant-table-thead .infra-column-funnel-head button { min-height: 24px; height: 24px; padding-block: 0; }
 /* 悬停/选中都由 --row-bg 供给（固定格读同一变量），这里只保留虚拟滚动兜底——
    虚拟行是 div，没有 tr 行变量。 */
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table-tbody-virtual .ant-table-row:hover > .ant-table-cell {
