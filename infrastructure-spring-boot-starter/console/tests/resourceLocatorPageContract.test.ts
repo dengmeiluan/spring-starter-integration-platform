@@ -476,7 +476,10 @@ test('names searchable resource kinds with the localized filter wording', () => 
   // 提交路径——关键词变化必重置页码）；旧的自持防抖链路已退役
   assert.doesNotMatch(source, /const handleKeywordInput = useCallback/);
   // 当前筛选一目了然 + 一键清除：多条件叠加时不应靠分散的 Select tag 才能确认
-  assert.match(source, /const activeChips = useMemo\(\(\) => activeResourceFilterChips\(query\), \[query\]\)/);
+  // （2026-11-27 用户实报「无法清除筛选」：来源筛选此前完全不可见，现逐条入 chips）
+  assert.match(source, /const chips = activeResourceFilterChips\(query\)/);
+  assert.match(source, /query\.sourceIds \|\| \[\]/);
+  assert.match(source, /group: '来源'/);
   assert.match(source, /className="infra-resource-active-filters"/);
   assert.match(source, /activeChips\.map\(\(chip\) =>/);
   assert.match(source, /清除/);

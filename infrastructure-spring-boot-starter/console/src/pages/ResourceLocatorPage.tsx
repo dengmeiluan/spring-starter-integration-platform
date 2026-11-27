@@ -1502,11 +1502,23 @@ export default function ResourceLocatorPage() {
     () => searchPlaceholder(effectiveBreakdown),
     [effectiveBreakdown],
   );
-  const activeChips = useMemo(() => activeResourceFilterChips(query), [query]);
   const sourceDescriptorById = useMemo(
     () => new Map(sourceDescriptors.map((source) => [source.sourceId, source])),
     [sourceDescriptors],
   );
+  // 来源筛选（sourceIds）此前不进「当前筛选」回声：屏上只剩该来源的行，却看不到原因，
+  // 唯一清除入口埋在分页行/来源条里——用户实报「无法清除筛选」。来源也逐条入 chips。
+  const activeChips = useMemo(() => {
+    const chips = activeResourceFilterChips(query);
+    for (const sourceId of query.sourceIds || []) {
+      const descriptor = sourceDescriptorById.get(sourceId);
+      chips.push({
+        group: '来源',
+        value: descriptor && descriptor.sourceLabel ? descriptor.sourceLabel : sourceId.slice(0, 8),
+      });
+    }
+    return chips;
+  }, [query, sourceDescriptorById]);
   const matchDisplay = activeMatchDisplay(matchMode, Boolean((query.keyword || '').trim()));
   // Task 14：意图判定改钩已提交关键词（与检索同步生效；草稿内化于 SearchBox，页面拿不到也无需拿到）
   const searchIntent = useMemo(() => detectSearchIntent(query.keyword), [query.keyword]);
