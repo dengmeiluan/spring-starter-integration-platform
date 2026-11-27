@@ -2188,3 +2188,35 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   | 预设色 Tag | 新页 3 处 | 0（预设色禁令门禁转绿） |
 - **实测**：契约 2652/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、
   clicks 124/124；新页真浏览器复核表头排印/排序三态/圆点触点/列宽位移。
+
+## 2026-11-27 接入链路监控页上线 + 云 API 兜底取证（Turn: 用户判词「五段链路可观测性极差」）
+
+**接入链路监控页（2.0.273 线上 `20261127.142910`）**
+- 新页 `#/pipeline`：五段漏斗（实例解析/命名空间解析/配置解析/连接解析/资源解析）+ 逐连接五段圆点 +
+  链路状态标签（在役/不可达/扫描失败/未启用/已下线）+ 环境/产品/关键词/只看缺口/显示已下线/按阶段下钻 +
+  60s 自动刷新（可关）+ 归属资源/最近验证/扫描错误码。
+- **生命周期打标（用户令「识别到下线就直接打标不再匹配」）**：连通不可达 **且** 扫描失败（双证据）→
+  **已下线**，默认不参与匹配、不在视图显示（`applyFilters` 默认排除，`显示已下线` 显式可见）；
+  单证据分别为「不可达/扫描失败」保留告警。判定纯函数 14 测试。
+- **生产实测（真浏览器）**：329 行、`v2.0.273`；漏斗「实例 329/329、命名空间 329/329、配置 324/329、
+  连接 0/329（失败 32/未知 297）、资源 303/329」；`verify:prod-pages` **45/45**（pipeline@1440 855ms /
+  @390 905ms / 首内容 60px）。
+
+**云 API 兜底取证（控制台/直连不可达时的元数据来源）**
+- 平台既有：Aliyun 网关（RocketMQ4/ONS、alikafka、ES、Redis、MSE、RDS/PolarDB）走宿主
+  `infrastructure.credential-domains.*`（默认关）。
+- 本轮新增（**零新依赖**，纯 JDK 签名+HTTP 只读客户端，7 个对拍测试）：
+  - `io.github.dengmeiluan.infra.aliyun`：ACS3/RPC-V1 签名 + RocketMQ5(2022-08-01 ROA: /instances、
+    /instances/{id}/topics、/consumerGroups) + AMQP(2019-12-12 RPC: ListInstances/VirtualHosts/Queues)。
+  - `io.github.dengmeiluan.infra.tencent`：TC3-HMAC-SHA256 + TROCKET(2023-03-08)/trabbit(2023-04-18)/
+    ckafka(2019-08-19) 只读 Describe*。
+  - **两处实测教训（已入注释/测试）**：① 腾讯 v3 必须把 `x-tc-action`（值小写）纳入 SignedHeaders，
+    只签 content-type;host 会被判 SignatureFailure；② StringToSign 的 CredentialScope 必须是
+    `date/service/tc3_request`（Java 初版漏 `/tc3_request`，向量测试抓住）。
+- **实测结果**：
+  - **腾讯云（200，真数据）**：TROCKET 5.0 两实例——`uat2-rmq-5-tx`（topics 125/475、groups 291/4750）、
+    `qa2-rmq-5-tx`（136/200、259/2000）；Topic 明细（QueueNum/MsgTTL/Remark，如 `futures_bond_index_ctd_flow`，
+    FIFO 16 队列）与消费组明细（ConsumeEnable/顺序消费/重试策略/订阅数/Remark）均可取。
+  - **阿里云（阻塞，非实现问题）**：两对 AK 在 sts/rocketmq 公共站、金融云地域端点、RPC-V1 与 ACS3
+    两种签名下均返回 `InvalidAccessKeyId`；同机同算法调腾讯云 200 → 网关不识别该 AK。
+    需要运维核对 RAM 用户/密钥状态（禁用/删除/轮换）或提供站点正确的密钥；密钥仅存仓外临时文件，绝不入库。
