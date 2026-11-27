@@ -1743,6 +1743,22 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **测试**：`EnvironmentLocationFilterTest` 4/4 + `differentEnvironmentsDoNotShareCache`；
   **负控**（禁掉过滤 → 3/4 变红）；后端全量 **4738/0/0/0**。临时 key 已撤销。
 
+**安全修复：生产配置只读口令脱敏（2.0.256 线上 `20261127.0854xx-*` · 2026-11-27 08:5x）**
+
+- **发现（生产实测）**：`intl-prd` 读 `mysql_intl_conn.properties` 返回
+  `rw_passwd=******` 但 **`ro_passwd` 明文**——任何持 `infra:config:view` 的登录用户
+  静默读原文即可拿到生产只读库口令。
+- **根因**：`ConfigSecretMasker` 的 `^ro[._-]` 只读豁免（旧口径理由「与连接中心
+  READ_ONLY_PREFIX 放行同口径」）。该理由不成立：连接中心显示是**显式动作**
+  （allowedRevealFields 授权 + WARN 审计），配置原文是**全量静默下发**，风险不对等。
+- **处置**：移除 ro_ 豁免——生产命名空间下所有密码类键（含 `ro_passwd`）一律 `******`；
+  连接中心「显示只读口令」能力不受影响（`InfrastructureSecretAccessPolicy` 独立链路）。
+- **验证**：REST 读生产原文 `masked=true`、`rw_passwd`/`ro_passwd` 均 `******`；
+  MCP `get-config` **76ms** 同样两键打码；测试改新语义 + **负控**（加回豁免 → 3 条红）；
+  后端全量 **4738/0/0/0**；发布时 console 唯一红项为并行会话未提交 WIP（与本修复无关、
+  且不进包），按发布文档例外 `QUOTEHUB_SKIP_CONSOLE_TESTS=1` 放行并已说明。
+- **后续建议（用户侧）**：该只读口令在修复前曾明文下发，按最小扩散原则建议轮换。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
