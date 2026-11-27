@@ -209,16 +209,12 @@ class ConfigSecretMaskerScopeTests {
     // ───────────────────────── ro_ 豁免、JSON、幂等 ─────────────────────────
 
     @Test
-    void readOnlyExemptionOnlyHoldsAtFullScope() {
+    void readOnlyPasswordsAreMaskedAtEveryScope() {
+        // 2026-11-27 变更：ro_ 豁免在所有档位取消（线上 intl-prd 实测明文泄露）。
         String body = "ro_passwd=ro-only\n";
-        assertTrue(ConfigSecretMasker.mask(body).contains("ro_passwd=ro-only"),
-                "full 档维持 ro_ 豁免（连接中心 READ_ONLY_PREFIX 通道放行，两处同口径）");
-        // 受限档连接面连 allowedRevealFields 都清空了（applyTo），只读口令同样不可揭示——
-        // 配置面若继续豁免 ro_ 就是那道封堵的旁路
-        for (McpCredentialScope scope : Arrays.asList(McpCredentialScope.ENDPOINT_ACCOUNT,
-                McpCredentialScope.ENDPOINT, McpCredentialScope.META)) {
+        for (McpCredentialScope scope : McpCredentialScope.values()) {
             assertTrue(ConfigSecretMasker.mask(body, scope).contains("ro_passwd=" + ConfigSecretMasker.MASK),
-                    scope + " 档：受限口径下 ro_ 豁免必须失效");
+                    scope + " 档：只读口令必须打码（配置原文是静默全量下发）");
         }
     }
 
@@ -275,11 +271,12 @@ class ConfigSecretMaskerScopeTests {
             assertTrue(ConfigSecretMasker.isMaskedKey(key, McpCredentialScope.META),
                     key + " 在 meta 档必须打码");
         }
-        // 秘钥类恒打（与档位无关），full 的 ro_ 豁免在受限档失效
+        // 秘钥类恒打（与档位无关）；2026-11-27 起 ro_ 在 full 档同样打码
         for (McpCredentialScope scope : McpCredentialScope.values()) {
             assertTrue(ConfigSecretMasker.isMaskedKey("password", scope));
         }
-        assertFalse(ConfigSecretMasker.isMaskedKey("ro_passwd", McpCredentialScope.FULL));
+        assertTrue(ConfigSecretMasker.isMaskedKey("ro_passwd", McpCredentialScope.FULL),
+                "2026-11-27 起 full 档同样打码只读口令");
         assertTrue(ConfigSecretMasker.isMaskedKey("ro_passwd", McpCredentialScope.META));
     }
 

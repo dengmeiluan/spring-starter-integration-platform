@@ -45,16 +45,17 @@ public final class ConfigSecretMasker {
             "(?i).*(pass(word|wd)?|pwd|secret|token|access[._-]?key|secret[._-]?key"
                     + "|private[._-]?key|credential|authorization|api[._-]?key).*");
 
-    /**
-     * 只读凭据键：连接中心对 {@code credentialMode=READ_ONLY_PREFIX} 的通道是**放行**的
-     * （{@code InfrastructureSecretAccessPolicy} 会交付 {@code ro_passwd} 并留 WARN 审计，
-     * 2.0.21 起的既定设计——只读账号泄露风险低）。配置中心必须同一口径，否则同一个
-     * 只读口令在连接中心点「显示」能拿到、在配置原文里却被打码，两处自相矛盾。
+    /*
+     * 2026-11-27 行为变更（生产实测驱动）：原实现的 {@code ^ro[._-]} 只读豁免已**移除**。
+     * 起因：线上 `intl-prd` 实测 `rw_passwd=******` 但 `ro_passwd=tYYS…` **明文**——
+     * 任何持 `infra:config:view` 的登录用户静默读原文即可拿到生产只读库口令。
      *
-     * <p>注意只放行**明确带 {@code ro_} 前缀**的键：{@code rw_passwd}/{@code passwd}
-     * 这类读写凭据仍然打码。
+     * 原注释的理由（「与连接中心 READ_ONLY_PREFIX 放行同口径，避免两处矛盾」）不成立：
+     * 连接中心显示只读口令是**显式动作**（allowedRevealFields 授权 + WARN 审计），而配置
+     * 原文是**全量静默下发**——风险不对等。移除豁免不改连接中心显示能力（那是
+     * InfrastructureSecretAccessPolicy 的独立链路），只是堵住配置面这条旁路。
+     * 只读账号同样能读全库数据，仍属生产凭据，按用户红线「生产凭据最小扩散」一律打码。
      */
-    private static final Pattern READ_ONLY_KEY = Pattern.compile("(?i)^ro[._-].*");
 
     /**
      * 账号类键（username/user/principal/account…）：endpoint 档起打码——连接面该档
@@ -149,10 +150,6 @@ public final class ConfigSecretMasker {
     /** 档位判定本体（2026-11-21 从两参入口抽出：两个公开 overload 共用，零第二套口径）。 */
     private static boolean scopeMasked(String key, McpCredentialScope scope) {
         McpCredentialScope effective = scope == null ? McpCredentialScope.FULL : scope;
-        String leaf = leafKey(key);
-        if (effective == McpCredentialScope.FULL && READ_ONLY_KEY.matcher(leaf).matches()) {
-            return false;
-        }
         if (SECRET_KEY.matcher(key).matches()) {
             return true;
         }

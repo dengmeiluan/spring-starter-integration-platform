@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 安全（2.0.256 生产配置只读口令不再豁免脱敏 · 2026-11-27）
+
+- **修复生产凭据明文外泄**：线上 `intl-prd` 实测配置原文返回
+  `rw_passwd=******` 但 **`ro_passwd` 明文**——任何持 `infra:config:view` 的登录用户
+  静默读原文即可拿到生产只读库口令。
+- 根因：`ConfigSecretMasker` 的 `^ro[._-]` 只读豁免（2026-11 起的旧口径，理由是「与
+  连接中心 READ_ONLY_PREFIX 放行同口径」）。该理由不成立：连接中心显示只读口令是
+  **显式动作**（allowedRevealFields 授权 + WARN 审计），配置原文是**全量静默下发**，
+  风险不对等。
+- 处置：**移除 ro_ 豁免**——生产命名空间下所有密码类键（含 `ro_passwd`）一律 `******`。
+  连接中心的「显示只读口令」能力不受影响（`InfrastructureSecretAccessPolicy` 独立链路）。
+- 测试：`ConfigSecretMaskerTests` / `ConfigSecretMaskerScopeTests` 改为新语义
+  （full 档同样打码）；**负控**（把豁免加回 → 3 条断言变红）；后端全量 **4738/0/0/0**。
+- 破坏性提示：依赖「配置原文携带只读口令」的脚本需改用连接中心的显式显示链路。
+
 ### 体验（2.0.255 来源环境升级为抽屉级 · 2026-11-27）
 
 - 「来源环境」从「表结构」页签提升为**抽屉级**：表结构与「元信息」tab 共用同一环境维度。
