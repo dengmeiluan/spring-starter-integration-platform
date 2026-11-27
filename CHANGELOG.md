@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 界面（2.0.270 覆盖度口径修正 + 构建可 lint · 2026-11-27）
+
+- 资源页覆盖度微条 tooltip：「部分成功」后注明「其中未启用 N」——SOURCE_DISABLED
+  （如 RABBITMQ 未启用扫描）按 PARTIAL 落账，不注明会被运营读成「部分失败」；
+  数据来自 options.scanCoverage.failureSources，前端自算，无新增后端字段。
+- 0.269 提交在 `ResourceLocatorPage` 的形态 useMemo 里用 `defSortProps` 却未入依赖，
+  `npm run lint` 恒红——`defSortProps` 收 `useCallback([defSort])` 并补进依赖；
+  console 测试 2634/0、tsc 0、eslint 0。
+
 ### 修复（2.0.269 全站表头普查——抽屉/定义表排序并入统一语言 + 排印二次收口 · 2026-11-27）
 
 - **用户实报「分片路由这类表格为什么没审视到」**：详情抽屉子表（ES 分片路由/Segment 明细、
