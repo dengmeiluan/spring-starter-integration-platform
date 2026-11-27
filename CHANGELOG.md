@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.262 定义端点 15s 复用 · 2026-11-27）
+
+- `topic-config` / `consumer-group-detail` / `index-mapping` 三个定义端点都真实读中间件，
+  巡检实测 `topic-config` **2086ms 触发 -32004 异步**。现纳入与 `detail-panels` 同一
+  15s 复用窗口（键含**定义类型**，同 key 不跨类型串用；单飞；只缓存成功）。
+  重复问询回到毫秒级——「超 2s 转异步」从常态降为偶发。
+- 测试 `definitionEndpointsReuseWithinTtlAndDoNotMixKinds`（命中 + 跨类型不串）；
+  **负控**（禁用复用 → 变红）；后端全量 **4739/0/0/0**。
+
 ### 测试（MCP 全动作巡检门禁 · 2026-11-27）
 
 - 新增 `verify:host-mcp-actions`：把 tools/list 声明的**每个 action**（46 个）真实调用一次，

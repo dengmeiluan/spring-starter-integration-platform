@@ -18,6 +18,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -101,6 +102,32 @@ class McpDetailPanelCacheTest {
                 () -> panels(invoker, principal("p:view"), RESOURCE_KEY));
 
         verify(resources, times(2)).detailPanels(anyString(), any(), any());
+    }
+
+    @Test
+    void definitionEndpointsReuseWithinTtlAndDoNotMixKinds() {
+        // 定义端点（topic-config / index-mapping / consumer-group-detail）同样真实读中间件，
+        // 生产实测 topic-config 可到 2086ms 触发异步——复用窗口把它拉回同步。
+        McpToolInvoker.detailPanelCacheTtlMs = 60_000L;
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO vo =
+                new io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO("state = Stable");
+        when(resources.topicConfigs(anyString(), any())).thenReturn(vo);
+        when(resources.indexMapping(anyString(), any())).thenReturn(vo);
+        McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
+
+        Object first = definition(invoker, "topic-config");
+        Object second = definition(invoker, "topic-config");
+        assertSame(first, second, "同一 key 同一类型在 TTL 内应复用同一载荷");
+        verify(resources, times(1)).topicConfigs(anyString(), any());
+
+        definition(invoker, "index-mapping");
+        verify(resources, times(1)).indexMapping(anyString(), any());
+    }
+
+    private static Object definition(McpToolInvoker invoker, String action) {
+        Map<String, Object> args = new HashMap<String, Object>();
+        args.put("resourceKey", RESOURCE_KEY);
+        return invoker.invoke(principal("p:view"), "infra_resources", action, args);
     }
 
     @Test

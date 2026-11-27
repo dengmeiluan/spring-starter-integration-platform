@@ -952,8 +952,16 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return resourceLocatorService.topicConfigs(
-                                resourceKey, resourceScope(principal));
+                        // 2026-11-27：定义端点同样真实读中间件（Kafka describe）——纳入
+                        // 15s 复用，把「超 2s 转异步」的常态调用拉回同步。
+                        return definitionCached(principal, "TOPIC_CONFIG", resourceKey,
+                                new java.util.function.Supplier<Object>() {
+                                    @Override
+                                    public Object get() {
+                                        return resourceLocatorService.topicConfigs(
+                                                resourceKey, resourceScope(principal));
+                                    }
+                                });
                     }
                 });
             }
@@ -963,8 +971,14 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return resourceLocatorService.consumerGroupDetails(
-                                resourceKey, resourceScope(principal));
+                        return definitionCached(principal, "CONSUMER_GROUP_DETAIL", resourceKey,
+                                new java.util.function.Supplier<Object>() {
+                                    @Override
+                                    public Object get() {
+                                        return resourceLocatorService.consumerGroupDetails(
+                                                resourceKey, resourceScope(principal));
+                                    }
+                                });
                     }
                 });
             }
@@ -974,8 +988,14 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return resourceLocatorService.indexMapping(
-                                resourceKey, resourceScope(principal));
+                        return definitionCached(principal, "INDEX_MAPPING", resourceKey,
+                                new java.util.function.Supplier<Object>() {
+                                    @Override
+                                    public Object get() {
+                                        return resourceLocatorService.indexMapping(
+                                                resourceKey, resourceScope(principal));
+                                    }
+                                });
                     }
                 });
             }
@@ -2385,6 +2405,53 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 Object payload = resourceLocatorService.detailPanels(
                         resourceKey, environment, resourceScope(principal));
+                long created = System.currentTimeMillis();
+                if (detailPanelCache.size() >= CENSUS_CACHE_MAX) {
+                    for (Map.Entry<String, CachedPanel> entry : detailPanelCache.entrySet()) {
+                        if (entry.getValue().expiresAt <= created) {
+                            detailPanelCache.remove(entry.getKey(), entry.getValue());
+                        }
+                    }
+                }
+                detailPanelCache.put(key, new CachedPanel(payload, created, created + ttlMs));
+                return payload;
+            }
+        } finally {
+            detailPanelLocks.remove(key, lock);
+        }
+    }
+
+    /**
+     * 定义端点的短 TTL 复用（2026-11-27，与 {@link #detailPanelsCached} 同一窗口与单飞）。
+     * 三类定义（TOPIC_CONFIG / CONSUMER_GROUP_DETAIL / INDEX_MAPPING）都真实读中间件，
+     * 生产实测 topic-config 可到 2086ms 触发 -32004 异步；复用窗口让重复问询回到毫秒级。
+     *
+     * <p>键含**定义类型**：同一 resourceKey 不可能既是 TOPIC_CONFIG 又是 INDEX_MAPPING，
+     * 但把类型写进键是廉价的自证（与 2.0.232「键必须覆盖全部区分维」同一纪律）。</p>
+     */
+    private Object definitionCached(McpPrincipal principal, String definitionKind,
+                                    String resourceKey,
+                                    java.util.function.Supplier<Object> loader) {
+        long ttlMs = detailPanelCacheTtlMs;
+        if (ttlMs <= 0L) {
+            return loader.get();
+        }
+        final String key = scopeFingerprint(principal) + "|def=" + definitionKind
+                + "|rk=" + resourceKey;
+        long now = System.currentTimeMillis();
+        CachedPanel cached = detailPanelCache.get(key);
+        if (cached != null && cached.expiresAt > now) {
+            return cached.payload;
+        }
+        Object lock = detailPanelLocks.computeIfAbsent(key, ignored -> new Object());
+        try {
+            synchronized (lock) {
+                now = System.currentTimeMillis();
+                cached = detailPanelCache.get(key);
+                if (cached != null && cached.expiresAt > now) {
+                    return cached.payload;
+                }
+                Object payload = loader.get();
                 long created = System.currentTimeMillis();
                 if (detailPanelCache.size() >= CENSUS_CACHE_MAX) {
                     for (Map.Entry<String, CachedPanel> entry : detailPanelCache.entrySet()) {
