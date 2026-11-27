@@ -886,7 +886,14 @@ public class McpJsonRpcHandler {
                         tasks.fail(asyncTask, -32603, dataStoreTaskMessage(label),
                                 "DATA_STORE_UNAVAILABLE", DATA_STORE_RETRY_AFTER_MS);
                     } else {
-                        tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
+                        /*
+                         * 2026-11-27：业务失败也必须带机读 reasonCode——巡检实测
+                         * tasks/get 回 FAILED 但无 reasonCode，轮询方无从判断
+                         * 「重试有用（数据面）」还是「重试无用（改请求）」。业务类失败
+                         * 归 TOOL_FAILED + retryAfterMs=0（明确不要原样重试）。
+                         */
+                        tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()),
+                                "TOOL_FAILED", 0L);
                     }
                     throw failure;
                 }
@@ -901,7 +908,8 @@ public class McpJsonRpcHandler {
             // 停机/执行器拒绝：名额与在飞条目都要还回去，否则计数泄漏会让后续请求全 429
             inFlight.release(entry);
             INFLIGHT_TOOL_TASKS.decrementAndGet();
-            tasks.fail(asyncTask, -32603, "服务端执行器不可用（可能正在停机）", null, 0L);
+            tasks.fail(asyncTask, -32603, "服务端执行器不可用（可能正在停机）",
+                    "EXECUTOR_UNAVAILABLE", 5000L);
             throw McpException.internal("执行器不可用（正在停机）：" + label);
         }
         entry.attach(future);

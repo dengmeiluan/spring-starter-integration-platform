@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.263 异步终态 FAILED 必带 reasonCode · 2026-11-27）
+
+- **巡检实测缺陷**：`topic-config` 转异步后 `tasks/get` 回 `FAILED` 但**无 reasonCode**
+  ——轮询方无从判断「重试有用（数据面）」还是「重试无用（改请求）」，违背「FAILED 必须
+  带 reasonCode/retryAfterMs」口径。
+- 根因：worker 业务失败与执行器拒绝两条 `tasks.fail(...)` 调用是 4 参形态
+  （reasonCode=null → snapshot 不含该字段）。
+- 处置：业务失败 → `TOOL_FAILED` + `retryAfterMs=0`（明确不要原样重试）；执行器拒绝 →
+  `EXECUTOR_UNAVAILABLE` + `5000`（可等后重试）。数据面失败的
+  `DATA_STORE_UNAVAILABLE/5000` 原本就正确。
+- 测试 `asyncBusinessFailureAlsoCarriesReasonCode`；**负控**（撤掉 reasonCode → 红）；
+  后端全量 **4740/0/0/0**。
+
 ### 修复（2.0.263 列宽拖拽「右侧让位」+ 表头细节 · 2026-11-27）
 
 - **方向缺陷（用户实报）**：向右拖列宽此前压的是**左侧列**（config 拖分组 +60 → 数据文件

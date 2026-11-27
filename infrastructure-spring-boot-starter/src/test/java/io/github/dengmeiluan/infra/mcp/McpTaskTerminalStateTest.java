@@ -119,6 +119,40 @@ class McpTaskTerminalStateTest {
     }
 
     @Test
+    void asyncBusinessFailureAlsoCarriesReasonCode() throws Exception {
+        // 2026-11-27（巡检实测）：业务失败路径此前 tasks.fail 只给 code+message，
+        // tasks/get 回 FAILED 却没有 reasonCode——轮询方无从判断「重试有用」还是「改请求」。
+        final McpToolDispatcher failing = new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 Map<String, Object> arguments) {
+                try {
+                    Thread.sleep(2_500L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("业务侧失败（模拟）");
+            }
+        };
+        McpJsonRpcHandler handler = handlerWith(failing);
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":88,\"method\":\"tools/call\",\"params\":{"
+                + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
+                + "\"keyword\":\"x\",\"pageSize\":1}}}";
+        Map<String, Object> accepted = asMap(handler.handle(call, "Bearer s3cret"));
+        assertTrue(String.valueOf(accepted).contains("ASYNC_ACCEPTED"), "超 2s 必须转异步：" + accepted);
+        String taskId = String.valueOf(asMap(asMap(accepted.get("error")).get("data")).get("taskId"));
+
+        Thread.sleep(2_600L);
+        Map<String, Object> polled = asMap(handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":89,\"method\":\"tasks/get\",\"params\":{\"taskId\":\""
+                        + taskId + "\"}}", "Bearer s3cret"));
+        Map<String, Object> result = asMap(polled.get("result"));
+        assertEquals("FAILED", result.get("status"));
+        assertEquals("TOOL_FAILED", result.get("reasonCode"), "业务失败必须带可枚举域码：" + polled);
+        assertEquals(0L, ((Number) result.get("retryAfterMs")).longValue(), "业务失败明确不要原样重试");
+    }
+
+    @Test
     void syncDataStoreFailureIsMappedToDomainCodeWithoutSqlText() {
         final McpToolDispatcher failing = new McpToolDispatcher() {
             @Override
