@@ -3345,7 +3345,7 @@ public final class McpToolingTests {
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "list", "instances", "get", "related", "verify", "census", "refresh",
-                            "verification-history", "redis-key-probe", "dbx-config")),
+                            "verification-history", "redis-key-probe", "cloud-api", "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "refresh-single", "refresh-stale", "sources",
