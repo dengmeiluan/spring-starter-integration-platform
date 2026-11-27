@@ -2104,6 +2104,11 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   「展开明细」；`verify:prod-pages` **42/42**（resource-locator 首内容 **351px**、对账明细
   收起/展开/再收起 351↔399、加载期 CLS connections **0.0073** / resource **0.0265**、
   视口往返 CLS **0**）。上游 4741/0/0/0；jar `BOOT-INF`=0 且含新串。
+- **终审红线复验（同一 2.0.270 线上，2026-11-27 13:51）**：46 动作巡检 **46/46**
+  （写六动作全 `-32003 allow-write=false`；`dbx-config` 98ms 无密码；`redis-key-probe`
+  测试域 EXISTS/TYPE/TTL；`topic-config` 异步终态）；**生产配置只读实测**——显式圈
+  prod + `infra:connection:export-production` 的签发 key：`intl-prd / mysql_intl_conn.properties`
+  读取 `masked=true`、2 处 `******`、明文口令扫描 0 命中。临时 key 两把已撤销。
 - **2.0.269 终态（13:24 并行会话发布，线上 jar 内嵌 starter 2.0.269）**：本仓复跑
   `verify:host-mcp-actions` **46/46**、prod-pages **42/42**（38 项之上新增：生产视口往返
   CLS≤0.1 实测 **0**、往返后首行同几何 351→351、加载期 CLS connections **0.0147** /
