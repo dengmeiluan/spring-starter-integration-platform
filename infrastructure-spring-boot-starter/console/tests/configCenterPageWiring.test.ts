@@ -71,8 +71,8 @@ test('W-F2b-5：openDiff 默认右侧环境统一走 suggestRightNamespace（与
   const slice = page.slice(at, at + 900);
   assert.match(
     slice,
-    /suggestRightNamespace\(namespaces\.map\(\(item\) => item\.namespaceId\), activeNamespaceId\)/,
-    '默认右侧没有走 suggestRightNamespace（相邻环境推断单源）',
+    /suggestRightNamespace\(namespaces, activeNamespaceId\)/,
+    '默认右侧没有走 suggestRightNamespace（环境语义推断单源；2026-11-27 起传命名空间行以读 environment）',
   );
   assert.match(slice, /if \(!other\) \{\s*return;\s*\}/, '推断为 null 时必须直接不开（无可信推断不瞎猜对端）');
   // 旧的自写推断必须死透：整页不得再有「第一个其它命名空间」形态

@@ -175,26 +175,71 @@ export function filterGroupDiffRows<T extends { state: GroupDiffRowState }>(
   return rows.filter((row) => row.state !== 'same');
 }
 
+/** 环境（namespace 行的 environment 字段，归一后）。 */
+export interface NamespaceEnvironmentRef {
+  namespaceId: string;
+  environment?: string | null;
+}
+
 /**
- * 右侧命名空间默认值：按 namespaces 列表顺序推断「相邻环境」。
+ * 对比方向：当前环境 → 按顺序取第一个存在的目标环境。
  *
- * 推断规则：后端 `/namespaces` 按宿主登记顺序返回（qa→uat→prd 自上而下登记是
- * 现网惯例），于是「相邻环境」= 列表里当前命名空间的**下一个**（qa 默认对 uat、
- * uat 默认对 prd——发版是往上走的，正向相邻是高频方向）；当前已是最后一个
- * （prd）时取**上一个**（uat↔prd 互查也是常用对，总得给一个而不是不给）。
- * 当前不在列表里、或全部命名空间只有 1 个时返回 null（没有可信推断，
- * 让用户手选，不要拿「第一个其它命名空间」瞎猜——openDiff 早期版本就是这么错的）。
+ * 生产（prod）优先对 qa（生产 vs 测试是用户主诉场景），qa 向上对 uat，
+ * uat 对 prod（发版方向）。不再靠列表顺序猜——线上 `intl-prd` 的列表下一个
+ * 恰好是 `spider`（自定义命名空间），旧实现会把它当默认对端。
  */
-export function suggestRightNamespace(
-  namespaceIds: readonly string[],
-  current: string | null,
-): string | null {
-  if (!current || namespaceIds.length < 2) {
+const DIFF_TARGET_ENVIRONMENTS: Record<string, readonly string[]> = {
+  dev: ['qa', 'uat'],
+  qa: ['uat', 'prod'],
+  uat: ['prod', 'qa'],
+  prod: ['qa', 'uat'],
+  staging: ['prod', 'qa'],
+};
+
+function normalizeEnvironment(value: string | null | undefined): string | null {
+  if (!value) {
     return null;
   }
-  const index = namespaceIds.indexOf(current);
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'prd' || normalized === 'production') {
+    return 'prod';
+  }
+  return normalized;
+}
+
+/**
+ * 右侧命名空间默认值：**按环境语义**推断对端（2026-11-27 起）。
+ *
+ * 旧实现按 `/namespaces` 列表顺序取相邻——依赖「宿主按 qa→uat→prd 登记」这一惯例，
+ * 一旦混入自定义命名空间（如 `spider`）就会把无关命名空间当默认对端（线上实测：
+ * `intl-prd` 默认对上了 `spider`，显示「未配对」）。
+ *
+ * 现规则：读命名空间行的 `environment`（prd/production 归一为 prod），按
+ * {@link DIFF_TARGET_ENVIRONMENTS} 的方向链找第一个存在的目标；当前环境未知/未标注
+ * 时回退到列表相邻（保留原行为）。当前不在列表、或列表不足 2 个时返回 null
+ * （没有可信推断就让用户手选，不瞎猜）。
+ */
+export function suggestRightNamespace(
+  namespaces: readonly NamespaceEnvironmentRef[],
+  current: string | null,
+): string | null {
+  if (!current || namespaces.length < 2) {
+    return null;
+  }
+  const index = namespaces.findIndex((item) => item.namespaceId === current);
   if (index < 0) {
     return null;
   }
-  return namespaceIds[index + 1] ?? namespaceIds[index - 1] ?? null;
+  const currentEnvironment = normalizeEnvironment(namespaces[index].environment);
+  const preferred = currentEnvironment ? DIFF_TARGET_ENVIRONMENTS[currentEnvironment] : undefined;
+  if (preferred) {
+    for (const environment of preferred) {
+      const target = namespaces.find((item) => item.namespaceId !== current
+        && normalizeEnvironment(item.environment) === environment);
+      if (target) {
+        return target.namespaceId;
+      }
+    }
+  }
+  return namespaces[index + 1]?.namespaceId ?? namespaces[index - 1]?.namespaceId ?? null;
 }

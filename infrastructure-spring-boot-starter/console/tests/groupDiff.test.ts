@@ -99,16 +99,38 @@ test('右侧候选归并：被左侧配上对的（环境归一化）不算仅�
   assert.deepEqual(resolveRightOnlyRows(['x'], new Set()), ['x']);
 });
 
-test('相邻环境推断：列表顺序取下一个，末位回退上一个，不可推断时给 null 不瞎猜', () => {
-  // 后端登记顺序 qa→uat→prd：qa 默认对 uat（发版向上走是高频方向）
-  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'qa'), 'uat');
-  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'uat'), 'prd');
-  // prd 已是末位：回退上一个（uat↔prd 互查也是常用对），而不是硬给 null
-  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'prd'), 'uat');
+test('对比对端按环境语义推断（2026-11-27）：生产对 qa、qa 对 uat、uat 对生产；不可推断给 null', () => {
+  // 线上 intl-prd 的列表下一个恰好是自定义命名空间 spider——旧实现按列表顺序会把它
+  // 当默认对端（显示「未配对」）。现按 environment 字段的方向链推断。
+  const namespaces = [
+    { namespaceId: 'qa', environment: 'qa' },
+    { namespaceId: 'uat', environment: 'uat' },
+    { namespaceId: 'intl-prd', environment: 'prod' },
+    { namespaceId: 'spider', environment: null },
+  ];
+  assert.equal(suggestRightNamespace(namespaces, 'intl-prd'), 'qa', '生产默认对测试（用户主诉场景）');
+  assert.equal(suggestRightNamespace(namespaces, 'qa'), 'uat', 'qa 向上对 uat（发版方向）');
+  assert.equal(suggestRightNamespace(namespaces, 'uat'), 'intl-prd', 'uat 对生产');
+  // 未知/未标环境：回退列表相邻（保留旧行为）
+  assert.equal(suggestRightNamespace([
+    { namespaceId: 'spider', environment: null },
+    { namespaceId: 'qa', environment: 'qa' },
+  ], 'spider'), 'qa');
+  // prd/production 归一
+  assert.equal(suggestRightNamespace([
+    { namespaceId: 'staging', environment: 'production' },
+    { namespaceId: 'test-qa', environment: 'qa' },
+  ], 'staging'), 'test-qa');
   // 不可推断：当前不在列表 / 只有一个命名空间 / 无当前——都返回 null 让用户手选
-  assert.equal(suggestRightNamespace(['qa', 'prd'], 'dev'), null);
-  assert.equal(suggestRightNamespace(['qa'], 'qa'), null);
-  assert.equal(suggestRightNamespace(['qa', 'prd'], null), null);
+  assert.equal(suggestRightNamespace(namespaces, 'dev'), null);
+  assert.equal(suggestRightNamespace([{ namespaceId: 'qa', environment: 'qa' }], 'qa'), null);
+  assert.equal(suggestRightNamespace(namespaces, null), null);
+  // 同环境不选自己
+  assert.equal(suggestRightNamespace([
+    { namespaceId: 'qa-1', environment: 'qa' },
+    { namespaceId: 'qa-2', environment: 'qa' },
+    { namespaceId: 'prod-1', environment: 'prod' },
+  ], 'qa-1'), 'prod-1');
 });
 
 test('只看差异过滤（2026-11-20 W16）：只藏 same，过程态与四类非同终态全保留；关开关原引用返回', () => {

@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.257 对比默认对端按环境语义 · 2026-11-27）
+
+- 「跨环境对比」默认目标环境改为**按环境语义**推断（此前按命名空间列表顺序取相邻）：
+  线上 `intl-prd` 的列表下一个恰好是自定义命名空间 `spider`，导致默认对端是 spider、
+  打开即显示「未配对」。现读命名空间的 `environment` 字段，按方向链取第一个存在的目标——
+  **生产（prod/prd/production）默认对 qa**、qa 对 uat、uat 对 prod；未标环境回退列表相邻。
+- 单文件对比与整组对比共用同一推断（`groupDiff.suggestRightNamespace`，签名收为
+  `{namespaceId, environment}` 行数组）；契约与单测同步（生产→qa、归一、回退、null）。
+- 本版因并行会话未提交的排序 WIP 暂缓发布（契约红与本次改动无关）。
+
 ### 安全（2.0.256 生产配置只读口令不再豁免脱敏 · 2026-11-27）
 
 - **修复生产凭据明文外泄**：线上 `intl-prd` 实测配置原文返回

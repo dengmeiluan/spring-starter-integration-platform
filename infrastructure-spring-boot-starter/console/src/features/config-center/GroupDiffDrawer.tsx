@@ -164,7 +164,7 @@ export default function GroupDiffDrawer({
 
   /** 右侧默认值：相邻环境推断（规则见 groupDiff.suggestRightNamespace 注释）。 */
   const suggestedRight = useMemo(
-    () => suggestRightNamespace(namespaces.map((item) => item.namespaceId), leftNamespaceId),
+    () => suggestRightNamespace(namespaces, leftNamespaceId),
     [namespaces, leftNamespaceId],
   );
 

@@ -703,7 +703,7 @@ export default function ConfigCenterPage() {
       ? rightNamespaceId
       : null;
     const other = explicit
-      ?? suggestRightNamespace(namespaces.map((item) => item.namespaceId), activeNamespaceId);
+      ?? suggestRightNamespace(namespaces, activeNamespaceId);
     if (!other) {
       return;
     }
