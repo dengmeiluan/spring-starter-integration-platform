@@ -3350,7 +3350,7 @@ public final class McpToolingTests {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "refresh-single", "refresh-stale", "sources",
                             "table-metadata", "topic-config", "consumer-group-detail",
-                            "index-mapping", "detail-panels",
+                            "index-mapping", "detail-panels", "cloud-detail",
                             "verify", "live-search", "console-link")),
                     registry.find("infra_resources").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(

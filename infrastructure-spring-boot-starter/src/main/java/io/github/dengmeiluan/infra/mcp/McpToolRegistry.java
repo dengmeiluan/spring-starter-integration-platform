@@ -734,6 +734,9 @@ public class McpToolRegistry {
                 "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
         // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
+        // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
+        properties.put("topic", property("string", "Topic 名称（cloud-detail 的 topic-detail 可选覆盖）"));
+        properties.put("groupId", property("string", "消费组 id（cloud-detail 的 consumer-detail 必填；TOPIC 面板按行带上）"));
         properties.put("confirm", booleanProperty("写动作显式确认（refresh-single / refresh-stale 必须 true）"));
         // 2.0.159：refresh-stale 参数（与 REST POST /resource-locator/refresh-stale 同义）。
         properties.put("olderThanSeconds", property("integer",
