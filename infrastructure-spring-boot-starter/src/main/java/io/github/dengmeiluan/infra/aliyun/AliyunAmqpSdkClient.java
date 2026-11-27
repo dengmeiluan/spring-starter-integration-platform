@@ -33,7 +33,7 @@ public final class AliyunAmqpSdkClient {
 
     public String listInstances(int maxResults) throws Exception {
         ListInstancesRequest request = new ListInstancesRequest();
-        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setProtocol(ProtocolType.HTTPS);
         request.setSysEndpoint(endpoint);
         request.setMaxResults(maxResults);
         ListInstancesResponse response = client.getAcsResponse(request);
@@ -42,7 +42,7 @@ public final class AliyunAmqpSdkClient {
 
     public String listVirtualHosts(String instanceId, int maxResults) throws Exception {
         ListVirtualHostsRequest request = new ListVirtualHostsRequest();
-        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setProtocol(ProtocolType.HTTPS);
         request.setSysEndpoint(endpoint);
         request.setInstanceId(instanceId);
         request.setMaxResults(maxResults);
@@ -52,7 +52,7 @@ public final class AliyunAmqpSdkClient {
 
     public String listQueues(String instanceId, String virtualHost, int maxResults) throws Exception {
         ListQueuesRequest request = new ListQueuesRequest();
-        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setProtocol(ProtocolType.HTTPS);
         request.setSysEndpoint(endpoint);
         request.setInstanceId(instanceId);
         if (virtualHost != null && !virtualHost.isEmpty()) {

@@ -2217,9 +2217,11 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   - **腾讯云（200，真数据）**：TROCKET 5.0 两实例——`uat2-rmq-5-tx`（topics 125/475、groups 291/4750）、
     `qa2-rmq-5-tx`（136/200、259/2000）；Topic 明细（QueueNum/MsgTTL/Remark，如 `futures_bond_index_ctd_flow`，
     FIFO 16 队列）与消费组明细（ConsumeEnable/顺序消费/重试策略/订阅数/Remark）均可取。
-  - **阿里云（阻塞，非实现问题）**：两对 AK 在 sts/rocketmq 公共站、金融云地域端点、RPC-V1 与 ACS3
-    两种签名下均返回 `InvalidAccessKeyId`；同机同算法调腾讯云 200 → 网关不识别该 AK。
-    需要运维核对 RAM 用户/密钥状态（禁用/删除/轮换）或提供站点正确的密钥；密钥仅存仓外临时文件，绝不入库。
+  - **阿里云（已解除，误判更正）**：手写 RPC-V1/ACS3 签名在公共站与金融云端点均返回
+    `InvalidAccessKeyId`，曾误判为「AK 被网关拒绝」。实为**手写签名算法与网关期望不一致**：
+    同一对 AK 用官方 tea SDK（`rocketmq20220801:5.0.0`）与 V1 SDK（`amqp-open:1.0.0`）
+    直连成功（`prd-rmq-trade`、`amqp-cn-zvp2ct6pk004` 实数据），Go 官方 SDK 同证。
+    结论：**云 OpenAPI 一律走官方 SDK**，手写签名仅留作向量参考；密钥仅存宿主 `.env`/仓外，绝不入库。
 
 **表格表面能力矩阵（2026-11-27 终审取证版）**
 

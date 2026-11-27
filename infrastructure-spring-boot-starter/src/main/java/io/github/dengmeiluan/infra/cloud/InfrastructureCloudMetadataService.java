@@ -119,10 +119,10 @@ public class InfrastructureCloudMetadataService {
             if ("ROCKETMQ5".equals(product)) {
                 AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
-                if ("instances".equals(operation)) return parse(client.listInstances(limit, offset));
+                if ("instances".equals(operation)) return parse(client.listInstances(page(limit, offset), limit));
                 String id = requireInstance(instanceId);
-                if ("topics".equals(operation)) return parse(client.listTopics(id, limit, offset));
-                if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, limit, offset));
+                if ("topics".equals(operation)) return parse(client.listTopics(id, page(limit, offset), limit));
+                if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, page(limit, offset), limit));
             }
             if ("AMQP".equals(product)) {
                 AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
@@ -181,6 +181,11 @@ public class InfrastructureCloudMetadataService {
 
     private static String paging(int limit, int offset) {
         return "{\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+    }
+
+    /** 1 基页码：阿里云 tea SDK 用 pageNumber/pageSize，不接受 pageSize=0。 */
+    private static int page(int limit, int offset) {
+        return offset / Math.max(1, limit) + 1;
     }
 
     private static String str(Map<String, Object> args, String key) {
