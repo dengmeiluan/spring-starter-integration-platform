@@ -1086,9 +1086,9 @@ HOST_MCP_TOKEN=<operator-key> node scripts/verify-host-mcp-actions.mjs   --base 
 
 ## 10. 用户问题 → 动作速查（AI 排障口径，2026-11-25）
 
-外部 agent 拿到工具册后最容易走错的两步：把「在哪个实例」答成连接名（宿主的连接是
-**逻辑坐标**，实例在 `locations[]` 里）、把「消费者有多少」当成没有对应工具。下表每行
-都是**一次调用即可回答**，不需要 agent 自己拼多路。
+外部 agent 拿到工具册后最容易走错的两步：把「在哪个实例」答成配置中心实例（`locations[].providerType=NACOS`
+只是「连接定义登记在配置中心」，不是承载实例——先调 `hosting` 看 verdict/connections）、把
+「消费者有多少」当成没有对应工具。下表每行都是**一次调用即可回答**，不需要 agent 自己拼多路。
 
 | 用户原话（典型） | 动作 | 返回里直接读 |
 |---|---|---|
