@@ -2099,6 +2099,11 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **恢复后的能力复核（13:2x）**：`verify:host-mcp-actions` 在恢复的 2.0.268 上 **46/46**——
   写六动作全 `allow-write=false`、`topic-config`（ROCKETMQ）走异步终态带 reasonCode、
   KAFKA 同动作同步 200 真值；prod-pages **38/38**（含新三项收起/展开/再收起）。
+- **2.0.270 上线（`20261127134655`，2026-11-27 13:49）**：覆盖度口径修正——生产 aria-label
+  实测「部分成功 **37（12%）（其中未启用 2）**」；服务出 chunk 同时含「其中未启用」与
+  「展开明细」；`verify:prod-pages` **42/42**（resource-locator 首内容 **351px**、对账明细
+  收起/展开/再收起 351↔399、加载期 CLS connections **0.0073** / resource **0.0265**、
+  视口往返 CLS **0**）。上游 4741/0/0/0；jar `BOOT-INF`=0 且含新串。
 - **2.0.269 终态（13:24 并行会话发布，线上 jar 内嵌 starter 2.0.269）**：本仓复跑
   `verify:host-mcp-actions` **46/46**、prod-pages **42/42**（38 项之上新增：生产视口往返
   CLS≤0.1 实测 **0**、往返后首行同几何 351→351、加载期 CLS connections **0.0147** /
@@ -2128,3 +2133,19 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **实测**：契约 2624/0、tsc 0；keyboard 24/24、contrast 66/66、col-resize 27/27、all-elements 40/40、
   clicks 124/124；抽屉子表真浏览器三态循环（aria-sort ascending→descending→null）与 caret
   asc→desc→none 一致，指示器距标题 4px（标题后随）。
+
+**抽屉子表拖宽收编（2.0.270 · 2026-11-27 可见手柄 + 右侧让位 + 键盘）**
+
+- **对象**：详情抽屉子表（ES 分片路由/Segment 明细、MySQL 分片成员…）。此前是
+  「8px 隐形热区 + 只改本列」——没有可见手柄、没有 ←/→/Home，拖宽把整表左右挤。
+- **收编**：`HeaderResizeGrip`（可见手柄）+ `beginTableColumnResize`（右侧让位、双表 colgroup 同步）
+  + `yieldedPanelWidths`（按列序让位，只写真正变化的键）+ Home 清该列偏好；`useColumnWidths`
+  增 `setColumnWidths` 批量写入（ref 先行，连续拖拽不丢步）。
+- **手柄位置取证（真缺陷回退）**：曾尝试把 antd 手柄锚到列右缘（含标题/排序包层 position:
+  static + 选择器加权），主表冻结列右缘被相邻滚动表头覆盖 → `elementFromPoint` 命中不到手柄，
+  `verify:col-resize` 立即红（grip 不可达）。结论：antd 表手柄必须挂「标题尾部」；原因已钉进
+  wechat-flat 注释，防止再被「优化」到 right:0。
+- **语义**：Home = 清该列偏好回到「自适应」；邻列让出的宽度不回滚（与列表「Home 复位该列」同义）。
+- **实测**：契约 2633/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、clicks 124/124；
+  抽屉子表真浏览器：手柄可命中（10px）、→ +8/右邻 −8、Shift +24/右邻 −24、总宽守常、
+  Home 清偏好、鼠标拖 +30/右邻 −30；`yieldedPanelWidths` 单测 6/6。
