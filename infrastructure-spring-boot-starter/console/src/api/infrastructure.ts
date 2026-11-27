@@ -671,10 +671,13 @@ export interface InfrastructureConnectionRelatedResource {
 }
 
 /** P0-1：该连接同源坐标下的活跃资源行（三态语义见上方契约块）。 */
-export function fetchConnectionRelatedResources(connectionId: string) {
+export function fetchConnectionRelatedResources(
+  connectionId: string,
+  options?: { signal?: AbortSignal },
+) {
   return request.get<unknown, InfrastructureConnectionRelatedResource[] | null>(
     `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-resources`,
-    { suppressGlobalError: true },
+    { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }
 
@@ -690,10 +693,13 @@ export interface InfrastructureConnectionRelatedConfig {
 }
 
 /** P0-2：该连接的定义/同源配置文件坐标（三态语义见上方契约块）。 */
-export function fetchConnectionRelatedConfigs(connectionId: string) {
+export function fetchConnectionRelatedConfigs(
+  connectionId: string,
+  options?: { signal?: AbortSignal },
+) {
   return request.get<unknown, InfrastructureConnectionRelatedConfig[] | null>(
     `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-configs`,
-    { suppressGlobalError: true },
+    { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }
 

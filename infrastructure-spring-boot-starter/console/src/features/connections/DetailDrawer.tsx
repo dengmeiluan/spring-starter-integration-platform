@@ -1,6 +1,6 @@
 import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Skeleton, Space, Steps, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,6 +17,7 @@ import {
   RESOURCE_LOCATOR_PATH,
   serializeResourceQueryForNav,
 } from '../../pages/crossModuleNav';
+import { isRequestCancelled } from '../../api/apiError';
 import {
   fetchConnectionRelatedConfigs,
   fetchConnectionRelatedResources,
@@ -450,18 +451,26 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
   const [unavailable, setUnavailable] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  /** 2026-11-27：关抽屉即中止（与资源详情同纪律——取消不是失败，不上失败态）。 */
+  const abortRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setFailed(false);
     setUnavailable(false);
     let result: InfrastructureConnectionRelatedResource[] | InfrastructureConnectionRelatedConfig[] | null;
     try {
       result = kind === 'resources'
-        ? await fetchConnectionRelatedResources(connectionId)
-        : await fetchConnectionRelatedConfigs(connectionId);
-    } catch {
+        ? await fetchConnectionRelatedResources(connectionId, { signal: controller.signal })
+        : await fetchConnectionRelatedConfigs(connectionId, { signal: controller.signal });
+    } catch (error) {
       // 网络/5xx/400（连接不在当前快照——轮转后旧 id 失效）都按 failed 态 + 重试；
-      // null 降级在 200 体内，走下面分支
+      // null 降级在 200 体内，走下面分支。取消（关抽屉/换页）不落失败。
+      if (isRequestCancelled(error)) {
+        return;
+      }
       setFailed(true);
       return;
     } finally {
@@ -481,6 +490,7 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
 
   useEffect(() => {
     void load();
+    return () => abortRef.current?.abort();
   }, [load]);
 
   // 换连接整节重挂（key=connectionId）：先复位父层折叠头计数，加载完成再报真数

@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.258 连接详情反查请求可取消 · 2026-11-27）
+
+- 连接详情「同源资源 / 同源配置」两节的请求再补 `signal`：此前关抽屉靠
+  `destroyOnHidden` 卸载（旧响应落到已卸载组件是 no-op），但**请求本身仍跑完**。
+  现在 `ConnectionRelatedSection` 在加载时 abort 上一请求、卸载即 abort，取消经
+  `isRequestCancelled` 与失败区分（关抽屉不会把面板打成「加载失败」）。
+- 真实交互：展开「同源资源」（请求延迟 1.5s）→ 关抽屉 → `net::ERR_ABORTED`；
+  契约 `detailRequestCancelContract` 扩到 4 条（负控：删 cleanup → 红）。
+- console 契约 **2610/0/1**、tsc 0、lint 0。
+
 ### 体验（2.0.257 对比默认对端按环境语义 + 详情请求可取消 · 2026-11-27）
 
 - 「跨环境对比」默认目标环境改为**按环境语义**推断（此前按命名空间列表顺序取相邻）：
