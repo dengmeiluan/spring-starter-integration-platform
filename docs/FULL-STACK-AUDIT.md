@@ -2401,3 +2401,20 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   instanceId=alikafka_pre-cn-2r42i01eu007, scanned=1, available=true`（consumer-groups 返回 code=200）。
 - 门禁：跨页表格一致性 **34/34**（新构建）；生产 2s 门禁 **45/45**（2.0.288 线上，预算 2000ms：
   抽屉 429/158/215ms、API 41–546ms）；全量 clean test **4770/0/6 skipped**（新增消费组反查用例）。
+
+**MCP「资源在哪个实例」显式判据（2.0.290/291 · 发版 20261127194949）**
+
+- 问题：TABLE/TOPIC 常从 Nacos 配置文本识别，`locations` 只记配置实例（`mse-*`，providerType=NACOS）；
+  Agent 读 `locations[0]` 会答成「在 qa2-config-nacos」——**假答案**（实测 `acs_latest_quotes` 15 条位置全是 NACOS）。
+- 新增只读动作 `infra_resources.hosting`：位置分 `direct`（真实直连实例）/`configDerived`（配置文本派生），
+  同键去重，回 `verdict ∈ DIRECT|CONFIG_ONLY|UNKNOWN` + 可行动 `hint`（TABLE 提示刷新数据库连接；
+  TOPIC/CONSUMER_GROUP 提示用 `cloud-detail` 反查云 MQ 实例）。
+- 线上实测（2.0.291）：表 `acs_latest_quotes` → `CONFIG_ONLY, direct=0, configDerived=15`；
+  消费组 `ae6466bf…` → `CONFIG_ONLY`，hint 指向 cloud-detail（该资源用 cloud-detail 已于 2.0.289 命中 ALIKAFKA）。
+- 能力面清点：表结构/索引已有 `table-metadata`（columns/indexes/ddl，线上 3445 字符实测）；
+  行数预估来自 DB 扫描 `estimatedRows`（配置文本派生的表没有，属诚实缺席）；redis key 存在性有
+  `infra_connections.redis-key-probe`（只读 EXISTS/TYPE/TTL，生产可用且不读键值）；Nacos 生产 vs 测试
+  键值有 `infra_config_center.diff/diff-group`——三条用户示例问题链路均已具备，缺口只剩「配置文本派生的
+  资源没有直连坐标」这一事实需要被显式表达（本次 hosting 动作即为此）。
+- 单测：`McpHostingViewTest` 3 例（CONFIG_ONLY 去重/直接实例优先/空位置 UNKNOWN）+ 动作清单 parity；
+  全量 clean test **4773/0/6 skipped**。

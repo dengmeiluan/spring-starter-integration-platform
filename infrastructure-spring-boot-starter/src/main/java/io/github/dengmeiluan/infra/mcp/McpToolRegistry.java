@@ -149,8 +149,11 @@ public class McpToolRegistry {
                         + "三个动作都是只读探针：不吃 allow-write、不收 confirm。"
                         + "cloud-detail（只读，2026-11-27）把已入库 TOPIC/消费组资源接到厂商 OpenAPI 实时位点："
                         + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-detail/"
-                        + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。",
-                Arrays.asList("search", "get", "refresh-single", "refresh-stale", "sources",
+                        + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。"
+                        + "hosting（只读，2026-11-27）回答「这个资源在哪个实例」：位置分 direct（真实直连实例）"
+                        + "与 configDerived（配置文本派生，providerType=NACOS）；verdict=DIRECT 时按 direct[0] 回答，"
+                        + "CONFIG_ONLY 时明确「仅配置文本识别、尚未在任何直连实例入库」，不要把配置实例当承载实例。",
+                Arrays.asList("search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels", "cloud-detail",
                         "verify", "live-search", "console-link"), false,

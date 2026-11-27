@@ -962,6 +962,34 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return detail;
             }
             /*
+             * 2026-11-27：`hosting` 专门回答「这个资源在哪个实例」。
+             * 目录里的 TABLE/TOPIC 常从 Nacos 配置文本里识别，locations 只记配置实例（mse-*），
+             * 直接读 locations[0] 会答成「在 qa2-config-nacos」——这是错答案。本动作把位置
+             * 分成 direct（真实直连实例）与 configDerived（配置文本派生）两类，并给 verdict/hint：
+             * DIRECT = 可直接在该实例查；CONFIG_ONLY = 仅配置文本识别，尚未在任何直连实例入库。
+             */
+            if ("hosting".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                String resourceKey = requireResourceKeyArg(args);
+                InfrastructureResourceDetailVO detail = (InfrastructureResourceDetailVO)
+                        translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                            @Override
+                            public Object get() {
+                                return resourceLocatorService.detail(
+                                        resourceKey, resourceScope(principal));
+                            }
+                        });
+                if (detail == null || detail.getResource() == null) {
+                    throw McpException.invalidParams("resourceKey=\"" + resourceKey
+                            + "\" 不存在（已删除、尚未扫描，或 resourceKey 拼写有误）");
+                }
+                return hostingView(resourceKey,
+                        detail.getResource().getResourceType() == null
+                                ? "" : detail.getResource().getResourceType().name(),
+                        detail.getResource().getLogicalResourceName(),
+                        detail.getLocations());
+            }
+            /*
              * 2026-11-21：资源详情面板族五个只读 action（REST /resource-locator/{resourceKey}/
              * 下的 table-metadata / topic-config / consumer-group-detail / index-mapping /
              * detail-panels 此前零 MCP 暴露——agent 查不到「这张表什么结构」「这个 topic
@@ -2058,6 +2086,63 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     private InfrastructureAccessScope resourceScope(McpPrincipal principal) {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
+    }
+
+    /**
+     * 「这个资源在哪个实例」的显式判据（2026-11-27，MCP infra_resources.hosting）。
+     *
+     * <p>目录里的 TABLE/TOPIC 常从 Nacos 配置文本识别，locations 只记配置实例（providerType=NACOS，
+     * 如 mse-*），把 locations[0] 直接当「所在实例」会答成 qa2-config-nacos——假答案。本方法把位置
+     * 分成 direct（真实直连实例，可直接查询）与 configDerived（配置文本派生），并给 verdict/hint。</p>
+     */
+    static Map<String, Object> hostingView(String resourceKey, String resourceType, String resourceName,
+                                           List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations) {
+        List<Map<String, Object>> direct = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> derived = new ArrayList<Map<String, Object>>();
+        Set<String> seen = new LinkedHashSet<String>();
+        for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO location : locations == null
+                ? Collections.<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO>emptyList() : locations) {
+            String provider = location.getProviderType() == null ? "" : location.getProviderType().name();
+            boolean configDerived = "NACOS".equals(provider) || "CONFIG_FILE".equals(provider);
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("environment", location.getEnvironment());
+            row.put("providerType", provider);
+            row.put("productType", location.getProductType() == null ? null : location.getProductType().name());
+            row.put("instanceId", location.getInstanceId());
+            row.put("instanceName", location.getInstanceName());
+            row.put("regionId", location.getRegionId());
+            row.put("namespaceId", location.getNamespaceId());
+            row.put("group", location.getGroup());
+            row.put("dataId", location.getDataId());
+            row.put("parentPath", location.getParentPath());
+            String key = provider + "|" + row.get("productType") + "|" + location.getInstanceId() + "|"
+                    + location.getNamespaceId() + "|" + location.getGroup() + "|" + location.getDataId()
+                    + "|" + location.getParentPath() + "|" + location.getEnvironment();
+            if (!seen.add(key)) {
+                continue;
+            }
+            (configDerived ? derived : direct).add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("resourceKey", resourceKey);
+        out.put("resourceType", resourceType);
+        out.put("resourceName", resourceName);
+        out.put("direct", direct);
+        out.put("configDerived", derived);
+        String verdict = !direct.isEmpty() ? "DIRECT" : (derived.isEmpty() ? "UNKNOWN" : "CONFIG_ONLY");
+        out.put("verdict", verdict);
+        if ("DIRECT".equals(verdict)) {
+            out.put("hint", "可直接在 direct[0] 的实例上查询该资源（detail-panels/table-metadata/cloud-detail 以此为坐标）");
+        } else if ("CONFIG_ONLY".equals(verdict)) {
+            String tip = ("TOPIC".equals(resourceType) || "CONSUMER_GROUP".equals(resourceType))
+                    ? "可再用 cloud-detail 按名称反查承载它的云 MQ 实例（只读、有界 2.2s）"
+                    : "先刷新对应数据库连接，使其以真实实例坐标入库后再查";
+            out.put("hint", "该资源仅由配置文本（Nacos）识别，尚未在任何直连实例入库——不要回答成配置实例；"
+                    + tip);
+        } else {
+            out.put("hint", "目录里没有位置记录（未扫描或权限裁剪）");
+        }
+        return out;
     }
 
     /**

@@ -3348,7 +3348,7 @@ public final class McpToolingTests {
                             "verification-history", "redis-key-probe", "cloud-api", "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "search", "get", "refresh-single", "refresh-stale", "sources",
+                            "search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
                             "table-metadata", "topic-config", "consumer-group-detail",
                             "index-mapping", "detail-panels", "cloud-detail",
                             "verify", "live-search", "console-link")),
