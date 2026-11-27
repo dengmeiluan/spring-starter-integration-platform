@@ -1,8 +1,8 @@
 package io.github.dengmeiluan.infra.cloud;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.github.dengmeiluan.infra.aliyun.AliyunAmqpOpenApiClient;
-import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5OpenApiClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
 import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
 import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
 import org.springframework.stereotype.Component;
@@ -102,7 +102,7 @@ public class InfrastructureCloudMetadataService {
         Object result;
         try {
             result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"), limit, offset, credential);
-        } catch (IOException e) {
+        } catch (Exception e) {
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_API_FAILED");
             out.put("message", abbreviate(e.getMessage()));
@@ -114,23 +114,23 @@ public class InfrastructureCloudMetadataService {
 
     private Object dispatch(String provider, String product, String operation, String region,
                             String instanceId, String virtualHost, int limit, int offset,
-                            InfrastructureCloudApiProperties.Credential credential) throws IOException {
+                            InfrastructureCloudApiProperties.Credential credential) throws Exception {
         if (PROVIDER_ALIYUN.equals(provider)) {
             if ("ROCKETMQ5".equals(product)) {
-                AliyunRocketMq5OpenApiClient client = new AliyunRocketMq5OpenApiClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
                 if ("instances".equals(operation)) return parse(client.listInstances(limit, offset));
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.listTopics(id, limit, offset));
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, limit, offset));
             }
             if ("AMQP".equals(product)) {
-                AliyunAmqpOpenApiClient client = new AliyunAmqpOpenApiClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
-                if ("instances".equals(operation)) return parse(client.listInstances(limit, offset));
+                AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                if ("instances".equals(operation)) return parse(client.listInstances(limit));
                 String id = requireInstance(instanceId);
-                if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit, offset));
-                if ("queues".equals(operation)) return parse(client.listQueues(id, virtualHost, limit, offset));
+                if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit));
+                if ("queues".equals(operation)) return parse(client.listQueues(id, virtualHost, limit));
             }
             throw new IllegalArgumentException("aliyun 不支持 product=" + product + " operation=" + operation);
         }

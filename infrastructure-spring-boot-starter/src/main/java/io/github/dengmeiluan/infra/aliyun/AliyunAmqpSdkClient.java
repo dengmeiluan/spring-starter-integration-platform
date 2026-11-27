@@ -1,0 +1,65 @@
+package io.github.dengmeiluan.infra.aliyun;
+
+import com.aliyuncs.DefaultAcsClient;
+import com.aliyuncs.IAcsClient;
+import com.aliyuncs.amqp_open.model.v20191212.ListInstancesRequest;
+import com.aliyuncs.amqp_open.model.v20191212.ListInstancesResponse;
+import com.aliyuncs.amqp_open.model.v20191212.ListQueuesRequest;
+import com.aliyuncs.amqp_open.model.v20191212.ListQueuesResponse;
+import com.aliyuncs.amqp_open.model.v20191212.ListVirtualHostsRequest;
+import com.aliyuncs.amqp_open.model.v20191212.ListVirtualHostsResponse;
+import com.aliyuncs.http.ProtocolType;
+import com.aliyuncs.profile.DefaultProfile;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * 阿里云 AMQP（RabbitMQ）官方 V1 SDK（aliyun-java-sdk-amqp-open, 2019-12-12）只读封装。
+ *
+ * <p>2026-11-27 起运行时走官方 SDK（用户口径：能用官方 SDK 就用官方 SDK）。
+ * 该版本接口用 NextToken/MaxResults 分页（不是 CurrentPage/PageSize）；
+ * 三个只读动作：ListInstances / ListVirtualHosts / ListQueues；无写路径。</p>
+ */
+public final class AliyunAmqpSdkClient {
+
+    private final IAcsClient client;
+    private final String endpoint;
+    private final ObjectMapper mapper;
+
+    public AliyunAmqpSdkClient(String accessKeyId, String accessKeySecret, String regionId, ObjectMapper mapper) {
+        this.mapper = mapper;
+        this.endpoint = "amqp-open." + regionId + ".aliyuncs.com";
+        this.client = new DefaultAcsClient(DefaultProfile.getProfile(regionId, accessKeyId, accessKeySecret));
+    }
+
+    public String listInstances(int maxResults) throws Exception {
+        ListInstancesRequest request = new ListInstancesRequest();
+        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setSysEndpoint(endpoint);
+        request.setMaxResults(maxResults);
+        ListInstancesResponse response = client.getAcsResponse(request);
+        return mapper.writeValueAsString(response);
+    }
+
+    public String listVirtualHosts(String instanceId, int maxResults) throws Exception {
+        ListVirtualHostsRequest request = new ListVirtualHostsRequest();
+        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setSysEndpoint(endpoint);
+        request.setInstanceId(instanceId);
+        request.setMaxResults(maxResults);
+        ListVirtualHostsResponse response = client.getAcsResponse(request);
+        return mapper.writeValueAsString(response);
+    }
+
+    public String listQueues(String instanceId, String virtualHost, int maxResults) throws Exception {
+        ListQueuesRequest request = new ListQueuesRequest();
+        request.setSysProtocol(ProtocolType.HTTPS);
+        request.setSysEndpoint(endpoint);
+        request.setInstanceId(instanceId);
+        if (virtualHost != null && !virtualHost.isEmpty()) {
+            request.setVirtualHost(virtualHost);
+        }
+        request.setMaxResults(maxResults);
+        ListQueuesResponse response = client.getAcsResponse(request);
+        return mapper.writeValueAsString(response);
+    }
+}

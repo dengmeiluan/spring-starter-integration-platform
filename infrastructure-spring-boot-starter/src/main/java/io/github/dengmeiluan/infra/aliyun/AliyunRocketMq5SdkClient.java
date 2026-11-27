@@ -1,0 +1,57 @@
+package io.github.dengmeiluan.infra.aliyun;
+
+import com.aliyun.credentials.Client;
+import com.aliyun.credentials.models.Config;
+import com.aliyun.rocketmq20220801.models.ListConsumerGroupsRequest;
+import com.aliyun.rocketmq20220801.models.ListConsumerGroupsResponse;
+import com.aliyun.rocketmq20220801.models.ListInstancesRequest;
+import com.aliyun.rocketmq20220801.models.ListInstancesResponse;
+import com.aliyun.rocketmq20220801.models.ListTopicsRequest;
+import com.aliyun.rocketmq20220801.models.ListTopicsResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * 阿里云 RocketMQ 5.0 官方 tea 风格同步 SDK（com.aliyun:rocketmq20220801）只读封装。
+ *
+ * <p>2026-11-27 依据宿主 Go 参考实现逐行翻译：手写 ACS3 客户端在真实网关被判
+ * InvalidAccessKeyId，而同 AK 官方 SDK 成功——请求封装交给 SDK，不再自行猜。
+ * 端点与 Go 版一致：rocketmq.&lt;region&gt;.aliyuncs.com。只读三动作，无写路径。</p>
+ */
+public final class AliyunRocketMq5SdkClient {
+
+    private final com.aliyun.rocketmq20220801.Client client;
+    private final ObjectMapper mapper;
+
+    public AliyunRocketMq5SdkClient(String accessKeyId, String accessKeySecret, String region, ObjectMapper mapper) throws Exception {
+        this.mapper = mapper;
+        Client credential = new Client(new Config()
+                .setType("access_key")
+                .setAccessKeyId(accessKeyId)
+                .setAccessKeySecret(accessKeySecret));
+        com.aliyun.teaopenapi.models.Config clientConfig = new com.aliyun.teaopenapi.models.Config()
+                .setCredential(credential)
+                .setEndpoint("rocketmq." + region + ".aliyuncs.com");
+        this.client = new com.aliyun.rocketmq20220801.Client(clientConfig);
+    }
+
+    public String listInstances(int pageNumber, int pageSize) throws Exception {
+        ListInstancesResponse response = client.listInstances(new ListInstancesRequest()
+                .setPageNumber(pageNumber)
+                .setPageSize(pageSize));
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String listTopics(String instanceId, int pageNumber, int pageSize) throws Exception {
+        ListTopicsResponse response = client.listTopics(instanceId, new ListTopicsRequest()
+                .setPageNumber(pageNumber)
+                .setPageSize(pageSize));
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    public String listConsumerGroups(String instanceId, int pageNumber, int pageSize) throws Exception {
+        ListConsumerGroupsResponse response = client.listConsumerGroups(instanceId, new ListConsumerGroupsRequest()
+                .setPageNumber(pageNumber)
+                .setPageSize(pageSize));
+        return mapper.writeValueAsString(response.getBody());
+    }
+}
