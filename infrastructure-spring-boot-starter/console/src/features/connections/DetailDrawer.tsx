@@ -1,5 +1,6 @@
 import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Skeleton, Space, Steps, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { EMPTY_VALUE } from '../../utils/emptyValue.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
@@ -394,10 +395,10 @@ export function DetailDrawer(props: DetailDrawerProps) {
                   // 波15 W-B4：两个新 fold 补 foldHint（照上方四 fold 的摘要范式）——
                   // 同源资源=「N 处」/同源配置=「N 份」（量词随行语义），未展开过为 '-'
                   //（懒加载没跑，'-' 是诚实占位不是 0；KPI F1 同判例）。
-                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源{foldHint(relatedCounts.resources == null ? '-' : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
+                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源{foldHint(relatedCounts.resources == null ? EMPTY_VALUE : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
                     <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount} />
                   ) },
-                  { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置{foldHint(relatedCounts.configs == null ? '-' : `${relatedCounts.configs.toLocaleString()} 份`)}</span>), children: (
+                  { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}</span>), children: (
                     <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} onCount={reportRelatedCount} />
                   ) },
                 ];

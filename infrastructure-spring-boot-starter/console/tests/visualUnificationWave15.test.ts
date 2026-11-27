@@ -93,13 +93,13 @@ test('ScanTimeline 时戳挂 infra-relative-time（mono+tabular-nums 判例）�
 
 // ── 5. DetailDrawer 同源反查 fold 摘要 ────────────────────────────────────
 
-test('同源反查两 fold 补摘要：「N 处 / N 份」，未展开过为 -（懒加载不预取）', () => {
+test('同源反查两 fold 补摘要：「N 处 / N 份」，未展开过为 —（懒加载不预取；无值占位全站统一 2026-11-27）', () => {
   assert.ok(
-    detailDrawer.includes("同源资源{foldHint(relatedCounts.resources == null ? '-' : `${relatedCounts.resources.toLocaleString()} 处`)}"),
+    detailDrawer.includes("同源资源{foldHint(relatedCounts.resources == null ? EMPTY_VALUE : `${relatedCounts.resources.toLocaleString()} 处`)}"),
     '同源资源折叠头缺「N 处」摘要',
   );
   assert.ok(
-    detailDrawer.includes("同源配置{foldHint(relatedCounts.configs == null ? '-' : `${relatedCounts.configs.toLocaleString()} 份`)}"),
+    detailDrawer.includes("同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}"),
     '同源配置折叠头缺「N 份」摘要',
   );
   assert.match(detailDrawer, /onCount\?\.\(kind, result\.length\)/, '加载成功后未向折叠头上报计数');

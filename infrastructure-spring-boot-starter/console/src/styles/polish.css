@@ -1071,6 +1071,9 @@ html[data-theme='dark'] .ant-empty-image {
   opacity: 0;
   transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
+/* 行内动作统一 28px（资源表 30→28；连接表图标钮已是 28）——同表内不再两种节奏。 */
+.infra-resource-row-action.ant-btn, .infra-resource-name-cell .ant-btn { height: 28px; }
+.infra-resource-name-cell .ant-btn { width: 28px; }
 .ant-table-row:hover .connection-quick-actions,
 .ant-table-row:focus-within .connection-quick-actions,
 .ant-table-row:hover .infra-resource-row-action,

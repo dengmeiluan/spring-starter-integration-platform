@@ -16,9 +16,9 @@ import {
  * 资源中心页的纯展示助手（无 React 依赖）——从 ResourceLocatorPage 下沉，
  * 便于单测与复用。Phase C 逐页拆分的资源侧第一步。
  */
-export const displayValue = (value: string | number | null | undefined) => (
-  value === null || value === undefined || value === '' ? '-' : String(value)
-);
+import { displayValue } from '../../utils/emptyValue.ts';
+
+export { displayValue };
 
 /* 二百四十四批·校准（「所见即所搜/所导」，es ResultTable 显示文本口径）：
    格式化列的扫描/导出文本与其 render 展示文案同源——此前扫原始值，

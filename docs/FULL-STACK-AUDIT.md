@@ -2169,3 +2169,22 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **实测**：契约 2634/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、
   clicks 124/124；扫描状态表真浏览器：五列手柄可命中、→ +8/右 −8、Shift +24（触底级联）、
   Home 回默认 180、总宽守常（0）。
+
+**新增列表页并入统一契约 + 同数据同形式收口（2.0.274 · 2026-11-27）**
+
+- **新表面（#/pipeline 接入链路）**：并行会话新增的列表页此前在全部统一门禁之外——预设色 `<Tag color>`
+  3 处、无排序/列宽/统一分页、五段圆点 13px 触点、页标题 `level={4}`。本轮全部并入：
+  `SemanticTag`、`consoleSortIcon`+三态+`sortCycleLabel`+受控 aria-sort（6 列）、可见手柄+右侧让位+
+  ←→ ±8/Shift ±24/Home（`infra.pipeline.colWidths.v1`，已登记 prefsKeys）、`ConsolePager`、`EmptyState`、
+  `h1`、圆点 24×24；并纳入 `verify:pages-render`（42/42）与 `verify:keyboard-targets`（28/28）与排序普查。
+- **真缺陷：表格等比压缩**：`scroll.x`(1246) 小于容器(1184) 时浏览器把列宽整体压缩（240→231），
+  键盘 +8 在偏好→渲染换算中被吞（实测目标 +0/-1、右邻 −8/-11）。改 `x:'max-content'` 后 1:1：
+  → +8/右邻 −8、prefs 与渲染同值、总宽不变。
+- **同数据不同形式**：
+  | 数据 | 修复前 | 修复后 |
+  |---|---|---|
+  | 无值占位 | 连接 `value||'-'`（0 也变占位）/资源 `'-'`/抽屉 `'—'` | 统一 `EMPTY_VALUE='—'`（0 保留） |
+  | 行内动作高度 | 资源 30 / 连接 28 | 统一 28（图标钮 28×28） |
+  | 预设色 Tag | 新页 3 处 | 0（预设色禁令门禁转绿） |
+- **实测**：契约 2652/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、
+  clicks 124/124；新页真浏览器复核表头排印/排序三态/圆点触点/列宽位移。

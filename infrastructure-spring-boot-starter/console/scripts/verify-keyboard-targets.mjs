@@ -83,6 +83,7 @@ const ROUTES = [
   ['sources', 'tbody tr.ant-table-row'],
   ['config-center', 'tbody tr.ant-table-row'],
   ['mcp', '[role=tab]'],
+  ['pipeline', '.pipeline-page .ant-table-row'],
 ];
 let booted = false;
 const openRoute = async (route, readySel) => {

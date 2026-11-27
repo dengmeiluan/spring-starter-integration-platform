@@ -48,6 +48,7 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-21 波7 K12：主列表列宽定轨拖拽记忆，数组逐列 96–480。
   // 同日写侧闭环：三轨→四轨（+「最近变更」列，默认 160/176/150/84）。
   { key: 'infra.config.colWidths.v1', usedBy: 'ConfigCenterPage', purpose: '主列表列宽四轨记忆（数组，逐列 96–480，默认 160/176/150/84）' },
+  { key: 'infra.pipeline.colWidths.v1', usedBy: 'PipelinePage', purpose: '接入链路列表列宽记忆（键值 map，可见手柄/右侧让位/键盘 8/24/Home）' },
   // 2026-11-19：接入与规则页契约侧栏三件套（拖宽/折行开关）
   { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 380）' },
   { key: 'infra.sources.wrapLines.v1', usedBy: 'SourcesPage', purpose: '契约代码块折行开关（默认不折）' },

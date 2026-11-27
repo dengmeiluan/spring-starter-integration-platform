@@ -20,7 +20,7 @@ const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 // 与其他门禁一致的 PREVIEW_PORT 覆盖口，默认值不变。
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
 const ROUTES = (process.argv[2]
-  || 'connections,resource-locator,platform-links,sources,config-center,mcp').split(',');
+  || 'connections,resource-locator,platform-links,sources,config-center,mcp,pipeline').split(',');
 
 const results = [];
 const record = (route, name, ok, detail = '') => {
@@ -44,6 +44,7 @@ const REQUIRED_SELECTOR = {
   sources: '.infrastructure-sources-page, .sources-page',
   'config-center': '.infrastructure-config-center-page, .config-center-page',
   mcp: '.mcp-tools-page',
+  pipeline: '.pipeline-page',
 };
 
 async function openCdp() {

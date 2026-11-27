@@ -340,10 +340,11 @@ test('envBadges dedupes, lowercases and orders prod > uat > qa > dev', () => {
 {
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
 
-test('displayValue renders a dash for null/undefined/empty and String otherwise', () => {
-  assert.equal(displayValue(null), '-');
-  assert.equal(displayValue(undefined), '-');
-  assert.equal(displayValue(''), '-');
+test('displayValue renders the unified em-dash for null/undefined/empty and String otherwise', () => {
+  // 2026-11-27：全站「无值」统一为 —（此前资源侧 '-'、抽屉 '—' 两套字形）。
+  assert.equal(displayValue(null), '—');
+  assert.equal(displayValue(undefined), '—');
+  assert.equal(displayValue(''), '—');
   assert.equal(displayValue(0), '0');
   assert.equal(displayValue('x'), 'x');
 });

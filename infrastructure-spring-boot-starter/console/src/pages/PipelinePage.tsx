@@ -19,6 +19,14 @@ import type { InfrastructureConnectionVO } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { notify } from '../components/NoticeHost';
+import SemanticTag, { type SemanticTagTone } from '../components/SemanticTag';
+import EmptyState from '../components/EmptyState';
+import { ConsolePager, consoleSortIcon, sortCycleLabel, type SortKind } from '../components/console/tableKit';
+import { createHeaderResizeCell } from '../components/table/HeaderResizeCell';
+import { useColumnWidths } from '../hooks/useColumnWidths';
+import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../features/resource-locator/panelTableView.ts';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { yieldedRowWidths } from '../utils/panelColumnYield';
 import { formatDateTime } from '../utils/datetime';
 import {
   STAGE_ORDER, applyFilters, matchScan, summarizeStages, toPipelineRow,
@@ -39,6 +47,20 @@ const STATUS_COLOR: Record<StageStatus, string> = {
 const STAGE_DOT_GLYPH: Record<StageStatus, string> = {
   ok: '●', warn: '◐', fail: '✕', unknown: '○',
 };
+
+/** 列表语言统一（2026-11-27）：列宽注册表 + 排序 kind + 语义色调映射。 */
+const PIPELINE_COL_DEFAULT_WIDTHS: Record<string, number> = {
+  name: 240, stages: 200, lifecycle: 96, parse: 110, connectivity: 120, scan: 130, resource: 90, verifiedAt: 150, actions: 120,
+};
+const PIPELINE_SORT_KIND: Record<string, SortKind> = {
+  name: 'text', lifecycle: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
+};
+const lifecycleTone = (state: string): SemanticTagTone => (
+  state === 'offline' ? 'error' : state === 'degraded' ? 'warning' : state === 'unreachable' ? 'warning' : state === 'ok' ? 'success' : 'neutral'
+);
+const stageTone = (status: StageStatus): SemanticTagTone => (
+  status === 'ok' ? 'success' : status === 'warn' ? 'warning' : status === 'fail' ? 'error' : 'neutral'
+);
 
 interface ScanSource { scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
 
@@ -71,6 +93,70 @@ const PipelinePage: React.FC = () => {
   const [includeOffline, setIncludeOffline] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageKey | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /* 列表语言统一（2026-11-27）：受控三态排序 + 列宽记忆（可见手柄/右侧让位/键盘）+ 统一分页/空态。 */
+  const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(30);
+  const { colWidths, resetColumnWidth, setColumnWidths } = useColumnWidths('infra.pipeline.colWidths.v1');
+  const colWidthOf = useCallback(
+    (key: string) => colWidths[key] ?? PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120,
+    [colWidths],
+  );
+  const resizeCell = useMemo(() => createHeaderResizeCell({
+    min: PANEL_COL_MIN_WIDTH,
+    max: PANEL_COL_MAX_WIDTH,
+    widthOf: colWidthOf,
+    onDragStart: (key, event) => beginTableColumnResize({
+      event,
+      key,
+      baseWidth: colWidthOf(key),
+      minWidth: PANEL_COL_MIN_WIDTH,
+      maxWidth: PANEL_COL_MAX_WIDTH,
+      onCommit: (widths) => setColumnWidths(widths),
+    }),
+    onReset: (key) => resetColumnWidth(key),
+    onKeyDown: (key, event) => {
+      const cell = (event.currentTarget as HTMLElement).closest('th');
+      if (event.key === 'Home') {
+        event.preventDefault();
+        resetColumnWidth(key);
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+      }
+      event.preventDefault();
+      const base = cell ? Math.round(cell.getBoundingClientRect().width) : colWidthOf(key);
+      const step = event.shiftKey ? 24 : 8;
+      const { next, changed } = yieldedRowWidths({
+        row: cell?.parentElement ?? null,
+        key,
+        px: base + (event.key === 'ArrowRight' ? step : -step),
+        min: PANEL_COL_MIN_WIDTH,
+        max: PANEL_COL_MAX_WIDTH,
+      });
+      if (changed) {
+        setColumnWidths(next);
+      }
+    },
+  }), [colWidthOf, resetColumnWidth, setColumnWidths]);
+  const sortPropsOf = (key: string, label: string) => {
+    const kind = PIPELINE_SORT_KIND[key] ?? 'text';
+    const current = sortState?.key === key ? sortState.order : null;
+    const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
+      ? ['ascend', 'descend', null]
+      : ['descend', 'ascend', null];
+    return {
+      sortIcon: consoleSortIcon,
+      sortDirections,
+      sortOrder: current,
+      showSorterTooltip: { title: sortCycleLabel(label, kind) },
+    };
+  };
+  const resizeHeaderOf = (key: string) => ({
+    'data-panel-resizable': key,
+    'data-resizable': key,
+  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
@@ -128,6 +214,13 @@ const PipelinePage: React.FC = () => {
     () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, includeOffline }),
     [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, includeOffline],
   );
+  useEffect(() => {
+    setPage(1);
+  }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, includeOffline]);
+  const paged = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page, pageSize],
+  );
   const gapTotal = useMemo(
     () => rows.filter((r) => STAGE_ORDER.some(({ key }) => r.stages[key].status !== 'ok')).length,
     [rows],
@@ -155,7 +248,10 @@ const PipelinePage: React.FC = () => {
       title: '连接',
       dataIndex: 'name',
       key: 'name',
-      width: 240,
+      width: colWidthOf('name'),
+      onHeaderCell: () => resizeHeaderOf('name'),
+      ...sortPropsOf('name', '连接'),
+      sorter: (a: PipelineRow, b: PipelineRow) => String(a.name).localeCompare(String(b.name)),
       render: (_: unknown, row: PipelineRow) => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span style={{ fontFamily: 'var(--qh-mono, monospace)', fontSize: 12 }}>{row.name}</span>
@@ -166,7 +262,8 @@ const PipelinePage: React.FC = () => {
     {
       title: '五段链路',
       key: 'stages',
-      width: 200,
+      width: colWidthOf('stages'),
+      onHeaderCell: () => resizeHeaderOf('stages'),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }} aria-label="五段链路状态">
           {STAGE_ORDER.map(({ key, label }) => {
@@ -177,7 +274,20 @@ const PipelinePage: React.FC = () => {
                   type="button"
                   aria-label={`${label} ${v.label}`}
                   onClick={() => setStageFilter(key)}
-                  style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer', color: STATUS_COLOR[v.status], fontSize: 13, lineHeight: 1 }}
+                  style={{
+                    background: 'transparent',
+                    border: 0,
+                    width: 24,
+                    height: 24,
+                    padding: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    color: STATUS_COLOR[v.status],
+                    fontSize: 13,
+                    lineHeight: 1,
+                  }}
                 >
                   {STAGE_DOT_GLYPH[v.status]}
                 </button>
@@ -190,13 +300,15 @@ const PipelinePage: React.FC = () => {
     {
       title: '链路状态',
       key: 'lifecycle',
-      width: 96,
+      width: colWidthOf('lifecycle'),
+      onHeaderCell: () => resizeHeaderOf('lifecycle'),
+      ...sortPropsOf('lifecycle', '链路状态'),
+      sorter: (a: PipelineRow, b: PipelineRow) => String(a.lifecycle.label).localeCompare(String(b.lifecycle.label)),
       render: (_: unknown, row: PipelineRow) => {
         const lc = row.lifecycle;
-        const color = lc.state === 'offline' ? 'red' : lc.state === 'degraded' ? 'volcano' : lc.state === 'unreachable' ? 'gold' : lc.state === 'ok' ? 'green' : 'default';
         return (
           <Tooltip title={lc.detail}>
-            <Tag color={color} style={{ marginInlineEnd: 0 }}>{lc.label}</Tag>
+            <SemanticTag tone={lifecycleTone(lc.state)}>{lc.label}</SemanticTag>
           </Tooltip>
         );
       },
@@ -204,18 +316,24 @@ const PipelinePage: React.FC = () => {
     {
       title: '解析状态',
       key: 'parse',
-      width: 110,
+      width: colWidthOf('parse'),
+      onHeaderCell: () => resizeHeaderOf('parse'),
+      ...sortPropsOf('parse', '解析状态'),
+      sorter: (a: PipelineRow, b: PipelineRow) => String(a.parseStatus || '').localeCompare(String(b.parseStatus || '')),
       render: (_: unknown, row: PipelineRow) => (
-        <Tag color={row.stages.config.status === 'ok' ? 'green' : row.stages.config.status === 'warn' ? 'gold' : row.stages.config.status === 'fail' ? 'red' : 'default'}>
+        <SemanticTag tone={stageTone(row.stages.config.status)}>
           {row.parseStatus || '未知'}
-        </Tag>
+        </SemanticTag>
       ),
     },
     {
       title: '连通',
       dataIndex: 'connectivityStatus',
       key: 'connectivity',
-      width: 120,
+      width: colWidthOf('connectivity'),
+      onHeaderCell: () => resizeHeaderOf('connectivity'),
+      ...sortPropsOf('connectivity', '连通'),
+      sorter: (a: PipelineRow, b: PipelineRow) => String(a.stages.connect.label).localeCompare(String(b.stages.connect.label)),
       render: (value: string, row: PipelineRow) => (
         <Tooltip title={row.stages.connect.detail}>
           <span style={{ color: STATUS_COLOR[row.stages.connect.status], fontSize: 12 }}>
@@ -227,7 +345,8 @@ const PipelinePage: React.FC = () => {
     {
       title: '扫描',
       key: 'scan',
-      width: 130,
+      width: colWidthOf('scan'),
+      onHeaderCell: () => resizeHeaderOf('scan'),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ fontSize: 12, color: row.scan ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.stages.resource.label}
@@ -238,7 +357,10 @@ const PipelinePage: React.FC = () => {
     {
       title: '归属资源',
       key: 'resource',
-      width: 90,
+      width: colWidthOf('resource'),
+      onHeaderCell: () => resizeHeaderOf('resource'),
+      ...sortPropsOf('resource', '归属资源'),
+      sorter: (a: PipelineRow, b: PipelineRow) => (a.resourceCount ?? -1) - (b.resourceCount ?? -1),
       align: 'right' as const,
       render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.stages.resource.detail}>
@@ -251,7 +373,12 @@ const PipelinePage: React.FC = () => {
     {
       title: '最近验证',
       key: 'verifiedAt',
-      width: 150,
+      width: colWidthOf('verifiedAt'),
+      onHeaderCell: () => resizeHeaderOf('verifiedAt'),
+      ...sortPropsOf('verifiedAt', '最近验证'),
+      sorter: (a: PipelineRow, b: PipelineRow) => (
+        (a.lastVerifiedAt ? Date.parse(a.lastVerifiedAt) : 0) - (b.lastVerifiedAt ? Date.parse(b.lastVerifiedAt) : 0)
+      ),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ fontSize: 12, color: row.lastVerifiedAt ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.lastVerifiedAt ? formatDateTime(row.lastVerifiedAt) : '未验证'}
@@ -274,7 +401,7 @@ const PipelinePage: React.FC = () => {
     <div className="pipeline-page page-panel">
       <header className="page-masthead">
         <div className="page-masthead-main">
-          <Typography.Title level={4} className="page-masthead-title">接入链路</Typography.Title>
+          <Typography.Title level={1} className="page-masthead-title">接入链路</Typography.Title>
           <Typography.Text type="secondary">
             实例 → 命名空间 → 配置 → 连接 → 资源 五段解析健康；点漏斗或圆点可下钻，每 60 秒自动刷新
           </Typography.Text>
@@ -342,7 +469,7 @@ const PipelinePage: React.FC = () => {
           <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
         </label>
         {stageFilter ? (
-          <Tag closable onClose={() => setStageFilter(null)} color="processing">
+          <Tag closable onClose={() => setStageFilter(null)}>
             下钻：{STAGE_ORDER.find((s) => s.key === stageFilter)?.label}
           </Tag>
         ) : null}
@@ -356,11 +483,35 @@ const PipelinePage: React.FC = () => {
         size="small"
         rowKey="id"
         loading={loading}
+        components={{ header: { cell: resizeCell } }}
         columns={columns}
-        dataSource={filtered}
-        pagination={{ pageSize: 30, showSizeChanger: false, showTotal: (n) => `共 ${n} 行` }}
-        scroll={{ x: 1120 }}
+        dataSource={paged}
+        pagination={false}
+        onChange={(_pagination, _filters, sorter) => {
+          const single = Array.isArray(sorter) ? sorter[0] : sorter;
+          const order = single?.order;
+          setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
+        }}
+        /* x:'max-content'：表宽=列宽合计（1:1），避免 scroll.x 小于容器时浏览器等比压缩列宽，
+           否则偏好宽 ≠ 渲染宽，拖拽/键盘的 +8 会被缩放吞掉（2026-11-27 实测）。 */
+        scroll={{ x: 'max-content' }}
+        locale={{
+          emptyText: (
+            <EmptyState description="没有匹配当前筛选的接入链路">
+              <Button size="small" onClick={resetFilters}>清除全部筛选</Button>
+            </EmptyState>
+          ),
+        }}
         style={{ marginTop: 8 }}
+      />
+      <ConsolePager
+        total={filtered.length}
+        page={page}
+        pageSize={pageSize}
+        onChange={(nextPage, nextSize) => {
+          setPage(nextPage);
+          setPageSize(nextSize);
+        }}
       />
 
       <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginTop: 8 }}>

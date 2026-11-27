@@ -23,6 +23,7 @@ import { RelativeTime } from '../../utils/RelativeTime';
 import { computeLastColumnFill } from '../windowedTable';
 import type { TablePrefs } from '../tablePrefs';
 import { displayValue } from './resourcePagePresentation';
+import { EMPTY_VALUE } from '../../utils/emptyValue.ts';
 import {
   catalogStatusPresentation,
   databaseColumnText,
@@ -120,7 +121,7 @@ export function buildResourceColumns(
           .map((segment) => segment.text)
           .join('');
         const shard = shardBadge(record.shardPatterns ?? [], record.physicalResourceCount);
-        const copyable = Boolean(name) && name !== '-' && name.length > 0;
+        const copyable = Boolean(name) && name !== EMPTY_VALUE && name.length > 0;
         // 二百四十四批：搜索态下名称命中段 <mark> 切分（splitMark），非搜索态沿用页面关键词高亮
         const nameText = searchActive
           ? <HitSegments text={truncatedName} kw={searchAppliedKw} active />

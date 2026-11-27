@@ -16,6 +16,7 @@ const SORTER_FILES = [
   'features/connections/connectionColumnRenderers.tsx',
   'features/resource-locator/resourceColumns.tsx',
   'pages/ResourceLocatorPage.tsx',
+  'pages/PipelinePage.tsx',
 ];
 
 const readSrc = (file: string) => stripComments(
@@ -52,7 +53,7 @@ test('每一个 sorter 列都带统一 caret 与三态', () => {
   for (const file of SORTER_FILES) {
     const source = readSrc(file);
     // 列定义允许 `...sortProps` 这样把 caret 收进助手——但助手本体必须真有 sortIcon。
-    const helpers = [...source.matchAll(/const\s+(\w*[sS]ortProps)\s*=/g)]
+    const helpers = [...source.matchAll(/const\s+(\w*[sS]ortProps\w*)\s*=/g)]
       .map((match) => match[1])
       .filter((name) => {
         const at = source.indexOf(`const ${name}`);

@@ -62,7 +62,7 @@ export const facetSelectOptions = (
   })
   : selectOptions(values, labeler));
 
-export const displayValue = (value: string | null | undefined) => value || '-';
+export { displayValue } from '../../utils/emptyValue.ts';
 
 export function revealLabel(field: string) {
   if (field === 'ro_passwd') return '显示只读密码';

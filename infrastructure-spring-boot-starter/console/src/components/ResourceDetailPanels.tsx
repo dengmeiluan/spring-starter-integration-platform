@@ -36,6 +36,7 @@ import { HeaderResizeGrip } from './table/HeaderResizeGrip';
 import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { yieldedPanelWidths } from '../utils/panelColumnYield';
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
+import { EMPTY_VALUE } from '../utils/emptyValue.ts';
 import { useColumnWidths } from '../hooks/useColumnWidths';
 
 /**
@@ -606,7 +607,7 @@ function PanelSection({
   );
 }
 
-const COPYABLE_PLACEHOLDER = '—';
+const COPYABLE_PLACEHOLDER = EMPTY_VALUE;
 
 function copyableSpanProps(
   value: string | undefined,
@@ -882,7 +883,7 @@ function ChildTable({
       dataSource={visibleRows.map((row, rowIndex) => {
         const record: Record<string, string> = {};
         columns.forEach((_, columnIndex) => {
-          record[`c${columnIndex}`] = row[columnIndex] ?? '—';
+          record[`c${columnIndex}`] = row[columnIndex] ?? EMPTY_VALUE;
         });
         return { ...record, __row: rowIndex };
       })}
