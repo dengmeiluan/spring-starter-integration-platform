@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 测试（MCP 全动作巡检门禁 · 2026-11-27）
+
+- 新增 `verify:host-mcp-actions`：把 tools/list 声明的**每个 action**（46 个）真实调用一次，
+  判据分三类——读动作允许「可行动的域错误」、**写动作必须 `allow-write=false` 拒绝**、
+  `-32004 ASYNC_ACCEPTED` 属 2s 软预算的合规出口（记 PASS/async）。
+- 生产实测 **46/46**：写 6 动作（connections.refresh / resources.refresh-single /
+  platform_links.create·update·delete / config publish·delete·rollback）全部 DENIED；
+  `topic-config` 2086ms → 异步（taskId）；其余 37+ 读动作 29–1790ms。
+- 排障记两课：①巡检脚本曾漏把 `action` 放进 arguments → 服务端回
+  `ACTION_UNSUPPORTED: <tool>.null`（**先怀疑探针**：curl 单发立刻证伪服务端问题）；
+  ②`requestsPerMinute=30` 的 VIEWER key 会被 45 次巡检打爆（-32029），巡检需 OPERATOR 档。
+
 ### 体验（2.0.261 配置「监听者」请求可取消 · 2026-11-27）
 
 - `fetchConfigListeners`（读 Nacos 的订阅者快照）收可选 `signal`（放在 params 内——

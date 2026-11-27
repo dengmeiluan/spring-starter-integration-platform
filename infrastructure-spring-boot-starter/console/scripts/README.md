@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **75** 个脚本，其中 **0** 个缺头注释。
+共 **76** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -55,6 +55,7 @@
 | `verify-guards-bite.mjs` | 关键守卫的反向验证（2026-11-15） | — |
 | `verify-host-full.mjs` | 真机复验整条链：判断要不要重建 → 重建 → 起宿主 → 五道校验 → 收摊。 | 宿主在跑 |
 | `verify-host-height.mjs` | 宿主内高可达性核查（零依赖，CDP 驱动）。 | Chrome |
+| `verify-host-mcp-actions.mjs` | 宿主 MCP 全动作巡检（2026-11-27）：把 tools/list 声明的每个 action 都真实调用一次， | 宿主在跑 |
 | `verify-host-mcp-cancel.mjs` | 宿主 MCP「可取消 + 异步续传」真机验收（2026-11-24）。 | 宿主在跑 |
 | `verify-host-mcp-closure.mjs` | 宿主（quotehub）内「基础设施 MCP 能力闭环」验收（2026-11-24）。 | 宿主在跑 |
 | `verify-host-session-gate.mjs` | 宿主会话闸门的端到端校验：故意用无效 token，验证「错误路径是否诚实」。 | Chrome / 宿主在跑 |
