@@ -28,8 +28,12 @@
 - 防漏装：新增 `verify:table-scroll`（7 路由 × 606/1680 两档 + 粘性表头 + 选择框皮肤，
   80/80，`--self-test` 对「relative 滚走/透明底/行盖表头/黑块勾选」坏样本判红）；
   键盘目标尺寸探针改为「根盒与 input 覆盖层取大」；接入链路页纳入同一门禁。
-- 实测：契约 2665/0、tsc 0；table-consistency 34/34、table-scroll 80/80、pages 42/42、
-  keyboard 28/28、clicks 124/124、all-elements 40/40、theme-contrast 66/66。
+- 实测：本批文件范围内契约 2665/0、tsc 0；table-consistency 34/34、table-scroll 80/80、
+  pages 42/42、keyboard 28/28、clicks 124/124、all-elements 40/40、theme-contrast 66/66
+  （并行 7-tab WIP 的 shell.css 裸字号/硬色值守卫红不属本批，未触碰其文件）。
+- 生产字节核对（匿名 HTTP，2026-11-27）：`/quotehub/infrastructure-console` 已提供 v2.0.283
+  资产——`index-PY6p6s9l.css` 含 `infra-list-region / :where(body .infra-console-shell / inset:-3px`，
+  `PipelinePage-DiEXk9mS.js` 含「聚合解析 / 归因 / 未匹配来源 / 本环境未扫描 / 无扫描源」。
 - 诚实 mock：预览站补 `/infrastructure/cloud/availability`（未配置）与
   `/infrastructure/cloud/resource-detail`（available:false + hint），不编造云位点；
   README/QUICKSTART 版本同步到当前 pom。
