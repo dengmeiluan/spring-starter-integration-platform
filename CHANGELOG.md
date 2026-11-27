@@ -17,6 +17,12 @@
   不要说拿不到值」的口径；`infra_inspect_data_metadata` 在表结构与 topic 分区两处补
   「跨环境对比加 `environment`，各环境各调一次」（不带环境会族内 fail-over 到别的环境）。
   提示词 parity 8/8、后端全量 4738/0。
+- **详情请求可取消（补齐「所有页面请求可取消」的最后缺口）**：`table-metadata` /
+  `detail-panels` 每次都真实读中间件；此前关抽屉/换资源只做序号守卫（响应丢弃），请求
+  仍在后台跑完。现在两个 API 收 `signal`（默认挂当前导航信号，换页即断），组件在
+  **卸载、换资源、换环境**时 abort，取消不落失败态。真实交互：关抽屉 →
+  `net::ERR_ABORTED` 且无失败提示；负控（禁用 unmount abort）→ 不再中止。契约
+  `detailRequestCancelContract` 3 条钉三层接线（负控：删 signal → 红）。
 - 本版因并行会话未提交的排序 WIP 暂缓发布（契约红与本次改动无关）。
 
 ### 安全（2.0.256 生产配置只读口令不再豁免脱敏 · 2026-11-27）

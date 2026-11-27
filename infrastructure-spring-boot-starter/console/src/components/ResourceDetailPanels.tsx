@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Input, Table, Tooltip, Typography } from 'antd';
 import { DownOutlined, EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
+import { isRequestCancelled } from '../api/apiError';
 import EmptyState from './EmptyState';
 import { PanelSkeleton } from './console/PanelSkeleton';
 import { InlineSearch } from './InlineSearch';
@@ -179,15 +180,20 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
     });
   }, []);
 
+  /** 2026-11-27：该端点真实读中间件——关抽屉/换资源/换环境即 abort，不让请求白跑。 */
+  const abortRef = useRef<AbortController | null>(null);
   const load = useCallback((key: string, mode: 'initial' | 'refresh', env?: string) => {
     const requestId = ++requestRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     if (mode === 'initial') {
       setLoading(true);
     } else {
       setRefreshing(true);
     }
     setErrorCode(undefined);
-    getInfrastructureResourcePanels(key, env).then((result) => {
+    getInfrastructureResourcePanels(key, env, { signal: controller.signal }).then((result) => {
       if (requestId !== requestRef.current) {
         return;
       }
@@ -195,7 +201,8 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
       setPanels(result);
       loadedKeyRef.current = cacheKeyOf(key, env);
     }).catch((error: unknown) => {
-      if (requestId !== requestRef.current) {
+      if (requestId !== requestRef.current || isRequestCancelled(error)) {
+        // 取消不是失败：不落失败态、不清已有面板（用户主动关/换的，别弹红）
         return;
       }
       setPanels(undefined);
@@ -209,9 +216,15 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
     });
   }, []);
 
+  // 组件卸载（关抽屉）时中止在飞请求。
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
   // 换资源/换来源环境即作废旧请求并清态（防 A 资源面板写进 B 抽屉、也防跨环境串值）
   useEffect(() => {
     requestRef.current += 1;
+    abortRef.current?.abort();
     setPanels(undefined);
     setErrorCode(undefined);
     setLoading(false);

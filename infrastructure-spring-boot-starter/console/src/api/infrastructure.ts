@@ -1585,11 +1585,14 @@ export function getInfrastructureResourceDetail(resourceKey: string) {
 }
 
 /** 2026-11-27：可选 environment——族内多环境时按环境取（跨环境对比用）；
- *  空 = 服务端自动 fail-over（原行为）。 */
+ *  空 = 服务端自动 fail-over（原行为）。
+ *  2026-11-27：可选 signal——关抽屉/换资源即中止（该端点真实读中间件，白跑一次就是
+ *  对源的压力；默认挂当前导航信号，换页也会断）。 */
 export function getInfrastructureTableMetadata(
   resourceKey: string,
   structureVariantId: string,
   environment?: string,
+  options?: { signal?: AbortSignal },
 ) {
   return request.get<unknown, InfrastructureTableMetadataVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/table-metadata`,
@@ -1597,6 +1600,7 @@ export function getInfrastructureTableMetadata(
       params: environment
         ? { structureVariantId, environment }
         : { structureVariantId },
+      signal: options?.signal ?? currentNavigationSignal(),
       suppressGlobalError: true,
     },
   );
@@ -1689,12 +1693,18 @@ export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
 }
 
 /** 2026-09-04：资源元信息实时面板（服务端实时取数，TTL 由 provider 下发）。
- *  2026-11-27：可选 environment——抽屉级「来源环境」切换时按环境取（跨环境对比）。 */
-export function getInfrastructureResourcePanels(resourceKey: string, environment?: string) {
+ *  2026-11-27：可选 environment——抽屉级「来源环境」切换时按环境取（跨环境对比）。
+ *  2026-11-27：可选 signal——关抽屉/换资源/换环境即中止（真实读中间件，白跑就是源压力）。 */
+export function getInfrastructureResourcePanels(
+  resourceKey: string,
+  environment?: string,
+  options?: { signal?: AbortSignal },
+) {
   return request.get<unknown, InfrastructureResourcePanelVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`,
     {
       params: environment ? { environment } : undefined,
+      signal: options?.signal ?? currentNavigationSignal(),
       suppressGlobalError: true,
     },
   );

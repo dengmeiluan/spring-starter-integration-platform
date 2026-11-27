@@ -481,6 +481,8 @@ export default function ResourceLocatorPage() {
   const listRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
   const tableMetadataRequestRef = useRef(0);
+  /** 2026-11-27：table-metadata 真实读中间件——换资源/关抽屉即 abort（序号守卫只防串号，不省源压力）。 */
+  const tableMetadataAbortRef = useRef<AbortController | null>(null);
   const [socketConnected, setSocketConnected] = useState(false);
   const [progress, dispatchProgress] = useReducer(connectionProgressReducer, undefined, emptyConnectionProgress);
   const [refreshModalOpen, setRefreshModalOpen] = useState(false);
@@ -884,6 +886,7 @@ export default function ResourceLocatorPage() {
   ) => {
     // 换资源即作废旧表元/定义请求并复位各态：防 A 资源晚到的响应污染 B 的抽屉
     tableMetadataRequestRef.current += 1;
+    tableMetadataAbortRef.current?.abort();
     definitionRequestRef.current += 1;
     setTableMetadata(null);
     setTableMetadataLoading(false);
@@ -934,8 +937,9 @@ export default function ResourceLocatorPage() {
 
   const closeDetail = useCallback(() => {
     setDrawerOpen(false);
-    // 关闭抽屉时在飞请求落地必须被守卫丢弃
+    // 关闭抽屉时在飞请求落地必须被守卫丢弃（并真中止请求——它读的是中间件）
     tableMetadataRequestRef.current += 1;
+    tableMetadataAbortRef.current?.abort();
     setTableMetadata(null);
     setTableMetadataLoading(false);
     setTableMetadataErrorCode(undefined);
@@ -998,15 +1002,19 @@ export default function ResourceLocatorPage() {
 
   const loadTableMetadata = useCallback(async (resourceKey: string, variantId: string, environment?: string) => {
     const requestId = ++tableMetadataRequestRef.current;
+    tableMetadataAbortRef.current?.abort();
+    const controller = new AbortController();
+    tableMetadataAbortRef.current = controller;
     setTableMetadataLoading(true);
     setTableMetadataErrorCode(undefined);
     try {
-      const result = await getInfrastructureTableMetadata(resourceKey, variantId, environment);
+      const result = await getInfrastructureTableMetadata(
+        resourceKey, variantId, environment, { signal: controller.signal });
       if (requestId === tableMetadataRequestRef.current) {
         setTableMetadata(result);
       }
     } catch (error) {
-      if (requestId === tableMetadataRequestRef.current) {
+      if (requestId === tableMetadataRequestRef.current && !isRequestCancelled(error)) {
         setTableMetadata(null);
         setTableMetadataErrorCode(error instanceof ApiError && error.domainCode ? error.domainCode : 'REQUEST_FAILED');
       }
