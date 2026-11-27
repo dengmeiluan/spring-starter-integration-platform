@@ -2333,3 +2333,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 本地真网关 live 3/3（含 topicAndConsumerDetailReachable）；全量 clean test **4756/0**；pin 2.0.280（`a082f7d`）。
 - 至此阿里云四产品（ROCKETMQ5/ONS/AMQP/ALIKAFKA）与腾讯三产品（TROCKET/CKAFKA/TRABBIT）的
   「实例→Topic→消费组→Topic/消费组详情」读链全部有生产或真网关证据。
+
+**资源抽屉实时卡 + MCP cloud-detail（2.0.282 · 发版 20261127174131）**
+
+- 资源级联动落地：已入库 TOPIC/消费组资源 → 抽屉「实时（云 OpenAPI）」卡 + MCP
+  `infra_resources.cloud-detail`，同一服务链（`InfrastructureResourceCloudDetailService`）：
+  resourceKey 取资源目录云坐标（regionId/instanceId/环境）→ 候选产品逐个试并回 `attempts`；
+  无云坐标 → `CLOUD_LOCATION_NOT_FOUND` 且零云调用。REST：`GET /api/infrastructure/cloud/{availability,query,resource-detail}`。
+- 生产验证（2.0.282）：MCP `cloud-detail` **真机走通**——resourceKey 解析出
+  `cn-shanghai / mse-5ac47200 / qa` 并返回候选结果（`provider=tencent, product=TROCKET`）。
+- **发现的诚实性缺陷（记入 2.0.283 待修）**：腾讯云错误体是 `{"Response":{"Error":{...}}}`
+  且无顶层 `code`，候选循环把它当成功；同时该样本资源（productType=ROCKETMQ 的消费组）
+  位置指向 Nacos 实例，暴露「产品与位置错配」需要更好的候选裁决（按 resourceKey 语义 + 实例前缀路由）。
+- 前端：独立页已撤（route/nav/CSS/文件全清），抽屉内挂 `ResourceCloudLiveSection`（自隐于非 TOPIC/消费组）。
