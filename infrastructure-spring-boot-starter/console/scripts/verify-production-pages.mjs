@@ -52,6 +52,9 @@ const ROUTES = [
     const t = (document.body.innerText || '').replace(/\s+/g, ' ');
     return /工具组/.test(t) && /客户端/.test(t) && !/工具目录\s*0/.test(t);
   }],
+  // 接入链路（2026-11-27）：真实内容件 = 五段漏斗出现且表格有行（空态不算就绪）。
+  ['pipeline', () => document.querySelectorAll('[aria-label="五段链路漏斗"] > button').length === 5
+    && document.querySelectorAll('tbody tr.ant-table-row').length > 0],
 ];
 const VIEWPORTS = [[1440, 900], [390, 844]];
 
@@ -125,6 +128,7 @@ try {
     ['sources', '.sources-row'],
     ['config-center', '.config-center-row'],
     ['mcp', '.mcp-rail-item'],
+    ['pipeline', '[aria-label="五段链路漏斗"] > button'],
   ];
   for (const [route, selector] of DENSITY) {
     await page.goto(`${BASE}?vp=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
