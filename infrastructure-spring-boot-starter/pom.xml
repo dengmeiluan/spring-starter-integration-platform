@@ -19,7 +19,7 @@
     <!-- 目录名 = artifactId；版本形态 x.y.z.RELEASE（沿用本仓历史版本形态）。 -->
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.277.RELEASE</version>
+    <version>2.0.278.RELEASE</version>
     <packaging>jar</packaging>
     <name>infrastructure-spring-boot-starter</name>
     <description>基础设施连接中心与资源目录 starter（console 内嵌）</description>
@@ -225,6 +225,17 @@
             <groupId>com.aliyun</groupId>
             <artifactId>rocketmq20220801</artifactId>
             <version>5.0.0</version>
+        </dependency>
+        <!-- 2026-11-27 RocketMQ 4.0（ONS 2019-02-14）与 Kafka（alikafka 2019-09-16）官方 tea 同步 SDK -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>ons20190214</artifactId>
+            <version>2.0.2</version>
+        </dependency>
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>alikafka20190916</artifactId>
+            <version>1.11.0</version>
         </dependency>
         <!-- 2026-11-27 AMQP（RabbitMQ）官方 V1 SDK（2019-12-12）+ core；宿主通常不带，compile 打包 -->
         <dependency>

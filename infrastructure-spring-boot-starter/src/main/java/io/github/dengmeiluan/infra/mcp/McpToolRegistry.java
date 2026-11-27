@@ -55,7 +55,8 @@ public class McpToolRegistry {
                         + "cloud-api（只读，2026-11-27）云 OpenAPI 兜底取证：控制台/直连不可达时用厂商"
                         + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
-                        + "aliyun: ROCKETMQ5(instances/topics/consumer-groups)、AMQP(instances/virtual-hosts/queues)；"
+                        + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups)、AMQP(instances/virtual-hosts/queues)、"
+                        + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数；"
                         + "tencent: TROCKET(instances/topics/consumer-groups)、CKAFKA(instances/topics)、"
                         + "TRABBIT(consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
                         + "部分操作需 instanceId（AMQP queues 可再带 virtualHost），limit≤200。"
@@ -668,9 +669,11 @@ public class McpToolRegistry {
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
-                "cloud-api 操作：availability|instances|topics|consumer-groups|queues|virtual-hosts|consumers"));
+                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|queues|virtual-hosts|consumers"));
         properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
-        properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|AMQP|TROCKET|CKAFKA|TRABBIT"));
+        properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|TROCKET|CKAFKA|TRABBIT"));
+        properties.put("topic", property("string", "Topic 名称（ONS/ALIKAFKA 的 topics 过滤或 topic-detail 必填）"));
+        properties.put("groupId", property("string", "消费组 id 过滤（ONS/ALIKAFKA 的 consumer-groups 可选）"));
         properties.put("region", property("string", "云地域，如 cn-shanghai / ap-shanghai（cloud-api 必填）"));
         properties.put("instanceId", property("string", "云实例 id（cloud-api 部分操作必填）"));
         properties.put("virtualHost", property("string", "AMQP 虚拟主机（queues 可选）"));

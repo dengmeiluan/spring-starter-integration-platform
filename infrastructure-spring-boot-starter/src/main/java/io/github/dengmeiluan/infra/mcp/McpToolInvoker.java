@@ -4999,7 +4999,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "connectionId", "key");
         registerKnownArguments(known, "infra_connections.cloud-api",
                 "operation", "provider", "product", "region", "instanceId", "virtualHost",
-                "limit", "offset", "environment");
+                "topic", "groupId", "limit", "offset", "environment");
         // 2026-11-24：DBX 一键导入配置（只读）。默认只导出测试域行；
         // exportToken 是控制台签发的 MCP 一次性授权令牌（audience=mcp，120s）。
         registerKnownArguments(known, "infra_connections.dbx-config",

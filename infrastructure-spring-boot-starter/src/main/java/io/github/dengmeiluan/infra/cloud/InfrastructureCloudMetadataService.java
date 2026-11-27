@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.cloud;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunKafkaSdkClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunOnsSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
 import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
 import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
@@ -48,7 +50,7 @@ public class InfrastructureCloudMetadataService {
         out.put("aliyun", domainState(properties.getAliyun().getTest(), properties.getAliyun().getProd()));
         out.put("tencent", domainState(properties.getTencent().getTest(), properties.getTencent().getProd()));
         out.put("products", new LinkedHashMap<String, Object>() {{
-            put(PROVIDER_ALIYUN, new String[]{"ROCKETMQ5", "AMQP"});
+            put(PROVIDER_ALIYUN, new String[]{"ROCKETMQ5", "ONS", "AMQP", "ALIKAFKA"});
             put(PROVIDER_TENCENT, new String[]{"TROCKET", "CKAFKA", "TRABBIT"});
         }});
         return out;
@@ -78,7 +80,8 @@ public class InfrastructureCloudMetadataService {
         // 参数校验先于凭据门：未配置域时也要把「缺 instanceId / region 非法」如实报出来，
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
-                || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op);
+                || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
+                || "topic-detail".equals(op);
         if (needsInstance) {
             instanceId = requireInstance(instanceId);
         }
@@ -101,7 +104,8 @@ public class InfrastructureCloudMetadataService {
         out.put("available", Boolean.TRUE);
         Object result;
         try {
-            result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"), limit, offset, credential);
+            result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"),
+                    str(args, "topic"), str(args, "groupId"), limit, offset, credential);
         } catch (Exception e) {
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_API_FAILED");
@@ -113,7 +117,8 @@ public class InfrastructureCloudMetadataService {
     }
 
     private Object dispatch(String provider, String product, String operation, String region,
-                            String instanceId, String virtualHost, int limit, int offset,
+                            String instanceId, String virtualHost, String topic, String groupId,
+                            int limit, int offset,
                             InfrastructureCloudApiProperties.Credential credential) throws Exception {
         if (PROVIDER_ALIYUN.equals(provider)) {
             if ("ROCKETMQ5".equals(product)) {
@@ -131,6 +136,24 @@ public class InfrastructureCloudMetadataService {
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit));
                 if ("queues".equals(operation)) return parse(client.listQueues(id, virtualHost, limit));
+            }
+            if ("ONS".equals(product)) {
+                AliyunOnsSdkClient client = new AliyunOnsSdkClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                if ("instances".equals(operation)) return parse(client.listInstances());
+                String id = requireInstance(instanceId);
+                if ("topics".equals(operation)) return parse(client.listTopics(id, topic));
+                if ("consumer-groups".equals(operation)) return parse(client.listGroups(id, groupId));
+                if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
+            }
+            if ("ALIKAFKA".equals(product)) {
+                AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                if ("instances".equals(operation)) return parse(client.listInstances());
+                String id = requireInstance(instanceId);
+                if ("topics".equals(operation)) return parse(client.listTopics(id, topic, page(limit, offset), limit));
+                if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), limit));
+                if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
             }
             throw new IllegalArgumentException("aliyun 不支持 product=" + product + " operation=" + operation);
         }
@@ -186,6 +209,13 @@ public class InfrastructureCloudMetadataService {
     /** 1 基页码：阿里云 tea SDK 用 pageNumber/pageSize，不接受 pageSize=0。 */
     private static int page(int limit, int offset) {
         return offset / Math.max(1, limit) + 1;
+    }
+
+    private static String requireTopic(String topic) {
+        if (topic == null || topic.trim().isEmpty()) {
+            throw new IllegalArgumentException("topic-detail 需要 topic 参数（目标 Topic 名称）");
+        }
+        return topic.trim();
     }
 
     private static String str(Map<String, Object> args, String key) {
