@@ -7,13 +7,14 @@ import ConnectionsPage from './pages/ConnectionsPage';
 import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
 import NoticeHost from './components/NoticeHost';
-import { ApiOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined } from '@ant-design/icons';
+import { ApiOutlined, BranchesOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined } from '@ant-design/icons';
 import { CONSOLE_BUILT_AT, CONSOLE_VERSION, CONSOLE_VERSION_SHORT } from './lib/buildInfo';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
 const ConfigCenterPage = React.lazy(() => import('./pages/ConfigCenterPage'));
 const SourcesPage = React.lazy(() => import('./pages/SourcesPage'));
 const McpAccessPage = React.lazy(() => import('./pages/McpAccessPage'));
+const PipelinePage = React.lazy(() => import('./pages/PipelinePage'));
 import { startUserEventSocket, stopUserEventSocket } from './socket/infraSocket';
 import { fetchInfrastructureSession } from './api/infrastructure';
 import { useAuthStore } from './store/auth';
@@ -78,6 +79,12 @@ const ROUTES: Record<string, React.ReactNode> = {
       <McpAccessPage />
     </Suspense>
   ),
+  // 接入链路（2026-11-27）：实例→命名空间→配置→连接→资源 五段解析健康的常驻监控面。
+  '#/pipeline': (
+    <Suspense fallback={PageSkeleton}>
+      <PipelinePage />
+    </Suspense>
+  ),
 };
 
 const NAV_ITEMS = [
@@ -87,6 +94,7 @@ const NAV_ITEMS = [
   { hash: '#/sources', label: '接入与规则', short: '规则', icon: <DeploymentUnitOutlined /> },
   { hash: '#/config-center', label: '服务配置', short: '配置', icon: <FileTextOutlined /> },
   { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', icon: <ApiOutlined /> },
+  { hash: '#/pipeline', label: '接入链路', short: '链路', icon: <BranchesOutlined /> },
 ];
 
 const THEME_KEY = 'infra-console-theme';

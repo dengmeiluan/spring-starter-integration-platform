@@ -1574,6 +1574,15 @@ export interface ResourceSourceDescriptor {
   matchRuleKey?: string | null;
   /** 匹配规则的 yml 片段——生效值的转录，可直接粘贴。 */
   matchRuleYaml?: string | null;
+  /*
+   * 2026-11-27：「接入链路」监控页需要按 产品+环境(+实例) 把连接行与来源扫描状态对上。
+   * 扫描错误码与三段坐标此前只在响应体里、类型未声明（页面拿不到）。补成可选字段，
+   * 缺省一律按「未知」处理，不编造。
+   */
+  errorCode?: string | null;
+  environment?: string | null;
+  productType?: string | null;
+  instanceName?: string | null;
 }
 
 export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {
