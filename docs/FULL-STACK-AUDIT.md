@@ -1805,6 +1805,12 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **发布纪律复验**：2.0.259 被并行会话先传（400）→ 按规则顺延 2.0.260；主树有并行 CSS
   WIP 使样式契约 3 红（与本次无关），在**干净 worktree** 验证 HEAD 契约 **2611/0/1** 后
   以 worktree 构建部署，`BOOT-INF=0` + console 入口核对通过；宿主回读 starter 2.0.260。
+- **2.0.260 验收复跑**：`verify:prod-pages` **13/13**（1440 档 425–1141ms、390 档
+  434–735ms、MCP 切工具目录 115ms）；MCP 面：6 工具 / **46 动作** / 9 prompts；
+  `detail-panels env=uat` 冷 1254ms → 命中 **95/90ms**（15s 复用生效）；
+  `dbx-config` 141ms（30 行 / 62 跳过 / 生产省略 115）；写动作用**合法参数**
+  （`refresh(environments=[qa])`）负控 → **-32003 allow-write=false**（此前一次
+  -32602 是参数形状错，不是 allow-write 拒绝——负控要打中守卫本身）。
 
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
