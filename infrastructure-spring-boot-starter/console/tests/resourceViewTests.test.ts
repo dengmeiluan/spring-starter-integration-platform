@@ -578,6 +578,21 @@ test('覆盖度摘要按 SUCCESS/PARTIAL/未调度分档且带百分比', () => 
   assert.match(byLabel['部分成功'], /133/);
 });
 
+test('未启用来源在「部分成功」后注明且不改分档', () => {
+  const rows = scanCoverageSummary({
+    totalSources: 100, successCount: 90, partialCount: 10,
+    failedCount: 0, unscheduledCount: 0,
+  }, 4);
+  const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+  assert.match(byLabel['部分成功'], /^10/);
+  assert.match(byLabel['部分成功'], /其中未启用 4/);
+  const plain = Object.fromEntries(scanCoverageSummary({
+    totalSources: 100, successCount: 90, partialCount: 10,
+    failedCount: 0, unscheduledCount: 0,
+  }).map((r) => [r.label, r.value]));
+  assert.doesNotMatch(plain['部分成功'], /未启用/);
+});
+
 test('零来源时不除零', () => {
   const rows = scanCoverageSummary({
     totalSources: 0, successCount: 0, partialCount: 0,

@@ -1734,7 +1734,7 @@ export default function ResourceLocatorPage() {
     },
   }), [resetDefColWidth, startDefColResize, nudgeDefColWidth]);
   /** 定义字段表排序并入全站统一语言（2026-11-27）：与抽屉子表同一套 caret/三态/文案。 */
-  const defSortProps = (key: string, title: string, kind: SortKind) => {
+  const defSortProps = useCallback((key: string, title: string, kind: SortKind) => {
     const current = defSort?.key === key ? defSort.order : null;
     const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
       ? ['ascend', 'descend', null]
@@ -1746,7 +1746,7 @@ export default function ResourceLocatorPage() {
       // 与四张列表同一句法（sortCycleLabel 单源；状态由 sortOrder/aria-sort 表达）。
       showSorterTooltip: { title: sortCycleLabel(title, kind) },
     };
-  };
+  }, [defSort]);
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
     try {
       return mergeResourceTablePrefs(
@@ -3922,7 +3922,7 @@ export default function ResourceLocatorPage() {
   }, [
     actionLoading, columnKeyword, compareErrorCode, compareLoading, compareMetadata, copySafeIdentifier,
     databaseTables, databaseTablesError, databaseTablesLoading,
-    defColWidths, defResizeProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
+    defColWidths, defResizeProps, defSortProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
     definitionNeedle, definitionView,
     detail, detailTabKey, diffVariantB, goConnections, hasConfigPermission, idxScrollX,
     loadCompareMetadata, loadDatabaseTables, loadDetail,
@@ -4087,6 +4087,10 @@ const readoutHints = {
   });
   // T10：凭据失败清单区分瞬时/持续——空目录时回答「为什么什么都没有」
   const credentialFailures = credentialFailureRows(options.scanCoverage?.failureSources);
+  // 2026-11-27：未启用来源（SOURCE_DISABLED）在覆盖度里注明「其中未启用 N」——
+  // 它们按 PARTIAL 落账，不注明会被读成「部分失败」。
+  const disabledSourceCount = (options.scanCoverage?.failureSources || [])
+    .filter((state) => state?.errorCode === 'SOURCE_DISABLED').length;
   // 215 批（#13d）：覆盖度微条投影——与 emptyCatalogGuidance 同一处 VO→视图形态适配
   const coverageBadge = scanCoverageBadge(options.scanCoverage
     ? {
@@ -4096,7 +4100,7 @@ const readoutHints = {
       failedCount: options.scanCoverage.failedCount,
       unscheduledCount: options.scanCoverage.unscheduledCount,
     }
-    : null);
+    : null, disabledSourceCount);
   const requeryAffordance = catalogRequeryAffordance({
     blocked: listError?.kind === 'not-ready',
     loading,
