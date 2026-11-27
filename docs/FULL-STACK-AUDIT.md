@@ -2375,3 +2375,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   二次 **292ms**（缓存）；`attempts=[]` 且 `available=true`。
 - 单测：`InfrastructureCloudTopicLocatorTest` 5 例（命中短路/缓存零调用/未命中给 scanned/空 topic 零调用/前缀路由）
   + `InfrastructureResourceCloudDetailServiceTest` 6 例；全量 clean test **4769/0/6 skipped**。
+
+**「无法清除筛选」修复（2.0.287 · 发版 20261127190339）**
+
+- 根因：来源筛选（`query.sourceIds`，由来源条/深链 `?source=` 写入）**不进「当前筛选」回声**——
+  屏上只剩该来源的行，看不到原因；唯一清除入口是分页行附近的「清除来源筛选」，短列表/折叠时不可见。
+- 修复：`activeChips` 在纯函数 chips 之后逐条追加 `{group:'来源', value: sourceLabel}`；
+  `清除全部筛选`（resetFilters）本就整包重写 query，去掉 `sourceIds` 与关键词等全部条件。
+- 真浏览器验收（本地 flat-preview，1440×900，`?source=src_demo_alpha#/resource-locator`）：
+  回声条渲染 `当前筛选 · 1 项 / 来源：src_demo / 清除全部筛选`；点击后条带消失、URL 去参
+  （`#/resource-locator`）。console 2665/0/1；全量 4769/0/6。
+- 顺带发现（待修）：`#/resource-locator?source=...` 这种「query 写在 hash 里」的直载会被
+  ConsoleApp 的 `currentHash()` 判成未知路由并回落连接中心（query 必须放在 `location.search`）。
+  从门户进入不受影响；深链规范需在下一版归一化。
