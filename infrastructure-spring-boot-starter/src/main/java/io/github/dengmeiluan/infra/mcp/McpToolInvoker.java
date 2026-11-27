@@ -1372,7 +1372,21 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("search-content".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
-                return configCenterSearchContent(principal, args);
+                /*
+                 * 2026-11-27：内容全量扫描每次真打数据面（巡检实测 1790–1940ms，贴 2s 预算）。
+                 * 15s 复用把「同一关键词的重复问询」降到毫秒；键覆盖全部区分维
+                 * （关键词/命名空间/分组/页大小），错误不缓存（无效关键词每次都如实报）。
+                 */
+                final Map<String, Object> searchArgs = args;
+                final String searchKey = scopeFingerprint(principal) + "|cs|kw=" + str(args, "keyword")
+                        + "|ns=" + str(args, "namespaceId") + "|g=" + str(args, "group")
+                        + "|ps=" + str(args, "pageSize");
+                return cachedByKey(searchKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return configCenterSearchContent(principal, searchArgs);
+                    }
+                });
             }
             if ("list-history".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -2382,43 +2396,16 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 对中间件压力的直接削减（agent 并发轮询同一 topic 时不再各打一遍 describe）。</p>
      */
     private Object detailPanelsCached(McpPrincipal principal, String resourceKey, String environment) {
-        long ttlMs = detailPanelCacheTtlMs;
-        if (ttlMs <= 0L) {
-            return resourceLocatorService.detailPanels(
-                    resourceKey, environment, resourceScope(principal));
-        }
         // 环境维必须进键（2.0.232 同类教训：漏过滤维会让「指定 qa」与「指定 prod」串用缓存）。
         final String key = scopeFingerprint(principal) + "|rk=" + resourceKey
                 + "|env=" + (environment == null ? "" : environment.trim().toLowerCase(java.util.Locale.ROOT));
-        long now = System.currentTimeMillis();
-        CachedPanel cached = detailPanelCache.get(key);
-        if (cached != null && cached.expiresAt > now) {
-            return cached.payload;
-        }
-        Object lock = detailPanelLocks.computeIfAbsent(key, ignored -> new Object());
-        try {
-            synchronized (lock) {
-                now = System.currentTimeMillis();
-                cached = detailPanelCache.get(key);
-                if (cached != null && cached.expiresAt > now) {
-                    return cached.payload;
-                }
-                Object payload = resourceLocatorService.detailPanels(
+        return cachedByKey(key, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                return resourceLocatorService.detailPanels(
                         resourceKey, environment, resourceScope(principal));
-                long created = System.currentTimeMillis();
-                if (detailPanelCache.size() >= CENSUS_CACHE_MAX) {
-                    for (Map.Entry<String, CachedPanel> entry : detailPanelCache.entrySet()) {
-                        if (entry.getValue().expiresAt <= created) {
-                            detailPanelCache.remove(entry.getKey(), entry.getValue());
-                        }
-                    }
-                }
-                detailPanelCache.put(key, new CachedPanel(payload, created, created + ttlMs));
-                return payload;
             }
-        } finally {
-            detailPanelLocks.remove(key, lock);
-        }
+        });
     }
 
     /**
@@ -2432,12 +2419,22 @@ public class McpToolInvoker implements McpToolDispatcher {
     private Object definitionCached(McpPrincipal principal, String definitionKind,
                                     String resourceKey,
                                     java.util.function.Supplier<Object> loader) {
+        // 键含定义类型 + 资源：同 key 不跨类型串用（2.0.232 纪律），值仍由调用方给 loader。
+        final String key = scopeFingerprint(principal) + "|def=" + definitionKind
+                + "|rk=" + resourceKey;
+        return cachedByKey(key, loader);
+    }
+
+    /**
+     * 通用短 TTL 复用（2026-11-27 收敛）：detail-panels / 定义三端点 / 内容搜索共用同一套
+     * 窗口、单飞与上界。**键由调用方构造**并必须覆盖全部区分维（2.0.232 教训：漏一维就串）。
+     * 只缓存成功——loader 抛异常直接上抛，下一次立刻重试。
+     */
+    private Object cachedByKey(final String key, java.util.function.Supplier<Object> loader) {
         long ttlMs = detailPanelCacheTtlMs;
         if (ttlMs <= 0L) {
             return loader.get();
         }
-        final String key = scopeFingerprint(principal) + "|def=" + definitionKind
-                + "|rk=" + resourceKey;
         long now = System.currentTimeMillis();
         CachedPanel cached = detailPanelCache.get(key);
         if (cached != null && cached.expiresAt > now) {

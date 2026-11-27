@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.265 内容搜索 15s 复用 + 复用逻辑收敛 · 2026-11-27）
+
+- `infra_config_center.search-content`（全量扫描，巡检实测 1790–1940ms 贴 2s 预算）纳入
+  15s 复用：键覆盖**关键词/命名空间/分组/页大小**四个区分维；错误不缓存（无效关键词
+  每次都如实报）。
+- 三处复用逻辑（detail-panels / 定义三端点 / 内容搜索）收敛为一份 `cachedByKey`
+  （TTL/单飞/只成功/上限），键由调用方构造——消除三套重复实现。
+- 缓存测试 8/8 保持绿（重构未破坏既有路径）；后端全量 **4740/0/0/0**。
+
 ### 修复（2.0.264 异步终态 FAILED 必带 reasonCode · 2026-11-27）
 
 - **巡检实测缺陷**：`topic-config` 转异步后 `tasks/get` 回 `FAILED` 但**无 reasonCode**
