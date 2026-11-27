@@ -38,8 +38,15 @@ import { useColumnWidths } from '../hooks/useColumnWidths';
  * 加载纪律与定义区同款：失败停手（errorCode 守卫防重入风暴），重试由按钮驱动；
  * 竞态用 requestRef 作废旧响应（A 资源晚到响应污染 B 抽屉的既有教训）。
  */
+/** 面板缓存键：资源 + 来源环境（换环境必须重载，不能复用上一环境的面板）。 */
+function cacheKeyOf(resourceKey: string, environment?: string): string {
+  return `${resourceKey}|${environment || ''}`;
+}
+
 interface ResourceDetailPanelsProps {
   resourceKey: string;
+  /** 2026-11-27：抽屉级「来源环境」——与表结构共用同一维度；空=自动 fail-over。 */
+  environment?: string;
   active: boolean;
   /** 2026-09-05 第二十六轮：值/单元格点击复制回调（页面注入 copySafeIdentifier，
    *  toast 与 message 上下文留在页面层，渲染器保持无副作用）。 */
@@ -140,7 +147,7 @@ const PANEL_NAV_TARGETS: Record<string, Record<string, {
   // RABBITMQ_EXCHANGE 的 bindings 语义位（columnIndex 0 → QUEUE）即可点亮。
 };
 
-export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, onCopyJson, resourceNote, canEditNote, onNoteSaved }: ResourceDetailPanelsProps) {
+export function ResourceDetailPanels({ resourceKey, environment, active, onCopy, onNavigate, onCopyJson, resourceNote, canEditNote, onNoteSaved }: ResourceDetailPanelsProps) {
   const [panels, setPanels] = useState<InfrastructureResourcePanelVO>();
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -172,7 +179,7 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
     });
   }, []);
 
-  const load = useCallback((key: string, mode: 'initial' | 'refresh') => {
+  const load = useCallback((key: string, mode: 'initial' | 'refresh', env?: string) => {
     const requestId = ++requestRef.current;
     if (mode === 'initial') {
       setLoading(true);
@@ -180,13 +187,13 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
       setRefreshing(true);
     }
     setErrorCode(undefined);
-    getInfrastructureResourcePanels(key).then((result) => {
+    getInfrastructureResourcePanels(key, env).then((result) => {
       if (requestId !== requestRef.current) {
         return;
       }
       recordLagSamples(historyRef.current, key, result);
       setPanels(result);
-      loadedKeyRef.current = key;
+      loadedKeyRef.current = cacheKeyOf(key, env);
     }).catch((error: unknown) => {
       if (requestId !== requestRef.current) {
         return;
@@ -202,25 +209,26 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
     });
   }, []);
 
-  // 换资源即作废旧请求并清态（防 A 资源面板写进 B 抽屉）
+  // 换资源/换来源环境即作废旧请求并清态（防 A 资源面板写进 B 抽屉、也防跨环境串值）
   useEffect(() => {
     requestRef.current += 1;
     setPanels(undefined);
     setErrorCode(undefined);
     setLoading(false);
     setRefreshing(false);
-  }, [resourceKey]);
+    loadedKeyRef.current = undefined;
+  }, [resourceKey, environment]);
 
   // 懒加载：切入本 tab 且当前资源未加载过时拉取；失败停手（重试按钮驱动）
   useEffect(() => {
     if (!active || !resourceKey) {
       return;
     }
-    if (loading || errorCode || loadedKeyRef.current === resourceKey) {
+    if (loading || errorCode || loadedKeyRef.current === cacheKeyOf(resourceKey, environment)) {
       return;
     }
-    load(resourceKey, 'initial');
-  }, [active, resourceKey, loading, errorCode, load]);
+    load(resourceKey, 'initial', environment);
+  }, [active, resourceKey, environment, loading, errorCode, load]);
 
   // TTL 自动刷新：仅在 tab 可见时驱动；静默刷新保留旧数据（is-refetching 语义）
   useEffect(() => {
@@ -235,11 +243,11 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
         return;
       }
       if (Date.now() - current.generatedAtEpochMs >= current.ttlSeconds * 1_000) {
-        load(resourceKey, 'refresh');
+        load(resourceKey, 'refresh', environment);
       }
     }, TICK_MS);
     return () => window.clearInterval(timer);
-  }, [active, panels, loading, refreshing, errorCode, resourceKey, load]);
+  }, [active, panels, loading, refreshing, errorCode, resourceKey, environment, load]);
 
   if (!active) {
     return null;
@@ -264,7 +272,7 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
           icon={<ReloadOutlined />}
           loading={refreshing}
           disabled={loading || !!errorCode}
-          onClick={() => load(resourceKey, 'refresh')}
+          onClick={() => load(resourceKey, 'refresh', environment)}
         >
           刷新
         </Button>
@@ -307,7 +315,7 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
             <Button
               size="small"
               loading={loading}
-              onClick={() => load(resourceKey, 'initial')}
+              onClick={() => load(resourceKey, 'initial', environment)}
             >
               重试
             </Button>

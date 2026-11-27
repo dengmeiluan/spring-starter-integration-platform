@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.255 来源环境升级为抽屉级 · 2026-11-27）
+
+- 「来源环境」从「表结构」页签提升为**抽屉级**：表结构与「元信息」tab 共用同一环境维度。
+  此前表结构可按环境取、元信息仍看自动 fail-over 的位置——同一抽屉两 tab 语义不一致。
+- `ResourceDetailPanels` 收 `environment`：缓存键改 `resourceKey|environment`（换环境必须
+  重载、不得复用上一环境面板）；TTL 刷新与重试按钮同样带环境。
+- 真实交互验收：选 prd 后表结构 `?environment=prd`；切「元信息」`detail-panels?environment=prd`；
+  **停在元信息 tab 切到 uat → 重新拉 `?environment=uat`（不复用自动数据）**。
+- console 2602/0、tsc 0、lint 0。
+
 ### 体验（2.0.254 结构区「来源环境」切换 · 2026-11-27）
 
 - **前端闭环 2.0.253 的跨环境能力**：资源详情「表结构」页签新增「结构来源环境」下拉

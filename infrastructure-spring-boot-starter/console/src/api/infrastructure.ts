@@ -1688,11 +1688,15 @@ export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
   );
 }
 
-/** 2026-09-04：资源元信息实时面板（服务端实时取数，TTL 由 provider 下发）。 */
-export function getInfrastructureResourcePanels(resourceKey: string) {
+/** 2026-09-04：资源元信息实时面板（服务端实时取数，TTL 由 provider 下发）。
+ *  2026-11-27：可选 environment——抽屉级「来源环境」切换时按环境取（跨环境对比）。 */
+export function getInfrastructureResourcePanels(resourceKey: string, environment?: string) {
   return request.get<unknown, InfrastructureResourcePanelVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`,
-    { suppressGlobalError: true },
+    {
+      params: environment ? { environment } : undefined,
+      suppressGlobalError: true,
+    },
   );
 }
 

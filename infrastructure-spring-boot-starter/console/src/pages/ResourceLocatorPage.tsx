@@ -1019,11 +1019,11 @@ export default function ResourceLocatorPage() {
 
   /* 2026-11-27：结构区环境维（跨环境对比）——资源族跨多环境时给切换，
      空 = 服务端自动 fail-over（原行为）。切环境重拉同一变体的结构。 */
-  const [structureEnvironment, setStructureEnvironment] = useState<string | undefined>();
+  const [sourceEnvironment, setStructureEnvironment] = useState<string | undefined>();
   const selectVariant = useCallback((resourceKey: string, variantId: string) => {
     setSelectedVariantId(variantId);
-    void loadTableMetadata(resourceKey, variantId, structureEnvironment);
-  }, [loadTableMetadata, structureEnvironment]);
+    void loadTableMetadata(resourceKey, variantId, sourceEnvironment);
+  }, [loadTableMetadata, sourceEnvironment]);
 
   /* ══ 波14 W-A7 任务3：结构预览展开出口 ══
    * 几十上百列字段挤在 300px 小窗内滚（.infra-structure-preview max-height），
@@ -3114,7 +3114,7 @@ export default function ResourceLocatorPage() {
     const isTable = detail.resource.resourceType === 'TABLE';
     const variants = detail.structureVariants || [];
     /* 2026-11-27：族内跨多环境才给「结构环境」切换——单环境资源不必多一个控件。 */
-    const structureEnvironments = [...new Set(
+    const sourceEnvironments = [...new Set(
       (detail.locations || []).map((location) => location.environment).filter((value) => Boolean(value)),
     )].sort();
     const effectiveVariantId = selectedVariantId
@@ -3143,13 +3143,13 @@ export default function ResourceLocatorPage() {
             {structureVariantCountLabel(detail.resource)} 个变体 · {structureVariantSummary(detail.structureVariants.map((variant) => variant.structureVariantId))}
           </Typography.Text>
         </div>
-        {structureEnvironments.length > 1 ? (
+        {sourceEnvironments.length > 1 ? (
           <Space size={8} wrap>
-            <Typography.Text type="secondary">结构来源环境</Typography.Text>
+            <Typography.Text type="secondary">来源环境</Typography.Text>
             <Select
               size="small"
               style={{ minWidth: 140 }}
-              value={structureEnvironment ?? ''}
+              value={sourceEnvironment ?? ''}
               onChange={(value) => {
                 const next = value === '' ? undefined : value;
                 setStructureEnvironment(next);
@@ -3159,9 +3159,9 @@ export default function ResourceLocatorPage() {
               }}
               options={[
                 { value: '', label: '自动（首个可达）' },
-                ...structureEnvironments.map((env) => ({ value: env, label: env })),
+                ...sourceEnvironments.map((env) => ({ value: env, label: env })),
               ]}
-              title="同一结构的来源环境：该资源在多个环境都有位置时，可按环境取真实结构（跨环境对比）"
+              title="来源环境：该资源在多个环境都有位置时，表结构与元信息都按所选环境取真实数据（跨环境对比）"
             />
           </Space>
         ) : null}
@@ -3838,6 +3838,7 @@ export default function ResourceLocatorPage() {
             onCopyJson={(json, label) => void copySafeIdentifier(json, label)}
             onNavigate={navigatePanelTarget}
             resourceKey={detail.resource.resourceKey}
+            environment={sourceEnvironment}
             active={detailTabKey === 'panels'}
             resourceNote={{
               ownerName: detail.ownerName ?? null,
@@ -3862,7 +3863,7 @@ export default function ResourceLocatorPage() {
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
     cancelVerify, runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
-    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureEnvironment,
+    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, sourceEnvironment,
     structureExpanded, structureView, tableMetadata,
     toggleStructureExpanded,
     tableMetadataErrorCode, tableMetadataLoading,
