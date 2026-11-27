@@ -1844,6 +1844,14 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   `ACTION_UNSUPPORTED: <tool>.null`，**curl 单发立刻证伪服务端问题**（教训：先怀疑探针）；
   ②`requestsPerMinute=30` 的 VIEWER key 会被 ~45 次调用打爆（-32029）——巡检用 OPERATOR 档。
 
+**定义端点 15s 复用（2.0.262 线上 `20261127.103906-fbdc7d1` · 2026-11-27 10:4x）**
+
+- **动机**：巡检实测 `topic-config` **2086ms → -32004 异步**（该端点与 detail-panels 一样
+  真实读 Kafka）。纳入同一 15s 复用窗口（键含**定义类型**、单飞、只缓存成功）。
+- **生产实测**：同一 topic 连续三次——冷 **752ms（同步，未转异步）** → 命中 **82 / 83ms**。
+- **测试**：`definitionEndpointsReuseWithinTtlAndDoNotMixKinds`（命中 + 跨类型不串）；
+  **负控**（禁用复用 → 红）；后端全量 **4739/0/0/0**。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.260 线上 `20261127.095404-dcc33b6`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
