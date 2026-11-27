@@ -26,6 +26,11 @@
 - 真实交互：展开「同源资源」（请求延迟 1.5s）→ 关抽屉 → `net::ERR_ABORTED`；
   契约 `detailRequestCancelContract` 扩到 4 条（负控：删 cleanup → 红）。
 - console 契约 **2610/0/1**、tsc 0、lint 0。
+- **资源「配置定义」页签同样可中止**：`topic-config` / `index-mapping` /
+  `consumer-group-detail` 三个定义端点收 `signal`（默认导航信号），`loadDefinition`
+  加载时中止上一请求、换资源/关抽屉即 abort，取消不落错误态。真实交互：TOPIC 资源
+  点「配置定义」→ 关抽屉 → `topic-config` `net::ERR_ABORTED`。契约扩到 5 条（负控：
+  删 index-mapping signal → 红）。
 
 ### 体验（2.0.257 对比默认对端按环境语义 + 详情请求可取消 · 2026-11-27）
 

@@ -56,6 +56,23 @@ test('连接详情子面板：关联资源/配置请求也挂 signal 且关抽�
     '取消必须与失败区分（关抽屉不得把面板打成「加载失败」）');
 });
 
+test('资源「配置原文」定义区：topic-config / index-mapping / consumer-group-detail 也要可中止', () => {
+  const api = stripComments(read('src', 'api', 'infrastructure.ts'));
+  for (const fn of ['getInfrastructureTopicConfig', 'getInfrastructureIndexMapping', 'getInfrastructureConsumerGroupDetail']) {
+    const idx = api.indexOf(`export function ${fn}(`);
+    assert.ok(idx >= 0, `${fn} 找不到`);
+    const slice = api.slice(idx, idx + 500);
+    assert.match(slice, /signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+      `${fn} 缺 signal（读中间件的定义端点，关抽屉后仍在跑）`);
+  }
+  const page = stripComments(read('src', 'pages', 'ResourceLocatorPage.tsx'));
+  assert.match(page, /definitionAbortRef\.current\?\.abort\(\)/,
+    'loadDefinition/关闭路径缺 abort');
+  const close = page.slice(page.indexOf('const closeDetail = useCallback'), page.indexOf('const closeDetail = useCallback') + 700);
+  assert.match(close, /definitionAbortRef\.current\?\.abort\(\);/,
+    'closeDetail 未中止在飞定义请求');
+});
+
 test('ResourceLocatorPage：换资源与关抽屉都要 abort table-metadata', () => {
   const page = stripComments(read('src', 'pages', 'ResourceLocatorPage.tsx'));
   assert.match(page, /tableMetadataAbortRef\.current\?\.abort\(\)/,

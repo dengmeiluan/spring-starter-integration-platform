@@ -888,6 +888,7 @@ export default function ResourceLocatorPage() {
     tableMetadataRequestRef.current += 1;
     tableMetadataAbortRef.current?.abort();
     definitionRequestRef.current += 1;
+    definitionAbortRef.current?.abort();
     setTableMetadata(null);
     setTableMetadataLoading(false);
     setTableMetadataErrorCode(undefined);
@@ -940,6 +941,8 @@ export default function ResourceLocatorPage() {
     // 关闭抽屉时在飞请求落地必须被守卫丢弃（并真中止请求——它读的是中间件）
     tableMetadataRequestRef.current += 1;
     tableMetadataAbortRef.current?.abort();
+    definitionRequestRef.current += 1;
+    definitionAbortRef.current?.abort();
     setTableMetadata(null);
     setTableMetadataLoading(false);
     setTableMetadataErrorCode(undefined);
@@ -1087,25 +1090,32 @@ export default function ResourceLocatorPage() {
 
   // 1.0.5 定义区加载：按定义能力位分发到对应懒加载端点（1.0.6 起由后端 definitionKind 驱动）
   const definitionRequestRef = useRef(0);
+  /** 2026-11-27：定义区读的是中间件（Kafka describe / ES mapping）——关抽屉/换资源即 abort。 */
+  const definitionAbortRef = useRef<AbortController | null>(null);
   const loadDefinition = useCallback(async (resourceKey: string, definitionKind: string) => {
     // 全页最后一个没有竞态守卫的加载器补齐 requestRef：A 资源定义在途时经「包含表」
     // 链切到 B，A 晚到的响应会把 A 的 DDL 写进 B 的抽屉
     const requestId = ++definitionRequestRef.current;
+    definitionAbortRef.current?.abort();
+    const controller = new AbortController();
+    definitionAbortRef.current = controller;
     setDefinitionLoading(true);
     setDefinitionErrorCode(undefined);
     try {
+      const options = { signal: controller.signal };
       const result = definitionKind === 'TOPIC_CONFIG'
-        ? await getInfrastructureTopicConfig(resourceKey)
+        ? await getInfrastructureTopicConfig(resourceKey, options)
         : definitionKind === 'CONSUMER_GROUP_DETAIL'
-          ? await getInfrastructureConsumerGroupDetail(resourceKey)
-          : await getInfrastructureIndexMapping(resourceKey);
+          ? await getInfrastructureConsumerGroupDetail(resourceKey, options)
+          : await getInfrastructureIndexMapping(resourceKey, options);
       if (requestId !== definitionRequestRef.current) {
         return;
       }
       setDefinitionText(result.definitionText);
       setDefinitionLoadedKey(resourceKey);
     } catch (error) {
-      if (requestId !== definitionRequestRef.current) {
+      if (requestId !== definitionRequestRef.current || isRequestCancelled(error)) {
+        // 取消不是失败：不上错误态（关抽屉/换资源时用户已离开）
         return;
       }
       setDefinitionText(undefined);

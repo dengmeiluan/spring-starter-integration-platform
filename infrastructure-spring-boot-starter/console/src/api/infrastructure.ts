@@ -1624,17 +1624,17 @@ export function verifyInfrastructureResource(
   );
 }
 
-export function getInfrastructureTopicConfig(resourceKey: string) {
+export function getInfrastructureTopicConfig(resourceKey: string, options?: { signal?: AbortSignal }) {
   return request.get<unknown, InfrastructureResourceDefinitionVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/topic-config`,
-    { suppressGlobalError: true },
+    { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }
 
-export function getInfrastructureIndexMapping(resourceKey: string) {
+export function getInfrastructureIndexMapping(resourceKey: string, options?: { signal?: AbortSignal }) {
   return request.get<unknown, InfrastructureResourceDefinitionVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/index-mapping`,
-    { suppressGlobalError: true },
+    { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }
 
@@ -1691,10 +1691,10 @@ export function refreshStaleSources(
   );
 }
 
-export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
+export function getInfrastructureConsumerGroupDetail(resourceKey: string, options?: { signal?: AbortSignal }) {
   return request.get<unknown, InfrastructureResourceDefinitionVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/consumer-group-detail`,
-    { suppressGlobalError: true },
+    { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }
 
