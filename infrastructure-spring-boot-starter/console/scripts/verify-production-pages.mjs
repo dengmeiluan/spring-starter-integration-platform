@@ -231,6 +231,87 @@ try {
   await mobile.close();
 
   /*
+   * 来源页「刷新陈旧」真实点击（2026-11-27 补齐 VERIFICATION-GAPS 遗留项）：
+   * 该入口是 Popconfirm 两步（按钮 → 「开始刷新」），点完必须有可见反馈（NoticeHost
+   * 的 [role=status]，不是 antd message 类名）且**生产来源永不被触发**。服务端回执
+   * 的 environments 是本门禁的硬断言；耗时只在 candidates=0（无重扫负担）时按 2s 判。
+   */
+  {
+    const stalePosts = [];
+    const onResponse = (res) => {
+      if (/\/resource-locator\/refresh-stale/.test(res.url())) {
+        stalePosts.push({ status: res.status(), at: Date.now(), res });
+      }
+    };
+    page.on('response', onResponse);
+    await page.goto(`${BASE}?vp=${Date.now()}#/sources`, { waitUntil: 'domcontentloaded' });
+    let sourcesReady = false;
+    for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+      sourcesReady = await page.evaluate(() => document.querySelectorAll('.sources-row').length > 0).catch(() => false);
+      if (sourcesReady) break;
+      await page.waitForTimeout(50);
+    }
+    const hasButton = sourcesReady && await page.evaluate(() => [...document.querySelectorAll('button')]
+      .some((b) => /刷新陈旧/.test(b.innerText || '')));
+    if (!hasButton) {
+      record('来源页「刷新陈旧」入口', false, sourcesReady ? '按钮不存在（权限或渲染问题）' : '来源行未渲染');
+    } else {
+      const clickAt = Date.now();
+      await page.evaluate(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => /刷新陈旧/.test(x.innerText || ''));
+        if (b) b.click();
+      });
+      let confirmMs = -1;
+      for (let i = 0; i < BUDGET / 50; i += 1) {
+        const ok = await page.evaluate(() => [...document.querySelectorAll('.ant-popconfirm button, .ant-popover button')]
+          .some((b) => /开始刷新/.test(b.innerText || ''))).catch(() => false);
+        if (ok) { confirmMs = Date.now() - clickAt; break; }
+        await page.waitForTimeout(50);
+      }
+      record('来源页「刷新陈旧」Popconfirm ≤2s', confirmMs >= 0 && confirmMs <= BUDGET,
+        confirmMs < 0 ? '确认层未出现' : `${confirmMs}ms`);
+      if (confirmMs >= 0) {
+        const postedAt = Date.now();
+        await page.evaluate(() => {
+          const b = [...document.querySelectorAll('.ant-popconfirm button, .ant-popover button')]
+            .find((x) => /开始刷新/.test(x.innerText || ''));
+          if (b) b.click();
+        });
+        let settled = null;
+        for (let i = 0; i < 600; i += 1) { // 重扫动作最多等 30s（candidates>0 时可能真扫）
+          if (stalePosts.length > 0) { settled = stalePosts[0]; break; }
+          await page.waitForTimeout(50);
+        }
+        const postMs = settled ? settled.at - postedAt : -1;
+        let payload = null;
+        if (settled) { try { payload = JSON.parse(await settled.res.text()); } catch { payload = null; } }
+        const data = payload && payload.data ? payload.data : null;
+        record('来源页「刷新陈旧」真实下发', Boolean(settled) && settled.status === 200,
+          settled ? `${postMs}ms HTTP ${settled.status}` : '30s 内未收到 refresh-stale 回执');
+        record('刷新陈旧 生产来源未触发', Boolean(data) && Array.isArray(data.environments)
+          && data.environments.length > 0
+          && data.environments.every((e) => !/^(prod|prd|production)$/i.test(String(e))),
+          data ? `environments=${JSON.stringify(data.environments)} candidates=${data.candidates}` : '无回执可判');
+        let toastText = '';
+        for (let i = 0; i < 40; i += 1) {
+          toastText = await page.evaluate(() => [...document.querySelectorAll('[role="status"]')]
+            .map((n) => (n.innerText || '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean).join(' | ').slice(0, 200)).catch(() => '');
+          if (toastText) break;
+          await page.waitForTimeout(50);
+        }
+        record('刷新陈旧 操作反馈可见', toastText.length > 0, toastText || '点击后无可见反馈');
+        if (data && data.candidates === 0) {
+          record('刷新陈旧 无重扫负担时 ≤2s', postMs >= 0 && postMs <= BUDGET, `${postMs}ms`);
+        } else if (data) {
+          console.log(`  INFO  刷新陈旧本次有 ${data.candidates} 个候选，重扫耗时 ${postMs}ms 不计入 2s（动作型）`);
+        }
+      }
+    }
+    page.off('response', onResponse);
+  }
+
+  /*
    * 关键 REST 读端点的接口级 2s（2026-11-27）：页面门禁只证明「页面能就绪」，
    * 不区分某个慢接口被缓存/并发掩盖。这里直接打端点本身——六个面各一条代表，
    * 都是页面首屏/下一步交互会走的那条链。
