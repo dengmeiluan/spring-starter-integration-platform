@@ -112,6 +112,43 @@ try {
   record('MCP 切「工具目录」出工具行', ms >= 0 && ms <= BUDGET, ms < 0 ? '未出现' : `${ms}ms`);
 
   /*
+   * 六页「上半部高度」上限（2026-11-27，用户反复投诉「文案/元标识占高」）：
+   * 首个真实内容件的 top ≤ DENSITY_BUDGET。阈值留了余量（当前实测最大 405px 是
+   * 资源页——其中 48px 是「扫描对账」带、只在数据面有问题时出现），防的是**再往
+   * 上半部加一条说明带/读数带**这类回归。
+   */
+  const DENSITY_BUDGET = 480;
+  const DENSITY = [
+    ['connections', 'tbody tr.ant-table-row'],
+    ['resource-locator', 'tbody tr.ant-table-row'],
+    ['platform-links', '.platform-link-card'],
+    ['sources', '.sources-row'],
+    ['config-center', '.config-center-row'],
+    ['mcp', '.mcp-rail-item'],
+  ];
+  for (const [route, selector] of DENSITY) {
+    await page.goto(`${BASE}?vp=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
+    let measured = null;
+    for (let i = 0; i < BUDGET / 50; i += 1) {
+      measured = await page.evaluate((sel) => {
+        const first = document.querySelector(sel);
+        if (!first) return null;
+        const rect = first.getBoundingClientRect();
+        if (rect.height <= 0) return null;
+        const header = document.querySelector('.page-masthead');
+        return {
+          top: Math.round(rect.top),
+          header: header ? Math.round(header.getBoundingClientRect().height) : null,
+        };
+      }, selector).catch(() => null);
+      if (measured) break;
+      await page.waitForTimeout(50);
+    }
+    record(`${route} 首内容 ≤ ${DENSITY_BUDGET}px`, Boolean(measured) && measured.top <= DENSITY_BUDGET,
+      measured ? `top=${measured.top}px header=${measured.header}px` : '首内容未渲染');
+  }
+
+  /*
    * 详情抽屉的真实交互（2026-11-27 补）：用户口径是「包括详情和每个可下一步操作的
    * 页面交互数据加载」都 ≤2s。只计「点击 → 抽屉里出现真实内容」，页面与行就绪的
    * 等待不计入（那是上一项页面门禁的职责）。
