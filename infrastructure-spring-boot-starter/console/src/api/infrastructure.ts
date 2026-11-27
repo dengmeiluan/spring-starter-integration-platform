@@ -1831,3 +1831,42 @@ export function copyPlatformLinkSecret(id: number) {
     { suppressGlobalError: true },
   );
 }
+
+/** 云元数据实时面板（2026-11-27）：与 MCP cloud-api 同一条服务链（只读）。 */
+export interface CloudDomainState {
+  testConfigured: boolean;
+  prodConfigured: boolean;
+}
+
+export interface CloudAvailability {
+  aliyun: CloudDomainState;
+  tencent: CloudDomainState;
+  products: Record<string, string[]>;
+}
+
+export interface CloudQueryParams {
+  operation: string;
+  provider?: string;
+  product?: string;
+  region?: string;
+  instanceId?: string;
+  virtualHost?: string;
+  topic?: string;
+  groupId?: string;
+  limit?: number;
+  offset?: number;
+  environment?: string;
+}
+
+export function fetchCloudAvailability() {
+  return request.get<unknown, CloudAvailability>('/infrastructure/cloud/availability', {
+    suppressGlobalError: true,
+  });
+}
+
+export function queryCloudMetadata(params: CloudQueryParams) {
+  return request.get<unknown, Record<string, unknown>>('/infrastructure/cloud/query', {
+    params,
+    suppressGlobalError: true,
+  });
+}
