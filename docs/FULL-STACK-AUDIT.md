@@ -1890,3 +1890,34 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 元数据新鲜度/低压力/实时性 | ✅ | 20 源/轮、窗口 3600/TTL1500、生产优先、批次复用、结构签名跳过、SWR、源登记对账 prune（§6.18–6.23）；**2.0.247** `detail-panels` 服务端 15s 复用（生产 1899ms → **44ms**，§6.26） |
 
 `✅*` = 生产侧按安全红线 fail-closed（只读观测负责生产元数据），拒绝报文给出可行动授权路径。
+
+**组件大一统续轮 XII（2.0.259 / 2.0.263 · 2026-11-27 表头操作深度细节）**
+
+> 用户质询「表格表头操作并没有统一？你怎么审计的」——实测四种表头确实是三套语言，
+> 且列宽拖拽方向长期反向。以下先记录事实，再记录漏检根因与补装的门禁。
+
+- **排序指示器（2.0.259）**：antd 默认双三角（连接 2 列/资源 3 列）vs 文本 ↕/↑/↓（配置 4 列）
+  vs SortCaret（MCP 5 列）→ 统一 SortCaret（antd 列接 `sortIcon=consoleSortIcon`）；
+  位置统一「标题后随」（antd 弃 space-between）；5 处 antd 列补「默认序」第三态；
+  `nextSortDirection` 修复「降序起列退化为两态」；文案单源 `sortHeaderLabel`；
+  aria-sort 只落当前排序列（config 改由 label 表达）。
+- **真缺陷：健康列受控回读**：sortOrder 比较用 `field===def.key`（verifiedAt≠health），
+  点「健康」URL 已写 c-sort=verifiedAt 而表头永不点亮 → 经列 key→字段映射回读。
+- **表头排印/操作列（2.0.263）**：实测 40/12/600·secondary（antd）vs 33/11/400·tertiary（配置）
+  vs 11/600（MCP 审计单元格）→ 统一 12px/600/`--qh-text-secondary`/40px；config「对比」列表头
+  由居中改与单元格同左对齐；antd 可拖列补悬停右缘线（与自定义表可见手柄同语言）；
+  来源目录手柄 `> span` 选择器失配（整条内联带）修复。
+- **列宽拖拽方向（用户实报，2.0.263）**：向右拖压的是**左列**——config 拖分组 +60：
+  数据文件 238→200、分组只到 198；根源是 1fr 首列/预算 fit 吸收增量。统一
+  `yieldResizeWidths`（向右只压右邻、触底即止、不回借左侧；向左对称；总宽守常），
+  5 张可拖表全部接入（自定义 setter + 两页 antd 经 `beginTableColumnResize`，
+  含双 table colgroup 同步、冻结/滚动表头副本按 key 去重、基准=DOM 实测宽、
+  松手一次提交全列实测宽）。连接名「拖不动」的另半根因：宽屏填充差值当基准 + 冻结列
+  右缘被邻列滚动表头覆盖 → 新增 `HeaderResizeGrip` 可见手柄。
+- **漏检根因（诚实结论）**：以往的 resize 探针只断言「被拖列自身变宽」，从未断言
+  **谁在让位**；方向门禁也不在既有门禁清单里。于是「左被压/右不动」的全站缺陷
+  在每次发版里都是绿的。现补 `verify:col-resize`：5 表面真拖 +60 断言
+  目标/右邻/左邻/总宽四项，并带 `--self-test`（用「左缩右不动」的旧缺陷形状证明会判红）。
+- **实测**：conn.name +60/−60、res.resourceName +60/−60、cfg.group +38/−38、
+  mcp.auditKey +60/−60、sources.source +36/−36；门禁 5/5 + SELF-TEST PASS；
+  console 2618/0、tsc 0、lint 0；clicks 124/124、keyboard 24/24、contrast 66/66。
