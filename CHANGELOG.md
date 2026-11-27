@@ -19,9 +19,14 @@
   （图标钮 28×28）。
 - **防漏装**：接入链路页纳入 `verify:pages-render`（42/42）与 `verify:keyboard-targets`（28/28）路由；
   排序普查名单加入 `PipelinePage`。
-- 实测：契约 2652/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、clicks 124/124；
+- 实测：契约 2656/0、tsc 0；col-resize 27/27、keyboard 28/28、pages 42/42、all-elements 40/40、clicks 124/124；
   新页真浏览器：表头 40/12/600/secondary/0.02em、caret 三态 aria asc→desc→null、圆点 24×24、
   预设色 Tag 0、列宽 → +8/右 −8。
+- 导出预检明细分页并入 `ConsolePager`（原 ad-hoc 每页 8）；新增 `resizePagerCensus`——
+  源码派生全部列宽锚宿主必须共享手柄、禁止手写 th 级 separator、分页只允许 `pagination={false}`。
+- 同版并入（并行提交 `bca5cbf5`）：MCP `cloud-api` 只读兜底——aliyun（RocketMQ5 / AMQP）与
+  tencent（TROCKET/CKAFKA/TRABBIT）取证动作，凭据按环境域、未配置结构化 `available:false`；
+  `McpToolingTests` 的 action 清单断言同步补 `cloud-api`。
 ### 修复（2.0.272 遗留拖宽面全部收编——定义/索引/扫描/对比 + 导出预检 · 2026-11-27）
 
 - **最后两族旧拖宽面**：资源页定义字段表/索引表/扫描状态表/结构对比表 + 连接导出预检表此前是

@@ -2220,3 +2220,27 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   - **阿里云（阻塞，非实现问题）**：两对 AK 在 sts/rocketmq 公共站、金融云地域端点、RPC-V1 与 ACS3
     两种签名下均返回 `InvalidAccessKeyId`；同机同算法调腾讯云 200 → 网关不识别该 AK。
     需要运维核对 RAM 用户/密钥状态（禁用/删除/轮换）或提供站点正确的密钥；密钥仅存仓外临时文件，绝不入库。
+
+**表格表面能力矩阵（2026-11-27 终审取证版）**
+
+> 用户连续两次以具体截图追问「这类表格为什么没审视到」。本矩阵按**表面**列出四项能力的
+> 现状与证据；「待核」= 尚无直接门禁或实测证据，不以点名为证。
+
+| 表面 | 排序（caret/三态/文案/aria） | 列宽（可见手柄/右侧让位/←→/Home/aria） | 排印 | 分页/空态 | 证据 |
+|---|---|---|---|---|---|
+| 连接主表 | ✓ | ✓ | 12/600/secondary/40/0.02 | ConsolePager / EmptyState | verify:col-resize、headerSortUniform/Census、pages、clicks |
+| 资源主表 | ✓ | ✓ | 同上（漏斗按钮 24 → 表头 40/41） | ConsolePager / EmptyState | 同上 |
+| 配置中心列表 | ✓（SortCaret/三态/按钮同列 aria） | ✓（cc 手柄） | 同上 | ConsolePager | headerSortUniform、columnResizeHandleSingleton、layoutElasticityF1 |
+| MCP 审计/密钥/工具 | 审计五列 SortCaret+aria-sort ✓；密钥/工具无排序（按设计） | ✓（mcp 手柄） | 同上 | ConsolePager（审计） | mcpAccessPageContract、singleton、W8 |
+| 来源目录 | 无排序（按设计） | ✓（sources 手柄） | 同上（secondary/40 已修） | 无分页（源数量小，整表展示） | layoutElasticityF1、detailPanelSortContract 排印 |
+| 平台链接 | 无排序（按设计） | 卡片/分组形态，无列轨（不适用） | 同上 | 无分页（分组卡） | pages、clicks |
+| 接入链路（新） | ✓（6 列三态） | ✓（键已登记） | 同上 | ConsolePager / EmptyState | headerSortCensus、pipeline 实测、pages 42/42、keyboard 28/28 |
+| 抽屉子表（ES 分片/Segment 等） | ✓ | ✓ | 同上 | 无分页；**空态样式待核**（纯文本 vs antd Empty） | detailPanelSort/ResizeContract、真浏览器 |
+| 定义/索引/扫描/对比 | 定义表 ✓；扫描/对比无排序（按设计） | ✓ | 同上 | 无分页；**空态样式待核** | layoutElasticityF1/A1、扫描表实测 |
+| 导出预检明细 | 无排序 | ✓ | 同上（infra-console-layer 已覆盖） | ConsolePager | layoutElasticityA1、resizePagerCensus |
+| 反查/监听者/MCP 检查器子表 | 自定义行式（非列轨表格，不适用） | 不适用 | 行内排印走 token | n/a | 源码核查（无 ant-table/列轨） |
+
+**防再漏的三条普查（源码派生，不按名单点名）**：`headerSortCensus`（全部 sorter 列必须
+caret/三态/文案单源）、`resizePagerCensus`（全部列宽锚宿主必须共享手柄；禁止手写 th 级
+separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5）、`emptyValueConsistency`
+（无值占位单一常量）。
