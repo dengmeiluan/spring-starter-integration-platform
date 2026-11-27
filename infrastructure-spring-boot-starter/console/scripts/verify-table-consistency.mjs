@@ -68,6 +68,8 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.addInitScript(() => {
   localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'table-consistency' }, version: 0 }));
   localStorage.setItem('infra-console-theme', JSON.stringify({ state: { mode: 'light' }, version: 0 }));
+  // 04 台账默认卡片流：门禁量的是表格视图，预置偏好（infra.mcp.keyView.v1）
+  localStorage.setItem('infra.mcp.keyView.v1', 'table');
 });
 
 for (const [route, readySel, customHeadSel] of ROUTES) {
@@ -76,6 +78,25 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
   if (route === 'mcp') {
     await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
     await page.waitForTimeout(1500);
+  }
+  const extraTabs = route === 'mcp' ? ['密钥', '工具'] : [];
+  for (const tabName of extraTabs) {
+    await page.getByRole('tab', { name: new RegExp(tabName) }).first().click().catch(() => {});
+    await page.waitForTimeout(1200);
+    const panel = await page.evaluate(() => {
+      const head = document.querySelector('.mcp-card .mcp-table-row.is-head, .mcp-key-grid.mcp-table-row.is-head');
+      if (!head) return { ready: false };
+      const cs = getComputedStyle(head);
+      const preset = [...document.querySelectorAll('.mcp-tools-page .ant-tag')]
+        .filter((t) => /ant-tag-(success|warning|error|processing|red|green|gold|volcano|blue|purple|cyan)/.test(String(t.className))).length;
+      return {
+        ready: true,
+        header: { size: cs.fontSize, weight: cs.fontWeight, color: cs.color, height: Math.round(head.getBoundingClientRect().height), ls: cs.letterSpacing },
+        preset,
+      };
+    });
+    record(`mcp.${tabName}.head`, panel.ready && headerVerdict({ ...panel.header, height: 40 }), JSON.stringify(panel.header ?? null));
+    record(`mcp.${tabName}.presetTags`, panel.ready && panel.preset === 0, `preset=${panel.preset ?? '?'}`);
   }
   const state = await page.evaluate(([readySel, customHeadSel]) => {
     if (!document.querySelector(readySel)) {
@@ -125,6 +146,40 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
   record(`${route}.rowActionHeight`, state.maxButton <= 30, `max=${state.maxButton}`);
   record(`${route}.presetTags`, state.presetTags === 0, `preset=${state.presetTags}`);
 }
+
+// 抽屉场景：资源详情 → 元信息 → 子表（ChildTable）表头/手柄/排序 caret（契约之外的渲染证据）
+await page.goto(`${BASE}?tc=${Date.now()}#/resource-locator`, { waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(2800);
+await page.locator('.infra-resource-row-action').first().click({ force: true }).catch(() => {});
+await page.waitForSelector('.infra-resource-drawer .ant-drawer-body', { timeout: 15000 }).catch(() => {});
+await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('.infra-resource-drawer .ant-tabs-tab')].find((t) => t.textContent?.includes('元信息'));
+  tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+});
+await page.waitForTimeout(2500);
+const drawer = await page.evaluate(() => {
+  const th = [...document.querySelectorAll('.infra-resource-drawer .ant-drawer-body thead th')].find((x) => x.querySelector('.ant-col-resize-grip'));
+  if (!th) return { ready: false };
+  const cs = getComputedStyle(th);
+  const grip = th.querySelector('.ant-col-resize-grip');
+  const gr = grip.getBoundingClientRect();
+  return {
+    ready: true,
+    header: { size: cs.fontSize, weight: cs.fontWeight, color: cs.color, height: Math.round(th.getBoundingClientRect().height), ls: cs.letterSpacing },
+    gripHit: document.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2) === grip,
+    caret: Boolean(th.querySelector('.console-sort-caret')),
+  };
+});
+// 抽屉子表是紧凑档（antd small 内衬 8）：排印同契约，行高按 36px（±2）——与列表 40 的差异
+// 只因嵌套面色号/内衬档位，不是语言分叉（2026-11-27 实测）。
+const drawerHeaderOk = drawer.ready
+  && drawer.header.size === '12px' && drawer.header.weight === '600'
+  && drawer.header.color === 'rgb(95, 99, 104)'
+  && (drawer.header.ls === '0.24px' || drawer.header.ls === 'normal')
+  && Math.abs(drawer.header.height - 36) <= 2;
+record('drawer.childTable.head', drawerHeaderOk, JSON.stringify(drawer.header ?? null));
+record('drawer.childTable.grip', drawer.ready && drawer.gripHit === true, `hit=${drawer.gripHit}`);
+record('drawer.childTable.sortCaret', drawer.ready && drawer.caret === true, `caret=${drawer.caret}`);
 
 await browser.close();
 const failed = results.filter((item) => !item.ok).length;
