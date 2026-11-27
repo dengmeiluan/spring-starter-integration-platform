@@ -111,6 +111,13 @@ const METRICS = `(() => {
       || cls.indexOf('ant-table-tbody') >= 0 || cls.indexOf('ant-table-row') >= 0
       || cls.indexOf('ant-table-container') >= 0 || cls.indexOf('ant-table-content') >= 0)) return;
     for (let i = 1; i < kids.length; i += 1) {
+      // 2026-11-27 判据修正：本项量的是「文字行距」——两个都不含文字的子元素
+      // （典型：排序指示器 console-sort-caret 的上下两个三角，合起来是一个字形）
+      // 不是贴字，跳过。否则每个排序列都会稳定贡献 1 处假红（纯 HEAD 实测
+      // 三个页面各 4–6 处 offenders 全部是空 innerText 的三角）。
+      const aHasText = (kids[i - 1].textContent || '').trim().length > 0;
+      const bHasText = (kids[i].textContent || '').trim().length > 0;
+      if (!aHasText && !bHasText) continue;
       const a = kids[i - 1].getBoundingClientRect();
       const b = kids[i].getBoundingClientRect();
       // 同一行（左右并排）的兄弟量的是水平间距，不能记成 0 垂直间距。
