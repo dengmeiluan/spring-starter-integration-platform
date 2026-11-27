@@ -41,17 +41,25 @@ public final class McpKeyPermissions {
     /**
      * 「写」权限串集合——key 的 {@code allowWrite} 由它派生。
      *
-     * <p>为什么是这四个而不是「非 view 即写」：MCP 的写门禁原本就有三道
+     * <p>为什么是这几个而不是「非 view 即写」：MCP 的写门禁原本就有三道
      * （allow-write + 权限串 + confirm），{@code allowWrite} 只回答「这把 key 到底被授予了
      * 哪一种写能力」。用白名单可以让 {@code infra:config:view} 这类只读串**不会**
      * 因为名字里没写 view 而被误判，也不会因为将来新增只读串而被误升级成写。
+     *
+     * <p>2026-11-27 修缺陷：配置中心写权限 {@code infra:config:write}（2026-11-21 波起的
+     * publish/delete/rollback 三个动作）原先**漏收**——store key 即便显式授予它，
+     * {@code allowWrite()} 仍派生 false，{@code requireWrite} 先于权限检查执行，
+     * 三个配置写动作对签发 key 永远不可达（生产实测：config:write 已授 + confirm，
+     * 仍回 {@code -32003 allow-write=false}）。补入后不会放宽任何动作：每个写动作
+     * 仍各自 {@code requirePermission}，且生产写禁令/命名空间作用域/confirm 不变。
      */
     private static final Set<String> WRITE_PERMISSIONS = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
                     "infra:connection:config",
                     "infra:connection:refresh",
                     "infra:resource-locator:config",
-                    "infra:resource-locator:refresh")));
+                    "infra:resource-locator:refresh",
+                    "infra:config:write")));
 
     private McpKeyPermissions() {
     }

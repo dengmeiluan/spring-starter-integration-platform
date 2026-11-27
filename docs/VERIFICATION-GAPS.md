@@ -99,8 +99,15 @@
   `omittedProduction`（生产坐标不外泄的默认档）。
 
 仍缺（不装已验）：
-- **生产控制台「刷新陈旧」真实点击**：已用管理员 JWT 打开生产页面并记录降级错误条，但点击
-  发生在宿主 PG 楔死窗口（见 FULL-STACK-AUDIT §6 事故段），必然失败，**未执行**；恢复后补验。
+- **生产控制台「刷新陈旧」真实点击**：~~已用管理员 JWT 打开生产页面并记录降级错误条，但点击
+  发生在宿主 PG 楔死窗口（见 FULL-STACK-AUDIT §6 事故段），必然失败，**未执行**；恢复后补验。~~
+  → **已关闭（2026-11-27，线上 `20261127.112301-2d41f5b`）**：真浏览器两步点击
+  （按钮 → Popconfirm「开始刷新」）：确认层 **27ms**、POST refresh-stale **613ms HTTP 200**、
+  回执 `environments=["dev","qa","uat"]`（**生产来源未触发**，服务端环境门）、NoticeHost
+  `[role=status]` 反馈「没有超过 30 分钟未成功的测试域来源」。已纳入
+  `verify:prod-pages`（30→**35 项**，5 条新断言：确认层 ≤2s / 真实下发 / 生产未触发 /
+  反馈可见 / 无重扫负担时 ≤2s）。**探针教训**：首次抓取用 `.ant-message-notice` 判反馈
+  得空串——本仓 toast 是自绘 `[role=status]`（NoticeHost），判据选错会误报「点了没反应」。
 - ~~**生产 2s 门禁**：楔死窗口内页面 7.3s（4 读并发 × 5s statement_timeout），归因在共享
   PolarDB（他人 schema 8.6h 锁堆积）。实例恢复后必须复跑 verify-load-budget + 本页 §6 抽样。~~
   → **已关闭（2026-11-27）**：新增 `verify:prod-pages` 真浏览器门禁（管理员会话 JWT 打开
@@ -109,8 +116,18 @@
   MCP 切工具目录 34ms。**诚实观察**：发布重启后的**首访** connections 曾 2.9s（JVM 刚起、
   扫描预热在跑、连接表 329 行首装配），约 1 分钟后复测稳定 0.8–1.8s——「冷启动首访」
   与「稳态」应分开读；预热节奏见 `scan-batch-reuse-*` / 启动错峰（§6.19）。
-- **生产写拒绝的第二种形态**：本轮只验到「confirm 缺失」与「环境=prod」；`ALLOW_WRITE=false`
-  key 带 confirm 的正写负控未在 2.0.169 复验（2.0.129 曾验，版本已前进）。
+- ~~**生产写拒绝的第二种形态**：本轮只验到「confirm 缺失」与「环境=prod」；`ALLOW_WRITE=false`
+  key 带 confirm 的正写负控未在 2.0.169 复验（2.0.129 曾验，版本已前进）。~~
+  → **已关闭（2026-11-27，2.0.264/265 巡检）**：`verify:host-mcp-actions` 的 6 个写动作
+  **全部携带 `confirm:true`**（refresh / refresh-single / platform-links create·update·delete /
+  config publish·delete·rollback 中当期可达者），用 `allow-write=false` 的 key 调用，
+  6/6 回 `-32003 FORBIDDEN（allow-write=false）`——「confirm 齐全仍拒写」的新形态已复验。
+  **同轮反查出的真缺陷（已修，2.0.266）**：负控用的 key 只授了读权限，所以「拒写」成立；
+  但授权 `infra:config:write` 的**签发 key** 同样回 allow-write=false——写权限白名单漏收
+  该串，配置三写动作对 store key 永远不可达。修法=白名单补入 `infra:config:write`；
+  生产实测（签发 key 2 把、零写入）：修前 `publish(confirm)` 回 allow-write=false，
+  修后回 `-32602 baseMd5 缺失`（已越过写总闸与域权限，且不产生任何写入）。
+  详见 FULL-STACK-AUDIT「2.0.266」段。
 - **表结构/索引/分区/消费者/Redis-key/Nacos 对比等按题面抽样**：受同一窗口阻塞，仅
   `census`/`verification-history`/`dbx-config` 跑通；`resources.get/related/search` 全部
   转异步后无结果可读。恢复后按「每类中间件一条测试连接」补验（用户口径：只用测试域连接）。

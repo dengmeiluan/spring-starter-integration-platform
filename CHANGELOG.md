@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.266 配置写权限对签发 key 不可达 · 2026-11-27）
+
+- **生产实测缺陷**：签发 key 显式授予 `infra:config:write` 后调用
+  `infra_config_center.publish-config`（带 `confirm=true`）仍回
+  `-32003 FORBIDDEN: 写操作未授权（该 API-key allow-write=false）`——
+  `allowWrite` 由写权限白名单派生，而白名单只有连接/资源四个串，
+  配置中心三写动作（publish/delete/rollback）对签发 key **永远不可达**。
+- 处置：`McpKeyPermissions.WRITE_PERMISSIONS` 补入 `infra:config:write`。
+  不放宽任何动作：每个写动作仍各自 `requirePermission`，生产写禁令、
+  命名空间作用域、`confirm=true` 全部不变。
+- 测试 `configWritePermissionGrantsAllowWrite`（派生结果 + `isWritePermission` 双断言）。
+
 ### 性能（2.0.265 内容搜索 15s 复用 + 复用逻辑收敛 · 2026-11-27）
 
 - `infra_config_center.search-content`（全量扫描，巡检实测 1790–1940ms 贴 2s 预算）纳入

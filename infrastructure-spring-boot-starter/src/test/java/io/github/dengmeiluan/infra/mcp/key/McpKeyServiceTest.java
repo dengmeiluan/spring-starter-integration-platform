@@ -158,6 +158,20 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void configWritePermissionGrantsAllowWrite() {
+        // 2026-11-27 回归：infra:config:write 曾不在写权限白名单里——签发 key 拿到该串
+        // 也永远派生 allowWrite=false，publish/delete/rollback 三个配置写动作对 store key
+        // 不可达（生产实测 -32003 allow-write=false）。这里钉住派生结果。
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("config-writer");
+        spec.setPermissions(Arrays.asList("infra:config:view", "infra:config:write"));
+        McpKeyRecord record = service.issue(KeyFixtures.admin(), spec).getRecord();
+        assertTrue(record.allowWrite(), "infra:config:write → allowWrite 派生为 true");
+        assertTrue(io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions
+                .isWritePermission("infra:config:write"));
+    }
+
+    @Test
     void revealSecretReturnsTheOriginalPlaintext() {
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
         assertEquals(issued.getSecret(),
