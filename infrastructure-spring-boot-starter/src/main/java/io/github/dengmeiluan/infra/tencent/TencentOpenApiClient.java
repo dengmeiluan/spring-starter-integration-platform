@@ -1,0 +1,154 @@
+package io.github.dengmeiluan.infra.tencent;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 腾讯云 API 3.0 只读客户端（2026-11-27）。
+ *
+ * <p>覆盖三类消息产品的 Describe* 查询（均为只读）：</p>
+ * <ul>
+ *   <li>TROCKET（2023-03-08）：DescribeConsumerGroupList —— 控制台/直连不可达时的消费组取证；</li>
+ *   <li>trabbit（2023-04-18）：DescribeRabbitMQServerlessConsumers —— RabbitMQ 消费者；</li>
+ *   <li>ckafka（2019-08-19）：DescribeTopicDetail —— Topic 明细。</li>
+ * </ul>
+ * 连接 4s / 读 8s 有界；异常只回 HTTP 状态与响应体前 300 字符，<b>绝不回显签名材料</b>。
+ */
+public final class TencentOpenApiClient {
+
+    public static final String SERVICE_TROCKET = "trocket";
+    public static final String SERVICE_TRABBIT = "trabbit";
+    public static final String SERVICE_CKAFKA = "ckafka";
+
+    private static final int CONNECT_TIMEOUT_MS = 4000;
+    private static final int READ_TIMEOUT_MS = 8000;
+
+    private final String secretId;
+    private final String secretKey;
+    private final String service;
+    private final String version;
+    private final String host;
+    private final String region;
+
+    public TencentOpenApiClient(String secretId, String secretKey, String service, String version,
+                                String host, String region) {
+        this.secretId = secretId;
+        this.secretKey = secretKey;
+        this.service = service;
+        this.version = version;
+        this.host = host;
+        this.region = region;
+    }
+
+    public static TencentOpenApiClient trocket(String secretId, String secretKey, String region) {
+        return new TencentOpenApiClient(secretId, secretKey, SERVICE_TROCKET, "2023-03-08",
+                "trocket.tencentcloudapi.com", region);
+    }
+
+    public static TencentOpenApiClient trabbit(String secretId, String secretKey, String region) {
+        return new TencentOpenApiClient(secretId, secretKey, SERVICE_TRABBIT, "2023-04-18",
+                "trabbit.tencentcloudapi.com", region);
+    }
+
+    public static TencentOpenApiClient ckafka(String secretId, String secretKey, String region) {
+        return new TencentOpenApiClient(secretId, secretKey, SERVICE_CKAFKA, "2019-08-19",
+                "ckafka.tencentcloudapi.com", region);
+    }
+
+    public String describeTrocketConsumerGroups(String instanceId, int limit, int offset) throws IOException {
+        return call("DescribeConsumerGroupList", json("InstanceId", instanceId, "Limit", limit, "Offset", offset));
+    }
+
+    public String describeTrabbitServerlessConsumers(String instanceId, String virtualHost,
+                                                     int limit, int offset) throws IOException {
+        String payload = "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + (virtualHost == null || virtualHost.isEmpty() ? ""
+                    : ",\"VirtualHost\":\"" + escape(virtualHost) + "\"")
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+        return call("DescribeRabbitMQServerlessConsumers", payload);
+    }
+
+    public String describeCkafkaTopicDetail(String instanceId, String topicName) throws IOException {
+        return call("DescribeTopicDetail", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"TopicName\":\"" + escape(topicName) + "\"}");
+    }
+
+    public String call(String action, String payloadJson) throws IOException {
+        long timestamp = Instant.now().getEpochSecond();
+        String body = payloadJson == null ? "{}" : payloadJson;
+        String authorization = TencentOpenApiSigners.authorization(
+                secretId, secretKey, service, host, timestamp, action, body);
+        HttpURLConnection connection = (HttpURLConnection) new URL("https://" + host + "/").openConnection();
+        try {
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", TencentOpenApiSigners.contentType());
+            connection.setRequestProperty("Host", host);
+            connection.setRequestProperty("X-TC-Action", action);
+            connection.setRequestProperty("X-TC-Version", version);
+            connection.setRequestProperty("X-TC-Timestamp", String.valueOf(timestamp));
+            if (region != null && !region.isEmpty()) {
+                connection.setRequestProperty("X-TC-Region", region);
+            }
+            connection.setRequestProperty("Authorization", authorization);
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            String response = readFully(stream);
+            if (status >= 400) {
+                throw new IOException("tencent-openapi HTTP " + status + ": " + abbreviate(response));
+            }
+            return response;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    public String host() {
+        return host;
+    }
+
+    private static String json(String k1, String v1, String k2, int v2, String k3, int v3) {
+        return "{\"" + k1 + "\":\"" + escape(v1) + "\",\"" + k2 + "\":" + v2 + ",\"" + k3 + "\":" + v3 + "}";
+    }
+
+    private static String escape(String value) {
+        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String readFully(InputStream stream) throws IOException {
+        if (stream == null) {
+            return "";
+        }
+        try {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int read;
+            while ((read = stream.read(chunk)) >= 0) {
+                buffer.write(chunk, 0, read);
+            }
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            stream.close();
+        }
+    }
+
+    private static String abbreviate(String body) {
+        if (body == null) {
+            return "";
+        }
+        return body.length() <= 300 ? body : body.substring(0, 300) + "…";
+    }
+}
