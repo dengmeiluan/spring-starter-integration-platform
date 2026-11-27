@@ -52,6 +52,16 @@ public class McpToolRegistry {
                         + "环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED。"
                         + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
                         + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。"
+                        + "cloud-api（只读，2026-11-27）云 OpenAPI 兜底取证：控制台/直连不可达时用厂商"
+                        + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
+                        + "其余 operation 需 provider（aliyun|tencent）+ product："
+                        + "aliyun: ROCKETMQ5(instances/topics/consumer-groups)、AMQP(instances/virtual-hosts/queues)；"
+                        + "tencent: TROCKET(instances/topics/consumer-groups)、CKAFKA(instances/topics)、"
+                        + "TRABBIT(consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
+                        + "部分操作需 instanceId（AMQP queues 可再带 virtualHost），limit≤200。"
+                        + "凭据按 environment 取域（prod/prd→prod，其余→test），未配置时结构化返回 "
+                        + "available:false + code=CLOUD_API_NOT_CONFIGURED（不是报错，更不是空列表）。"
+                        + "纯只读：不吃 allow-write/confirm，也不触达生产写入路径。"
                         + "census（只读）连接×资源清册：一次调用列出每条连接的 resourceCount +"
                         + " resourceStatus（GENERATED/ZERO/UNKNOWN）+ healthState + reachable，"
                         + "行内 metadataGroups 给七组元数据存在位（identity/coordinates/environment/"
@@ -72,7 +82,7 @@ public class McpToolRegistry {
                         + "生产行默认不导出（omittedProduction 如实计数）：需要时由超级管理员在控制台签发"
                         + "一次性 exportToken（audience=mcp，120s），或宿主显式 allow-mcp-production-export。",
                 Arrays.asList("list", "instances", "get", "related", "verify", "census", "refresh",
-                        "verification-history", "redis-key-probe", "dbx-config"), false,
+                        "verification-history", "redis-key-probe", "cloud-api", "dbx-config"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
@@ -656,6 +666,17 @@ public class McpToolRegistry {
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
         properties.put("connectionId", property("string",
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
+        // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
+        properties.put("operation", property("string",
+                "cloud-api 操作：availability|instances|topics|consumer-groups|queues|virtual-hosts|consumers"));
+        properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
+        properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|AMQP|TROCKET|CKAFKA|TRABBIT"));
+        properties.put("region", property("string", "云地域，如 cn-shanghai / ap-shanghai（cloud-api 必填）"));
+        properties.put("instanceId", property("string", "云实例 id（cloud-api 部分操作必填）"));
+        properties.put("virtualHost", property("string", "AMQP 虚拟主机（queues 可选）"));
+        properties.put("limit", property("integer", "每页条数（cloud-api，默认 20，上限 200）"));
+        properties.put("offset", property("integer", "偏移（cloud-api，默认 0）"));
+        properties.put("environment", property("string", "凭据域选择：prod/prd→prod，其余→test"));
         // 2026-11-25：related 回包上限（不设上限时单条大库连接可回 273MB + 远超 2s）
         properties.put("limit", property("integer",
                 "related 回包资源行上限，默认 200、最大 500（超限截断并回 resourcesTruncated=true）"));

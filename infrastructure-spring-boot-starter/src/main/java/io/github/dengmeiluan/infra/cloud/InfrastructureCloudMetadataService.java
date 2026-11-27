@@ -1,0 +1,239 @@
+package io.github.dengmeiluan.infra.cloud;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.aliyun.AliyunAmqpOpenApiClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5OpenApiClient;
+import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
+import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * 云 OpenAPI 只读兜底取证（2026-11-27）。
+ *
+ * <p>定位：当控制台不可达 / 中间件直连失败（SOURCE_PARTIAL、TIMEOUT、UNREACHABLE）时，
+ * 用云厂商 OpenAPI 拿「实例/Topic/消费组/队列」等元数据。**只有只读动作**，无任何写路径。</p>
+ *
+ * <p>凭据：{@code infrastructure.cloud-api.<aliyun|tencent>.(test|prod)}，按环境取域
+ * （prod/prd → prod，其余 → test）。未配置时结构化返回 {@code available:false}（不是报错，
+ * 也不是空列表——三条语义必须分开）。</p>
+ */
+@Component
+public class InfrastructureCloudMetadataService {
+
+    public static final String PROVIDER_ALIYUN = "aliyun";
+    public static final String PROVIDER_TENCENT = "tencent";
+
+    private static final Pattern REGION = Pattern.compile("^[a-z][a-z0-9-]{2,40}$");
+    private static final Pattern INSTANCE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$");
+    private static final int MAX_PAGE = 200;
+
+    private final InfrastructureCloudApiProperties properties;
+    private final ObjectMapper objectMapper;
+
+    public InfrastructureCloudMetadataService(InfrastructureCloudApiProperties properties,
+                                              ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 四个域的配置态（只回布尔与提示，不含任何密钥）。 */
+    public Map<String, Object> availability() {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("aliyun", domainState(properties.getAliyun().getTest(), properties.getAliyun().getProd()));
+        out.put("tencent", domainState(properties.getTencent().getTest(), properties.getTencent().getProd()));
+        out.put("products", new LinkedHashMap<String, Object>() {{
+            put(PROVIDER_ALIYUN, new String[]{"ROCKETMQ5", "AMQP"});
+            put(PROVIDER_TENCENT, new String[]{"TROCKET", "CKAFKA", "TRABBIT"});
+        }});
+        return out;
+    }
+
+    private static Map<String, Object> domainState(InfrastructureCloudApiProperties.Credential test,
+                                                   InfrastructureCloudApiProperties.Credential prod) {
+        Map<String, Object> d = new LinkedHashMap<String, Object>();
+        d.put("testConfigured", test.isConfigured());
+        d.put("prodConfigured", prod.isConfigured());
+        return d;
+    }
+
+    /**
+     * 只读查询入口。参数键：region（必填）、instanceId（部分操作必填）、virtualHost（AMQP 队列可选）、
+     * limit/offset（默认 20/0，上限 200）。
+     */
+    public Map<String, Object> query(String provider, String product, String operation, Map<String, Object> args) {
+        String p = lower(provider);
+        String prod = upper(product);
+        String op = lower(operation);
+        String environment = str(args, "environment");
+        String region = requireRegion(str(args, "region"));
+        int limit = boundedInt(args, "limit", 20);
+        int offset = Math.max(0, boundedInt(args, "offset", 0));
+        String instanceId = str(args, "instanceId");
+        // 参数校验先于凭据门：未配置域时也要把「缺 instanceId / region 非法」如实报出来，
+        // 否则用户配置完凭据才发现参数错了，两轮试错。
+        boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
+                || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op);
+        if (needsInstance) {
+            instanceId = requireInstance(instanceId);
+        }
+
+        InfrastructureCloudApiProperties.Credential credential = credential(p, environment);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("provider", p);
+        out.put("product", prod);
+        out.put("operation", op);
+        out.put("environment", environment == null ? "" : environment);
+        out.put("region", region);
+        if (!credential.isConfigured()) {
+            out.put("available", Boolean.FALSE);
+            out.put("code", "CLOUD_API_NOT_CONFIGURED");
+            out.put("hint", "该域的云 OpenAPI 凭据未配置（infrastructure.cloud-api." + p
+                    + ".test|prod.enabled/access-key-id/access-key-secret）；"
+                    + "未配置时本端点不发起任何云调用");
+            return out;
+        }
+        out.put("available", Boolean.TRUE);
+        Object result;
+        try {
+            result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"), limit, offset, credential);
+        } catch (IOException e) {
+            out.put("available", Boolean.TRUE);
+            out.put("code", "CLOUD_API_FAILED");
+            out.put("message", abbreviate(e.getMessage()));
+            return out;
+        }
+        out.put("result", result);
+        return out;
+    }
+
+    private Object dispatch(String provider, String product, String operation, String region,
+                            String instanceId, String virtualHost, int limit, int offset,
+                            InfrastructureCloudApiProperties.Credential credential) throws IOException {
+        if (PROVIDER_ALIYUN.equals(provider)) {
+            if ("ROCKETMQ5".equals(product)) {
+                AliyunRocketMq5OpenApiClient client = new AliyunRocketMq5OpenApiClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                if ("instances".equals(operation)) return parse(client.listInstances(limit, offset));
+                String id = requireInstance(instanceId);
+                if ("topics".equals(operation)) return parse(client.listTopics(id, limit, offset));
+                if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, limit, offset));
+            }
+            if ("AMQP".equals(product)) {
+                AliyunAmqpOpenApiClient client = new AliyunAmqpOpenApiClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                if ("instances".equals(operation)) return parse(client.listInstances(limit, offset));
+                String id = requireInstance(instanceId);
+                if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit, offset));
+                if ("queues".equals(operation)) return parse(client.listQueues(id, virtualHost, limit, offset));
+            }
+            throw new IllegalArgumentException("aliyun 不支持 product=" + product + " operation=" + operation);
+        }
+        if (PROVIDER_TENCENT.equals(provider)) {
+            if ("TROCKET".equals(product)) {
+                TencentOpenApiClient client = TencentOpenApiClient.trocket(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                if ("instances".equals(operation)) return parse(client.call("DescribeInstanceList", paging(limit, offset)));
+                String id = requireInstance(instanceId);
+                if ("topics".equals(operation)) return parse(client.call("DescribeTopicList",
+                        "{\"InstanceId\":\"" + esc(id) + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}"));
+                if ("consumer-groups".equals(operation)) return parse(client.call("DescribeConsumerGroupList",
+                        "{\"InstanceId\":\"" + esc(id) + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}"));
+            }
+            if ("CKAFKA".equals(product)) {
+                TencentOpenApiClient client = TencentOpenApiClient.ckafka(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                if ("instances".equals(operation)) return parse(client.call("DescribeInstances", paging(limit, offset)));
+                String id = requireInstance(instanceId);
+                if ("topics".equals(operation)) return parse(client.describeCkafkaTopics(id, limit, offset));
+            }
+            if ("TRABBIT".equals(product)) {
+                TencentOpenApiClient client = TencentOpenApiClient.trabbit(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                String id = requireInstance(instanceId);
+                if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, virtualHost, limit, offset));
+            }
+            throw new IllegalArgumentException("tencent 不支持 product=" + product + " operation=" + operation);
+        }
+        throw new IllegalArgumentException("provider 只能是 aliyun 或 tencent");
+    }
+
+    private InfrastructureCloudApiProperties.Credential credential(String provider, String environment) {
+        InfrastructureCloudApiProperties.DomainHolder holder = PROVIDER_ALIYUN.equals(provider)
+                ? properties.getAliyun() : properties.getTencent();
+        return holder.forEnvironment(environment);
+    }
+
+    private Object parse(String json) {
+        try {
+            return objectMapper.readValue(json, Object.class);
+        } catch (IOException e) {
+            Map<String, Object> raw = new LinkedHashMap<String, Object>();
+            raw.put("raw", abbreviate(json));
+            return raw;
+        }
+    }
+
+    private static String paging(int limit, int offset) {
+        return "{\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+    }
+
+    private static String str(Map<String, Object> args, String key) {
+        if (args == null) return null;
+        Object v = args.get(key);
+        return v == null ? null : String.valueOf(v).trim();
+    }
+
+    private static int boundedInt(Map<String, Object> args, String key, int fallback) {
+        String raw = str(args, key);
+        if (raw == null || raw.isEmpty()) return fallback;
+        int v;
+        try {
+            v = Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(key + " 必须是整数");
+        }
+        if (v < 0 || v > MAX_PAGE) {
+            throw new IllegalArgumentException(key + " 必须在 0.." + MAX_PAGE + " 之间");
+        }
+        return v;
+    }
+
+    private static String requireRegion(String region) {
+        String v = region == null ? "" : region.trim().toLowerCase(Locale.ROOT);
+        if (v.isEmpty() || !REGION.matcher(v).matches()) {
+            throw new IllegalArgumentException("region 必填，形如 cn-shanghai / ap-shanghai（小写字母数字与连字符）");
+        }
+        return v;
+    }
+
+    private static String requireInstance(String instanceId) {
+        String v = instanceId == null ? "" : instanceId.trim();
+        if (v.isEmpty() || !INSTANCE.matcher(v).matches()) {
+            throw new IllegalArgumentException("该操作需要合法 instanceId（字母数字与 ._:-，≤128）");
+        }
+        return v;
+    }
+
+    private static String esc(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String lower(String v) {
+        return v == null ? "" : v.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static String upper(String v) {
+        return v == null ? "" : v.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String abbreviate(String message) {
+        if (message == null) return "";
+        return message.length() <= 300 ? message : message.substring(0, 300) + "…";
+    }
+}

@@ -76,6 +76,11 @@ public final class TencentOpenApiClient {
         return call("DescribeRabbitMQServerlessConsumers", payload);
     }
 
+    public String describeCkafkaTopics(String instanceId, int limit, int offset) throws IOException {
+        return call("DescribeTopic", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
     public String describeCkafkaTopicDetail(String instanceId, String topicName) throws IOException {
         return call("DescribeTopicDetail", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"TopicName\":\"" + escape(topicName) + "\"}");

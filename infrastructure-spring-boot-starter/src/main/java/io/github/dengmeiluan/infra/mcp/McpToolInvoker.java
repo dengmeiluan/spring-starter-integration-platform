@@ -163,6 +163,12 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 宿主跟着改；{@code @Autowired(required=false)} 由容器对 @Bean 产物统一后置处理。
      */
     private InfrastructureRedisKeyProbeService redisKeyProbeService;
+
+    /**
+     * 云 OpenAPI 只读兜底（2026-11-27，infra_connections.cloud-api）。软注入：测试替身可不定。
+     * 未装配时该动作结构化返回 available:false（不是「工具没实现」）。
+     */
+    private io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService cloudMetadataService;
     /**
      * 2026-11-22 波14 W-J3：发布审计查询面（infra_config_center.publish-audit）。可为
      * null（核心未装配时该 @Service 不存在——REST /publish-audit 同一依赖），null 时该
@@ -241,6 +247,12 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setRedisKeyProbeService(
             InfrastructureRedisKeyProbeService redisKeyProbeService) {
         this.redisKeyProbeService = redisKeyProbeService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudMetadataService(
+            io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService cloudMetadataService) {
+        this.cloudMetadataService = cloudMetadataService;
     }
 
     /**
@@ -697,6 +709,31 @@ public class McpToolInvoker implements McpToolDispatcher {
              * （dev/qa/uat）也在 service 侧承担——prod 连接如实返回 outcome=
              * POLICY_BLOCKED，MCP 层不绕过也不重复第二套判定。
              */
+            /*
+             * 2026-11-27 云 OpenAPI 只读兜底（infra_connections.cloud-api）：
+             * 控制台不可达时用厂商 OpenAPI 拿实例/Topic/消费组/队列元数据。
+             * 只读动作族：operation ∈ availability|instances|topics|consumer-groups|queues|virtual-hosts|consumers；
+             * 凭据按 environment 取域（prod/prd → prod，其余 test），未配置结构化 available:false。
+             * 无任何写路径，也不吃 allow-write/confirm（与 redis-key-probe 同判例）。
+             */
+            if ("cloud-api".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                if (cloudMetadataService == null) {
+                    throw McpException.forbidden(
+                            "云 OpenAPI 兜底服务未装配：infrastructure.enabled=false 时不装配"
+                                    + "（InfrastructureCloudMetadataService），该动作不可用");
+                }
+                String operation = str(args, "operation");
+                if ("availability".equalsIgnoreCase(operation)) {
+                    return cloudMetadataService.availability();
+                }
+                try {
+                    return cloudMetadataService.query(
+                            str(args, "provider"), str(args, "product"), operation, args);
+                } catch (IllegalArgumentException e) {
+                    throw McpException.invalidParams(e.getMessage());
+                }
+            }
             if ("redis-key-probe".equals(action)) {
                 requirePermission(principal, CONNECTION_VIEW);
                 if (redisKeyProbeService == null) {
@@ -4960,6 +4997,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",
                 "connectionId", "key");
+        registerKnownArguments(known, "infra_connections.cloud-api",
+                "operation", "provider", "product", "region", "instanceId", "virtualHost",
+                "limit", "offset", "environment");
         // 2026-11-24：DBX 一键导入配置（只读）。默认只导出测试域行；
         // exportToken 是控制台签发的 MCP 一次性授权令牌（audience=mcp，120s）。
         registerKnownArguments(known, "infra_connections.dbx-config",
