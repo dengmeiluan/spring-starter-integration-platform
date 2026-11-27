@@ -14,7 +14,7 @@
 | 项 | 为什么没验 | 间接证据 |
 |---|---|---|
 | **正常登录态的整链交互**（登录 → 打开控制台 → 点按钮） | 仓规禁止把真实凭据写进仓库或脚本，因此自动化只用**无效 token** | 真机复验验的是**错误路径**：会话闸门渲染、确实在打宿主接口、按钮只说它能做到的事（`verify:host` 的第⑤道）。正常态由宿主自己的 E2E 覆盖，不在本仓 |
-| **真实宿主的 MCP 工具调用** | 2026-11-24 **已验**：向生产 `.env` 临时注入仅 view + `allow-write=false` 的 bootstrap key（验完即移除并重启），对生产实例跑通闭环 19/19、取消契约 3/3、测试数据面（表 7 列/4 索引/162688 行、qa↔uat 差异 1 行、消费组 Stable/2/0、TOPIC 分区 1/副本 3/19 位置）。剩余边界：**慢调用 >2s 的 ASYNC_ACCEPTED 未在真机触发**（宿主所有测试数据面均 <200ms 或快速失败），异步/取消状态机由 `McpCancellationTest` 9/9 钉住 |
+| **真实宿主的 MCP 工具调用** | 2026-11-24 **已验**：向生产 `.env` 临时注入仅 view + `allow-write=false` 的 bootstrap key（验完即移除并重启），对生产实例跑通闭环 19/19、取消契约 3/3、测试数据面（表 7 列/4 索引/162688 行、qa↔uat 差异 1 行、消费组 Stable/2/0、TOPIC 分区 1/副本 3/19 位置）。剩余边界：~~慢调用 >2s 的 ASYNC_ACCEPTED 未在真机触发~~ **已于 2026-11-27 真机触发**（2.0.278 全动作巡检：`infra_resources.topic-config` 2077ms → `ASYNC_ACCEPTED` + taskId → `tasks/get` 终态 `FAILED(reasonCode=TOOL_FAILED)`——异步状态机在真实宿主走通；底层资源属既有 4 条死链 broker，终态如实报 FAILED 而非伪超时）。取消契约仍由 `McpCancellationTest` 9/9 钉住 |
 | **本地起宿主跑中间件类 MCP** | 本机 `.env` 只有 `INFRASTRUCTURE_DATASOURCE_*`，`nacos-data-plane-instances` 的 qa/uat 全是 `${...:false}`、`nacos-sources: {}`，没有 redis/kafka 条目——**本地数据面为空是配置事实，不是能力缺失**。因此 topic 分区/消费者/redis-key 探活只能在「挂了测试数据面凭据的宿主」上验；已按底线用生产只读 key 做过一轮（见上一行），后续同口径复验须先拿到测试实例的 server-address/凭据 | `McpToolInvoker` 的 `redis-key-probe`/`detail-panels` 分支在单测里断言了装配缺失时的明确拒绝（`-32003` 说明未装配），不会假报「没数据」 |
 | **深色主题下的全部新配色** | 配色守卫量的是 token 对比度，不是实际渲染 | 对比度守卫（`designTokenContracts`）按 token 计算，与主题无关；但**"哪种颜色在暗色下真的好看"没测过** |
 | **微信 WebView 真机** | 本机无微信客户端/安卓设备，且仓规验证只用测试环境；Chromium 移动仿真（390×844）与 host 240/240 可达性已过，但 X5/iOS WebView 的字体缩放、安全区、`visualViewport` 差异未实测 | 布局用 `100dvh/safe-area` 与 `-webkit-text-size-adjust` 的静态守卫；微信内仍需按同一组判据人工复验 |
