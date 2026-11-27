@@ -123,11 +123,17 @@ test('child table wires resize handles on both branches with controlled width', 
   // 拖拽中直改 th 宽（子表无 colgroup，ellipsis→fixed 布局下 th 宽=列宽），松手 setColWidths+storage（受控闭环）
   assert.ok(normalizedHook.includes("th.style.width = `${clampPanelColWidth(startWidth + (move.clientX - startX))}px`;"));
   assert.ok(normalizedHook.includes('setColWidths(next);'));
-  // 双击表头清该列记忆
-  assert.ok(src.includes('onDoubleClick: () => resetPanelColumnWidth?.(widthKey)'));
-  // 两分支（跳转列+普通列）都带 width 受控+resize 手柄
+  // 2026-11-27 收编：双击/Home 复位挂在可见手柄上（旧 th 热区的 onDoubleClick 退场）
+  assert.ok(src.includes('onNudge={() => resetPanelColumnWidth?.(widthKey)}'));
+  assert.ok(src.includes("event.key === 'Home'"));
+  // 两分支（跳转列+普通列）都带 width 受控 + data-resizable 锚（让位机制按列序收集）
   assert.equal(src.split('width: colWidths?.[widthKey],').length - 1, 2);
+  assert.equal(src.split("'data-resizable': widthKey,").length - 1, 1);
   assert.equal(src.split('onHeaderCell: () => resizeHeaderProps,').length - 1, 2);
+  // 可见手柄 + 让位提交（与列表同一语言）
+  assert.ok(src.includes('<HeaderResizeGrip'));
+  assert.ok(src.includes('beginTableColumnResize({'));
+  assert.ok(src.includes('yieldedPanelWidths({'));
 });
 
 test('resize handle css sits on panel th without breaking sticky head', () => {
@@ -190,7 +196,7 @@ test('panel renderer exposes onCopy and guards placeholder values', () => {
   assert.ok(normalized.includes(
     '<KvTable section={section} onCopy={onCopy} sparklineOf={sparklineOf} />'));
   assert.ok(normalized.includes(
-    '<ChildTable section={section} panelKind={panelKind} onCopy={onCopy} onNavigate={onNavigate} colWidths={colWidths} startPanelColumnResize={startPanelColumnResize} resetPanelColumnWidth={resetPanelColumnWidth} />'));
+    '<ChildTable section={section} panelKind={panelKind} onCopy={onCopy} onNavigate={onNavigate} colWidths={colWidths} setColumnWidths={setColumnWidths} resetPanelColumnWidth={resetPanelColumnWidth} />'));
 });
 
 test('resource page injects copySafeIdentifier into panels', () => {

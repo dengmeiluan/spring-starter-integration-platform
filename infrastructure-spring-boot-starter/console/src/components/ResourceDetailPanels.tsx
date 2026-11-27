@@ -25,11 +25,16 @@ import {
 import {
   barValueOf,
   compareCellValues,
+  PANEL_COL_MAX_WIDTH,
+  PANEL_COL_MIN_WIDTH,
   PANEL_COL_WIDTHS_STORAGE_KEY,
   panelWidthKey,
   storageSplitOf,
   StorageSplit,
 } from '../features/resource-locator/panelTableView';
+import { HeaderResizeGrip } from './table/HeaderResizeGrip';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { yieldedPanelWidths } from '../utils/panelColumnYield';
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
 import { useColumnWidths } from '../hooks/useColumnWidths';
 
@@ -162,7 +167,7 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
   // 会话内趋势语义，抽屉关闭/刷新页面即从零积累）。TTL 与手动刷新统一在此采样。
   const historyRef = useRef<SparklineHistory>(new Map());
   // 第四十七轮：子表列宽记忆（同类型面板共享，资源无关）
-  const { colWidths, startColumnResize: startPanelColumnResize, resetColumnWidth: resetPanelColumnWidth } = useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY);
+  const { colWidths, resetColumnWidth: resetPanelColumnWidth, setColumnWidths } = useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY);
   // W3：分节收起记忆（默认全展开；坏存量/无 localStorage 静默回展开）
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(readCollapsedPanelSections);
   const togglePanelSection = useCallback((storageKey: string) => {
@@ -353,7 +358,7 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
           onNavigate={onNavigate}
           sparklineOf={sparklineOf}
           colWidths={colWidths}
-          startPanelColumnResize={startPanelColumnResize}
+          setColumnWidths={setColumnWidths}
           resetPanelColumnWidth={resetPanelColumnWidth}
         />
       )) : null}
@@ -541,7 +546,7 @@ function PanelSection({
   onNavigate,
   sparklineOf,
   colWidths,
-  startPanelColumnResize,
+  setColumnWidths,
   resetPanelColumnWidth,
 }: {
   section: InfrastructureResourcePanelSectionVO;
@@ -553,7 +558,7 @@ function PanelSection({
   onNavigate?: (resourceName: string, resourceType: string) => void;
   sparklineOf?: (label: string) => number[];
   colWidths?: Record<string, number>;
-  startPanelColumnResize?: (event: React.MouseEvent<HTMLTableCellElement>, widthKey: string) => void;
+  setColumnWidths?: (next: Record<string, number>) => void;
   resetPanelColumnWidth?: (widthKey: string) => void;
 }) {
   return (
@@ -591,7 +596,7 @@ function PanelSection({
             onCopy={onCopy}
             onNavigate={onNavigate}
             colWidths={colWidths}
-            startPanelColumnResize={startPanelColumnResize}
+            setColumnWidths={setColumnWidths}
             resetPanelColumnWidth={resetPanelColumnWidth}
           />
         ) : null}
@@ -795,7 +800,7 @@ function ChildTable({
   onCopy,
   onNavigate,
   colWidths,
-  startPanelColumnResize,
+  setColumnWidths,
   resetPanelColumnWidth,
 }: {
   section: InfrastructureResourcePanelSectionVO;
@@ -803,7 +808,7 @@ function ChildTable({
   onCopy?: (value: string, label: string) => void;
   onNavigate?: (resourceName: string, resourceType: string) => void;
   colWidths?: Record<string, number>;
-  startPanelColumnResize?: (event: React.MouseEvent<HTMLTableCellElement>, widthKey: string) => void;
+  setColumnWidths?: (next: Record<string, number>) => void;
   resetPanelColumnWidth?: (widthKey: string) => void;
 }) {
   const columns = section.columns || [];
@@ -882,17 +887,73 @@ function ChildTable({
         return { ...record, __row: rowIndex };
       })}
       columns={columns.map((title, columnIndex) => {
-        // 第四十七轮：列宽拖拽记忆（widthKey 同类型面板共享；双击表头清该列）
+        /*
+         * 2026-11-27 遗留拖宽面收编：抽屉子表并入共享表头语言——可见手柄
+         * （HeaderResizeGrip）+「右侧让位」（yieldResizeWidths，经 yieldedPanelWidths）
+         * + ←/→ ±8/Shift ±24/Home 复位；旧的 8px 隐形热区与「只改本列」语义退场。
+         */
         const widthKey = panelWidthKey(panelKind, section.key, columnIndex);
+        const columnKeys = columns.map((_, i) => panelWidthKey(panelKind, section.key, i));
+        const commitYielded = (index: number, px: number, from: HTMLElement | null) => {
+          const row = from?.parentElement;
+          const measured = row
+            ? [...row.children].map((cell) => Math.round((cell as HTMLElement).getBoundingClientRect().width))
+            : [];
+          const widths = columnKeys.map((key, i) => colWidths?.[key] ?? measured[i] ?? 120);
+          const { next, changed } = yieldedPanelWidths({
+            keys: columnKeys,
+            widths,
+            index,
+            px,
+            min: PANEL_COL_MIN_WIDTH,
+            max: PANEL_COL_MAX_WIDTH,
+          });
+          if (changed) {
+            setColumnWidths?.(next);
+          }
+        };
+        const titleWithGrip = (
+          <span className="ant-col-title-wrap">
+            {title}
+            <HeaderResizeGrip
+              label={title}
+              min={PANEL_COL_MIN_WIDTH}
+              max={PANEL_COL_MAX_WIDTH}
+              defaultWidth={colWidths?.[widthKey] ?? 120}
+              onMouseDown={(event) => beginTableColumnResize({
+                event,
+                key: widthKey,
+                baseWidth: colWidths?.[widthKey] ?? 120,
+                minWidth: PANEL_COL_MIN_WIDTH,
+                maxWidth: PANEL_COL_MAX_WIDTH,
+                onCommit: (widths) => setColumnWidths?.(widths),
+              })}
+              onNudge={() => resetPanelColumnWidth?.(widthKey)}
+              onKeyDown={(event) => {
+                const cell = (event.currentTarget as HTMLElement).closest('th');
+                if (event.key === 'Home') {
+                  event.preventDefault();
+                  resetPanelColumnWidth?.(widthKey);
+                  return;
+                }
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+                  return;
+                }
+                event.preventDefault();
+                const base = cell
+                  ? Math.round(cell.getBoundingClientRect().width)
+                  : colWidths?.[widthKey] ?? 120;
+                const step = event.shiftKey ? 24 : 8;
+                commitYielded(columnIndex, base + (event.key === 'ArrowRight' ? step : -step), cell);
+              }}
+            />
+          </span>
+        );
         const resizeHeaderProps = {
           'data-panel-resizable': widthKey,
-          onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => {
-            if (startPanelColumnResize) {
-              startPanelColumnResize(event, widthKey);
-            }
-          },
-          onDoubleClick: () => resetPanelColumnWidth?.(widthKey),
-        };
+          // beginTableColumnResize 以 data-resizable 收集列序/量宽（与列表同一机制）。
+          'data-resizable': widthKey,
+        } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>;
         const navTarget = onNavigate
           ? PANEL_NAV_TARGETS[panelKind]?.[section.key]
           : undefined;
@@ -916,7 +977,7 @@ function ChildTable({
           const go = onNavigate;
           const target = navTarget;
           return {
-            title,
+            title: titleWithGrip,
             dataIndex: `c${columnIndex}`,
             key: `c${columnIndex}`,
             ellipsis: true,
@@ -943,7 +1004,7 @@ function ChildTable({
         }
         const barMax = barMaxByColumn.get(columnIndex);
         return {
-          title,
+          title: titleWithGrip,
           dataIndex: `c${columnIndex}`,
           key: `c${columnIndex}`,
           ellipsis: true,

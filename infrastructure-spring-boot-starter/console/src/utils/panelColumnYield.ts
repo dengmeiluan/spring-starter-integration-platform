@@ -1,0 +1,41 @@
+import { yieldResizeWidths } from './columnResizeYield.ts';
+
+/**
+ * 面板/抽屉子表的「按列序让位」列宽提交（2026-11-27 遗留拖宽面收编）。
+ *
+ * `useColumnWidths` 的记忆是 **key→px 的无序 map**（同 panelKind 跨 section 共享），
+ * 而统一拖拽语义（向右只压右邻、左邻不动、总宽守常）需要列序。本函数把
+ * keys+widths+index+px 映射进 `yieldResizeWidths`，产出「只含本次真正变化列」的
+ * 增量 map——宿主把它并进 hook 即可，未变化的列不写回（不污染其他 section 的偏好）。
+ */
+export interface YieldedPanelWidths {
+  next: Record<string, number>;
+  changed: boolean;
+}
+
+export function yieldedPanelWidths(options: {
+  keys: readonly string[];
+  /** 与 keys 同序的当前宽（缺省列由宿主先补默认值）。 */
+  widths: readonly number[];
+  index: number;
+  px: number;
+  min?: number;
+  max?: number;
+}): YieldedPanelWidths {
+  const { keys, widths, index, px, min = 40, max = 1200 } = options;
+  if (index < 0 || index >= keys.length) {
+    return { next: {}, changed: false };
+  }
+  const columns = keys.map((key, i) => ({ key, width: widths[i] ?? 120, min, max }));
+  const yielded = yieldResizeWidths(columns, index, px);
+  const next: Record<string, number> = {};
+  let changed = false;
+  yielded.forEach((column, i) => {
+    const rounded = Math.min(max, Math.max(min, Math.round(column.width)));
+    if (rounded !== Math.round(columns[i].width)) {
+      next[column.key] = rounded;
+      changed = true;
+    }
+  });
+  return { next, changed };
+}

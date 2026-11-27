@@ -70,6 +70,18 @@ export function useColumnWidths(storageKey: string) {
     }
   }, [storageKey]);
 
+  /** 批量并入（2026-11-27 右侧让位提交：一次写入本列+让位列，只写真正变化的键）。 */
+  const setColumnWidths = useCallback((next: Record<string, number>) => {
+    const merged = { ...colWidthsRef.current, ...next };
+    colWidthsRef.current = merged;
+    setColWidths(merged);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(merged));
+    } catch {
+      /* 非浏览器环境/隐私模式 */
+    }
+  }, [storageKey]);
+
   /** 键盘调宽（2026-11-21 R168 可达性补齐）：当前渲染宽 ± 步长，钳制与鼠标拖拽
    *  同界（clampPanelColWidth），落 storage 与 onUp 同一持久化路径——调用方只管
    *  给「当前宽 + delta」（默认宽由 widthOf 在组件层算），Home 复位走 resetColumnWidth。 */
@@ -89,5 +101,5 @@ export function useColumnWidths(storageKey: string) {
     [storageKey],
   );
 
-  return { colWidths, startColumnResize, resetColumnWidth, nudgeColumnWidth };
+  return { colWidths, startColumnResize, resetColumnWidth, nudgeColumnWidth, setColumnWidths };
 }

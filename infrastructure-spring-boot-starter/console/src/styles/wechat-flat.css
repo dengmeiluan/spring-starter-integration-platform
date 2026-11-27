@@ -622,6 +622,7 @@ body .infra-console-shell .ant-btn-default:hover {
 }
 /* 表头排序指示器位置统一（SortCaret 单源「标题后随」）：antd 默认 space-between 把
    sorter 推到列右缘、视觉上贴着右邻列标题；shrink-wrap + 自动外边距贴标题（右对齐列贴右）。 */
+/* 手柄挂「标题尾部」而非列右缘：冻结列右缘被相邻滚动表头覆盖（elementFromPoint 不可达），贴边即成不可点的假手柄——2026-11-27 实测回退，勿再优化到 right:0 的 th 锚点。 */
 body .infra-console-shell .ant-table-column-sorters, body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorters, body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorters { width: max-content; max-width: 100%; flex: 0 0 auto; justify-content: flex-start; gap: 4px; margin-inline: 0 auto; }
 body .infra-console-shell .ant-table-column-sorters > .ant-table-column-title, body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorters > .ant-table-column-title, body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorters > .ant-table-column-title { flex: 0 1 auto; }
 body .infra-console-shell .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters, body .infrastructure-drawer .ant-drawer-body .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters, body .infra-resource-drawer .ant-drawer-body .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters { margin-inline: auto 0; justify-content: flex-end; }
@@ -633,13 +634,13 @@ body .infra-console-shell .config-center-list-head { min-height: 40px; align-ite
 /* antd 自带 colorTextSecondary（98/103/110）差一档——表头同角色必须同令牌。 */
 body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell, body .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell, body .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
 /* 列宽可拖可见性：自定义网格有悬停中线手柄，antd 仅隐形 8px 热区——补悬停右缘线。 */
-body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
+body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infrastructure-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-resource-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column)::after { content: ''; position: absolute; top: 10px; bottom: 10px; right: 0; width: 2px; border-radius: var(--infra-radius-sm); background: transparent; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column):hover::after { background: var(--qh-border); }
 /* 表头右缘可见手柄（antd 表统一到自定义表的可见手柄语言；冻结列靠它才可拖） */
-body .infra-console-shell .ant-col-resize-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
+body .infra-console-shell .ant-col-resize-grip, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
 /* 手柄键盘可达（与自定义表 cc/mcp/sources 手柄同判例）：焦点必须有可见描边。 */
-body .infra-console-shell .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
+body .infra-console-shell .ant-col-resize-grip:focus-visible, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
 
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);
