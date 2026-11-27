@@ -2457,3 +2457,9 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   状态点文字冗余（亮 24/暗 21 个全部有文字）、发丝线普查（装饰性仅存档）、几何对齐（控件中心/chip 高/行尾簇/列左缘无漂移）。
 - 键盘与目标尺寸审计（当前构建）：**28/28 通过**（含 pipeline 新页）——每页聚焦控件只有一条边
   （focus 环 spread=1 单一绘制）、可点目标 ≥24px 无小目标、可见按钮全部可 Tab 到。
+- 抽屉「实时（云 OpenAPI）」卡（34/34 门禁未覆盖的新表，线上真机量测）：表头
+  `fontSize=12px / weight=600 / height=36px / color=rgb(95,99,104)`——与抽屉子表紧凑档契约一致。
+- MCP 时延分布审计（46 动作清扫）：除 `topic-config` 2077ms 外全部 ≤1749ms（unified-search 1030ms、
+  search-content 1749ms）。`topic-config` 的 2077ms 是 **ASYNC_ACCEPTED 回执本身**的墙钟（预算 2000ms
+  + 处理开销）；其后台结果为 `FAILED / reasonCode=TOOL_FAILED / retryAfterMs=0`——这是所选 TOPIC 的
+  配置面不可达的**诚实业务失败**（有可枚举码、无 SQL），不是续传断路；客户端应换样本或修源，不要原样重试。
