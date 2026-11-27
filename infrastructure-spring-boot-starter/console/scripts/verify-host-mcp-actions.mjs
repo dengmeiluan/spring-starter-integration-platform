@@ -190,13 +190,19 @@ for (const [tool, action, args, kind] of CASES) {
    * **设计内行为**（用户口径：>2s 转异步而不是阻塞），不是失败——记 PASS 并标 async。
    */
   const asyncAccepted = outcome.code === -32004 || /ASYNC_ACCEPTED/i.test(message);
+  /*
+   * 时间断言（2026-11-27，用户硬指标「MCP 一个接口 2 秒内友好返回」）：
+   * 同步读动作 >2s 即 FAIL（异步出口 -32004 是合规路径，另计）；写动作的拒绝是毫秒级，
+   * 同样受预算约束。
+   */
+  const withinBudget = outcome.ms <= 2000;
   let ok;
   if (kind === WRITE) {
-    ok = denied || outcome.code === -32602 || outcome.code === -32003;
+    ok = (denied || outcome.code === -32602 || outcome.code === -32003) && withinBudget;
   } else if (asyncAccepted) {
     ok = true;
   } else {
-    ok = outcome.code === null ? !outcome.isError : honest;
+    ok = (outcome.code === null ? !outcome.isError : honest) && withinBudget;
   }
   if (/ACTION_UNSUPPORTED/i.test(message)) ok = false;
   const tag = asyncAccepted ? ' · async' : '';

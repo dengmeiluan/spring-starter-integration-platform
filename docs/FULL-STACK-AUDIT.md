@@ -1843,6 +1843,9 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **排障两课（均已固化为注释）**：①巡检脚本漏把 `action` 放进 arguments → 24 条
   `ACTION_UNSUPPORTED: <tool>.null`，**curl 单发立刻证伪服务端问题**（教训：先怀疑探针）；
   ②`requestsPerMinute=30` 的 VIEWER key 会被 ~45 次调用打爆（-32029）——巡检用 OPERATOR 档。
+- **时间断言（2026-11-27 补）**：同步读动作/写拒绝必须 **≤2000ms**（`-32004` 异步是合规
+  出口）。46/46 通过；`topic-config` 2050ms 如实走 async。**负控**：阈值压到 100ms →
+  9 条 FAIL，恢复 2000ms → 46/46（断言确实在评估）。
 
 **定义端点 15s 复用（2.0.262 线上 `20261127.103906-fbdc7d1` · 2026-11-27 10:4x）**
 
