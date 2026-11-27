@@ -182,6 +182,58 @@ try {
     const ok = Boolean(response) && response.status() < 400 && ms <= BUDGET;
     record(`API ${label}`, ok, response ? `${ms}ms HTTP ${response.status()}` : '请求失败');
   }
+
+  /*
+   * 详情 API 也进接口级 2s（2026-11-27）：用户口径「包括详情…的数据加载」。
+   * 这三条是抽屉里真实会走、且后两条读中间件的端点——先查一次拿坐标，再逐条计时。
+   */
+  const timed = async (label, method, url, data) => {
+    const t0 = Date.now();
+    const response = await context.request.fetch(url, {
+      method,
+      headers: { ...authHeaders, ...(data ? { 'content-type': 'application/json' } : {}) },
+      data,
+      failOnStatusCode: false,
+      timeout: BUDGET * 4,
+    }).catch(() => null);
+    const ms = Date.now() - t0;
+    const ok = Boolean(response) && response.status() < 400 && ms <= BUDGET;
+    record(`API ${label}`, ok, response ? `${ms}ms HTTP ${response.status()}` : '请求失败');
+    return response;
+  };
+  const searchResp = await context.request.fetch(`${apiBase}/resource-locator/search`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'content-type': 'application/json' },
+    data: { keyword: '', resourceTypes: ['TOPIC'], pageSize: 1, pageNum: 1 },
+    failOnStatusCode: false,
+    timeout: BUDGET * 4,
+  }).catch(() => null);
+  let resourceKey = null;
+  if (searchResp && searchResp.status() < 400) {
+    const body = await searchResp.json().catch(() => null);
+    resourceKey = body?.data?.records?.[0]?.resourceKey ?? null;
+  }
+  if (resourceKey) {
+    await timed('资源详情 get', 'GET', `${apiBase}/resource-locator/${encodeURIComponent(resourceKey)}`);
+    await timed('元信息 detail-panels', 'GET', `${apiBase}/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`);
+  } else {
+    record('资源详情 get', false, '检索未返回可计价资源（数据面为空）');
+  }
+  const listResp = await context.request.fetch(`${apiBase}/config-center/configs?namespaceId=qa&pageSize=5&pageNum=1`, {
+    method: 'GET', headers: authHeaders, failOnStatusCode: false, timeout: BUDGET * 4,
+  }).catch(() => null);
+  let configRef = null;
+  if (listResp && listResp.status() < 400) {
+    const body = await listResp.json().catch(() => null);
+    configRef = body?.data?.records?.[0] ?? null;
+  }
+  if (configRef?.dataId) {
+    const query = new URLSearchParams({ namespaceId: 'qa', dataId: configRef.dataId });
+    if (configRef.group) query.set('group', configRef.group);
+    await timed('配置原文', 'GET', `${apiBase}/config-center/config?${query.toString()}`);
+  } else {
+    record('配置原文', false, 'qa 命名空间无可计价配置（数据面为空）');
+  }
   await context.close();
 } finally {
   await browser.close();

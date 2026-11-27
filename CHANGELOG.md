@@ -12,6 +12,8 @@
   契约 `detailRequestCancelContract` 扩到 **6 条**。console 2612/0/1、tsc 0、lint 0。
 - 排障：契约解析器只支持单内联 params，双参 `(params, options)` 会被误并入——改成
   `params.signal` 后既满足守卫也让「传了 signal 却静默丢」这类缺陷继续被抓住。
+- **生产门禁 20→23**：接口级再纳入详情三条——资源详情 get **84ms**、元信息
+  detail-panels **168ms**、配置原文 **36ms**（全部 HTTP 200 / ≤2s）。
 
 ### 修复（2.0.259 表头排序四面统一 + 健康列回读缺陷 · 2026-11-27）
 
