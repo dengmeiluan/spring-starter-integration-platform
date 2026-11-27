@@ -1977,3 +1977,27 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   回执必须经 `tasks/get` 轮询到终态（SUCCEEDED，或带 `reasonCode` 的 FAILED），
   不得停留在 RUNNING 或只看回执判过。
 - **配套**：verify:prod-pages 30 项（新增 390 移动档详情抽屉 357ms）；DBX 8/8、partner 7/7。
+
+**配置写权限对签发 key 不可达（2.0.266 · 线上 `20261127.115914`，2026-11-27 12:0x）**
+
+- **怎么发现的**：本轮做「写拒绝第二种形态」负控（confirm 齐全 + allow-write=false）时，
+  按授权集合造了一把**显式授予 `infra:config:write`** 的观察 key——结果 publish 仍回
+  `-32003 写操作未授权（该 API-key allow-write=false）`。读代码定位：
+  `allowWrite` 由 `McpKeyPermissions.WRITE_PERMISSIONS` 派生，白名单只有连接/资源的四个串
+  （config / refresh × 2），**配置中心的 `infra:config:write` 漏收**——store key 无论怎么授，
+  三写动作（publish/delete/rollback）都先被 `requireWrite` 挡死，属于「能力列表上有、
+  实际不可达」的闭环缺口（正是用户要的「MCP 能力全链路打通」反面）。
+- **修法**：白名单补入 `infra:config:write`。不放宽任何动作：三写动作仍各自
+  `requirePermission(infra:config:write)`、命名空间作用域、`confirm=true` 全在；
+  生产发布开关 `allow-publish-production` 不变；MCP 面生产写硬禁令不受影响。
+- **生产实测（签发 key、**零写入**）**：
+  - 修前：`session.allowWrite=false`；`publish-config(confirm)` → `-32003 allow-write=false`；
+  - 修后：同一 key `session.allowWrite=true`；`publish-config(confirm)` → **`-32602 baseMd5 必填`**
+    （已越过写总闸与域权限，停在参数校验，不产生写入）；
+    `connections.refresh(confirm)` → **`-32003 缺少权限 infra:connection:refresh`**
+    （逐动作权限仍在，且错误文案与 allow-write 门可区分）；
+  - **负控**：另签只读 key（仅 `infra:config:view`）→ `allowWrite=false`，
+    `publish` 仍回 `-32003 allow-write=false`——修复没有把只读 key 打开。
+- **构建证据**：聚焦测试 37/0（含 `configWritePermissionGrantsAllowWrite`）；
+  后端全量 **4741/0/0/0**；jar `BOOT-INF`=0；从 nexus 重新解析 2.0.266 后 `javap`
+  复核 `McpKeyPermissions` 常量池含 5 个写权限串。临时 key 三把（nw1/nw2/nw3）全部撤销。
