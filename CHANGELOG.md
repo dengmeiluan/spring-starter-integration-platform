@@ -3,7 +3,7 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 界面（资源中心对账明细默认收起 · 2026-11-27）
+### 界面（2.0.268 资源中心对账明细默认收起 · 2026-11-27）
 
 - 首行内容 top 生产实测 **405px**，其中 48px 是「扫描对账」明细带。明细收起、
   摘要 chip（「N 个不一致 / M 来源」）常驻；点击 chip 或 Enter/Space 展开（aria-expanded），
