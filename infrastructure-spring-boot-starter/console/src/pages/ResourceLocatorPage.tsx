@@ -314,6 +314,11 @@ export default function ResourceLocatorPage() {
   /* 2026-11-26：对账明细默认只露 6 个条（144px → ~48px，给表格让高），
      其余折叠成一颗「展开其余 N 个」——摘要读数仍在目录观测带里（36 个不一致）。 */
   const [reconcileExpanded, setReconcileExpanded] = useState(false);
+  /* 2026-11-27：整条对账明细默认**收起**（48px → 0）——生产实测首行 top 405px，
+     其中 48px 是这条明细带；摘要（「N 个不一致 / M 来源」）本就在目录观测带里常驻，
+     明细改由点击摘要 chip 展开（aria-expanded 可读，键盘 Enter/Space 同权）。
+     信息不丢：不一致的计数与三元组悬停仍在摘要上，明细只是一次点击之遥。 */
+  const [reconcileStripOpen, setReconcileStripOpen] = useState(false);
   const RECONCILE_COLLAPSED_ROWS = 6;
   // Task 14：搜索框组件化（共享 SearchBox）——关键词草稿/300ms 防抖/建议防抖与取消/斜杠聚焦/
   // Escape 守卫全部内建；页面只保留两个接线：onDebouncedChange=applyKeyword（关键词变化
@@ -4511,11 +4516,24 @@ const readoutHints = {
               >
                 <span
                   className="infra-member-histogram-bucket"
+                  role={inconsistent.length ? 'button' : undefined}
                   tabIndex={0}
                   aria-label={inconsistent.length
-                    ? `扫描对账：${inconsistent.length} 个来源不一致`
+                    ? `扫描对账：${inconsistent.length} 个来源不一致，${reconcileStripOpen ? '收起' : '展开'}明细`
                     : '扫描对账：全部一致'}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  aria-expanded={inconsistent.length ? reconcileStripOpen : undefined}
+                  onClick={inconsistent.length ? () => setReconcileStripOpen((current) => !current) : undefined}
+                  onKeyDown={inconsistent.length ? (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setReconcileStripOpen((current) => !current);
+                    }
+                  } : undefined}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    cursor: inconsistent.length ? 'pointer' : 'default',
+                    background: 'transparent', border: 0, padding: 0, font: 'inherit', color: 'inherit',
+                  }}
                 >
                   <span style={{ color: 'var(--qh-text-secondary)' }}>扫描对账</span>
                   {inconsistent.length ? (
@@ -4524,7 +4542,10 @@ const readoutHints = {
                         {inconsistent.length} 个不一致
                       </span>
                       <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-tertiary)' }}>
-                        /{sourceReconcileRows.length} 来源（悬停看三元组）
+                        /{sourceReconcileRows.length} 来源
+                      </span>
+                      <span aria-hidden="true" style={{ color: 'var(--qh-text-tertiary)' }}>
+                        {reconcileStripOpen ? '▴ 收起明细' : '▾ 展开明细'}
                       </span>
                     </>
                   ) : (
@@ -4538,8 +4559,9 @@ const readoutHints = {
           })() : null}
         </div>
       ) : null}
-      {/* 对账不一致来源行（差值非零标红——任务4 的主读数；全部一致时不渲染） */}
-      {sourceReconcileRows && sourceReconcileRows.some((row) => row.inconsistent) ? (
+      {/* 对账不一致来源行（差值非零标红——任务4 的主读数；全部一致时不渲染）。
+          2026-11-27 起默认收起：摘要 chip 常驻（N 个不一致），点击/Enter 展开本条明细。 */}
+      {reconcileStripOpen && sourceReconcileRows && sourceReconcileRows.some((row) => row.inconsistent) ? (
         <div
           className="infra-reconcile-strip"
           aria-label="扫描与目录计数不一致的来源"
