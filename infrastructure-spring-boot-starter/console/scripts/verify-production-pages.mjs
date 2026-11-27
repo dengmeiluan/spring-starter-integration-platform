@@ -297,6 +297,62 @@ try {
   await mobile.close();
 
   /*
+   * 接入链路两张用户清单（2.0.293）：真实点击「不可达（N）」→ 计数/行数在 2s 内收敛到 N，
+   * 再点复原。只换文案不换表体、或点不动都记失败。
+   */
+  await page.goto(`${BASE}?pl=${Date.now()}#/pipeline`, { waitUntil: 'domcontentloaded' });
+  let pipelineReady = false;
+  for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+    pipelineReady = await page.evaluate(() => document.querySelectorAll('[aria-label="五段链路漏斗"] > button').length === 5
+      && document.querySelectorAll('tbody tr.ant-table-row').length > 0).catch(() => false);
+    if (pipelineReady) break;
+    await page.waitForTimeout(50);
+  }
+  const presetN = pipelineReady ? await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.pipeline-toolbar button')]
+      .find((b) => /^不可达（\d+）/.test(b.textContent || ''));
+    if (!btn) return -1;
+    return Number(/（(\d+)）/.exec(btn.textContent)[1]);
+  }).catch(() => -1) : -1;
+  if (!pipelineReady || presetN < 0) {
+    record('接入链路清单「不可达」', false, pipelineReady ? '按钮未渲染' : '页面未就绪');
+  } else {
+    const listStarted = Date.now();
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('.pipeline-toolbar button')]
+        .find((b) => /^不可达（\d+）/.test(b.textContent || ''));
+      btn.click();
+    });
+    let listMs = -1;
+    let listDetail = '';
+    for (let i = 0; i < BUDGET / 50; i += 1) {
+      const state = await page.evaluate(() => {
+        const toolbar = document.querySelector('.pipeline-toolbar');
+        const text = toolbar?.innerText || '';
+        const shown = Number((text.match(/显示 (\d+) \//) || [])[1] ?? -1);
+        const rows = document.querySelectorAll('tbody tr.ant-table-row').length;
+        const active = Boolean([...document.querySelectorAll('.pipeline-toolbar button.ant-btn-primary')]
+          .find((b) => /^不可达/.test(b.textContent || '')));
+        return { shown, rows, active };
+      }).catch(() => ({ shown: -1, rows: 0, active: false }));
+      if (state.active && state.shown === presetN && (presetN === 0 || state.rows > 0)) {
+        listMs = Date.now() - listStarted;
+        listDetail = `shown=${state.shown} rows=${state.rows} n=${presetN}`;
+        break;
+      }
+      await page.waitForTimeout(50);
+    }
+    record('接入链路清单「不可达」≤2s', listMs >= 0 && listMs <= BUDGET,
+      listMs < 0 ? '筛选后计数/行未收敛' : `${listMs}ms · ${listDetail}`);
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('.pipeline-toolbar button.ant-btn-primary')]
+        .find((b) => /^不可达/.test(b.textContent || ''));
+      if (btn) btn.click();
+    }).catch(() => {});
+    await page.waitForTimeout(200);
+  }
+
+  /*
    * 来源页「刷新陈旧」真实点击（2026-11-27 补齐 VERIFICATION-GAPS 遗留项）：
    * 该入口是 Popconfirm 两步（按钮 → 「开始刷新」），点完必须有可见反馈（NoticeHost
    * 的 [role=status]，不是 antd message 类名）且**生产来源永不被触发**。服务端回执
