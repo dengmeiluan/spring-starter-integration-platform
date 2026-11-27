@@ -2011,3 +2011,30 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   - 生产**在飞取消**实测：ROCKETMQ `topic-config` → `-32004 taskId` →
     `notifications/cancelled` **HTTP 202 / 23ms** → `tasks/get` **CANCELLED / 92ms**
     （此前该门禁因「全部 ≤2s 无异步可取消」记 SKIP，本轮强制慢调用补齐）；
+
+**表头操作统一续轮 XIII（2.0.267 · 2026-11-27 键盘/焦点/默认宽单源）**
+
+- **手柄单组件**：`HeaderResizeGrip` 收成薄测量层（只管量宿主 th 实物宽），ARIA/文案/
+  键盘/焦点语义全部委托 `ColumnResizeHandle`——六个可调表面真正同一组件；`keyboardHint`
+  两档文案删除（来源页曾独有键盘提示，其余五个同能力却不标）。
+- **键盘一套语义**：表头一律 ←/→ ±8、Shift ±24、Home 复位（MCP 三表原 16/48、两 antd
+  页 th 原 32/96 均并入）；手柄键盘 `stopPropagation`——th 自身也有方向键调宽单口，
+  不阻断会双触发（"+8 变 +32" 根因之一）；两 antd 页 th 方向键改走**偏好空间**让位提交
+  （`applyColumnPreference`），宽屏填充不二次叠加。
+- **真缺陷：拖拽后整表等宽化**：`beginTableColumnResize` 松手同步清内联 col 宽，会把
+  React 同一提交里刚写的 colgroup 宽一起擦掉——antd 测量行随后按**内容宽**上报，未操作列
+  被拉成 132×5（实测 100/164/180/150/64 → 132×5，5 秒仍不收敛）。改为不清、交 React
+  覆盖（内联与提交值同源）；拖后 [371,48,100,164,180,150,64] 精确稳定。
+- **真缺陷：资源表默认列宽双源**：`RESOURCE_DEFAULT_COLUMNS`（240/150/170…）与装配层
+  字面量（220/110/120…）不一致，且漏登记「成员数」——首次键盘按偏好表算基宽，未操作列
+  整表跳变（实测 name 230→248、physicalResourceCount 91→120）。注册表对齐装配现值并补
+  成员数；装配层改 `widthFor` 从注册表取默认（20 处字面量收口）。
+- **aria 跟随实物**：`aria-valuenow` 由 ResizeObserver 跟随 th（宽屏填充/收缩在 React
+  提交后还会由布局回写列宽，实测滞后 33px）。
+- **门禁（补漏检）**：`verify:col-resize` 扩到 **27 项**——5 表面新增「聚焦可达 →
+  → +8/右邻 −8 → Shift→ +24/右邻 −24 → Home 回初始」与 aria 一致断言；方向判据新增
+  `others=0`（未操作列零位移，防等宽化回归）；`--self-test` 增「等宽化形状必须判红」。
+  实测 27/27 + SELF-TEST PASS。
+- **实测**：console 2618/0、tsc 0、build 绿；keyboard-targets 24/24、pages-render 36/36
+  （8899 被外来服务占用的假红场景，`PREVIEW_PORT=8897` 口径复跑）、all-elements 40/40、
+  prefs 全绿；样式基线 +2（grip focus-visible）、连接页行数预算 3640→3660（随本评审）。

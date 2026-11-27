@@ -1063,7 +1063,7 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
   assert.match(source, /providerTypeLabel\(location\.providerType\)/);
   // 列表产品列同译（与详情一致）；第三十三轮 width 字面量升级 widthOf 覆写
   // 深拆：列表列在 resourceColumns.tsx，列断言读该模块源。
-  assert.match(cols, /title: '产品', dataIndex: 'productType', width: widthOf\(\{ key: 'productType', width: 120 \}, tablePrefs\.widths\)/);
+  assert.match(cols, /title: '产品', dataIndex: 'productType', width: widthFor\('productType', 120\)/);
   // 二百四十四批：产品列接 HitSegments（结果内查找逐格 <mark>），标签仍走 label 函数。
   // 坐标台（2026-11-13）曾改纯文字（.infra-resource-kind）；2026-11-19 刀1立法
   // 「分类档=身份可上色」后产品升为 SemanticTag（productFamilyTone，与连接中心
@@ -1234,7 +1234,7 @@ test('第三十三轮：资源页列宽拖拽上量——onHeaderCell 接线+wid
   // 深拆：列装配在 resourceColumns.tsx（widthOf 覆写/onHeaderCell 接线），断言读该模块源。
   // 默认列宽合计 1330 < 1440 内容宽 1360：桌面整表一屏放下（此前 1580 永远横向滚、
   // 「最近发现」默认不可见）；用户拖拽覆写仍走 tablePrefs.widths。
-  assert.match(cols, /width: widthOf\(\{ key: 'resourceName', width: 220 \}, tablePrefs\.widths\)/);
+  assert.match(cols, /width: widthFor\('resourceName', 220\)/);
   assert.match(cols, /onHeaderCell: \(\) => resourceColumnResize\('resourceType'/);
   assert.match(source, /widths: next\.widths,/);
   assert.match(source, /startColumnResize\(event, key, baseWidth\)/);
@@ -1349,9 +1349,13 @@ test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±96) 与排序列 Enter
   // th 键盘可达（tabIndex + 排序列 role=button）
   assert.match(source, /tabIndex: 0/);
   assert.match(source, /role: 'button' as const/);
-  // R7：←/→ ±32（Shift ±96，基于 column.width 所见宽起调）；非排序列 Enter=fit 钳 40..1200
-  assert.match(source, /event\.shiftKey \? 96 : 32/);
-  assert.match(source, /applyColumnWidth\(key, \(Number\(column\.width\) \|\| 120\) \+ delta\)/);
+  // R7：←/→ ±8（Shift ±24、Home 复位），与列宽手柄同一 handleResizeKeydown 语义；
+  // 非排序列 Enter=fit 钳 40..1200。
+  assert.match(source, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight' \|\| event\.key === 'Home'/);
+  assert.match(source, /handleResizeKeydown\(event, \{/);
+  assert.match(source, /step: 8,/);
+  assert.match(source, /shiftStep: 24,/);
+  assert.match(source, /onChange: \(width\) => applyColumnPreference\(key, width\)/);
   assert.match(source, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
   // R9：Enter/Space 走 applyResourceSort 单口（服务端排序周期 descend 起步，随本表
   // sortDirections:['descend','ascend'] 的点击循环）；Table onChange 同口复用

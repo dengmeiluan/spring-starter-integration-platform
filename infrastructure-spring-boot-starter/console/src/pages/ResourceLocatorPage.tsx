@@ -62,7 +62,9 @@ import { TableContextMenu } from '../components/TableContextMenu';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
+import { widthOf } from '../features/resource-locator/resourceTablePrefs';
 import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { useColumnWidths } from '../hooks/useColumnWidths';
 import { PANEL_COL_MIN_WIDTH, PANEL_COL_MAX_WIDTH } from '../features/resource-locator/panelTableView';
@@ -1799,6 +1801,29 @@ export default function ResourceLocatorPage() {
     });
   }, []);
 
+  /** 键盘/双击复位只在「偏好空间」让位：渲染宽含宽屏填充，写回 DOM 宽会被填充
+      二次叠加（实测 ArrowRight +8 变成 +32）。 */
+  const applyColumnPreference = useCallback((key: string, px: number) => {
+    const scope = document.querySelector('.infrastructure-resource-locator');
+    const keys: string[] = [];
+    scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]').forEach((cell) => {
+      const k = cell.getAttribute('data-resizable');
+      if (k && !keys.includes(k)) keys.push(k);
+    });
+    const defaults = new Map(tablePrefs.columns.map((def) => [def.key, def]));
+    const columns = keys.map((k) => {
+      const def = defaults.get(k) ?? { key: k, width: 120 };
+      return { key: k, width: widthOf(def, tablePrefs.widths), min: 40, max: 1200 };
+    });
+    const index = keys.indexOf(key);
+    const next = index >= 0 ? yieldResizeWidths(columns, index, px) : [{ key, width: px }];
+    const merged = { ...tablePrefs.widths };
+    next.forEach((column) => {
+      merged[column.key] = Math.min(1200, Math.max(40, Math.round(column.width)));
+    });
+    applyTablePrefs({ ...tablePrefs, widths: merged });
+  }, [applyTablePrefs, tablePrefs]);
+
   const startColumnResize = useCallback((
     event: React.MouseEvent<HTMLTableCellElement>,
     key: string,
@@ -1891,12 +1916,13 @@ export default function ResourceLocatorPage() {
       searchAppliedKw,
       tableContentWidth,
       resourceColumnResize,
+      applyColumnWidth: applyColumnPreference,
       openDetail,
       copySafeIdentifier,
       // 窄档只留身份与状态四列（见 resourceColumns 注释）
       compact: typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
     }),
-  [copySafeIdentifier, openDetail, query, records, tablePrefs, resourceColumnResize, tableContentWidth, searchActive, searchAppliedKw],
+  [copySafeIdentifier, openDetail, query, records, tablePrefs, resourceColumnResize, applyColumnPreference, tableContentWidth, searchActive, searchAppliedKw],
   );
 
   /* ═══ 列漏斗（2026-11-21 W-FACET，标杆 ES 控制台 BrowserView QRT 列漏斗法则）═══
@@ -2213,10 +2239,18 @@ export default function ResourceLocatorPage() {
           tabIndex: 0,
           ...(sortable ? { role: 'button' as const } : {}),
           onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              const delta = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 96 : 32);
-              applyColumnWidth(key, (Number(column.width) || 120) + delta);
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home') {
+              // 与列宽手柄同一语义（8/24、Home 复位）；偏好空间提交，宽屏填充不二次叠加。
+              const def = tablePrefs.columns.find((item) => item.key === key);
+              handleResizeKeydown(event, {
+                currentWidth: widthOf(def ?? { key, width: Number(column.width) || 120 }, tablePrefs.widths),
+                defaultWidth: def?.width ?? (Number(column.width) || 120),
+                step: 8,
+                shiftStep: 24,
+                minWidth: 40,
+                maxWidth: 1200,
+                onChange: (width) => applyColumnPreference(key, width),
+              });
               return;
             }
             if (sortable && (event.key === 'Enter' || event.key === ' ')) {
@@ -2239,7 +2273,7 @@ export default function ResourceLocatorPage() {
         })) as NonNullable<NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']>[number]['onHeaderCell']>,
       };
     }),
-    [visibleColumns, query.sortBy, query.sortOrder, applyColumnWidth, applyResourceSort, visibleSource, searchGetText],
+    [visibleColumns, query.sortBy, query.sortOrder, tablePrefs, applyColumnWidth, applyColumnPreference, applyResourceSort, visibleSource, searchGetText],
   );
   /* 二百四十四批（I3 尾巴）：表底聚合条——聚合基座=visibleSource（所析=所见）：
      只看命中行时 Σ 实例数即命中资源的成员总量，与搜索/过滤联动；

@@ -77,7 +77,7 @@ test('刀3：来源目录死轨道变量化——容器默认值 + 表头柄 + �
   assert.match(handleSlice, /min=\{DIR_COL_MIN_WIDTH\}/, '柄缺钳制下界');
   assert.match(handleSlice, /max=\{DIR_COL_MAX_WIDTH\}/, '柄缺钳制上界');
   assert.match(handleSlice, /width=\{dirColWidths\[index\]\}/, '柄缺当前宽度绑定');
-  assert.match(handleSlice, /keyboardHint/, '来源目录柄缺键盘提示挡（←/→ 可调）');
+  assert.match(handleSlice, /onKeyDown=\{\(event\) => handleResizeKeydown\(event, \{/, '来源目录柄缺键盘调宽接线');
   // 2026-11-27 键盘统一 handleResizeKeydown：步长/复位走 options。
   assert.match(handleSlice, /step: 8,\s*shiftStep: 24,/, '键盘步长应为 ±8、Shift ±24（契约栏手柄同律）');
   assert.match(handleSlice, /defaultWidth: DIR_COL_DEFAULT_WIDTHS\[index\]/, 'Home 应复位列宽');

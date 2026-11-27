@@ -920,12 +920,12 @@ const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => 
     });
   }, [widths, setWidth]);
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档，边界由 setWidth 钳制。
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档（与两张 antd 表同语义）。
     handleResizeKeydown(event, {
       currentWidth: widths[index],
       defaultWidth: defaults[index],
-      step: 16,
-      shiftStep: 48,
+      step: 8,
+      shiftStep: 24,
       onChange: (width) => setWidth(index, width),
     });
   }, [widths, setWidth, defaults]);
@@ -1324,12 +1324,12 @@ export default function McpAccessPage() {
     });
   }, [auditColWidths, setAuditColWidth]);
   const onAuditColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档。
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档。
     handleResizeKeydown(event, {
       currentWidth: auditColWidths[index],
       defaultWidth: AUDIT_COL_DEFAULT_WIDTHS[index],
-      step: 16,
-      shiftStep: 48,
+      step: 8,
+      shiftStep: 24,
       minWidth: AUDIT_COL_MIN_WIDTH,
       maxWidth: AUDIT_COL_MAX_WIDTH,
       onChange: (width) => setAuditColWidth(index, width),
@@ -1372,12 +1372,12 @@ export default function McpAccessPage() {
     });
   }, [keyColWidths, setKeyColWidth]);
   const onKeyColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：16/48 档（复用审计列步长）。
+    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档（与审计列同步）。
     handleResizeKeydown(event, {
       currentWidth: keyColWidths[index],
       defaultWidth: KEY_COL_DEFAULT_WIDTHS[index],
-      step: 16,
-      shiftStep: 48,
+      step: 8,
+      shiftStep: 24,
       minWidth: AUDIT_COL_MIN_WIDTH,
       maxWidth: AUDIT_COL_MAX_WIDTH,
       onChange: (width) => setKeyColWidth(index, width),

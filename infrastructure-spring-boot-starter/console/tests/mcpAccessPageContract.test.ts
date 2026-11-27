@@ -2087,11 +2087,10 @@ test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在�
   assert.match(page, /width=\{auditColWidths\[index\]\}/, '列宽柄缺当前宽度绑定');
   assert.match(page, /AUDIT_COL_MIN_WIDTH = 60/, '缺列宽最小钳制（60）');
   assert.match(page, /AUDIT_COL_MAX_WIDTH = 420/, '缺列宽最大钳制（420）');
-  // 键盘步长 ±16 / Shift ±48（列宽尺度比 rail 的 ±8/±24 大一档，钉住防漂移）
-  // 2026-11-27 键盘统一 handleResizeKeydown：步长走 options。
+  // 2026-11-27 六表面同律：表头键盘一律 ±8 / Shift ±24（面板分栏保留 ±16/±48）。
   const auditKdAt = page.indexOf('const onAuditColHandleKeyDown');
   assert.ok(auditKdAt > 0, '找不到 onAuditColHandleKeyDown');
-  assert.match(page.slice(auditKdAt, auditKdAt + 900), /step: 16,\s*shiftStep: 48,/, '缺键盘步长（±16 / Shift ±48）');
+  assert.match(page.slice(auditKdAt, auditKdAt + 900), /step: 8,\s*shiftStep: 24,/, '缺键盘步长（±8 / Shift ±24）');
   assert.match(page, /const AUDIT_COL_DEFAULT_WIDTHS = \[120, 110, 140, 64, 64, 110, 120, 64, 90\];/, '默认列宽数组与原 minmax 最小宽不一致');
   // 九列整组打包持久化（JSON 数组），读回逐项过钳制（老载荷越界就地拉回，不整组丢弃）
   assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.auditColWidths\.v1'\)/, '数组载荷没有按 JSON 读回');

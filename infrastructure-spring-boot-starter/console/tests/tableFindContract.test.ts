@@ -134,9 +134,11 @@ test('接线④（R7/R9）：排序列 th 键盘可达 + 列宽柄键盘挂在�
   assert.match(pageSource, /role: 'button'/);
   assert.match(pageSource, /columnsKeyboard/);
   assert.match(pageSource, /columns=\{columnsKeyboard\}/);
-  // Enter/Space 走受控排序单口；←/→ ±32(Shift ±96)；Enter fit 钳 40..1200
+  // Enter/Space 走受控排序单口；←/→ ±8(Shift ±24、Home 复位) 走共享 handleResizeKeydown；
+  // Enter fit 钳 40..1200
   assert.match(pageSource, /event\.key === 'Enter' \|\| event\.key === ' '/);
-  assert.match(pageSource, /event\.shiftKey \? 96 : 32/);
+  assert.match(pageSource, /event\.key === 'Home'/);
+  assert.match(pageSource, /handleResizeKeydown\(event, \{/);
   assert.match(pageSource, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
 });
 

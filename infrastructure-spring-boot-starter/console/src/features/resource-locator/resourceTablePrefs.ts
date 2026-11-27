@@ -13,17 +13,22 @@ export const RESOURCE_TABLE_PREFS_STORAGE_KEY = 'infra.locator.tablePrefs.v1';
 /**
  * 与 ResourceLocatorPage 列装配层一一对应的可记忆列集（key=列 dataIndex/key）。
  * 宽度取装配层现值——prefs 的 width 不回写装配层（装配层是宽度的单一事实源）。
+ *
+ * 2026-11-27：本表曾与装配层写死的默认宽**双源**（240/150/170… vs 220/110/120…），
+ * 且漏登记「成员数」——首次键盘调宽按本表算基宽，未操作列整表跳变。现两处同值，
+ * 装配层也从本表取默认（`widthFor`），不再各写一份。
  */
 export const RESOURCE_DEFAULT_COLUMNS: ColumnDef[] = [
-  { key: 'resourceName', title: '资源名称', width: 240, visible: true, fixed: 'left' },
-  { key: 'resourceType', title: '资源类型', width: 150, visible: true },
-  { key: 'productType', title: '产品', width: 170, visible: true },
-  { key: 'environments', title: '环境', width: 190, visible: true },
-  { key: 'parentPaths', title: '库/Schema', width: 170, visible: true },
-  { key: 'instanceCount', title: '实例数', width: 100, visible: true },
-  { key: 'catalogStatus', title: '目录状态', width: 130, visible: true },
-  { key: 'structureStatus', title: '结构状态', width: 130, visible: true },
-  { key: 'lastSeenAt', title: '最近发现', width: 190, visible: true },
+  { key: 'resourceName', title: '资源名称', width: 220, visible: true, fixed: 'left' },
+  { key: 'resourceType', title: '资源类型', width: 110, visible: true },
+  { key: 'productType', title: '产品', width: 120, visible: true },
+  { key: 'environments', title: '环境', width: 150, visible: true },
+  { key: 'parentPaths', title: '库/Schema', width: 150, visible: true },
+  { key: 'instanceCount', title: '实例数', width: 90, visible: true },
+  { key: 'physicalResourceCount', title: '成员数', width: 90, visible: true },
+  { key: 'catalogStatus', title: '目录状态', width: 110, visible: true },
+  { key: 'structureStatus', title: '结构状态', width: 110, visible: true },
+  { key: 'lastSeenAt', title: '最近发现', width: 160, visible: true },
 ];
 
 export { widthOf };

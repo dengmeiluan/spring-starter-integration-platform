@@ -529,7 +529,6 @@ export default function SourcesPage() {
       min={DIR_COL_MIN_WIDTH}
       max={DIR_COL_MAX_WIDTH}
       defaultWidth={DIR_COL_DEFAULT_WIDTHS[index]}
-      keyboardHint
       onMouseDown={(event) => startDirColResize(event, index)}
       onDoubleClick={() => setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index])}
       onKeyDown={(event) => handleResizeKeydown(event, {

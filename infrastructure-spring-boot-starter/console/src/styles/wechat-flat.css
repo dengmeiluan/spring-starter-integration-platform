@@ -638,6 +638,8 @@ body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-sele
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column):hover::after { background: var(--qh-border); }
 /* 表头右缘可见手柄（antd 表统一到自定义表的可见手柄语言；冻结列靠它才可拖） */
 body .infra-console-shell .ant-col-resize-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
+/* 手柄键盘可达（与自定义表 cc/mcp/sources 手柄同判例）：焦点必须有可见描边。 */
+body .infra-console-shell .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
 
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);

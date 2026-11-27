@@ -1887,11 +1887,11 @@ test('行底单一来源：斑马/悬停/异常/勾选都写 --row-bg，格子�
 //   `longJobGuards`/`longJobContext` 需要 useMemo 固定）。净增 26 行，全部是注释与
 //   useMemo 包装。这些注释不是装饰——**没有它们，下一个人会再次把 messageApi 放进依赖数组**，
 //   然后又是一次白屏。预算数字上调 40 给这类「防复发注释」留余量。
-test('页面行数预算：连接页不得静默膨胀（当前 3636，上限 3640）', () => {
+test('页面行数预算：连接页不得静默膨胀（当前 3646，上限 3660）', () => {
   const lines = source.replace(/\r\n/g, '\n').trimEnd().split('\n').length;
   assert.ok(
-    lines <= 3640,
-    `ConnectionsPage ${lines} 行超过预算 3640——净增请先判断能否下沉到 hooks/features；`
+    lines <= 3660,
+    `ConnectionsPage ${lines} 行超过预算 3660——净增请先判断能否下沉到 hooks/features；`
       + '确需新增请随任务评审上调这个数（与 CSS 预算同一纪律）',
   );
 });

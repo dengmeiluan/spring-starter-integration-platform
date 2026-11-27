@@ -120,14 +120,13 @@ export function beginTableColumnResize({
     document.removeEventListener('mouseup', onMouseUp);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
-    // 清内联宽交回受控 state（否则钳制/复位会被内联值压住）
-    tables.forEach((candidate) => {
-      candidate.querySelectorAll<HTMLTableColElement>('colgroup > col').forEach((col) => {
-        col.style.width = '';
-      });
-    });
     // 提交**全列实测宽**：资源页有「宽屏等比收缩/填充」二次计算——只写变化列会让
     // 状态与所见 DOM 不一致，触发全表重分布（实测多列被拉成等宽 118px）。
+    //
+    // 不清拖拽期的内联 col 宽（2026-11-27 实测）：React 提交时把同一批 colgroup 宽
+    // 写成内联样式，同步清空会连**刚提交的那份**一起擦掉——antd 测量行随后按内容
+    // 宽上报，未操作列被拉成等宽（100/164/180/150/64 → 132×5，5 秒后仍不收敛）。
+    // 内联值与提交值同源（writeWidths(last) ↔ onCommit(last)），交给 React 覆盖即可。
     if (moved) {
       onCommit(widthsByKey(last));
     }

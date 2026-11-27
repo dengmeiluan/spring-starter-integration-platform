@@ -1,6 +1,8 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
+import { widthOf } from '../features/connections/connectionTablePrefs';
 import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { firstSortDirection, type SortKind } from '../components/console/tableKit';
 import type { TableProps } from 'antd';
@@ -1430,6 +1432,29 @@ export default function ConnectionsPage() {
   }, [applyColumnWidths]);
 
   /** 提交一批列宽（右侧让位后的本列+右邻一起并入偏好；40..1200 同旧界）。 */
+  /** 键盘/双击复位只在「偏好空间」让位：渲染宽含宽屏填充，写回 DOM 宽会被填充
+      二次叠加（实测 ArrowRight +8 变成 +32）。 */
+  const applyColumnPreference = useCallback((key: string, px: number) => {
+    const scope = document.querySelector('.infrastructure-connections-page');
+    const keys: string[] = [];
+    scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]').forEach((cell) => {
+      const k = cell.getAttribute('data-resizable');
+      if (k && !keys.includes(k)) keys.push(k);
+    });
+    const defaults = new Map(tablePrefs.columns.map((def) => [def.key, def]));
+    const columns = keys.map((k) => {
+      const def = defaults.get(k) ?? { key: k, width: 120 };
+      return { key: k, width: widthOf(def, tablePrefs.widths), min: 40, max: 1200 };
+    });
+    const index = keys.indexOf(key);
+    const next = index >= 0 ? yieldResizeWidths(columns, index, px) : [{ key, width: px }];
+    const merged = { ...tablePrefs.widths };
+    next.forEach((column) => {
+      merged[column.key] = Math.min(1200, Math.max(40, Math.round(column.width)));
+    });
+    applyTablePrefs({ ...tablePrefs, widths: merged });
+  }, [applyTablePrefs, tablePrefs]);
+
   const startColumnResize = useCallback((
     event: React.MouseEvent<HTMLElement>,
     key: string,
@@ -2506,11 +2531,12 @@ export default function ConnectionsPage() {
       tablePrefs,
       tableSort,
       startColumnResize,
+      applyColumnWidth: applyColumnPreference,
       tableContentWidth,
       setColMenu,
       compact: compactLayout,
     }),
-    [columnRenderers, tablePrefs, tableSort, startColumnResize, tableContentWidth, setColMenu, compactLayout],
+    [columnRenderers, tablePrefs, tableSort, startColumnResize, applyColumnPreference, tableContentWidth, setColMenu, compactLayout],
   );
 
   /* R7+R9 列头键盘（在装配层 onHeaderCell 之上再包一层，不 hack DOM）：
@@ -2538,10 +2564,18 @@ export default function ConnectionsPage() {
           tabIndex: 0,
           ...(sortable ? { role: 'button' as const } : {}),
           onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              const delta = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 96 : 32);
-              applyColumnWidth(key, (Number(column.width) || 120) + delta);
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home') {
+              // 与列宽手柄同一语义（8/24、Home 复位）；偏好空间提交，宽屏填充不二次叠加。
+              const def = tablePrefs.columns.find((item) => item.key === key);
+              handleResizeKeydown(event, {
+                currentWidth: widthOf(def ?? { key, width: Number(column.width) || 120 }, tablePrefs.widths),
+                defaultWidth: def?.width ?? (Number(column.width) || 120),
+                step: 8,
+                shiftStep: 24,
+                minWidth: 40,
+                maxWidth: 1200,
+                onChange: (width) => applyColumnPreference(key, width),
+              });
               return;
             }
             if (sortable && (event.key === 'Enter' || event.key === ' ')) {
@@ -2564,7 +2598,7 @@ export default function ConnectionsPage() {
         })) as NonNullable<NonNullable<TableProps<InfrastructureConnectionVO>['columns']>[number]['onHeaderCell']>,
       };
     }),
-    [columns, tableSort, applyColumnWidth, applyTableSort, visibleSource, searchGetText],
+    [columns, tableSort, tablePrefs, applyColumnWidth, applyColumnPreference, applyTableSort, visibleSource, searchGetText],
   );
 
   // 二百四十六批的声明列宽签名/测量行重挂（MeasureCell 挂载一次性量宽 → 签名重挂）

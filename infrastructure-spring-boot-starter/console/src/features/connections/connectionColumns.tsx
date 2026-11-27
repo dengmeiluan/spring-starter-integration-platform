@@ -8,6 +8,7 @@ import type { TdHTMLAttributes } from 'react';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
 import { HeaderResizeGrip } from '../../components/table/HeaderResizeGrip';
+import { handleResizeKeydown } from '../../utils/resizeKeydown';
 import { computeLastColumnFill } from '../windowedTable';
 import { applyColumnOrder } from '../tablePrefs';
 import { ANT_TABLE_INJECTED_COLUMN_WIDTH } from './connectionPagePresentation';
@@ -54,6 +55,8 @@ export interface ConnectionColumnDeps {
   tableSort: ConnectionColumnSortState | null;
   /** 列头右缘拖拽启动（页面 startColumnResize，含 8px 热区判定）。 */
   startColumnResize: (event: React.MouseEvent<HTMLElement>, key: string, baseWidth: number) => void;
+  /** 单列设定（键盘/双击复位）：偏好空间的右侧让位（不叠加宽屏填充）。 */
+  applyColumnWidth: (key: string, px: number) => void;
   /** 表内容实测宽——宽屏列填充（连接名列吃差值）。 */
   tableContentWidth: number;
   /** 打开列头右键菜单（列管理组）。 */
@@ -80,6 +83,7 @@ export function buildConnectionColumns(
     tablePrefs,
     tableSort,
     startColumnResize,
+    applyColumnWidth,
     tableContentWidth,
     setColMenu,
     compact = false,
@@ -96,7 +100,21 @@ export function buildConnectionColumns(
       <span className="ant-col-title-wrap">
         <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />
         <HeaderResizeGrip
+          label={def.title}
+          min={40}
+          max={1200}
+          defaultWidth={def.width}
           onMouseDown={(event) => startColumnResize(event, def.key, widthOf(def, tablePrefs.widths))}
+          onNudge={(width) => applyColumnWidth(def.key, width)}
+          onKeyDown={(event) => handleResizeKeydown(event, {
+            currentWidth: widthOf(def, tablePrefs.widths),
+            defaultWidth: def.width,
+            step: 8,
+            shiftStep: 24,
+            minWidth: 40,
+            maxWidth: 1200,
+            onChange: (width) => applyColumnWidth(def.key, width),
+          })}
         />
       </span>
     ),
