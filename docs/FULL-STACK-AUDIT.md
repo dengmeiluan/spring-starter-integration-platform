@@ -2346,3 +2346,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   且无顶层 `code`，候选循环把它当成功；同时该样本资源（productType=ROCKETMQ 的消费组）
   位置指向 Nacos 实例，暴露「产品与位置错配」需要更好的候选裁决（按 resourceKey 语义 + 实例前缀路由）。
 - 前端：独立页已撤（route/nav/CSS/文件全清），抽屉内挂 `ResourceCloudLiveSection`（自隐于非 TOPIC/消费组）。
+
+**诚实裁决修复 + 7 入口信息架构重整（2.0.284）**
+
+- `hasErrorEnvelope` 修复：`cloud.query` 把厂商原始 JSON 放在外层 `result` 键下，旧判据只查顶层，
+  腾讯 `{"Response":{"Error":...}}` 因此被当成功。现往下钻一层，并把 attempts 的 code 记为
+  `ERROR_ENVELOPE`；新增 `InfrastructureResourceCloudDetailServiceTest` 6 例（含生产实采错误体做负控），
+  6/6 通过。
+- 7 入口按三段分组（连接与资源 / 接入治理 / 配置与集成）：桌面左轨渲染组标题（折叠态退化为 `·`）；
+  接入治理三页（#/sources、#/platform-links、#/pipeline）共用 `PageFamilyTabs` 分段页签，
+  页签名与导航/h1 **逐字一致**（接入与规则 / 平台链接 / 接入链路），跨页沿用 pushState+hashchange，不整页 reload。
+- 守卫教训：新样式写 `font-size: 11px` 与 `var(--qh-text-tertiary, #8a8f99)` 会被字阶令牌守卫与
+  HARDCOLOR 基线守卫咬中（3 红）；改 `var(--infra-font-size-tag)` 并去掉裸色 fallback 后全绿。
+- 本地：console 2665 pass / 0 fail / 1 skipped（含两条会改写源码的串行 bite 测试）；tsc/eslint 全绿。

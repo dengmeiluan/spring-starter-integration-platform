@@ -126,10 +126,11 @@ public class InfrastructureResourceCloudDetailService {
             long startedAt = System.currentTimeMillis();
             try {
                 Map<String, Object> result = cloud.query(candidate[0], candidate[1], op, args);
-                attempt.put("code", result.get("code"));
+                boolean errorEnvelope = hasErrorEnvelope(result);
+                attempt.put("code", result.get("code") == null && errorEnvelope ? "ERROR_ENVELOPE" : result.get("code"));
                 attempt.put("ms", System.currentTimeMillis() - startedAt);
                 attempts.add(attempt);
-                if (result.get("code") == null && !hasErrorEnvelope(result)) {
+                if (result.get("code") == null && !errorEnvelope) {
                     out.put("available", Boolean.TRUE);
                     out.put("provider", candidate[0]);
                     out.put("product", candidate[1]);
@@ -177,21 +178,30 @@ public class InfrastructureResourceCloudDetailService {
     }
 
     /**
-     * 腾讯云错误体是 {@code {"Response":{"Error":{...}}}}（无顶层 code）；
-     * 阿里云 tea 错误通常带顶层 code。两者都算失败，避免「假成功」。
+     * 腾讯云错误体是 {@code {"Response":{"Error":{...}}}}（无顶层 code）；阿里云 tea 错误通常带顶层 code。
+     * {@code cloud.query} 把厂商原始 JSON 放在外层 {@code result} 键下，故要往下一层找。
+     * 两者都算失败，避免「假成功」。
      */
-    private static boolean hasErrorEnvelope(Map<String, Object> result) {
+    static boolean hasErrorEnvelope(Map<String, Object> result) {
         if (result == null) {
             return false;
         }
-        Object response = result.get("Response");
+        if (envelopeHasError(result)) {
+            return true;
+        }
+        Object nested = result.get("result");
+        return nested instanceof Map && envelopeHasError((Map<?, ?>) nested);
+    }
+
+    private static boolean envelopeHasError(Map<?, ?> map) {
+        Object response = map.get("Response");
         if (response instanceof Map) {
             Object error = ((Map<?, ?>) response).get("Error");
             if (error instanceof Map && !((Map<?, ?>) error).isEmpty()) {
                 return true;
             }
         }
-        Object error = result.get("Error");
+        Object error = map.get("Error");
         return error instanceof Map && !((Map<?, ?>) error).isEmpty();
     }
 

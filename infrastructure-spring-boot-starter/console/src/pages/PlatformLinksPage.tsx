@@ -17,6 +17,7 @@ import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
 // 本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近警示档 warning（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
+import PageFamilyTabs from '../components/PageFamilyTabs';
 import { SearchBox } from '../components/SearchBox';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
@@ -494,6 +495,7 @@ export default function PlatformLinksPage() {
           </PermissionButton>
         </Space>
       </div>
+      <PageFamilyTabs active="platform-links" />
 
       {/* 坐标台（2026-11-13）：读数带与另两页同一条横向带、同一套量级——
           链接总数 / 分组 / 含密码凭据，右端是范围说明。

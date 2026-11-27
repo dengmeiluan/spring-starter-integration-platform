@@ -323,3 +323,20 @@ html {
   .infra-spine-mark { width: 26px; height: 26px; }
   .infra-spine-foot { margin-left: 6px; margin-right: 6px; }
 }
+
+/* 2026-11-27 导航分段标题（连接与资源 / 接入治理 / 配置与集成）。 */
+.infra-spine-group {
+  margin: 12px 12px 4px;
+  font-size: var(--infra-font-size-tag);
+  line-height: 1.45;
+  letter-spacing: .02em;
+  color: var(--qh-text-tertiary);
+  user-select: none;
+}
+.infra-spine.collapsed .infra-spine-group {
+  margin: 10px 0 4px;
+  text-align: center;
+}
+
+/* 接入治理页族页签条：与页面头部同宽，下方 8px 呼吸。 */
+.infra-family-tabs { margin: 0 0 8px; }

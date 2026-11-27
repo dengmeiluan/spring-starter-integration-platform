@@ -87,14 +87,17 @@ const ROUTES: Record<string, React.ReactNode> = {
   ),
 };
 
+// 2026-11-27 信息架构重整：7 个入口按「连接与资源 / 接入治理 / 配置与集成」三段分组，
+// 页面照旧（路由与门禁不变），只统一导航分组与定位文案——接入治理段内含三张页内页签
+// （来源与规则 / 平台链接 / 链路监控），由 PageFamilyTabs 提供同款 Segmented 交互。
 const NAV_ITEMS = [
-  { hash: '#/connections', label: '连接中心', short: '连接', icon: <ApiOutlined /> },
-  { hash: '#/resource-locator', label: '资源中心', short: '资源', icon: <DatabaseOutlined /> },
-  { hash: '#/platform-links', label: '平台链接', short: '链接', icon: <LinkOutlined /> },
-  { hash: '#/sources', label: '接入与规则', short: '规则', icon: <DeploymentUnitOutlined /> },
-  { hash: '#/config-center', label: '服务配置', short: '配置', icon: <FileTextOutlined /> },
-  { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', icon: <ApiOutlined /> },
-  { hash: '#/pipeline', label: '接入链路', short: '链路', icon: <BranchesOutlined /> },
+  { hash: '#/connections', label: '连接中心', short: '连接', group: '连接与资源', icon: <ApiOutlined /> },
+  { hash: '#/resource-locator', label: '资源中心', short: '资源', group: '连接与资源', icon: <DatabaseOutlined /> },
+  { hash: '#/sources', label: '接入与规则', short: '规则', group: '接入治理', icon: <DeploymentUnitOutlined /> },
+  { hash: '#/platform-links', label: '平台链接', short: '链接', group: '接入治理', icon: <LinkOutlined /> },
+  { hash: '#/pipeline', label: '接入链路', short: '链路', group: '接入治理', icon: <BranchesOutlined /> },
+  { hash: '#/config-center', label: '服务配置', short: '配置', group: '配置与集成', icon: <FileTextOutlined /> },
+  { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', group: '配置与集成', icon: <ApiOutlined /> },
 ];
 
 const THEME_KEY = 'infra-console-theme';
@@ -252,9 +255,14 @@ export default function ConsoleApp() {
             </span>
           </span>
           <nav className="infra-spine-nav">
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.map((item, index) => (
+              <React.Fragment key={item.hash}>
+              {index === 0 || NAV_ITEMS[index - 1].group !== item.group ? (
+                <div className="infra-spine-group" aria-hidden="true">
+                  {spineCollapsed ? '·' : item.group}
+                </div>
+              ) : null}
               <a
-                key={item.hash}
                 href={item.hash}
                 aria-current={hash === item.hash ? 'page' : undefined}
                 onClick={(event) => {
@@ -277,6 +285,7 @@ export default function ConsoleApp() {
                 <span className="infra-spine-icon" aria-hidden="true">{item.icon}</span>
                 <span className="infra-spine-label">{item.label}</span>
               </a>
+              </React.Fragment>
             ))}
           </nav>
           <div className="infra-spine-foot">

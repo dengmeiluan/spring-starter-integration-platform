@@ -54,6 +54,7 @@ import ScanTimeline from '../features/resource-locator/ScanTimeline';
 // 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
 // 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
+import PageFamilyTabs from '../components/PageFamilyTabs';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
 
@@ -887,6 +888,7 @@ export default function SourcesPage() {
           </Button>
         </div>
       </header>
+      <PageFamilyTabs active="sources" />
 
       {overviewCollapsed ? null : (
       <section className="infra-readout-band" aria-label="来源与规则读数">
