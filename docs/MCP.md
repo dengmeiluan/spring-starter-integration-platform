@@ -1075,6 +1075,15 @@ node scripts/verify-host-mcp-cancel.mjs \
 node scripts/verify-host-testdata.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
 ```
 
+**全动作巡检（2026-11-27，46 个 action 逐个真实调用）**——读动作允许可行动域错误、
+写动作必须 `allow-write=false` 拒绝、同步调用 ≤2000ms（`-32004` 异步会强制用
+`tasks/get` 轮询到终态才记 PASS）。一次巡检约 45 次调用，**请用 OPERATOR 档 key
+（120/min）**；VIEWER 档 30/min 会被限流（-32029）导致结果不可读：
+
+```bash
+HOST_MCP_TOKEN=<operator-key> node scripts/verify-host-mcp-actions.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp
+```
+
 ## 10. 用户问题 → 动作速查（AI 排障口径，2026-11-25）
 
 外部 agent 拿到工具册后最容易走错的两步：把「在哪个实例」答成连接名（宿主的连接是
