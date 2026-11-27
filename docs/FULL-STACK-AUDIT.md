@@ -2321,3 +2321,15 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 本地真网关 live 测试 3/3（含 consumerDetail）；全量 clean test **4756/0**；quotehub pin 2.0.279（`c8a427e`）。
 - 备注：ONS 的 `consumer-detail` 动作链同批接通，但该 AK 可见 ONS 实例为 0，尚无可指着；
   Tencent TRABBIT 的 `consumers` 仍回组级列表，逐消费者连接明细待 RabbitMQ 实例侧凭据补齐后加深。
+
+**ROCKETMQ5 深查闭环（2.0.280 · 发版 20261127165303）**
+
+- `topic-detail`（getTopic）与 `consumer-detail`（getConsumerGroup）接入 ROCKETMQ5；同时把 tea 分页
+  钳制到 **10–100**（实测 pageSize=1/0 网关直接 400——本仓 0 号分页事故的第二形态）。
+- 生产实测（2.0.280，prd-rmq-trade）：`topic-detail` **117ms**——messageType=FIFO、
+  status=RUNNING、remark「群聊消息中心顺序加工入口，按群号 ToUserName 分片」；
+  `consumer-detail` **109ms**——deliveryOrderType=Orderly、FixedRetryPolicy(maxRetryTimes=16)；
+  前置 topics 144ms / groups 68ms / instances 667ms。
+- 本地真网关 live 3/3（含 topicAndConsumerDetailReachable）；全量 clean test **4756/0**；pin 2.0.280（`a082f7d`）。
+- 至此阿里云四产品（ROCKETMQ5/ONS/AMQP/ALIKAFKA）与腾讯三产品（TROCKET/CKAFKA/TRABBIT）的
+  「实例→Topic→消费组→Topic/消费组详情」读链全部有生产或真网关证据。
