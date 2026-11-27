@@ -153,6 +153,35 @@ try {
   };
   await measureDrawer('connections', 'tbody tr.ant-table-row', 2, '连接详情抽屉');
   await measureDrawer('config-center', '.config-center-row', 0, '配置原文抽屉');
+
+  /*
+   * 关键 REST 读端点的接口级 2s（2026-11-27）：页面门禁只证明「页面能就绪」，
+   * 不区分某个慢接口被缓存/并发掩盖。这里直接打端点本身——六个面各一条代表，
+   * 都是页面首屏/下一步交互会走的那条链。
+   */
+  const origin = new URL(BASE).origin;
+  const apiBase = `${origin}/quotehub/api/infrastructure`;
+  const authHeaders = { authorization: `Bearer ${TOKEN}` };
+  const apiCases = [
+    ['GET', `${apiBase}/connections?pageNum=1&pageSize=100`, '连接列表'],
+    ['POST', `${apiBase}/resource-locator/search`, '资源检索', { keyword: '', pageNum: 1, pageSize: 100 }],
+    ['GET', `${apiBase}/config-center/namespaces`, '配置命名空间'],
+    ['GET', `${apiBase}/resource-locator/sources`, '来源声明'],
+    ['GET', `${apiBase}/mcp/keys`, 'MCP 密钥台账'],
+  ];
+  for (const [method, url, label, body] of apiCases) {
+    const t0 = Date.now();
+    const response = await context.request.fetch(url, {
+      method,
+      headers: { ...authHeaders, ...(body ? { 'content-type': 'application/json' } : {}) },
+      data: body,
+      failOnStatusCode: false,
+      timeout: BUDGET * 4,
+    }).catch(() => null);
+    const ms = Date.now() - t0;
+    const ok = Boolean(response) && response.status() < 400 && ms <= BUDGET;
+    record(`API ${label}`, ok, response ? `${ms}ms HTTP ${response.status()}` : '请求失败');
+  }
   await context.close();
 } finally {
   await browser.close();
