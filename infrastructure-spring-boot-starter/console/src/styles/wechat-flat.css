@@ -628,6 +628,9 @@ body .infra-console-shell .ant-table-column-sorters { width: max-content; max-wi
 body .infra-console-shell .ant-table-column-sorters > .ant-table-column-title { flex: 0 1 auto; }
 body .infra-console-shell .ant-table-thead th[style*="text-align: right"] .ant-table-column-sorters { margin-inline: auto 0; justify-content: flex-end; }
 body .infra-console-shell .ant-table-column-sorter { margin: 0; margin-inline-start: 0; }
+/* SortCaret（双三角 SVG）比旧文本箭头矮：配置列表头按钮会掉到 22px（24px 目标下限，
+   keyboard-targets 门禁实测抓到）。排序表头的可点目标统一保底 24px 且垂直居中。 */
+body .infra-console-shell .config-center-list-head button { min-height: 24px; display: inline-flex; align-items: center; gap: 4px; }
 
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);

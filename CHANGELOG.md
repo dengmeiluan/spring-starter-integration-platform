@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.259 表头排序四面统一 + 健康列回读缺陷 · 2026-11-27）
+
+- 指示器单源：antd 列接 `sortIcon=consoleSortIcon`，配置列表头文本箭头 → SortCaret；
+  位置统一「标题后随」（antd 弃 space-between，右对齐数值列保持右缘）。
+- 三态与首点方向：5 处 antd sortDirections 补「默认序」第三态；`nextSortDirection`
+  修复「降序起列退化成两态」；配置「最近变更」改为时间列降序起（与另外三表一致）。
+- 文案单源 `sortHeaderLabel`（当前态+循环句），antd tooltip 用循环句；aria-sort
+  只落当前排序列（config 改由 label 表达、MCP 非当前列省略）。
+- **真缺陷**：连接「健康」列受控 sortOrder 用 `field===def.key` 比较（verifiedAt≠health），
+  点击后 URL 已写 c-sort=verifiedAt 而表头永不点亮 → 经映射回读。
+- 回归修复：SortCaret 比文本箭头矮致配置表头按钮 22px → 排序表头按钮保底 24px。
+- 真浏览器：四表面 health/instance/lastMod/ms 全部 desc→asc→none；连接名 asc→desc→none。
+  console 2610/0、tsc 0、lint 0；clicks 124/124、keyboard 24/24、contrast 66/66、
+  breakpoints 192/192。
 ### 体验（2.0.258 连接详情反查请求可取消 · 2026-11-27）
 
 - 连接详情「同源资源 / 同源配置」两节的请求再补 `signal`：此前关抽屉靠
