@@ -7,6 +7,7 @@ import {
   type ConfigListener,
   type ConfigListenersResult,
 } from '../../api/configCenter';
+import { isRequestCancelled } from '../../api/apiError';
 import { shortMd5 } from './history';
 import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import SemanticTag from '../../components/SemanticTag';
@@ -86,7 +87,12 @@ export default function ConfigListenersPanel({
   // 2026-11-22 appName 可点：跳连接中心的导航闭包（shim 工厂，0 参调用）
   const navigateConsoleRoute = useNavigate();
 
+  /** 2026-11-27：监听者读 Nacos——关抽屉/换配置即 abort（与详情链同纪律）。 */
+  const abortRef = React.useRef<AbortController | null>(null);
   const load = React.useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setFailed(false);
     setUnavailable(false);
@@ -94,8 +100,11 @@ export default function ConfigListenersPanel({
     setRevealed(LISTENERS_REVEAL_STEP);
     let result: ConfigListenersResult;
     try {
-      result = await fetchConfigListeners({ namespaceId, group, dataId });
+      result = await fetchConfigListeners({ namespaceId, group, dataId, signal: controller.signal });
     } catch (error) {
+      if (isRequestCancelled(error)) {
+        return;
+      }
       if (isListenerNotAvailable(error)) {
         setUnavailable(true);
         return;
@@ -136,6 +145,7 @@ export default function ConfigListenersPanel({
 
   React.useEffect(() => {
     void load();
+    return () => abortRef.current?.abort();
   }, [load]);
 
   if (loading) {

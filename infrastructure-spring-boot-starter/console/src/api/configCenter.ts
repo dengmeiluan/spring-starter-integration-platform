@@ -1,5 +1,5 @@
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
-import request, { LONG_TASK_TIMEOUT_MS } from './request';
+import request, { currentNavigationSignal, LONG_TASK_TIMEOUT_MS } from './request';
 import { notify } from '../components/NoticeHost';
 import type { ApiResult } from '../types';
 // 发布回执归一纯函数（K2F 写路径）：该模块是纯函数层（无 React/antd 依赖），
@@ -866,11 +866,15 @@ export async function fetchConfigListeners(params: {
   namespaceId: string;
   group: string;
   dataId: string;
+  /** 2026-11-27：可选中止信号（关抽屉/换配置即断）——放 params 内是为了让
+   *  `apiParamMappingContracts` 的「可选字段必须被读到」守卫也能覆盖它。 */
+  signal?: AbortSignal;
 }): Promise<ConfigListenersResult> {
   // suppressGlobalError：409 是能力探测不是故障，与历史端点同一裁决——
   // 由抽屉内嵌面板降级呈现，不与全局 toast 双报。
   const data = await request.get(`${BASE}/listeners`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    signal: params.signal ?? currentNavigationSignal(),
     suppressGlobalError: true,
     params: {
       namespaceId: params.namespaceId,

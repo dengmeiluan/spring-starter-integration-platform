@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.261 配置「监听者」请求可取消 · 2026-11-27）
+
+- `fetchConfigListeners`（读 Nacos 的订阅者快照）收可选 `signal`（放在 params 内——
+  `apiParamMappingContracts` 的「可选字段必须被读到」守卫要求就地映射）；面板在加载时
+  中止上一请求、卸载即 abort，取消不落失败态。
+- 真实交互：配置原文抽屉点「监听者」（请求延迟 1.5s）→ 关抽屉 → `net::ERR_ABORTED`；
+  契约 `detailRequestCancelContract` 扩到 **6 条**。console 2612/0/1、tsc 0、lint 0。
+- 排障：契约解析器只支持单内联 params，双参 `(params, options)` 会被误并入——改成
+  `params.signal` 后既满足守卫也让「传了 signal 却静默丢」这类缺陷继续被抓住。
+
 ### 修复（2.0.259 表头排序四面统一 + 健康列回读缺陷 · 2026-11-27）
 
 - 指示器单源：antd 列接 `sortIcon=consoleSortIcon`，配置列表头文本箭头 → SortCaret；

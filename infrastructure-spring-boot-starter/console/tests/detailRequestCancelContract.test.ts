@@ -73,6 +73,22 @@ test('资源「配置原文」定义区：topic-config / index-mapping / consume
     'closeDetail 未中止在飞定义请求');
 });
 
+test('配置「监听者」面板：读 Nacos 的请求也要可中止', () => {
+  const api = stripComments(readFileSync(join(REPO, 'src', 'api', 'configCenter.ts'), 'utf8'));
+  const idx = api.indexOf('export async function fetchConfigListeners(');
+  assert.ok(idx >= 0, 'fetchConfigListeners 找不到');
+  const slice = api.slice(idx, idx + 600);
+  assert.match(slice, /signal\?:\s*AbortSignal/,
+    'params 里缺可选 signal（apiParamMappingContracts 要求可选字段必须被读到）');
+  assert.match(slice, /signal:\s*params\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+    'signal 未被真正映射到 request（传了也会静默丢）');
+  const panel = stripComments(readFileSync(join(REPO, 'src', 'features', 'config-center', 'ConfigListenersPanel.tsx'), 'utf8'));
+  assert.match(panel, /return \(\)\s*=>\s*abortRef\.current\?\.abort\(\);/,
+    '面板卸载未中止（关抽屉后仍在读 Nacos）');
+  assert.match(panel, /isRequestCancelled\(error\)/,
+    '取消必须与失败区分');
+});
+
 test('ResourceLocatorPage：换资源与关抽屉都要 abort table-metadata', () => {
   const page = stripComments(read('src', 'pages', 'ResourceLocatorPage.tsx'));
   assert.match(page, /tableMetadataAbortRef\.current\?\.abort\(\)/,

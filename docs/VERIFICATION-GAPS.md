@@ -155,6 +155,13 @@
   - 宿主导入 iframe 的真实会话交互：本轮在**同构建**（`index-CJp_dBgm.js`）上跑 13 项
     门禁（clicks 124/124 等）；宿主内嵌的父窗 CSP/跨域差异仍需在宿主会话复验。
 
+  2026-11-27 补精确原因（实测）：本机经 SSH 隧道访问宿主门户 `/quotehub/` 与前端深链
+  `/quotehub/infrastructure/connections` 均返回 **401 `{"code":401,"message":"请先登录"}`**
+  （而同源 `/quotehub/api/app/version` 200）——宿主对**页面路径**也做登录校验，本机隧道
+  无法建立真实浏览器会话（宿主登录只在宿主网络内可用）。因此 iframe 内真实交互**无法在
+  本机复验**：这是宿主侧登录/Host 约束，不是 console 缺陷。console 侧证据仍为：同源
+  iframe（无跨域）+ `verify:quotehub` 25/25（1440×606）+ `verify:host-height` 240/240。
+
 2026-11-27 detail-panels 缓存轮追加（线上 `20261127.061913-f7290e1`，starter 2.0.247）：
 
 - 已关闭：`detail-panels` 每次实时读中间件（生产 1.26–1.28s）→ **服务端 15s 复用**
