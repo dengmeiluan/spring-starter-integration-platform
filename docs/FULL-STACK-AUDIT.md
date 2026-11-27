@@ -2418,3 +2418,11 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   资源没有直连坐标」这一事实需要被显式表达（本次 hosting 动作即为此）。
 - 单测：`McpHostingViewTest` 3 例（CONFIG_ONLY 去重/直接实例优先/空位置 UNKNOWN）+ 动作清单 parity；
   全量 clean test **4773/0/6 skipped**。
+- 最终产物门禁（2.0.291 线上 `20261127194949`）：宿主 MCP 全动作清扫 **46/46**（含 hosting、cloud-detail，
+  写动作全 DENIED）；生产 2s 门禁复跑 **45/45**。
+- **新发现的根因线索（待修，影响「表在哪个实例」）**：线上取样 40+ 张 TABLE 的 `hosting` 全部 CONFIG_ONLY，
+  连 PG 系统表 `gp_toolkit.__gp_user_data_tables`（prod/qa/uat 三环境、POSTGRESQL）的 3 条 location 也全是
+  `providerType=NACOS / mse-*`。这说明**位置来源归属在入库/合并阶段被配置文本位置污染或覆盖**（DB 扫描
+  得到的直连位置没有出现在 detail 里），不是展示层问题。下一步：读 `InfrastructureResourceLocatorServiceImpl`
+  的 locations 合并逻辑（按 resourceKey 汇聚多源位置）并修「同名资源只保留先到/配置源位置」的分支，再用
+  hosting 回归证明出现 DIRECT。
