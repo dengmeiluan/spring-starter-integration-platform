@@ -735,6 +735,12 @@ public class McpToolRegistry {
         // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
+        properties.put("operation", property("string",
+                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail（缺省按资源类型自动）"));
+        properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（缺省按候选表逐个试）"));
+        properties.put("product", property("string",
+                "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|TROCKET|CKAFKA（缺省随 provider 候选）"));
+        properties.put("environment", property("string", "cloud-detail 云凭据域：prod/prd→prod，其余→test（缺省取资源位置环境）"));
         properties.put("topic", property("string", "Topic 名称（cloud-detail 的 topic-detail 可选覆盖）"));
         properties.put("groupId", property("string", "消费组 id（cloud-detail 的 consumer-detail 必填；TOPIC 面板按行带上）"));
         properties.put("confirm", booleanProperty("写动作显式确认（refresh-single / refresh-stale 必须 true）"));
