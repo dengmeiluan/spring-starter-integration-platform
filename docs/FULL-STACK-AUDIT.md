@@ -1778,6 +1778,19 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   id（生产常是 `intl-prd` 而非 `prd`）；`infra_inspect_data_metadata` 在两处补
   「跨环境对比加 environment，各环境各调一次」。parity 8/8。
 
+**2.0.257 上线验证（线上 `20261127.093108-22da072`，starter 2.0.257 · 2026-11-27 09:3x）**
+
+- **默认对端按环境语义（生产实测）**：`intl-prd` 打开「跨环境对比」→ 请求
+  `...diff?leftNamespaceId=intl-prd...&rightNamespaceId=qa`——不再落列表相邻的 `spider`；
+  预览站同场景（prd → ns-qa-0001）与单测（prod/prd/production 归一、回退、null）同证。
+- **详情请求可取消（生产实测）**：`detail-panels` 人为延迟 1.5s，点「元信息」后 350ms
+  关抽屉 → `net::ERR_ABORTED`、无失败提示；本机对 `table-metadata` 同款验证；
+  **负控**（禁用 unmount abort）→ 不再中止。契约 `detailRequestCancelContract` 3 条
+  （负控：删 API signal → 红）。
+- **构建隔离（发布纪律）**：并行会话有 8 个未提交排序 WIP，直接从主工作区构建会把
+  半成品打进包——本次在**独立 git worktree（HEAD）** 构建部署（node_modules junction），
+  核 `BOOT-INF=0` + console 入口后 pin 发布；宿主回读 starter **2.0.257**。worktree 已移除。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
