@@ -278,6 +278,57 @@ export const TRIAGE_ORDER: Array<{ key: TriageKey; label: string }> = [
   { key: 'ok', label: '正常' },
 ];
 
+/**
+ * 用户点名的两张清单（2026-11-27，用户判词「给我输出一个完整的连接可达但无法连接上的列表，
+ * 然后还有连接不可达的」）。归因是「按为什么」分档，这两张是「按用户要什么」聚合：
+ * - 可达但连不上：连通验证成功（connect=ok），但解析/结构/匹配阶段失败或仅元数据；
+ * - 不可达：连通验证失败（triage=unreachable）或双证据已下线（该清单显式包含已下线行）。
+ */
+export type UserListKey = 'reachable-broken' | 'unreachable';
+
+export const USER_LISTS: Array<{ key: UserListKey; label: string; hint: string }> = [
+  {
+    key: 'reachable-broken',
+    label: '可达但连不上',
+    hint: '连通验证成功，但解析/结构/匹配失败或仅元数据——连接活着，拿不到可用元数据',
+  },
+  {
+    key: 'unreachable',
+    label: '不可达',
+    hint: '连通验证失败，或连通+扫描双证据判定已下线（此清单包含已下线行）',
+  },
+];
+
+export const matchesUserList = (
+  row: { stages: Record<StageKey, StageVerdict>; lifecycle: LifecycleVerdict; triage: Triage },
+  key: UserListKey,
+): boolean => {
+  if (key === 'unreachable') {
+    return row.triage.key === 'unreachable' || row.lifecycle.state === 'offline';
+  }
+  if (row.lifecycle.state === 'offline') {
+    return false;
+  }
+  if (row.stages.connect.status !== 'ok') {
+    return false;
+  }
+  return row.triage.key === 'unparsed' || row.triage.key === 'incomplete' || row.triage.key === 'mismatch';
+};
+
+export const userListCounts = (
+  rows: ReadonlyArray<{ stages: Record<StageKey, StageVerdict>; lifecycle: LifecycleVerdict; triage: Triage }>,
+): Record<UserListKey, number> => {
+  const counts: Record<UserListKey, number> = { 'reachable-broken': 0, unreachable: 0 };
+  for (const row of rows) {
+    for (const { key } of USER_LISTS) {
+      if (matchesUserList(row, key)) {
+        counts[key] += 1;
+      }
+    }
+  }
+  return counts;
+};
+
 export const triageOf = (row: {
   stages: Record<StageKey, StageVerdict>;
   lifecycle: LifecycleVerdict;
@@ -330,13 +381,20 @@ export interface PipelineFilters {
   onlyOffline?: boolean;
   /** 显示已下线行（默认 false=下线即不参与当前视图/匹配）。 */
   includeOffline?: boolean;
+  /** 用户点名清单（2026-11-27）：可达但连不上 / 不可达；与归因筛选互不替代。 */
+  userList?: UserListKey | null;
 }
 
 export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilters): PipelineRow[] => {
   const kw = (f.keyword || '').trim().toLowerCase();
   return rows.filter((r) => {
-    if (f.onlyOffline) return r.lifecycle.state === 'offline';
-    if (!f.includeOffline && r.lifecycle.state === 'offline') return false;
+    if (f.userList) {
+      // 清单显式包含「已下线」（不可达清单靠双证据识别），不受 includeOffline 默认排除影响
+      if (!matchesUserList(r, f.userList)) return false;
+    } else {
+      if (f.onlyOffline) return r.lifecycle.state === 'offline';
+      if (!f.includeOffline && r.lifecycle.state === 'offline') return false;
+    }
     if (f.environments?.length && !f.environments.includes(r.env)) return false;
     if (f.productTypes?.length && !f.productTypes.includes(r.product)) return false;
     if (kw && !(`${r.name} ${r.instanceName} ${r.namespaceId}`.toLowerCase().includes(kw))) return false;

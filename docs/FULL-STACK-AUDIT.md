@@ -2463,3 +2463,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   search-content 1749ms）。`topic-config` 的 2077ms 是 **ASYNC_ACCEPTED 回执本身**的墙钟（预算 2000ms
   + 处理开销）；其后台结果为 `FAILED / reasonCode=TOOL_FAILED / retryAfterMs=0`——这是所选 TOPIC 的
   配置面不可达的**诚实业务失败**（有可枚举码、无 SQL），不是续传断路；客户端应换样本或修源，不要原样重试。
+
+**接入链路「两张用户清单」一键化（2.0.293 · 发版 20261127204624）**
+
+- 用户判词要求两张清单：**连接可达但连不上**、**连接不可达**。此前只有「按归因」筛选，需人工组合。
+- 新增纯函数 `matchesUserList/userListCounts`（pipelineView.ts）与 `PipelineFilters.userList`：
+  - `reachable-broken`：connect=ok 且（未解析/仅元数据/匹配不上），已下线不算；
+  - `unreachable`：triage=连通失败 **或** 双证据已下线（清单显式包含已下线，不受 includeOffline 默认排除影响）。
+- 页面工具栏新增两枚按钮（`可达但连不上（N）`、`不可达（N）`），点击即筛选、再点取消，「清除筛选」统一复位。
+- 线上真机（2.0.293，admin 会话，`#/pipeline`）：按钮计数 `可达但连不上（0）`、`不可达（32）`；
+  总览 `显示 329 / 329`；点「可达但连不上」→ `显示 0 / 329` 且「清除筛选」出现；再点复原 `329 / 329`。
+- 单测：pipelineView.test 新增该清单语义 1 例（含「已下线只进不可达清单」「userList 与 includeOffline 解耦」），
+  全文件 22/22；console 全量 **2666/0/1 skipped**；另修复 docs/MCP.md 表格单元格裸 `|` 切列导致的
+  动作清单守卫误报（改「或」写法）。

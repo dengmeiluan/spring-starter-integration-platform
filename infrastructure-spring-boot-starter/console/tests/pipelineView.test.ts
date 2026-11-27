@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classify, summarizeStages, applyFilters, matchScan, scanContextOf, toPipelineRow, scanVerdict, lifecycleOf, triageOf,
+  matchesUserList, userListCounts,
 } from '../src/features/pipeline/pipelineView.ts';
 
 const goodConn = {
@@ -90,6 +91,33 @@ test('筛选：只看某阶段缺口 / 只看有缺口 / 关键词', () => {
   assert.equal(applyFilters(rows, { onlyGaps: true }).length, 1);
   assert.equal(applyFilters(rows, { keyword: 'redis' }).length, 1);
   assert.equal(applyFilters(rows, { environments: ['uat'] }).length, 0);
+});
+
+test('用户两张清单：可达但连不上 / 不可达（含已下线），与 includeOffline 默认排除解耦', () => {
+  const ok = toPipelineRow(goodConn, null);
+  const reachableBroken = toPipelineRow({ ...goodConn, connectionId: 'c2', displayName: 'cfg_only', parseStatus: 'METADATA_ONLY' }, null);
+  const offline = toPipelineRow(
+    { ...goodConn, connectionId: 'c3', displayName: 'gone', connectivityStatus: 'UNREACHABLE', resourceCount: null },
+    { scanStatus: 'FAILED', errorCode: 'SOURCE_UNREACHABLE' },
+  );
+  const rows = [ok, reachableBroken, offline];
+
+  assert.equal(matchesUserList(reachableBroken, 'reachable-broken'), true);
+  assert.equal(matchesUserList(offline, 'reachable-broken'), false, '已下线不属于「可达但连不上」');
+  assert.equal(matchesUserList(offline, 'unreachable'), true);
+  assert.equal(matchesUserList(ok, 'reachable-broken'), false);
+
+  const counts = userListCounts(rows);
+  assert.equal(counts['reachable-broken'], 1);
+  assert.equal(counts.unreachable, 1);
+
+  const broken = applyFilters(rows, { userList: 'reachable-broken' });
+  assert.deepEqual(broken.map((r) => r.name), ['cfg_only']);
+  // 不可达清单必须包含已下线行，即便 includeOffline 默认 false
+  const unreachable = applyFilters(rows, { userList: 'unreachable' });
+  assert.deepEqual(unreachable.map((r) => r.name), ['gone']);
+  // 清空清单后回到默认排除已下线
+  assert.equal(applyFilters(rows, { userList: null }).length, 2);
 });
 
 test('扫描匹配：产品+环境+实例名，同键取最近一次尝试', () => {

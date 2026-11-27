@@ -30,8 +30,8 @@ import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { yieldedRowWidths } from '../utils/panelColumnYield';
 import { formatDateTime } from '../utils/datetime';
 import {
-  STAGE_ORDER, TRIAGE_ORDER, applyFilters, scanContextOf, summarizeStages, toPipelineRow,
-  type PipelineRow, type StageKey, type StageStatus, type TriageKey,
+  STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, scanContextOf, summarizeStages, toPipelineRow, userListCounts,
+  type PipelineRow, type StageKey, type StageStatus, type TriageKey, type UserListKey,
 } from '../features/pipeline/pipelineView';
 
 const VIEW_PERMISSION = 'infra:connection:view';
@@ -101,6 +101,7 @@ const PipelinePage: React.FC = () => {
   const [includeOffline, setIncludeOffline] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageKey | null>(null);
   const [attributions, setAttributions] = useState<TriageKey[]>([]);
+  const [userList, setUserList] = useState<UserListKey | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   /* 列表语言统一（2026-11-27）：受控三态排序 + 列宽记忆（可见手柄/右侧让位/键盘）+ 统一分页/空态。 */
   const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
@@ -223,12 +224,12 @@ const PipelinePage: React.FC = () => {
   const envOptions = useMemo(() => [...new Set(rows.map((r) => r.env).filter(Boolean))].sort(), [rows]);
   const productOptions = useMemo(() => [...new Set(rows.map((r) => r.product).filter(Boolean))].sort(), [rows]);
   const filtered = useMemo(
-    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, attributions, includeOffline }),
-    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, attributions, includeOffline],
+    () => applyFilters(rows, { environments: envFilter, productTypes: productFilter, keyword, onlyGaps, stage: stageFilter, attributions, includeOffline, userList }),
+    [rows, envFilter, productFilter, keyword, onlyGaps, stageFilter, attributions, includeOffline, userList],
   );
   useEffect(() => {
     setPage(1);
-  }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, attributions, includeOffline]);
+  }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, attributions, includeOffline, userList]);
   const paged = useMemo(
     () => filtered.slice((page - 1) * pageSize, page * pageSize),
     [filtered, page, pageSize],
@@ -246,6 +247,7 @@ const PipelinePage: React.FC = () => {
     for (const r of rows) counts.set(r.triage.key, (counts.get(r.triage.key) || 0) + 1);
     return counts;
   }, [rows]);
+  const listCounts = useMemo(() => userListCounts(rows), [rows]);
 
   if (sessionExpired) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
   if (!permissionsLoaded && !permissionsFailed) {
@@ -259,9 +261,9 @@ const PipelinePage: React.FC = () => {
   }
 
   const resetFilters = () => {
-    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null); setIncludeOffline(false); setAttributions([]);
+    setKeyword(''); setEnvFilter([]); setProductFilter([]); setOnlyGaps(false); setStageFilter(null); setIncludeOffline(false); setAttributions([]); setUserList(null);
   };
-  const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0) + (attributions.length ? 1 : 0);
+  const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0) + (attributions.length ? 1 : 0) + (userList ? 1 : 0);
 
   const columns = [
     {
@@ -518,6 +520,17 @@ const PipelinePage: React.FC = () => {
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <Switch size="small" checked={onlyGaps} onChange={setOnlyGaps} /> 只看有缺口（{gapTotal}）
         </label>
+        {USER_LISTS.map((item) => (
+          <Button
+            key={item.key}
+            size="small"
+            type={userList === item.key ? 'primary' : 'default'}
+            title={item.hint}
+            onClick={() => setUserList((current) => (current === item.key ? null : item.key))}
+          >
+            {item.label}（{listCounts[item.key]}）
+          </Button>
+        ))}
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }} title="已下线=连通与扫描两条独立证据均失败；默认不参与匹配，也不出现在本视图">
           <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
         </label>
