@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.295 阿里云实时计算 Flink（Ververica）只读读链 · 2026-11-28）
+
+- `cloud-api` 新增产品 **VERVERICA**（REST `/cloud/query` 与 MCP `infra_connections.cloud-api` 同链）：
+  `deployments` / `jobs` / `deployment-detail` / `job-detail` 四个只读动作，走官方异步 SDK
+  `alibabacloud-ververica20220718:1.0.22`（含 gateway-pop/darabonba/auth 传递依赖，compile 随 starter）。
+- 定位参数 `workspace` + `namespace`（官方 API 两者均必填）在**凭据门之前**校验；`deployment-detail`
+  另需 `deploymentId`、`job-detail` 另需 `jobId`；单次调用 8s 有界，无任何写路径。
+- 真实验证（用户提供的测试域 AK/SK，本地 live 测试）：签名与端点打通，返回结构化业务错误
+  `990301 A workspace with ID default does not exist`（HTTP 200），响应不含 SK；该账号测试域未开通
+  Flink 工作空间，不伪造空业务数据。
+- 单测：缺 workspace / namespace / deploymentId / jobId 均在零云调用前拒绝；既有 4777 例基线不回退。
+
 ### 功能（2.0.294 实时消费者位点统一动作 + 腾讯 RabbitMQ/Kafka 元数据补齐 · 2026-11-27）
 
 - **`consumer-lag` 跨产品统一动作**（REST `/cloud/query`、`/cloud/resource-detail` 与 MCP

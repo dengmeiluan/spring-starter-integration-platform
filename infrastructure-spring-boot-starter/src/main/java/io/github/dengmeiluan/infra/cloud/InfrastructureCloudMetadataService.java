@@ -5,6 +5,7 @@ import io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunKafkaSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunOnsSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunVervericaSdkClient;
 import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
 import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
 import org.springframework.stereotype.Component;
@@ -50,7 +51,7 @@ public class InfrastructureCloudMetadataService {
         out.put("aliyun", domainState(properties.getAliyun().getTest(), properties.getAliyun().getProd()));
         out.put("tencent", domainState(properties.getTencent().getTest(), properties.getTencent().getProd()));
         out.put("products", new LinkedHashMap<String, Object>() {{
-            put(PROVIDER_ALIYUN, new String[]{"ROCKETMQ5", "ONS", "AMQP", "ALIKAFKA"});
+            put(PROVIDER_ALIYUN, new String[]{"ROCKETMQ5", "ONS", "AMQP", "ALIKAFKA", "VERVERICA"});
             put(PROVIDER_TENCENT, new String[]{"TROCKET", "CKAFKA", "TRABBIT"});
         }});
         return out;
@@ -77,6 +78,10 @@ public class InfrastructureCloudMetadataService {
         int limit = boundedInt(args, "limit", 20);
         int offset = Math.max(0, boundedInt(args, "offset", 0));
         String instanceId = str(args, "instanceId");
+        String workspace = str(args, "workspace");
+        String namespace = str(args, "namespace");
+        String deploymentId = str(args, "deploymentId");
+        String jobId = str(args, "jobId");
         // 参数校验先于凭据门：未配置域时也要把「缺 instanceId / region 非法」如实报出来，
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
@@ -92,6 +97,20 @@ public class InfrastructureCloudMetadataService {
         }
         if ("topic-detail".equals(op)) {
             requireTopic(str(args, "topic"));
+        }
+        // Ververica（Flink）无 instanceId 概念，定位靠 workspace；缺参同样先于凭据门报出。
+        if (PROVIDER_ALIYUN.equals(p) && "VERVERICA".equals(prod)
+                && ("deployments".equals(op) || "jobs".equals(op)
+                || "deployment-detail".equals(op) || "job-detail".equals(op))) {
+            workspace = requireText(workspace, "workspace", "Ververica 读动作需要 workspace（工作空间名）");
+            namespace = requireText(namespace, "namespace",
+                    "Ververica 读动作需要 namespace（项目空间；官方 API 必填）");
+            if ("deployment-detail".equals(op)) {
+                requireText(deploymentId, "deploymentId", "deployment-detail 需要 deploymentId");
+            }
+            if ("job-detail".equals(op)) {
+                requireText(jobId, "jobId", "job-detail 需要 jobId");
+            }
         }
 
         InfrastructureCloudApiProperties.Credential credential = credential(p, environment);
@@ -113,7 +132,8 @@ public class InfrastructureCloudMetadataService {
         Object result;
         try {
             result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"),
-                    str(args, "topic"), str(args, "groupId"), limit, offset, credential);
+                    str(args, "topic"), str(args, "groupId"), workspace, namespace,
+                    deploymentId, jobId, limit, offset, credential);
         } catch (Exception e) {
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_API_FAILED");
@@ -126,9 +146,27 @@ public class InfrastructureCloudMetadataService {
 
     private Object dispatch(String provider, String product, String operation, String region,
                             String instanceId, String virtualHost, String topic, String groupId,
+                            String workspace, String namespace, String deploymentId, String jobId,
                             int limit, int offset,
                             InfrastructureCloudApiProperties.Credential credential) throws Exception {
         if (PROVIDER_ALIYUN.equals(provider)) {
+            if ("VERVERICA".equals(product)) {
+                AliyunVervericaSdkClient client = new AliyunVervericaSdkClient(
+                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                if ("deployments".equals(operation)) {
+                    return parse(client.listDeployments(workspace, namespace, page(limit, offset), sdkPageSize(limit)));
+                }
+                if ("jobs".equals(operation)) {
+                    return parse(client.listJobs(workspace, namespace, deploymentId, page(limit, offset), sdkPageSize(limit)));
+                }
+                if ("deployment-detail".equals(operation)) {
+                    return parse(client.getDeployment(workspace, namespace, deploymentId));
+                }
+                if ("job-detail".equals(operation)) {
+                    return parse(client.getJob(workspace, namespace, jobId));
+                }
+                throw new IllegalArgumentException("VERVERICA 只支持 deployments/jobs/deployment-detail/job-detail");
+            }
             if ("ROCKETMQ5".equals(product)) {
                 AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
@@ -246,9 +284,15 @@ public class InfrastructureCloudMetadataService {
         return Math.max(10, Math.min(limit, 100));
     }
 
+    private static String requireText(String value, String name, String message) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return value.trim();
+    }
+
     private static String requireGroup(String groupId) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            throw new IllegalArgumentException("consumer-detail 需要 groupId 参数（消费组 id）");
+        if (groupId == null || groupId.trim().isEmpty()) {            throw new IllegalArgumentException("consumer-detail 需要 groupId 参数（消费组 id）");
         }
         return groupId.trim();
     }

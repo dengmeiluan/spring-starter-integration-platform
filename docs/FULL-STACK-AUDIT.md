@@ -2536,3 +2536,18 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `aliyun/ALIKAFKA/cn-shanghai/alikafka_pre-cn-2r42i01eu007`（scanned=1, 1241ms）→
   `operation=consumer-lag` 调 `GetConsumerProgress` 回 `code=200 success=true`（该组当前无消费进度，
   `consumerProgress=null` 属诚实空值）。证明「拿到已入库 topic/consumer → 打开/调用即实时位点，MCP 同步」。
+
+**阿里云实时计算 Flink（Ververica）只读读链（2.0.295 · 2026-11-28）**
+
+- 官方异步 SDK `alibabacloud-ververica20220718:1.0.22`（`com.aliyun.sdk.service.ververica20220718`，
+  传递 gateway-pop/darabonba/auth）；新增 `AliyunVervericaSdkClient`：`listDeployments / listJobs /
+  getDeployment / getJob`，单次 8s 有界，无写路径。
+- `cloud-api` 产品新增 **VERVERICA**：`deployments / jobs / deployment-detail / job-detail`；
+  `workspace + namespace`（官方 API 均必填）与 `deploymentId/jobId` 在**凭据门之前**校验；
+  MCP schema、KNOWN_ARGUMENTS、REST `/cloud/query` 参数同批加齐。
+- **真实凭据 live（用户测试域 AK/SK）**：签名与端点打通，响应为结构化业务错误
+  `{"errorCode":"990301","errorMessage":"A workspace with ID default does not exist.","httpCode":200,"success":false,...}`
+  ——证明 SDK 客户端构建、region 端点、签名、JSON 解析全通，响应不含 SK；该账号测试域无 Flink
+  工作空间，不伪造空业务数据（有 workspace 时即可返回 deployments/jobs）。
+- 单测：缺 workspace/namespace/deploymentId/jobId 四类均在零云调用前拒绝；聚焦测试绿。
+- 版本 2.0.295；jar `BOOT-INF=0` 与全量回归见本轮门禁段。

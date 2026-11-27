@@ -58,6 +58,7 @@ public class McpToolRegistry {
                         + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag 深查)、AMQP(instances/virtual-hosts/queues)、"
                         + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
                         + "consumer-detail（带 groupId）回在线状态/堆积量；consumer-lag（带 groupId，可带 topic）统一回实时位点；"
+                        + "VERVERICA(Flink 工作空间 deployments/jobs，另有 deployment-detail/job-detail；需 workspace，可带 namespace/deploymentId/jobId)、"
                         + "tencent: TROCKET(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag)、"
                         + "CKAFKA(instances/topics/consumer-groups/topic-detail/consumer-detail/consumer-lag)、"
                         + "TRABBIT(instances/virtual-hosts/queues/consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
@@ -679,9 +680,13 @@ public class McpToolRegistry {
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
-                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers"));
+                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers|deployments|jobs|deployment-detail|job-detail"));
         properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
-        properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|TROCKET|CKAFKA|TRABBIT"));
+        properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|VERVERICA|TROCKET|CKAFKA|TRABBIT"));
+        properties.put("workspace", property("string", "Ververica 工作空间名（VERVERICA 的 deployments/jobs/详情必填）"));
+        properties.put("namespace", property("string", "Ververica 项目空间（VERVERICA 必填；官方 API 要求）"));
+        properties.put("deploymentId", property("string", "Ververica Deployment id（deployment-detail 必填；jobs 可选过滤）"));
+        properties.put("jobId", property("string", "Ververica Job id（job-detail 必填）"));
         properties.put("topic", property("string", "Topic 名称（ONS/ALIKAFKA 的 topics 过滤或 topic-detail 必填）"));
         properties.put("groupId", property("string", "消费组 id 过滤（ONS/ALIKAFKA 的 consumer-groups 可选）"));
         properties.put("region", property("string", "云地域，如 cn-shanghai / ap-shanghai（cloud-api 必填）"));

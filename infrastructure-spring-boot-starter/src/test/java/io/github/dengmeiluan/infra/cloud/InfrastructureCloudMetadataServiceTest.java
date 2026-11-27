@@ -82,6 +82,36 @@ class InfrastructureCloudMetadataServiceTest {
     }
 
     @Test
+    void ververicaRequiresWorkspaceBeforeAnyCall() {
+        Map<String, Object> noWorkspace = new LinkedHashMap<String, Object>();
+        noWorkspace.put("region", "cn-shanghai");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("aliyun", "VERVERICA", "deployments", noWorkspace));
+        assertTrue(error.getMessage().contains("workspace"));
+
+        Map<String, Object> noNamespace = new LinkedHashMap<String, Object>();
+        noNamespace.put("region", "cn-shanghai");
+        noNamespace.put("workspace", "ws-demo");
+        IllegalArgumentException missingNamespace = assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("aliyun", "VERVERICA", "jobs", noNamespace));
+        assertTrue(missingNamespace.getMessage().contains("namespace"));
+
+        Map<String, Object> noDeploymentId = new LinkedHashMap<String, Object>();
+        noDeploymentId.put("region", "cn-shanghai");
+        noDeploymentId.put("workspace", "ws-demo");
+        noDeploymentId.put("namespace", "ns-demo");
+        assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("aliyun", "VERVERICA", "deployment-detail", noDeploymentId));
+
+        Map<String, Object> noJobId = new LinkedHashMap<String, Object>();
+        noJobId.put("region", "cn-shanghai");
+        noJobId.put("workspace", "ws-demo");
+        noJobId.put("namespace", "ns-demo");
+        assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("aliyun", "VERVERICA", "job-detail", noJobId));
+    }
+
+    @Test
     void environmentSelectsProdDomain() {
         InfrastructureCloudApiProperties props = new InfrastructureCloudApiProperties();
         props.getTencent().getProd().setEnabled(true);

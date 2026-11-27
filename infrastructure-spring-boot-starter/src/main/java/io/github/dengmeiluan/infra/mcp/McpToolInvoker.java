@@ -721,7 +721,8 @@ public class McpToolInvoker implements McpToolDispatcher {
             /*
              * 2026-11-27 云 OpenAPI 只读兜底（infra_connections.cloud-api）：
              * 控制台不可达时用厂商 OpenAPI 拿实例/Topic/消费组/队列元数据。
-             * 只读动作族：operation ∈ availability|instances|topics|consumer-groups|queues|virtual-hosts|consumers；
+             * 只读动作族：operation ∈ availability|instances|topics|consumer-groups|queues|virtual-hosts|consumers
+             * |deployments|jobs|deployment-detail|job-detail（后四个为 Ververica/Flink）；
              * 凭据按 environment 取域（prod/prd → prod，其余 test），未配置结构化 available:false。
              * 无任何写路径，也不吃 allow-write/confirm（与 redis-key-probe 同判例）。
              */
@@ -5143,7 +5144,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "connectionId", "key");
         registerKnownArguments(known, "infra_connections.cloud-api",
                 "operation", "provider", "product", "region", "instanceId", "virtualHost",
-                "topic", "groupId", "limit", "offset", "environment");
+                "topic", "groupId", "workspace", "namespace", "deploymentId", "jobId",
+                "limit", "offset", "environment");
         // 2026-11-24：DBX 一键导入配置（只读）。默认只导出测试域行；
         // exportToken 是控制台签发的 MCP 一次性授权令牌（audience=mcp，120s）。
         registerKnownArguments(known, "infra_connections.dbx-config",
