@@ -91,31 +91,18 @@ test('C2 导出预检明细表：7 列接 useColumnWidths（列宽拖拽记忆 +
   assert.ok(!exportDrawer.includes('width: 268,'), '连接列不应再写死 268px');
 });
 
-test('R168 导出预检明细表拖拽热区键盘可达：←/→ 调宽 + Home 复位 + separator 语义', () => {
-  // 照 PlatformLinksPage 分组手柄范式：纯鼠标热区对键盘用户是死路——tabIndex 进
-  // Tab 序、separator 语义带 valuemax/valuemin/valuenow、←/→ ±8 / Shift ±24、
-  // Home 复位（与双击同语义）。钳制由 nudgeColumnWidth→clampPanelColWidth 收敛。
-  assert.match(exportDrawer, /nudgeColumnWidth: nudgePreColWidth/, 'useColumnWidths 应解构键盘调宽回调');
-  assert.match(exportDrawer, /role: 'separator'/, '拖拽热区应带 separator 语义');
-  assert.match(exportDrawer, /tabIndex: 0/, '拖拽热区应可 Tab 聚焦');
-  assert.match(exportDrawer, /'aria-valuemin': PANEL_COL_MIN_WIDTH/, '应带最小宽 ARIA（60）');
-  assert.match(exportDrawer, /'aria-valuemax': PANEL_COL_MAX_WIDTH/, '应带最大宽 ARIA（800）');
-  assert.match(exportDrawer, /'aria-valuenow': preColWidth\(key\)/, 'ARIA 当前值应随列宽记忆联动');
-  assert.match(
-    exportDrawer,
-    /const step = event\.shiftKey \? 24 : 8;/,
-    '键盘步长应为 ←/→ ±8、Shift ±24（与平台链接手柄同律）',
-  );
-  assert.match(
-    exportDrawer,
-    /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/,
-    '←/→ 应触发 nudgeColumnWidth 调宽',
-  );
-  assert.match(
-    exportDrawer,
-    /\} else if \(event\.key === 'Home'\) \{\s*event\.preventDefault\(\);\s*resetPreColWidth\(key\);/,
-    'Home 应复位列宽（与双击同语义）',
-  );
+test('R168/R213 导出预检明细表拖拽并入统一手柄：可见手柄 + 右侧让位 + ←/→/Home', () => {
+  // 2026-11-27 收编：th 只带列序锚；ARIA/键盘/焦点语义由 HeaderResizeGrip 持有；
+  // 拖拽与 ←/→ 都按表头行实测列序做「右侧让位」（不再是只改本列）。
+  assert.match(exportDrawer, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
+  assert.match(exportDrawer, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
+  assert.match(exportDrawer, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
+  assert.match(exportDrawer, /setColumnWidths: setPreColumnWidths/, '需批量写入让位列');
+  assert.match(exportDrawer, /min: PANEL_COL_MIN_WIDTH,\s*max: PANEL_COL_MAX_WIDTH/, '值域 60..800 应传入手柄');
+  assert.match(exportDrawer, /event\.key === 'Home'[\s\S]{0,200}resetPreColWidth\(key\)/, 'Home 复位该列偏好');
+  assert.match(exportDrawer, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长 ←/→ ±8、Shift ±24');
+  assert.match(exportDrawer, /'data-resizable': key/, 'th 需要列序锚（让位按行收集）');
+  assert.doesNotMatch(exportDrawer, /role: 'separator'/, 'th 不再自带 separator（语义已在手柄）');
 });
 
 test('ExportDrawer 裸 Tag 收编：antd Tag 退场，计数走 tabular-nums', () => {

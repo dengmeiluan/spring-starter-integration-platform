@@ -632,15 +632,15 @@ body .infra-console-shell .config-center-list-head button { min-height: 24px; di
 /* 2026-11-27 表头排印统一（实测三档 12/600·11/400·11/600）→ 12px/600/secondary/40px。 */
 body .infra-console-shell .config-center-list-head { min-height: 40px; align-items: center; padding: 0 10px; font-size: var(--infra-font-size-group); font-weight: 600; letter-spacing: 0.02em; text-transform: none; color: var(--qh-text-secondary); }
 /* antd 自带 colorTextSecondary（98/103/110）差一档——表头同角色必须同令牌。 */
-body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell, body .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell, body .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
+body .infra-console-shell .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell, body .infra-console-layer .ant-table-thead > tr > th.ant-table-cell, body .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell, body .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th.ant-table-cell { color: var(--qh-text-secondary); }
 /* 列宽可拖可见性：自定义网格有悬停中线手柄，antd 仅隐形 8px 热区——补悬停右缘线。 */
-body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infrastructure-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-resource-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
+body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-console-layer .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infrastructure-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column), body .infra-resource-drawer .ant-drawer-body .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column) { position: relative; }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column)::after { content: ''; position: absolute; top: 10px; bottom: 10px; right: 0; width: 2px; border-radius: var(--infra-radius-sm); background: transparent; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 body .infra-console-shell .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column):hover::after { background: var(--qh-border); }
 /* 表头右缘可见手柄（antd 表统一到自定义表的可见手柄语言；冻结列靠它才可拖） */
-body .infra-console-shell .ant-col-resize-grip, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
+body .infra-console-shell .ant-col-resize-grip, body .infra-console-layer .ant-col-resize-grip, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
 /* 手柄键盘可达（与自定义表 cc/mcp/sources 手柄同判例）：焦点必须有可见描边。 */
-body .infra-console-shell .ant-col-resize-grip:focus-visible, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
+body .infra-console-shell .ant-col-resize-grip:focus-visible, body .infra-console-layer .ant-col-resize-grip:focus-visible, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
 
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);

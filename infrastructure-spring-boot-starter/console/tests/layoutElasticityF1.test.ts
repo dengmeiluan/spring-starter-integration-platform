@@ -31,17 +31,18 @@ test('刀1：扫描状态表五列接 defResizeProps（键 scan|* 与 width 成�
   assert.ok(!locator.includes("defResizeProps('scan|last"), '「最近成功」自适应列不应挂拖拽键');
 });
 
-test('刀1/2：defResizeProps 键盘可达（照 ExportDrawer R168 范式：separator + ←/→ ±8、Shift ±24、Home）', () => {
+test('刀1/2：defResizeProps 并入统一手柄（可见手柄 + 右侧让位 + ←/→ ±8、Shift ±24、Home）', () => {
+  // 2026-11-27 收编：th 只带列序锚；ARIA/键盘/焦点语义在 HeaderResizeGrip。
   const defAt = locator.indexOf('const defResizeProps');
   assert.ok(defAt > 0, '找不到 defResizeProps 定义');
-  const slice = locator.slice(defAt, defAt + 1200);
-  assert.match(slice, /nudgeDefColWidth/, '键盘调宽应走 nudgeColumnWidth（与鼠标同钳制界）');
-  assert.match(slice, /role: 'separator' as const/, '拖拽热区应带 separator 语义');
-  assert.match(slice, /tabIndex: 0/, '拖拽热区应可 Tab 聚焦');
-  assert.match(slice, /'aria-valuemin': PANEL_COL_MIN_WIDTH/, '应带最小宽 ARIA（60）');
-  assert.match(slice, /'aria-valuemax': PANEL_COL_MAX_WIDTH/, '应带最大宽 ARIA（800）');
-  assert.match(slice, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长应为 ±8、Shift ±24（ExportDrawer 同律）');
-  assert.match(slice, /\} else if \(event\.key === 'Home'\) \{/, 'Home 应复位列宽（与双击同语义）');
+  const slice = locator.slice(defAt, defAt + 2600);
+  assert.match(slice, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
+  assert.match(slice, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
+  assert.match(slice, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
+  assert.match(slice, /min: PANEL_COL_MIN_WIDTH,\s*max: PANEL_COL_MAX_WIDTH/, '值域 60..800 应传入手柄');
+  assert.match(slice, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长应为 ←/→ ±8、Shift ±24');
+  assert.match(slice, /event\.key === 'Home'[\s\S]{0,200}resetDefColWidth\(key\)/, 'Home 应复位该列偏好');
+  assert.match(slice, /'data-resizable': widthKey/, 'th 需要列序锚（让位按行收集）');
 });
 
 test('刀2：结构对比 diff 表四列接 defResizeProps（键 diff|* 与 width 成对）', () => {

@@ -39,3 +39,26 @@ export function yieldedPanelWidths(options: {
   });
   return { next, changed };
 }
+
+/**
+ * DOM 版让位提交（2026-11-27 定义表/导出表收编）：直接按表头行实测列序与宽度，
+ * 宿主只给「被拖列 key + 目标宽」。行内 th 必须带 data-resizable（列序锚）。
+ * 未涉及列不写回（只返回真正变化的键），避免污染其他 section 的偏好。
+ */
+export function yieldedRowWidths(options: {
+  row: HTMLElement | null;
+  key: string;
+  px: number;
+  min?: number;
+  max?: number;
+}): YieldedPanelWidths {
+  const { row, key, px, min = 40, max = 1200 } = options;
+  const cells = row ? ([...row.children] as HTMLElement[]) : [];
+  const keys = cells.map((cell) => cell.getAttribute('data-resizable') ?? '');
+  const index = keys.indexOf(key);
+  if (!row || index < 0) {
+    return { next: {}, changed: false };
+  }
+  const widths = cells.map((cell) => Math.round(cell.getBoundingClientRect().width));
+  return yieldedPanelWidths({ keys, widths, index, px, min, max });
+}

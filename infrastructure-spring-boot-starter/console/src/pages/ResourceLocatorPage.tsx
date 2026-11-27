@@ -32,6 +32,8 @@ import { INFRA_TERMS } from './infraTerms';
 import { fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
 import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
+import { createHeaderResizeCell } from '../components/table/HeaderResizeCell';
+import { yieldedRowWidths } from '../utils/panelColumnYield';
 import {
   ConsolePager,
   consoleSortIcon,
@@ -1699,7 +1701,7 @@ export default function ResourceLocatorPage() {
   // 第四十八轮：定义字段表/索引表列宽拖拽+记忆（与主表/面板子表同范式，独立命名空间）
   // R185 W-F1：解构键盘调宽回调——扫描状态/结构对比两张新拖表照 ExportDrawer（R168）
   // 范式给柄补 ←/→ ±8、Shift ±24、Home 复位（复制既有实现，钳制由 hook 内收敛）。
-  const { colWidths: defColWidths, startColumnResize: startDefColResize, resetColumnWidth: resetDefColWidth, nudgeColumnWidth: nudgeDefColWidth } = useColumnWidths('infra.locator.defColWidths.v1');
+  const { colWidths: defColWidths, resetColumnWidth: resetDefColWidth, setColumnWidths: setDefColumnWidths } = useColumnWidths('infra.locator.defColWidths.v1');
   /** 定义字段表排序（受控）：caret/三态/文案/aria 与列表同一语言（2026-11-27）。 */
   const [defSort, setDefSort] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
   // 第六十三轮：索引表横向滚动宽随列宽记忆联动（拖宽后滚动范围同步）
@@ -1712,27 +1714,52 @@ export default function ResourceLocatorPage() {
   // （idx|columns 等自适应列没有可算的当前宽，键盘路径无从起步，不硬造）。
   // 终审 P2 补刀：不给 currentWidth 时连 tabIndex 一起卸——可聚焦但按键无响应是
   // 死焦点（可达性禁区，SourcesPage R185 同判例）；鼠标/双击路径不受影响。
-  const defResizeProps = useCallback((widthKey: string, currentWidth?: number) => ({
+  /* 2026-11-27 收编：th 只带列序锚（data-resizable），可见手柄/键盘/ARIA 走统一组件；
+   * 拖拽与 ←/→ 均按表头行实测列序做「右侧让位」（不再是只改本列）。 */
+  const defResizeProps = useCallback((widthKey: string, _currentWidth?: number) => ({
     'data-panel-resizable': widthKey,
-    role: 'separator' as const,
-    'aria-orientation': 'vertical' as const,
-    'aria-label': '拖拽调整列宽，双击或按 Home 恢复默认',
-    'aria-valuemin': PANEL_COL_MIN_WIDTH,
-    'aria-valuemax': PANEL_COL_MAX_WIDTH,
-    ...(currentWidth !== undefined ? { 'aria-valuenow': currentWidth, tabIndex: 0 } : {}),
-    onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => startDefColResize(event, widthKey),
-    onDoubleClick: () => resetDefColWidth(widthKey),
-    onKeyDown: currentWidth === undefined ? undefined : (event: React.KeyboardEvent<HTMLTableCellElement>) => {
+    'data-resizable': widthKey,
+  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>), []);
+  const defResizeCell = useMemo(() => createHeaderResizeCell({
+    min: PANEL_COL_MIN_WIDTH,
+    max: PANEL_COL_MAX_WIDTH,
+    widthOf: (key) => defColWidths[key] ?? 120,
+    onDragStart: (key, event) => beginTableColumnResize({
+      event,
+      key,
+      baseWidth: defColWidths[key] ?? 120,
+      minWidth: PANEL_COL_MIN_WIDTH,
+      maxWidth: PANEL_COL_MAX_WIDTH,
+      onCommit: (widths) => setDefColumnWidths(widths),
+    }),
+    onReset: (key) => resetDefColWidth(key),
+    onKeyDown: (key, event) => {
+      const cell = (event.currentTarget as HTMLElement).closest('th');
+      if (event.key === 'Home') {
+        event.preventDefault();
+        resetDefColWidth(key);
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+      }
+      event.preventDefault();
+      const base = cell
+        ? Math.round(cell.getBoundingClientRect().width)
+        : defColWidths[key] ?? 120;
       const step = event.shiftKey ? 24 : 8;
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        nudgeDefColWidth(widthKey, currentWidth, event.key === 'ArrowLeft' ? -step : step);
-      } else if (event.key === 'Home') {
-        event.preventDefault();
-        resetDefColWidth(widthKey);
+      const { next, changed } = yieldedRowWidths({
+        row: cell?.parentElement ?? null,
+        key,
+        px: base + (event.key === 'ArrowRight' ? step : -step),
+        min: PANEL_COL_MIN_WIDTH,
+        max: PANEL_COL_MAX_WIDTH,
+      });
+      if (changed) {
+        setDefColumnWidths(next);
       }
     },
-  }), [resetDefColWidth, startDefColResize, nudgeDefColWidth]);
+  }), [defColWidths, resetDefColWidth, setDefColumnWidths]);
   /** 定义字段表排序并入全站统一语言（2026-11-27）：与抽屉子表同一套 caret/三态/文案。 */
   const defSortProps = useCallback((key: string, title: string, kind: SortKind) => {
     const current = defSort?.key === key ? defSort.order : null;
@@ -3059,6 +3086,7 @@ export default function ResourceLocatorPage() {
       <Table
         size="small"
         rowKey="sourceKey"
+        components={{ header: { cell: defResizeCell } }}
         pagination={false}
         dataSource={detail.scanStates}
         /* 波9 S5#4：title 区挂「重扫此源」——不加操作列（2.0.53 抽屉 720 宽列预算
@@ -3423,6 +3451,7 @@ export default function ResourceLocatorPage() {
                 <Table
                   size="small"
                   rowKey="name"
+                  components={{ header: { cell: defResizeCell } }}
                   pagination={false}
                   dataSource={diffRows}
                   columns={[
@@ -3558,6 +3587,7 @@ export default function ResourceLocatorPage() {
             <Table
               size="small"
               rowKey="name"
+              components={{ header: { cell: defResizeCell } }}
               pagination={false}
               dataSource={filteredColumns}
               onChange={(_pagination, _filters, sorter) => {
@@ -3672,6 +3702,7 @@ export default function ResourceLocatorPage() {
           <Table
             size="small"
             rowKey="name"
+            components={{ header: { cell: defResizeCell } }}
             pagination={false}
             title={() => <Typography.Text strong>索引</Typography.Text>}
             dataSource={tableMetadata.indexes}

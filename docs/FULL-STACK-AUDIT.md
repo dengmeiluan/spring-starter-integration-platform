@@ -2154,3 +2154,18 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **实测**：契约 2633/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、clicks 124/124；
   抽屉子表真浏览器：手柄可命中（10px）、→ +8/右邻 −8、Shift +24/右邻 −24、总宽守常、
   Home 清偏好、鼠标拖 +30/右邻 −30；`yieldedPanelWidths` 单测 6/6。
+
+**遗留拖宽面全部收编（2.0.272 · 2026-11-27 定义/索引/扫描/对比 + 导出预检）**
+
+- **对象**：资源页定义字段表、索引表、扫描状态表、结构对比表；连接导出预检明细表。
+  此前均是「th 右缘 8px 隐形热区 + 只改本列」（部分带 th 级 separator/键盘）。
+- **收编**：新增 `createHeaderResizeCell` 工厂（把 `HeaderResizeGrip` 挂进 th，语义单源）+
+  `beginTableColumnResize`（鼠标右侧让位）+ `yieldedRowWidths`（按表头行实测列序让位，
+  只返回真正变化的键）+ Home 清该列偏好；th 只保留 `data-resizable` 列序锚。
+  至此**全站可拖表面**（主表 5 + 抽屉子表 + 定义/索引/扫描/对比 4 + 导出预检 1）同一语言：
+  可见手柄 / 右侧让位 / ←→ ±8、Shift ±24 / Home / aria 值域。
+- **作用域补齐**：导出抽屉根类 `infra-console-layer` 与资源抽屉补手柄几何、焦点环、
+  antd 表头 secondary 字色。
+- **实测**：契约 2634/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、
+  clicks 124/124；扫描状态表真浏览器：五列手柄可命中、→ +8/右 −8、Shift +24（触底级联）、
+  Home 回默认 180、总宽守常（0）。

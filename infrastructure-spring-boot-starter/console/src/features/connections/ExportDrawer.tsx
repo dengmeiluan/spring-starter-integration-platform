@@ -1,9 +1,12 @@
-import { useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
 import { useColumnWidths } from '../../hooks/useColumnWidths';
+import { createHeaderResizeCell } from '../../components/table/HeaderResizeCell';
+import { beginTableColumnResize } from '../../utils/tableColumnResize';
+import { yieldedRowWidths, yieldedPanelWidths } from '../../utils/panelColumnYield';
 import { widthOf } from '../tablePrefs';
 import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../resource-locator/panelTableView.ts';
 import {
@@ -92,9 +95,8 @@ export function ExportDrawer(props: ExportDrawerProps) {
   // widthOf 白拿 40..1200 合法值钳制；scroll.x 随记忆联动（拖宽后横向滚动范围同步）。
   const {
     colWidths: preColWidths,
-    startColumnResize: startPreColResize,
     resetColumnWidth: resetPreColWidth,
-    nudgeColumnWidth: nudgePreColWidth,
+    setColumnWidths: setPreColumnWidths,
   } = useColumnWidths('infra.connections.exportPreflightColWidths.v1');
   /* 2026-11-22 波14 W-A5：模板内容预览（.infra-ddl-text）max-height 420 内滚的展开
    * 出口。键裁决——**独立键** infra.conn.ddlExpanded.v1，不与验证历史的
@@ -108,28 +110,53 @@ export function ExportDrawer(props: ExportDrawerProps) {
   /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
    * 分组手柄范式给 th 挂 ←/→ ±8、Shift ±24、Home 复位（与双击同语义）；钳制与
    * 鼠标拖拽同界（PANEL_COL_MIN/MAX_WIDTH 60..800，nudgeColumnWidth 内收敛）。 */
+  /* 2026-11-27 收编：th 只带列序锚（data-resizable），可见手柄/键盘/ARIA 走统一组件；
+   * 拖拽与 ←/→ 均按表头行实测列序做「右侧让位」（不再是只改本列）。 */
   const preResizeProps = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) => ({
     'data-panel-resizable': key,
-    role: 'separator' as const,
-    'aria-orientation': 'vertical' as const,
-    'aria-label': '拖拽调整列宽，双击或按 Home 恢复默认',
-    'aria-valuemin': PANEL_COL_MIN_WIDTH,
-    'aria-valuemax': PANEL_COL_MAX_WIDTH,
-    'aria-valuenow': preColWidth(key),
-    tabIndex: 0,
-    onMouseDown: (event: ReactMouseEvent<HTMLTableCellElement>) => startPreColResize(event, key),
-    onDoubleClick: () => resetPreColWidth(key),
-    onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
-      const step = event.shiftKey ? 24 : 8;
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        nudgePreColWidth(key, preColWidth(key), event.key === 'ArrowLeft' ? -step : step);
-      } else if (event.key === 'Home') {
+    'data-resizable': key,
+  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
+  const preResizeCell = useMemo(() => createHeaderResizeCell({
+    min: PANEL_COL_MIN_WIDTH,
+    max: PANEL_COL_MAX_WIDTH,
+    widthOf: (key) => preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE),
+    onDragStart: (key, event) => beginTableColumnResize({
+      event,
+      key,
+      baseWidth: preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE),
+      minWidth: PANEL_COL_MIN_WIDTH,
+      maxWidth: PANEL_COL_MAX_WIDTH,
+      onCommit: (widths) => setPreColumnWidths(widths),
+    }),
+    onReset: (key) => resetPreColWidth(key),
+    onKeyDown: (key, event) => {
+      const cell = (event.currentTarget as HTMLElement).closest('th');
+      if (event.key === 'Home') {
         event.preventDefault();
         resetPreColWidth(key);
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+      }
+      event.preventDefault();
+      const base = cell
+        ? Math.round(cell.getBoundingClientRect().width)
+        : preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE);
+      const step = event.shiftKey ? 24 : 8;
+      const { next, changed } = yieldedRowWidths({
+        row: cell?.parentElement ?? null,
+        key,
+        px: base + (event.key === 'ArrowRight' ? step : -step),
+        min: PANEL_COL_MIN_WIDTH,
+        max: PANEL_COL_MAX_WIDTH,
+      });
+      if (changed) {
+        setPreColumnWidths(next);
       }
     },
-  });
+  }), [preColWidths, preColWidth, resetPreColWidth, setPreColumnWidths]);
+  void yieldedPanelWidths;
   const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
     .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
@@ -301,6 +328,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
           <Table
             size="small"
             rowKey="connectionId"
+            components={{ header: { cell: preResizeCell } }}
             dataSource={preflight.items}
             scroll={{ x: preScrollX, y: 240 }}
             pagination={preflight.items.length > 8 ? { pageSize: 8, size: 'small' } : false}
