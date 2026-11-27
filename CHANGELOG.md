@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.272 遗留拖宽面全部收编——定义/索引/扫描/对比 + 导出预检 · 2026-11-27）
+
+- **最后两族旧拖宽面**：资源页定义字段表/索引表/扫描状态表/结构对比表 + 连接导出预检表此前是
+  「th 右缘 8px 隐形热区 + 只改本列」。现全部接入统一手柄：
+  `createHeaderResizeCell`（新，把 `HeaderResizeGrip` 挂进 th，ARIA/键盘/焦点语义单源）+
+  `beginTableColumnResize`（鼠标右侧让位）+ `yieldedRowWidths`（按表头行实测列序让位，
+  只写变化列）+ Home 清该列偏好；th 只保留 `data-resizable` 列序锚。
+- 导出抽屉（`infra-console-layer`）与资源抽屉（`infra-resource-drawer`）的手柄几何/焦点/
+  antd 表头字色覆盖补齐到同一皮肤。
+- 教程类契约更新：`layoutElasticityA1`（导出）、`layoutElasticityF1`（定义/扫描/对比）从
+  「separator + 只改本列」改钉「统一手柄 + 右侧让位 + Home」。
+- 实测：契约 2634/0、tsc 0；col-resize 27/27、keyboard 24/24、all-elements 40/40、clicks 124/124；
+  扫描状态表真浏览器：五列手柄可命中；→ +8/右邻 −8；Shift +24（右邻触底后级联到下一列）；
+  Home 回该列默认 180；总宽守常。
 ### 修复（2.0.271 抽屉子表拖宽收编——可见手柄 + 右侧让位 + 键盘 · 2026-11-27）
 
 - **遗留拖宽面第一批**：详情抽屉子表（ES 分片路由 / Segment 明细、MySQL 分片成员…）列宽此前是
