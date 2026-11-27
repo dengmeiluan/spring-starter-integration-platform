@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.269 全站表头普查——抽屉/定义表排序并入统一语言 + 排印二次收口 · 2026-11-27）
+
+- **用户实报「分片路由这类表格为什么没审视到」**：详情抽屉子表（ES 分片路由/Segment 明细、
+  MySQL 分片成员…）与资源页「定义字段表」此前是第 4 套排序语言——antd 双三角、两态、无统一文案、
+  指示器贴列右缘。现统一 `consoleSortIcon` + 三态 `sortDirections`（含默认序）+ 受控 `sortOrder`
+  （aria-sort 随列）+ `sortCycleLabel` 文案；抽屉作用域补「标题后随」布局。
+- **排印二次普查（六表面实测）**：来源目录表头 tertiary/29px → secondary/40px；资源表头 47px → 40px
+  （元凶=表头漏斗按钮 30px，降到 24px 与排序按钮同档）；配置/MCP 表头字距 normal → 0.02em；
+  抽屉表头经 wechat-flat 的 antd 表头字色覆盖转 secondary。六面统一 12/600 · secondary · 40px · 0.02em。
+- **修「默认值」列排序比较器复制粘贴缺陷**（原按 `a.comment` 排）；补 TS VO 缺失的 `defaultValue`。
+- **新增 `headerSortCensus` 门禁**：从源码派生**全部** `sorter:` 列（不再按表面点名），每个都必须带
+  统一 caret/三态/文案；同名单外的可排序表直接红——这是「为什么没审视到」的结构性答案。
+- 实测：契约 2624/0、tsc 0；keyboard 24/24、contrast 66/66、col-resize 27/27、all-elements 40/40、
+  clicks 124/124；抽屉子表三态循环（aria-sort ascending→descending→null、caret asc→desc→none）真浏览器复验。
 ### 界面（2.0.268 资源中心对账明细默认收起 · 2026-11-27）
 
 - 首行内容 top 生产实测 **405px**，其中 48px 是「扫描对账」明细带。明细收起、
