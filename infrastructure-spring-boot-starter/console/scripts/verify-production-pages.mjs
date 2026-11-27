@@ -149,6 +149,27 @@ try {
   }
 
   /*
+   * 加载期 CLS（2026-11-27）：在两页真实数据上从导航起累计无输入位移 2.5s，
+   * 要求 ≤0.1——防「统计带/直方图晚到把表格整体推下去」这类闪动回归。
+   */
+  for (const route of ['connections', 'resource-locator']) {
+    const clsPage = await context.newPage();
+    await clsPage.addInitScript(() => {
+      window.__cls = 0;
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) if (!e.hadRecentInput) window.__cls += e.value;
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch { /* 不支持则按 0 */ }
+    });
+    await clsPage.goto(`${BASE}?vp=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
+    await clsPage.waitForTimeout(2500);
+    const cls = await clsPage.evaluate(() => Number((window.__cls || 0).toFixed(4))).catch(() => -1);
+    record(`加载期 CLS ≤ 0.1（${route}·生产）`, cls >= 0 && cls <= 0.1, `cls=${cls}`);
+    await clsPage.close();
+  }
+
+  /*
    * 视口往返时的布局位移（2026-11-27）：用户实报「不同尺寸时页面抖动/闪动」。
    * 在**生产真实数据**上做 1440→1024→768→390→1440 连续换档，期间累计
    * layout-shift 的 CLS（只算无输入触发的位移），要求 ≤0.1；并核对往返后
