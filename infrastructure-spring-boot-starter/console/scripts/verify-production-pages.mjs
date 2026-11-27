@@ -110,6 +110,49 @@ try {
     await page.waitForTimeout(50);
   }
   record('MCP 切「工具目录」出工具行', ms >= 0 && ms <= BUDGET, ms < 0 ? '未出现' : `${ms}ms`);
+
+  /*
+   * 详情抽屉的真实交互（2026-11-27 补）：用户口径是「包括详情和每个可下一步操作的
+   * 页面交互数据加载」都 ≤2s。只计「点击 → 抽屉里出现真实内容」，页面与行就绪的
+   * 等待不计入（那是上一项页面门禁的职责）。
+   */
+  const measureDrawer = async (route, rowSelector, cellIndex, label) => {
+    await page.goto(`${BASE}?vp=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
+    let readyRows = -1;
+    for (let i = 0; i < (BUDGET * 4) / 50; i += 1) {
+      const count = await page.evaluate((sel) => document.querySelectorAll(sel).length, rowSelector).catch(() => 0);
+      if (count > 0) { readyRows = i; break; }
+      await page.waitForTimeout(50);
+    }
+    if (readyRows < 0) {
+      record(label, false, '页面未渲染出行');
+      return;
+    }
+    const clickStarted = Date.now();
+    await page.evaluate(([sel, idx]) => {
+      const row = document.querySelector(sel);
+      if (!row) return;
+      const cells = row.querySelectorAll('td');
+      (cells[idx] || row).click();
+    }, [rowSelector, cellIndex]);
+    let openMs = -1;
+    for (let i = 0; i < BUDGET / 50; i += 1) {
+      const ok = await page.evaluate(() => {
+        const body = document.querySelector('.ant-drawer .ant-drawer-body');
+        return Boolean(body && (body.innerText || '').trim().length > 80);
+      }).catch(() => false);
+      if (ok) { openMs = Date.now() - clickStarted; break; }
+      await page.waitForTimeout(50);
+    }
+    record(label, openMs >= 0 && openMs <= BUDGET, openMs < 0 ? '抽屉无真实内容' : `${openMs}ms`);
+    await page.evaluate(() => {
+      const btn = document.querySelector('.ant-drawer .ant-drawer-close');
+      if (btn) btn.click();
+    }).catch(() => {});
+    await page.waitForTimeout(300);
+  };
+  await measureDrawer('connections', 'tbody tr.ant-table-row', 2, '连接详情抽屉');
+  await measureDrawer('config-center', '.config-center-row', 0, '配置原文抽屉');
   await context.close();
 } finally {
   await browser.close();
