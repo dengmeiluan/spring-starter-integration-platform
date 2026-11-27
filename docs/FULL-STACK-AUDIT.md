@@ -2551,3 +2551,11 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   工作空间，不伪造空业务数据（有 workspace 时即可返回 deployments/jobs）。
 - 单测：缺 workspace/namespace/deploymentId/jobId 四类均在零云调用前拒绝；聚焦测试绿。
 - 版本 2.0.295；jar `BOOT-INF=0` 与全量回归见本轮门禁段。
+- **2.0.295 上线（2026-11-28 00:42）**：线上版本 `20261128.004229-718a29e`（宿主 pin `718a29e`），
+  控制台 index 200；本机直连版本回读仍 TLS EOF，经隧道 17889 回读确认。生产页面 2s 门禁 **46/46**。
+- **生产 MCP 实调 VERVERICA**（只读 OPERATOR key，验后撤销）：`cloud-api(product=VERVERICA,
+  operation=deployments, region=cn-shanghai, workspace=default, namespace=default)` →
+  `available:true`，结构化 `errorCode=990301 / A workspace with ID default does not exist / httpCode=200`，
+  响应不含 SK——证明生产宿主已加载 2.0.295 的 Ververica 读链，参数/凭据域/端点/解析全通；
+  账号测试域无同名 Flink 工作空间，属诚实业务失败而非链路故障。
+- MCP 全动作巡检 46/46（同一只读 key；写动作仍 `allow-write=false`）。
