@@ -55,11 +55,12 @@ public class McpToolRegistry {
                         + "cloud-api（只读，2026-11-27）云 OpenAPI 兜底取证：控制台/直连不可达时用厂商"
                         + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
-                        + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail 深查)、AMQP(instances/virtual-hosts/queues)、"
+                        + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag 深查)、AMQP(instances/virtual-hosts/queues)、"
                         + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
-                        + "consumer-detail（带 groupId）回在线状态/堆积量；"
-                        + "tencent: TROCKET(instances/topics/consumer-groups，另有 topic-detail/consumer-detail)、CKAFKA(instances/topics/consumer-groups/consumer-detail)、"
-                        + "TRABBIT(consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
+                        + "consumer-detail（带 groupId）回在线状态/堆积量；consumer-lag（带 groupId，可带 topic）统一回实时位点；"
+                        + "tencent: TROCKET(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag)、"
+                        + "CKAFKA(instances/topics/consumer-groups/topic-detail/consumer-detail/consumer-lag)、"
+                        + "TRABBIT(instances/virtual-hosts/queues/consumers)。region 必填（如 cn-shanghai / ap-shanghai），"
                         + "部分操作需 instanceId（AMQP queues 可再带 virtualHost），limit≤200。"
                         + "凭据按 environment 取域（prod/prd→prod，其余→test），未配置时结构化返回 "
                         + "available:false + code=CLOUD_API_NOT_CONFIGURED（不是报错，更不是空列表）。"
@@ -148,7 +149,7 @@ public class McpToolRegistry {
                         + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
                         + "三个动作都是只读探针：不吃 allow-write、不收 confirm。"
                         + "cloud-detail（只读，2026-11-27）把已入库 TOPIC/消费组资源接到厂商 OpenAPI 实时位点："
-                        + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-detail/"
+                        + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-lag/"
                         + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。"
                         + "hosting（只读，2026-11-27）回答「这个资源在哪个实例」：位置分 direct（真实直连实例）"
                         + "与 configDerived（位置登记在配置中心）；并结合 relatedConnections 给 connections 清单与 "
@@ -678,7 +679,7 @@ public class McpToolRegistry {
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
-                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|queues|virtual-hosts|consumers"));
+                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers"));
         properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
         properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|TROCKET|CKAFKA|TRABBIT"));
         properties.put("topic", property("string", "Topic 名称（ONS/ALIKAFKA 的 topics 过滤或 topic-detail 必填）"));
@@ -741,13 +742,13 @@ public class McpToolRegistry {
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
         properties.put("operation", property("string",
-                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail（缺省按资源类型自动）"));
+                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag（缺省按资源类型自动）"));
         properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（缺省按候选表逐个试）"));
         properties.put("product", property("string",
                 "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|TROCKET|CKAFKA（缺省随 provider 候选）"));
         properties.put("environment", property("string", "cloud-detail 云凭据域：prod/prd→prod，其余→test（缺省取资源位置环境）"));
         properties.put("topic", property("string", "Topic 名称（cloud-detail 的 topic-detail 可选覆盖）"));
-        properties.put("groupId", property("string", "消费组 id（cloud-detail 的 consumer-detail 必填；TOPIC 面板按行带上）"));
+        properties.put("groupId", property("string", "消费组 id（cloud-detail 的 consumer-detail/consumer-lag 必填；TOPIC 面板按行带上）"));
         properties.put("confirm", booleanProperty("写动作显式确认（refresh-single / refresh-stale 必须 true）"));
         // 2.0.159：refresh-stale 参数（与 REST POST /resource-locator/refresh-stale 同义）。
         properties.put("olderThanSeconds", property("integer",

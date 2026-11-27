@@ -3,6 +3,25 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.294 实时消费者位点统一动作 + 腾讯 RabbitMQ/Kafka 元数据补齐 · 2026-11-27）
+
+- **`consumer-lag` 跨产品统一动作**（REST `/cloud/query`、`/cloud/resource-detail` 与 MCP
+  `infra_connections.cloud-api` / `infra_resources.cloud-detail` 同一条服务链）：RocketMQ 5.0 走官方
+  `GetConsumerGroupLag`（可带 topic 聚合）；RocketMQ 4.0（ONS）的 `OnsConsumerAccumulate(detail=true)`、
+  阿里云 Kafka 的 `GetConsumerProgress`、腾讯 TROCKET/CKAFKA 的组详情本就返回堆积量——`consumer-lag`
+  与 `consumer-detail` 在这些产品上同源，动作名统一后抽屉/MCP 不再按产品猜。
+- **已入库消费组打开即看位点**：资源抽屉「实时（云 OpenAPI）」卡对 CONSUMER_GROUP 以及 TOPIC 面板的
+  消费组行默认调用 `consumer-lag`（`InfrastructureResourceCloudDetailService` 缺省操作按资源类型派生，
+  缺 groupId 时结构化返回 GROUP_ID_UNRESOLVED，不发起云调用）。
+- **腾讯云 TRABBIT 元数据补齐**：新增 `instances` / `virtual-hosts` / `queues` 只读动作
+  （`ListRabbitMQServerlessInstances` / `DescribeRabbitMQServerlessVirtualHost` /
+  `DescribeRabbitMQServerlessQueues`），与既有 `consumers` 同一条腾讯云签名客户端；CKAFKA 新增
+  `topic-detail`（`DescribeTopicDetail`）。均只回结构或明确错误，绝不回显 SecretKey。
+- 测试：`consumerLagRequiresGroupBeforeAnyCall`、`ckafkaTopicDetailRequiresTopicBeforeAnyCall`
+  （参数校验先于凭据门）；live 测试补 RocketMQ5 lag 与 TRABBIT vhost/queues、CKafka topic-detail
+  （`TC_SDK_ID` 门控，缺省跳过）。
+- 文档：`docs/MCP.md` 两处动作清单同步 `consumer-lag` 与 TRABBIT 三操作。
+
 ### 修复（列表页滚动/表头遮挡/选择框黑块 + 接入链路解析口径 · 2026-11-27）
 
 - **用户实报「表头都往下滚遮挡了」根因**：表头统一时加的 `th{position:relative}` (0,4,2)

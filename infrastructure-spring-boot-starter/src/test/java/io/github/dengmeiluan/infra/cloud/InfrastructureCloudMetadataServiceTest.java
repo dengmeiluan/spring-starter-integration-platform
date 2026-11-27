@@ -63,6 +63,25 @@ class InfrastructureCloudMetadataServiceTest {
     }
 
     @Test
+    void consumerLagRequiresGroupBeforeAnyCall() {
+        Map<String, Object> noGroup = new LinkedHashMap<String, Object>();
+        noGroup.put("region", "cn-shanghai");
+        noGroup.put("instanceId", "rmq-cn-1");
+        assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("aliyun", "ROCKETMQ5", "consumer-lag", noGroup));
+    }
+
+    @Test
+    void ckafkaTopicDetailRequiresTopicBeforeAnyCall() {
+        Map<String, Object> noTopic = new LinkedHashMap<String, Object>();
+        noTopic.put("region", "ap-shanghai");
+        noTopic.put("instanceId", "ckafka-1");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service(false).query("tencent", "CKAFKA", "topic-detail", noTopic));
+        assertTrue(error.getMessage().contains("topic"));
+    }
+
+    @Test
     void environmentSelectsProdDomain() {
         InfrastructureCloudApiProperties props = new InfrastructureCloudApiProperties();
         props.getTencent().getProd().setEnabled(true);

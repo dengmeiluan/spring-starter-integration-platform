@@ -106,6 +106,12 @@ public class InfrastructureResourceCloudDetailService {
             out.put("hint", "消费组详情需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
             return out;
         }
+        if ("consumer-lag".equals(op) && blank(groupName)) {
+            out.put("available", Boolean.FALSE);
+            out.put("code", "GROUP_ID_UNRESOLVED");
+            out.put("hint", "实时位点需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
+            return out;
+        }
 
         // 目录里的 TOPIC 常来自 Nacos 配置文本，位置记的是配置实例（mse-*）——对云 MQ 实例
         // 逐个试必然全灭。此处先按 topic 反查承载它的云实例（只读、有界、带缓存），
@@ -214,7 +220,7 @@ public class InfrastructureResourceCloudDetailService {
 
     private static String defaultOperation(String resourceType) {
         if ("CONSUMER_GROUP".equals(resourceType)) {
-            return "consumer-detail";
+            return "consumer-lag";
         }
         return "topic-detail";
     }

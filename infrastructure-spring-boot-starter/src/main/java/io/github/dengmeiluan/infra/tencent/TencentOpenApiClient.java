@@ -17,8 +17,8 @@ import java.util.Map;
  * <p>覆盖三类消息产品的 Describe* 查询（均为只读）：</p>
  * <ul>
  *   <li>TROCKET（2023-03-08）：DescribeConsumerGroupList —— 控制台/直连不可达时的消费组取证；</li>
- *   <li>trabbit（2023-04-18）：DescribeRabbitMQServerlessConsumers —— RabbitMQ 消费者；</li>
- *   <li>ckafka（2019-08-19）：DescribeTopicDetail —— Topic 明细。</li>
+ *   <li>trabbit（2023-04-18）：DescribeRabbitMQServerlessVirtualHost / Queues / Consumers；</li>
+ *   <li>ckafka（2019-08-19）：DescribeTopicDetail / DescribeConsumerGroup 等读动作。</li>
  * </ul>
  * 连接 4s / 读 8s 有界；异常只回 HTTP 状态与响应体前 300 字符，<b>绝不回显签名材料</b>。
  */
@@ -67,6 +67,10 @@ public final class TencentOpenApiClient {
         return call("DescribeConsumerGroupList", json("InstanceId", instanceId, "Limit", limit, "Offset", offset));
     }
 
+    public String listTrabbitServerlessInstances(int limit, int offset) throws IOException {
+        return call("ListRabbitMQServerlessInstances", "{\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
     public String describeTrabbitServerlessConsumers(String instanceId, String virtualHost,
                                                      int limit, int offset) throws IOException {
         String payload = "{\"InstanceId\":\"" + escape(instanceId) + "\""
@@ -74,6 +78,20 @@ public final class TencentOpenApiClient {
                     : ",\"VirtualHost\":\"" + escape(virtualHost) + "\"")
                 + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
         return call("DescribeRabbitMQServerlessConsumers", payload);
+    }
+
+    public String describeTrabbitServerlessQueues(String instanceId, String virtualHost,
+                                                  int limit, int offset) throws IOException {
+        String payload = "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + (virtualHost == null || virtualHost.isEmpty() ? ""
+                    : ",\"VirtualHost\":\"" + escape(virtualHost) + "\"")
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+        return call("DescribeRabbitMQServerlessQueues", payload);
+    }
+
+    public String describeTrabbitServerlessVirtualHosts(String instanceId, int limit, int offset) throws IOException {
+        return call("DescribeRabbitMQServerlessVirtualHost", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
     }
 
     public String describeTrocketTopic(String instanceId, String topic) throws IOException {

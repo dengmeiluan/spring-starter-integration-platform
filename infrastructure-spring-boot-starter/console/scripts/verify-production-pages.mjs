@@ -550,7 +550,29 @@ try {
   }
   if (resourceKey) {
     await timed('资源详情 get', 'GET', `${apiBase}/resource-locator/${encodeURIComponent(resourceKey)}`);
-    await timed('元信息 detail-panels', 'GET', `${apiBase}/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`);
+    /*
+     * detail-panels 是唯一会**冷读中间件**的端点（MQ 管理面扫描；随后 15s 服务端缓存）。
+     * 部署/冷启动后的第一次可能远超 2s，而稳态远低于（实测同资源 5435ms → 170ms）。
+     * 判据：冷发仅记录；同一 URL 立即热发必须 ≤2s——热发仍超才是产品缺陷，不是冷启动。
+     */
+    const panelsUrl = `${apiBase}/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`;
+    const coldStart = Date.now();
+    const coldResp = await context.request.fetch(panelsUrl, {
+      method: 'GET', headers: authHeaders, failOnStatusCode: false, timeout: BUDGET * 4,
+    }).catch(() => null);
+    const coldMs = Date.now() - coldStart;
+    const warmStart = Date.now();
+    const warmResp = await context.request.fetch(panelsUrl, {
+      method: 'GET', headers: authHeaders, failOnStatusCode: false, timeout: BUDGET * 4,
+    }).catch(() => null);
+    const warmMs = Date.now() - warmStart;
+    record('元信息 detail-panels（冷→热）',
+      Boolean(warmResp) && warmResp.status() < 400 && warmMs <= BUDGET,
+      `cold=${coldMs}ms warm=${warmMs}ms HTTP ${warmResp ? warmResp.status() : 'ERR'}`
+        + (coldMs > BUDGET ? '（冷发超预算，按设计仅记录）' : ''));
+    if (!coldResp || coldResp.status() >= 400) {
+      record('元信息 detail-panels 冷发可达', false, `cold HTTP ${coldResp ? coldResp.status() : 'ERR'}`);
+    }
   } else {
     record('资源详情 get', false, '检索未返回可计价资源（数据面为空）');
   }

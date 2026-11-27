@@ -2481,3 +2481,32 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - `detail-panels` 改为**冷→热两次判据**：首轮曾出现一次冷发 **5435ms**（同资源复测 170/195ms，稳态远低于预算）；
   该端点是唯一冷读中间件的面板（随后 15s 服务端缓存）。判据：冷发仅记录、同一 URL 立即热发必须 ≤2s——
   热发仍超才是产品缺陷；本轮实测 `cold=174ms warm=116ms`。
+
+**实时消费者位点统一动作 + 腾讯 RabbitMQ/Kafka 元数据补齐（2.0.294 · 2026-11-27）**
+
+- **`consumer-lag` 跨产品统一动作**：REST `/cloud/query`、`/cloud/resource-detail`、MCP
+  `infra_connections.cloud-api` / `infra_resources.cloud-detail` 同一条服务链。RocketMQ 5.0 走
+  `GetConsumerGroupLag`（topic 可选）；RocketMQ 4.0（ONS）`OnsConsumerAccumulate(detail=true)`、
+  阿里云 Kafka `GetConsumerProgress`、腾讯 TROCKET/CKAFKA 组详情本就回堆积量——`consumer-lag` 与
+  `consumer-detail` 在这些产品上同源（服务内注释写明），动作名统一后抽屉/MCP 不再按产品猜。
+- **抽屉即看位点**：`InfrastructureResourceCloudDetailService` 对 CONSUMER_GROUP 缺省
+  `operation=consumer-lag`；`ResourceCloudLiveSection` 的消费组行/组资源首屏均改调 `consumer-lag`。
+- **腾讯云 TRABBIT**：新增 `instances` / `virtual-hosts` / `queues` 只读动作
+  （`ListRabbitMQServerlessInstances` / `DescribeRabbitMQServerlessVirtualHost` /
+  `DescribeRabbitMQServerlessQueues`）；CKAFKA 补 `topic-detail`（`DescribeTopicDetail`）。
+- **真实凭据实测（用户提供的测试域 AK/SK，仅本地 live 测试，不落库）**：
+  - Aliyun RocketMQ5 `GetConsumerGroupLag` **真实返回**：
+    `instance=rmq-cn-1wy4lxloi03`、`group=broker-trading-engine_nlp_group_ordered_msg`，
+    `topicLagMap{topic:{readyCount:0,inflightCount:0,deliveryDuration:0,lastConsumeTimestamp:...}}`；
+    同实例 `ListInstances` 4257 字节、`prd-rmq-*` 33 组。
+  - Tencent **TRABBIT**：`ListRabbitMQServerlessInstances` 成功、该账号无 Serverless 实例
+    （如实空集，不是失败）；CKAFKA `DescribeTopicDetail` + `DescribeConsumerGroup` 通过。
+  - **诚实边界**：该账号 AMQP 实例清单调用回 `ClientException`（产品未开通/无权限），
+    本次未取得 AMQP live 证据；既有 AMQP 实连证据仍为 2.0.276 的
+    `amqp-cn-zvp2ct6pk004`（另一账号），不把环境限制当产品回归。
+- **单测先红后绿（真缺陷）**：`consumerLagRequiresGroupBeforeAnyCall` 与
+  `ckafkaTopicDetailRequiresTopicBeforeAnyCall` 首跑红——groupId/topic 校验在凭据门之后，
+  未配置凭据时缺参不会被如实报出。修复：在 `query()` 的凭据门**之前**校验
+  `consumer-detail/consumer-lag 需 groupId`、`topic-detail 需 topic`（报文即修法）；
+  聚焦用例复跑绿；重跑整套 **4777/0/0/7 skipped**（`mvn -o test`，MVN_EXIT=0）。
+- 文档：`docs/MCP.md` 两处动作清单同步 `consumer-lag` 与 TRABBIT 三操作；CHANGELOG 2.0.294。

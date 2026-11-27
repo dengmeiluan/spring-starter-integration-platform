@@ -123,7 +123,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const loadGroups = useCallback(async () => {
     setDetail(null);
     setDetailName(null);
-    const body = await run({ operation: isGroup ? 'consumer-detail' : 'consumer-groups' });
+    const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
     if (!body) return;
     if (isGroup) {
       setDetail(body);
@@ -151,7 +151,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setDetailLoading(true);
     setDetailName(group);
     try {
-      const body = await run({ operation: 'consumer-detail', groupId: group });
+      const body = await run({ operation: 'consumer-lag', groupId: group });
       if (body) setDetail(body);
     } finally {
       setDetailLoading(false);

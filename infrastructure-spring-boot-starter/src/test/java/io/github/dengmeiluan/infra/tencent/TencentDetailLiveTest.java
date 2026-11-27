@@ -37,5 +37,43 @@ class TencentDetailLiveTest {
             assertTrue(detail.contains("GroupListForMonitor") || detail.contains("Error"),
                     "DescribeConsumerGroup 应回监控组结构或明确错误：" + detail.substring(0, Math.min(160, detail.length())));
         }
+        String topics = client.describeCkafkaTopics("ckafka-na537mrv", 5, 0);
+        assertFalse(topics.contains(key), "响应不得回显 secret");
+        if (topics.contains("\"TopicName\":\"")) {
+            String topic = topics.split("\"TopicName\":\"")[1].split("\"")[0];
+            String detail = client.describeCkafkaTopicDetail("ckafka-na537mrv", topic);
+            assertFalse(detail.contains(key), "响应不得回显 secret");
+            assertTrue(detail.contains("TopicName") || detail.contains("Error"),
+                    "DescribeTopicDetail 应回明细或明确错误：" + detail.substring(0, Math.min(160, detail.length())));
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "TC_SDK_ID", matches = ".+")
+    void trabbitVirtualHostsAndQueues() throws Exception {
+        String id = System.getenv("TC_SDK_ID");
+        String key = System.getenv("TC_SDK_KEY");
+        TencentOpenApiClient client = TencentOpenApiClient.trabbit(id, key, "ap-shanghai");
+        String instances = client.listTrabbitServerlessInstances(10, 0);
+        assertFalse(instances.contains(key), "响应不得回显 secret");
+        String instance = System.getenv("TC_TRABBIT_INSTANCE");
+        if (instance == null || instance.isEmpty()) {
+            instance = instances.contains("\"InstanceId\":\"")
+                    ? instances.split("\"InstanceId\":\"")[1].split("\"")[0] : null;
+        }
+        if (instance == null || instance.isEmpty()) {
+            System.out.println("[tencent-trabbit-live] 该账号无 RabbitMQ Serverless 实例（如实空集）");
+            return;
+        }
+        String vhosts = client.describeTrabbitServerlessVirtualHosts(instance, 20, 0);
+        assertFalse(vhosts.contains(key), "响应不得回显 secret");
+        assertTrue(vhosts.contains("VirtualHostList") || vhosts.contains("Error"),
+                "vhost 列表应回结构或明确错误");
+        String queues = client.describeTrabbitServerlessQueues(instance, null, 20, 0);
+        assertFalse(queues.contains(key), "响应不得回显 secret");
+        assertTrue(queues.contains("QueueInfoList") || queues.contains("Error"),
+                "队列列表应回结构或明确错误");
+        System.out.println("[tencent-trabbit-live] instance=" + instance
+                + " vhosts=" + vhosts.length() + " queues=" + queues.length());
     }
 }

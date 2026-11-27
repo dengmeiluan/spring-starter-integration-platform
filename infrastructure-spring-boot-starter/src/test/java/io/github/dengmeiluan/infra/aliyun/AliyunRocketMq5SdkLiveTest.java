@@ -78,6 +78,11 @@ class AliyunRocketMq5SdkLiveTest {
                 String detail = client.consumerDetail(instanceId, group);
                 assertFalse(detail.contains(sk), "响应不得回显 secret");
                 assertTrue(detail.length() > 10, "consumerDetail 响应不应为空");
+                String lag = client.consumerLag(instanceId, group, null);
+                assertFalse(lag.contains(sk), "响应不得回显 secret");
+                assertTrue(lag.length() > 10, "consumerLag 响应不应为空");
+                System.out.println("[aliyun-lag-live] group=" + group + " bytes=" + lag.length()
+                        + " body=" + lag.substring(0, Math.min(260, lag.length())));
             }
         }
     }

@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.aliyun;
 
 import com.aliyun.credentials.Client;
 import com.aliyun.credentials.models.Config;
+import com.aliyun.rocketmq20220801.models.GetConsumerGroupLagRequest;
+import com.aliyun.rocketmq20220801.models.GetConsumerGroupLagResponse;
 import com.aliyun.rocketmq20220801.models.GetConsumerGroupResponse;
 import com.aliyun.rocketmq20220801.models.GetTopicResponse;
 import com.aliyun.rocketmq20220801.models.ListConsumerGroupsRequest;
@@ -57,6 +59,16 @@ public final class AliyunRocketMq5SdkClient {
 
     public String consumerDetail(String instanceId, String consumerGroupId) throws Exception {
         GetConsumerGroupResponse response = client.getConsumerGroup(instanceId, consumerGroupId);
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    /** 实时位点：消费组相对 Topic 的堆积量（topicName 可空，空则由云侧按组聚合）。 */
+    public String consumerLag(String instanceId, String consumerGroupId, String topicName) throws Exception {
+        GetConsumerGroupLagRequest request = new GetConsumerGroupLagRequest();
+        if (topicName != null && !topicName.trim().isEmpty()) {
+            request.setTopicName(topicName.trim());
+        }
+        GetConsumerGroupLagResponse response = client.getConsumerGroupLag(instanceId, consumerGroupId, request);
         return mapper.writeValueAsString(response.getBody());
     }
 

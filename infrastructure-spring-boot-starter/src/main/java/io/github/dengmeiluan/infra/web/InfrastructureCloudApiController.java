@@ -26,7 +26,7 @@ import java.util.Map;
  * 云元数据实时面板的 REST 面（2026-11-27，与 MCP {@code infra_connections.cloud-api} 同一条服务链）。
  *
  * <p>只读：availability / instances / topics / consumer-groups / topic-detail / consumer-detail /
- * queues / virtual-hosts / consumers。权限沿用连接读（{@code infra:connection:view}）。
+ * consumer-lag / queues / virtual-hosts / consumers。权限沿用连接读（{@code infra:connection:view}）。
  * 生产/测试凭据域由 {@code environment} 选择；未配置域结构化返回 available:false，不发起云调用。</p>
  */
 @RestController

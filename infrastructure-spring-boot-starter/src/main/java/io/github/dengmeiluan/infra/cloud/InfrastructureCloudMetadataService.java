@@ -81,9 +81,17 @@ public class InfrastructureCloudMetadataService {
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
-                || "topic-detail".equals(op) || "consumer-detail".equals(op);
+                || "topic-detail".equals(op) || "consumer-detail".equals(op) || "consumer-lag".equals(op);
         if (needsInstance) {
             instanceId = requireInstance(instanceId);
+        }
+        // 组/主题参数同属「先校验后凭据门」：未配置凭据时也要如实报缺参，否则用户配完
+        // AK/SK 才发现参数不全，白跑一轮。
+        if ("consumer-detail".equals(op) || "consumer-lag".equals(op)) {
+            requireGroup(str(args, "groupId"));
+        }
+        if ("topic-detail".equals(op)) {
+            requireTopic(str(args, "topic"));
         }
 
         InfrastructureCloudApiProperties.Credential credential = credential(p, environment);
@@ -130,6 +138,7 @@ public class InfrastructureCloudMetadataService {
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, page(limit, offset), sdkPageSize(limit)));
                 if ("topic-detail".equals(operation)) return parse(client.topicDetail(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
+                if ("consumer-lag".equals(operation)) return parse(client.consumerLag(id, requireGroup(groupId), topic));
             }
             if ("AMQP".equals(product)) {
                 AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
@@ -148,6 +157,9 @@ public class InfrastructureCloudMetadataService {
                 if ("consumer-groups".equals(operation)) return parse(client.listGroups(id, groupId));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
+                // ONS 的 consumerDetail 就是 OnsConsumerAccumulate(detail=true)——累积量即位点，
+                // 与 RocketMQ5 GetConsumerGroupLag 同义；consumer-lag 是跨产品统一动作名。
+                if ("consumer-lag".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
             if ("ALIKAFKA".equals(product)) {
                 AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
@@ -158,6 +170,8 @@ public class InfrastructureCloudMetadataService {
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), sdkPageSize(limit)));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
+                // ALIKAFKA 的 consumerDetail 就是 GetConsumerProgress——按 topic/分区回堆积量，同义。
+                if ("consumer-lag".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
             }
             throw new IllegalArgumentException("aliyun 不支持 product=" + product + " operation=" + operation);
         }
@@ -173,6 +187,8 @@ public class InfrastructureCloudMetadataService {
                         "{\"InstanceId\":\"" + esc(id) + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}"));
                 if ("topic-detail".equals(operation)) return parse(client.describeTrocketTopic(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.describeTrocketConsumerGroup(id, requireGroup(groupId)));
+                // 腾讯侧组详情即含堆积；consumer-lag 与 consumer-detail 同参同源，跨产品动作名统一。
+                if ("consumer-lag".equals(operation)) return parse(client.describeTrocketConsumerGroup(id, requireGroup(groupId)));
             }
             if ("CKAFKA".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.ckafka(
@@ -181,12 +197,18 @@ public class InfrastructureCloudMetadataService {
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.describeCkafkaTopics(id, limit, offset));
                 if ("consumer-groups".equals(operation)) return parse(client.describeCkafkaGroups(id, limit, offset));
+                if ("topic-detail".equals(operation)) return parse(client.describeCkafkaTopicDetail(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.describeCkafkaConsumerGroup(id, requireGroup(groupId)));
+                // CKafka DescribeConsumerGroup 回 TopicList/Partition/Lag/Offset，consumer-lag 同源。
+                if ("consumer-lag".equals(operation)) return parse(client.describeCkafkaConsumerGroup(id, requireGroup(groupId)));
             }
             if ("TRABBIT".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.trabbit(
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                if ("instances".equals(operation)) return parse(client.listTrabbitServerlessInstances(limit, offset));
                 String id = requireInstance(instanceId);
+                if ("virtual-hosts".equals(operation)) return parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
+                if ("queues".equals(operation)) return parse(client.describeTrabbitServerlessQueues(id, virtualHost, limit, offset));
                 if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, virtualHost, limit, offset));
             }
             throw new IllegalArgumentException("tencent 不支持 product=" + product + " operation=" + operation);
