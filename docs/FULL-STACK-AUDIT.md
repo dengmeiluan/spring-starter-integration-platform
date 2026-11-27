@@ -2309,3 +2309,15 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 后端 clean test **4755/0**（Skipped 3＝两个 live 测试缺 env + 1 既有）；quotehub pin 2.0.278（`02e1d4c`）。
 - ververica（Flink 2022-07-18）仅发布 darabonba v2 异步包，接入需引入第二套 credential 栈，
   暂缓并在 MCP 文档标注为 scoped gap。
+
+**cloud-api 加深：consumer-detail（2.0.279 · 发版 20261127164053）**
+
+- 新增只读动作 `consumer-detail`（instanceId+groupId）：ONS 走 `OnsConsumerAccumulate`（在线/累积量），
+  ALIKAFKA 走 `GetConsumerProgress`（逐分区 broker/consumer offset 与 client 信息）——直接回答
+  「这个消费者还在吗、积没积压」。
+- 生产实测（2.0.279）：ALIKAFKA `consumer-detail` **315ms**，`code=200`，实数据：
+  `brokerOffset=1927807703 / consumerOffset=1927807703`（lag=0）、`clientId=consumer-1`、
+  `clientIp=172.16.100.160`、`memberId=consumer-1-7e29c4ac…`——在线且消费正常有据可查。
+- 本地真网关 live 测试 3/3（含 consumerDetail）；全量 clean test **4756/0**；quotehub pin 2.0.279（`c8a427e`）。
+- 备注：ONS 的 `consumer-detail` 动作链同批接通，但该 AK 可见 ONS 实例为 0，尚无可指着；
+  Tencent TRABBIT 的 `consumers` 仍回组级列表，逐消费者连接明细待 RabbitMQ 实例侧凭据补齐后加深。
