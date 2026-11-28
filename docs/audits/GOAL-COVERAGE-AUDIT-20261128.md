@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 1 | 「可达但连不上」「不可达」两张完整清单 | **已完成** | `docs/audits/CONNECTION-LISTS-20261128.md`：来源口径 38/5、连接口径 3/32（数字由产品 `pipelineView.ts` 直接算出，非手写复刻）；页面 `#/pipeline` 两个按钮同口径可点 |
 | 2 | 全链路可观测 + 常驻监控页 + 可干预 | **已完成** | `#/pipeline` 五段漏斗、持续失败计数（生产 ROCKETMQ 连败 4288）、归因下钻、60s 刷新、**「处置」直达该来源**（2.0.325，真浏览器点击实测跳 `?source=nacos-qa`） |
-| 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **行为已生效** | `enabled=false` 真退出检索（2.0.315，`excludeDisabledSources` + 4 条门禁 + 负控）。**入口仍是 yml**，控制台只能生成片段供复制——未做成线上点按，如实记录 |
+| 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **已完成（控制台可点按，生产实测）** | 2.0.338 起 `POST /sources/{sourceId}/match-enabled` + 来源页「打标下线/恢复参与」按钮；规则表改为可替换引用，打标后**立即**退出检索。生产实测：两条 qa RabbitMQ 来源同时打标 → 检索总数 **389 → 0**，恢复 → **389**。注：仅当前进程生效（`persisted=false`，重启回 yml），响应里如实告知 |
 | 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **已完成（生产已配）** | 2026-11-28 用户授权「直接配好」后写入 `/opt/app/quotehub/config/application.yml`（外部文件，发布不触碰）。`GET /cloud/availability` → aliyun/tencent prodConfigured 均 true；生产实调 ROCKETMQ5 返回 6 实例 + topic，TROCKET 返回 2 实例，AMQP 返回真实队列 |
 | 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **已完成，生产逐项实测** | 2026-11-28 21:37 生产复核：ROCKETMQ prod TOPIC **2010** 个（含 `BenchmarkTest`、`RMQ_SYS_TRACE_TOPIC`）、KAFKA prod **2091** 个（含 `__alikafka_housekeeping_*`）、RABBITMQ qa **388** 个（真实队列名）；全库 QUEUE 逻辑 100→**480**、物理 100→**1886**。腾讯专享版 RabbitMQ 此前恒 0、阿里云 AMQP 恒 100 的两处截断/选错服务根因均已修（见下「本轮修复」与「追加修复」） |
 | 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成并生产验证** | QUEUE：真实队列 `area_news_content_queue` 返回 vhost=/ 的队列列表；TOPIC：`BenchmarkTest` 经反查返回 `provider=aliyun/product=ALIKAFKA/instanceId=alikafka_serverless-cn-0gl50ubpy01` 与真实 topic-detail，**不依赖 carrier 预先入库**；MCP `cloud-detail` 与 REST 同链同结果。2026-11-28 追加：腾讯专享队列 `${rabbitmq.queue.financesheet.creditrating}` 实时卡返回 `provider=tencent/TRABBIT`、`location.regionId=ap-shanghai`、`carrierInstanceId=amqp-zpqokqwp`、`QueueInfoList` 真实条目 |
@@ -20,8 +20,11 @@
    `aliyun-sources`（ROCKETMQ/RABBITMQ/KAFKA，environment=prod）全部写入宿主
    `/opt/app/quotehub/config/application.yml`。云端调用已实测可用；
    云盘点来源的**首轮扫描入库**由调度器按 5min 初始延迟触发，需观察一次。
-2. **「下线打标」的 UI 入口**仍是生成 yml 片段 + 重启；`source-match-rules` 属
-   `@ConfigurationProperties` 启动快照，无法运行时热改。
+2. ~~「下线打标」的 UI 入口仍是生成 yml 片段 + 重启~~ **2026-11-28 已做成运行期点按**（2.0.338，
+   来源页「打标下线/恢复参与」，生产实测 389→0→389）。遗留边界：**只对当前进程生效**，
+   重启回到 yml 声明值（响应 `persisted=false` 已明确告知）；要永久生效仍需写入
+   `source-match-rules.<key>.enabled`。做磁盘持久化会引入「界面制造第二份真相」，
+   与仓库既有约定冲突，故未做。
 3. **Flink/Ververica 只有按需查询，无入库**：`InfrastructureProductType` 无该枚举。
    用户「务必生成」的三产品不含 Flink，故未扩张。
 4. **30 条历史矛盾行**要等下一次快照轮转才自愈（2.0.322 修复仅对轮转生效）；
