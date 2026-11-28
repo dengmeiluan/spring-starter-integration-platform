@@ -8,7 +8,7 @@
 | 2 | 全链路可观测 + 常驻监控页 + 可干预 | **已完成** | `#/pipeline` 五段漏斗、持续失败计数（生产 ROCKETMQ 连败 4288）、归因下钻、60s 刷新、**「处置」直达该来源**（2.0.325，真浏览器点击实测跳 `?source=nacos-qa`） |
 | 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **行为已生效** | `enabled=false` 真退出检索（2.0.315，`excludeDisabledSources` + 4 条门禁 + 负控）。**入口仍是 yml**，控制台只能生成片段供复制——未做成线上点按，如实记录 |
 | 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **已完成（生产已配）** | 2026-11-28 用户授权「直接配好」后写入 `/opt/app/quotehub/config/application.yml`（外部文件，发布不触碰）。`GET /cloud/availability` → aliyun/tencent prodConfigured 均 true；生产实调 ROCKETMQ5 返回 6 实例 + topic，TROCKET 返回 2 实例，AMQP 返回真实队列 |
-| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **已完成，生产逐项实测** | 2026-11-28 21:37 生产复核：ROCKETMQ prod TOPIC **2010** 个（含 `BenchmarkTest`、`RMQ_SYS_TRACE_TOPIC`）、KAFKA prod **2091** 个（含 `__alikafka_housekeeping_*`）、RABBITMQ qa **388** 个（真实队列名）；全库 QUEUE 逻辑 100→**429**、物理 100→**1697**。腾讯专享版 RabbitMQ 此前恒 0 的两条根因已修（见下「本轮修复」） |
+| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **已完成，生产逐项实测** | 2026-11-28 21:37 生产复核：ROCKETMQ prod TOPIC **2010** 个（含 `BenchmarkTest`、`RMQ_SYS_TRACE_TOPIC`）、KAFKA prod **2091** 个（含 `__alikafka_housekeeping_*`）、RABBITMQ qa **388** 个（真实队列名）；全库 QUEUE 逻辑 100→**480**、物理 100→**1886**。腾讯专享版 RabbitMQ 此前恒 0、阿里云 AMQP 恒 100 的两处截断/选错服务根因均已修（见下「本轮修复」与「追加修复」） |
 | 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成并生产验证** | QUEUE：真实队列 `area_news_content_queue` 返回 vhost=/ 的队列列表；TOPIC：`BenchmarkTest` 经反查返回 `provider=aliyun/product=ALIKAFKA/instanceId=alikafka_serverless-cn-0gl50ubpy01` 与真实 topic-detail，**不依赖 carrier 预先入库**；MCP `cloud-detail` 与 REST 同链同结果。2026-11-28 追加：腾讯专享队列 `${rabbitmq.queue.financesheet.creditrating}` 实时卡返回 `provider=tencent/TRABBIT`、`location.regionId=ap-shanghai`、`carrierInstanceId=amqp-zpqokqwp`、`QueueInfoList` 真实条目 |
 | 6b | 实时面板（组件侧） | **已完成** | `ResourceCloudLiveSection`（TOPIC/消费组/QUEUE 三种）；MCP `cloud-detail` 9 处引用、`consumer-lag` 跨产品统一动作。生产实测真实队列 → 承载坐标换算 + `queues` 默认动作 + 候选排序全通；腾讯专享响应键 `QueueInfoList`/`MessageHeapCount`/`ConsumerDetail.ConsumersNumber` 已入解析表并有门禁 |
 | 7 | 7 大 tab 重整合/统一（尤其表格细节） | **已完成并有门禁** | 7 项导航 + 3 分组；`verify-original-goal` 18/18（含导航 hash 负控）；表格一致性 **34/34**、会话门 20/20、全元素 40/40、键盘 28/28；页头副标题窄屏统一 |
@@ -73,3 +73,27 @@ carrierInstanceId=amqp-zpqokqwp` 且 `QueueInfoList` 含真实队列。
 `MqResourceScannerTests.tencentRegionIsMappedFromHostShortCode` / `cloudRegionForCallPrefersHostOverRegistryRegion`、
 `cloudLiveQueueParse.test.ts` 4 条（镜像解析 + 源码锚点）。
 后端 4863/0、console 2675/0、tsc 通过。
+
+## 追加修复：阿里云 AMQP 队列同样被截断（2.0.337）
+
+**症状**：`RABBITMQ · prod · aliyun-prod` 长期 `queues=100`（恰等于单页上限），来源 `resourceCount=101`。
+
+**根因**：阿里云 `ListQueues` 的 `MaxResults` **上限就是 100**（传 200 回 `InvalidMaxResults`），
+响应带 `nextToken`；实现只取首页，**实例真实 289 个队列只入 100**。
+
+**修复**：`AliyunAmqpSdkClient.listQueues` 增 `nextToken` 重载；`InfrastructureCloudMetadataService.dispatch`
+透传；`AliyunAmqpQueueInventory` 有界翻页（100×20），并保住凭据域回退语义——
+**只有「域未配置」触发回退**，调用失败或确实为空都不误回退（首版把两者混为一谈，被既有
+`prodEnvironmentFallsBackToConfiguredTestDomain` 抓到并修正）。
+
+**生产验证（2026-11-28 20:00，构建 `20261128195041`，starter 2.0.337）**：
+
+```
+[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues=100  (19:41，旧进程)
+[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues=289  (19:58，新进程)
+```
+
+来源 `resourceCount` 101 → **290**；全库 QUEUE 逻辑 **480**、物理 **1886**（本轮起点 100 / 100）。
+
+**门禁**：`AliyunAmqpQueueInventoryTest.paginatesThroughNextToken`（100+50 两页必须取到 150，且确证发了第二页）、
+`extractNextTokenReadsDataEnvelope`。后端 4865/0。
