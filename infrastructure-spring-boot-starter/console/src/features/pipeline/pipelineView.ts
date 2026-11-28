@@ -232,22 +232,39 @@ export interface ScanMatchKey {
  * 连接 ↔ 来源扫描状态匹配：来源规则里只有 product+environment（+实例名可空），
  * 按「产品 + 环境 + 实例名（都非空才参与）」匹配；同产品同环境多来源时取
  * 最近一次尝试的那条（lastAttemptAt 最大）。匹配不到返回 null（未知，不编造）。
+ *
+ * <p>2026-11-28 修：来源的 {@code instanceName} 来自 sourceLabel 第三段时是**注册别名**
+ * （{@code tencent-qa}），与连接 {@code instanceName}（{@code qa2-config-nacos}）不同源，
+ * 导致可达连接全被误判「未匹配来源」。现在优先用服务端下发的 {@code instanceNames}
+ * （注册表行真实实例名集合）；命中任一即算匹配；集合为空时才回退旧字段。</p>
  */
 export const matchScan = (
   c: ScanMatchKey,
-  sources: ReadonlyArray<ScanLike & { productType?: string | null; environment?: string | null; instanceName?: string | null; sourceLabel?: string | null; lastAttemptAt?: string | null }>,
+  sources: ReadonlyArray<ScanLike & {
+    productType?: string | null; environment?: string | null; instanceName?: string | null;
+    instanceNames?: ReadonlyArray<string> | null;
+    sourceLabel?: string | null; lastAttemptAt?: string | null;
+  }>,
 ): ScanLike | null => {
   const product = String(c.productType || '').toUpperCase();
   const env = String(c.environment || '').toLowerCase();
   if (!product || !env) return null;
+  const ci = String(c.instanceName || '');
   let best: (ScanLike & { lastAttemptAt?: string | null }) | null = null;
   for (const s of sources) {
     const sp = String(s.productType || '').toUpperCase();
     const se = String(s.environment || '').toLowerCase();
     if (sp !== product || se !== env) continue;
-    const si = String(s.instanceName || '');
-    const ci = String(c.instanceName || '');
-    if (si && ci && si !== ci) continue;
+    const declared = Array.isArray(s.instanceNames)
+      ? s.instanceNames.map((v) => String(v || '')).filter((v) => v.length > 0)
+      : [];
+    if (declared.length > 0) {
+      // 有权威实例名集合：连接实例名必须在集合内（连接没写实例名时不排除）
+      if (ci && !declared.includes(ci)) continue;
+    } else {
+      const si = String(s.instanceName || '');
+      if (si && ci && si !== ci) continue;
+    }
     if (!best || String(s.lastAttemptAt || '') > String(best.lastAttemptAt || '')) best = s;
   }
   return best;

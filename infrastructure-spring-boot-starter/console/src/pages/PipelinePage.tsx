@@ -196,6 +196,8 @@ const PipelinePage: React.FC = () => {
         sourceId: s.sourceId,
         scanStatus: s.scanStatus, errorCode: s.errorCode, lastAttemptAt: s.lastAttemptAt,
         consecutiveFailures: s.consecutiveFailures,
+        // 2026-11-28：服务端下发的真实实例名集合（sourceLabel 第三段是注册别名，不能用来匹配）
+        instanceNames: s.instanceNames ?? null,
       }));
       const built = records.map((c) => {
         const ctx = scanContextOf(c, scanSources);

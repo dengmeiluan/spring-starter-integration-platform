@@ -597,6 +597,25 @@
         order by instance_id asc, resource_type asc
     </select>
 
+    <!-- ══ 2026-11-28：来源 → 真实实例名集合（批量）═══
+         控制台「接入链路」按 产品+环境+实例名 匹配连接。来源注册表只有 instance_id
+         （mse-* / 云实例 id），别名是 tencent-qa，都对不上连接的 instanceName
+         （qa2-config-nacos）。本查询用**已入库资源行**的 instance_name 反推：
+         每个 source_key 下出现过哪些实例名（active 行，空名不计）。 -->
+    <select id="selectInstanceNamesBySourceKeys" resultType="map">
+        select distinct source_key as "sourceKey", instance_name as "instanceName"
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and instance_name is not null
+          and instance_name &lt;&gt; ''
+          and source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+        order by source_key asc, instance_name asc
+    </select>
+
     <!-- 跨源组第一步：组清单（limit 由服务层传 上限+1 用于 truncated 判定）。
          HAVING count(distinct source_key)>1 走 idx_infra_resource_logical_identity
          分组（(catalog_origin, active, logical_identity) 索引前缀）；displayName

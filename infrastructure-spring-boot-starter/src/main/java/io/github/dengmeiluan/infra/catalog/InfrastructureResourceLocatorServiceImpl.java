@@ -421,13 +421,38 @@ public class InfrastructureResourceLocatorServiceImpl
                 states.putIfAbsent(state.getSourceKey(), state);
             }
         }
+        // 2026-11-28：来源的「真实实例名集合」——从已入库资源的 instance_name 反推。
+        // 注册表只有 instance_id（mse-*）与别名（tencent-qa），都对不上连接的
+        // instanceName（qa2-config-nacos），会导致可达连接被误报「未匹配来源」。
+        Map<String, List<String>> instanceNamesBySource = new LinkedHashMap<>();
+        try {
+            for (java.util.Map<String, Object> row
+                    : catalogMapper.selectInstanceNamesBySourceKeys(runtime.origin(), sourceKeys)) {
+                if (row == null) {
+                    continue;
+                }
+                Object key = row.get("sourceKey");
+                Object name = row.get("instanceName");
+                if (key == null || name == null) {
+                    continue;
+                }
+                instanceNamesBySource
+                        .computeIfAbsent(String.valueOf(key), k -> new ArrayList<String>())
+                        .add(String.valueOf(name));
+            }
+        } catch (RuntimeException projectionFailure) {
+            // 目录投影不可用时 sources 仍要出（契约：来源声明不依赖资源计数）；
+            // 缺实例名退化为「产品+环境」匹配，页面会显示「未匹配来源」而不是崩溃。
+            instanceNamesBySource = Collections.emptyMap();
+        }
         List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> descriptors =
                 new ArrayList<>(sourceKeys.size());
         int fallbackPriority = 10;
         for (String sourceKey : sourceKeys) {
             descriptors.add(sourceDescriptor(sourceKey,
                     sourcePriority(sourceKey, fallbackPriority),
-                    registry.get(sourceKey), states.get(sourceKey)));
+                    registry.get(sourceKey), states.get(sourceKey),
+                    instanceNamesBySource.get(sourceKey)));
             fallbackPriority += 10;
         }
         // 契约语义：数字小的先命中——输出也按这个顺序，控制台不必二次排序
@@ -530,7 +555,8 @@ public class InfrastructureResourceLocatorServiceImpl
             String sourceKey,
             int priority,
             List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow> rows,
-            InfrastructureResourceScanState state) {
+            InfrastructureResourceScanState state,
+            List<String> instanceNames) {
         // 匹配规则只有一个来源：yml source-match-rules（未声明的来源回落内置默认）。
         InfrastructureSourceMatchRule matchRule =
                 InfrastructureMatchRuleRegistry.ruleFor(sourceMatchRules, sourceKey);
@@ -581,6 +607,11 @@ public class InfrastructureResourceLocatorServiceImpl
                 ? state.getLastAttemptAt().toString() : null;
         Long durationMillis = state != null ? state.getDurationMillis() : null;
         Integer resourceCount = state != null ? state.getResourceCount() : null;
+        // 2026-11-28：本来源的真实实例名集合（由已入库资源的 instance_name 反推，调用侧批量取）。
+        // 不补这个字段，前端「产品·环境·实例」匹配恒不中（label 第三段是注册别名
+        // tencent-qa，连接侧是 qa2-config-nacos），可达连接被误报「未匹配来源」。
+        List<String> effectiveInstanceNames = instanceNames == null
+                ? Collections.<String>emptyList() : instanceNames;
         return new io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO(
                 sourceKey,
                 label,
@@ -601,7 +632,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 consecutiveFailures,
                 lastAttemptAt,
                 durationMillis,
-                resourceCount);
+                resourceCount,
+                effectiveInstanceNames);
     }
 
     /** 来源展示名：产品 · 环境 · 注册别名（全部来自注册表行）；无行时退回来源键前缀。 */

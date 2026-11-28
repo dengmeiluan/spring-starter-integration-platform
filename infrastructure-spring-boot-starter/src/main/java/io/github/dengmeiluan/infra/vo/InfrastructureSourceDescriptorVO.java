@@ -72,6 +72,16 @@ public class InfrastructureSourceDescriptorVO {
      */
     Integer resourceCount;
 
+    /**
+     * 2026-11-28：本来源登记的实例名集合（source registry 行的 instanceName，去重）。
+     *
+     * <p>为什么必须有：{@code sourceLabel} 第三段是**注册别名**（{@code tencent-qa}），不是
+     * Nacos 实例名；控制台按「产品 · 环境 · 实例」匹配连接时，别名永远配不上
+     * {@code qa2-config-nacos}，于是 171 条可达连接被显示成「未匹配来源」——而它们的资源
+     * 其实都在（连接抽屉能列出 1153/40660 条）。本字段给前端真实的匹配键。</p>
+     */
+    List<String> instanceNames;
+
     @Value
     public static class Rule {
         String field;
@@ -197,6 +207,35 @@ public class InfrastructureSourceDescriptorVO {
             String lastAttemptAt,
             Long durationMillis,
             Integer resourceCount) {
+        this(sourceId, sourceLabel, priority, itemCount, keywordFields, keywordMode, rules,
+                contract, scanStatus, lastSuccessAt, ruleDeclared, matchEnabled,
+                matchRuleKey, matchRuleYaml, errorCode, nextAttemptAt, consecutiveFailures,
+                lastAttemptAt, durationMillis, resourceCount, null);
+    }
+
+    /** 2026-11-28 全参（含 instanceNames）：前端按「产品 · 环境 · 实例名」匹配用。 */
+    public InfrastructureSourceDescriptorVO(
+            String sourceId,
+            String sourceLabel,
+            int priority,
+            long itemCount,
+            List<String> keywordFields,
+            String keywordMode,
+            List<Rule> rules,
+            String contract,
+            String scanStatus,
+            String lastSuccessAt,
+            boolean ruleDeclared,
+            boolean matchEnabled,
+            String matchRuleKey,
+            String matchRuleYaml,
+            String errorCode,
+            String nextAttemptAt,
+            Integer consecutiveFailures,
+            String lastAttemptAt,
+            Long durationMillis,
+            Integer resourceCount,
+            List<String> instanceNames) {
         this.sourceId = sourceId;
         this.sourceLabel = sourceLabel;
         this.priority = priority;
@@ -217,6 +256,7 @@ public class InfrastructureSourceDescriptorVO {
         this.lastAttemptAt = lastAttemptAt;
         this.durationMillis = durationMillis;
         this.resourceCount = resourceCount;
+        this.instanceNames = immutableCopy(instanceNames);
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

@@ -1588,6 +1588,13 @@ export interface ResourceSourceDescriptor {
   environment?: string | null;
   productType?: string | null;
   instanceName?: string | null;
+  /**
+   * 2026-11-28：本来源登记的实例名集合（source registry 行的 instanceName）。
+   * sourceLabel 第三段是**注册别名**（tencent-qa），与连接 instanceName
+   * （qa2-config-nacos）不同源——「接入链路」页必须用它做匹配，否则可达连接被误报
+   * 「未匹配来源」（生产实测 171 条全部误报）。
+   */
+  instanceNames?: string[] | null;
 }
 
 export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {

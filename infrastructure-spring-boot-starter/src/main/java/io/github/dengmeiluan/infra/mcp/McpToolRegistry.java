@@ -1039,6 +1039,10 @@ public class McpToolRegistry {
         sourceRow.put("matchEnabled", booleanProperty("该来源是否参与检索（false=规则声明了但不生效）"));
         sourceRow.put("matchRuleKey", property("string", "自定义规则对应的 yml 键（可空）"));
         sourceRow.put("matchRuleYaml", property("string", "自定义规则的 yml 片段（可空，非生效规则的转录）"));
+        sourceRow.put("instanceNames", property("array",
+                "本来源在目录里出现过的实例名（active 资源行的 instance_name，去重）；"
+                        + "控制台用它把连接与来源对上——注册表只有 instance_id（mse-*）与别名，"
+                        + "都对不上连接的 instanceName。数组元素为 string"));
         // 2026-11-21 判例：来源清单包 {items,count} 信封（裸数组挂不出 structuredContent）。
         Map<String, Object> sourcesProperties = new LinkedHashMap<String, Object>();
         sourcesProperties.put("items", arrayOfObjects(sourceRow, "来源声明行",

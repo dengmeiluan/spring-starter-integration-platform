@@ -106,6 +106,15 @@ public interface InfrastructureResourceCatalogMapper {
     /** V4：全量重建用 distinct identity 清单（走 idx_infra_resource_logical_identity 索引）。 */
     List<String> selectDistinctActiveIdentities(@Param("origin") InfrastructureCatalogOrigin origin);
 
+    /**
+     * 2026-11-28：各来源在目录里出现过的实例名（active 行，去重），一次批量。
+     * 返回行键为 {@code sourceKey} / {@code instanceName}（与 SQL 列别名一致）。
+     * 控制台把连接与来源对上时用它——来源注册表没有 instance_name 列，别名又对不上连接实例名。
+     */
+    List<java.util.Map<String, Object>> selectInstanceNamesBySourceKeys(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKeys") List<String> sourceKeys);
+
     int incrementMissing(@Param("origin") InfrastructureCatalogOrigin origin,
                          @Param("resourceKeys") List<String> resourceKeys,
                          @Param("updateTime") LocalDateTime updateTime);

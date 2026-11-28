@@ -751,6 +751,9 @@ class InfrastructureResourceMapperContractTest {
                 "upsertSourceRegistry", "selectAuthorizedSourceKeys",
                 // 2026-11-13 /sources：来源声明端点读源注册表（来源 × 资源类型）
                 "selectSourceRegistryRows",
+                // 2026-11-28 /sources：来源的真实实例名（由已入库资源 instance_name 反推，
+                // 供控制台把连接与来源对上；注册表只有 instance_id 与别名，对不上连接实例名）
+                "selectInstanceNamesBySourceKeys",
                 // 2.0.22 reconcile 性能优化:超时控制
                 "setReconcileStatementTimeout",
                 // 2.0.60 GC 治理:表级结构指纹投影(签名持久化恢复用)
@@ -795,6 +798,8 @@ class InfrastructureResourceMapperContractTest {
         expectedParamNames.put("upsertSourceRegistry", Collections.singletonList("records"));
         expectedParamNames.put("selectAuthorizedSourceKeys", Arrays.asList("origin", "authzLocations"));
         expectedParamNames.put("selectSourceRegistryRows", Arrays.asList("origin", "sourceKeys"));
+        // 2026-11-28：来源→真实实例名（批量），参数与上面同构
+        expectedParamNames.put("selectInstanceNamesBySourceKeys", Arrays.asList("origin", "sourceKeys"));
         // 2.0.22 reconcile 性能优化:超时控制
         expectedParamNames.put("setReconcileStatementTimeout", Collections.singletonList("timeoutMs"));
         // 2.0.60 GC 治理:表级结构指纹投影(签名持久化恢复用)

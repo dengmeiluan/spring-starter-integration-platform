@@ -331,3 +331,36 @@ test('来源行保留 sourceId，供「处置」深链到接入与规则', () =>
   const ctx = scanContextOf({ productType: 'ROCKETMQ', environment: 'prod', instanceName: 'rmq-prod' }, src);
   assert.equal(ctx.matched?.sourceId, 'abc123', 'sourceId 必须透传到行（处置入口依赖它）');
 });
+
+/**
+ * 2026-11-28：来源匹配必须用**真实实例名集合**，不能用 sourceLabel 第三段（注册别名）。
+ *
+ * <p>生产实测：171 条可达连接全部被显示成「未匹配来源」——源实例名是
+ * {@code qa2-config-nacos}，而 sourceLabel 第三段是 {@code tencent-qa}，两者永远不等。
+ * 用户看到的是「可达却解析不出资源」，实际资源一直在（抽屉能列出 1153/40660 条）。</p>
+ */
+test('来源下发 instanceNames 时按真实实例名匹配（别名不算）', () => {
+  const conn = { productType: 'KAFKA', environment: 'qa', instanceName: 'qa2-config-nacos' };
+  const withNames = {
+    productType: 'KAFKA', environment: 'qa', instanceName: 'tencent-qa',
+    instanceNames: ['qa2-config-nacos'], scanStatus: 'SUCCESS', lastAttemptAt: '2026-11-28T13:00:00',
+  };
+  assert.ok(matchScan(conn, [withNames]), '实例名在声明集合内必须命中（即使别名不同）');
+
+  const other = { ...withNames, instanceNames: ['uat2-config-nacos'] };
+  assert.equal(matchScan(conn, [other]), null, '实例名不在集合内必须不命中（负控）');
+});
+
+test('来源没有 instanceNames 时保持旧行为（按 instanceName 或通配）', () => {
+  const conn = { productType: 'KAFKA', environment: 'qa', instanceName: 'qa2-config-nacos' };
+  const wildcard = { productType: 'KAFKA', environment: 'qa', scanStatus: 'SUCCESS' };
+  assert.ok(matchScan(conn, [wildcard]), '没有实例名声明时按产品+环境通配（旧语义保留）');
+  const mismatched = { productType: 'KAFKA', environment: 'qa', instanceName: 'other-inst' };
+  assert.equal(matchScan(conn, [mismatched]), null, '显式声明了不同实例名仍要排除');
+});
+
+test('空 instanceNames 数组回退旧字段，不被当成「声明了空集合」', () => {
+  const conn = { productType: 'KAFKA', environment: 'qa', instanceName: 'qa2-config-nacos' };
+  const empty = { productType: 'KAFKA', environment: 'qa', instanceNames: [], scanStatus: 'SUCCESS' };
+  assert.ok(matchScan(conn, [empty]), '空集合应回退旧字段，而不是把全部来源排除');
+});
