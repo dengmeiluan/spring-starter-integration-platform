@@ -46,6 +46,7 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                     InfrastructureProductType.KAFKA,
                     InfrastructureProductType.ROCKETMQ,
                     InfrastructureProductType.ELASTICSEARCH,
+                    InfrastructureProductType.RABBITMQ,
                     InfrastructureProductType.REDIS)));
 
     private final AliyunCloudInventoryGateway gateway;
@@ -172,6 +173,15 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
                     InfrastructureCatalogErrorCode.SOURCE_PARTIAL,
+                    attemptedAt);
+        }
+        if (safeSources.isEmpty()) {
+            // 调用全部成功却零来源（2026-11-28）：最常见成因是 region 写错——账号有资源，
+            // 但不在登记的那个区，API 仍回 200 空列表。此前记 SUCCESS + 空列表，
+            // /sources 上跟「凭据不通」长得一样，只能靠人翻云控制台。给 PARTIAL 让它可见。
+            return InfrastructureSourceDiscovery.partial(
+                    safeSources,
+                    InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_EMPTY,
                     attemptedAt);
         }
         return InfrastructureSourceDiscovery.success(safeSources, attemptedAt);

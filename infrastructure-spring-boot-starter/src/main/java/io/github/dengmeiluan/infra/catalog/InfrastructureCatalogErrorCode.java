@@ -8,6 +8,14 @@ public enum InfrastructureCatalogErrorCode {
     SOURCE_BUSY("The infrastructure source is busy"),
     SOURCE_UNREACHABLE("The infrastructure source is unreachable"),
     SOURCE_DISCOVERY_FAILED("Infrastructure source discovery failed"),
+    /*
+     * 2026-11-28：云盘点「登记了、调用也成功，但一个实例都没枚举到」此前记 SUCCESS + 空列表，
+     * 与「凭据/网络不通」在 /sources 上无法区分。真实场景：region 写错（如把 cn-shanghai
+     * 的资源登记成 cn-guangzhou）——账号有资源，只是不在这个区。实测见
+     * docs/audits/CLOUD-CREDENTIAL-PROOF-20261128.md。空集不一定错，所以给 PARTIAL
+     * 而不是 FAILED：来源目录仍可用，但要人能看见「这里枚举为空」并去核对区域/账号。
+     */
+    SOURCE_DISCOVERY_EMPTY("Infrastructure source discovery returned no instances"),
     SOURCE_REGISTRATION_INVALID("The infrastructure source registration is invalid"),
     READONLY_CREDENTIAL_REQUIRED("Validated read-only credentials are required"),
     READONLY_VERIFICATION_FAILED("Read-only credential verification failed"),

@@ -114,6 +114,7 @@ export const scanVerdict = (scan: ScanLike | null): { status: StageStatus; label
     return { status: 'fail', label: '只读校验失败' };
   }
   if (code === 'SOURCE_PARTIAL') return { status: 'warn', label: '扫描部分' };
+  if (code === 'SOURCE_DISCOVERY_EMPTY') return { status: 'warn', label: '枚举为空' };
   if (String(scan.scanStatus || '').toUpperCase() === 'SUCCESS') return { status: 'ok', label: '已扫描' };
   if (String(scan.scanStatus || '').toUpperCase() === 'FAILED') return { status: 'fail', label: '扫描失败' };
   if (String(scan.scanStatus || '').toUpperCase() === 'PARTIAL') return { status: 'warn', label: '扫描部分' };

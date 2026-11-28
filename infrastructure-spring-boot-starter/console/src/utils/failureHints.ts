@@ -24,6 +24,7 @@ export const DOMAIN_CODE_HINTS: Readonly<Record<string, string>> = {
   SOURCE_BUSY: '来源正忙，稍后重试',
   SOURCE_UNREACHABLE: '连不上来源，请检查网络或来源地址',
   SOURCE_DISCOVERY_FAILED: '来源扫描失败，可在来源管理里重新扫描',
+  SOURCE_DISCOVERY_EMPTY: '枚举到 0 个实例：请核对登记的区域(region)与资源实际所在区是否一致',
   SOURCE_REGISTRATION_INVALID: '来源登记配置不合法，请检查来源定义',
   READONLY_CREDENTIAL_REQUIRED: '需要先提供已验证的只读凭据',
   READONLY_VERIFICATION_FAILED: '只读凭据校验未通过，请更新凭据后重试',

@@ -552,6 +552,11 @@ const SCAN_FAILURE_LABELS: Record<string, ScanFailurePresentation> = {
     label: '来源发现失败',
     hint: '先重新扫描该来源；持续失败请联系管理员检查凭据与网络可达性。',
   },
+  SOURCE_DISCOVERY_EMPTY: {
+    label: '枚举为空',
+    hint: '调用成功但一个实例都没枚举到——常见原因是登记的区域(region)与资源实际所在区不一致，'
+      + '或该账号在此区确无资源。请核对 region 与实例清单后再重扫。',
+  },
   SOURCE_UNREACHABLE: {
     label: '来源不可达',
     hint: '无法连到该来源（网络不通或登记地址已失效），请联系管理员核对来源坐标与网络可达性。',

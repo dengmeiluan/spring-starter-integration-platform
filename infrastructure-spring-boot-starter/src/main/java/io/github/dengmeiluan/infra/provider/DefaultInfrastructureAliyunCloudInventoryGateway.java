@@ -136,9 +136,60 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                                 .describeInstances(new InstanceRequest(
                                         region, null, page, size)),
                                 RawInstance::getInstanceId)));
+            case RABBITMQ:
+                // 2026-11-28：此前 AMQP 只能由「连接 host 反推实例 id」进入目录——
+                // 账号里存在、但没有连接指向的 RabbitMQ 实例永远不入库。用户要求
+                // 「所有 topic/consumer 元信息正确入库」，实例本身也必须能被枚举。
+                return invoke("listInstances", () -> amqpInstances(domain, region));
             default:
                 throw error(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
+    }
+
+    /**
+     * 阿里云 AMQP（RabbitMQ）实例枚举。返回体是 {@code {data:{instances:[{instanceId,...}]}}}，
+     * 与其它产品 {instanceId} 扁平列表不同，这里按实例逐条映射出 id/name/status。
+     */
+    private List<CloudInfrastructureInstance> amqpInstances(
+            AliyunCredentialDomain domain, String region) {
+        try {
+            return parseAmqpInstances(amqpClient(domain, region).listInstances(pageSize()));
+        } catch (Exception exception) {
+            throw error(InfrastructureCatalogErrorCode.SOURCE_UNREACHABLE);
+        }
+    }
+
+    /**
+     * AMQP ListInstances 响应解析（纯函数，便于门禁用真实样例锁形状）。
+     *
+     * <p>真实响应：
+     * {@code {"requestId":"…","data":{"maxResults":1,"nextToken":"","instances":[{"instanceId":"amqp-cn-…","instanceName":"…","instanceType":"PROFESSIONAL","status":"SERVING",…}]}}}。
+     * 键名与 V1 SDK 的 {@code getData().getInstances()} 反射结果一致（2026-11-28 实测）。
+     */
+    static List<CloudInfrastructureInstance> parseAmqpInstances(String json) throws Exception {
+        JsonNode root = MAPPER.readTree(json);
+        JsonNode instances = root.path("data").path("instances");
+        if (instances.isMissingNode()) {
+            // 兼容直接给顶层 instances 的形态，避免上游换包装时静默归零
+            instances = root.path("instances");
+        }
+        List<CloudInfrastructureInstance> result = new ArrayList<>();
+        for (JsonNode node : instances) {
+            String id = node.path("instanceId").asText("");
+            if (id.isEmpty()) {
+                continue;
+            }
+            Map<String, String> attributes = new LinkedHashMap<>();
+            attributes.put("cloudProduct", "AMQP");
+            result.add(new CloudInfrastructureInstance(
+                    id,
+                    node.path("instanceName").asText(id),
+                    node.path("status").asText(""),
+                    "",                                  // version：AMQP 无版本字段
+                    node.path("instanceType").asText(""), // specification：PROFESSIONAL 等
+                    attributes));
+        }
+        return result;
     }
 
     @Override
@@ -481,7 +532,8 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                         || productType == InfrastructureProductType.KAFKA
                         || productType == InfrastructureProductType.ROCKETMQ
                         || productType == InfrastructureProductType.ELASTICSEARCH
-                        || productType == InfrastructureProductType.REDIS;
+                        || productType == InfrastructureProductType.REDIS
+                        || productType == InfrastructureProductType.RABBITMQ;
                 break;
             case FIND_INSTANCE:
                 allowed = productType == InfrastructureProductType.RDS
@@ -627,6 +679,18 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
             throw new IllegalStateException("aliyun credential missing for rocketmq5");
         }
         return new AliyunRocketMq5SdkClient(accessKeyId, accessKeySecret, region, MAPPER);
+    }
+
+    private io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient amqpClient(
+            AliyunCredentialDomain domain, String region) throws Exception {
+        com.aliyun.credentials.Client credential = credentialProvider.create(domain);
+        String accessKeyId = credential.getAccessKeyId();
+        String accessKeySecret = credential.getAccessKeySecret();
+        if (accessKeyId == null || accessKeySecret == null) {
+            throw new IllegalStateException("aliyun credential missing for amqp");
+        }
+        return new io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient(
+                accessKeyId, accessKeySecret, region, MAPPER);
     }
 
     private static List<CloudNamedResource> parseRocketMq5Names(String json, String field) throws Exception {
