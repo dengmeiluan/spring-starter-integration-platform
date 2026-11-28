@@ -116,6 +116,9 @@ public final class MqResourceScannerTests {
             assertResource(topic, InfrastructureResourceType.TOPIC, "OrderEvents", null);
             assertEquals("12", topic.getSafeAttributes().get("partitionCount"));
             assertEquals("3", topic.getSafeAttributes().get("replicaCount"));
+            // 2026-11-28：Kafka 云来源同样写承载坐标（此前白名单放开了但扫描器没写，属缺口）。
+            assertEquals("aliyun", topic.getSafeAttributes().get("carrierProvider"));
+            assertEquals("alikafka-case", topic.getSafeAttributes().get("carrierInstanceId"));
             ScannedInfrastructureResource group = batch.getResources().get(2);
             assertResource(group, InfrastructureResourceType.CONSUMER_GROUP, "OrderConsumer", null);
             assertEquals("EMPTY", group.getSafeAttributes().get("state"));

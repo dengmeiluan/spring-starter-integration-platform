@@ -2962,3 +2962,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
     由单测 `unconfiguredCredentialDomainErrorNamesTheDomainAndKeys` 钉住。
 - 也就是说：要让云盘点真正跑起来，**两个面都得配**（cloud-api 用于实时探针，credential-domains
   用于批量盘点），任一缺失都会失败——这是本轮把差异写进文档的直接原因。
+
+**KAFKA 云来源真正写入 carrier（2.0.313 · 2026-11-28）**
+
+- **2.0.309 只做了一半**：给 `KAFKA × TOPIC/CONSUMER_GROUP` 开了 `carrier*` 白名单，但
+  `InfrastructureKafkaResourceScanner.namedResource` 只透传云返回的 attributes，
+  **三个键从来没被写过**——「开了口子没接线」。
+- **自查方法**：写完白名单后应立刻 `grep "carrier" <对应扫描器>`；本轮正是这样发现 Kafka 侧
+  零命中（RocketMQ 侧有、Kafka 侧没有）。
+- **修法**：`carrierOf(source)` + `appendNamed(source, ...)` + `namedResource` 合并属性；
+  **verify 路径同改**（与 RocketMQ 2.0.309 同样的遗漏点）。
+- 测试：Kafka ALIYUN 用例断言 `carrierProvider=aliyun` / `carrierInstanceId=alikafka-case`。
+- 至此覆盖矩阵完整：{QUEUE, TOPIC, CONSUMER_GROUP} × {RABBITMQ, ROCKETMQ, KAFKA} 三类资源
+  都有 carrier 写入路径与断言。

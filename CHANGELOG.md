@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.313 KAFKA 云来源真正写入 carrier · 2026-11-28）
+
+- **上一轮只做了一半**：2.0.309 给 `KAFKA × TOPIC/CONSUMER_GROUP` 开了 carrier 白名单，
+  但 **Kafka 扫描器从未写入**这三个键（`namedResource` 只透传云返回的 attributes）。
+  白名单放开了却没人写——典型的「开了口子没接线」。
+- **修法**：`InfrastructureKafkaResourceScanner` 新增 `carrierOf(source)`（ALIYUN 来源的
+  instanceId 即云实例 id，非云来源返回空不写假坐标）；`appendNamed` 增加 source 参数，
+  `namedResource` 合并 carrier；**verify 路径同改**（否则单资源校验拿到的行缺坐标）。
+- 测试：Kafka ALIYUN 扫描用例追加断言（`carrierProvider=aliyun`、
+  `carrierInstanceId=alikafka-case`）。MQ 扫描器 146/0。
+- 至此三类 MQ 资源（QUEUE / TOPIC / CONSUMER_GROUP）在 RABBITMQ、ROCKETMQ、KAFKA 三个产品上
+  的 carrier 写入路径都接通并有测试钉住。
 ### 修复（2.0.312 凭据域未配置时点名「缺哪一档」· 2026-11-28）
 
 - **问题**：云盘点来源在 prod 环境下必然失败（线上 `cloud/availability` 实测

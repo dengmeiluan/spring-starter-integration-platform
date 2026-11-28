@@ -116,13 +116,13 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
 
         try {
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
-                appendNamed(resources, identities, InfrastructureResourceType.TOPIC,
+                appendNamed(resources, identities, InfrastructureResourceType.TOPIC, source,
                         cloudGateway.listKafkaTopics(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId()));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
-                appendNamed(resources, identities, InfrastructureResourceType.CONSUMER_GROUP,
+                appendNamed(resources, identities, InfrastructureResourceType.CONSUMER_GROUP, source,
                         cloudGateway.listKafkaConsumerGroups(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId()));
@@ -320,7 +320,7 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         }
         ScannedInfrastructureResource resource;
         try {
-            resource = namedResource(target.getResourceType(), named);
+            resource = namedResource(target.getResourceType(), named, carrierOf(source));
         } catch (InfrastructureCatalogException exception) {
             throw sourcePartial();
         }
@@ -711,6 +711,7 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             List<ScannedInfrastructureResource> resources,
             Set<String> identities,
             InfrastructureResourceType type,
+            InfrastructureSource source,
             List<CloudNamedResource> values) {
         if (values == null) {
             throw sourcePartial();
@@ -721,7 +722,7 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             }
             ScannedInfrastructureResource resource;
             try {
-                resource = namedResource(type, value);
+                resource = namedResource(type, value, carrierOf(source));
             } catch (InfrastructureCatalogException exception) {
                 throw sourcePartial();
             }
@@ -730,16 +731,40 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
     }
 
     private ScannedInfrastructureResource namedResource(
-            InfrastructureResourceType type, CloudNamedResource value) {
+            InfrastructureResourceType type, CloudNamedResource value,
+            Map<String, String> carrier) {
+        Map<String, Object> merged = new java.util.LinkedHashMap<String, Object>();
+        if (value.getAttributes() != null) {
+            merged.putAll(value.getAttributes());
+        }
+        merged.putAll(carrier);
         ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
                 .resourceType(type)
                 .resourceName(value.getName())
                 .parentPath(null)
                 .safeAttributes(attributeValidator.validate(
-                        InfrastructureProductType.KAFKA, type, value.getAttributes()))
+                        InfrastructureProductType.KAFKA, type, merged))
                 .build();
         identityValidator.validateResource(resource);
         return resource;
+    }
+
+    /**
+     * 云盘点来源的承载坐标（2026-11-28）：与 RocketMQ/队列同一套语义。ALIYUN 来源的
+     * instanceId 本身就是云实例 id；非云来源返回空，不写假坐标。
+     */
+    private static Map<String, String> carrierOf(InfrastructureSource source) {
+        Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+        if (source == null || source.getProviderType() != InfrastructureProviderType.ALIYUN
+                || !hasText(source.getInstanceId())) {
+            return carrier;
+        }
+        carrier.put("carrierProvider", "aliyun");
+        carrier.put("carrierInstanceId", source.getInstanceId());
+        if (hasText(source.getRegionId())) {
+            carrier.put("carrierRegionId", source.getRegionId());
+        }
+        return carrier;
     }
 
     private void append(
