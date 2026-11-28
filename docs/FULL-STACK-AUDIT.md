@@ -2910,3 +2910,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   **`amqp-cn-zvp2ct6pk004` 可见**、承载地域 `cn-shanghai` 可见。
   即「后端写入 → 接口返回 → 前端白名单 → 抽屉渲染」这条链**逐段验证完毕**，
   不再停留在「接口有值」。
+
+**MCP 动作面生产巡检：7 工具 / 56 动作全对齐（2026-11-28）**
+
+- 用 `tools/list` 对生产（2.0.311）逐工具枚举动作，与源码 `McpToolRegistry` 对账：
+  `infra_connections 11 / infra_resources 16 / infra_platform_links 5 / infra_session 1 /
+  infra_config_center 16 / infra_unified_search 1 / infra_mcp_admin 6` = **56**，逐项一致。
+- **一次「疑似缺 6 个动作」的排除**：初查只有 6 工具 / 50 动作，缺 `infra_mcp_admin`。
+  追到 `McpToolRegistry.visibleTo` + `McpKeyRole.of(permissions)`：adminOnly 工具只认
+  `infra:mcp:key:manage-all`（跨人可见/代签的定义），仅有 `key:issue` 只到 OPERATOR。
+  换成带 `manage-all` 的 key 后 7 工具 / 56 动作全部出现——**是按设计收窄，不是漏暴露**。
+- 这也解释了为什么「不同 key 看到的工具数不同」是预期行为：列表层就按白名单+角色收窄，
+  避免客户端看到自己调不动的工具后反复撞 403。
+- 巡检脚本：`_scratch/mcp_surface.mjs`（只读；临时 key 用完即 revoke，三个均 200）。
