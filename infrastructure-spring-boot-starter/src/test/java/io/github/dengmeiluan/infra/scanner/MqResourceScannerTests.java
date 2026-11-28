@@ -1663,6 +1663,13 @@ public final class MqResourceScannerTests {
                     topicsByName.get("bond_price_mix_trade_flow_2023_01");
             assertEquals("bond_price_mix_trade_flow", topicFirst.getLogicalResourceName());
             assertEquals(InfrastructureShardPattern.MONTH, topicFirst.getShardPattern());
+            // 2026-11-28：云盘点来源的 topic/消费组同样带承载坐标（与队列同一套语义），
+            // 否则位置只回答「登记在哪个 Nacos 实例」，答不出「落在哪个云实例」。
+            assertEquals("aliyun", topicFirst.getSafeAttributes().get("carrierProvider"));
+            assertEquals("rocket-case", topicFirst.getSafeAttributes().get("carrierInstanceId"));
+            assertEquals("cn-test", topicFirst.getSafeAttributes().get("carrierRegionId"));
+            assertEquals("rocket-case",
+                    groupsByName.get("cg-mix_trade_flow_2023_01").getSafeAttributes().get("carrierInstanceId"));
             ScannedInfrastructureResource topicSecond =
                     topicsByName.get("bond_price_mix_trade_flow_2023_02");
             assertEquals("bond_price_mix_trade_flow", topicSecond.getLogicalResourceName());

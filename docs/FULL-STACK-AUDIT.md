@@ -2867,3 +2867,15 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 这三项分别对应：AUTH_FAILED 归类、两张用户清单、刷新策略可观测——全部在生产可见，
   不只是接口返回。
 - 复核脚本：`_scratch/verify_pipeline_prod.mjs`（注入 token → 等非空行 → 断言文案与计数 + 截图）。
+
+**TOPIC/消费组也带承载坐标（2.0.309 · 2026-11-28）**
+
+- **取证**：目录里 `BenchmarkTest`（RocketMQ topic）`instanceCount=3`，位置全部指向 `mse-*`
+  登记实例（prod/qa 各一 + 配置派生重复）——与 2.0.300 前的队列同一病灶，答不出「落在哪个云实例」。
+- **修法**：`SafeResourceAttributeValidator` 为 ROCKETMQ/KAFKA × TOPIC/CONSUMER_GROUP 四个组合
+  开放 `carrierProvider/carrierInstanceId/carrierRegionId`；RocketMQ 扫描器云分支（ALIYUN 来源，
+  `instanceId` 本就是云实例 id）写入这三个键；`cloudNamed` 合并属性，**verify 路径同改**
+  （否则单资源校验拿到的行缺坐标，与扫描结果不一致）。
+- 测试：ALIYUN 云扫描用例追加 topic/消费组 carrier 断言（`rocket-case` / `cn-test` / `aliyun`）。
+- 坑记录：`register(rules, product, type, Field...)` 是**变参**，不能把 `Field[]` 与单个
+  `field(...)` 混传——抽成 `carrierFields()` 返回数组后编译报「无法应用」，必须整体替换或展开。

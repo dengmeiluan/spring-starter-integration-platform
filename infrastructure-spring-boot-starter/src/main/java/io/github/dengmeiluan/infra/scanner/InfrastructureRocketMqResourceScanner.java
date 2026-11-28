@@ -125,13 +125,14 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 error = merge(error, appendCloudList(resources, identities,
-                        InfrastructureResourceType.TOPIC, () -> cloudGateway.listRocketMqTopics(
+                        InfrastructureResourceType.TOPIC, source,
+                        () -> cloudGateway.listRocketMqTopics(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId())));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
                 error = merge(error, appendCloudList(resources, identities,
-                        InfrastructureResourceType.CONSUMER_GROUP,
+                        InfrastructureResourceType.CONSUMER_GROUP, source,
                         () -> cloudGateway.listRocketMqConsumerGroups(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId())));
@@ -453,7 +454,7 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         }
         ScannedInfrastructureResource resource;
         try {
-            resource = cloudNamed(target.getResourceType(), value);
+            resource = cloudNamed(target.getResourceType(), value, carrierOf(source));
         } catch (InfrastructureCatalogException exception) {
             throw sourcePartial();
         }
@@ -612,8 +613,14 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
     }
 
     private ScannedInfrastructureResource cloudNamed(
-            InfrastructureResourceType type, CloudNamedResource value) {
-        return resource(type, value.getName(), value.getAttributes());
+            InfrastructureResourceType type, CloudNamedResource value,
+            Map<String, String> carrier) {
+        Map<String, Object> merged = new java.util.LinkedHashMap<String, Object>();
+        if (value.getAttributes() != null) {
+            merged.putAll(value.getAttributes());
+        }
+        merged.putAll(carrier);
+        return resource(type, value.getName(), merged);
     }
 
     private ScannedInfrastructureResource selfHostedNamed(
@@ -637,6 +644,7 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
             List<ScannedInfrastructureResource> resources,
             Set<String> identities,
             InfrastructureResourceType type,
+            InfrastructureSource source,
             CloudListSupplier supplier) {
         List<CloudNamedResource> values;
         try {
@@ -661,12 +669,31 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                 if (value == null) {
                     throw sourcePartial();
                 }
-                append(resources, identities, cloudNamed(type, value));
+                append(resources, identities, cloudNamed(type, value,
+                        carrierOf(source)));
             } catch (InfrastructureCatalogException exception) {
                 error = InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
             }
         }
         return error;
+    }
+
+    /**
+     * 云盘点来源的承载坐标（2026-11-28）：ALIYUN 来源的 instanceId 本身就是云实例 id，
+     * 直接作为 carrier* 写入——与 RabbitMQ 队列同一套语义，位置能回答「落在哪个云实例」。
+     */
+    private static Map<String, String> carrierOf(InfrastructureSource source) {
+        Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+        if (source == null || source.getProviderType() != InfrastructureProviderType.ALIYUN
+                || !hasText(source.getInstanceId())) {
+            return carrier;
+        }
+        carrier.put("carrierProvider", "aliyun");
+        carrier.put("carrierInstanceId", source.getInstanceId());
+        if (hasText(source.getRegionId())) {
+            carrier.put("carrierRegionId", source.getRegionId());
+        }
+        return carrier;
     }
 
     private InfrastructureCatalogErrorCode appendSelfHostedList(

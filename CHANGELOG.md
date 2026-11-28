@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.309 TOPIC/消费组也带承载坐标 · 2026-11-28）
+
+- **同一缺口在 MQ 的另一半**：2.0.300 只给 RABBITMQ/QUEUE 加了 `carrier*`，TOPIC 与
+  CONSUMER_GROUP 仍只有登记侧坐标（`mse-*`）。实测目录里 `BenchmarkTest` 有 3 个位置，全是配置派生
+  重复，答不出「落在哪个云实例」。
+- **修法**：`SafeResourceAttributeValidator` 为 ROCKETMQ/KAFKA × TOPIC/CONSUMER_GROUP 四个组合
+  开放 `carrierProvider/carrierInstanceId/carrierRegionId`；RocketMQ 扫描器云分支
+  （ALIYUN 来源，instanceId 本就是云实例 id）在 topic/消费组行上写入这三个键——与队列同一套语义。
+  `cloudNamed` 增加 carrier 参数并合并属性，verify 路径同改（否则单资源校验拿到的行缺坐标）。
+- 测试：ALIYUN 云扫描用例追加断言（topic 与消费组都带 `carrierInstanceId=rocket-case`、
+  `cn-test` 地域、`aliyun` 厂商）。扫描器 146/0。
+- 注：`register(...)` 是变参 `Field...`，不能把 `Field[]` 与单个 `field(...)` 混传（编译报
+  「无法应用」）——早期尝试抽成 `carrierFields()` 返回数组后必须整体替换或展开为三个参数。
 ### 修复（2.0.308 SOURCE_DISABLED 首个抛点才在策略层 · 2026-11-28）
 
 - **连续三次改错位置**（2.0.305 异常类 / 2.0.306 handler / 2.0.307 下游策略门）——线上文案一字未变。

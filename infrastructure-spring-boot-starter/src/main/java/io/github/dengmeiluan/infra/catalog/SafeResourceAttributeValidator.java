@@ -81,11 +81,17 @@ public class SafeResourceAttributeValidator {
                 field("displayName", displayText()), field("status", status()),
                 field("version", plainFormat()), field("specification", plainFormat()));
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.TOPIC,
-                field("partitionCount", integer(1_000_000)), field("replicaCount", integer(1_000)));
+                field("partitionCount", integer(1_000_000)), field("replicaCount", integer(1_000)),
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.CONSUMER_GROUP,
                 field("state", closed("STABLE", "EMPTY", "PREPARING_REBALANCE", "COMPLETING_REBALANCE",
                         "DEAD", "UNKNOWN")), field("memberCount", integer(1_000_000)),
-                field("subscriptionCount", integer(1_000_000)));
+                field("subscriptionCount", integer(1_000_000)),
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
 
         register(rules, InfrastructureProductType.NACOS, InfrastructureResourceType.SERVICE,
                 field("displayName", displayText()),
@@ -100,10 +106,16 @@ public class SafeResourceAttributeValidator {
         register(rules, InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.TOPIC,
                 field("topicRole", closed("NORMAL", "RETRY", "DLQ")),
                 field("linkedGroup", plainFormat()),
-                field("queueNum", integer(1_000_000)));
+                field("queueNum", integer(1_000_000)),
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
         register(rules, InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.CONSUMER_GROUP,
                 field("state", closed("ONLINE", "OFFLINE", "UNKNOWN")),
-                field("subscriptionCount", integer(1_000_000)));
+                field("subscriptionCount", integer(1_000_000)),
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
 
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
