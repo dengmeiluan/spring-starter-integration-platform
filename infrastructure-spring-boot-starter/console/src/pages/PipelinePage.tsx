@@ -15,7 +15,7 @@ import { Alert, Button, Input, Result, Select, Skeleton, Switch, Table, Tag, Too
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import PageFamilyTabs from '../components/PageFamilyTabs';
-import { fetchConnectionsPage, getLocatorSources } from '../api/infrastructure';
+import { fetchConnectionsPage, getLocatorSourcesWithPolicy } from '../api/infrastructure';
 import type { InfrastructureConnectionVO } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
@@ -93,6 +93,7 @@ const PipelinePage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rows, setRows] = useState<PipelineRow[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshPolicy, setRefreshPolicy] = useState<import('../api/infrastructure').LocatorRefreshPolicy | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [envFilter, setEnvFilter] = useState<string[]>([]);
@@ -184,7 +185,8 @@ const PipelinePage: React.FC = () => {
         if (!part.length) break;
         records = records.concat(part);
       }
-      const sources = await getLocatorSources();
+      const { sources, refreshPolicy } = await getLocatorSourcesWithPolicy();
+      if (!controller.signal.aborted) setRefreshPolicy(refreshPolicy);
       const scanSources = (sources || []).map((s) => ({
         ...sourceKeys(String(s.sourceLabel || ''), {
           productType: s.productType, environment: s.environment, instanceName: s.instanceName,
@@ -591,6 +593,12 @@ const PipelinePage: React.FC = () => {
         归因：已下线（连通+扫描双证据失败，默认不参与匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
         连通失败（网络层连不上）、认证/权限受限（可达但拿不到数据）、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
+      {refreshPolicy?.known && !refreshPolicy.staleRefreshEnabled ? (
+        <Typography.Paragraph type="warning" className="infra-list-footnote">
+          自动重扫已关闭：本页数据只反映「最近一次扫描」的结果，来源不会自动更新。
+          {refreshPolicy.hint ? ` ${refreshPolicy.hint}` : ''}
+        </Typography.Paragraph>
+      ) : null}
     </div>
   );
 };

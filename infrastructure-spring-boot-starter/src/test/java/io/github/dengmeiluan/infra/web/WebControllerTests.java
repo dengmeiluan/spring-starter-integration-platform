@@ -1085,6 +1085,46 @@ public final class WebControllerTests {
                         service, digestService, scanScheduler, enrichment);
 
         @Test
+        void sourcesExposeRefreshPolicySoStaleDataIsExplainable() {
+            // 用户问「为什么 QUEUE/连接 不自动更新」——答案在配置（stale-refresh 默认关）。
+            // /sources 必须能回答，否则只能翻日志。
+            io.github.dengmeiluan.infra.config.InfrastructureModuleProperties props =
+                    new io.github.dengmeiluan.infra.config.InfrastructureModuleProperties();
+            props.getResourceCatalog().setStaleRefreshEnabled(false);
+            props.getResourceCatalog().setStaleRefreshOlderThanSeconds(3600);
+            InfrastructureResourceLocatorController withProps =
+                    new InfrastructureResourceLocatorController(
+                            service, digestService, scanScheduler, enrichment, props);
+            when(service.sources(any())).thenReturn(Collections.emptyList());
+
+            java.util.Map<String, Object> body = withProps.sources(request()).getBody().getData();
+
+            assertTrue(body.containsKey("sources"));
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> policy =
+                    (java.util.Map<String, Object>) body.get("refreshPolicy");
+            assertNotNull(policy, "必须下发 refreshPolicy");
+            assertEquals(Boolean.TRUE, policy.get("known"));
+            assertEquals(Boolean.FALSE, policy.get("staleRefreshEnabled"));
+            assertEquals(3600, policy.get("staleRefreshOlderThanSeconds"));
+            assertNotNull(policy.get("hint"), "关闭自动重扫时必须给出可执行提示");
+            // 关闭态必须点明「只在手动刷新时更新」，否则用户会以为坏了
+            assertTrue(String.valueOf(policy.get("hint")).contains("自动重扫已关闭"));
+        }
+
+        @Test
+        void sourcesReportPolicyUnknownWhenPropertiesAbsent() {
+            // 4 参构造（单测/单源部署路径）：不能谎报 true/false
+            when(service.sources(any())).thenReturn(Collections.emptyList());
+            java.util.Map<String, Object> body = controller.sources(request()).getBody().getData();
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> policy =
+                    (java.util.Map<String, Object>) body.get("refreshPolicy");
+            assertEquals(Boolean.FALSE, policy.get("known"));
+            assertEquals(null, policy.get("staleRefreshEnabled"));
+        }
+
+        @Test
         void analyticsEndpointsAreGetAndViewAuthorityOnly() throws Exception {
             RequestMapping classMapping =
                     InfrastructureResourceLocatorController.class.getAnnotation(RequestMapping.class);

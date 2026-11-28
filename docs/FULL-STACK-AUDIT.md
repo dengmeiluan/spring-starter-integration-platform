@@ -2720,6 +2720,24 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `POST /quotehub/infra-mcp` 返回**同一份** `RABBITMQ_QUEUE` 面板（队列/承载方式/接入主机/实时指标
   去向），证明「REST 与 MCP 同一服务链」在资源面板上成立（临时只读 key，验后 `/{id}/revoke` 200）。
 
+**刷新策略可观测：/sources 回答「数据为何不自动更新」（2.0.301 · 2026-11-28）**
+
+- **取证链**：线上队列 100 条 carrier 为空 → 追到唯一 SUCCESS 源扫描时间 `08:42:56`（2.0.299 产物，
+  早于 2.0.300 部署 08:54）→ 追到宿主 `stale-refresh-enabled` 默认 **false** → 定时重扫从未运行
+  → 既有行永远不会被新代码重写。`/refresh` 与 `/refresh-stale` 均回 `SCOPE_FORBIDDEN`
+  （生产刷新需额外授权，admin JWT 不含）。
+- **这不是代码缺陷而是配置 + 不可观测**：配置是真（关闭自动重扫），但界面上**没有任何地方**
+  说明「数据只反映最近一次扫描」。用户只能猜测「是不是坏了」。
+- **修法（纯只读增量）**：`/resource-locator/sources` 增加 `refreshPolicy` 快照
+  （staleRefreshEnabled / olderThanSeconds / fixedDelayMillis / productionObservation 白名单 /
+  catalogEnabled / hint）。关闭态附 hint：「来源只在被手动刷新时更新；新增承载坐标/队列需一次
+  带 QUEUE 的刷新或开启 stale-refresh 才会回填」。4 参构造（单源部署/旧宿主）`known=false` 不臆测。
+- **监控页**：`PipelinePage` 复用同一次 `/sources` 请求（`getLocatorSourcesWithPolicy`，不重复拉），
+  关闭态显示警告行；避免「页面看着一切正常，其实数据一周没动」。
+- 测试：Web 控制器 2 例（开启态字段齐全 / 关闭态 hint 必现 / properties 缺席 known=false）；
+  console 2667/0；后端全量见门禁段。
+
+
 
 
 

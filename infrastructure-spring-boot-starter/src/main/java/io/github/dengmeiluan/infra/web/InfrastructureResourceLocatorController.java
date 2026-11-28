@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.web;
 
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceNoteSaveRequest;
@@ -68,6 +69,8 @@ public class InfrastructureResourceLocatorController {
     private final InfrastructureAuditDigestService auditDigestService;
     private final InfrastructureResourceScanScheduler scanScheduler;
     private final InfrastructureAuditEnrichment auditEnrichment;
+    /** 可空：仅用于在 /sources 暴露刷新策略（为什么数据不自动更新），不影响读写语义。 */
+    private final io.github.dengmeiluan.infra.config.InfrastructureModuleProperties properties;
     /** 2026-11-23：全量重扫单飞位——并发点击只允许一个扫描在跑。 */
     private final AtomicBoolean refreshAllInFlight = new AtomicBoolean(false);
     private final AtomicBoolean refreshStaleInFlight = new AtomicBoolean(false);
@@ -77,10 +80,38 @@ public class InfrastructureResourceLocatorController {
             InfrastructureAuditDigestService auditDigestService,
             InfrastructureResourceScanScheduler scanScheduler,
             InfrastructureAuditEnrichment auditEnrichment) {
+        this(service, auditDigestService, scanScheduler, auditEnrichment,
+                (InfrastructureModuleProperties) null);
+    }
+
+    /** 4/5 参共用的赋值入口（properties 可空）。 */
+    public InfrastructureResourceLocatorController(
+            InfrastructureResourceLocatorService service,
+            InfrastructureAuditDigestService auditDigestService,
+            InfrastructureResourceScanScheduler scanScheduler,
+            InfrastructureAuditEnrichment auditEnrichment,
+            InfrastructureModuleProperties properties) {
         this.service = service;
         this.auditDigestService = auditDigestService;
         this.scanScheduler = scanScheduler;
         this.auditEnrichment = auditEnrichment;
+        this.properties = properties;
+    }
+
+    /**
+     * 生产装配入口：单构造时 Spring 自选，多构造时**必须**显式标注，否则容器退回无参构造并启动失败
+     * （2026-11-28 实测 19 个装配测试红）。properties 用 ObjectProvider——部分装配测试只加载
+     * controller 所在的 web 切片，config 包未必在扫描范围内，缺 bean 不该让整个 controller 起不来。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    public InfrastructureResourceLocatorController(
+            InfrastructureResourceLocatorService service,
+            InfrastructureAuditDigestService auditDigestService,
+            InfrastructureResourceScanScheduler scanScheduler,
+            InfrastructureAuditEnrichment auditEnrichment,
+            org.springframework.beans.factory.ObjectProvider<InfrastructureModuleProperties> properties) {
+        this(service, auditDigestService, scanScheduler, auditEnrichment,
+                properties == null ? null : properties.getIfAvailable());
     }
 
     @GetMapping("/options")
@@ -261,15 +292,42 @@ public class InfrastructureResourceLocatorController {
      */
     @GetMapping("/sources")
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
-    public ResponseEntity<Result<java.util.Map<String, java.util.List<
-            io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>>> sources(
+    public ResponseEntity<Result<java.util.Map<String, Object>>> sources(
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request);
         auditEnrichment.setResource("action=SOURCES;status=STARTED");
         java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> result =
                 service.sources(accessScope());
         auditEnrichment.setResource("action=SOURCES;status=SUCCESS");
-        return noStore(Result.ok(java.util.Collections.singletonMap("sources", result)));
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<String, Object>();
+        body.put("sources", result);
+        // 2026-11-28：暴露刷新策略——用户问「为什么 QUEUE/连接 不自动更新」时，答案常在配置里：
+        // stale-refresh 默认关、生产深扫按白名单。此前 /sources 只回列表，无一处能回答这个。
+        body.put("refreshPolicy", refreshPolicy());
+        return noStore(Result.ok(body));
+    }
+
+    /** 只读策略快照（无密钥、无状态写）；properties 缺席（单测 4 参构造）时回 unknown。 */
+    private java.util.Map<String, Object> refreshPolicy() {
+        java.util.Map<String, Object> policy = new java.util.LinkedHashMap<String, Object>();
+        InfrastructureModuleProperties.ResourceCatalog catalog =
+                properties == null ? null : properties.getResourceCatalog();
+        if (catalog == null) {
+            policy.put("known", Boolean.FALSE);
+            return policy;
+        }
+        policy.put("known", Boolean.TRUE);
+        policy.put("staleRefreshEnabled", catalog.isStaleRefreshEnabled());
+        policy.put("staleRefreshOlderThanSeconds", catalog.getStaleRefreshOlderThanSeconds());
+        policy.put("staleRefreshFixedDelayMillis", catalog.getStaleRefreshFixedDelayMillis());
+        policy.put("productionObservationEnabled", catalog.isProductionObservationEnabled());
+        policy.put("productionObservationProducts", catalog.getProductionObservationProducts());
+        policy.put("catalogEnabled", catalog.isEnabled());
+        if (!catalog.isStaleRefreshEnabled()) {
+            policy.put("hint", "自动重扫已关闭：来源只在被手动刷新时更新；新增的承载坐标/队列需一次"
+                    + "带 QUEUE 的刷新或开启 stale-refresh 才会回填。");
+        }
+        return policy;
     }
 
     @GetMapping("/{resourceKey}")

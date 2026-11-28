@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（刷新策略可观测：/sources 回答「数据为何不自动更新」· 2026-11-28）
+
+- **问题**：用户问「QUEUE / 连接为什么不自动更新」，此前只能翻日志。线上实测根因是宿主
+  `stale-refresh-enabled` 默认 **false**（定时重扫关闭）+ 生产深扫按白名单——都是配置，不是缺陷，
+  但**没有任何界面能说明这一点**。
+- **修法**：`GET /resource-locator/sources` 除 `sources` 外新增 `refreshPolicy`
+  （`known` / `staleRefreshEnabled` / `staleRefreshOlderThanSeconds` / `staleRefreshFixedDelayMillis` /
+  `productionObservationEnabled` / `productionObservationProducts` / `catalogEnabled` / `hint`）。
+  纯只读快照，无密钥、无副作用；properties 缺席（单源部署/4 参构造）时 `known=false`，不臆测。
+  关闭自动重扫时附 `hint`：「来源只在被手动刷新时更新；新增承载坐标/队列需一次带 QUEUE 的刷新
+  或开启 stale-refresh 才会回填」。
+- **监控页**：`PipelinePage` 复用同一次请求（`getLocatorSourcesWithPolicy`，不重复拉取），
+  在口径区显示警告行「自动重扫已关闭：本页数据只反映最近一次扫描」。
+- 测试：Web 控制器 2 例（开启态字段齐全 + 关闭态 hint 必现 + properties 缺席时 known=false）；
+  console 全量回归。
+
 ### 功能（2.0.300 队列承载坐标入库 + 云托管队列如实面板 · 2026-11-28）
 
 - **承载坐标随队列入库**：云托管 MQ 的队列由云 OpenAPI 枚举，目录行 provider/instance 只能是

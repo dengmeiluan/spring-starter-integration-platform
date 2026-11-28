@@ -1586,11 +1586,36 @@ export interface ResourceSourceDescriptor {
 }
 
 export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {
-  const payload = await request.get<unknown, { sources: ResourceSourceDescriptor[] }>(
+  return (await getLocatorSourcesWithPolicy()).sources;
+}
+
+/** 一次请求同时取来源列表与刷新策略（监控页要解释「数据为何没自动更新」）。 */
+export async function getLocatorSourcesWithPolicy(): Promise<{
+  sources: ResourceSourceDescriptor[]; refreshPolicy: LocatorRefreshPolicy;
+}> {
+  const payload = await request.get<unknown, {
+    sources?: ResourceSourceDescriptor[]; refreshPolicy?: LocatorRefreshPolicy;
+  }>(
     '/infrastructure/resource-locator/sources',
     { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   );
-  return Array.isArray(payload?.sources) ? payload.sources : [];
+  return {
+    sources: Array.isArray(payload?.sources) ? payload.sources : [],
+    refreshPolicy: payload?.refreshPolicy ?? { known: false },
+  };
+}
+
+/** 刷新策略快照（2026-11-28）：解释「数据为什么没有自动更新」——自动重扫是否开启、
+ *  生产深扫白名单等。unknown（单源部署/旧 starter）时 known=false，不臆测。 */
+export interface LocatorRefreshPolicy {
+  known: boolean;
+  staleRefreshEnabled?: boolean;
+  staleRefreshOlderThanSeconds?: number;
+  staleRefreshFixedDelayMillis?: number;
+  productionObservationEnabled?: boolean;
+  productionObservationProducts?: string[];
+  catalogEnabled?: boolean;
+  hint?: string;
 }
 
 export function getInfrastructureResourceDetail(resourceKey: string) {
