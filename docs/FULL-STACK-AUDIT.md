@@ -2923,3 +2923,17 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 这也解释了为什么「不同 key 看到的工具数不同」是预期行为：列表层就按白名单+角色收窄，
   避免客户端看到自己调不动的工具后反复撞 403。
 - 巡检脚本：`_scratch/mcp_surface.mjs`（只读；临时 key 用完即 revoke，三个均 200）。
+
+**实测否定：`aliyun-sources` 无法用 env 覆盖（2026-11-28）**
+
+- **动机**：其余 catalog 项都有 `${QUOTEHUB_...}` 占位符，唯独 `aliyun-sources` 硬编码 `{}`。
+  想让「登记云盘点来源」不必改 yml 重新出包，我尝试改成 `${QUOTEHUB_INFRA_ALIYUN_SOURCES:{}}`。
+- **最小探针实测（Spring Boot 2.7 Binder）**：占位符解析后得到**字符串** `"{}"`，
+  Binder 报 `No converter found capable of converting from type [String] to
+  [Map<String, Object>]`——**宿主要启动失败的**。改成「空字符串默认值 + 扁平键注入」同样失败
+  （扁平键方式需要用 `ConfigurationPropertySources` 的真实属性源，`MapPropertySource` 模拟不成立）。
+- **结论**：`aliyun-sources` 是嵌套结构（alias → enabled/environment/regionId/productType/instanceIds），
+  **只能写在 application.yml**；要让它支持 env，需要把 registry 改成扁平键集合（`source-priority`
+  那种形态），属独立设计，不能顺手改。
+- **动作**：改动**已还原**（`aliyun-sources: {}` 原样），只保留一条警示注释，防止下一个人重复踩坑。
+  这是「先证明改动落盘且在真实层生效」的正面案例——探针在发版前挡住了会让宿主起不来的改动。
