@@ -123,6 +123,10 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
 
         InfrastructureCatalogErrorCode error = null;
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            // 2026-11-28：云来源盘点缺可观测性——此前成功路径没有任何日志，
+            // 「扫了没」与「扫了但 0 条」分不清（线上排查云入库全靠猜）。
+            log.info("[ROCKETMQ-SCAN] aliyun cloud deep scan env={} region={} instance={} types={}",
+                    source.getEnvironment(), source.getRegionId(), source.getInstanceId(), deep);
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.TOPIC, source,
@@ -661,8 +665,10 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
             return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
         }
         if (values == null) {
+            log.warn("[ROCKETMQ-SCAN] cloud {} enumeration returned null", type);
             return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
         }
+        log.info("[ROCKETMQ-SCAN] cloud {} enumerated={}", type, values.size());
         InfrastructureCatalogErrorCode error = null;
         for (CloudNamedResource value : values) {
             try {
