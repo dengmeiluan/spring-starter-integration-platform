@@ -66,5 +66,31 @@ for (const route of ROUTES) {
 
 await browser.close();
 const failed = results.filter((r) => !r.ok).length;
-console.log(`\n=== 无会话态一致性：${results.length - failed}/${results.length} 通过 ===`);
-process.exit(failed === 0 ? 0 : 1);
+
+// ── 页头副标题一致性（2026-11-28）──────────────────────────────────────────
+// 窄屏（≤1240px）靠 .page-masthead-subtitle{display:none} 把页头压回单行。
+// 用了 page-masthead 却没给副标题这个类，副标题在窄屏仍会显示 → 页头被挤成两行。
+// 实例：PipelinePage 曾漏这个类（真浏览器实测 1100px 下 display:block）。
+// 判据：凡含 page-masthead 的页面文件（含共享页头组件），若出现「副标题式」文本块，
+// 必须带 page-masthead-subtitle。
+{
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const files = [
+    ...readdirSync('src/pages').filter((f) => f.endsWith('.tsx')).map((f) => join('src/pages', f)),
+    'src/features/connections/ConnectionPageChrome.tsx',
+  ];
+  for (const file of files) {
+    let src;
+    try { src = readFileSync(file, 'utf8'); } catch { continue; }
+    if (!src.includes('page-masthead')) continue;
+    const hasSubtitleText = /page-masthead[\s\S]{0,900}?Typography\.Text[^>]*type="secondary"/.test(src);
+    const hasSubtitleClass = src.includes('page-masthead-subtitle');
+    record(`${file.split(/[\\/]/).pop()}.subtitleClass`, !hasSubtitleText || hasSubtitleClass,
+      hasSubtitleText ? `有副标题文本，类=${hasSubtitleClass}` : '无副标题文本');
+  }
+}
+
+const totalFailed = results.filter((r) => !r.ok).length;
+console.log(`\n=== 无会话态 + 页头副标题：${results.length - totalFailed}/${results.length} 通过 ===`);
+process.exit(totalFailed === 0 ? 0 : 1);

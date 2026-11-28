@@ -446,11 +446,11 @@ const PipelinePage: React.FC = () => {
       <header className="page-masthead">
         <div className="page-masthead-main">
           <Typography.Title level={1} className="page-masthead-title">接入链路</Typography.Title>
-          <Typography.Text type="secondary">
+          <Typography.Text type="secondary" className="page-masthead-subtitle">
             实例 → 命名空间 → 连接（聚合）→ 连通 → 资源；每 60 秒自动刷新
           </Typography.Text>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="page-masthead-aside" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {updatedAt ? `更新于 ${formatDateTime(new Date(updatedAt).toISOString())}` : '尚未加载'}
           </Typography.Text>
