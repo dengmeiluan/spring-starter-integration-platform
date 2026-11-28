@@ -429,9 +429,30 @@ public class InfrastructureResourceCatalogServiceImpl
             if (resource == null) {
                 throw invalidRequest();
             }
-            identityValidator.validateLogicalMetadata(resource);
-            Map<String, String> safeAttributes = safeAttributeValidator.validate(
-                    source.getProductType(), resource.getResourceType(), resource.getSafeAttributes());
+            try {
+                identityValidator.validateLogicalMetadata(resource);
+            } catch (RuntimeException rejected) {
+                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                        .warn("[TO-ENTITIES-REJECT] logical product={} type={} name={} logical={} "
+                                        + "shard={} attrs={} msg={}",
+                                source.getProductType(), resource.getResourceType(),
+                                resource.getResourceName(), resource.getLogicalResourceName(),
+                                resource.getShardPattern(), resource.getSafeAttributes(),
+                                rejected.getMessage());
+                throw rejected;
+            }
+            Map<String, String> safeAttributes;
+            try {
+                safeAttributes = safeAttributeValidator.validate(
+                        source.getProductType(), resource.getResourceType(),
+                        resource.getSafeAttributes());
+            } catch (RuntimeException rejected) {
+                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                        .warn("[TO-ENTITIES-REJECT] attributes product={} type={} attrs={} msg={}",
+                                source.getProductType(), resource.getResourceType(),
+                                resource.getSafeAttributes(), rejected.getMessage());
+                throw rejected;
+            }
             // 2026-09-01 临时诊断（ES:INDEX 六键落库排查）：打出每行 validate 前后的属性键
             if (resource.getResourceType() == InfrastructureResourceType.INDEX) {
                 org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
