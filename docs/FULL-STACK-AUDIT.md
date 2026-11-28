@@ -2801,16 +2801,14 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 诚实边界：批量脚本两次报 `fail=100` 是**脚本缺陷**（后台 shell 取不到 token / `/tmp` 在 Node 下
   解析成 `D:	mp`），不是接口失败；改 Node 脚本后 100/100。这类「工具链假红」已单独记录，避免误判成产品缺陷。
 
+**SOURCE_DISABLED 说明「是哪一项没登记」（2.0.305 · 2026-11-28）**
 
-
-
-
-
-
-
-
-
-
-
-
-
+- **现场**：线上 `POST /resource-locator/refresh`（ALIYUN + ROCKETMQ + aliyun-prod）回
+  `{"errorCode":"SOURCE_DISABLED","message":"The infrastructure source is disabled"}`。
+  真实原因是宿主 `aliyun-sources: {}`（从未登记该类盘点来源），不是「被禁用」——但两端文案
+  完全一样，用户无法判断该去登记还是去启用。
+- **修法**：`InfrastructureCatalogException(errorCode, detail)` 重载，message 末尾追加可读原因，
+  **errorCode 不变**（前端按码判据、审计按码统计都不受影响）；refresh 的空来源分支输出
+  `provider/product/alias/environment` + 「请先登记该来源或检查环境/别名」。
+- 边界：空白/null detail 走旧路径（测试钉死），既有日志 grep 不受影响；这是**说明性**改动，
+  不改变任何权限或写入语义。

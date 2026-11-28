@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.305 SOURCE_DISABLED 带上「是哪一项没登记」· 2026-11-28）
+
+- **问题**：线上 `POST /resource-locator/refresh` 对未登记来源只回 `SOURCE_DISABLED`
+  与固定文案，用户无法区分「该 provider/product/alias 从未登记」与「来源存在但被禁用」——
+  两者处置完全不同（登记 vs 启用）。这正是用户反复说的「链路可观测性差」。
+- **修法**：`InfrastructureCatalogException` 增加带 detail 的构造（message 追加可读原因，
+  **errorCode 不变**，前端判据仍按码走）；refresh 的 `sources.isEmpty()` 分支改为输出
+  `provider/product/alias/environment` 与下一步提示。
+- 测试：3 例（detail 追加且码不变 / 空白 detail 保持旧文案 / null 码回落 INTERNAL_ERROR）。
+  空白与 null 分支保证既有日志检索不被破坏。
 ### 功能（2.0.304 云队列面板显示承载实例 + carrier 回填路径实证 · 2026-11-28）
 
 - **面板**：云托管队列面板新增「承载实例」行（此前只有接入主机域名，用户看不出队列落在哪个实例）。

@@ -2915,7 +2915,15 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureSource> sources = trustedSources(
                 discovery.getSources(), allowed, normalized);
         if (sources.isEmpty()) {
-            throw sourceDisabled();
+            // 「没找到可刷新的来源」常见于：该 provider/product/alias 从未登记（如 aliyun-sources 为空），
+            // 与「来源存在但被禁用」是两回事。只给 SOURCE_DISABLED 码时用户无法区分，故附上下文。
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                    "未找到可刷新的来源（provider=" + normalized.providerType
+                            + ", product=" + normalized.productType
+                            + ", alias=" + normalized.registrationAlias
+                            + ", environment=" + normalized.environment
+                            + "）；请先在资源目录登记该来源，或检查环境/别名是否写对");
         }
         int sourceCount = sources.size();
         observer.accept(new InfrastructureResourceRefreshProgress(
