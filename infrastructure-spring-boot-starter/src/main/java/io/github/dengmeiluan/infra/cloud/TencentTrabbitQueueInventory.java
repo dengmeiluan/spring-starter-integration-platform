@@ -30,6 +30,8 @@ public class TencentTrabbitQueueInventory implements RabbitMqCloudQueueInventory
 
     private static final Logger log = LoggerFactory.getLogger(TencentTrabbitQueueInventory.class);
     private static final int PAGE_LIMIT = 200;
+    /** 有界翻页上限（200×20=4000 队列/实例）：防异常响应把扫描拖成无限循环。 */
+    private static final int MAX_PAGES = 20;
     private static final int MAX_NAME_LENGTH = 256;
 
     private final ObjectProvider<InfrastructureCloudMetadataService> cloudProvider;
@@ -56,13 +58,36 @@ public class TencentTrabbitQueueInventory implements RabbitMqCloudQueueInventory
                 || instanceId == null || instanceId.trim().isEmpty()) {
             return Collections.emptyList();
         }
+        // 2026-11-28 生产实证:单个专享实例有 400 个队列,单页 Limit=200 会静默截断到 200。
+        // 翻页直到空页/满 MAX_PAGES;每页独立失败不吞整轮(已取到的队列保留)。
+        Set<String> all = new LinkedHashSet<String>();
+        int offset = 0;
+        for (int page = 0; page < MAX_PAGES; page++) {
+            List<String> batch = queryPage(cloud, environment, region, instanceId, virtualHost, offset);
+            if (batch == null) {
+                return all.isEmpty() ? Collections.emptyList() : new ArrayList<String>(all);
+            }
+            all.addAll(batch);
+            if (batch.size() < PAGE_LIMIT) {
+                return new ArrayList<String>(all);
+            }
+            offset += PAGE_LIMIT;
+        }
+        log.info("[TDMQ-QUEUE] pagination capped at {} pages ({} queues) env={} instance={}",
+                MAX_PAGES, all.size(), environment, instanceId);
+        return new ArrayList<String>(all);
+    }
+
+    /** 单页;返回 null 表示云调用失败(整轮该实例无结果),空列表表示该页确实没有队列。 */
+    private List<String> queryPage(InfrastructureCloudMetadataService cloud, String environment,
+                                  String region, String instanceId, String virtualHost, int offset) {
         try {
             java.util.Map<String, Object> args = new java.util.LinkedHashMap<String, Object>();
             args.put("region", region.trim());
             args.put("instanceId", instanceId.trim());
             args.put("environment", environment == null ? "" : environment);
             args.put("limit", PAGE_LIMIT);
-            args.put("offset", 0);
+            args.put("offset", offset);
             if (virtualHost != null && !virtualHost.trim().isEmpty()) {
                 args.put("virtualHost", virtualHost.trim());
             }
@@ -70,15 +95,15 @@ public class TencentTrabbitQueueInventory implements RabbitMqCloudQueueInventory
                     cloud.query("tencent", "TRABBIT", "queues", args);
             if (out == null || !Boolean.TRUE.equals(out.get("available"))
                     || out.get("code") != null) {
-                log.info("[TDMQ-QUEUE] cloud-api unavailable code={} env={} instance={}",
-                        out == null ? "null" : out.get("code"), environment, instanceId);
-                return Collections.emptyList();
+                log.info("[TDMQ-QUEUE] cloud-api unavailable code={} env={} instance={} offset={}",
+                        out == null ? "null" : out.get("code"), environment, instanceId, offset);
+                return null;
             }
             return extractQueueNames(out.get("result"));
         } catch (RuntimeException failure) {
-            log.warn("[TDMQ-QUEUE] enumeration failed env={} instance={} msg={}",
-                    environment, instanceId, failure.getMessage());
-            return Collections.emptyList();
+            log.warn("[TDMQ-QUEUE] enumeration failed env={} instance={} offset={} msg={}",
+                    environment, instanceId, offset, failure.getMessage());
+            return null;
         }
     }
 
