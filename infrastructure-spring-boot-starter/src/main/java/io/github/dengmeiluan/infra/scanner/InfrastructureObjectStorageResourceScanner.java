@@ -63,6 +63,21 @@ public class InfrastructureObjectStorageResourceScanner implements Infrastructur
         return Collections.singleton(InfrastructureProductType.OSS);
     }
 
+    /**
+     * 能力声明：本扫描器只产 INSTANCE（桶）。
+     *
+     * <p>必须显式声明——协调器的 {@code intersectSupported} 会拿它与请求类型求交集，
+     * 空集直接 INVALID_REQUEST（生产实测：OSS 六条连接恒定
+     * {@code scan failed product=OSS errorCode=INVALID_REQUEST}，资源永远 0）。</p>
+     */
+    @Override
+    public Set<InfrastructureResourceType> supportedResourceTypes(
+            InfrastructureProductType productType) {
+        return productType == InfrastructureProductType.OSS
+                ? Collections.singleton(InfrastructureResourceType.INSTANCE)
+                : null;
+    }
+
     @Override
     public InfrastructureScanBatch scan(InfrastructureSource source,
                                         Set<InfrastructureResourceType> requestedResourceTypes) {
@@ -129,7 +144,12 @@ public class InfrastructureObjectStorageResourceScanner implements Infrastructur
                         }
                         return resolved;
                     });
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException failure) {
+            // 解析失败必须留痕：静默返回空集会被上层记成 SOURCE_PARTIAL，
+            // 表现为「OSS 有连接、有源，却永远 0 资源」——本次事故就卡在这里。
+            log.warn("[OSS-SCAN] resolve failed sourceKey={} instance={} type={} msg={}",
+                    source.getSourceKey(), source.getInstanceId(),
+                    failure.getClass().getSimpleName(), failure.getMessage());
             return buckets;
         }
     }

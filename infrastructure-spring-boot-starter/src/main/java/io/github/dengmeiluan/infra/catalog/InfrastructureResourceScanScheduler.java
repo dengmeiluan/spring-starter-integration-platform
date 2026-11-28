@@ -345,19 +345,7 @@ public class InfrastructureResourceScanScheduler {
         for (PendingScan task : pending) {
             pendingByProvider.merge(String.valueOf(task.providerType), 1, Integer::sum);
         }
-        // 临时诊断（2026-11-29）：待扫清单必须含 OSS（发现 2 条却 0 入库时用它判定是
-        // 「未进 pending」还是「进了 pending 但扫描/落库失败」）。
-        java.util.Map<String, Integer> pendingByProduct = new java.util.LinkedHashMap<>();
-        for (PendingScan task : pending) {
-            String key = String.valueOf(task.productType) + "@" + task.scope.getEnvironment();
-            pendingByProduct.merge(key, 1, Integer::sum);
-        }
-        PENDING_LOG.info("[SCAN-PENDING] total={} byProvider={} oss={}",
-                pending.size(), pendingByProvider,
-                pendingByProduct.entrySet().stream()
-                        .filter(e -> e.getKey().startsWith("OSS@"))
-                        .collect(java.util.stream.Collectors.toMap(
-                                java.util.Map.Entry::getKey, java.util.Map.Entry::getValue)));
+        PENDING_LOG.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
         dispatchScans(pending, bypassReuseCaches);
         retireOrphanRegistrations(round);
     }
@@ -398,17 +386,7 @@ public class InfrastructureResourceScanScheduler {
                         if (bypassReuseCaches) {
                             coordinator.markManualRefresh(task.source);
                         }
-                        InfrastructureScanBatch batch =
-                                coordinator.scanAndReconcile(task.source, task.requested);
-                        if (task.productType == InfrastructureProductType.OSS) {
-                            PENDING_LOG.info("[OSS-DISPATCH] env={} instance={} status={} resources={} "
-                                            + "error={}", task.scope.getEnvironment(),
-                                    task.source.getInstanceId(),
-                                    batch == null ? "null" : batch.getStatus(),
-                                    batch == null || batch.getResources() == null
-                                            ? -1 : batch.getResources().size(),
-                                    batch == null ? null : batch.getErrorCode());
-                        }
+                        coordinator.scanAndReconcile(task.source, task.requested);
                         pauseAfterReconcile();
                     } catch (RuntimeException exception) {
                         logScanFailure(task.scope, task.providerType, task.productType,
@@ -460,13 +438,6 @@ public class InfrastructureResourceScanScheduler {
             InfrastructureSourceDiscovery discovery;
             try {
                 discovery = provider.discoverSources(scope);
-                if (productType == InfrastructureProductType.OSS) {
-                    log.info("[SCAN-DIAG] OSS env={} provider={} requested={} status={} discovered={} err={}",
-                            scope.getEnvironment(), providerType, requested,
-                            discovery == null ? "null" : discovery.getStatus(),
-                            discovery == null ? -1 : discovery.getSources().size(),
-                            discovery == null ? null : discovery.getErrorCode());
-                }
             } catch (RuntimeException exception) {
                 logDiscoveryFailure(scope, providerType, productType, errorCode(exception));
                 continue;
