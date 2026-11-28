@@ -8,6 +8,7 @@ import {
   KNOWN_KEYWORD_FIELDS,
   SEARCHABLE_KEYWORD_FIELDS,
   getLocatorSources,
+  setSourceMatchEnabled,
 } from '../api/infrastructure';
 import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructure';
 import { ApiError } from '../api/request';
@@ -380,6 +381,8 @@ export default function SourcesPage() {
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   // 2026-11-25：扫描态势「刷新陈旧」是测试域重扫动作，只对持 refresh 权限的会话露出。
   const canRefresh = useAuthStore((state) => state.hasPermission('infra:resource-locator:refresh'));
+  // 2026-11-28：「下线打标」是配置类写动作（后端同样要求 config 权限），无权限不露出按钮。
+  const canConfig = useAuthStore((state) => state.hasPermission('infra:resource-locator:config'));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   // 权限三态（同平台链接页）：未加载不报「无权限」，加载失败报「状态不可用」
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
@@ -620,6 +623,29 @@ export default function SourcesPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  /**
+   * 下线打标 / 恢复（2026-11-28）：调后端运行期开关，成功后重载来源列表
+   * （{@code matchEnabled} 由服务端下发，不在这里本地翻转——避免两套真相）。
+   */
+  const [togglingMatch, setTogglingMatch] = useState<string | null>(null);
+  const toggleMatch = useCallback(async (sourceId: string, enabled: boolean) => {
+    setTogglingMatch(sourceId);
+    try {
+      const result = await setSourceMatchEnabled(sourceId, enabled);
+      if (result && result.supported === false) {
+        notify(result.hint || '该部署不支持运行期打标', { tone: 'warning' });
+      } else {
+        notify(enabled ? '已恢复参与检索' : '已打标下线：该来源不再参与检索', { tone: 'success' });
+        if (result?.hint) notify(result.hint, { tone: 'info', durationMs: 8000 });
+      }
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '操作失败', { tone: 'warning' });
+    } finally {
+      setTogglingMatch(null);
+    }
   }, [load]);
 
   // B1 挂载深链应用：目录回来后选中深链来源（只消费一次；id 不在目录则静默放弃）。
@@ -1199,6 +1225,20 @@ export default function SourcesPage() {
                     </span>
                     {selected.matchEnabled === false ? (
                       <span className="sources-rule-origin is-off">不参与检索</span>
+                    ) : null}
+                    {canConfig ? (
+                      <Button
+                        size="small"
+                        type="text"
+                        danger={selected.matchEnabled !== false}
+                        loading={togglingMatch === selected.sourceId}
+                        onClick={() => void toggleMatch(selected.sourceId, selected.matchEnabled === false)}
+                        title={selected.matchEnabled === false
+                          ? '恢复参与检索（运行期生效，重启回 yml）'
+                          : '识别到该连接已下线？打标后立即不再参与检索（运行期生效，重启回 yml）'}
+                      >
+                        {selected.matchEnabled === false ? '恢复参与' : '打标下线'}
+                      </Button>
                     ) : null}
                     <span className="sources-rule-editor-spacer" />
                     {editingCurrent ? (

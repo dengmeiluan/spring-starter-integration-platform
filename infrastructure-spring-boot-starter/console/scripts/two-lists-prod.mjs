@@ -1,3 +1,12 @@
+#!/usr/bin/env node
+/**
+ * 生产「两张清单」导出器（2026-11-28，用户令「给我输出一个完整的连接可达但无法连接上的列表，
+ * 然后还有连接不可达的」）：直接 import 产品 `pipelineView.matchesUserList` 计算，
+ * 不是复刻判据。输入为生产导出的 connections.json + sources.json，输出 markdown 清单。
+ *
+ * 用法：node --experimental-strip-types scripts/two-lists-prod.mjs <connections.json> <sources.json> [out.md]
+ * 前置：先导出 `GET /api/infrastructure/connections`（分页合并）与 `resource-locator/sources`。
+ */
 /**
  * 用产品自身的 pipelineView 对生产数据计算两张清单（不是复刻判据）。
  * 输入：connections.json（/api/infrastructure/connections 分页结果合并）+ sources.json

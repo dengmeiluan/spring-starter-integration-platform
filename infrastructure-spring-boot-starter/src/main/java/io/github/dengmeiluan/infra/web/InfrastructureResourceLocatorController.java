@@ -307,6 +307,33 @@ public class InfrastructureResourceLocatorController {
         return noStore(Result.ok(body));
     }
 
+    /**
+     * 运行期「下线打标」（2026-11-28）：{@code POST /sources/{sourceId}/match-enabled}，
+     * body {@code {"enabled": false}} → 该来源立即退出检索，{@code /sources} 的
+     * {@code matchEnabled} 同步变 false。只改内存（重启回 yml），响应里如实说明。
+     */
+    @PostMapping("/sources/{sourceId}/match-enabled")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<java.util.Map<String, Object>>> setSourceMatchEnabled(
+            @PathVariable String sourceId,
+            @RequestBody java.util.Map<String, Object> body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        Object raw = body == null ? null : body.get("enabled");
+        if (!(raw instanceof Boolean)) {
+            throw new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
+                    io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.INVALID_REQUEST);
+        }
+        boolean enabled = (Boolean) raw;
+        auditEnrichment.setResource("action=SOURCE_MATCH_ENABLED;" + sourceId
+                + ";enabled=" + enabled + ";status=STARTED");
+        java.util.Map<String, Object> result =
+                service.setSourceMatchEnabled(sourceId, enabled, accessScope());
+        auditEnrichment.setResource("action=SOURCE_MATCH_ENABLED;" + sourceId
+                + ";enabled=" + enabled + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
     /** 策略由 {@link io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView} 统一定义，
      *  REST 与 MCP 共用同一判据；此处仅做本 controller 的取用（含 4 参构造的 known=false 兜底）。 */
     private java.util.Map<String, Object> refreshPolicy() {

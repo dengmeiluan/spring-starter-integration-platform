@@ -37,6 +37,22 @@ public interface InfrastructureResourceLocatorService {
     List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> sources(
             InfrastructureAccessScope access);
 
+    /**
+     * 运行期「下线打标」：把该来源的匹配规则 enabled 置为给定值并原子换表（只改内存）。
+     *
+     * <p>默认实现不支持的部署返回 501 语义的 {@code supported=false}——调用方按能力降级，
+     * 而不是硬崩溃；本仓默认实现覆盖 {@code enabled} 并立即影响检索下推。</p>
+     */
+    default java.util.Map<String, Object> setSourceMatchEnabled(
+            String sourceKey, boolean enabled, InfrastructureAccessScope access) {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+        out.put("sourceKey", sourceKey);
+        out.put("supported", Boolean.FALSE);
+        out.put("hint", "该部署未实现运行期打标；请把 enabled=" + enabled
+                + " 写入 infrastructure.resource-catalog.source-match-rules 后重启");
+        return out;
+    }
+
     PageResult<InfrastructureResourceGroupVO> search(
             InfrastructureResourceQuery query, InfrastructureAccessScope access);
 

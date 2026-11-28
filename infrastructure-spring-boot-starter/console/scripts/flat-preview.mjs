@@ -179,6 +179,26 @@ function mutate(method, path, body, search) {
 
   /* ── 2026-11-24：资源中心写动作（预览里真生效，不是回 null 的死按钮）── */
   if (method === 'POST' && path.endsWith('/resource-locator/refresh-single')) return 'SUCCESS';
+  /* 2026-11-28：运行期下线打标。预览站改的是示例来源的 matchEnabled（内存态），
+     让「打标→立即不再匹配」的交互可点；明确 persisted=false（重启回 yml）。 */
+  if (method === 'POST' && /\/resource-locator\/sources\/[^/]+\/match-enabled$/.test(path)) {
+    const sourceId = decodeURIComponent(path.split('/sources/')[1].replace('/match-enabled', ''));
+    const enabled = Boolean(body?.enabled);
+    const target = (RESOURCE_SOURCES_MOCK?.sources || []).find((s) => s.sourceId === sourceId);
+    let declaredInYaml = false;
+    if (target) {
+      declaredInYaml = Boolean(target.ruleDeclared);
+      target.matchEnabled = enabled;
+      target.ruleDeclared = true;
+    }
+    return {
+      sourceKey: sourceId,
+      matchEnabled: enabled,
+      declaredInYaml,
+      persisted: false,
+      hint: '预览站：仅本页内存生效（真实后端重启回 yml）。',
+    };
+  }
   /* 2026-11-25（2.0.161）刷新陈旧来源：预览站在示例来源上给出同名回执（不改服务端事实）。
      只挑示例里最旧的两条、环境取规则里的测试域值——绝不冒充触发过生产来源。 */
   if (method === 'POST' && path.endsWith('/resource-locator/refresh-stale')) {

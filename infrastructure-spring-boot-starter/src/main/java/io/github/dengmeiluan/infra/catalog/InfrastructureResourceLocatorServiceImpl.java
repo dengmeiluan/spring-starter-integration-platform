@@ -191,8 +191,8 @@ public class InfrastructureResourceLocatorServiceImpl
     private final boolean productionNacosObservationAllowed;
     /** 来源合并优先级（yml source-priority）构造期快照；未配置的来源回落授权顺序编号。 */
     private final Map<String, Integer> sourcePriorityConfig;
-    /** 来源级匹配规则（yml source-match-rules）构造期快照；未声明的来源回落内置默认。 */
-    private final Map<String, InfrastructureSourceMatchRule> sourceMatchRules;
+    /** 来源级匹配规则：yml 构造期快照为初值，可在运行期被 {@link #setSourceMatchEnabled} 覆盖。 */
+    private volatile Map<String, InfrastructureSourceMatchRule> sourceMatchRules;
     private final int liveCandidateLimit;
     private final int liveWorkers;
     private final long liveSourceTimeoutMillis;
@@ -453,6 +453,55 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 该来源是否**显式声明**了匹配规则（否则展示的是内置默认）。 */
     private boolean matchRuleDeclared(String sourceKey) {
         return sourceKey != null && sourceMatchRules.containsKey(sourceKey);
+    }
+
+    /**
+     * 运行期「下线打标」（2026-11-28，用户判词「某条连接识别到下线了，就可以直接打标不再匹配」）。
+     *
+     * <p>此前 {@code enabled} 只在 yml 里声明、启动期快照，改它必须重启——「打标」名不副实。
+     * 本方法把该来源的规则替换为 {@code enabled=<value>} 的新副本并原子换表：
+     * 检索下推立即生效（{@link #excludeDisabledSources}），{@code /sources} 的
+     * {@code matchEnabled} 同步反映。只改内存，不写 yml——重启后回到 yml 声明值，
+     * 因此返回里带上「当前是否与 yml 声明一致」供页面提示。</p>
+     *
+     * @return 变更后的描述（含 sourceKey / matchEnabled / declaredInYaml）
+     */
+    @Override
+    public Map<String, Object> setSourceMatchEnabled(
+            String sourceKey, boolean enabled, InfrastructureAccessScope access) {
+        requireView(access);
+        if (sourceKey == null || sourceKey.trim().isEmpty()) {
+            throw invalidRequest();
+        }
+        String key = sourceKey.trim();
+        Map<String, InfrastructureSourceMatchRule> current = this.sourceMatchRules;
+        InfrastructureSourceMatchRule existing = current.get(key);
+        InfrastructureSourceMatchRule next = copyRule(existing);
+        next.setEnabled(enabled);
+        Map<String, InfrastructureSourceMatchRule> updated =
+                new LinkedHashMap<String, InfrastructureSourceMatchRule>(current);
+        updated.put(key, next);
+        this.sourceMatchRules = Collections.unmodifiableMap(updated);
+        invalidateAggregates();
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("sourceKey", key);
+        out.put("matchEnabled", enabled);
+        out.put("declaredInYaml", existing != null);
+        out.put("persisted", Boolean.FALSE);
+        out.put("hint", "本次仅对当前进程生效；重启后回到 yml 声明值。"
+                + "需要长期生效请把 enabled=" + enabled + " 写入该来源的 source-match-rules。");
+        return out;
+    }
+
+    /** 规则深复制（只读字段原样搬，enabled 由调用方设定）。 */
+    private static InfrastructureSourceMatchRule copyRule(InfrastructureSourceMatchRule source) {
+        InfrastructureSourceMatchRule copy = new InfrastructureSourceMatchRule();
+        if (source != null) {
+            copy.setFields(new ArrayList<String>(source.getFields()));
+            copy.setKeywordMode(source.getKeywordMode());
+            copy.setConditions(new ArrayList<InfrastructureSourceMatchRule.Condition>(source.getConditions()));
+        }
+        return copy;
     }
 
     /**

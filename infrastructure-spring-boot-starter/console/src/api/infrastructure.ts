@@ -1731,6 +1731,25 @@ export function refreshStaleSources(
   );
 }
 
+/**
+ * 运行期「下线打标」（2026-11-28）：enabled=false → 该来源立即退出检索；
+ * 只改当前进程内存，重启回 yml（响应 persisted=false + hint 说明）。
+ */
+export function setSourceMatchEnabled(sourceId: string, enabled: boolean) {
+  return request.post<unknown, {
+    sourceKey: string;
+    matchEnabled?: boolean;
+    supported?: boolean;
+    declaredInYaml?: boolean;
+    persisted?: boolean;
+    hint?: string;
+  }>(
+    `/infrastructure/resource-locator/sources/${encodeURIComponent(sourceId)}/match-enabled`,
+    { enabled },
+    { suppressGlobalError: true },
+  );
+}
+
 export function getInfrastructureConsumerGroupDetail(resourceKey: string, options?: { signal?: AbortSignal }) {
   return request.get<unknown, InfrastructureResourceDefinitionVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/consumer-group-detail`,
