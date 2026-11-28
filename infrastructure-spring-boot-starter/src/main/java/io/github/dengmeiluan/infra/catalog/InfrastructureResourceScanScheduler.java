@@ -398,7 +398,17 @@ public class InfrastructureResourceScanScheduler {
                         if (bypassReuseCaches) {
                             coordinator.markManualRefresh(task.source);
                         }
-                        coordinator.scanAndReconcile(task.source, task.requested);
+                        InfrastructureScanBatch batch =
+                                coordinator.scanAndReconcile(task.source, task.requested);
+                        if (task.productType == InfrastructureProductType.OSS) {
+                            PENDING_LOG.info("[OSS-DISPATCH] env={} instance={} status={} resources={} "
+                                            + "error={}", task.scope.getEnvironment(),
+                                    task.source.getInstanceId(),
+                                    batch == null ? "null" : batch.getStatus(),
+                                    batch == null || batch.getResources() == null
+                                            ? -1 : batch.getResources().size(),
+                                    batch == null ? null : batch.getErrorCode());
+                        }
                         pauseAfterReconcile();
                     } catch (RuntimeException exception) {
                         logScanFailure(task.scope, task.providerType, task.productType,
