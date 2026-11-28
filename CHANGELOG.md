@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.306 异常上下文真正到达前端 · 2026-11-28）
+
+- **2.0.305 没生效（当场发现）**：给异常加了 detail，但 `InfrastructureExceptionHandler` 固定用
+  `code.getSafeMessage()` 组装响应体，**把异常 message 整段丢掉**——线上实测错误文案一字未变。
+  只改一半等于没改，这类「改在 A 层、被 B 层覆盖」的缺陷只有端到端验证才能抓到。
+- **修法**：handler 改用 `ex.getMessage()`（为空时回落 safeMessage）。异常 message 由本方代码构造、
+  不含外部输入，回显安全；`errorCode` 与 HTTP 状态仍由错误码决定。
+- 测试：2 例（detail 到达 `data.message` 与外层 `Result.message` 且码/状态不变；无 detail 时保持原样、
+  不凭空追加分隔符）。
 ### 修复（2.0.305 SOURCE_DISABLED 带上「是哪一项没登记」· 2026-11-28）
 
 - **问题**：线上 `POST /resource-locator/refresh` 对未登记来源只回 `SOURCE_DISABLED`

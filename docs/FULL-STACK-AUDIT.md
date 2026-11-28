@@ -2812,3 +2812,13 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `provider/product/alias/environment` + 「请先登记该来源或检查环境/别名」。
 - 边界：空白/null detail 走旧路径（测试钉死），既有日志 grep 不受影响；这是**说明性**改动，
   不改变任何权限或写入语义。
+
+**异常上下文真正到达前端（2.0.306 · 2026-11-28）**
+
+- **2.0.305 只改了一半（上线当场发现）**：异常新增了 detail，但
+  `InfrastructureExceptionHandler.handleInfrastructureCatalogException` 固定用
+  `code.getSafeMessage()` 组装响应；线上实测 `POST /refresh` 的错误文案**一字未变**。
+  这就是「改在 A 层、被 B 层覆盖」——单测（异常类）全绿也照样没效果，必须端到端看响应体。
+- **修法**：handler 改用 `ex.getMessage()`（空则回落 safeMessage）。异常 message 由本方代码构造、
+  不含外部输入，回显安全；`errorCode` 与 HTTP 状态仍由错误码决定，前端判据/审计统计不变。
+- 测试：2 例——detail 同时出现在 `data.message` 与外层 `Result.message`；无 detail 时逐字保持原样。

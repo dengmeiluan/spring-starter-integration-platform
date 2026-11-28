@@ -58,7 +58,16 @@ public class InfrastructureExceptionHandler {
     public ResponseEntity<Result<InfrastructureErrorVO>> handleInfrastructureCatalogException(
             InfrastructureCatalogException ex) {
         auditEnrichment.setErrorCode(ex.getErrorCode().name());
-        return infrastructureFailure(ex.getErrorCode());
+        // 2026-11-28：此前固定用 code.getSafeMessage()，异常里追加的上下文（如「是哪一项没登记」）
+        // 被丢弃，前端永远只看到一句笼统提示。异常 message 由我们自己的代码构造（不含外部输入），
+        // 回显它是安全的；为空时回落固定文案。
+        String message = ex.getMessage();
+        if (message == null || message.trim().isEmpty()) {
+            message = ex.getErrorCode().getSafeMessage();
+        }
+        HttpStatus status = statusFor(ex.getErrorCode());
+        InfrastructureErrorVO data = new InfrastructureErrorVO(ex.getErrorCode().name(), message);
+        return ResponseEntity.status(status).body(new Result<>(status.value(), message, data));
     }
 
     @ExceptionHandler(InfrastructureConfigCenterException.class)
