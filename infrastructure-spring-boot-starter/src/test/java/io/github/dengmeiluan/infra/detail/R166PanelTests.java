@@ -247,8 +247,22 @@ public final class R166PanelTests {
             assertTrue(flat.contains("云托管"), "必须说明这是云托管队列");
             assertTrue(flat.contains("amqp-cn-zvp2ct6pk004.mq-amqp"), "必须带承载主机坐标");
             assertTrue(flat.contains("area_news_content_queue"));
+            // 承载实例必须显式可读：用户要知道队列落在哪个云实例，而不只是一串域名
+            assertTrue(flat.contains("承载实例"), "必须给出承载实例行");
+            assertTrue(flat.contains("amqp-cn-zvp2ct6pk004"), "承载实例 = 主机首段");
             // 不触管理 HTTP：任何管理面调用都是错的（云托管无 15672）
             assertNull(plane.queuePathName, "云托管队列不得走 15672 管理面取详情");
+        }
+
+        @Test
+        public void carrierInstanceComesFromHostHead() {
+            assertEquals("amqp-cn-zvp2ct6pk004",
+                    InfrastructureRabbitMqDetailPanelProvider.carrierInstanceFromHost(
+                            "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
+            assertEquals("amqp-zpqokqwp",
+                    InfrastructureRabbitMqDetailPanelProvider.carrierInstanceFromHost(
+                            "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            assertNull(InfrastructureRabbitMqDetailPanelProvider.carrierInstanceFromHost(null));
         }
 
         @Test

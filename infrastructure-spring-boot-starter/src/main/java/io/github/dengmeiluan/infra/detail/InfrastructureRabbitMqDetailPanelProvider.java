@@ -192,6 +192,14 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "承载方式", "云托管 RabbitMQ（无标准 15672 管理面）", null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        // 承载实例：目录已把云实例 id 写入 carrier*（2.0.300），面板这里直接从 host 首段回显，
+        // 让用户看到「这个队列到底落在哪个云实例」，而不是只有一串域名。
+        String carrierInstance = carrierInstanceFromHost(host);
+        if (carrierInstance != null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "承载实例", carrierInstance, "云实例 id（队列实际所在实例）",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "接入主机", host, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         entries.add(new InfrastructureResourcePanelVO.Entry(
@@ -206,6 +214,31 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         return new InfrastructureResourcePanelVO(
                 "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.singletonList(section));
+    }
+
+    /**
+     * 从云托管主机取承载实例 id。
+     * 阿里云 {@code amqp-cn-zvp2ct6pk004.mq-amqp.…} → 首段即实例 id；
+     * 腾讯 TDMQ {@code amqp-zpqokqwp-sh-j23x50ee-…} → 实例 id 只到第二段
+     * （{@code amqp-<8字符>}，与扫描器 tdmqInstanceId 同判），不能把整段后缀当实例 id。
+     */
+    static String carrierInstanceFromHost(String host) {
+        if (host == null) {
+            return null;
+        }
+        String value = host.trim();
+        int dot = value.indexOf('.');
+        String head = dot > 0 ? value.substring(0, dot) : value;
+        if (head.isEmpty()) {
+            return null;
+        }
+        if (value.toLowerCase(Locale.ROOT).contains(".amqp.tencenttdmq.com")) {
+            String[] parts = head.split("-");
+            if (parts.length >= 2 && "amqp".equalsIgnoreCase(parts[0])) {
+                return parts[0] + "-" + parts[1];
+            }
+        }
+        return head;
     }
 
     /** 取连接主机；若为云托管（阿里云 AMQP / 腾讯 TDMQ）返回该 host，否则 null。 */

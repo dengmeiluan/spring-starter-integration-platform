@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.304 云队列面板显示承载实例 + carrier 回填路径实证 · 2026-11-28）
+
+- **面板**：云托管队列面板新增「承载实例」行（此前只有接入主机域名，用户看不出队列落在哪个实例）。
+  实例 id 判定与扫描器一致：阿里云取首段（`amqp-cn-zvp2ct6pk004`），腾讯 TDMQ 只取
+  `amqp-<8字符>`（首段的 `-sh-j23x50ee-…` 是后缀不是实例 id，测试钉死两种形态）。
+- **纠正上轮边界**：`refresh-single` 线上实测即可回填 carrier（单资源刷新走 NACOS locator + 单资源扫描），
+  **不需要** `aliyun-sources` 登记、也不经过 `/refresh` 生产门禁。对目录全部 100 条 QUEUE 逐一刷新，
+  **100/100 成功**，复查 `carrierInstanceId` 覆盖率 **100/100**（`aliyun / amqp-cn-zvp2ct6pk004 / cn-shanghai`）。
+- 测试：面板「承载实例」断言 + `carrierInstanceFromHost` 三种形态（阿里云 / TDMQ / null）；
+  R166 面板 32/0。
 ### 修复（2.0.303 云盘点来源的 RABBITMQ 队列终于能入库 · 2026-11-28）
 
 - **真缺口**：`InfrastructureRabbitMqResourceScanner` 的 ALIYUN 分支至今直接返回
