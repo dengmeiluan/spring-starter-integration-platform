@@ -65,6 +65,12 @@ class InfrastructureProductCapabilityRegistryTest {
         assertTrue(rabbitMq.isConnectivityVerifiable());
         assertEquals("ACL_METADATA", rabbitMq.getPermissionProofKind());
 
+        // 2026-11-29：OSS 纳入 TCP 端点探针（parser 已落 endpointHost/port）。
+        // 此前这里 false，六条 OSS 连接恒「不适用」——「每条连接都要验证可靠性」落空。
+        InfrastructureProductDescriptor oss = registry.describe("OSS");
+        assertTrue(oss.isConnectivityVerifiable());
+        assertEquals("UNVERIFIABLE", oss.getPermissionProofKind());
+
         InfrastructureProductDescriptor dingtalk = registry.describe("DINGTALK");
         assertEquals("INTEGRATION", dingtalk.getArchitectureType());
         assertFalse(dingtalk.isConnectivityVerifiable());

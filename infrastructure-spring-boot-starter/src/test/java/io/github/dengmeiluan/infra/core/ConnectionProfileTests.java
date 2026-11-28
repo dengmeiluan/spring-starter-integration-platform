@@ -262,6 +262,8 @@ public final class ConnectionProfileTests {
             verifiable.put("MILVUS", "VECTOR_DATABASE");
             verifiable.put("CANAL", "DATA_PIPELINE");
             verifiable.put("KETTLEPACK", "DATA_PIPELINE");
+            // 2026-11-29：OSS 纳入 TCP 端点探针（与 RABBITMQ 同批）
+            verifiable.put("OSS", "OBJECT_STORAGE");
             verifiable.forEach((product, architecture) -> {
                 InfrastructureConnectionCapabilities capabilities = classifier.classify(
                         connection(product, "STANDARD_HOST_PORT", SecretState.AVAILABLE),
@@ -273,8 +275,8 @@ public final class ConnectionProfileTests {
                 assertTrue(capabilities.getAllowedActions().contains("VERIFY_CONNECTION"), product);
             });
 
+            // 只剩 DINGTALK：webhook 验证会真的发消息（有副作用），不能自动验证。
             Map<String, String> nonVerifiable = new LinkedHashMap<>();
-            nonVerifiable.put("OSS", "OBJECT_STORAGE");
             nonVerifiable.put("DINGTALK", "INTEGRATION");
             nonVerifiable.forEach((product, architecture) -> {
                 InfrastructureConnectionCapabilities capabilities = classifier.classify(

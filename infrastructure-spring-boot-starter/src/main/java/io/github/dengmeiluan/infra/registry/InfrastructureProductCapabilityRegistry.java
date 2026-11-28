@@ -53,7 +53,11 @@ public final class InfrastructureProductCapabilityRegistry {
                 PROOF_ACL_METADATA,
                 Arrays.asList("password", "apiKey"),
                 Arrays.asList("PASSWORD", "API_KEY", "CONNECTION_PROPERTIES"));
-        register(registrations, "OSS", "OBJECT_STORAGE", false, true, false,
+        // 2026-11-29：OSS connectivityVerifiable false→true。理由与 RABBITMQ 同批：
+        // parser 已落 endpointHost/port，TCP 探针无副作用；此前六条 OSS 连接恒
+        // 「不适用」——用户要的「每条连接都要精确验证可靠性」在这里是空白。
+        // 注意边界：TCP 可达 ≠ 桶可读，凭证层仍需云 OpenAPI（未接入，见审计台账）。
+        register(registrations, "OSS", "OBJECT_STORAGE", false, true, true,
                 PROOF_UNVERIFIABLE,
                 Collections.singletonList("secretKey"),
                 Collections.singletonList("CLIENT_PROPERTIES"));

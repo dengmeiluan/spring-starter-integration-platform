@@ -838,6 +838,27 @@ public final class ConnectionVerificationTests {
             assertFalse(result.toString().contains("synthetic-secret"));
         }
 
+        /**
+         * 2026-11-29 两表一致性：端点验证器声明的产品，**必须在能力注册表里也是
+         * connectivityVerifiable=true**。这正是 OSS 的坑——验证器加了、能力注册表没加，
+         * 界面照样显示「不适用」（能力分类器读的是注册表，不是验证器 Bean）。
+         */
+        @Test
+        void everyEndpointProductIsMarkedVerifiableInCapabilityRegistry() {
+            InfrastructureModuleProperties properties = properties("qa");
+            InfrastructureEndpointReachabilityConnectionVerifier verifier =
+                    new InfrastructureEndpointReachabilityConnectionVerifier(
+                            new RecordingProbe(true),
+                            new InfrastructureSourceMetadataEnricher(properties), properties);
+            io.github.dengmeiluan.infra.registry.InfrastructureProductCapabilityRegistry registry =
+                    new io.github.dengmeiluan.infra.registry.InfrastructureProductCapabilityRegistry();
+            for (String product : verifier.supportedProductTypes()) {
+                assertTrue(registry.describe(product).isConnectivityVerifiable(),
+                        product + " 在端点验证器里可验证，但能力注册表说不可验证——"
+                                + "两处必须同步，否则页面恒显示「不适用」");
+            }
+        }
+
         @Test
         void verifiesRabbitMqViaHostKeyFallback() {
             // 三百零二批：RABBITMQ 纳入 TCP 探针——parser 落的是 host 键（非 endpointHost），
