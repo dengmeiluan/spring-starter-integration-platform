@@ -1043,6 +1043,12 @@ public class McpToolRegistry {
                 "本来源在目录里出现过的实例名（active 资源行的 instance_name，去重）；"
                         + "控制台用它把连接与来源对上——注册表只有 instance_id（mse-*）与别名，"
                         + "都对不上连接的 instanceName。数组元素为 string"));
+        // 2026-11-28：结构化产品/环境。sourceLabel 用全角「·」拼接，宿主响应头又没带 charset，
+        // 浏览器解码后形如「MYSQL 乱码 uat」，前端按分隔符拆分必失败——解析不能依赖展示串。
+        sourceRow.put("productType", property("string",
+                "来源的产品类型（注册表 product_type，如 MYSQL / KAFKA / RABBITMQ）"));
+        sourceRow.put("environment", property("string",
+                "来源的环境（注册表 environment，如 qa / uat / prod）"));
         // 2026-11-21 判例：来源清单包 {items,count} 信封（裸数组挂不出 structuredContent）。
         Map<String, Object> sourcesProperties = new LinkedHashMap<String, Object>();
         sourcesProperties.put("items", arrayOfObjects(sourceRow, "来源声明行",

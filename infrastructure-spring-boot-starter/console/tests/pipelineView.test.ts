@@ -364,3 +364,30 @@ test('空 instanceNames 数组回退旧字段，不被当成「声明了空集�
   const empty = { productType: 'KAFKA', environment: 'qa', instanceNames: [], scanStatus: 'SUCCESS' };
   assert.ok(matchScan(conn, [empty]), '空集合应回退旧字段，而不是把全部来源排除');
 });
+
+/**
+ * 2026-11-28 生产事故：sourceLabel 用全角「·」拼接，宿主响应头
+ * `Content-Type: application/json` 不带 charset → 浏览器按 UTF-8 解码得到
+ * 「MYSQL 替换字符 uat」，前端 split(' · ') 永远失败，产品/环境成空串，
+ * 171 条可达连接全被判「未匹配来源」。
+ *
+ * 结论：解析不能依赖展示串。后端结构化下发 productType/environment，
+ * sourceKeys 必须优先用它们；label 拆分只是历史兜底。
+ */
+test('来源结构化产品/环境优先，label 乱码不影响匹配', () => {
+  const conn = { productType: 'KAFKA', environment: 'qa', instanceName: 'qa2-config-nacos' };
+  // label 故意乱码（模拟 GBK→UTF-8 误解码），但结构化字段正确
+  const source = {
+    sourceLabel: 'KAFKA \uFFFD\uFFFD qa \uFFFD\uFFFD tencent-qa',
+    productType: 'KAFKA', environment: 'qa',
+    instanceNames: ['qa2-config-nacos'],
+    scanStatus: 'SUCCESS', lastAttemptAt: '2026-11-28T22:00:00',
+  };
+  assert.ok(matchScan(conn, [source]), '结构化字段正确时，label 乱码不得影响匹配');
+
+  // 负控：若丢掉结构化字段只靠乱码 label，就匹配不上
+  const labelOnly = { sourceLabel: 'KAFKA \uFFFD\uFFFD qa \uFFFD\uFFFD tencent-qa', scanStatus: 'SUCCESS' };
+  const parts = String(labelOnly.sourceLabel).split(' · ');
+  assert.equal(parts[0], labelOnly.sourceLabel,
+    '乱码 label 里根本没有「 · 」，拆分只会得到原串——这就是事故根因');
+});

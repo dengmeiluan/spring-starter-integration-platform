@@ -82,6 +82,17 @@ public class InfrastructureSourceDescriptorVO {
      */
     List<String> instanceNames;
 
+    /**
+     * 2026-11-28：来源的产品与环境（**结构化下发**，不要前端去拆 sourceLabel）。
+     *
+     * <p>生产实测：{@code sourceLabel} 用全角间隔号 {@code ·} 拼接，宿主响应头
+     * {@code Content-Type: application/json} 不带 charset，浏览器按 UTF-8 解码时把
+     * GBK 字节读成乱码——前端 {@code split(' · ')} 永远切不开，产品/环境全成空串，
+     * 可达连接被整体判成「未匹配来源」。分隔符是展示细节，不该承担解析职责。</p>
+     */
+    String productType;
+    String environment;
+
     @Value
     public static class Rule {
         String field;
@@ -236,6 +247,37 @@ public class InfrastructureSourceDescriptorVO {
             Long durationMillis,
             Integer resourceCount,
             List<String> instanceNames) {
+        this(sourceId, sourceLabel, priority, itemCount, keywordFields, keywordMode, rules,
+                contract, scanStatus, lastSuccessAt, ruleDeclared, matchEnabled,
+                matchRuleKey, matchRuleYaml, errorCode, nextAttemptAt, consecutiveFailures,
+                lastAttemptAt, durationMillis, resourceCount, instanceNames, null, null);
+    }
+
+    /** 2026-11-28 全参（含实例名集合 + 结构化产品/环境）：前端靠这三项匹配连接。 */
+    public InfrastructureSourceDescriptorVO(
+            String sourceId,
+            String sourceLabel,
+            int priority,
+            long itemCount,
+            List<String> keywordFields,
+            String keywordMode,
+            List<Rule> rules,
+            String contract,
+            String scanStatus,
+            String lastSuccessAt,
+            boolean ruleDeclared,
+            boolean matchEnabled,
+            String matchRuleKey,
+            String matchRuleYaml,
+            String errorCode,
+            String nextAttemptAt,
+            Integer consecutiveFailures,
+            String lastAttemptAt,
+            Long durationMillis,
+            Integer resourceCount,
+            List<String> instanceNames,
+            String productType,
+            String environment) {
         this.sourceId = sourceId;
         this.sourceLabel = sourceLabel;
         this.priority = priority;
@@ -257,6 +299,8 @@ public class InfrastructureSourceDescriptorVO {
         this.durationMillis = durationMillis;
         this.resourceCount = resourceCount;
         this.instanceNames = immutableCopy(instanceNames);
+        this.productType = productType;
+        this.environment = environment;
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

@@ -633,7 +633,28 @@ public class InfrastructureResourceLocatorServiceImpl
                 lastAttemptAt,
                 durationMillis,
                 resourceCount,
-                effectiveInstanceNames);
+                effectiveInstanceNames,
+                productTypeOf(rows),
+                environmentOf(rows));
+    }
+
+    /** 来源的产品（注册表首行的 product_type）。无行返回 null——null=没有记录，不是「未知产品」。 */
+    private static String productTypeOf(
+            List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow> rows) {
+        if (rows == null || rows.isEmpty() || rows.get(0).getProductType() == null) {
+            return null;
+        }
+        return rows.get(0).getProductType().name();
+    }
+
+    /** 来源的环境（注册表首行的 environment）。与 sourceLabel 第二段同源，结构化下发。 */
+    private static String environmentOf(
+            List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        String env = rows.get(0).getEnvironment();
+        return env == null || env.trim().isEmpty() ? null : env.trim();
     }
 
     /** 来源展示名：产品 · 环境 · 注册别名（全部来自注册表行）；无行时退回来源键前缀。 */
