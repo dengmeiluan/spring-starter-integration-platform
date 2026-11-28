@@ -2758,6 +2758,17 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - **契约门禁**：MCP 动作白名单是**钉死列表**（`newReadOnlyActionsAreRegisteredOnTheirTools`），
   新动作未登记 agent 会收到 -32602——本次加动作即被该测试拦下并同步，证明门禁有效。
 - 测试：MCP 3 例（关闭态字段/hint、无权限拒绝、软注入缺席 known=false）+ REST 2 例；合计 567/0。
+- **上线（2026-11-28 09:35）**：线上 `20261128.093528-3eaaa57`（宿主 pin `3eaaa57`）。
+  生产 MCP 实测 `infra_resources(action=refresh-policy)`（临时只读 key，验后 `/{id}/revoke` 200）：
+  `{"known":true,"staleRefreshEnabled":false,"staleRefreshOlderThanSeconds":3600,
+  "productionObservationEnabled":true,"productionObservationProducts":[...,"RABBITMQ",...],
+  "catalogEnabled":true,"hint":"自动重扫已关闭…"}`，`isError:false` 且带 `structuredContent`。
+  **REST `/sources.refreshPolicy` 与 MCP `refresh-policy` 现返回同一份**——「MCP 同步支持」在
+  可观测面上落实，不再是「只有页面能看」。
+- **文档门禁**：MCP 动作白名单契约测试之外，还有一条「每个 action 必须写进 docs/MCP.md 对应工具行」
+  （按反引号精确匹配）。首轮发布即被它拦下（`refresh-policy` 未入文档行 → release.py ABORT），
+  补文档后 console 2667/0、发布通过。两道门禁叠着，漏登记走不到线上。
+
 
 
 
