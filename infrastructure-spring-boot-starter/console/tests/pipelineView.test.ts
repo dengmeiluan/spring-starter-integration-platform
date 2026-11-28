@@ -203,6 +203,7 @@ const sourcesOf = (list) => list.map((s) => ({
   productType: s.productType || 'MYSQL', environment: s.environment || 'qa',
   instanceName: s.instanceName ?? null, scanStatus: s.scanStatus || null,
   errorCode: s.errorCode ?? null, lastAttemptAt: s.lastAttemptAt || null,
+  consecutiveFailures: s.consecutiveFailures ?? null,
 }));
 
 test('不适用：产品无连通验证器 → 连通段 na（不参与分母）', () => {
@@ -302,4 +303,19 @@ test('scanContextOf：产品/环境两级存在性与最近一次匹配', () => 
   assert.deepEqual({ p: dev.productSources, pe: dev.productEnvSources, matched: dev.matched }, { p: true, pe: false, matched: null });
   const redis = scanContextOf({ productType: 'REDIS', environment: 'qa' }, sources);
   assert.deepEqual({ p: redis.productSources, pe: redis.productEnvSources }, { p: false, pe: false });
+});
+
+/* ── 2026-11-28：连续失败次数必须透传到行（生产有连续失败 4288 次的连接，
+      只看「扫描失败」看不出是偶发还是长期无人干预） ─────────────────── */
+test('连续失败次数透传：扫描行保留 consecutiveFailures，成功来源为 0/null', () => {
+  const sources = sourcesOf([
+    { productType: 'ROCKETMQ', environment: 'prod', instanceName: 'rmq-prod',
+      scanStatus: 'FAILED', errorCode: 'SOURCE_TIMEOUT', consecutiveFailures: 4288 },
+    { productType: 'MYSQL', environment: 'qa', instanceName: 'qa-db',
+      scanStatus: 'SUCCESS', consecutiveFailures: 0 },
+  ]);
+  const rmq = scanContextOf({ productType: 'ROCKETMQ', environment: 'prod', instanceName: 'rmq-prod' }, sources);
+  assert.equal(rmq.matched?.consecutiveFailures, 4288, '连续失败计数必须能到达行');
+  const ok = scanContextOf({ productType: 'MYSQL', environment: 'qa', instanceName: 'qa-db' }, sources);
+  assert.equal(ok.matched?.consecutiveFailures, 0, '正常来源为 0，不能把 0 当成缺失');
 });

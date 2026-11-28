@@ -55,6 +55,12 @@ export interface ScanLike {
   scanStatus?: string | null;
   errorCode?: string | null;
   lastAttemptAt?: string | null;
+  /**
+   * 连续失败次数（2026-11-28）：来源扫描侧的真实计数。
+   * 生产实测存在连续失败 4288 次仍在被反复调度的连接——只看「失败」二字看不出
+   * 是偶发还是长期无人干预，这个数字是判断「该下线/该改配置」的直接依据。
+   */
+  consecutiveFailures?: number | null;
 }
 
 /** 连接生命周期标签（2026-11-27 用户判词：识别到下线就直接打标、不再匹配）。 */

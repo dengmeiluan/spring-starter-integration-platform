@@ -70,7 +70,7 @@ const triageTone = (key: TriageKey): SemanticTagTone => (
         : 'neutral'
 );
 
-interface ScanSource { scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
+interface ScanSource { scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; consecutiveFailures?: number | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
 
 /** 来源条目 → 匹配键（显式字段优先；缺省时拆 sourceLabel「产品 · 环境 · 实例」）。 */
 const sourceKeys = (label: string, raw: { productType?: string | null; environment?: string | null; instanceName?: string | null }): ScanSource & { productType: string; environment: string; instanceName: string } => {
@@ -192,6 +192,7 @@ const PipelinePage: React.FC = () => {
           productType: s.productType, environment: s.environment, instanceName: s.instanceName,
         }),
         scanStatus: s.scanStatus, errorCode: s.errorCode, lastAttemptAt: s.lastAttemptAt,
+        consecutiveFailures: s.consecutiveFailures,
       }));
       const built = records.map((c) => {
         const ctx = scanContextOf(c, scanSources);
@@ -390,6 +391,9 @@ const PipelinePage: React.FC = () => {
         <span style={{ fontSize: 12, color: row.scan ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.stages.resource.label}
           {row.scan?.errorCode ? <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>{row.scan.errorCode}</Typography.Text> : null}
+          {(row.scan?.consecutiveFailures ?? 0) > 1 ? (
+            <Typography.Text type="danger" style={{ fontSize: 11, display: 'block' }}>连续失败 {row.scan!.consecutiveFailures} 次</Typography.Text>
+          ) : null}
         </span>
       ),
     },
