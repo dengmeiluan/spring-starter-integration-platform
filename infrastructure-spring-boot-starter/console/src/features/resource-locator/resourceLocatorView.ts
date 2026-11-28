@@ -199,6 +199,8 @@ const SAFE_ATTRIBUTE_KEYS = new Set([
   'creationDate', 'keyCount', 'dbCount',
   // RocketMQ 投递链路角色（topic 命名约定派生，后端同名白名单放行）
   'topicRole', 'linkedGroup',
+  // 云承载坐标（2026-11-28，后端 Scanner 写入；此前写了但被本白名单静默过滤，用户看不到）
+  'carrierProvider', 'carrierInstanceId', 'carrierRegionId',
 ]);
 type RefreshSourceLike = Omit<
   InfrastructureResourceRefreshSourceVO,
@@ -1836,6 +1838,8 @@ const METADATA_LABELS: Record<string, string> = {
   keyCount: '键总数', dbCount: '库数量',
   // RocketMQ 投递链路角色（topic 命名约定派生）
   topicRole: '投递角色', linkedGroup: '关联消费组',
+  // 云承载坐标（2026-11-28）：登记侧在配置中心，真正承载该资源的是这个云实例
+  carrierProvider: '云厂商', carrierInstanceId: '承载实例', carrierRegionId: '承载地域',
 };
 
 export const metadataLabel = (key: string) => METADATA_LABELS[key] || key;
@@ -1859,8 +1863,8 @@ const METADATA_VALUE_KINDS: Record<string, MetadataValueKind> = {
   keyCount: 'number', dbCount: 'number',
   // 时间（createdAt ISO 直出；creationDate 后端 epoch-ms，metadataValueDisplay 已格式化）
   createdAt: 'datetime', creationDate: 'datetime',
-  // 标识（ES 索引 UUID——逐字符核对的机器串）
-  uuid: 'identifier',
+  // 标识（ES 索引 UUID——逐字符核对的机器串；承载实例 id 同属机器串，需等宽便于对账）
+  uuid: 'identifier', carrierInstanceId: 'identifier',
 };
 
 export function metadataValueKind(key: string): MetadataValueKind {

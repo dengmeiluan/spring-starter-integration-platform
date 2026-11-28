@@ -2890,3 +2890,17 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   与 `production-observation-products` 双重开关约束；该改动只决定「发现哪些实例」，
   不改变任何读写权限。
 - 测试：`emptyInstanceIdsManagesAllInstancesFoundByCloudApi`（3 个实例全纳管），provider 90/0。
+
+**carrier 属性被前端白名单静默过滤（2.0.311 · 2026-11-28）**
+
+- **取证**：生产接口 `GET /resource-locator/{key}` 实测
+  `locations[0].safeAttributes = {carrierProvider:"aliyun", carrierInstanceId:"amqp-cn-zvp2ct6pk004",
+  carrierRegionId:"cn-shanghai"}`——数据在、接口在；但页面上找不到「承载实例」。
+- **根因**：`console/src/features/resource-locator/resourceLocatorView.ts` 的
+  `detailMetadataRows` 用 `SAFE_ATTRIBUTE_KEYS` 白名单过滤，未列键直接 `return`（静默丢弃）。
+  carrier 三键从未登记 → 用户永远看不到。
+- **教训**：前两轮只验证「写入成功」（单测 + 接口断言），没验证「读取方是否消费」。
+  这类「写了没人读」的缺陷，只有沿着渲染链再走一步才看得见。
+- **修法**：白名单 + `METADATA_LABELS` + `carrierInstanceId` 归 `identifier` 档。
+- **自查坑**：读该字段的名字是 `safeAttributes`（不是 `attributes`）；本轮开头读错键，
+  一度误判「数据被覆盖」。

@@ -111,6 +111,27 @@ test('projects distinct typed Nacos coordinates only for dev qa or uat', () => {
   assert.equal(byLabel['存储引擎'], 'mysql');
 });
 
+test('renders cloud carrier attributes so users can see which cloud instance holds the resource', () => {
+  // 2026-11-28：后端 Scanner 早已写入 carrier*，但前端 SAFE_ATTRIBUTE_KEYS 白名单把它们
+  // 静默过滤——数据有、接口有、界面没有。这条测试钉住「必须渲染」。
+  const rows = detailMetadataRows({
+    environment: 'prod',
+    productType: 'RABBITMQ',
+    safeAttributes: {
+      carrierProvider: 'aliyun',
+      carrierInstanceId: 'amqp-cn-zvp2ct6pk004',
+      carrierRegionId: 'cn-shanghai',
+    },
+  });
+  const byLabel = Object.fromEntries(rows.map((row) => [row.label, row.value]));
+  assert.equal(byLabel['云厂商'], 'aliyun');
+  assert.equal(byLabel['承载实例'], 'amqp-cn-zvp2ct6pk004');
+  assert.equal(byLabel['承载地域'], 'cn-shanghai');
+  // 承载实例是机器串，必须归标识档（等宽）便于逐字符对账
+  assert.equal(metadataValueKind('carrierInstanceId'), 'identifier');
+  assert.equal(metadataValueKind('carrierProvider'), 'text');
+});
+
 test('renders RocketMQ delivery-role attributes in Chinese with the linked consumer group', () => {
   const dlq = detailMetadataRows({
     environment: 'prod',

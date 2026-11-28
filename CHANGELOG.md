@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.311 carrier 属性此前被前端白名单静默过滤 · 2026-11-28）
+
+- **写了却看不见**：2.0.300/2.0.309 让扫描器写入 `carrierProvider/carrierInstanceId/carrierRegionId`，
+  接口也确认返回（`locations[].safeAttributes` 三个键都在）。但前端
+  `resourceLocatorView.detailMetadataRows` 有一道 `SAFE_ATTRIBUTE_KEYS` 白名单，
+  不在名单里的键**静默 `return`**——用户界面上完全看不到「承载实例」。
+- **这轮靠复核读取方才发现**：上轮只验证了「写入成功」，没验证「有没有人读」。写接口有值、
+  页面没值，这类缺陷单测与接口断言都抓不到。
+- **修法**：三键加入前端白名单；`METADATA_LABELS` 给中文名（云厂商/承载实例/承载地域）；
+  `carrierInstanceId` 归 `identifier` 档（等宽，便于与云控制台逐字符对账）。
+- 测试：`renders cloud carrier attributes…`（三行都渲染 + `metadataValueKind` 分档）；
+  resourceLocatorView 107/0，console 2668/0。
+- **自查提示**：读 `safeAttributes` 时字段名是 `safeAttributes` 不是 `attributes`——
+  本轮开头我读错键，一度误判为「数据被覆盖清空」。
 ### 功能（2.0.310 云盘点来源支持「纳管全部实例」· 2026-11-28）
 
 - **能力缺口**：`AliyunCatalogSourceRegistration.instanceIds` 此前**强制非空**（校验器直接
