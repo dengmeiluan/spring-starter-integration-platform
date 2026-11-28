@@ -391,6 +391,14 @@ public class InfrastructureResourceScanScheduler {
                     } catch (RuntimeException exception) {
                         logScanFailure(task.scope, task.providerType, task.productType,
                                 errorCode(exception));
+                        if (task.productType == InfrastructureProductType.OSS) {
+                            // 临时诊断（2026-11-29）：OSS 只报 INVALID_REQUEST 不说是哪一步，
+                            // 这里带上异常类型/message 与首个栈帧，定位后移除。
+                            StackTraceElement[] frames = exception.getStackTrace();
+                            log.warn("[OSS-FAIL] type={} msg={} at={}",
+                                    exception.getClass().getName(), exception.getMessage(),
+                                    frames.length == 0 ? "?" : frames[0]);
+                        }
                     }
                 }
             }));
