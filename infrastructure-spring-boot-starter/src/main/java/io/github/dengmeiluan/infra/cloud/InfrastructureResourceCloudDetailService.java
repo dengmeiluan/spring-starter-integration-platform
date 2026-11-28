@@ -28,8 +28,10 @@ public class InfrastructureResourceCloudDetailService {
             new String[]{"aliyun", "ROCKETMQ5"},
             new String[]{"aliyun", "ONS"},
             new String[]{"aliyun", "ALIKAFKA"},
+            new String[]{"aliyun", "AMQP"},
             new String[]{"tencent", "TROCKET"},
-            new String[]{"tencent", "CKAFKA"});
+            new String[]{"tencent", "CKAFKA"},
+            new String[]{"tencent", "TRABBIT"});
 
     private final InfrastructureResourceLocatorService locator;
     private final InfrastructureCloudMetadataService cloud;
@@ -221,6 +223,11 @@ public class InfrastructureResourceCloudDetailService {
     private static String defaultOperation(String resourceType) {
         if ("CONSUMER_GROUP".equals(resourceType)) {
             return "consumer-lag";
+        }
+        if ("QUEUE".equals(resourceType)) {
+            // 2026-11-28：RabbitMQ 的 QUEUE 此前落到 topic-detail——AMQP/TRABBIT 都没有该操作，
+            // 必然全候选失败，等于「RabbitMQ 资源永远打不开实时面板」。队列自身用 queues 列举。
+            return "queues";
         }
         return "topic-detail";
     }
