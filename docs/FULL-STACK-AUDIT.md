@@ -2846,3 +2846,14 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   `refreshInternal` 的参数求值顺序 → **双证验证**（jar 内字符串 + 线上响应体），
   只跑单测不算生效。
 - **修法**：该分支带 detail（四个坐标 + 「请登记或确认角色可见」）。
+
+- **上线验证（2.0.308 · 2026-11-28 10:45）**：线上 `20261128.104531-77c0d96`，同一请求实测返回
+  `"message":"The infrastructure source is disabled：该范围没有可刷新的已登记来源
+  （provider=ALIYUN, product=ROCKETMQ, alias=aliyun-prod, environment=prod）；
+  请在资源目录登记该来源，或确认当前角色可见该范围"`——**逐字确认**，不再是「单测绿线上无效」。
+- **顺带修掉一处测试脆弱点**：`assertCode` 原按 `safeMessage` 全等比对，加 detail 后必红；
+  改为「以 safeMessage 开头」并在注释写明理由，既保留原始语义在前（日志 grep 不受影响），
+  又不妨碍后续追加上下文。
+- **四次定位的代价记录**：305 异常类 → 306 handler → 307 service 策略门 → 308 policy 层。
+  前三次都是「语义上像」而非「执行路径上确实」。有效方法是：列出同码全部抛点 → 按调用链
+  参数求值顺序比对 → jar 内字符串 + 线上响应体双证。
