@@ -15,6 +15,9 @@ public enum InfrastructureProductType {
     ELASTICSEARCH,
     REDIS,
     MILVUS,
+    // 2026-11-29：对象存储（阿里云 OSS / 腾讯 COS）。此前只在能力注册表里以字符串
+    // 存在，枚举缺失导致无法接入扫描器——六条 OSS 连接资源恒 null。
+    OSS,
     NACOS;
 
     public boolean isDatabase() {

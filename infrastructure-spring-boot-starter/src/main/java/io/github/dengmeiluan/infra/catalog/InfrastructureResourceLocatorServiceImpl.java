@@ -4711,6 +4711,11 @@ public class InfrastructureResourceLocatorServiceImpl
         if (productType == InfrastructureProductType.REDIS) {
             return Collections.singleton(InfrastructureResourceType.INSTANCE);
         }
+        if (productType == InfrastructureProductType.OSS) {
+            // 2026-11-29：对象存储的「空间」就是桶，按 INSTANCE 入目录
+            // （与 REDIS 同形态；对象级清册需云 OpenAPI，未接入）。
+            return Collections.singleton(InfrastructureResourceType.INSTANCE);
+        }
         if (productType == InfrastructureProductType.NACOS) {
             // 54 轮新增 NACOS 枚举值时漏了本映射——EnumSet.allOf 遍历（空过滤的
             // 默认查询）撞 NACOS 即 invalidRequest → 资源中心首屏整体 400（69 轮

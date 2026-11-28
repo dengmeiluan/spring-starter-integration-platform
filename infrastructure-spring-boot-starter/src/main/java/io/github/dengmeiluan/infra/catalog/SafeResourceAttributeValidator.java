@@ -161,6 +161,10 @@ public class SafeResourceAttributeValidator {
                 field("version", plainFormat()), field("specification", plainFormat()));
         register(rules, InfrastructureProductType.MILVUS, InfrastructureResourceType.COLLECTION,
                 field("rowCount", integer(Long.MAX_VALUE)), field("dimension", integer(1_000_000_000)));
+        // 2026-11-29：OSS 桶即实例。只放行「端点地址」这一条无敏感信息，便于界面显示归属；
+        // bucket 名本身是资源名，不重复进属性（与 Redis/ES 的 instance 同口径）。
+        register(rules, InfrastructureProductType.OSS, InfrastructureResourceType.INSTANCE,
+                field("endpointUrl", plainFormat()));
         register(rules, InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("engine", closed("MYSQL", "POSTGRESQL", "MARIADB", "SQLSERVER")),
                 field("engineVersion", plainFormat()), field("status", status()),
