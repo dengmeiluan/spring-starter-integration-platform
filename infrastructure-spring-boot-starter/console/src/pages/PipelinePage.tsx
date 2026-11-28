@@ -86,6 +86,7 @@ const PipelinePage: React.FC = () => {
   const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  const hasToken = useAuthStore((state) => Boolean(state.token));
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
 
@@ -252,7 +253,7 @@ const PipelinePage: React.FC = () => {
   }, [rows]);
   const listCounts = useMemo(() => userListCounts(rows), [rows]);
 
-  if (sessionExpired) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
+  if (sessionExpired || !hasToken) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
   if (!permissionsLoaded && !permissionsFailed) {
     return <div className="pipeline-page page-panel"><Skeleton active title paragraph={{ rows: 8 }} /></div>;
   }
