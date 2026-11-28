@@ -222,14 +222,37 @@ existsSync(join(ROOT, 'infrastructure-spring-boot-starter/src/main/java/io/githu
   ? ok('SPI 契约', 'InfrastructureSecurityContext 等 SPI')
   : fail('SPI 契约', '未找到 src/main/java/**/spi/InfrastructureSecurityContext.java');
 
-// 10) 前端页面：六面
-const routes = ['ConnectionsPage', 'ResourceLocatorPage', 'PlatformLinksPage', 'SourcesPage', 'ConfigCenterPage', 'McpAccessPage'];
-const missingRoutes = routes.filter(
-  (name) => !existsSync(join(ROOT, `infrastructure-spring-boot-starter/console/src/pages/${name}.tsx`)),
-);
+// 10) 前端页面：7 个 tab（2026-11-28 补强）
+//     此前只列 6 个页面且**只看文件存在**——「接入链路」页（PipelinePage）漏在名单外，
+//     把某页从导航里删掉也照样全绿。现在同时核「文件在」与「导航表里有这个 hash」。
+const routes = [
+  ['ConnectionsPage', '#/connections'],
+  ['ResourceLocatorPage', '#/resource-locator'],
+  ['SourcesPage', '#/sources'],
+  ['PlatformLinksPage', '#/platform-links'],
+  ['PipelinePage', '#/pipeline'],
+  ['ConfigCenterPage', '#/config-center'],
+  ['McpAccessPage', '#/mcp'],
+];
+const navSource = (() => {
+  try {
+    return readFileSync(join(ROOT,
+      'infrastructure-spring-boot-starter/console/src/ConsoleApp.tsx'), 'utf8');
+  } catch {
+    return '';
+  }
+})();
+const missingRoutes = [];
+for (const [name, hash] of routes) {
+  if (!existsSync(join(ROOT, `infrastructure-spring-boot-starter/console/src/pages/${name}.tsx`))) {
+    missingRoutes.push(`${name}(缺文件)`);
+  } else if (!navSource.includes(`hash: '${hash}'`)) {
+    missingRoutes.push(`${name}(导航缺 ${hash})`);
+  }
+}
 missingRoutes.length === 0
-  ? ok('六个页面面', routes.join(' / '))
-  : fail('六个页面面', missingRoutes.join(', '));
+  ? ok('七个 tab 页面与导航', routes.map(([n]) => n).join(' / '))
+  : fail('七个 tab 页面与导航', missingRoutes.join(', '));
 
 // 11) 文档与 CI
 for (const doc of ['README.md', 'README_EN.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CITATION.cff']) {
