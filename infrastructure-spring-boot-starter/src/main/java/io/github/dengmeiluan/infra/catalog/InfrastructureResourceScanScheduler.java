@@ -438,6 +438,13 @@ public class InfrastructureResourceScanScheduler {
             InfrastructureSourceDiscovery discovery;
             try {
                 discovery = provider.discoverSources(scope);
+                if (productType == InfrastructureProductType.OSS) {
+                    log.info("[SCAN-DIAG] OSS env={} provider={} requested={} status={} discovered={} err={}",
+                            scope.getEnvironment(), providerType, requested,
+                            discovery == null ? "null" : discovery.getStatus(),
+                            discovery == null ? -1 : discovery.getSources().size(),
+                            discovery == null ? null : discovery.getErrorCode());
+                }
             } catch (RuntimeException exception) {
                 logDiscoveryFailure(scope, providerType, productType, errorCode(exception));
                 continue;
