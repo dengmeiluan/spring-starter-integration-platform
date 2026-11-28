@@ -33,8 +33,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 @Component
 public class InfrastructureAliyunCloudInventoryProvider implements InfrastructureSourceProvider {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(InfrastructureAliyunCloudInventoryProvider.class);
 
     private static final Set<String> CANONICAL_ENVIRONMENTS =
             Collections.unmodifiableSet(new HashSet<>(
@@ -93,6 +99,8 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         }
 
         if (!validRegistrations(catalog)) {
+            log.warn("[ALIYUN-DISCOVERY] 登记校验不通过，本轮不盘点（检查 aliyun-sources 的 "
+                    + "environment/region-id/product-type 与 aliyun-regions 是否一致）");
             return InfrastructureSourceDiscovery.failed(
                     InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_FAILED,
                     attemptedAt);
@@ -169,6 +177,9 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         }
         List<InfrastructureSource> safeSources =
                 new ArrayList<>(sources.values());
+        log.info("[ALIYUN-DISCOVERY] env={} products={} registrations={} discoveredSources={} failedCalls={}",
+                scope.getEnvironment(), scope.getProductTypes(), registrations.size(),
+                safeSources.size(), failedCalls);
         if (failedCalls > 0 || itemFailure) {
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
