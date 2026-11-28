@@ -816,7 +816,12 @@ public class InfrastructureResourceLocatorServiceImpl
         // 不受用户过滤收窄——与 productTypes 等过滤口径一致，多选后其余选项计数不消失）。
         List<String> effectiveSourceKeys =
                 restrictByRequestedSourceIds(authzSourceKeys, normalized.sourceIds);
-        if (effectiveSourceKeys.isEmpty()) {
+        // 2026-11-28：停用来源不参与检索。此前 enabled=false 只写进 /sources 的展示字段，
+        // 检索仍按授权集合照常下推——等于向接入方承诺了「停用即不匹配」却从未生效。
+        // 用户判词「识别到下线就直接打标不再匹配」要求的就是这一步真生效。
+        List<String> searchableSourceKeys = excludeDisabledSources(
+                effectiveSourceKeys, sourceMatchRules);
+        if (searchableSourceKeys.isEmpty()) {
             return new PageResult<>(0L, Collections.<InfrastructureResourceGroupVO>emptyList());
         }
         SearchQueryRouter.Filters filters = new SearchQueryRouter.Filters(
@@ -863,19 +868,19 @@ public class InfrastructureResourceLocatorServiceImpl
                 searchCountBudgetMillis);
         CompletableFuture<Long> totalFuture = submitProjectionQuery(
                 () -> readRetry(() -> docMapper.count(
-                        runtime.origin(), routed.whereSql, effectiveSourceKeys,
+                        runtime.origin(), routed.whereSql, searchableSourceKeys,
                         normalized.locationHealthStates)));
         CompletableFuture<List<InfrastructureResourceSearchDoc>> pageFuture =
                 submitProjectionQuery(() -> readRetry(() -> keyset
                         ? docMapper.selectPageKeyset(
                                 runtime.origin(), routed.whereSql,
                                 normalized.cursor.trim(), normalized.pageSize,
-                                effectiveSourceKeys, normalized.locationHealthStates)
+                                searchableSourceKeys, normalized.locationHealthStates)
                         : docMapper.selectPage(
                                 runtime.origin(), routed.whereSql,
                                 userOrderBy != null ? userOrderBy : routed.orderBySql,
                                 offsetOf(normalized.pageNum, normalized.pageSize),
-                                normalized.pageSize, effectiveSourceKeys,
+                                normalized.pageSize, searchableSourceKeys,
                                 normalized.locationHealthStates)));
         /* 2026-11-22 波16 W-C1（产线实测 search 10.2s≈2×5s 双超时叠加）：join 顺序
            对调为 page→count——主查询超时仍走既有 500 语义（主数据不可降级），但
@@ -916,7 +921,7 @@ public class InfrastructureResourceLocatorServiceImpl
         }
         List<InfrastructureResourceGroupVO> records = page.isEmpty()
                 ? Collections.<InfrastructureResourceGroupVO>emptyList()
-                : assembleGroupVOs(runtime.origin(), page, allowed, effectiveSourceKeys);
+                : assembleGroupVOs(runtime.origin(), page, allowed, searchableSourceKeys);
         PageResult<InfrastructureResourceGroupVO> searchResult =
                 new PageResult<>(total, Collections.unmodifiableList(
                         decorateOwnerNames(records)));
@@ -996,6 +1001,36 @@ public class InfrastructureResourceLocatorServiceImpl
             }
         }
         return Collections.unmodifiableList(effective);
+    }
+
+    /**
+     * 剔除被显式停用的来源（{@code source-match-rules.<key>.enabled=false}）。
+     *
+     * <p>停用语义此前只体现在 {@code /sources} 的展示字段（{@code matchEnabled=false}），
+     * 检索下推仍照常包含它——「停用」名不副实。此处让它在检索链路里真生效：
+     * 停用来源不进入 {@code source_key IN (...)} 下推，其结果不再出现（来源本身仍可在
+     * 来源目录看到并标为「已停用」，便于随时恢复）。
+     *
+     * <p>只认规则表里**显式**声明且 enabled=false 的 key；没有规则（未声明）的来源保持参与，
+     * 避免「没配规则」被误读成「停用」。
+     */
+    static List<String> excludeDisabledSources(
+            List<String> sourceKeys,
+            Map<String, InfrastructureSourceMatchRule> rules) {
+        if (sourceKeys == null || sourceKeys.isEmpty() || rules == null || rules.isEmpty()) {
+            return sourceKeys;
+        }
+        List<String> effective = new ArrayList<>(sourceKeys.size());
+        for (String key : sourceKeys) {
+            InfrastructureSourceMatchRule rule = rules.get(key);
+            if (rule != null && !rule.isEnabled()) {
+                continue;
+            }
+            effective.add(key);
+        }
+        return effective.size() == sourceKeys.size()
+                ? sourceKeys
+                : Collections.unmodifiableList(effective);
     }
 
     /**
