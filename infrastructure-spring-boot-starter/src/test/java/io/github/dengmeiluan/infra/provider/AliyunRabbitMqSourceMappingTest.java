@@ -47,7 +47,8 @@ class AliyunRabbitMqSourceMappingTest {
                 .thenReturn(Collections.singletonList(
                         new CloudInfrastructureInstance("amqp-cn-zvp2ct6pk004",
                                 "amqp-prod", "SERVING", "", "PROFESSIONAL",
-                                Collections.<String, String>emptyMap())));
+                                // 与真实 gateway 输出同形：AMQP 会带 cloudProduct 标注
+                                Collections.singletonMap("cloudProduct", "AMQP"))));
 
         InfrastructureModuleProperties properties = new InfrastructureModuleProperties();
         InfrastructureModuleProperties.ResourceCatalog catalog = properties.getResourceCatalog();

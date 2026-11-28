@@ -99,7 +99,10 @@ public class SafeResourceAttributeValidator {
                 field("healthyInstanceCount", integer(1_000_000)));
         register(rules, InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
-                field("version", plainFormat()), field("specification", plainFormat()));
+                field("version", plainFormat()), field("specification", plainFormat()),
+                // 2026-11-28：云盘点把 4.0/5.0 并集时用 cloudProduct 标注来源版本（ROCKETMQ5）；
+                // 不在白名单会被判非法 → 6 个 5.0 实例全部 itemFailure，盘点恒 0。
+                field("cloudProduct", plainFormat()));
         // 2026-09-01：DLQ/RETRY 链路可见化——纯 topic 名约定派生，无新增数据面调用。
         // topicRole 标记该 topic 在投递链路中的角色，linkedGroup 为其归属消费组。
         // 2026-09-02：queueNum（写队列总数，name-server 路由查询）。
@@ -119,7 +122,9 @@ public class SafeResourceAttributeValidator {
 
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
-                field("version", plainFormat()), field("specification", plainFormat()));
+                field("version", plainFormat()), field("specification", plainFormat()),
+                // 同上：云盘点标 cloudProduct=AMQP。
+                field("cloudProduct", plainFormat()));
         // 2026-11-28：云托管 MQ（阿里云 AMQP / 腾讯 TDMQ）的队列由云 OpenAPI 枚举，目录行的
         // provider/instance 只能是**登记侧**（Nacos 配置实例 mse-*）。承载实例坐标另记这三个键，
         // 位置投影透出而不改 resourceKey（instanceId 参与 sourceKey，改它会重排全部既有资源键）。
