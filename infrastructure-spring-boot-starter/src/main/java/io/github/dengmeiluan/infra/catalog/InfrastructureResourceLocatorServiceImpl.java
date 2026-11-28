@@ -4337,7 +4337,16 @@ public class InfrastructureResourceLocatorServiceImpl
             List<InfrastructureAllowedLocation> values,
             NormalizedRefresh request) {
         if (values == null || values.isEmpty()) {
-            throw sourceDisabled();
+            // 这里是**策略门**（allowed scope 为空），与「来源未登记」是不同原因：
+            // 前者是权限/环境/别名不匹配，后者是登记表里根本没有。两者都曾只回
+            // SOURCE_DISABLED 一句话，用户无从下手，故带上请求坐标与判定层。
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                    "当前凭据下没有可刷新的范围（策略门拒绝：provider=" + request.providerType
+                            + ", product=" + request.productType
+                            + ", alias=" + request.registrationAlias
+                            + ", environment=" + request.environment
+                            + "）；请确认该来源已登记、且当前角色具备刷新权限");
         }
         List<InfrastructureAllowedLocation> result = new ArrayList<>();
         Set<String> sourceKeys = new LinkedHashSet<>();

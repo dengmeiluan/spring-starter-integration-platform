@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.307 刷新策略门也带上「拒绝在哪一项」· 2026-11-28）
+
+- **2.0.306 仍没生效（第二次当场发现）**：`POST /refresh` 的 `SOURCE_DISABLED` 实际来自
+  **策略门** `requireRefreshAllowed`（allowed scope 为空），它在 `discoverSources` 之前抛出——
+  我前两次改的是后面两处分支，永远走不到。这是同一类错误的二次案例：只改「看起来该改的地方」，
+  没先确认异常从哪一行抛。
+- **定位方法**：按 `grep -n "sourceDisabled()"` 逐处比对，看哪处于 `refreshInternal` 入口路径上。
+- **修法**：该分支改用带 detail 的异常，写明是「策略门拒绝」并附 provider/product/alias/environment
+  与下一步（确认已登记 + 角色有刷新权限）。
+- 现在 `SOURCE_DISABLED` 在三种语境下文案不同：策略门拒绝 / 未找到可刷新来源 / 来源本身禁用。
 ### 修复（2.0.306 异常上下文真正到达前端 · 2026-11-28）
 
 - **2.0.305 没生效（当场发现）**：给异常加了 detail，但 `InfrastructureExceptionHandler` 固定用

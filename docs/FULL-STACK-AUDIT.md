@@ -2822,3 +2822,14 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - **修法**：handler 改用 `ex.getMessage()`（空则回落 safeMessage）。异常 message 由本方代码构造、
   不含外部输入，回显安全；`errorCode` 与 HTTP 状态仍由错误码决定，前端判据/审计统计不变。
 - 测试：2 例——detail 同时出现在 `data.message` 与外层 `Result.message`；无 detail 时逐字保持原样。
+
+**第三次才对：SOURCE_DISABLED 来自策略门（2.0.307 · 2026-11-28）**
+
+- **两次改错同一处**：2.0.305 改了异常类、2.0.306 改了 handler——线上文案仍一字未变。
+  真正抛错点是 `requireRefreshAllowed`（allowed scope 为空 → `sourceDisabled()`），
+  它在 `discoverSources` **之前**执行，前两处改动根本走不到。
+- **教训**：同码多处抛出时，必须先定位**实际路径**再看改哪一行；`grep -n "sourceDisabled()"`
+  列出全部 20 处后按 `refreshInternal` 调用链比对才找到。这与「门禁锚点要钉具体规则」同源。
+- **修法**：该分支带 detail（「策略门拒绝」+ provider/product/alias/environment + 下一步）。
+  至此 `SOURCE_DISABLED` 在三种语境下文案可区分：策略门拒绝 / 未找到可刷新来源 / 来源禁用。
+- 验证方式：改为「线上响应体逐字比对」，而不是看单测绿——前两次正是单测绿而线上无效。
