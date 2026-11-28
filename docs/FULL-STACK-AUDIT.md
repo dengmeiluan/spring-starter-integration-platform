@@ -2736,6 +2736,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   关闭态显示警告行；避免「页面看着一切正常，其实数据一周没动」。
 - 测试：Web 控制器 2 例（开启态字段齐全 / 关闭态 hint 必现 / properties 缺席 known=false）；
   console 2667/0；后端全量见门禁段。
+- **上线（2026-11-28 09:17）**：线上 `20261128.091743-762b114`（宿主 pin `762b114`）。
+  生产 `GET /resource-locator/sources` 实测返回 `{sources, refreshPolicy}`：
+  `{"known":true,"staleRefreshEnabled":false,"staleRefreshOlderThanSeconds":3600,
+  "staleRefreshFixedDelayMillis":300000,"productionObservationEnabled":true,
+  "productionObservationProducts":[MYSQL,…,RABBITMQ,…],"catalogEnabled":true,"hint":"自动重扫已关闭…"}`
+  ——「队列 100 条 carrier 为空」的根因由此在**接口层面可直接读到**，不再需要翻日志推断。
+- **装配坑（已修）**：给 controller 增加第二个构造后，Spring 因无法定夺而退回无参构造，
+  19 个装配测试报 `No default constructor found`。修法：生产构造标注 `@Autowired`，
+  且 properties 用 `ObjectProvider`（web 切片测试未必装配 config bean）。装配测试 160/0、全量 4799/0。
+
 
 
 
