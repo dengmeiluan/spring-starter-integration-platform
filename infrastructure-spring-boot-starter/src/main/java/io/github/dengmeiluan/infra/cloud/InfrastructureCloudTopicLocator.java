@@ -40,8 +40,22 @@ public class InfrastructureCloudTopicLocator {
     private static final long MISS_TTL_MS = 30_000L;
     private static final int PARALLEL = 6;
 
-    private static final List<String> PRODUCTS = Collections.unmodifiableList(
-            Arrays.asList("ALIKAFKA", "ROCKETMQ5", "ONS"));
+    /**
+     * 2026-11-28：反查候选补腾讯云。此前只跑 aliyun 的 ALIKAFKA/ROCKETMQ5/ONS，
+     * 腾讯云承载的 Topic/消费组（TROCKET/CKAFKA）永远定位不到——表现为
+     * 「腾讯云 MQ 资源打开抽屉没有实时数据」。产品与厂商绑定：同一个 product 名
+     * 在不同厂商下语义不同（如 KAFKA 在阿里叫 ALIKAFKA、腾讯叫 CKAFKA）。
+     */
+    static final Map<String, List<String>> PRODUCTS_BY_PROVIDER;
+
+    static {
+        Map<String, List<String>> map = new LinkedHashMap<String, List<String>>();
+        map.put("aliyun", Collections.unmodifiableList(
+                Arrays.asList("ALIKAFKA", "ROCKETMQ5", "ONS")));
+        map.put("tencent", Collections.unmodifiableList(
+                Arrays.asList("TROCKET", "CKAFKA")));
+        PRODUCTS_BY_PROVIDER = Collections.unmodifiableMap(map);
+    }
 
     private final ObjectProvider<InfrastructureCloudMetadataService> cloudProvider;
     private final Map<String, Instances> instanceCache = new ConcurrentHashMap<String, Instances>();
@@ -95,12 +109,14 @@ public class InfrastructureCloudTopicLocator {
         long deadline = started + DEADLINE_MS;
         int scanned = 0;
         boolean timedOut = false;
-        for (String region : regions(preferredRegion)) {
-            for (String product : PRODUCTS) {
-                List<String> instances = instances(cloud, region, product, deadline);
+        for (String[] target : targets(preferredRegion)) {
+            final String provider = target[0];
+            final String region = target[1];
+            for (String product : PRODUCTS_BY_PROVIDER.get(provider)) {
+                List<String> instances = instances(cloud, provider, region, product, deadline);
                 List<Future<Map<String, Object>>> futures = new ArrayList<Future<Map<String, Object>>>();
                 for (final String instanceId : instances) {
-                    futures.add(pool.submit(() -> tryOne(cloud, region, product, instanceId, name, operation)));
+                    futures.add(pool.submit(() -> tryOne(cloud, provider, region, product, instanceId, name, operation)));
                 }
                 for (Future<Map<String, Object>> future : futures) {
                     long remaining = deadline - System.currentTimeMillis();
@@ -112,7 +128,7 @@ public class InfrastructureCloudTopicLocator {
                     try {
                         Map<String, Object> hit = future.get(remaining, TimeUnit.MILLISECONDS);
                         if (hit != null) {
-                            Map<String, Object> result = success(hit, region, product, name, scanned, started);
+                            Map<String, Object> result = success(hit, provider, region, product, name, scanned, started);
                             hitCache.put(cacheKey, new Hit(result, System.currentTimeMillis() + HIT_TTL_MS));
                             return result;
                         }
@@ -148,23 +164,46 @@ public class InfrastructureCloudTopicLocator {
         return size;
     }
 
-    private List<String> regions(String preferred) {
-        Set<String> regions = new LinkedHashSet<String>();
-        if (preferred != null && !preferred.trim().isEmpty()) {
-            regions.add(preferred.trim().toLowerCase(Locale.ROOT));
-        }
-        String configured = System.getProperty("infra.cloud.topic-locator.regions", "cn-shanghai");
-        for (String region : configured.split(",")) {
-            if (!region.trim().isEmpty()) {
-                regions.add(region.trim().toLowerCase(Locale.ROOT));
+    /**
+     * (provider, region) 候选。优先用资源自身 region（cn-* 归阿里、ap-* 归腾讯），
+     * 再补各厂商配置的默认区——两家的地域命名不同，不能拿同一个字符串两边都试。
+     */
+    List<String[]> targets(String preferred) {
+        List<String[]> out = new ArrayList<String[]>();
+        String pref = preferred == null ? "" : preferred.trim().toLowerCase(Locale.ROOT);
+        if (!pref.isEmpty()) {
+            if (pref.startsWith("cn-")) {
+                out.add(new String[]{"aliyun", pref});
+            } else if (pref.startsWith("ap-")) {
+                out.add(new String[]{"tencent", pref});
             }
         }
-        return new ArrayList<String>(regions);
+        for (String[] pair : new String[][]{
+                {"aliyun", "infra.cloud.topic-locator.regions", "cn-shanghai"},
+                {"tencent", "infra.cloud.topic-locator.tencent-regions", "ap-shanghai"}}) {
+            for (String region : System.getProperty(pair[1], pair[2]).split(",")) {
+                String r = region.trim().toLowerCase(Locale.ROOT);
+                if (r.isEmpty()) {
+                    continue;
+                }
+                boolean exists = false;
+                for (String[] existing : out) {
+                    if (existing[0].equals(pair[0]) && existing[1].equals(r)) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    out.add(new String[]{pair[0], r});
+                }
+            }
+        }
+        return out;
     }
 
-    private List<String> instances(InfrastructureCloudMetadataService cloud, String region, String product,
-                                   long deadline) {
-        String key = region + "|" + product;
+    private List<String> instances(InfrastructureCloudMetadataService cloud, String provider, String region,
+                                   String product, long deadline) {
+        String key = provider + "|" + region + "|" + product;
         Instances cached = instanceCache.get(key);
         if (cached != null && cached.expiresAt > System.currentTimeMillis()) {
             return cached.ids;
@@ -178,7 +217,7 @@ public class InfrastructureCloudTopicLocator {
         args.put("offset", 0);
         List<String> ids = Collections.emptyList();
         try {
-            Map<String, Object> result = cloud.query("aliyun", product, "instances", args);
+            Map<String, Object> result = cloud.query(provider, product, "instances", args);
             if (result.get("code") == null && !InfrastructureResourceCloudDetailService.hasErrorEnvelope(result)) {
                 ids = collectInstanceIds(result.get("result"));
             }
@@ -190,14 +229,14 @@ public class InfrastructureCloudTopicLocator {
     }
 
     /** 命中判定用 detail 直接问（1 实例 1 次调用），不拉全量清单。 */
-    private Map<String, Object> tryOne(InfrastructureCloudMetadataService cloud, String region, String product,
-                                       String instanceId, String name, String operation) {
+    private Map<String, Object> tryOne(InfrastructureCloudMetadataService cloud, String provider, String region,
+                                       String product, String instanceId, String name, String operation) {
         Map<String, Object> args = new LinkedHashMap<String, Object>();
         args.put("region", region);
         args.put("instanceId", instanceId);
         args.put("consumer-detail".equals(operation) ? "groupId" : "topic", name);
         try {
-            Map<String, Object> result = cloud.query("aliyun", product, operation, args);
+            Map<String, Object> result = cloud.query(provider, product, operation, args);
             if (result.get("code") != null || result.get("available") == Boolean.FALSE) {
                 return null;
             }
@@ -218,12 +257,12 @@ public class InfrastructureCloudTopicLocator {
         }
     }
 
-    private static Map<String, Object> success(Map<String, Object> hit, String region, String product,
-                                               String topic, int scanned, long started) {
+    private static Map<String, Object> success(Map<String, Object> hit, String provider, String region,
+                                               String product, String topic, int scanned, long started) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("topic", topic);
         out.put("found", Boolean.TRUE);
-        out.put("provider", "aliyun");
+        out.put("provider", provider);
         out.put("product", product);
         out.put("region", region);
         out.put("instanceId", hit.get("instanceId"));
