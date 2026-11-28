@@ -204,6 +204,7 @@ const sourcesOf = (list) => list.map((s) => ({
   instanceName: s.instanceName ?? null, scanStatus: s.scanStatus || null,
   errorCode: s.errorCode ?? null, lastAttemptAt: s.lastAttemptAt || null,
   consecutiveFailures: s.consecutiveFailures ?? null,
+  sourceId: s.sourceId ?? null,
 }));
 
 test('不适用：产品无连通验证器 → 连通段 na（不参与分母）', () => {
@@ -318,4 +319,15 @@ test('连续失败次数透传：扫描行保留 consecutiveFailures，成功来
   assert.equal(rmq.matched?.consecutiveFailures, 4288, '连续失败计数必须能到达行');
   const ok = scanContextOf({ productType: 'MYSQL', environment: 'qa', instanceName: 'qa-db' }, sources);
   assert.equal(ok.matched?.consecutiveFailures, 0, '正常来源为 0，不能把 0 当成缺失');
+});
+
+/* ── 2026-11-28：扫描失败的行走「处置」要能拿到 sourceId。
+      没有 sourceId 就只能在连接中心手动翻，等于没有干预入口。 ─────────── */
+test('来源行保留 sourceId，供「处置」深链到接入与规则', () => {
+  const src = sourcesOf([
+    { productType: 'ROCKETMQ', environment: 'prod', instanceName: 'rmq-prod',
+      scanStatus: 'FAILED', errorCode: 'SOURCE_TIMEOUT', sourceId: 'abc123' },
+  ]);
+  const ctx = scanContextOf({ productType: 'ROCKETMQ', environment: 'prod', instanceName: 'rmq-prod' }, src);
+  assert.equal(ctx.matched?.sourceId, 'abc123', 'sourceId 必须透传到行（处置入口依赖它）');
 });

@@ -52,6 +52,8 @@ export interface ConnectionLike {
 }
 
 export interface ScanLike {
+  /** 来源目录里的 sourceId（2026-11-28）：用于「去处置」深链到该来源。 */
+  sourceId?: string | null;
   scanStatus?: string | null;
   errorCode?: string | null;
   lastAttemptAt?: string | null;

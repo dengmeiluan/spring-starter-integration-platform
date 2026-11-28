@@ -320,8 +320,8 @@ export const RESOURCE_CATALOG_STATS_MOCK = {
     logicalCount: ALL_RESOURCES.filter((row) => row.productType === product && row.structureStatus === status).length,
   }))).filter((entry) => entry.logicalCount > 0),
   sourceCounts: [
-    { sourceId: 'meta-catalog', sourceLabel: '元数据目录（PG）', logicalCount: 11 },
-    { sourceId: 'nacos-qa', sourceLabel: 'Nacos · qa 声明', logicalCount: 4 },
+    { sourceId: 'meta-catalog', sourceLabel: 'MYSQL · qa · meta-catalog', logicalCount: 11 },
+    { sourceId: 'nacos-qa', sourceLabel: 'ROCKETMQ · qa · nacos-qa', logicalCount: 4 },
   ],
 };
 
@@ -330,7 +330,7 @@ export const RESOURCE_SOURCES_MOCK = {
   sources: [
     {
       sourceId: 'meta-catalog',
-      sourceLabel: '元数据目录（PG）',
+      sourceLabel: 'MYSQL · qa · qa-nacos-mysql-3',
       scanStatus: 'SUCCESS',
       lastSuccessAt: at(-10 * MIN),
       priority: 10,
@@ -345,7 +345,7 @@ export const RESOURCE_SOURCES_MOCK = {
     },
     {
       sourceId: 'nacos-qa',
-      sourceLabel: 'Nacos · qa 声明',
+      sourceLabel: 'ROCKETMQ · qa · qa-nacos-rocketmq-1',
       scanStatus: 'PARTIAL',
       lastSuccessAt: at(-40 * MIN),
       priority: 20,
@@ -362,7 +362,7 @@ export const RESOURCE_SOURCES_MOCK = {
       sourceId: 'self-hosted-kafka',
       scanStatus: 'SUCCESS',
       lastSuccessAt: at(-2 * HOUR),
-      sourceLabel: '自建 Kafka 集群',
+      sourceLabel: 'KAFKA · prd · prd-self_hosted-kafka-1',
       priority: 30,
       itemCount: 6,
       keywordFields: ['resourceName', 'clusterAlias'],
@@ -376,8 +376,10 @@ export const RESOURCE_SOURCES_MOCK = {
     {
       sourceId: 'aliyun-catalog',
       scanStatus: 'FAILED',
+      errorCode: 'SOURCE_UNREACHABLE',
+      consecutiveFailures: 4275,
       lastSuccessAt: null,
-      sourceLabel: '阿里云资源目录',
+      sourceLabel: 'ELASTICSEARCH · prd · prd-self_hosted-elasticsearch-1',
       priority: 40,
       itemCount: 8,
       keywordFields: ['resourceName', 'instanceName', 'schemaName'],

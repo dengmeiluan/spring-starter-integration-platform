@@ -11,7 +11,7 @@
  * 纪律：null≠0≠失败；SOURCE_DISABLED（未启用）灰色单列；生产连接不主动探测。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Result, Select, Skeleton, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Input, Result, Select, Skeleton, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import PageFamilyTabs from '../components/PageFamilyTabs';
@@ -28,6 +28,7 @@ import { useColumnWidths } from '../hooks/useColumnWidths';
 import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../features/resource-locator/panelTableView.ts';
 import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { yieldedRowWidths } from '../utils/panelColumnYield';
+import { buildSourcesUrl } from './crossModuleNav';
 import { formatDateTime } from '../utils/datetime';
 import {
   STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, scanContextOf, summarizeStages, toPipelineRow, userListCounts,
@@ -70,7 +71,7 @@ const triageTone = (key: TriageKey): SemanticTagTone => (
         : 'neutral'
 );
 
-interface ScanSource { scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; consecutiveFailures?: number | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
+interface ScanSource { sourceId?: string | null; scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; consecutiveFailures?: number | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
 
 /** 来源条目 → 匹配键（显式字段优先；缺省时拆 sourceLabel「产品 · 环境 · 实例」）。 */
 const sourceKeys = (label: string, raw: { productType?: string | null; environment?: string | null; instanceName?: string | null }): ScanSource & { productType: string; environment: string; instanceName: string } => {
@@ -192,6 +193,7 @@ const PipelinePage: React.FC = () => {
         ...sourceKeys(String(s.sourceLabel || ''), {
           productType: s.productType, environment: s.environment, instanceName: s.instanceName,
         }),
+        sourceId: s.sourceId,
         scanStatus: s.scanStatus, errorCode: s.errorCode, lastAttemptAt: s.lastAttemptAt,
         consecutiveFailures: s.consecutiveFailures,
       }));
@@ -433,11 +435,31 @@ const PipelinePage: React.FC = () => {
       title: '动作',
       key: 'actions',
       width: 120,
-      render: (_: unknown, row: PipelineRow) => (
-        <Button type="link" size="small" onClick={() => navigate('#/connections')} title={`到连接中心查看 ${row.name}`}>
-          连接中心
-        </Button>
-      ),
+      render: (_: unknown, row: PipelineRow) => {
+        // 2026-11-28：扫描失败/持续失败的行，处置入口应直达**该来源**，而不是把用户
+        // 丢回连接中心自己找。sourceId 来自来源目录（scan 上下文已有）。
+        const sourceId = row.scan?.sourceId;
+        // 扫描侧有任何非成功迹象就给处置入口（fail/warn 都算）；判据取扫描段，
+        // 不取归属资源段——「零资源」是归属问题，去来源页看不出来。
+        const scanStatus = String(row.scan?.scanStatus || '').toUpperCase();
+        const failed = row.stages.resource.status === 'fail'
+          || row.stages.resource.status === 'warn'
+          || (!!row.scan?.errorCode)
+          || scanStatus === 'FAILED' || scanStatus === 'PARTIAL';
+        return (
+          <Space size={0}>
+            <Button type="link" size="small" onClick={() => navigate('#/connections')} title={`到连接中心查看 ${row.name}`}>
+              连接中心
+            </Button>
+            {failed && sourceId ? (
+              <Button type="link" size="small" onClick={() => navigate(buildSourcesUrl(sourceId))}
+                title="到「接入与规则」定位这条扫描来源">
+                处置
+              </Button>
+            ) : null}
+          </Space>
+        );
+      },
     },
   ];
 
