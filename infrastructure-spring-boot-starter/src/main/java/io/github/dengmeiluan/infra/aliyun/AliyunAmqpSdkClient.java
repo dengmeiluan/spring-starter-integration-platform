@@ -51,6 +51,12 @@ public final class AliyunAmqpSdkClient {
     }
 
     public String listQueues(String instanceId, String virtualHost, int maxResults) throws Exception {
+        return listQueues(instanceId, virtualHost, maxResults, null);
+    }
+
+    /** NextToken 分页（2026-11-28）：生产实例队列 >200，不传 token 只看得到首 100。 */
+    public String listQueues(String instanceId, String virtualHost, int maxResults, String nextToken)
+            throws Exception {
         ListQueuesRequest request = new ListQueuesRequest();
         request.setProtocol(ProtocolType.HTTPS);
         request.setSysEndpoint(endpoint);
@@ -59,6 +65,9 @@ public final class AliyunAmqpSdkClient {
             request.setVirtualHost(virtualHost);
         }
         request.setMaxResults(maxResults);
+        if (nextToken != null && !nextToken.isEmpty()) {
+            request.setNextToken(nextToken);
+        }
         ListQueuesResponse response = client.getAcsResponse(request);
         return mapper.writeValueAsString(response);
     }

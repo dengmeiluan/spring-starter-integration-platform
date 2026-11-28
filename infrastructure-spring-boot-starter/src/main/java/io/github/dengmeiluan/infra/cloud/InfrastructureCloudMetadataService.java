@@ -133,7 +133,7 @@ public class InfrastructureCloudMetadataService {
         try {
             result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"),
                     str(args, "topic"), str(args, "groupId"), workspace, namespace,
-                    deploymentId, jobId, limit, offset, credential);
+                    deploymentId, jobId, str(args, "nextToken"), limit, offset, credential);
         } catch (Exception e) {
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_API_FAILED");
@@ -147,7 +147,7 @@ public class InfrastructureCloudMetadataService {
     private Object dispatch(String provider, String product, String operation, String region,
                             String instanceId, String virtualHost, String topic, String groupId,
                             String workspace, String namespace, String deploymentId, String jobId,
-                            int limit, int offset,
+                            String nextToken, int limit, int offset,
                             InfrastructureCloudApiProperties.Credential credential) throws Exception {
         if (PROVIDER_ALIYUN.equals(provider)) {
             if ("VERVERICA".equals(product)) {
@@ -186,7 +186,7 @@ public class InfrastructureCloudMetadataService {
                 if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit));
                 // 2026-11-28 生产实测：AMQP ListQueues 强制要求 VirtualHost（缺 = MissingVirtualHost），
                 // 而资源级 cloud-detail 只有实例与队列名、没有 vhost 入参——默认 "/"（AMQP 的默认 vhost）。
-                if ("queues".equals(operation)) return parse(client.listQueues(id, vhostOrDefault(virtualHost), limit));
+                if ("queues".equals(operation)) return parse(client.listQueues(id, vhostOrDefault(virtualHost), limit, nextToken));
             }
             if ("ONS".equals(product)) {
                 AliyunOnsSdkClient client = new AliyunOnsSdkClient(

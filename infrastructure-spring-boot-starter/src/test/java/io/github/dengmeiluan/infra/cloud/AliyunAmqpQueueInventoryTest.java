@@ -88,4 +88,69 @@ class AliyunAmqpQueueInventoryTest {
         assertTrue(inventory(false).listQueues("prod", "cn-shanghai", "amqp-cn-zvp2ct6pk004", "/").isEmpty(),
                 "云凭据未配置时必须是空列表（不能写幻行）");
     }
+
+    /**
+     * 2026-11-28 生产实证：实例队列 >200，MaxResults 上限 100 且带 nextToken——
+     * 只取首 100 会静默丢后段。翻页必须真发出下一 token 请求。
+     */
+    @Test
+    void paginatesThroughNextToken() {
+        InfrastructureCloudApiProperties props = new InfrastructureCloudApiProperties();
+        props.getAliyun().getTest().setEnabled(true);
+        props.getAliyun().getTest().setAccessKeyId("ak");
+        props.getAliyun().getTest().setAccessKeySecret("sk");
+        final int[] calls = {0};
+        InfrastructureCloudMetadataService cloud =
+                new InfrastructureCloudMetadataService(props, new ObjectMapper()) {
+                    @Override
+                    public Map<String, Object> query(String provider, String product, String operation,
+                                                     Map<String, Object> args) {
+                        calls[0]++;
+                        String token = args.get("nextToken") == null ? null : String.valueOf(args.get("nextToken"));
+                        int start = token == null ? 0 : 100;
+                        int end = token == null ? 100 : 150;
+                        java.util.List<Map<String, Object>> queues = new java.util.ArrayList<Map<String, Object>>();
+                        for (int i = start; i < end; i++) {
+                            Map<String, Object> q = new LinkedHashMap<String, Object>();
+                            q.put("name", "q" + i);
+                            q.put("ownerId", "1");
+                            q.put("vhostName", "/");
+                            queues.add(q);
+                        }
+                        Map<String, Object> data = new LinkedHashMap<String, Object>();
+                        data.put("queues", queues);
+                        if (token == null) {
+                            data.put("nextToken", "TOKEN-1");
+                        }
+                        Map<String, Object> inner = new LinkedHashMap<String, Object>();
+                        inner.put("data", data);
+                        Map<String, Object> out = new LinkedHashMap<String, Object>();
+                        out.put("available", Boolean.TRUE);
+                        out.put("result", inner);
+                        return out;
+                    }
+                };
+        DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+        factory.registerSingleton("cloud", cloud);
+        AliyunAmqpQueueInventory inv = new AliyunAmqpQueueInventory(factory.getBeanProvider(
+                InfrastructureCloudMetadataService.class));
+        List<String> names = inv.listQueues("prod", "cn-shanghai", "amqp-cn-zvp2ct6pk004", "/");
+        assertEquals(150, names.size(), "两页（100+50）必须都取到；单页只有 100");
+        assertEquals(2, calls[0], "必须真的发了第二页请求");
+    }
+
+    @Test
+    void extractNextTokenReadsDataEnvelope() {
+        AliyunAmqpQueueInventory inv = inventory(false);
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("nextToken", "ABC");
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("data", data);
+        assertEquals("ABC", inv.extractNextToken(root));
+        // 空/缺失 → null（视为最后一页）
+        Map<String, Object> empty = new LinkedHashMap<String, Object>();
+        empty.put("data", new LinkedHashMap<String, Object>());
+        assertNull(inv.extractNextToken(empty));
+        assertNull(inv.extractNextToken(null));
+    }
 }

@@ -38,7 +38,7 @@ class CloudMetadataVhostDefaultTest {
     @Test
     void sdkCallsRouteThroughTheDefault() throws Exception {
         String src = new String(Files.readAllBytes(SERVICE), StandardCharsets.UTF_8);
-        assertTrue(src.contains("client.listQueues(id, vhostOrDefault(virtualHost), limit)"),
+        assertTrue(src.contains("client.listQueues(id, vhostOrDefault(virtualHost), limit"),
                 "AMQP queues 必须用 vhostOrDefault，否则生产回 MissingVirtualHost");
         assertTrue(src.contains("describeTrabbitServerlessQueues(id, vhostOrDefault(virtualHost)"),
                 "TRABBIT queues 必须用 vhostOrDefault");

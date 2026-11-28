@@ -31,6 +31,8 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
 
     private static final Logger log = LoggerFactory.getLogger(AliyunAmqpQueueInventory.class);
     private static final int PAGE_LIMIT = 100;
+    /** 官方 MaxResults 上限就是 100（传 200 回 InvalidMaxResults），故只能翻页。 */
+    private static final int MAX_PAGES = 20;
     private static final int MAX_NAME_LENGTH = 256;
     private static final String DEFAULT_VHOST = "/";
 
@@ -59,21 +61,64 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
         // 生产实例的 AK 可能只配在 test 域。若按环境选中的域未配置而另一域已配置，
         // 有界回退到已配置域（不跨域猜测两套不同凭据的场景），并记日志留痕实际用的域。
         String domain = credentialDomain(cloud, environment);
-        List<String> names = queryQueues(cloud, domain, environment, region, instanceId, vhost);
-        if (names == null) {
+        PageResult first = queryQueues(cloud, domain, environment, region, instanceId, vhost);
+        if (first == null) {
             String alternate = alternateConfiguredDomain(cloud, domain);
             if (alternate != null) {
                 log.info("[AMQP-QUEUE] domain unconfigured, fallback domain={} env={} instance={}",
                         alternate, environment, instanceId);
-                names = queryQueues(cloud, alternate, environment, region, instanceId, vhost);
+                first = queryQueues(cloud, alternate, environment, region, instanceId, vhost);
             }
         }
-        return names == null ? Collections.emptyList() : names;
+        return first == null ? Collections.<String>emptyList() : first.names;
     }
 
-    /** 返回 null 表示「该域未配置」需要回退；空列表表示域已配置但确实没有队列（不触发回退）。 */
-    private List<String> queryQueues(InfrastructureCloudMetadataService cloud, String domain,
-                                     String environment, String region, String instanceId, String vhost) {
+    /**
+     * 全量队列（有界翻页）。返回 {@code null} 仅表示「该域未配置」（需回退）；调用失败/确实无队列
+     * 返回空 PageResult（不触发回退，因为不是配置问题）。
+     */
+    private PageResult queryQueues(InfrastructureCloudMetadataService cloud, String domain,
+                                   String environment, String region, String instanceId, String vhost) {
+        // 2026-11-28 生产实证：单实例队列 >200，MaxResults 上限 100 且带 nextToken——
+        // 只取首 100 会静默丢掉后段。有界翻页（100×20=2000 上限）。
+        Set<String> all = new LinkedHashSet<String>();
+        String nextToken = null;
+        for (int page = 0; page < MAX_PAGES; page++) {
+            PageResult pageResult = queryPage(cloud, domain, environment, region, instanceId, vhost, nextToken);
+            if (pageResult == null) {
+                return null;
+            }
+            if (pageResult.unavailable) {
+                return new PageResult(new ArrayList<String>(all), null, true);
+            }
+            all.addAll(pageResult.names);
+            if (pageResult.nextToken == null || pageResult.names.size() < PAGE_LIMIT) {
+                return new PageResult(new ArrayList<String>(all), null, false);
+            }
+            nextToken = pageResult.nextToken;
+        }
+        log.info("[AMQP-QUEUE] pagination capped at {} pages ({} queues) env={} instance={}",
+                MAX_PAGES, all.size(), environment, instanceId);
+        return new PageResult(new ArrayList<String>(all), null, false);
+    }
+
+    /** 单页结果；names + 下一页 token（null 表示没有下一页）+ 是否调用失败。 */
+    private static final class PageResult {
+        final List<String> names;
+        final String nextToken;
+        final boolean unavailable;
+
+        PageResult(List<String> names, String nextToken, boolean unavailable) {
+            this.names = names;
+            this.nextToken = nextToken;
+            this.unavailable = unavailable;
+        }
+    }
+
+    /** 单页；返回 null 表示该域未配置（需回退）。 */
+    private PageResult queryPage(InfrastructureCloudMetadataService cloud, String domain,
+                                String environment, String region, String instanceId, String vhost,
+                                String nextToken) {
         try {
             java.util.Map<String, Object> args = new java.util.LinkedHashMap<String, Object>();
             args.put("region", region.trim());
@@ -82,9 +127,12 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
             args.put("environment", domain);
             args.put("limit", PAGE_LIMIT);
             args.put("offset", 0);
+            if (nextToken != null && !nextToken.isEmpty()) {
+                args.put("nextToken", nextToken);
+            }
             java.util.Map<String, Object> out = cloud.query("aliyun", "AMQP", "queues", args);
             if (out == null) {
-                return Collections.emptyList();
+                return new PageResult(Collections.<String>emptyList(), null, true);
             }
             if ("CLOUD_API_NOT_CONFIGURED".equals(out.get("code"))) {
                 return null;
@@ -92,14 +140,38 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
             if (!Boolean.TRUE.equals(out.get("available")) || out.get("code") != null) {
                 log.info("[AMQP-QUEUE] cloud-api unavailable code={} env={} instance={}",
                         out.get("code"), environment, instanceId);
-                return Collections.emptyList();
+                return new PageResult(Collections.<String>emptyList(), null, true);
             }
-            return extractQueueNames(out.get("result"));
+            Object result = out.get("result");
+            return new PageResult(extractQueueNames(result), extractNextToken(result), false);
         } catch (RuntimeException failure) {
             log.warn("[AMQP-QUEUE] enumeration failed env={} instance={} msg={}",
                     environment, instanceId, failure.getMessage());
-            return Collections.emptyList();
+            return new PageResult(Collections.<String>emptyList(), null, true);
         }
+    }
+
+    /** 取 data.nextToken（官方 SDK 响应结构 {@code {data:{nextToken,queues[]}}}）。 */
+    String extractNextToken(Object result) {
+        if (result == null) {
+            return null;
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.valueToTree(result);
+        } catch (IllegalArgumentException failure) {
+            return null;
+        }
+        JsonNode node = root;
+        if (node.has("data")) {
+            node = node.get("data");
+        }
+        if (node.has("nextToken")) {
+            JsonNode token = node.get("nextToken");
+            return token != null && token.isTextual() && !token.asText().isEmpty()
+                    ? token.asText() : null;
+        }
+        return null;
     }
 
     /** 环境 → 凭据域（与 InfrastructureCloudApiProperties.DomainHolder.forEnvironment 同口径）。 */
