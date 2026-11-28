@@ -28,6 +28,10 @@ import java.util.Set;
 public class InfrastructureResourceScanScheduler {
     private static final Logger log = LoggerFactory.getLogger(
             InfrastructureResourceScanScheduler.class);
+    /** 待扫派发明细专用 logger（与调度器自身日志口径分离，见 dispatch 处注释）。 */
+    private static final Logger PENDING_LOG =
+            LoggerFactory.getLogger("io.github.dengmeiluan.infra.catalog.ScanPending");
+
     private static final List<String> NON_PRODUCTION_ENVIRONMENTS =
             Collections.unmodifiableList(Arrays.asList("dev", "qa", "uat"));
 
@@ -334,13 +338,14 @@ public class InfrastructureResourceScanScheduler {
                         pending, round);
             }
         }
-        // 2026-11-28：本轮待扫清单按 provider 汇总——排查「发现到却不入库」时，
-        // 一眼看出该 provider 是否根本没进 pending。
+        // 2026-11-28：本轮待扫清单按 provider 汇总。本类既有纪律是「正常轮次只发 WARN」
+        // （既有用例按本 logger 抓全部级别并断言 allMatch(WARN)），故走独立 logger，
+        // 不污染调度器自身的日志口径。
         java.util.Map<String, Integer> pendingByProvider = new java.util.LinkedHashMap<>();
         for (PendingScan task : pending) {
             pendingByProvider.merge(String.valueOf(task.providerType), 1, Integer::sum);
         }
-        log.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
+        PENDING_LOG.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
         dispatchScans(pending, bypassReuseCaches);
         retireOrphanRegistrations(round);
     }
@@ -448,15 +453,16 @@ public class InfrastructureResourceScanScheduler {
                     if (providerType == InfrastructureProviderType.ALIYUN) {
                         // 2026-11-28：云来源盘点是「发现到但从不落库」的排查现场——
                         // 被退避挡掉必须留痕，否则表现为「发现了、没扫、也没错误」。
-                        log.info("[SCAN-PENDING] skip backoff provider=ALIYUN product={} env={} "
-                                        + "instance={} sourceKey={}", productType, scope.getEnvironment(),
-                                source.getInstanceId(), source.getSourceKey());
+                        // 安全纪律：sourceKey 是坐标摘要，不得进日志（既有用例锁死）。
+                        log.warn("[SCAN-PENDING] skip backoff provider=ALIYUN product={} env={} "
+                                        + "instance={}", productType, scope.getEnvironment(),
+                                source.getInstanceId());
                     }
                     continue;
                 }
                 if (!safeSource(source, scope, providerType, productType)) {
                     if (providerType == InfrastructureProviderType.ALIYUN) {
-                        log.warn("[SCAN-PENDING] skip unsafe provider=ALIYUN product={} env={} "
+                        PENDING_LOG.warn("[SCAN-PENDING] skip unsafe provider=ALIYUN product={} env={} "
                                         + "sourceEnv={} instance={}", productType, scope.getEnvironment(),
                                 source.getEnvironment(), source.getInstanceId());
                     }
