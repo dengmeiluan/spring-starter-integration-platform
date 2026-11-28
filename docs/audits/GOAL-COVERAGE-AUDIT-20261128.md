@@ -106,3 +106,15 @@ carrierInstanceId=amqp-zpqokqwp` 且 `QueueInfoList` 含真实队列。
 
 **门禁**：`AliyunAmqpQueueInventoryTest.paginatesThroughNextToken`（100+50 两页必须取到 150，且确证发了第二页）、
 `extractNextTokenReadsDataEnvelope`。后端 4865/0。
+
+## 2026-11-28 20:27 当轮复跑（本轮改动的回归证据）
+
+| 门禁 | 结果 | 说明 |
+|---|---|---|
+| 后端全量单测 | **4871 / 0**（跳过 8） | 含本轮新增 `TencentDedicatedRabbitMqFallbackTest` 7、`RuntimeSourceMatchToggleTest` 6、AMQP/TDMQ 翻页用例 |
+| console 单测 | **2675 / 0**（跳过 1） | 含 `cloudLiveQueueParse.test.ts` 4 条 |
+| `tsc --noEmit` | 通过 | |
+| `verify:table-consistency` | **34/34** | 本轮改 `SourcesPage` 后复跑，表格语言未被破坏 |
+| 负控 | 两条都真红 | ① 规则表改回 `final` 快照 → `RuntimeSourceMatchToggleTest` 红；② 正常响应/鉴权错误 → 不得触发 TDMQ 兜底（测试内建） |
+
+发布：starter **2.0.335 → 2.0.338**（4 连发），宿主 `20261128202130`，进程 20:22 重启。
