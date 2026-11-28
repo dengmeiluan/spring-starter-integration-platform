@@ -3163,7 +3163,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             structureSignatureStore.save(source.getSourceKey(), structureSig,
                     cached.getFingerprintShaByKey(), cached.getFullScanAt());
         }
-        log.info("[DEEP-SCAN] structure signature cached sourceKey={} tables={} sig={}.. ttlSeconds={}",
+        // 2026-11-29：这里打的是「结构完整（有列+索引）的表数」，不是表总数。
+        // 只读账号无列权限时它会为 0 而表其实是全的（数据目录 2866 项）——旧措辞 tables=0
+        // 会被误读成「又丢表了」，故显式标注 completeTables。
+        log.info("[DEEP-SCAN] structure signature cached sourceKey={} completeTables={} sig={}.. ttlSeconds={}",
                 source.getSourceKey(), fingerprintShaByKey.size(),
                 structureSig.substring(0, 8), structureSkipTtlSeconds);
     }
