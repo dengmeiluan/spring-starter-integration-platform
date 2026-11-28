@@ -57,7 +57,13 @@ public class InfrastructureResourcePolicy {
                     InfrastructureProductType.RABBITMQ,
                     InfrastructureProductType.ELASTICSEARCH,
                     InfrastructureProductType.REDIS,
-                    InfrastructureProductType.MILVUS));
+                    InfrastructureProductType.MILVUS,
+                    // 2026-11-29：对象存储（OSS/COS）纳入 Nacos 连接授权面。
+                    // 此前该集合恒定 10 项，OSS 六条连接因此**没有任何允许位置**——
+                    // 扫描器装配了也永远不会被派发（/options.productTypes 只回 10 项，
+                    // /sources 无 OSS 源），表现为「资源恒 null」。可达性由端点探针验证，
+                    // 资源层只产 INSTANCE（桶）。
+                    InfrastructureProductType.OSS));
 
     private final InfrastructureModuleProperties properties;
     private final InfrastructureSelfHostedRocketMqProperties selfHostedProperties;

@@ -499,6 +499,35 @@ class InfrastructureResourcePolicyTest {
                 location.getProductType() == InfrastructureProductType.KAFKA));
     }
 
+    /**
+     * 2026-11-29：数据面来源必须覆盖 OSS（对象存储）。
+     *
+     * <p>生产事故：`NACOS_CONNECTION_PRODUCTS` 恒 10 项、没有 OSS → OSS 六条连接
+     * 没有任何允许位置 → 扫描器装配了也永不派发，`/options.productTypes` 只回 10 项，
+     * 资源恒 null。`sourceLabel` 层面看不出来（连接目录里 OSS 正常列出），
+     * 只有「允许位置」这一层才是真闸门。</p>
+     */
+    @Test
+    void dataPlaneLocationsCoverObjectStorage() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.setGroups(Collections.singletonList("public"));
+        properties.setNacosDataPlaneInstances(Collections.singletonMap(
+                "tencent-qa", dataPlaneRegistration("qa", "mse-a1b2c3d4", "qa")));
+
+        Set<InfrastructureProductType> products = policy.registeredLocations().stream()
+                .filter(location -> location.getProviderType() == InfrastructureProviderType.NACOS)
+                .map(InfrastructureAllowedLocation::getProductType)
+                .collect(java.util.stream.Collectors.toSet());
+
+        assertTrue(products.contains(InfrastructureProductType.OSS),
+                "OSS 必须在数据面允许位置里，否则扫描器永远不会被派发（资源恒 null）");
+        for (InfrastructureProductType required : new InfrastructureProductType[]{
+                InfrastructureProductType.MYSQL, InfrastructureProductType.KAFKA,
+                InfrastructureProductType.REDIS, InfrastructureProductType.MILVUS}) {
+            assertTrue(products.contains(required), required + " 不得从允许位置消失");
+        }
+    }
+
     @Test
     void dataPlaneWildcardGroupRemainsScopedToRegisteredInstanceAndNamespace() {
         selfHostedProperties.setClusters(Collections.emptyMap());
