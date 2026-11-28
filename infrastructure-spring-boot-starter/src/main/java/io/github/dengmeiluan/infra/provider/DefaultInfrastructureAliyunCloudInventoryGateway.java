@@ -119,8 +119,11 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                                     "",
                                     attributes));
                         }
-                    } catch (Exception ignored) {
-                        // 5.0 权限/网络不可得时保持 4.0 结果，不把整轮盘点打成失败
+                    } catch (Exception exception) {
+                        // 5.0 权限/网络不可得时保持 4.0 结果，不把整轮盘点打成失败；
+                        // 但必须留痕——此前静默吞掉导致「有 6 个 5.0 实例却盘点 0」无从排查。
+                        log.warn("[ALIYUN-INVENTORY] ROCKETMQ5 枚举失败，仅保留 ONS 结果: {}",
+                                exception.toString());
                     }
                     return merged;
                 });
@@ -153,8 +156,13 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
     private List<CloudInfrastructureInstance> amqpInstances(
             AliyunCredentialDomain domain, String region) {
         try {
-            return parseAmqpInstances(amqpClient(domain, region).listInstances(pageSize()));
+            String json = amqpClient(domain, region).listInstances(pageSize());
+            List<CloudInfrastructureInstance> parsed = parseAmqpInstances(json);
+            log.info("[ALIYUN-INVENTORY] AMQP instances parsed={} jsonLength={}", parsed.size(),
+                    json == null ? -1 : json.length());
+            return parsed;
         } catch (Exception exception) {
+            log.warn("[ALIYUN-INVENTORY] AMQP instances 读取失败: {}", exception.toString());
             throw error(InfrastructureCatalogErrorCode.SOURCE_UNREACHABLE);
         }
     }
