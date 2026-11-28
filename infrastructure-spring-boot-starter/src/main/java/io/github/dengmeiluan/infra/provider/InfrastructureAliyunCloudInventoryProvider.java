@@ -388,16 +388,31 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         }
     }
 
-    private static boolean productionAllowed(
+    /**
+     * 生产环境是否允许该产品参与云盘点（2026-11-28 修正）。
+     *
+     * <p>此前只认 {@code production-enabled} + {@code production-products}（默认仅
+     * RDS/POLARDB），**完全不看 {@code production-observation-*} 白名单**。而调度器与
+     * {@link InfrastructureResourcePolicy} 用的是 observation 口径（默认开、产品白名单含
+     * ROCKETMQ/RABBITMQ/KAFKA）——两边判据不一致，导致「生产观察开着、云来源也登记了，
+     * 但盘点永远发现不到」（线上日志只有 NACOS-DISCOVERY，没有 ALIYUN）。</p>
+     *
+     * <p>现在与策略同口径：observation 白名单命中 或 legacy 的 production 白名单命中。</p>
+     */
+    static boolean productionAllowed(
             InfrastructureModuleProperties.ResourceCatalog catalog,
             String environment,
             InfrastructureProductType productType) {
         if (!"prod".equals(environment)) {
             return true;
         }
-        return catalog.isProductionEnabled()
+        String name = productType.name();
+        return (catalog.isProductionObservationEnabled()
+                && catalog.getProductionObservationProducts() != null
+                && catalog.getProductionObservationProducts().contains(name))
+                || (catalog.isProductionEnabled()
                 && catalog.getProductionProducts() != null
-                && catalog.getProductionProducts().contains(productType.name());
+                && catalog.getProductionProducts().contains(name));
     }
 
     private static boolean matchesProvider(InfrastructureScanScope scope) {
