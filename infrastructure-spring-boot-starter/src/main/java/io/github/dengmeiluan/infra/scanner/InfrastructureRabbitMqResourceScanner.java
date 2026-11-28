@@ -279,8 +279,9 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                             + "sourceKey={}", host, source.getSourceKey());
                                     return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
                                 }
+                                String cloudRegion = cloudRegionForCall(source.getRegionId(), host);
                                 List<String> cloudQueues = cloudInventory.listQueues(
-                                        source.getEnvironment(), source.getRegionId(),
+                                        source.getEnvironment(), cloudRegion,
                                         cloudInstanceId, fields.get("virtualHost"));
                                 log.info("[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues={} "
                                                 + "sourceKey={} host={} cloudInstance={} (registryInstance={})",
@@ -298,9 +299,8 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                 Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
                                 carrier.put("carrierProvider", cloudInventoryProviderTag(cloudInventory));
                                 carrier.put("carrierInstanceId", cloudInstanceId);
-                                String carrierRegion = cloudRegionFromHost(host);
-                                if (hasText(carrierRegion)) {
-                                    carrier.put("carrierRegionId", carrierRegion);
+                                if (hasText(cloudRegion)) {
+                                    carrier.put("carrierRegionId", cloudRegion);
                                 }
                                 appendStrings(resources, identities,
                                         InfrastructureResourceType.QUEUE, cloudQueues, carrier);
@@ -502,6 +502,60 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         java.util.regex.Matcher matcher = java.util.regex.Pattern
                 .compile("^(cn-[a-z]+)(?=-\\d)").matcher(tail);
         return matcher.find() ? matcher.group(1) : null;
+    }
+
+    /**
+     * 腾讯 TDMQ RabbitMQ 主机里的**地域短码 → 完整地域 id**(2026-11-28 生产实证)。
+     *
+     * <p>主机形如 {@code amqp-<实例码>-<地域短码>-<后缀>.amqp.tencenttdmq.com};短码
+     * 不能直接当 region 传给腾讯 OpenAPI(实测 {@code sh} → {@code InvalidParameterValue}),
+     * 必须换算成 {@code ap-shanghai} 这类完整地域。连接登记的地域是**配置中心**的
+     * {@code cn-shanghai}(阿里云口径),对腾讯 API 非法——这正是「专享版 RabbitMQ 队列恒 0」的另一半根因。
+     * 未收录的短码返回 null(退回登记地域,由云侧如实报错,不猜测)。</p>
+     */
+    static String tencentRegionFromHost(String host) {
+        if (!hasText(host)) {
+            return null;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        if (!value.contains(".amqp.tencenttdmq.com") && !value.startsWith("amqp-")
+                && !value.startsWith("amqps-")) {
+            return null;
+        }
+        String head = value.contains(".") ? value.substring(0, value.indexOf('.')) : value;
+        String[] parts = head.split("-");
+        // 需要 amqp-<码>-<地域>-...:parts[0]=amqp、parts[1]=实例码、parts[2]=地域短码。
+        if (parts.length < 3 || !(parts[0].equals("amqp") || parts[0].equals("amqps"))) {
+            return null;
+        }
+        return TENCENT_REGION_BY_CODE.get(parts[2]);
+    }
+
+    /** 腾讯云地域短码(主站/常用)→ 完整地域 id。只收录确定项,未收录返回 null。 */
+    private static final Map<String, String> TENCENT_REGION_BY_CODE = buildTencentRegionMap();
+
+    private static Map<String, String> buildTencentRegionMap() {
+        Map<String, String> map = new java.util.HashMap<String, String>();
+        map.put("sh", "ap-shanghai");
+        map.put("gz", "ap-guangzhou");
+        map.put("bj", "ap-beijing");
+        map.put("nj", "ap-nanjing");
+        map.put("cd", "ap-chengdu");
+        map.put("cq", "ap-chongqing");
+        map.put("hk", "ap-hongkong");
+        map.put("sg", "ap-singapore");
+        map.put("jp", "ap-tokyo");
+        map.put("kr", "ap-seoul");
+        return java.util.Collections.unmodifiableMap(map);
+    }
+
+    /** 云调用应使用的地域:优先主机推导(阿里云/腾讯各一套),否则退回连接登记地域。 */
+    static String cloudRegionForCall(String registryRegion, String host) {
+        String derived = cloudRegionFromHost(host);
+        if (!hasText(derived)) {
+            derived = tencentRegionFromHost(host);
+        }
+        return hasText(derived) ? derived : registryRegion;
     }
 
     private static boolean isTestEnvironment(String value) {

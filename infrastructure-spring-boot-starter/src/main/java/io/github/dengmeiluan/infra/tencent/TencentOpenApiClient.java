@@ -27,6 +27,8 @@ public final class TencentOpenApiClient {
     public static final String SERVICE_TROCKET = "trocket";
     public static final String SERVICE_TRABBIT = "trabbit";
     public static final String SERVICE_CKAFKA = "ckafka";
+    /** TDMQ 专享版(2020-02-17):DescribeRabbitMQQueues 能列 amqp-* 专享实例,Serverless API 看不到它们。 */
+    public static final String SERVICE_TDMQ = "tdmq";
 
     private static final int CONNECT_TIMEOUT_MS = 4000;
     private static final int READ_TIMEOUT_MS = 8000;
@@ -63,6 +65,11 @@ public final class TencentOpenApiClient {
                 "ckafka.tencentcloudapi.com", region);
     }
 
+    public static TencentOpenApiClient tdmq(String secretId, String secretKey, String region) {
+        return new TencentOpenApiClient(secretId, secretKey, SERVICE_TDMQ, "2020-02-17",
+                "tdmq.tencentcloudapi.com", region);
+    }
+
     public String describeTrocketConsumerGroups(String instanceId, int limit, int offset) throws IOException {
         return call("DescribeConsumerGroupList", json("InstanceId", instanceId, "Limit", limit, "Offset", offset));
     }
@@ -92,6 +99,22 @@ public final class TencentOpenApiClient {
     public String describeTrabbitServerlessVirtualHosts(String instanceId, int limit, int offset) throws IOException {
         return call("DescribeRabbitMQServerlessVirtualHost", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
+    /**
+     * TDMQ 专享版 RabbitMQ(amqp-*)队列列表(2026-11-28 生产实证)。
+     *
+     * <p>{@code trabbit}(Serverless)API 对专享实例一律回 "instance does not exist";
+     * 专享实例要走 {@code tdmq}(2020-02-17)的 {@code DescribeRabbitMQQueues},
+     * 响应用 {@code QueueInfoList[].QueueName}(与 Serverless 的 QueueName 键同名)。</p>
+     */
+    public String describeTdmqRabbitMqQueues(String instanceId, String virtualHost,
+                                             int limit, int offset) throws IOException {
+        String payload = "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + (virtualHost == null || virtualHost.isEmpty() ? ""
+                    : ",\"VirtualHost\":\"" + escape(virtualHost) + "\"")
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+        return call("DescribeRabbitMQQueues", payload);
     }
 
     public String describeTrocketTopic(String instanceId, String topic) throws IOException {
@@ -161,6 +184,14 @@ public final class TencentOpenApiClient {
 
     public String host() {
         return host;
+    }
+
+    public String service() {
+        return service;
+    }
+
+    public String version() {
+        return version;
     }
 
     private static String json(String k1, String v1, String k2, int v2, String k3, int v3) {

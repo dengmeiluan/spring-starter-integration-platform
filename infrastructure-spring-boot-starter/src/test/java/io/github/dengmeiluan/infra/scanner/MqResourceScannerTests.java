@@ -2174,11 +2174,45 @@ public final class MqResourceScannerTests {
                     "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
             assertEquals("cn-hangzhou", InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(
                     "amqp-cn-abc123.mq-amqp.cn-hangzhou-111111-a-internal.aliyuncs.com"));
-            // 腾讯 TDMQ 只有 sh 缩写，无 cn- 段 → 不写（null），避免写出错误地域
+            // 腾讯 TDMQ 只有 sh 缩写，无 cn- 段 → cloudRegionFromHost 不认（由 tencentRegionFromHost 换算）
             assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(
                     "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
             assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost("rabbit.example.invalid"));
             assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(null));
+        }
+
+        /**
+         * 2026-11-28 生产实证：腾讯 OpenAPI 不认短码 {@code sh}（回 InvalidParameterValue），
+         * 也不认登记地域 {@code cn-shanghai}（阿里云口径，回 X-TC-Region invalid）。
+         * 主机短码必须换算成 {@code ap-shanghai}，否则专享版 RabbitMQ 队列恒 0。
+         */
+        @Test
+        void tencentRegionIsMappedFromHostShortCode() {
+            assertEquals("ap-shanghai", InfrastructureRabbitMqResourceScanner.tencentRegionFromHost(
+                    "amqp-5xbxzjrj-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            assertEquals("ap-shanghai", InfrastructureRabbitMqResourceScanner.tencentRegionFromHost(
+                    "amqps-zpqokqwp-sh-x.amqp.tencenttdmq.com"));
+            assertEquals("ap-guangzhou", InfrastructureRabbitMqResourceScanner.tencentRegionFromHost(
+                    "amqp-abcdefgh-gz-x.amqp.tencenttdmq.com"));
+            // 阿里云 AMQP 主机不归此函数管（由 cloudRegionFromHost 处理）；未知短码/畸形 → null（不猜）
+            assertNull(InfrastructureRabbitMqResourceScanner.tencentRegionFromHost(
+                    "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
+            assertNull(InfrastructureRabbitMqResourceScanner.tencentRegionFromHost("amqp-abcdefgh-zz-x.amqp.tencenttdmq.com"));
+            assertNull(InfrastructureRabbitMqResourceScanner.tencentRegionFromHost("amqp-bare"));
+            assertNull(InfrastructureRabbitMqResourceScanner.tencentRegionFromHost(null));
+        }
+
+        @Test
+        void cloudRegionForCallPrefersHostOverRegistryRegion() {
+            // 阿里云：主机 cn-shanghai 优先于登记 cn-test
+            assertEquals("cn-shanghai", InfrastructureRabbitMqResourceScanner.cloudRegionForCall("cn-test",
+                    "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
+            // 腾讯：主机 sh → ap-shanghai（优先于登记 cn-shanghai）
+            assertEquals("ap-shanghai", InfrastructureRabbitMqResourceScanner.cloudRegionForCall("cn-shanghai",
+                    "amqp-5xbxzjrj-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            // 主机推导不出时退回登记地域（不静默丢成空）
+            assertEquals("cn-shanghai", InfrastructureRabbitMqResourceScanner.cloudRegionForCall("cn-shanghai",
+                    "rabbit.example.invalid"));
         }
 
         /**
@@ -2192,10 +2226,11 @@ public final class MqResourceScannerTests {
             RabbitMqCatalogDataPlane dataPlane = mock(RabbitMqCatalogDataPlane.class);
             io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudInventory =
                     mock(io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory.class);
-            // 云实例 id 必须来自主机首段（amqp-zpqokqwp），不是登记实例 mse-*
-            // 入参三项都钉死：环境随 source、实例取自主机首段、vhost 透传——防未来静默漂移。
+            // 云实例 id 必须来自主机首段（amqp-zpqokqwp），不是登记实例 mse-*；
+            // region 必须是主机短码换算的 ap-shanghai（登记地域 cn-shanghai 对腾讯 API 非法）。
+            // 入参四项都钉死：环境随 source、实例取自主机首段、vhost 透传、region 由主机推导——防未来静默漂移。
             // source(provider) 的默认环境是 dev（见 source() 构造），不是 uat。
-            when(cloudInventory.listQueues(eq("dev"), anyString(), eq("amqp-zpqokqwp"), eq("/")))
+            when(cloudInventory.listQueues(eq("dev"), eq("ap-shanghai"), eq("amqp-zpqokqwp"), eq("/")))
                     .thenReturn(Arrays.asList("order-created", "order-paid"));
             InfrastructureSource source = source(InfrastructureProviderType.NACOS);
             when(resolver.withResolvedConnection(any(), any())).thenAnswer(invocation -> {

@@ -29,7 +29,7 @@ function pluckArray(payload: unknown): Record<string, unknown>[] {
     if (!node || typeof node !== 'object' || depth > 6 || seen.has(node)) return [];
     seen.add(node);
     const obj = node as Record<string, unknown>;
-    for (const key of ['list', 'instanceVO', 'instances', 'topicVO', 'consumerVO', 'queues', 'Queues', 'QueueList', 'GroupList', 'TopicList', 'ConsumerList', 'Data', 'InstanceList']) {
+    for (const key of ['QueueInfoList', 'QueueInfo', 'list', 'instanceVO', 'instances', 'topicVO', 'consumerVO', 'queues', 'Queues', 'QueueList', 'GroupList', 'TopicList', 'ConsumerList', 'Data', 'InstanceList']) {
       const v = obj[key];
       if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') return v as Record<string, unknown>[];
     }
@@ -48,6 +48,18 @@ function pick(row: Record<string, unknown>, keys: string[]): string {
   for (const k of keys) {
     const v = row[k];
     if (v !== undefined && v !== null && String(v) !== '') return String(v);
+  }
+  return '';
+}
+
+/** TDMQ 把消费者数嵌在 ConsumerDetail.ConsumersNumber；顶层没有再取。 */
+function pickConsumerCount(row: Record<string, unknown>): string {
+  const flat = pick(row, ['consumers', 'consumerCount', 'Consumers', 'ConsumersNumber']);
+  if (flat) return flat;
+  const detail = row.ConsumerDetail;
+  if (detail && typeof detail === 'object') {
+    const n = (detail as Record<string, unknown>).ConsumersNumber;
+    if (n !== undefined && n !== null && String(n) !== '') return String(n);
   }
   return '';
 }
@@ -144,8 +156,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       setQueueRows(list.map((it, i) => ({
         key: pick(it, ['name', 'queueName', 'QueueName']) || `queue-${i}`,
         name: pick(it, ['name', 'queueName', 'QueueName']) || '(未命名)',
-        messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount']),
-        consumers: pick(it, ['consumers', 'consumerCount', 'Consumers']),
+        messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
+        consumers: pickConsumerCount(it),
       })).filter((r) => r.name !== '(未命名)'));
       return;
     }

@@ -248,7 +248,16 @@ public class InfrastructureCloudMetadataService {
                 if ("instances".equals(operation)) return parse(client.listTrabbitServerlessInstances(limit, offset));
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
-                if ("queues".equals(operation)) return parse(client.describeTrabbitServerlessQueues(id, vhostOrDefault(virtualHost), limit, offset));
+                if ("queues".equals(operation)) {
+                    Object serverless = parse(client.describeTrabbitServerlessQueues(id, vhostOrDefault(virtualHost), limit, offset));
+                    if (!instanceUnknown(serverless)) return serverless;
+                    // 专享版(amqp-*)实例:trabbit(Serverless)API 回 "instance does not exist"
+                    // (2026-11-28 生产实测)。改走 tdmq(2020-02-17)DescribeRabbitMQQueues,
+                    // 响应同为 QueueInfoList[].QueueName,调用方无感。
+                    TencentOpenApiClient tdmq = TencentOpenApiClient.tdmq(
+                            credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                    return parse(tdmq.describeTdmqRabbitMqQueues(id, vhostOrDefault(virtualHost), limit, offset));
+                }
                 if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, vhostOrDefault(virtualHost), limit, offset));
             }
             throw new IllegalArgumentException("tencent 不支持 product=" + product + " operation=" + operation);
@@ -309,6 +318,23 @@ public class InfrastructureCloudMetadataService {
     /** AMQP/TDMQ 的 vhost 缺省值：两家 OpenAPI 的 queues/consumers 都要求非空（默认 "/"）。 */
     static String vhostOrDefault(String virtualHost) {
         return virtualHost == null || virtualHost.trim().isEmpty() ? "/" : virtualHost.trim();
+    }
+
+    static boolean instanceUnknown(Object parsed) {
+        if (!(parsed instanceof Map)) {
+            return false;
+        }
+        Object response = ((Map<?, ?>) parsed).get("Response");
+        if (!(response instanceof Map)) {
+            return false;
+        }
+        Object error = ((Map<?, ?>) response).get("Error");
+        if (!(error instanceof Map)) {
+            return false;
+        }
+        Object message = ((Map<?, ?>) error).get("Message");
+        return message != null
+                && String.valueOf(message).toLowerCase(Locale.ROOT).contains("instance does not exist");
     }
 
     private static String str(Map<String, Object> args, String key) {
