@@ -2769,6 +2769,20 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   （按反引号精确匹配）。首轮发布即被它拦下（`refresh-policy` 未入文档行 → release.py ABORT），
   补文档后 console 2667/0、发布通过。两道门禁叠着，漏登记走不到线上。
 
+**云盘点来源的 RABBITMQ 队列终于能入库（2.0.303 · 2026-11-28）**
+
+- **缺口（源码级）**：`InfrastructureRabbitMqResourceScanner` 的 ALIYUN 分支一直直接
+  `SOURCE_DISABLED`（注释「typed gateway 没有 RabbitMQ 队列方法」），而 2.0.298 早已有
+  `RabbitMqCloudQueueInventory`。于是「登记了阿里云盘点来源」时队列**永远入不了库**——
+  只有 Nacos 派生来源能出队列，这正是用户「所有 topic/consumer 正确入库」缺的一块。
+- **修法**：新增 `aliyunDeepScan`。云盘点来源的 `instanceId` 本身就是云实例 id（不必按 host
+  解析），直接喂给云名单实现并写同一套 `carrier*` 承载坐标。三条边界都如实：只要求 EXCHANGE →
+  成功且缺席（云无交换机读接口）；instanceId 非云 MQ 形态（`mse-*` 误配）→ `SOURCE_PARTIAL`；
+  名单空/云调用异常 → `SOURCE_PARTIAL`。
+- 测试：3 例新增（云 id → 2 条 QUEUE + carrier 三键 + SUCCESS + 零管理 HTTP 调用；EXCHANGE 缺席为成功；
+  非云 instance → PARTIAL），旧用例语义同步。扫描器测试 146/0。
+
+
 
 
 

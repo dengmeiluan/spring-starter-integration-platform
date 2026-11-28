@@ -68,6 +68,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidat
 import io.github.dengmeiluan.infra.provider.SelfHostedRocketMqGateway;
 import java.util.EnumSet;
 import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
+import io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -2323,18 +2324,98 @@ public final class MqResourceScannerTests {
             assertResource(instance.getResources().get(0), InfrastructureResourceType.INSTANCE,
                     "amqp-case", null);
 
-            for (InfrastructureResourceType type : Arrays.asList(
-                    InfrastructureResourceType.QUEUE,
-                    InfrastructureResourceType.EXCHANGE)) {
-                InfrastructureScanBatch deep = scanner.scan(source, Collections.singleton(type));
-                assertEquals(InfrastructureScanStatus.PARTIAL, deep.getStatus(), type.name());
-                assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
-                        deep.getErrorCode(), type.name());
-                assertEquals(1, deep.getResources().size(), type.name());
-                assertResource(deep.getResources().get(0), InfrastructureResourceType.INSTANCE,
-                        "amqp-case", null);
-            }
+            // 2026-11-28 语义变更：QUEUE 改走云名单（该测试实例 amqp-case 非已知云 MQ id →
+            // PARTIAL，仍不臆造队列）；EXCHANGE 云侧无读接口 → 成功但如实缺席。
+            InfrastructureScanBatch queueDeep = scanner.scan(source,
+                    Collections.singleton(InfrastructureResourceType.QUEUE));
+            assertEquals(InfrastructureScanStatus.PARTIAL, queueDeep.getStatus());
+            assertEquals(InfrastructureCatalogErrorCode.SOURCE_PARTIAL, queueDeep.getErrorCode());
+            assertEquals(1, queueDeep.getResources().size());
+            assertResource(queueDeep.getResources().get(0), InfrastructureResourceType.INSTANCE,
+                    "amqp-case", null);
+
+            InfrastructureScanBatch exchangeDeep = scanner.scan(source,
+                    Collections.singleton(InfrastructureResourceType.EXCHANGE));
+            assertEquals(InfrastructureScanStatus.SUCCESS, exchangeDeep.getStatus());
+            assertEquals(1, exchangeDeep.getResources().size(), "只有实例行，不臆造交换机");
             assertEquals(0, gateway.totalCalls());
+        }
+
+        /**
+         * 2026-11-28：云盘点来源（ALIYUN provider）的 QUEUE 深扫改走云名单——此前恒
+         * SOURCE_DISABLED，导致「登记了阿里云盘点来源」时队列永远入不了库。
+         */
+        @Test
+        void aliyunInventorySourceEnumeratesQueuesThroughCloudInventory() {
+            RecordingGateway gateway = new RecordingGateway();
+            RabbitMqCloudQueueInventory inventory = mock(RabbitMqCloudQueueInventory.class);
+            // 云盘点来源的 instanceId 本身就是云实例 id
+            when(inventory.supports(anyString())).thenAnswer(inv ->
+                    inv.getArgument(0, String.class).startsWith("amqp-cn-"));
+            when(inventory.listQueues(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Arrays.asList("order.created", "order.paid"));
+            InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);
+            // 云盘点来源：instanceId 就是云实例 id（不是连接登记实例）
+            InfrastructureSource probe = InfrastructureSource.builder()
+                    .providerType(InfrastructureProviderType.ALIYUN)
+                    .environment("uat").regionId("cn-shanghai")
+                    .productType(InfrastructureProductType.RABBITMQ)
+                    .registrationAlias("aliyun-uat")
+                    .instanceId("amqp-cn-zvp2ct6pk004")
+                    .instanceName("amqp-cn-zvp2ct6pk004")
+                    .safeAttributes(source.getSafeAttributes())
+                    .build();
+            InfrastructureSource inventorySource = copy(probe,
+                    new InfrastructureResourceKeyFactory().sourceKey(probe),
+                    source.getSafeAttributes());
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("infraAmqpInventoryStub", inventory);
+            InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
+                    gateway, policy(), mock(InfrastructureConnectionResolver.class),
+                    mock(RabbitMqCatalogDataPlane.class),
+                    new InfrastructureModuleProperties(),
+                    factory.getBeanProvider(RabbitMqCloudQueueInventory.class));
+
+            InfrastructureScanBatch batch = scanner.scan(inventorySource,
+                    new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.QUEUE)));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus(), "云名单非空 → SUCCESS");
+            ScannedInfrastructureResource queue = batch.getResources().stream()
+                    .filter(r -> r.getResourceType() == InfrastructureResourceType.QUEUE
+                            && "order.created".equals(r.getResourceName()))
+                    .findFirst().orElseThrow(AssertionError::new);
+            assertEquals("aliyun", queue.getSafeAttributes().get("carrierProvider"));
+            assertEquals("amqp-cn-zvp2ct6pk004", queue.getSafeAttributes().get("carrierInstanceId"));
+            assertEquals("cn-shanghai", queue.getSafeAttributes().get("carrierRegionId"));
+            // 云盘点路径不触任何 RabbitMQ 管理 HTTP
+            assertEquals(0, gateway.totalCalls());
+        }
+
+        /** 只要求 EXCHANGE：云 OpenAPI 无交换机读接口 → 成功但如实缺席（不臆造、不报错）。 */
+        @Test
+        void aliyunInventorySourceReportsExchangeAbsenceAsSuccess() {
+            InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);
+            InfrastructureRabbitMqResourceScanner scanner = scanner(new RecordingGateway(), policy());
+
+            InfrastructureScanBatch batch = scanner.scan(source,
+                    Collections.singleton(InfrastructureResourceType.EXCHANGE));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus());
+            assertEquals(1, batch.getResources().size(), "只有实例行，不臆造交换机");
+        }
+
+        /** 云实例 id 不是已知云 MQ 形态（如 mse-* 误配为 ALIYUN）→ PARTIAL，不静默成功。 */
+        @Test
+        void aliyunInventorySourceWithNonCloudInstanceFailsPartial() {
+            InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);
+            InfrastructureRabbitMqResourceScanner scanner = scanner(new RecordingGateway(), policy());
+
+            InfrastructureScanBatch batch = scanner.scan(source,
+                    Collections.singleton(InfrastructureResourceType.QUEUE));
+
+            assertEquals(InfrastructureScanStatus.PARTIAL, batch.getStatus());
+            assertEquals(InfrastructureCatalogErrorCode.SOURCE_PARTIAL, batch.getErrorCode());
         }
 
         @Test

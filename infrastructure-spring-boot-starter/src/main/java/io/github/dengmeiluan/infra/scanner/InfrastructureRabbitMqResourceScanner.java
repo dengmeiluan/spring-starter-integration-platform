@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.scanner;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
+import io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
@@ -166,10 +167,64 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         if (source.getProviderType() == InfrastructureProviderType.NACOS) {
             return nacosDeepScan(resources, identities, source, deep, started);
         }
-        // ALIYUN: the typed gateway exposes no RabbitMQ queue/exchange methods yet.
-        // Fail closed with an explicit code instead of inventing an API; wire
-        // cloudGateway.listRabbitQueues(...)/listRabbitExchanges(...) here when they land.
+        // ALIYUN：云盘点来源（实例来自云 OpenAPI，本就是云实例 id）。队列走云名单枚举，
+        // 与 NACOS 派生来源写同一套 carrier* 承载坐标。此前这里直接 SOURCE_DISABLED，
+        // 导致「登记了阿里云盘点来源」时 RABBITMQ 队列永远入不了库（2.0.298 之后仍如此）。
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            return aliyunDeepScan(resources, identities, source, deep, started);
+        }
         return partial(resources, InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+    }
+
+    /**
+     * 云盘点来源的 RABBITMQ 深扫：实例 id 来自云目录（不是连接串），直接喂给云名单实现。
+     * 无 QUERY 实现（如腾讯 TDMQ 未授权账号）→ 空名单 → PARTIAL，绝不臆造队列。
+     */
+    private InfrastructureScanBatch aliyunDeepScan(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> deep,
+            Instant started) {
+        if (!deep.contains(InfrastructureResourceType.QUEUE)) {
+            // 只要求 EXCHANGE：云 OpenAPI 无交换机读接口，如实缺席（成功、不臆造）
+            return success(resources, started);
+        }
+        RabbitMqCloudQueueInventory candidate = null;
+        for (RabbitMqCloudQueueInventory inventory : cloudQueueInventories) {
+            if (inventory != null && inventory.supports(source.getInstanceId())) {
+                candidate = inventory;
+                break;
+            }
+        }
+        if (candidate == null) {
+            // 云实例 id 不是任何已知云 MQ 形态（如 mse-* 登记实例误配为 ALIYUN 来源）
+            log.warn("[RABBITMQ-DEEP-SCAN] aliyun source instance not a cloud MQ id sourceKey={} "
+                    + "instance={}", source.getSourceKey(), source.getInstanceId());
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        List<String> queues;
+        try {
+            queues = candidate.listQueues(source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), null);
+        } catch (RuntimeException failure) {
+            log.warn("[RABBITMQ-DEEP-SCAN] aliyun queue enumeration failed sourceKey={} instance={} "
+                    + "msg={}", source.getSourceKey(), source.getInstanceId(), failure.getMessage());
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        if (queues == null || queues.isEmpty()) {
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+        carrier.put("carrierProvider", cloudInventoryProviderTag(candidate));
+        carrier.put("carrierInstanceId", source.getInstanceId());
+        if (hasText(source.getRegionId())) {
+            carrier.put("carrierRegionId", source.getRegionId());
+        }
+        appendStrings(resources, identities, InfrastructureResourceType.QUEUE, queues, carrier);
+        log.info("[RABBITMQ-DEEP-SCAN] aliyun cloud-managed queues={} sourceKey={} instance={}",
+                queues.size(), source.getSourceKey(), source.getInstanceId());
+        return success(resources, started);
     }
 
     private InfrastructureScanBatch nacosDeepScan(

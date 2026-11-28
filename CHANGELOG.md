@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.303 云盘点来源的 RABBITMQ 队列终于能入库 · 2026-11-28）
+
+- **真缺口**：`InfrastructureRabbitMqResourceScanner` 的 ALIYUN 分支至今直接返回
+  `SOURCE_DISABLED`（注释写着「typed gateway 没有 RabbitMQ 队列方法」），尽管 2.0.298 已实现
+  `RabbitMqCloudQueueInventory`。后果：**登记阿里云盘点来源后，队列永远入不了库**——
+  只有 Nacos 派生来源这条路能出队列，这正是「所有 topic/consumer 正确入库」缺的一块。
+- **修法**：ALIYUN 分支新增 `aliyunDeepScan`——云盘点来源的 `instanceId` 本就是云实例 id
+  （无需按 host 解析），直接喂给云名单实现，并写同一套 `carrier*` 承载坐标。
+  - 只要求 EXCHANGE → 成功且如实缺席（云 OpenAPI 无交换机读接口，不臆造）；
+  - 实例 id 不是已知云 MQ 形态（如 `mse-*` 误配为 ALIYUN）→ `SOURCE_PARTIAL`，不静默成功；
+  - 名单为空 / 云调用异常 → `SOURCE_PARTIAL`。
+- 测试：`aliyunInventorySourceEnumeratesQueuesThroughCloudInventory`（云 id → 2 条 QUEUE +
+  carrier 三键 + SUCCESS，且不触管理 HTTP）、`...ReportsExchangeAbsenceAsSuccess`、
+  `...WithNonCloudInstanceFailsPartial`；旧用例 `aliyunEmitsInstanceAndFails...` 语义同步
+  （QUEUE 由 `SOURCE_DISABLED` 改为 `SOURCE_PARTIAL`，EXCHANGE 改为 SUCCESS）。
+
 ### 功能（MCP refresh-policy：REST 与 MCP 同一刷新策略判据 · 2026-11-28）
 
 - 2.0.301 把刷新策略放上 REST `/sources.refreshPolicy`，但 MCP 的 `sources` 动作仍只有
