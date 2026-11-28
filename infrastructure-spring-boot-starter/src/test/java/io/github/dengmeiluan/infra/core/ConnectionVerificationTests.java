@@ -825,7 +825,7 @@ public final class ConnectionVerificationTests {
 
             // 三百零二批：RABBITMQ 纳入 TCP 探针（用户裁决「ping 一下总可以吧」）
             assertEquals(new java.util.LinkedHashSet<>(Arrays.asList(
-                            "RABBITMQ", "ORACLE", "SQLSERVER", "MILVUS", "CANAL", "KETTLEPACK")),
+                            "RABBITMQ", "ORACLE", "SQLSERVER", "MILVUS", "CANAL", "KETTLEPACK", "OSS")),
                     verifier.supportedProductTypes());
             ConnectionVerificationResult result = verifier.verify(
                     connection("ORACLE", "oracle.example.test", "1521"), context());

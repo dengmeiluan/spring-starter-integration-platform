@@ -140,6 +140,9 @@ public final class ConnectionParsingTests {
                     "serectkey", "synthetic-oss-secret"));
             assertEquals("https://bucket.example.test", oss.getEndpointSummary());
             assertEquals("synthetic-bucket", oss.getSafeFields().get("bucket"));
+            // 2026-11-29：OSS 也必须落端点坐标，否则通用 TCP 探针无从验证（恒「不适用」）
+            assertEquals("bucket.example.test", oss.getSafeFields().get("endpointHost"));
+            assertEquals("443", oss.getSafeFields().get("port"));
             assertEquals("synthetic-oss-secret", oss.reveal("secretKey"));
             assertSecretFree(oss, oss.toMaskedView(),
                     "synthetic-query-secret", "synthetic-oss-secret");

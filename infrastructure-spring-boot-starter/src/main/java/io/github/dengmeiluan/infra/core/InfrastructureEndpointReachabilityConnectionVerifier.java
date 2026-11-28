@@ -29,7 +29,11 @@ public class InfrastructureEndpointReachabilityConnectionVerifier
                     // 三百零二批（用户裁决「ping 一下总可以吧/有没有开源 SDK」）：
                     // RabbitMQ 走 TCP 探针（parser 已落 host/port safeFields，
                     // 地址与端口形态天然支撑）——此前无验证器注册，prod 恒 NOT_VERIFIED。
-                    "RABBITMQ")));
+                    "RABBITMQ",
+                    // 2026-11-29：OSS 桶端点（阿里云 OSS / 腾讯 COS）。parser 已落
+                    // endpointHost/port；此前六条连接恒「不适用」，可靠性无从谈起。
+                    // 注意：TCP 可达 ≠ 桶可读，凭证层需云 OpenAPI（尚未接入）。
+                    "OSS")));
 
     private final Probe probe;
     private final InfrastructureSourceMetadataEnricher metadataEnricher;

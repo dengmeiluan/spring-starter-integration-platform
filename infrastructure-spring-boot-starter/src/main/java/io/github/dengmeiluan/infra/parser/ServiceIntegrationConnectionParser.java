@@ -163,6 +163,12 @@ public class ServiceIntegrationConnectionParser implements InfrastructureConnect
         Map<String, String> safeFields = new LinkedHashMap<>();
         safeFields.put("url", endpoint.safeUrl);
         safeFields.put("bucket", bucket);
+        // 2026-11-29：落 host/port（与 KETTLEPACK 同款），让通用端点探针能对这个桶端点
+        // 做 TCP 可达验证——此前 OSS 六条连接没有任何验证器，恒显示「不适用」，
+        // 用户看到的「可靠性」是空白。云侧 AK/SK 列举桶仍未实现（见审计台账）。
+        safeFields.put("endpointHost", endpoint.host);
+        safeFields.put("host", endpoint.host);
+        safeFields.put("port", String.valueOf(endpoint.port));
         safeFields.put("accessKey", accessKey);
         safeFields.put("credentialMode", "ACCESS_KEY");
         Map<String, String> secrets = new LinkedHashMap<>();
