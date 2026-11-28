@@ -1,0 +1,83 @@
+# 逐连接可靠性台账（2026-11-29）
+
+生产 329 条连接，按「能否连上 / 能否生成资源 / 能否验证」逐产品盘点。
+数据源：`GET /api/infrastructure/connections`(329) + `/resource-locator/sources`(308) + `/resource-locator/options`。
+宿主 `20261129005349`（starter 2.0.345）。
+
+## 一、总览
+
+| 判定 | 条数 |
+|---|---|
+| 可靠（可达且资源>0） | **169** |
+| 可达·零资源 | **0**（资源数>0 才算可靠；OSS 一律未出资源，见三） |
+| 可达·权限受限（见下） | 2 |
+| 可达·认证失败 | 1（ES uat） |
+| 不可达 | 32 |
+| 未验证（prod 禁主动探测 + OSS 等白名单外产品） | 118 |
+| 不适用（DINGTALK，webhook 验证有副作用） | 2 |
+| 环境未配置（uat 空配置） | 5 |
+
+## 二、逐产品：可解析层次与验证方式
+
+| 产品 | 连接 | 扫描器 | 产出的资源层次 | 验证器 | 生产实测 |
+|---|---|---|---|---|---|
+| MYSQL / POLARDB_MYSQL | 46 / 41 | 数据库扫描器 | INSTANCE·DATABASE·SCHEMA·TABLE | 扫描器型 | 26/26 可达，资源 **441,664 / 531,503** |
+| POSTGRESQL / POLARDB_POSTGRESQL | 3 / 21 | 同上 | 同上 | 同上 | 可达 2/13，合计 **160,176**；**本轮修 pg_class 后 dataapi qa 3→2866** |
+| KAFKA | 66 | Kafka 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | Kafka Admin | 41 可达，**46,536** |
+| ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | 5 可达（15 不可达=内网直连不通），**2,420** |
+| RABBITMQ | 6 | RabbitMQ 扫描器（云 OpenAPI） | INSTANCE·QUEUE·EXCHANGE | 端点 TCP | 4 可达，**1,580**（腾讯 400+388、阿里 289 队列） |
+| ELASTICSEARCH | 17 | ES 扫描器 | INSTANCE·INDEX·ALIAS·DATA_STREAM | ES 只读探针 | 8 可达，**3,072**；1 条 AUTH_FAILED |
+| REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
+| MILVUS | 5 | Milvus 扫描器 | INSTANCE·COLLECTION | 端点 TCP | 1 可达，**4** |
+| **OSS/COS** | 6 | **本轮新增**（桶即 INSTANCE） | **仅 INSTANCE（桶）**；对象级需云 OpenAPI（未接入） | **本轮新增** 端点 TCP | 4 条 qa/uat 实调 **REACHABLE（2–16ms）**；资源生成受阻于白名单（见三） |
+| ORACLE / SQLSERVER | 3 / 3 | **无扫描器** | — | 端点 TCP（均有产品注册） | 各 1 条不可达、2 条未验证（含 prod） |
+| CANAL | 3 | **无扫描器** | 配置是 **SSH 到宿主机**（`192.168.19.203:22`），非数据面 | 端点 TCP | qa 不可达、uat 空配置 |
+| KETTLEPACK | 3 | **无扫描器** | 配置是 **HTTP 服务地址**（`*.svc.cluster.local:9089`） | 端点 TCP | qa 不可达（集群内域名，宿主机外不可解析） |
+| DINGTALK | 3 | **无扫描器** | 仅是 webhook token，**无资源可枚举** | **不适用** | — |
+
+## 三、为什么 OSS 资源仍为 null（已定位，非解析 bug）
+
+链路已通到最后一环：
+1. `InfrastructureProductType` 已加 `OSS`；
+2. `InfrastructureObjectStorageResourceScanner` 已装配（生产日志
+   `[SCANNER-REGISTRY] registered=[… REDIS, MILVUS, OSS, NACOS]` 实证）；
+3. 但 `/resource-locator/options.productTypes` 只有 10 个产品，**不含 OSS**；
+4. 根因：`InfrastructureResourcePolicy.addNacosLocations` 按
+   `registration.getAllowedProducts()` 生成「允许位置」，该集合来自宿主
+   `infrastructure.resource-catalog.nacos-sources.<alias>.allowed-products`，
+   **宿主 yml 未列 OSS**（同理未列 CANAL/KETTLEPACK/DINGTALK/ORACLE/SQLSERVER）。
+
+**这不是代码缺陷，是白名单边界**。放开方式（宿主配置）：
+
+```yaml
+infrastructure:
+  resource-catalog:
+    nacos-sources:
+      tencent-qa:
+        allowed-products: [..., OSS]      # 追加
+      aliyun-prd:
+        allowed-products: [..., OSS]
+```
+
+改完重启即会为 OSS 生成 INSTANCE（桶）资源；生产环境仍需
+`production-observation-enabled` 或 `production-products` 才扫 prod。
+
+## 四、本轮修复与实证
+
+| 修复 | 证据 |
+|---|---|
+| PG 目录枚举 `information_schema`→`pg_class/pg_namespace` | `polarpg_dataapi_conn qa` **3 → 2866**（tables=2860），抽屉里是真实业务表 `dwd_cs_bond_implied_rating` / `dws_fund_performance` |
+| OSS 端点坐标 + 验证器注册 | 4 条 qa/uat **REACHABLE**（`ENDPOINT_REACHABLE_AUTH_NOT_VERIFIED`，2/2/3/16ms） |
+| OSS 能力注册表可验证性 | 跨表一致性门禁：端点验证器产品必须 `connectivityVerifiable=true` |
+| OSS 扫描器 + 枚举 + 属性白名单 + 资源类型映射 | 后端 4952/0；仅在白名单放开后才会产出资源 |
+
+## 五、诚实边界
+
+1. **REDIS 只有 INSTANCE**：72 条连接各 1 个资源，是「产品无键级扫描器」的真实形态，
+   不是漏扫。要 key 级需新写 SCAN 型扫描器（会引入大 key 遍历成本）。
+2. **prod 114 条未验证**：生产禁主动探测（`verification` 只放开测试域），
+   这是安全边界，不是能力缺失。
+3. **`polarpg_price_conn(qa/uat)` = 1**：`READONLY_VERIFICATION_FAILED`，
+   uat 日志实证 `database "price" does not exist` —— 配置指向的库不存在。
+4. **`polarpg_tool_conn(qa)` 不可达**、`prod` 资源为 1：网络与配置事实。
+5. **OSS 对象级清册未实现**：需云 OpenAPI（阿里云 OSS / 腾讯 COS ListObjects）与读权限。
