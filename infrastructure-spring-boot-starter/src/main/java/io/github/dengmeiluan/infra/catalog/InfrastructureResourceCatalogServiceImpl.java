@@ -349,9 +349,29 @@ public class InfrastructureResourceCatalogServiceImpl
                 || batch.getAttemptedAt() == null || batch.getResources() == null) {
             throw invalidRequest();
         }
-        identityValidator.validateSource(source);
-        if (!isSafeKey(source.getSourceKey())
-                || !source.getSourceKey().equals(keyFactory.sourceKey(source))) {
+        try {
+            identityValidator.validateSource(source);
+        } catch (RuntimeException rejected) {
+            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                    .warn("[RECONCILE-REJECT] validateSource product={} key={} env={} instance={} msg={}",
+                            source.getProductType(), source.getSourceKey(),
+                            source.getEnvironment(), source.getInstanceId(),
+                            rejected.getMessage());
+            throw rejected;
+        }
+        String recomputed;
+        try {
+            recomputed = keyFactory.sourceKey(source);
+        } catch (RuntimeException rejected) {
+            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                    .warn("[RECONCILE-REJECT] sourceKey recompute product={} key={} msg={}",
+                            source.getProductType(), source.getSourceKey(), rejected.getMessage());
+            throw rejected;
+        }
+        if (!isSafeKey(source.getSourceKey()) || !source.getSourceKey().equals(recomputed)) {
+            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                    .warn("[RECONCILE-REJECT] key mismatch product={} given={} recomputed={}",
+                            source.getProductType(), source.getSourceKey(), recomputed);
             throw invalidRequest();
         }
         validateDuration(batch.getDurationMillis());
