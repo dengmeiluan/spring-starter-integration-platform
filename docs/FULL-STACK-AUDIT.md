@@ -2674,5 +2674,22 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   承载云实例坐标未回写——面板实时数据靠反查/直连取得，不由 location 决定。
   两处均需 source 级设计（宿主配置 + 扫描写入坐标），非本轮可单方完成的范围。
 
+**AMQP 凭据域回退在线上被证明有效（2.0.299 · 2026-11-28 补证）**
+
+- 上轮记「回退逻辑只在测试钉死、线上未证」——**本轮线上复核已推翻该限制**：
+  手动刷新 prod RABBITMQ 源（`requestedResourceTypes=[INSTANCE,QUEUE]`）后，
+  该源 `scanStatus=SUCCESS`、`resourceCount=101`（此前 6 条源全 `PARTIAL`/rc=1）。
+- **目录 `QUEUE` 由 0 → 100**（`catalog-stats`：`QUEUE logical=100 / physical=100`），
+  且是真实业务队列：`area_news_content_queue` / `blockuser` / `bond.abnormal.broker.deal` …
+  —— 与之前 `cloud-api(aliyun, AMQP, queues)` 直读结果逐一对上。
+- 即「prod 源环境 → 未配置的 prod 域 → 有界回退到已配置 test 域 → 云 OpenAPI 取队列 → 入库」
+  整条链路在**生产真实实例 `amqp-cn-zvp2ct6pk004`** 上跑通，不是仅单测假绿。
+- **仍存边界**：队列的 `location` 仍为 `NACOS/mse-2e1b1f50`（source 级坐标），未回写承载 AMQP
+  实例 `amqp-cn-zvp2ct6pk004`。这是「资源级坐标覆盖」的架构改动（波及 ScannedInfrastructureResource
+  → catalog 构造 → 位置投影 → 指纹/族键），需独立设计与评审，不在本轮仓促落地。
+- 腾讯 TDMQ 四条（qa/uat）仍 `PARTIAL`：该账号在 `TRABBIT instances` 四地域全 0、
+  `amqp-*` 实例 `instance does not exist`——账号权限现状，非代码缺陷。
+
+
 
 

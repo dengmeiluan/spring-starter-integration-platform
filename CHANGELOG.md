@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 验证（2.0.299 线上复核：AMQP 队列真正入库 QUEUE 0→100 · 2026-11-28）
+
+- 刷新 prod RABBITMQ 源（含 QUEUE）→ 源 `SUCCESS`/`resourceCount=101`，目录 **`QUEUE` 0 → 100**，
+  真实业务队列（`area_news_content_queue`/`blockuser`/`bond.abnormal.broker.deal` …），与云 API 直读一致。
+  即「prod 环境 → 未配置 prod 域 → 有界回退 test 域 → 取队列 → 入库」在真实实例上跑通（此前仅单测）。
+- 「资源 → 面板拿实时位点 + MCP 同构」线上实证：RocketMQ 消费组面板 `queues` 17 行位点
+  （消费位点/最大位点/堆积/最后消费时间）、`connections` 16 个在线实例；MCP
+  `infra_resources(action=detail-panels)` 返回同一份 section 结构（临时 key 验后已撤销）。
+- 仍存边界：队列/主题的 `location` 仍记 `mse-*` 登记实例，承载云实例坐标未回写（需资源级坐标覆盖，
+  属架构改动）；`aliyun-sources` 盘点来源仍为空；腾讯 TDMQ 账号权限现状导致 4 源 PARTIAL。
+
 ### 修复（2.0.299 监控页连通枚举对齐数据面 + AMQP 凭据域有界回退 · 2026-11-28）
 
 - **可观测性真缺陷（前端）**：`pipelineView.classify()` 只认 `AVAILABLE`/`UNREACHABLE`，
