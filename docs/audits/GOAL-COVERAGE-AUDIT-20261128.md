@@ -8,7 +8,8 @@
 | 2 | 全链路可观测 + 常驻监控页 + 可干预 | **已完成** | `#/pipeline` 五段漏斗、持续失败计数（生产 ROCKETMQ 连败 4288）、归因下钻、60s 刷新、**「处置」直达该来源**（2.0.325，真浏览器点击实测跳 `?source=nacos-qa`） |
 | 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **行为已生效** | `enabled=false` 真退出检索（2.0.315，`excludeDisabledSources` + 4 条门禁 + 负控）。**入口仍是 yml**，控制台只能生成片段供复制——未做成线上点按，如实记录 |
 | 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **已完成（生产已配）** | 2026-11-28 用户授权「直接配好」后写入 `/opt/app/quotehub/config/application.yml`（外部文件，发布不触碰）。`GET /cloud/availability` → aliyun/tencent prodConfigured 均 true；生产实调 ROCKETMQ5 返回 6 实例 + topic，TROCKET 返回 2 实例，AMQP 返回真实队列 |
-| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **代码全通，待凭据** | 三条产品各有云路径：Kafka `listKafkaTopics/Groups`、RocketMQ `listRocketMqTopics/Groups`、RabbitMQ `aliyunDeepScan→listQueues`；2.0.316 补 AMQP 实例枚举；carrier 三键在 100/100 队列上回填 |
+| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **代码与发现层已验证；生产自动落库待观察** | 发现层实测 `KAFKA 23 / ROCKETMQ 6 / RABBITMQ 1`（itemFailure=false）。扫描层有断言锁「云 topic/消费组/队列 → 资源 + carrier 三键」（`MqResourceScannerTests` 120/1671/2296 行：carrierProvider=aliyun、carrierInstanceId=真实实例）。**生产 TOPIC/CG 计数尚未增长**——原因待查（2.0.333 已加 `[ROCKETMQ-SCAN]` 入口/条数日志，发版被并行会话 WIP 挡住） |
+| 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成并生产验证** | QUEUE：真实队列 `area_news_content_queue` 返回 vhost=/ 的队列列表；TOPIC：`BenchmarkTest` 经反查返回 `provider=aliyun/product=ALIKAFKA/instanceId=alikafka_serverless-cn-0gl50ubpy01` 与真实 topic-detail，**不依赖 carrier 预先入库**；MCP `cloud-detail` 与 REST 同链同结果 |
 | 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成** | `ResourceCloudLiveSection`（TOPIC/消费组/QUEUE 三种）；MCP `cloud-detail` 9 处引用、`consumer-lag` 跨产品统一动作。生产实测真实队列 → 承载坐标换算 + `queues` 默认动作 + 候选排序全通 |
 | 7 | 7 大 tab 重整合/统一（尤其表格细节） | **已完成并有门禁** | 7 项导航 + 3 分组；`verify-original-goal` 18/18（含导航 hash 负控）；表格一致性 **34/34**、会话门 20/20、全元素 40/40、键盘 28/28；页头副标题窄屏统一 |
 
