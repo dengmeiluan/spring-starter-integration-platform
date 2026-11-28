@@ -142,6 +142,26 @@ public class InfrastructureResourceCatalogServiceImpl
     // 投影四写非原子——详见 InfraSearchDocMaintainer.rebuildProjection javadoc 事故记录）。
     @Transactional(transactionManager = InfrastructureDataSourceConfig.TRANSACTION_MANAGER_BEAN)
     public void reconcile(InfrastructureSource source, InfrastructureScanBatch batch) {
+        try {
+            reconcileInternal(source, batch);
+        } catch (RuntimeException rejected) {
+            // 临时诊断（2026-11-29）：OSS reconcile 只回 INVALID_REQUEST，逐点埋点未命中，
+            // 这里一次性把完整栈前 6 帧打出来，定位后移除。
+            if (source != null && source.getProductType() == InfrastructureProductType.OSS) {
+                StringBuilder frames = new StringBuilder();
+                StackTraceElement[] stack = rejected.getStackTrace();
+                for (int i = 0; i < Math.min(6, stack.length); i++) {
+                    frames.append(" | ").append(stack[i]);
+                }
+                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                        .warn("[OSS-RECONCILE-FAIL] msg={} stack={}",
+                                rejected.getMessage(), frames);
+            }
+            throw rejected;
+        }
+    }
+
+    private void reconcileInternal(InfrastructureSource source, InfrastructureScanBatch batch) {
         LocalDateTime attemptedAt = validateBatchInputs(source, batch);
         if (batch.getStatus() == InfrastructureScanStatus.FAILED) {
             persistState(source, batch, attemptedAt);
