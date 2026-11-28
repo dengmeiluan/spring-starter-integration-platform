@@ -77,6 +77,13 @@ public class InfrastructureResourceCloudDetailService {
             return out;
         }
         String env = blank(environment) ? loc.getEnvironment() : environment;
+        // 2026-11-28：RabbitMQ 队列等云承载资源的 location 记的是**配置中心实例**（mse-*），
+        // 真正的云 MQ 实例 id 写在 safeAttributes.carrierInstanceId（扫描时落库）。
+        // 不换算就会拿 mse-* 去调云 OpenAPI，五个候选全灭——表现为「RabbitMQ 资源
+        // 永远打不开实时面板」。只在原 id 不像云实例时才采用承载坐标，避免覆盖真实坐标。
+        String[] coords = resolveCloudCoords(loc);
+        String effectiveInstanceId = coords[0];
+        String effectiveRegionId = coords[1];
         String op = blank(operation) || "auto".equalsIgnoreCase(operation)
                 ? defaultOperation(resourceType) : operation;
         String topicName = !blank(topic) ? topic
@@ -85,10 +92,13 @@ public class InfrastructureResourceCloudDetailService {
                 : ("CONSUMER_GROUP".equals(resourceType) ? resourceName : null);
 
         Map<String, Object> location = new LinkedHashMap<String, Object>();
-        location.put("regionId", loc.getRegionId());
-        location.put("instanceId", loc.getInstanceId());
+        location.put("regionId", effectiveRegionId);
+        location.put("instanceId", effectiveInstanceId);
         location.put("instanceName", loc.getInstanceName());
         location.put("environment", env);
+        if (!effectiveInstanceId.equals(loc.getInstanceId())) {
+            location.put("carrierInstanceId", effectiveInstanceId);
+        }
         out.put("location", location);
         out.put("operation", op);
         if (topicName != null) {
@@ -120,7 +130,7 @@ public class InfrastructureResourceCloudDetailService {
         // 命中后直接拿到真实位点；未命中则快速诚实失败，不再白跑五个候选。
         boolean explicitTopic = !blank(topic);
         boolean consumerOnly = "CONSUMER_GROUP".equals(resourceType) && !explicitTopic && !blank(groupName);
-        if (topicLocator != null && !looksLikeCloudInstance(loc.getInstanceId())
+        if (topicLocator != null && !looksLikeCloudInstance(effectiveInstanceId)
                 && (consumerOnly || (topicName != null && ("TOPIC".equals(resourceType) || explicitTopic)))) {
             try {
                 Map<String, Object> located = consumerOnly
@@ -168,13 +178,13 @@ public class InfrastructureResourceCloudDetailService {
             }
         }
 
-        List<String[]> candidates = orderedByInstance(candidates(provider, product), loc.getInstanceId());
+        List<String[]> candidates = orderedByInstance(candidates(provider, product), effectiveInstanceId);
         List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>();
         Map<String, Object> last = null;
         for (String[] candidate : candidates) {
             Map<String, Object> args = new LinkedHashMap<String, Object>();
-            args.put("region", loc.getRegionId());
-            args.put("instanceId", loc.getInstanceId());
+            args.put("region", effectiveRegionId);
+            args.put("instanceId", effectiveInstanceId);
             args.put("environment", env == null ? "" : env);
             args.put("limit", 20);
             args.put("offset", 0);
@@ -307,6 +317,31 @@ public class InfrastructureResourceCloudDetailService {
             }
         }
         return ordered;
+    }
+
+    /**
+     * 云调用实际使用的 (instanceId, regionId)（2026-11-28）。
+     *
+     * <p>RabbitMQ 队列等「云承载」资源的 location 记的是配置中心实例（mse-*），
+     * 真实云 MQ 实例在 {@code safeAttributes.carrierInstanceId}。只有原 id **不像**
+     * 云实例时才采用承载坐标——真实坐标（rmq-/amqp-/ckafka-…）永远优先，不被覆盖。</p>
+     */
+    static String[] resolveCloudCoords(InfrastructureResourceLocationVO loc) {
+        String instanceId = loc.getInstanceId();
+        String regionId = loc.getRegionId();
+        if (looksLikeCloudInstance(instanceId)) {
+            return new String[]{instanceId, regionId};
+        }
+        Map<String, String> carrier = loc.getSafeAttributes();
+        if (carrier == null) {
+            return new String[]{instanceId, regionId};
+        }
+        String carriedInstance = carrier.get("carrierInstanceId");
+        if (blank(carriedInstance) || !looksLikeCloudInstance(carriedInstance)) {
+            return new String[]{instanceId, regionId};
+        }
+        String carriedRegion = carrier.get("carrierRegionId");
+        return new String[]{carriedInstance, blank(carriedRegion) ? regionId : carriedRegion};
     }
 
     /** 云 MQ 实例 id 的已知形态（阿里云/腾讯云）。不匹配的多半是 Nacos/MSE 等非 MQ 承载面。 */

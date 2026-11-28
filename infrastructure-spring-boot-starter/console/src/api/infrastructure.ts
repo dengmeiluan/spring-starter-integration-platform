@@ -1564,6 +1564,11 @@ export interface ResourceSourceDescriptor {
    */
   resourceCount?: number | null;
   /**
+   * 2026-11-28：连续失败次数（来源扫描侧真实计数）。生产实测有连续失败 4288 次的
+   * 连接仍在被反复调度——只看「失败」二字分不出偶发与长期无人干预。
+   */
+  consecutiveFailures?: number | null;
+  /**
    * 该来源是否**自定义了**匹配规则（yml `source-match-rules` 里有这一项）。
    * false = 展示的是内置默认值，页面上不得把它标成「已配置」。
    */

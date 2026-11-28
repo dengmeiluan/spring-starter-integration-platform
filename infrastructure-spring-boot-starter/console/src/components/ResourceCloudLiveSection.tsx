@@ -29,7 +29,7 @@ function pluckArray(payload: unknown): Record<string, unknown>[] {
     if (!node || typeof node !== 'object' || depth > 6 || seen.has(node)) return [];
     seen.add(node);
     const obj = node as Record<string, unknown>;
-    for (const key of ['list', 'instanceVO', 'instances', 'topicVO', 'consumerVO', 'GroupList', 'TopicList', 'ConsumerList', 'Data', 'InstanceList']) {
+    for (const key of ['list', 'instanceVO', 'instances', 'topicVO', 'consumerVO', 'queues', 'Queues', 'QueueList', 'GroupList', 'TopicList', 'ConsumerList', 'Data', 'InstanceList']) {
       const v = obj[key];
       if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') return v as Record<string, unknown>[];
     }
@@ -69,19 +69,33 @@ function flatten(node: unknown, prefix = '', out: { k: string; v: string }[] = [
   return out;
 }
 
-const SUPPORTED = new Set(['TOPIC', 'CONSUMER_GROUP']);
+/**
+ * 2026-11-28：QUEUE（RabbitMQ 队列）加入支持面。此前只认 TOPIC/CONSUMER_GROUP，
+ * 后端已修好 QUEUE→queues 的默认动作与承载实例换算，但前端 `SUPPORTED` 把它挡在
+ * 门外——表现为「RabbitMQ 资源打开抽屉没有实时卡」。
+ */
+const SUPPORTED = new Set(['TOPIC', 'CONSUMER_GROUP', 'QUEUE']);
+
+interface QueueRow {
+  key: string;
+  name: string;
+  messages: string;
+  consumers: string;
+}
 
 const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   resourceKey, resourceType, environment, active = true,
 }) => {
   const supported = resourceType ? SUPPORTED.has(resourceType) : false;
   const isGroup = resourceType === 'CONSUMER_GROUP';
+  const isQueue = resourceType === 'QUEUE';
   const [view, setView] = useState<'groups' | 'topic'>(isGroup ? 'groups' : 'groups');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [resolvedBy, setResolvedBy] = useState<string | null>(null);
   const [rows, setRows] = useState<LiveRow[]>([]);
+  const [queueRows, setQueueRows] = useState<QueueRow[]>([]);
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [detailName, setDetailName] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -123,6 +137,18 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const loadGroups = useCallback(async () => {
     setDetail(null);
     setDetailName(null);
+    if (isQueue) {
+      const body = await run({ operation: 'queues' });
+      if (!body) return;
+      const list = pluckArray(body.result ?? body);
+      setQueueRows(list.map((it, i) => ({
+        key: pick(it, ['name', 'queueName', 'QueueName']) || `queue-${i}`,
+        name: pick(it, ['name', 'queueName', 'QueueName']) || '(未命名)',
+        messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount']),
+        consumers: pick(it, ['consumers', 'consumerCount', 'Consumers']),
+      })).filter((r) => r.name !== '(未命名)'));
+      return;
+    }
     const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
     if (!body) return;
     if (isGroup) {
@@ -135,7 +161,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, run]);
+  }, [isGroup, isQueue, run]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
@@ -183,7 +209,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           <span className="infra-muted">{lastAt ? `最近刷新 ${lastAt}` : '正在解析云坐标…'}</span>
         </Space>
         <Space size={8}>
-          {!isGroup ? (
+          {!isGroup && !isQueue ? (
             <Segmented
               size="small"
               value={view}
@@ -207,7 +233,25 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       {hint ? <Alert type="info" showIcon message={hint} /> : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
 
-      {!isGroup && view === 'groups' ? (
+      {isQueue ? (
+        loading && queueRows.length === 0 ? <Skeleton active paragraph={{ rows: 3 }} /> : (
+          <Table
+            size="small"
+            rowKey="key"
+            pagination={false}
+            dataSource={queueRows}
+            scroll={{ y: 220 }}
+            columns={[
+              { title: '队列', dataIndex: 'name', key: 'name', ellipsis: true },
+              { title: '消息数', dataIndex: 'messages', key: 'messages', width: 96, align: 'right' as const },
+              { title: '消费者', dataIndex: 'consumers', key: 'consumers', width: 88, align: 'right' as const },
+            ]}
+            locale={{ emptyText: <EmptyState compact hint="该实例未返回队列（不是加载失败）">暂无队列</EmptyState> }}
+          />
+        )
+      ) : null}
+
+      {!isGroup && !isQueue && view === 'groups' ? (
         loading && rows.length === 0 ? <Skeleton active paragraph={{ rows: 3 }} /> : (
           <Table
             size="small"
