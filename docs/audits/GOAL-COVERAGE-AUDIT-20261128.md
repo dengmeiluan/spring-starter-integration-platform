@@ -118,3 +118,38 @@ carrierInstanceId=amqp-zpqokqwp` 且 `QueueInfoList` 含真实队列。
 | 负控 | 两条都真红 | ① 规则表改回 `final` 快照 → `RuntimeSourceMatchToggleTest` 红；② 正常响应/鉴权错误 → 不得触发 TDMQ 兜底（测试内建） |
 
 发布：starter **2.0.335 → 2.0.338**（4 连发），宿主 `20261128202130`，进程 20:22 重启。
+
+## 「可达连接的资源均准确生成」（2026-11-28 22:22 复核，2.0.340）
+
+### 结论
+
+| 指标 | 结果 |
+|---|---|
+| 可达连接（REACHABLE / AVAILABLE / PERMISSION_LIMITED） | **171 / 329** |
+| 其中资源数为 0 或 null | **0** |
+| 「接入链路」页匹配到扫描来源 | **171 / 171（100%）** |
+| 资源段标签 | 全部为真实条数（`579 项` / `1153 项` / `40660 项` …），无一显示「未匹配来源」 |
+
+逐连接抽验（抽屉 `related-resources`）：`kafka_ai_biz_conn(qa)` 列出 **1153** 条真实 topic；
+`mysql_third_conn(qa)` 列出 **40660** 张真实表；`polarpg_dataapi_conn(qa)` 只有 3 项
+（`qa` 库 / 实例 / `public` schema，无表）——**强制重扫（`manual refresh bypasses structure-skip`）
+仍是 `resourceCount=3`、100ms**，证明该库确实为空，不是漏扫。
+
+### 修掉的两个真根因（都不在扫描器，而在「怎么把来源和连接对上」）
+
+1. **匹配键不同源**：来源 `sourceLabel` 第三段是注册别名（`tencent-qa`），连接侧是
+   `qa2-config-nacos`，永不相等。→ 新增 `selectInstanceNamesBySourceKeys`，用已入库资源的
+   `instance_name` 反推每个来源的真实实例名集合，VO 下发给前端。
+2. **解析依赖展示串**：`sourceLabel` 用全角「·」拼接，宿主 `Content-Type: application/json`
+   不带 charset，浏览器按 UTF-8 解码得到「MYSQL <乱码> uat」（原始字节 `\xa1\xa4` = GBK 的「·」），
+   前端 `split(' · ')` 永远切不开，产品/环境成空串。→ VO 增 `productType` / `environment`
+   结构化字段（取自注册表首行），前端「结构化优先、label 兜底」。
+
+### 边界（如实）
+
+- 171 条中 45 条 REDIS 连接资源数为 **1**（= 实例本身）：其来源在 `rules` 里只声明
+  `resourceType in [...]`，目录里也确实只有实例行。这是「来源按实例登记」的真实形态，
+  不是漏扫；要拿到 key 级清单需另接 REDIS 深扫（当前产品无该扫描器）。
+- `polarpg_price_conn(qa/uat)` 是 **PERMISSION_LIMITED**（只读账号看不到表），1 = 仅实例，
+  属诚实反映权限现状。
+- 本轮未改任何扫描器逻辑：资源一直都在，修的是「界面对着有数据的连接说没匹配上」。
