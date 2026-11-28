@@ -396,10 +396,10 @@ public final class ConnectionSnapshotTests {
             assertEquals("SUCCESS", doc.getParseStatus());
             assertEquals("UNREACHABLE", doc.getConnectivityStatus());
             // 2026-11-28：record_json 里没有 permissionProofStatus 时，凭据状态归一到
-            // UNPROVEN 而不是 null。null 会让该行在「凭据状态」任何一档筛选里都消失
-            // （线上实测 329 条中 30 条如此，ROCKETMQ 15 条居多）。
-            // 与 InfrastructureConnectionCapabilities 的 null→UNPROVEN 口径统一。
-            assertEquals("UNPROVEN", doc.getCredentialStatus());
+            // UNPROVEN 而不是 null（null 会让该行在「凭据状态」任何一档筛选里都消失，
+            // 线上实测 329 条中 30 条如此）。该行 healthReasonCode=TARGET_UNREACHABLE，
+            // 按既有分档规则细分为 UNPROVEN_UNREACHABLE（表示「验证未通过」）。
+            assertEquals("UNPROVEN_UNREACHABLE", doc.getCredentialStatus());
             assertEquals("STANDALONE", doc.getArchitecture());
             assertEquals(local(ATTEMPT_AT), doc.getLastVerifiedAt());
             assertEquals(Long.valueOf(77L), doc.getLatencyMs());
@@ -521,8 +521,35 @@ public final class ConnectionSnapshotTests {
         }
 
         @Test
-        void publishSkipsCarryOverWhenNoPreviousSnapshot() {
+        void publishRecomputesHealthAfterCarryOverSoContradictionsAreHealed() {
+            // 2026-11-28 线上 30 条矛盾行的复现：carryOver 继承 connectivity=PERMISSION_LIMITED，
+            // 而 health 仍是 staging 时按 null 算出的 VERIFICATION_NOT_APPLICABLE。
+            // 发布流程必须在继承之后按最终列值重算并写回——不能沿用旧值，也不能复制旧 health
+            // （旧行本身可能已经错了，复制会把错误传下去）。
             stubGeneratedSnapshotId(100L);
+            when(mapper.selectPublishedSnapshotForUpdate()).thenReturn(publishedHeader(41L));
+            when(mapper.insertSnapshotRecords(anyList())).thenReturn(1);
+            when(mapper.markPublishedSnapshotSuperseded(eq(41L), any())).thenReturn(1);
+            when(mapper.markSnapshotPublished(eq(100L), any())).thenReturn(1);
+            InfrastructureConnectionVO masked = maskedRecord();
+            InfrastructureConnectionSnapshotRecord poisoned = persistedRecord(100L, masked);
+            poisoned.setConnectivityStatus("PERMISSION_LIMITED");
+            poisoned.setReasonCode("AUTH_PERMISSION_LIMITED");
+            poisoned.setHealthState("UNKNOWN");
+            poisoned.setHealthReasonCode("VERIFICATION_NOT_APPLICABLE");
+            poisoned.setHealthReasonText("不适用");
+            poisoned.setHealthNextAction("RUN_VERIFY");
+            when(mapper.selectRecordsBySnapshotId(100L))
+                    .thenReturn(Collections.singletonList(poisoned));
+
+            store.publish(listOf(masked), locatorsFor(masked), L1_EXPIRES_AT);
+
+            verify(mapper).updateRecordHealth(eq(100L), eq("conn-1"),
+                    eq("DEGRADED"), eq("AUTH_PERMISSION_LIMITED"), any(), eq("RETRY_VERIFY"));
+        }
+
+        @Test
+        void publishSkipsCarryOverWhenNoPreviousSnapshot() {            stubGeneratedSnapshotId(100L);
             when(mapper.selectPublishedSnapshotForUpdate()).thenReturn(null);
             when(mapper.markSnapshotPublished(eq(100L), any())).thenReturn(1);
 

@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -168,6 +169,11 @@ public class InfrastructureConnectionSnapshotStoreImpl
                     // 复用 publishedAt：同事务内 supersede/继承/发布共享同一时间戳。
                     mapper.carryOverVerification(previous.getId(), header.getId(),
                             publishedAt);
+                    // 2026-11-28：carryOver 改写了 connectivity（健康结论的输入之一），
+                    // 必须按最终列值重算健康，否则新快照会留下「连通=权限受限、
+                    // 健康=不适用验证」的矛盾行（线上 329 条里 30 条）。
+                    recomputeHealthAfterCarryOver(header.getId(),
+                            mapper.selectRecordsBySnapshotId(header.getId()));
                 }
                 if (mapper.markSnapshotPublished(header.getId(), publishedAt) != 1) {
                     throw new IllegalStateException(PUBLICATION_FAILED);
@@ -465,6 +471,57 @@ public class InfrastructureConnectionSnapshotStoreImpl
             docMapper.upsertBatch(docs);
         }
         return rows == null ? Collections.<InfrastructureConnectionSnapshotRecord>emptyList() : rows;
+    }
+
+    /**
+     * carryOver 之后按**最终列值**重算健康四列并写回变化行（2026-11-28）。
+     *
+     * <p>必须落在记录表层、紧接 carryOver：carryOver 改写了 {@code connectivity_status}
+     * （它是健康结论的输入之一），而 staging 阶段的健康是按「纯解析结果」算的（那时
+     * connectivity 多为 null）。不重算就会留下「连通=权限受限、健康=不适用验证」的
+     * 自相矛盾行——线上 329 条里 30 条。投影仍原样搬运记录表（它必须是镜子），
+     * 所以修正点只能在记录表。</p>
+     *
+     * <p>只写**真正变化**的行：正常轮转下绝大多数行重算值与现值相同，一条 UPDATE 都不发；
+     * 历史毒化的行在第一次轮转时被纠正，之后保持稳定。</p>
+     */
+    private void recomputeHealthAfterCarryOver(
+            Long snapshotId, List<InfrastructureConnectionSnapshotRecord> rows) {
+        if (rows == null) {
+            return;
+        }
+        for (InfrastructureConnectionSnapshotRecord row : rows) {
+            try {
+                Map<String, Object> payload = codec.decodeRecordAsMap(row.getRecordJson());
+                InfrastructureConnectionSnapshotRecord derived =
+                        new InfrastructureConnectionSnapshotRecord();
+                derived.setParseStatus(row.getParseStatus());
+                derived.setEnvironment(row.getEnvironment());
+                derived.setConnectivityStatus(row.getConnectivityStatus());
+                derived.setReasonCode(row.getReasonCode());
+                InfrastructureConnectionSnapshotHealthProjector.project(derived,
+                        promoteString(payload, "secretState"),
+                        promoteString(payload, "permissionProofStatus"));
+                if (Objects.equals(derived.getHealthState(), row.getHealthState())
+                        && Objects.equals(derived.getHealthReasonCode(), row.getHealthReasonCode())
+                        && Objects.equals(derived.getHealthReasonText(), row.getHealthReasonText())
+                        && Objects.equals(derived.getHealthNextAction(), row.getHealthNextAction())) {
+                    continue;
+                }
+                mapper.updateRecordHealth(snapshotId, row.getConnectionId(),
+                        derived.getHealthState(), derived.getHealthReasonCode(),
+                        derived.getHealthReasonText(), derived.getHealthNextAction());
+                row.setHealthState(derived.getHealthState());
+                row.setHealthReasonCode(derived.getHealthReasonCode());
+                row.setHealthReasonText(derived.getHealthReasonText());
+                row.setHealthNextAction(derived.getHealthNextAction());
+            } catch (RuntimeException failure) {
+                // 单行重算失败不阻断整次发布：该行保留旧值（与修复前现状一致），
+                // 也不能让一次快照发布因为派生列回滚。
+                log.warn("INFRA_SNAPSHOT_HEALTH_RECOMPUTE_FAILED connectionId={}",
+                        row.getConnectionId());
+            }
+        }
     }
 
     /**

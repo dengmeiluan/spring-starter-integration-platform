@@ -118,23 +118,27 @@ public final class ConnectionMapperTests {
         }
 
         @Test
-        void carryOverVerificationAlsoCarriesHealthColumns() throws Exception {
-            // 2026-11-28：健康四列必须与验证列同时继承。只继承 connectivity 会造出
-            // 「连通=权限受限、健康=不适用验证」的矛盾行（线上 329 条里 30 条如此）。
-            // 这条断言把「两者必须同进」钉进 SQL，防止后人再次拆开。
+        void carryOverVerificationDoesNotCopyDerivedHealthAndRecomputeExists() throws Exception {
+            // 2026-11-28：健康是派生值（inputs 含 connectivityStatus），而 carryOver 恰好
+            // 改写 connectivityStatus。复制旧 health = 把「旧输入算出的结果」当成新输入的结果；
+            // 旧行本身可能是错的（历史轮转造成 30 行矛盾），复制会把错误一路传下去。
+            // 正确做法：carryOver 只搬验证列，健康由发布流程按最终列值重算
+            // （InfrastructureConnectionSnapshotStoreImpl#recomputeHealthFromFinalColumns）。
             String xml = new String(Files.readAllBytes(XML_FILE), StandardCharsets.UTF_8);
             int start = xml.indexOf("<update id=\"carryOverVerification\">");
             assertTrue(start >= 0, "找不到 carryOverVerification 语句");
-            int end = xml.indexOf("</update>", start);
-            String block = xml.substring(start, end);
+            String block = xml.substring(start, xml.indexOf("</update>", start));
             for (String col : new String[]{"health_state", "health_reason_code",
                     "health_reason_text", "health_next_action"}) {
-                assertTrue(block.contains(col + " = old_row." + col),
-                        "carryOverVerification 必须继承 " + col + "——否则健康结论与连通状态分属两个时点");
+                assertFalse(block.contains(col),
+                        "carryOverVerification 不得复制派生列 " + col + "——必须重算");
             }
-            // 反向：既有 6 个验证列不得被删（防止「加了健康列却挤掉了验证列」）
             assertTrue(block.contains("connectivity_status = old_row.connectivity_status"));
-            assertTrue(block.contains("reason_code = old_row.reason_code"));
+            assertTrue(block.contains("reason_code = old_row.reason_code"),
+                    "验证列的继承不能被削弱");
+            // 重算落点必须存在，否则矛盾行只会在轮转里继续累积
+            assertTrue(xml.contains("<update id=\"updateRecordHealth\">"),
+                    "必须存在 updateRecordHealth（发布事务内按最终列值重算健康）");
         }
 
         @Test
@@ -152,7 +156,7 @@ public final class ConnectionMapperTests {
                 assertFalse(updates.group(1).contains("JOIN"),
                         "UPDATE 语句不得使用 JOIN（PG 方言 = UPDATE ... FROM）");
             }
-            assertEquals(4, updateCount, "快照 mapper 应含 4 条 update 语句");
+            assertEquals(5, updateCount, "快照 mapper 应含 5 条 update 语句（新增 updateRecordHealth）");
         }
 
         @Test

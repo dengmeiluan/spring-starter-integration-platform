@@ -108,6 +108,17 @@ public interface InfrastructureConnectionSnapshotMapper {
                               @Param("newSnapshotId") Long newSnapshotId,
                               @Param("now") LocalDateTime now);
 
+    /**
+     * 单行健康四列写回（2026-11-28）。仅供发布事务内「继承验证结论后重算健康」使用——
+     * 健康是派生值，必须在 connectivity 最终确定之后重新算，不能从旧行复制。
+     */
+    int updateRecordHealth(@Param("snapshotId") Long snapshotId,
+                           @Param("connectionId") String connectionId,
+                           @Param("healthState") String healthState,
+                           @Param("healthReasonCode") String healthReasonCode,
+                           @Param("healthReasonText") String healthReasonText,
+                           @Param("healthNextAction") String healthNextAction);
+
     int upsertSourceState(
             @Param("state") InfrastructureConnectionSourceState state);
 

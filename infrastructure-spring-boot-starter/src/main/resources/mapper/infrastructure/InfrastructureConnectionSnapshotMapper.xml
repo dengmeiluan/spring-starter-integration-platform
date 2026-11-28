@@ -361,10 +361,12 @@
          新连接保持扫描默认待验证；UPDATE 是当前读，切换前已提交的 LIVE 写回均可被继承。
          PG 方言（UPDATE ... FROM）：同表自联接继承，(snapshot_id, connection_id) 唯一键
          保证每行至多命中一条来源行，语义与 MySQL 版 INNER JOIN 逐位等价。 -->
-    <!-- 2026-11-28：健康四列必须与验证结论同时继承。此前只继承 6 个验证列，而新行是
-         staged 阶段按「纯解析结果」重算的（那时 connectivity 还是 null），于是轮转之后
-         出现「连通=权限受限、健康=不适用验证」的自相矛盾行——线上 329 条里 30 条如此
-         （ROCKETMQ 15 条居多）。健康是验证结论的派生值，拆开继承就等于制造两个时点。 -->
+    <!-- 2026-11-28：健康四列**不在这里继承**。健康是 (parseStatus, connectivityStatus,
+         secretState, proofStatus, environment, reasonCode) 的派生值，而 carryOver 恰好改写了
+         其中的 connectivityStatus——复制旧 health 等于把「按旧输入算出的结果」当成新输入的结果，
+         一旦旧行本身是错的（历史轮转造成过 30 行矛盾）就会把错误一路传下去。
+         正确做法见 InfrastructureConnectionSnapshotStoreImpl#rewriteConnectionSearchDocs：
+         继承完成后按**最终列值**重算 health 再写回。 -->
     <update id="carryOverVerification">
         UPDATE infra_connection_snapshot_record new_row
         SET connectivity_status = old_row.connectivity_status,
@@ -373,16 +375,23 @@
             latency_ms = old_row.latency_ms,
             verification_origin = old_row.verification_origin,
             verification_reusable_until = old_row.verification_reusable_until,
-            health_state = old_row.health_state,
-            health_reason_code = old_row.health_reason_code,
-            health_reason_text = old_row.health_reason_text,
-            health_next_action = old_row.health_next_action,
             update_time = #{now}
         FROM infra_connection_snapshot_record old_row
         WHERE new_row.snapshot_id = #{newSnapshotId}
           AND old_row.snapshot_id = #{previousSnapshotId}
           AND old_row.connection_id = new_row.connection_id
           AND old_row.last_verified_at IS NOT NULL
+    </update>
+
+    <!-- 单行健康四列写回：仅供发布事务内的「继承后重算」使用。 -->
+    <update id="updateRecordHealth">
+        UPDATE infra_connection_snapshot_record
+        SET health_state = #{healthState},
+            health_reason_code = #{healthReasonCode},
+            health_reason_text = #{healthReasonText},
+            health_next_action = #{healthNextAction}
+        WHERE snapshot_id = #{snapshotId}
+          AND connection_id = #{connectionId}
     </update>
 
     <insert id="upsertSourceState">
