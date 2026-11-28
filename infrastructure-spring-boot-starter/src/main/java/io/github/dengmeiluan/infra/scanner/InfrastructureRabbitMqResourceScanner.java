@@ -234,8 +234,21 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                 if (cloudQueues.isEmpty()) {
                                     return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
                                 }
+                                // 承载坐标随队列入库：目录行的 provider/instance 是登记侧
+                                // （Nacos 配置实例），真正承载队列的是云实例——另记 carrier* 键，
+                                // 位置投影透出，不改 resourceKey（instanceId 参与 sourceKey）。
+                                // 地域必须取自主机（source.regionId 是登记地域，实测可能是 cn-test
+                                // 而非云实例真实地域 cn-shanghai）；virtualHost 形如 "/" 不合
+                                // PLAIN_FORMAT 且已在连接字段里，不重复记。
+                                Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+                                carrier.put("carrierProvider", cloudInventoryProviderTag(cloudInventory));
+                                carrier.put("carrierInstanceId", cloudInstanceId);
+                                String carrierRegion = cloudRegionFromHost(host);
+                                if (hasText(carrierRegion)) {
+                                    carrier.put("carrierRegionId", carrierRegion);
+                                }
                                 appendStrings(resources, identities,
-                                        InfrastructureResourceType.QUEUE, cloudQueues);
+                                        InfrastructureResourceType.QUEUE, cloudQueues, carrier);
                             }
                             // 交换机/绑定：云 OpenAPI 未提供读接口时如实缺席，不臆造。
                             return null;
@@ -377,6 +390,15 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             Set<String> identities,
             InfrastructureResourceType type,
             List<String> values) {
+        appendStrings(resources, identities, type, values, Collections.emptyMap());
+    }
+
+    private void appendStrings(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            InfrastructureResourceType type,
+            List<String> values,
+            Map<String, String> attributes) {
         if (values == null) {
             throw sourcePartial();
         }
@@ -389,12 +411,42 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                     .resourceName(value)
                     .parentPath(null)
                     .safeAttributes(attributeValidator.validate(
-                            InfrastructureProductType.RABBITMQ, type,
-                            Collections.emptyMap()))
+                            InfrastructureProductType.RABBITMQ, type, attributes))
                     .build();
             identityValidator.validateResource(resource);
             append(resources, identities, resource);
         }
+    }
+
+    /** 承载队列的云厂商标签（仅用于 carrierProvider 属性，便于前端区分 amqp/tdmq 面板）。 */
+    private static String cloudInventoryProviderTag(
+            io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory inventory) {
+        String name = inventory.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        if (name.contains("tencent")) {
+            return "tencent";
+        }
+        return "aliyun";
+    }
+
+    /**
+     * 从主机解析云实例地域。阿里云 AMQP 主机形如
+     * {@code <instanceId>.mq-amqp.<region>-<数字>-a-internal.aliyuncs.com}——地域紧跟在
+     * {@code .mq-amqp.} 之后、到首个 {@code -<数字>} 为止（实例 id 自身也含 {@code cn-zvp}，
+     * 全文正则会把实例段误当地域，实测踩过）。腾讯 TDMQ 无 {@code .mq-amqp.} 段 → null（不写）。
+     */
+    static String cloudRegionFromHost(String host) {
+        if (!hasText(host)) {
+            return null;
+        }
+        String value = host.toLowerCase(Locale.ROOT);
+        int marker = value.indexOf(".mq-amqp.");
+        if (marker < 0) {
+            return null;
+        }
+        String tail = value.substring(marker + ".mq-amqp.".length());
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("^(cn-[a-z]+)(?=-\\d)").matcher(tail);
+        return matcher.find() ? matcher.group(1) : null;
     }
 
     private static boolean isTestEnvironment(String value) {

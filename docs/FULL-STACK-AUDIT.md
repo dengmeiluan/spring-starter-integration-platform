@@ -2690,6 +2690,26 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 腾讯 TDMQ 四条（qa/uat）仍 `PARTIAL`：该账号在 `TRABBIT instances` 四地域全 0、
   `amqp-*` 实例 `instance does not exist`——账号权限现状，非代码缺陷。
 
+**队列承载坐标入库 + 云托管队列如实面板（2.0.300 · 2026-11-28）**
+
+- **为什么不能改 instanceId**：`InfrastructureResourceKeyFactory.resourceKey` = f(`sourceKey`, type,
+  parentPath, name)，而 `sourceKey` 含 `instanceId`。把位置改指云实例 = 48k 逻辑资源（130.7 万物理）
+  全部换键，既有注解/收藏/外链集体失效。故改用**附加坐标**。
+- **承载三键**：`RABBITMQ/QUEUE` 白名单新增 `carrierProvider` / `carrierInstanceId` / `carrierRegionId`，
+  扫描器云分支写入（provider 由实现类判定 aliyun/tencent，instance 取主机首段）。位置投影本就透出
+  `attributes`，无需改投影层。
+- **地域取自主机**（实测踩坑）：`source.getRegionId()` 是登记地域（测试夹具 `cn-test`、生产
+  `mse-*` 侧），与云实例真实地域不同；正解是从 `.mq-amqp.` 之后解析 `cn-<字母>`。
+  首个实现用了全文正则 `cn-[a-z]+`，被实例段 `amqp-cn-zvp…` 命中成 `cn-zvp`；第二版
+  `cn-[a-z]+-\d+` 又把 `cn-shanghai-867405` 整体吃掉。最终锚定 `.mq-amqp.` + 前瞻 `-\d`，
+  三种错法都有测试钉死。腾讯 TDMQ 主机只有 `sh` 缩写 → 返回 null，不写（不猜）。
+- **云托管队列面板**：`InfrastructureRabbitMqDetailPanelProvider.queuePanels` 此前对非 NACOS 来源
+  恒抛 `SOURCE_DISABLED`——队列入库了（100 条）但点开只有报错。现在识别云托管主机
+  （`.mq-amqp.` / `.amqp.tencenttdmq.com`）返回如实 KV 面板：队列 / 承载方式 / 接入主机 /
+  实时指标去向 + 口径说明；不发起任何 15672 请求（测试断言 `queuePathName` 保持 null）。
+- 测试：承载坐标三键、地域解析 5 个正负样本、云托管识别 5 个正负样本、云队列面板内容与零管理调用。
+
+
 
 
 

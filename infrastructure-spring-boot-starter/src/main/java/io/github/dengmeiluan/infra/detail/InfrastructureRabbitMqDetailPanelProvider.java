@@ -131,6 +131,13 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
+        // 云托管（阿里云 AMQP / 腾讯 TDMQ）没有 15672 管理面。队列**已经经云 OpenAPI 入库**
+        // （2.0.298/2.0.300），点开却抛 SOURCE_DISABLED 等于「有行、无解释、无下一步」——
+        // 改为如实面板：说明这是云托管队列、给出承载实例坐标与可用的读取路径。
+        String cloudHost = cloudManagedHost(source);
+        if (cloudHost != null) {
+            return cloudQueuePanels(textOrDash(target.getResourceName()), cloudHost);
+        }
         return withManagementContext(source, (context, name) -> {
             Map<String, String> detail = dataPlane.getQueueDetail(
                     context.base, context.virtualHost, context.username,
@@ -171,6 +178,66 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                 "queue", "队列元信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null);
+    }
+
+    /**
+     * 云托管队列的如实面板（阿里云 AMQP / 腾讯 TDMQ）：这些产品**无 15672 管理面**，
+     * 但队列已通过云 OpenAPI 枚举入库（2.0.298/2.0.300）。点开不该是 SOURCE_DISABLED，
+     * 而是说明「这是云托管队列 + 承载实例 + 实时指标走 cloud-api」，让用户知道下一步。
+     */
+    private InfrastructureResourcePanelVO cloudQueuePanels(String queueName, String host) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "队列", queueName, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "承载方式", "云托管 RabbitMQ（无标准 15672 管理面）", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "接入主机", host, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实时指标", "经云 OpenAPI（cloud-api）读取，不在本面板", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        InfrastructureResourcePanelVO.Section section = new InfrastructureResourcePanelVO.Section(
+                "queue", "队列元信息",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null,
+                "该队列由云 OpenAPI 枚举入库；消费位点/吞吐等实时指标请走资源「实时」卡或 MCP "
+                        + "infra_resources(action=detail-panels)（云托管产品不由 15672 管理面提供）。");
+        return new InfrastructureResourcePanelVO(
+                "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(section));
+    }
+
+    /** 取连接主机；若为云托管（阿里云 AMQP / 腾讯 TDMQ）返回该 host，否则 null。 */
+    private String cloudManagedHost(InfrastructureSource source) {
+        if (source.getConnectionLocator() == null) {
+            return null;
+        }
+        try {
+            return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+                if (connection == null) {
+                    return null;
+                }
+                String host = connection.getSafeFields().get("host");
+                return isCloudManagedHost(host) ? host : null;
+            });
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /** 云托管判定：阿里云 AMQP（{@code .mq-amqp.…aliyuncs.com}）与腾讯 TDMQ（{@code .amqp.tencenttdmq.com}）。 */
+    static boolean isCloudManagedHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        return value.contains(".mq-amqp.")
+                || value.contains(".amqp.tencenttdmq.com");
+    }
+
+    private static String textOrDash(String value) {
+        return value == null || value.trim().isEmpty() ? "-" : value;
     }
 
     // ───────────────────────── EXCHANGE ─────────────────────────

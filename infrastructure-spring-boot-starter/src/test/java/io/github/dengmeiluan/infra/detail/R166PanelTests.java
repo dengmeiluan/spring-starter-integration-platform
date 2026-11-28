@@ -25,6 +25,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,6 +219,48 @@ public final class R166PanelTests {
             panels.getSections().get(0).getEntries()
                     .forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
             assertFalse(kv.containsKey("队列总数"), "overview 取不到时计数不发");
+        }
+
+        @Test
+        public void cloudManagedQueuePanelExplainsInsteadOfFailingClosed() {
+            // 云托管队列已由云 OpenAPI 入库；点开必须是如实说明，不能抛 SOURCE_DISABLED。
+            StubPlane plane = new StubPlane();
+            ResolvedInfrastructureConnection cloud = connection();
+            Map<String, String> safe = new LinkedHashMap<>(cloud.getSafeFields());
+            safe.put("host", "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com");
+            Map<String, String> secrets = new LinkedHashMap<>();
+            secrets.put("password", "pw");
+            ResolvedInfrastructureConnection cloudConn = new ResolvedInfrastructureConnection(
+                    LOCATOR, "RabbitMQ cloud", "amqp://cloud:5672", "u",
+                    SecretState.AVAILABLE, "SUCCESS", null, safe,
+                    secrets, Collections.emptyMap());
+            InfrastructureRabbitMqDetailPanelProvider provider =
+                    new InfrastructureRabbitMqDetailPanelProvider(
+                            resolverOf(cloudConn), plane, new InfrastructureModuleProperties());
+
+            InfrastructureResourcePanelVO panel = provider.buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.QUEUE, "area_news_content_queue"));
+
+            assertEquals("RABBITMQ_QUEUE", panel.getPanelKind());
+            String flat = String.valueOf(panel.getSections());
+            assertTrue(flat.contains("云托管"), "必须说明这是云托管队列");
+            assertTrue(flat.contains("amqp-cn-zvp2ct6pk004.mq-amqp"), "必须带承载主机坐标");
+            assertTrue(flat.contains("area_news_content_queue"));
+            // 不触管理 HTTP：任何管理面调用都是错的（云托管无 15672）
+            assertNull(plane.queuePathName, "云托管队列不得走 15672 管理面取详情");
+        }
+
+        @Test
+        public void cloudManagedHostRecognitionDistinguishesFromSelfHosted() {
+            assertTrue(InfrastructureRabbitMqDetailPanelProvider.isCloudManagedHost(
+                    "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
+            assertTrue(InfrastructureRabbitMqDetailPanelProvider.isCloudManagedHost(
+                    "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            // 自建 RabbitMQ（任何普通主机）不得被判成云托管
+            assertFalse(InfrastructureRabbitMqDetailPanelProvider.isCloudManagedHost("rabbit.internal"));
+            assertFalse(InfrastructureRabbitMqDetailPanelProvider.isCloudManagedHost("mq.example.invalid"));
+            assertFalse(InfrastructureRabbitMqDetailPanelProvider.isCloudManagedHost(null));
         }
 
         @Test

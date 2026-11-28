@@ -108,7 +108,13 @@ public class SafeResourceAttributeValidator {
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
                 field("version", plainFormat()), field("specification", plainFormat()));
-        register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.QUEUE);
+        // 2026-11-28：云托管 MQ（阿里云 AMQP / 腾讯 TDMQ）的队列由云 OpenAPI 枚举，目录行的
+        // provider/instance 只能是**登记侧**（Nacos 配置实例 mse-*）。承载实例坐标另记这三个键，
+        // 位置投影透出而不改 resourceKey（instanceId 参与 sourceKey，改它会重排全部既有资源键）。
+        register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.QUEUE,
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.EXCHANGE);
 
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.INSTANCE,

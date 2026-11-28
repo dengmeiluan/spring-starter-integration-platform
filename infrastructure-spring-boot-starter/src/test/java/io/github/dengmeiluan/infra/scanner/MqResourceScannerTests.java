@@ -2156,6 +2156,20 @@ public final class MqResourceScannerTests {
             assertNull(InfrastructureRabbitMqResourceScanner.tdmqInstanceId(null));
         }
 
+        @Test
+        void carrierRegionComesFromHostNotRegistryRegion() {
+            // 登记地域常是 cn-test/on-premise；云实例真实地域在主机里，取错会让位置更假。
+            assertEquals("cn-shanghai", InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(
+                    "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com"));
+            assertEquals("cn-hangzhou", InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(
+                    "amqp-cn-abc123.mq-amqp.cn-hangzhou-111111-a-internal.aliyuncs.com"));
+            // 腾讯 TDMQ 只有 sh 缩写，无 cn- 段 → 不写（null），避免写出错误地域
+            assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(
+                    "amqp-zpqokqwp-sh-j23x50ee-02k7bjq1-d.amqp.tencenttdmq.com"));
+            assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost("rabbit.example.invalid"));
+            assertNull(InfrastructureRabbitMqResourceScanner.cloudRegionFromHost(null));
+        }
+
         /**
          * 2026-11-28：TDMQ 主机**不再整段让位**。旧实现这里恒 SOURCE_DISABLED、目录 QUEUE=0；
          * 云名单返回队列名后必须成为 QUEUE 行、批次 SUCCESS，且仍不触碰 management HTTP 面。
@@ -2261,6 +2275,16 @@ public final class MqResourceScannerTests {
                             r.getResourceType() == InfrastructureResourceType.QUEUE
                                     && "area_news_content_queue".equals(r.getResourceName())),
                     "生产实测队列名必须成为 QUEUE 行");
+            // 承载坐标：目录行 provider/instance 是登记侧（Nacos），真正承载队列的云实例另记
+            // carrier* 键——否则「位置」会指向配置中心而非 MQ 实例，元数据归属是错的。
+            io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource queueRow =
+                    batch.getResources().stream()
+                            .filter(r -> r.getResourceType() == InfrastructureResourceType.QUEUE
+                                    && "area_news_content_queue".equals(r.getResourceName()))
+                            .findFirst().orElseThrow(AssertionError::new);
+            assertEquals("aliyun", queueRow.getSafeAttributes().get("carrierProvider"));
+            assertEquals("amqp-cn-zvp2ct6pk004", queueRow.getSafeAttributes().get("carrierInstanceId"));
+            assertEquals("cn-shanghai", queueRow.getSafeAttributes().get("carrierRegionId"));
             verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
                     any(char[].class), anyInt());
         }

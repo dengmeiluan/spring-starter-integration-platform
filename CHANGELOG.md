@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.300 队列承载坐标入库 + 云托管队列如实面板 · 2026-11-28）
+
+- **承载坐标随队列入库**：云托管 MQ 的队列由云 OpenAPI 枚举，目录行 provider/instance 只能是
+  登记侧（Nacos `mse-*`）。新增 `carrierProvider` / `carrierInstanceId` / `carrierRegionId`
+  三个安全属性（RABBITMQ/QUEUE 白名单），扫描器云分支写入——位置可回答「真正承载它的是哪个云实例」。
+  地域取自**主机段**（`…mq-amqp.cn-shanghai-…` → `cn-shanghai`），不用登记的 `cn-test`
+  （实测：登记地域与云实例地域不同，写错比不写更糟）；主机无 `cn-` 段（腾讯 TDMQ 只有 `sh`）时不写。
+  不改 resourceKey——`instanceId` 参与 sourceKey，改它会让 48k 既有资源全部换键。
+- **云托管队列面板由「报错」改为「如实说明」**：此前点开云队列恒抛 `SOURCE_DISABLED`（有行、无解释、
+  无下一步）。现在返回 KV 面板：队列 / 承载方式（云托管，无标准 15672）/ 接入主机 / 实时指标去向
+  （cloud-api 与 MCP detail-panels），并附口径说明。自建 RabbitMQ 行为不变。
+- 测试：承载坐标三键断言（`aliyun` / `amqp-cn-zvp2ct6pk004` / `cn-shanghai`）；
+  地域解析正负样本（阿里云两种主机命中、TDMQ `sh` 与普通主机为 null）；云托管识别正负样本；
+  云队列面板不触 15672（`queuePathName` 保持 null）。后端全量 4797/0（+2）。
+
 ### 验证（2.0.299 线上复核：AMQP 队列真正入库 QUEUE 0→100 · 2026-11-28）
 
 - 刷新 prod RABBITMQ 源（含 QUEUE）→ 源 `SUCCESS`/`resourceCount=101`，目录 **`QUEUE` 0 → 100**，
