@@ -184,7 +184,9 @@ public class InfrastructureCloudMetadataService {
                 if ("instances".equals(operation)) return parse(client.listInstances(limit));
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit));
-                if ("queues".equals(operation)) return parse(client.listQueues(id, virtualHost, limit));
+                // 2026-11-28 生产实测：AMQP ListQueues 强制要求 VirtualHost（缺 = MissingVirtualHost），
+                // 而资源级 cloud-detail 只有实例与队列名、没有 vhost 入参——默认 "/"（AMQP 的默认 vhost）。
+                if ("queues".equals(operation)) return parse(client.listQueues(id, vhostOrDefault(virtualHost), limit));
             }
             if ("ONS".equals(product)) {
                 AliyunOnsSdkClient client = new AliyunOnsSdkClient(
@@ -246,8 +248,8 @@ public class InfrastructureCloudMetadataService {
                 if ("instances".equals(operation)) return parse(client.listTrabbitServerlessInstances(limit, offset));
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
-                if ("queues".equals(operation)) return parse(client.describeTrabbitServerlessQueues(id, virtualHost, limit, offset));
-                if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, virtualHost, limit, offset));
+                if ("queues".equals(operation)) return parse(client.describeTrabbitServerlessQueues(id, vhostOrDefault(virtualHost), limit, offset));
+                if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, vhostOrDefault(virtualHost), limit, offset));
             }
             throw new IllegalArgumentException("tencent 不支持 product=" + product + " operation=" + operation);
         }
@@ -302,6 +304,11 @@ public class InfrastructureCloudMetadataService {
             throw new IllegalArgumentException("topic-detail 需要 topic 参数（目标 Topic 名称）");
         }
         return topic.trim();
+    }
+
+    /** AMQP/TDMQ 的 vhost 缺省值：两家 OpenAPI 的 queues/consumers 都要求非空（默认 "/"）。 */
+    static String vhostOrDefault(String virtualHost) {
+        return virtualHost == null || virtualHost.trim().isEmpty() ? "/" : virtualHost.trim();
     }
 
     private static String str(Map<String, Object> args, String key) {
