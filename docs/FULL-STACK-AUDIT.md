@@ -2708,6 +2708,19 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   （`.mq-amqp.` / `.amqp.tencenttdmq.com`）返回如实 KV 面板：队列 / 承载方式 / 接入主机 /
   实时指标去向 + 口径说明；不发起任何 15672 请求（测试断言 `queuePathName` 保持 null）。
 - 测试：承载坐标三键、地域解析 5 个正负样本、云托管识别 5 个正负样本、云队列面板内容与零管理调用。
+- **上线（2026-11-28 08:54）**：线上 `20261128.085403-ba6e106`（宿主 pin `ba6e106`），health/console 200。
+  生产实测云队列面板已由「报错」变「如实说明」：
+  `GET /resource-locator/{key}/detail-panels?environment=prod`（`area_news_content_queue`）
+  → `RABBITMQ_QUEUE`，entries = 队列 / 承载方式（云托管 RabbitMQ，无标准 15672）/ 接入主机
+  `amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com` / 实时指标去向。
+- **边界（诚实）**：`carrier*` 三键要**下一次整源扫描**才写入既有队列行（本轮入库的 100 条是 2.0.299
+  产物）；手动 `/refresh` 在该环境回 `SOURCE_DISABLED`（生产来源刷新门禁），故线上 carrier 值
+  待自动重扫后可见——代码路径与写入已被单测钉死，线上层面未观测到载体值本身。
+- **MCP 同构**：同一队列 `infra_resources(action=detail-panels, environment=prod)` 经
+  `POST /quotehub/infra-mcp` 返回**同一份** `RABBITMQ_QUEUE` 面板（队列/承载方式/接入主机/实时指标
+  去向），证明「REST 与 MCP 同一服务链」在资源面板上成立（临时只读 key，验后 `/{id}/revoke` 200）。
+
+
 
 
 
