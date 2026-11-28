@@ -2654,4 +2654,25 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   （CLUSTERING）。即「连接串连不上时用 AK/SK 取元数据」的用户诉求已成立；**缺口**是这些云实例
   尚未登记为 `aliyun-sources` 盘点来源（宿主 `aliyun-sources: {}`），属下一步。
 
+**「资源 → 面板拿实时位点」与 MCP 同构（线上 2.0.299 实测 · 2026-11-28）**
+
+- 用户原话：「我基于资源拿到 topic，入库后，我打开面板，我可以拿到实时的消费者位点等数据信息，
+  mcp 同步支持，而不是单独做一个实时面板」。本轮用**已入库的真实资源**验证该链路：
+  - 目录规模：`TOPIC 5760 / CONSUMER_GROUP 8406 / TABLE 32444`（逻辑），物理 130.7 万。
+  - RocketMQ **topic** 面板（`BenchmarkTest`，prod）：读/写队列 1024、读写权限、顺序消息、sysFlag、
+    路由分布 1 行 —— 真实 broker 数据。
+  - RocketMQ **消费组**面板（`announcement_operation_record_history_transfer`，prod）：
+    `group` 元信息 5 项（订阅队列 17 / 总堆积 / 消费 TPS / 最近消费时间）；
+    `topics` 2 行；**`queues` 17 行队列位点**（broker/队列 id/消费位点 2,114,802/最大位点/堆积/最后消费时间）；
+    **`connections` 16 个在线消费实例**（IP:port / clientId / V4_7_1 / JAVA）。
+  - **MCP 同构**（临时只读 key，验后 `POST /keys/{id}/revoke` 200 撤销）：`infra_resources(action=
+    detail-panels, environment=prod)` 返回与 REST **同一份** section 结构：group entries 5 / topics 2 /
+    queues 17 / connections 16。即「不是单独做实时面板」在代码与线上都已成立。
+- **诚实边界**：① 云实例→`aliyun-sources` 盘点来源仍未登记（宿主 `aliyun-sources: {}`），故「云侧
+  自动盘点所有 topic/consumer」尚未打通，当前 topic/consumer 仍主要来自 Nacos 配置文本派生；
+  ② 资源位置仍记 `mse-*` 登记实例（`BenchmarkTest` 的 location = `NACOS/prd-config-nacos`），
+  承载云实例坐标未回写——面板实时数据靠反查/直连取得，不由 location 决定。
+  两处均需 source 级设计（宿主配置 + 扫描写入坐标），非本轮可单方完成的范围。
+
+
 
