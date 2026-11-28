@@ -104,6 +104,8 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
                             seen.add(instance.getInstanceId());
                         }
                         JsonNode body = MAPPER.readTree(rocketMq5Client(domain, region).listInstances(1, 100));
+                        int rmq5Count = body.path("data").path("list").size();
+                        log.info("[ALIYUN-INVENTORY] ROCKETMQ5 instances parsed={}", rmq5Count);
                         for (JsonNode node : body.path("data").path("list")) {
                             String id = node.path("instanceId").asText("");
                             if (id.isEmpty() || !seen.add(id)) {

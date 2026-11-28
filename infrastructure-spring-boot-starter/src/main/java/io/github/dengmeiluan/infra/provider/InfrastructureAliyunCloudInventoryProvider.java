@@ -177,9 +177,10 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         }
         List<InfrastructureSource> safeSources =
                 new ArrayList<>(sources.values());
-        log.info("[ALIYUN-DISCOVERY] env={} products={} registrations={} discoveredSources={} failedCalls={}",
+        log.info("[ALIYUN-DISCOVERY] env={} products={} registrations={} discoveredSources={} "
+                        + "failedCalls={} itemFailure={}",
                 scope.getEnvironment(), scope.getProductTypes(), registrations.size(),
-                safeSources.size(), failedCalls);
+                safeSources.size(), failedCalls, itemFailure);
         if (failedCalls > 0 || itemFailure) {
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
@@ -271,6 +272,10 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
             case KAFKA:
             case ROCKETMQ:
             case ELASTICSEARCH:
+            // 2026-11-28：RABBITMQ 此前落到 default 抛 SOURCE_DISABLED——AMQP 实例解析出了 1 个
+            // 却永远变不成本源（线上 ALIYUN-DISCOVERY: RABBITMQ discoveredSources=0，
+            // 同时 ALIYUN-INVENTORY 显示 parsed=1）。属性白名单已有同名四字段。
+            case RABBITMQ:
                 putIfPresent(attributes, "status", instance.getStatus());
                 putIfPresent(attributes, "version", instance.getVersion());
                 putIfPresent(attributes, "specification", instance.getSpecification());

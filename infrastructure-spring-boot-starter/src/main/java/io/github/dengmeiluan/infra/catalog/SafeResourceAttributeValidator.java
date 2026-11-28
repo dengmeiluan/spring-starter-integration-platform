@@ -216,8 +216,12 @@ public class SafeResourceAttributeValidator {
     }
 
     private static AttributeRule status() {
+        // 2026-11-28：补云厂商真实状态词。阿里云 AMQP 的实例状态是 SERVING（实测），
+        // 此前不在词表里 → 属性校验抛 invalidRequest → 整个 RABBITMQ 云来源被记成
+        // itemFailure，盘点结果 0 条（ALIYUN-INVENTORY parsed=1 却 discoveredSources=0）。
         return closed("RUNNING", "STOPPED", "CREATING", "UPDATING", "FAILED", "AVAILABLE",
-                "UNAVAILABLE", "ONLINE", "OFFLINE", "DELETING", "STARTING", "UNKNOWN");
+                "UNAVAILABLE", "ONLINE", "OFFLINE", "DELETING", "STARTING", "UNKNOWN",
+                "SERVING");
     }
 
     private static AttributeRule closed(String... values) {
