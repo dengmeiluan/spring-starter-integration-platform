@@ -379,8 +379,15 @@ public class InfrastructureConnectionSnapshotStoreImpl
      * 新发现/SQL 待扫描证明）。非 UNPROVEN 值原样透传。
      */
     static String credentialStatusOf(String proofStatus, String healthReasonCode) {
-        if (!"UNPROVEN".equals(proofStatus)) {
-            return proofStatus;
+        // 2026-11-28：proofStatus 为 null 时此前**原样返回 null**，凭据筛选里该行直接消失。
+        // 线上实测 329 条中 30 条如此（ROCKETMQ 15 条居多），且它们的
+        // healthReasonCode 全是 VERIFICATION_NOT_APPLICABLE——用户在「凭据状态」任何一档
+        // 都筛不到它们。null 的语义是「未证明」，与 InfrastructureConnectionCapabilities
+        // 的既有归一口径（null→UNPROVEN）必须一致，不能这里另立一套。
+        String proof = (proofStatus == null || proofStatus.trim().isEmpty())
+                ? "UNPROVEN" : proofStatus;
+        if (!"UNPROVEN".equals(proof)) {
+            return proof;
         }
         if ("PRODUCTION_READ_ONLY_APPROVAL_REQUIRED".equals(healthReasonCode)) {
             return "UNPROVEN_PRECHECK";

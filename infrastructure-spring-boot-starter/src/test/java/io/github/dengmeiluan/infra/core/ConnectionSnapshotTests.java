@@ -395,7 +395,11 @@ public final class ConnectionSnapshotTests {
             assertEquals("DATABASE", doc.getCategory());
             assertEquals("SUCCESS", doc.getParseStatus());
             assertEquals("UNREACHABLE", doc.getConnectivityStatus());
-            assertNull(doc.getCredentialStatus());
+            // 2026-11-28：record_json 里没有 permissionProofStatus 时，凭据状态归一到
+            // UNPROVEN 而不是 null。null 会让该行在「凭据状态」任何一档筛选里都消失
+            // （线上实测 329 条中 30 条如此，ROCKETMQ 15 条居多）。
+            // 与 InfrastructureConnectionCapabilities 的 null→UNPROVEN 口径统一。
+            assertEquals("UNPROVEN", doc.getCredentialStatus());
             assertEquals("STANDALONE", doc.getArchitecture());
             assertEquals(local(ATTEMPT_AT), doc.getLastVerifiedAt());
             assertEquals(Long.valueOf(77L), doc.getLatencyMs());
