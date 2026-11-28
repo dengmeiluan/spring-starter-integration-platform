@@ -3,6 +3,29 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.358 OSS 扫描结果入不了库：locator category 三处口径补齐 · 2026-11-29）
+
+- **现象**：OSS 扫描器跑通了（`[OSS-SCAN] completed resources=1`），但下一行立刻
+  `status=FAILED errorCode=INVALID_REQUEST`；`/sources` 恒 308 条、OSS 恒 0 行。
+  逐点埋点全不命中，最后靠 coordinator 的完整堆栈才落到
+  `InfrastructureResourceCatalogServiceImpl.copyLocatorSnapshot:673`。
+- **根因**：「连接域 category」在本仓写了三份，改一处漏两处：
+  写入端 `DefaultInfrastructureConnectionResolver.category()` 与 locator 侧
+  `locatorCategoryOf()` 都返回 `OBJECT_STORAGE`，而校验端
+  ① `expectedLocatorCategory()` 没有 OSS 分支（落 `default` 直接抛），
+  ② `LOCATOR_CATEGORIES` 白名单也没收录该值。任一处漏掉，扫描结果都进不了库，
+  且对外只体现为「The infrastructure request is invalid」，看不出漏在哪一步。
+- **修法**：两处补齐 OSS → `OBJECT_STORAGE`。
+- **门禁**：`LocatorCategoryWhitelistCoverageTest` 不信某处写对，直接枚举全部
+  `InfrastructureProductType` 值问两侧结果：resolver 能推出的 category，
+  catalog 必须返回同一个值且必须在白名单内；负控实测撤掉 OSS 分支后 2 条精确红
+  （`[OSS: resolver=OBJECT_STORAGE catalog=null]`）。
+- **同时清理**：本轮定位用的临时诊断（`[OSS-RECONCILE-FAIL]`、`[RECONCILE-REJECT]`
+  ×3、`[TO-ENTITIES-REJECT]` ×2、`[OSS-FAIL]`）与 2026-09-01 遗留的
+  `[TO-ENTITIES-DIAG]` 一并移除；保留 `[OSS-SCAN]`（产品级进度）与
+  `[SCAN-PENDING]`（每轮待扫汇总）作为常驻可观测性。
+- 全量后端 4963/0/0（8 skipped）。
+
 ### 修复（2.0.313 KAFKA 云来源真正写入 carrier · 2026-11-28）
 
 - **上一轮只做了一半**：2.0.309 给 `KAFKA × TOPIC/CONSUMER_GROUP` 开了 carrier 白名单，

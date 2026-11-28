@@ -44,7 +44,7 @@ public class InfrastructureResourceCatalogServiceImpl
     private static final Set<String> LOCATOR_CATEGORIES =
             Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
                     "DATABASE", "CACHE", "SEARCH", "MESSAGE_QUEUE",
-                    "VECTOR_DATABASE", "UNKNOWN")));
+                    "VECTOR_DATABASE", "OBJECT_STORAGE", "UNKNOWN")));
 
     private final InfrastructureResourceCatalogMapper catalogMapper;
     private final InfrastructureResourceScanStateMapper scanStateMapper;
@@ -142,26 +142,6 @@ public class InfrastructureResourceCatalogServiceImpl
     // 投影四写非原子——详见 InfraSearchDocMaintainer.rebuildProjection javadoc 事故记录）。
     @Transactional(transactionManager = InfrastructureDataSourceConfig.TRANSACTION_MANAGER_BEAN)
     public void reconcile(InfrastructureSource source, InfrastructureScanBatch batch) {
-        try {
-            reconcileInternal(source, batch);
-        } catch (RuntimeException rejected) {
-            // 临时诊断（2026-11-29）：OSS reconcile 只回 INVALID_REQUEST，逐点埋点未命中，
-            // 这里一次性把完整栈前 6 帧打出来，定位后移除。
-            if (source != null && source.getProductType() == InfrastructureProductType.OSS) {
-                StringBuilder frames = new StringBuilder();
-                StackTraceElement[] stack = rejected.getStackTrace();
-                for (int i = 0; i < Math.min(6, stack.length); i++) {
-                    frames.append(" | ").append(stack[i]);
-                }
-                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                        .warn("[OSS-RECONCILE-FAIL] msg={} stack={}",
-                                rejected.getMessage(), frames);
-            }
-            throw rejected;
-        }
-    }
-
-    private void reconcileInternal(InfrastructureSource source, InfrastructureScanBatch batch) {
         LocalDateTime attemptedAt = validateBatchInputs(source, batch);
         if (batch.getStatus() == InfrastructureScanStatus.FAILED) {
             persistState(source, batch, attemptedAt);
@@ -372,26 +352,15 @@ public class InfrastructureResourceCatalogServiceImpl
         try {
             identityValidator.validateSource(source);
         } catch (RuntimeException rejected) {
-            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                    .warn("[RECONCILE-REJECT] validateSource product={} key={} env={} instance={} msg={}",
-                            source.getProductType(), source.getSourceKey(),
-                            source.getEnvironment(), source.getInstanceId(),
-                            rejected.getMessage());
             throw rejected;
         }
         String recomputed;
         try {
             recomputed = keyFactory.sourceKey(source);
         } catch (RuntimeException rejected) {
-            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                    .warn("[RECONCILE-REJECT] sourceKey recompute product={} key={} msg={}",
-                            source.getProductType(), source.getSourceKey(), rejected.getMessage());
             throw rejected;
         }
         if (!isSafeKey(source.getSourceKey()) || !source.getSourceKey().equals(recomputed)) {
-            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                    .warn("[RECONCILE-REJECT] key mismatch product={} given={} recomputed={}",
-                            source.getProductType(), source.getSourceKey(), recomputed);
             throw invalidRequest();
         }
         validateDuration(batch.getDurationMillis());
@@ -452,13 +421,6 @@ public class InfrastructureResourceCatalogServiceImpl
             try {
                 identityValidator.validateLogicalMetadata(resource);
             } catch (RuntimeException rejected) {
-                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                        .warn("[TO-ENTITIES-REJECT] logical product={} type={} name={} logical={} "
-                                        + "shard={} attrs={} msg={}",
-                                source.getProductType(), resource.getResourceType(),
-                                resource.getResourceName(), resource.getLogicalResourceName(),
-                                resource.getShardPattern(), resource.getSafeAttributes(),
-                                rejected.getMessage());
                 throw rejected;
             }
             Map<String, String> safeAttributes;
@@ -467,18 +429,7 @@ public class InfrastructureResourceCatalogServiceImpl
                         source.getProductType(), resource.getResourceType(),
                         resource.getSafeAttributes());
             } catch (RuntimeException rejected) {
-                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                        .warn("[TO-ENTITIES-REJECT] attributes product={} type={} attrs={} msg={}",
-                                source.getProductType(), resource.getResourceType(),
-                                resource.getSafeAttributes(), rejected.getMessage());
                 throw rejected;
-            }
-            // 2026-09-01 临时诊断（ES:INDEX 六键落库排查）：打出每行 validate 前后的属性键
-            if (resource.getResourceType() == InfrastructureResourceType.INDEX) {
-                org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
-                        .info("[TO-ENTITIES-DIAG] {} in={} out={} name={}",
-                                source.getProductType(), resource.getSafeAttributes().keySet(),
-                                safeAttributes.keySet(), resource.getResourceName());
             }
             String resourceKey = keyFactory.resourceKey(source, resource);
             if (!isSafeKey(resourceKey) || !keys.add(resourceKey)) {
@@ -699,6 +650,8 @@ public class InfrastructureResourceCatalogServiceImpl
                 return "MESSAGE_QUEUE";
             case MILVUS:
                 return "VECTOR_DATABASE";
+            case OSS:
+                return "OBJECT_STORAGE";
             default:
                 throw invalidRequest();
         }

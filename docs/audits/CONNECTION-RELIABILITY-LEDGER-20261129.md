@@ -29,38 +29,50 @@
 | ELASTICSEARCH | 17 | ES 扫描器 | INSTANCE·INDEX·ALIAS·DATA_STREAM | ES 只读探针 | 8 可达，**3,072**；1 条 AUTH_FAILED |
 | REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
 | MILVUS | 5 | Milvus 扫描器 | INSTANCE·COLLECTION | 端点 TCP | 1 可达，**4** |
-| **OSS/COS** | 6 | **本轮新增**（桶即 INSTANCE） | **仅 INSTANCE（桶）**；对象级需云 OpenAPI（未接入） | **本轮新增** 端点 TCP | 4 条 qa/uat 实调 **REACHABLE（2–16ms）**；资源生成受阻于白名单（见三） |
+| **OSS/COS** | 6 | **本轮新增**（桶即 INSTANCE） | **仅 INSTANCE（桶）**；对象级需云 OpenAPI（未接入） | **本轮新增** 端点 TCP | 4 条 qa/uat 实调 **REACHABLE（2–16ms）**；资源生成曾卡在 4 层代码闸门（见三） |
 | ORACLE / SQLSERVER | 3 / 3 | **无扫描器** | — | 端点 TCP（均有产品注册） | 各 1 条不可达、2 条未验证（含 prod） |
 | CANAL | 3 | **无扫描器** | 配置是 **SSH 到宿主机**（`192.168.19.203:22`），非数据面 | 端点 TCP | qa 不可达、uat 空配置 |
 | KETTLEPACK | 3 | **无扫描器** | 配置是 **HTTP 服务地址**（`*.svc.cluster.local:9089`） | 端点 TCP | qa 不可达（集群内域名，宿主机外不可解析） |
 | DINGTALK | 3 | **无扫描器** | 仅是 webhook token，**无资源可枚举** | **不适用** | — |
 
-## 三、为什么 OSS 资源仍为 null（已定位，非解析 bug）
+## 三、OSS 资源曾经恒 null：四层闸门，前三层是代码常量，不是宿主配置
 
-链路已通到最后一环：
-1. `InfrastructureProductType` 已加 `OSS`；
-2. `InfrastructureObjectStorageResourceScanner` 已装配（生产日志
-   `[SCANNER-REGISTRY] registered=[… REDIS, MILVUS, OSS, NACOS]` 实证）；
-3. 但 `/resource-locator/options.productTypes` 只有 10 个产品，**不含 OSS**；
-4. 根因：`InfrastructureResourcePolicy.addNacosLocations` 按
-   `registration.getAllowedProducts()` 生成「允许位置」，该集合来自宿主
-   `infrastructure.resource-catalog.nacos-sources.<alias>.allowed-products`，
-   **宿主 yml 未列 OSS**（同理未列 CANAL/KETTLEPACK/DINGTALK/ORACLE/SQLSERVER）。
+**先更正上一版结论**。上一版写成「宿主 yml 的 `allowed-products` 未列 OSS」——
+**错误**。`/resource-locator/refresh-sources` 实测已含 `OSS ×2`（tencent-qa /
+tencent-uat），允许位置是对的。真正卡住的是代码里的四层，逐层修完才通：
 
-**这不是代码缺陷，是白名单边界**。放开方式（宿主配置）：
+| 层 | 位置 | 症状 | 修法 |
+|---|---|---|---|
+| 1 产品枚举 | `InfrastructureProductType` | 无 `OSS`，扫描器无法接入 | 加枚举值 |
+| 2 允许位置 | `InfrastructureResourcePolicy.NACOS_CONNECTION_PRODUCTS` | 恒 10 项、无 OSS → 扫描器装配了也永不派发 | 加 OSS |
+| 3 资源类型 | `policy.supports(product,type)`（`EnumSet.allOf` 空过滤） | `/options` 400 | 加 OSS→INSTANCE 分支 |
+| 4 扫描能力 | 扫描器未声明 `supportedResourceTypes` | `intersectSupported` 把 OSS 过滤成空集 → `INVALID_REQUEST` | 显式声明 `{INSTANCE}` |
 
-```yaml
-infrastructure:
-  resource-catalog:
-    nacos-sources:
-      tencent-qa:
-        allowed-products: [..., OSS]      # 追加
-      aliyun-prd:
-        allowed-products: [..., OSS]
-```
+第 4.5 层（2026-11-29 本轮）：**扫描跑通了但结果入不了库**。日志形态极具误导性——
+`[OSS-SCAN] completed resources=1` 紧接着 `status=FAILED errorCode=INVALID_REQUEST`，
+没有栈、没有字段名。逐点埋点（validateSource / key recompute / toEntities）全不命中，
+最后靠 coordinator 的完整堆栈才落到
+`InfrastructureResourceCatalogServiceImpl.copyLocatorSnapshot:673`。
 
-改完重启即会为 OSS 生成 INSTANCE（桶）资源；生产环境仍需
-`production-observation-enabled` 或 `production-products` 才扫 prod。
+**根因是同一事实写了三份**。连接域 category 在写入端有两处、校验端有两处：
+
+| 位置 | 角色 | OSS 应有值 | 修复前 |
+|---|---|---|---|
+| `DefaultInfrastructureConnectionResolver.category()` | 写 locator | `OBJECT_STORAGE` | ✅ 已有 |
+| `InfrastructureResourceLocatorServiceImpl.locatorCategoryOf()` | 反推 locator | `OBJECT_STORAGE` | ✅ 已有 |
+| `InfrastructureResourceCatalogServiceImpl.expectedLocatorCategory()` | 校验 locator | `OBJECT_STORAGE` | ❌ 落 `default` 抛 |
+| `InfrastructureResourceCatalogServiceImpl.LOCATOR_CATEGORIES` | 白名单 | 含该值 | ❌ 未收录 |
+
+任一处漏掉，扫描结果都进不了库，**且对外只回「The infrastructure request is invalid」**，
+看不出漏在哪一层。这是本仓第 N 次「加枚举值漏一处」事故，所以本轮不留口头约定，
+直接上门禁 `LocatorCategoryWhitelistCoverageTest`：枚举全部 `InfrastructureProductType`，
+问两侧结果必须相等且必须在白名单内；负控实测撤掉 OSS 分支 → 2 条精确红
+（`[OSS: resolver=OBJECT_STORAGE catalog=null]`）。
+
+> 附带发现：`category()` 对 CANAL / KETTLEPACK 返回 `DATA_PIPELINE`、DINGTALK 返回
+> `INTEGRATION`，这两个值同样不在白名单内——但它们**不在** `InfrastructureProductType`
+> 枚举里，走不到 `copyLocatorSnapshot`，因此不影响本轮；若将来把这三类纳入 catalog，
+> 必须同步扩白名单（门禁会在那时立刻变红）。
 
 ## 四、本轮修复与实证
 
@@ -69,7 +81,8 @@ infrastructure:
 | PG 目录枚举 `information_schema`→`pg_class/pg_namespace` | `polarpg_dataapi_conn qa` **3 → 2866**（tables=2860），抽屉里是真实业务表 `dwd_cs_bond_implied_rating` / `dws_fund_performance` |
 | OSS 端点坐标 + 验证器注册 | 4 条 qa/uat **REACHABLE**（`ENDPOINT_REACHABLE_AUTH_NOT_VERIFIED`，2/2/3/16ms） |
 | OSS 能力注册表可验证性 | 跨表一致性门禁：端点验证器产品必须 `connectivityVerifiable=true` |
-| OSS 扫描器 + 枚举 + 属性白名单 + 资源类型映射 | 后端 4952/0；仅在白名单放开后才会产出资源 |
+| OSS 扫描器 + 枚举 + 属性白名单 + 资源类型映射 | 后端 4952/0 |
+| OSS locator category 两处补齐（2.0.358） | `LocatorCategoryWhitelistCoverageTest` 4/4，含负控 |
 
 ## 五、诚实边界
 
