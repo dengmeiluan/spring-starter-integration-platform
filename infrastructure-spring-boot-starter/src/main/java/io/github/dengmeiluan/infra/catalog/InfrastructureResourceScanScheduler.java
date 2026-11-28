@@ -334,6 +334,13 @@ public class InfrastructureResourceScanScheduler {
                         pending, round);
             }
         }
+        // 2026-11-28：本轮待扫清单按 provider 汇总——排查「发现到却不入库」时，
+        // 一眼看出该 provider 是否根本没进 pending。
+        java.util.Map<String, Integer> pendingByProvider = new java.util.LinkedHashMap<>();
+        for (PendingScan task : pending) {
+            pendingByProvider.merge(String.valueOf(task.providerType), 1, Integer::sum);
+        }
+        log.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
         dispatchScans(pending, bypassReuseCaches);
         retireOrphanRegistrations(round);
     }
@@ -438,9 +445,21 @@ public class InfrastructureResourceScanScheduler {
             for (InfrastructureSource source : discovery.getSources()) {
                 if (backoffBlocked.contains(source.getSourceKey())) {
                     // T14：退避未到期，本轮跳过（失败来源不再每轮白打）
+                    if (providerType == InfrastructureProviderType.ALIYUN) {
+                        // 2026-11-28：云来源盘点是「发现到但从不落库」的排查现场——
+                        // 被退避挡掉必须留痕，否则表现为「发现了、没扫、也没错误」。
+                        log.info("[SCAN-PENDING] skip backoff provider=ALIYUN product={} env={} "
+                                        + "instance={} sourceKey={}", productType, scope.getEnvironment(),
+                                source.getInstanceId(), source.getSourceKey());
+                    }
                     continue;
                 }
                 if (!safeSource(source, scope, providerType, productType)) {
+                    if (providerType == InfrastructureProviderType.ALIYUN) {
+                        log.warn("[SCAN-PENDING] skip unsafe provider=ALIYUN product={} env={} "
+                                        + "sourceEnv={} instance={}", productType, scope.getEnvironment(),
+                                source.getEnvironment(), source.getInstanceId());
+                    }
                     continue;
                 }
                 pending.add(new PendingScan(source, requested, scope, providerType, productType));
