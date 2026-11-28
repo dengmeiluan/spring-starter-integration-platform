@@ -8,9 +8,9 @@
 | 2 | 全链路可观测 + 常驻监控页 + 可干预 | **已完成** | `#/pipeline` 五段漏斗、持续失败计数（生产 ROCKETMQ 连败 4288）、归因下钻、60s 刷新、**「处置」直达该来源**（2.0.325，真浏览器点击实测跳 `?source=nacos-qa`） |
 | 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **行为已生效** | `enabled=false` 真退出检索（2.0.315，`excludeDisabledSources` + 4 条门禁 + 负控）。**入口仍是 yml**，控制台只能生成片段供复制——未做成线上点按，如实记录 |
 | 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **已完成（生产已配）** | 2026-11-28 用户授权「直接配好」后写入 `/opt/app/quotehub/config/application.yml`（外部文件，发布不触碰）。`GET /cloud/availability` → aliyun/tencent prodConfigured 均 true；生产实调 ROCKETMQ5 返回 6 实例 + topic，TROCKET 返回 2 实例，AMQP 返回真实队列 |
-| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **代码与发现层已验证；生产自动落库待观察** | 发现层实测 `KAFKA 23 / ROCKETMQ 6 / RABBITMQ 1`（itemFailure=false）。扫描层有断言锁「云 topic/消费组/队列 → 资源 + carrier 三键」（`MqResourceScannerTests` 120/1671/2296 行：carrierProvider=aliyun、carrierInstanceId=真实实例）。**生产 TOPIC/CG 计数尚未增长**——原因待查（2.0.333 已加 `[ROCKETMQ-SCAN]` 入口/条数日志，发版被并行会话 WIP 挡住） |
-| 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成并生产验证** | QUEUE：真实队列 `area_news_content_queue` 返回 vhost=/ 的队列列表；TOPIC：`BenchmarkTest` 经反查返回 `provider=aliyun/product=ALIKAFKA/instanceId=alikafka_serverless-cn-0gl50ubpy01` 与真实 topic-detail，**不依赖 carrier 预先入库**；MCP `cloud-detail` 与 REST 同链同结果 |
-| 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成** | `ResourceCloudLiveSection`（TOPIC/消费组/QUEUE 三种）；MCP `cloud-detail` 9 处引用、`consumer-lag` 跨产品统一动作。生产实测真实队列 → 承载坐标换算 + `queues` 默认动作 + 候选排序全通 |
+| 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **已完成，生产逐项实测** | 2026-11-28 21:37 生产复核：ROCKETMQ prod TOPIC **2010** 个（含 `BenchmarkTest`、`RMQ_SYS_TRACE_TOPIC`）、KAFKA prod **2091** 个（含 `__alikafka_housekeeping_*`）、RABBITMQ qa **388** 个（真实队列名）；全库 QUEUE 逻辑 100→**429**、物理 100→**1697**。腾讯专享版 RabbitMQ 此前恒 0 的两条根因已修（见下「本轮修复」） |
+| 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成并生产验证** | QUEUE：真实队列 `area_news_content_queue` 返回 vhost=/ 的队列列表；TOPIC：`BenchmarkTest` 经反查返回 `provider=aliyun/product=ALIKAFKA/instanceId=alikafka_serverless-cn-0gl50ubpy01` 与真实 topic-detail，**不依赖 carrier 预先入库**；MCP `cloud-detail` 与 REST 同链同结果。2026-11-28 追加：腾讯专享队列 `${rabbitmq.queue.financesheet.creditrating}` 实时卡返回 `provider=tencent/TRABBIT`、`location.regionId=ap-shanghai`、`carrierInstanceId=amqp-zpqokqwp`、`QueueInfoList` 真实条目 |
+| 6b | 实时面板（组件侧） | **已完成** | `ResourceCloudLiveSection`（TOPIC/消费组/QUEUE 三种）；MCP `cloud-detail` 9 处引用、`consumer-lag` 跨产品统一动作。生产实测真实队列 → 承载坐标换算 + `queues` 默认动作 + 候选排序全通；腾讯专享响应键 `QueueInfoList`/`MessageHeapCount`/`ConsumerDetail.ConsumersNumber` 已入解析表并有门禁 |
 | 7 | 7 大 tab 重整合/统一（尤其表格细节） | **已完成并有门禁** | 7 项导航 + 3 分组；`verify-original-goal` 18/18（含导航 hash 负控）；表格一致性 **34/34**、会话门 20/20、全元素 40/40、键盘 28/28；页头副标题窄屏统一 |
 
 ## 未完成 / 受限项（如实列出）
@@ -34,3 +34,42 @@
 320 凭据状态归一 / 321–322 carryOver 后重算健康（先错后对）/ 323 RabbitMQ 实时卡 /
 324 Topic 反查补腾讯 / 325 pipeline 处置入口。
 后端 4843/0、console 2670/0、tsc 通过。
+
+## 本轮修复：腾讯专享版 RabbitMQ 队列恒 0（2.0.335 / 2.0.336，2026-11-28）
+
+**症状**：腾讯云 `RABBITMQ · qa/uat · tencent-*` 四条来源长期 `PARTIAL`、`resourceCount=1`（只有实例本身），
+QUEUE 全库 100 条恒定不变；实时卡打开为空表。
+
+**两条独立根因（都已实测证实）**：
+
+1. **API 选错服务**。`amqp-*` 是**专享版**，`trabbit`(2023-04-18, Serverless) 对它一律回
+   `InvalidParameter: instance does not exist`。专享版要走 `tdmq`(2020-02-17)
+   `DescribeRabbitMQQueues`；本地探针同一 AK/SK 直接列出真实队列。
+2. **地域口径错**。连接登记的 `regionId` 是**配置中心**的 `cn-shanghai`（阿里云口径），腾讯 API
+   回 `X-TC-Region invalid`；而主机短码 `sh` 直接传也不行（`InvalidParameterValue`）。必须把
+   `amqp-<码>-<短码>-…` 的短码换算成 `ap-shanghai`。
+
+**修复**：
+- `TencentOpenApiClient` 增 `tdmq()` 工厂与 `describeTdmqRabbitMqQueues()`；
+- `InfrastructureCloudMetadataService` 的 `queues` 分支**只在**错误消息为 `instance does not exist` 时兜底到 TDMQ，
+  鉴权等其它错误原样返回（不误判、不吞真错）；
+- 扫描器新增 `tencentRegionFromHost()` / `cloudRegionForCall()`，云调用与 `carrierRegionId` 都用主机换算后的地域；
+- 队列翻页：单实例 `TotalCount=400`，单页 `Limit=200` 会**静默截半**，改为有界翻页（200×20）；
+- 前端实时卡认 `QueueInfoList` / `MessageHeapCount` / `ConsumerDetail.ConsumersNumber`。
+
+**生产验证（2026-11-28 19:36，构建 `20261128193415`，starter 2.0.336）**：
+
+```
+[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues=400  cloudInstance=amqp-5xbxzjrj  (TotalCount=400)
+[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues=388  cloudInstance=amqp-zpqokqwp  (TotalCount=388)
+```
+
+四条来源 `refreshed=4 / partial=0 / failed=0`；`catalog-stats` QUEUE 逻辑 **429**、物理 **1697**；
+实时卡实测 `available=true, provider=tencent, product=TRABBIT, location.regionId=ap-shanghai,
+carrierInstanceId=amqp-zpqokqwp` 且 `QueueInfoList` 含真实队列。
+
+**门禁**：`TencentDedicatedRabbitMqFallbackTest` 7 条（判据/接线/工厂 + 负控：正常响应与鉴权错误不得触发兜底）、
+`TencentTrabbitQueueInventoryTest.paginatesUntilShortPage`（两满页+空页=400 条）、
+`MqResourceScannerTests.tencentRegionIsMappedFromHostShortCode` / `cloudRegionForCallPrefersHostOverRegistryRegion`、
+`cloudLiveQueueParse.test.ts` 4 条（镜像解析 + 源码锚点）。
+后端 4863/0、console 2675/0、tsc 通过。

@@ -141,6 +141,6 @@ test('镜像解析规则与组件源码一致（防止只改一侧）', () => {
   const src = readFileSync('src/components/ResourceCloudLiveSection.tsx', 'utf8');
   assert.ok(src.includes("'QueueInfoList'"), '组件必须认识腾讯 QueueInfoList 键');
   assert.ok(src.includes("'MessageHeapCount'"), '组件必须认识 TDMQ 的 MessageHeapCount');
-  assert.ok(src.includes('ConsumerDetail'), '组件必须读 ConsumerDetail.ConsumersNumber');
+  assert.ok(src.includes('.ConsumerDetail'), '组件必须读 ConsumerDetail.ConsumersNumber');
   assert.ok(src.includes("'MessagesCount'"), '组件须保留 MessagesCount 兼容键');
 });
