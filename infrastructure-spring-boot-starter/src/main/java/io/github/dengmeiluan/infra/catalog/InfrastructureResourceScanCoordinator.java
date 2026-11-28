@@ -879,7 +879,9 @@ public class InfrastructureResourceScanCoordinator {
                 && (product == InfrastructureProductType.MYSQL
                 || product == InfrastructureProductType.POSTGRESQL
                 || product == InfrastructureProductType.POLARDB_MYSQL
-                || product == InfrastructureProductType.POLARDB_POSTGRESQL);
+                || product == InfrastructureProductType.POLARDB_POSTGRESQL
+                // 2026-11-29：OSS 只有 INSTANCE（桶），与 REDIS 同形态
+                || product == InfrastructureProductType.OSS);
     }
 
     private static InfrastructureCatalogErrorCode errorCode(Throwable throwable) {

@@ -988,6 +988,12 @@ public class InfrastructureResourcePolicy {
         if (productType == InfrastructureProductType.REDIS) {
             return resourceType == InfrastructureResourceType.INSTANCE;
         }
+        if (productType == InfrastructureProductType.OSS) {
+            // 2026-11-29：对象存储只有 INSTANCE（桶）。此处不补会让
+            // EnumSet.allOf 遍历（options 的空过滤查询）撞 OSS 直接 400
+            // —— 与 54/69 轮 NACOS 漏映射同一类事故。
+            return resourceType == InfrastructureResourceType.INSTANCE;
+        }
         if (productType == InfrastructureProductType.NACOS) {
             // 69 轮：与 locator supportedResourceTypes 对齐（NACOS→SERVICE）；
             // 54 轮加枚举值时两处映射都漏了，空过滤查询经 allOf 遍历即 400。

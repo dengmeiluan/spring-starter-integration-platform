@@ -4271,6 +4271,11 @@ public class InfrastructureResourceLocatorServiceImpl
         if (productType == InfrastructureProductType.MILVUS) {
             return "VECTOR_DATABASE";
         }
+        // 2026-11-29：OSS/COS 的 Nacos 连接 category 就是 OBJECT_STORAGE
+        // （连接侧 facet 实证）；不映射会让 locator 反推恒 sourceDisabled。
+        if (productType == InfrastructureProductType.OSS) {
+            return "OBJECT_STORAGE";
+        }
         return null;
     }
 

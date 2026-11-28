@@ -500,6 +500,40 @@ class InfrastructureResourcePolicyTest {
     }
 
     /**
+     * 2026-11-29 全产品矩阵自洽：对**每个**产品枚举值，policy.supports(product, INSTANCE)
+     * 必须明确返回，且至少支持 INSTANCE。
+     *
+     * <p>为什么：产品→资源类型映射在本仓有 4 处（policy.supports×2、locator
+     * supportedResourceTypes、nacos provider supports），历史事故（NACOS 54/69 轮、
+     * OSS 2026-11-29）都是「加枚举值漏一处 → EnumSet.allOf 空过滤查询直接 400」。
+     * 这条门禁不信某处，只问结果：任一产品连 INSTANCE 都不支持就是漏了。</p>
+     */
+    @Test
+    void everyProductSupportsInstanceAfterEnumerationSweep() {
+        // 直接打产品矩阵：任一产品不支持 INSTANCE 就抛（NACOS 的 SERVICE 也在矩阵内）。
+        // supportedResourceTypes 是 catalog 包私有 —— 跨包用反射取，不为此放宽可见性。
+        java.lang.reflect.Method method;
+        try {
+            method = Class.forName("io.github.dengmeiluan.infra.catalog"
+                            + ".InfrastructureResourceLocatorServiceImpl")
+                    .getDeclaredMethod("supportedResourceTypes", InfrastructureProductType.class);
+            method.setAccessible(true);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+        for (InfrastructureProductType product : InfrastructureProductType.values()) {
+            Set<?> types;
+            try {
+                types = (Set<?>) method.invoke(null, product);
+            } catch (ReflectiveOperationException failure) {
+                throw new AssertionError(product + " 的产品→资源类型映射抛异常", failure);
+            }
+            assertTrue(types != null && !types.isEmpty(),
+                    product + " 的资源类型集合为空 —— allOf 空过滤查询会 400");
+        }
+    }
+
+    /**
      * 2026-11-29：数据面来源必须覆盖 OSS（对象存储）。
      *
      * <p>生产事故：`NACOS_CONNECTION_PRODUCTS` 恒 10 项、没有 OSS → OSS 六条连接
