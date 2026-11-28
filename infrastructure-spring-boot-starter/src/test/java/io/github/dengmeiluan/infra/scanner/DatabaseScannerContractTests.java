@@ -71,6 +71,29 @@ public final class DatabaseScannerContractTests {
         }
 
         @Test
+        void postgresSchemaAndTableEnumerationUsesPrivilegeNeutralCatalogs() throws Exception {
+            assertTrue(Files.isRegularFile(SCANNER), SCANNER.toString());
+            String source = new String(Files.readAllBytes(SCANNER), StandardCharsets.UTF_8);
+
+            // 2026-11-28 生产实证（polarpg_dataapi_conn qa，host 10.68.12.27）：
+            // 同一只读账号 information_schema.tables 回 0，而 pg_class 有 2850 个关系
+            // （表在 __dst__tencentdb__sync_* schema，账号无 USAGE/SELECT）。
+            // information_schema 按权限过滤 → 扫描器把「有 2850 张表」误判成「空库(3 项)」。
+            // 目录枚举必须走对所有角色都可见的 pg_class/pg_namespace。
+            assertTrue(source.contains("\"SELECT nspname FROM pg_namespace \""),
+                    "PG schema 枚举必须走 pg_namespace（information_schema.schemata 按权限过滤）");
+            assertTrue(source.contains("\"SELECT n.nspname, c.relname FROM pg_class c \""),
+                    "PG 表枚举必须走 pg_class + pg_namespace（information_schema.tables 按权限过滤）");
+            assertTrue(source.contains("\"JOIN pg_namespace n ON n.oid = c.relnamespace \""),
+                    "pg_class 必须 JOIN pg_namespace 取 schema 名");
+            assertFalse(source.contains(
+                            "\"SELECT table_schema, table_name FROM information_schema.tables \"\n"
+                                    + "                    + \"WHERE table_type = 'BASE TABLE '\"\n"
+                                    + "                    + \"AND table_schema NOT IN ('information_schema','pg_catalog')\""),
+                    "PG 表枚举不得回退到 information_schema.tables（会再次静默丢表）");
+        }
+
+        @Test
         void postgresViewColumnsSqlAnchorsViewScopeAndComment() throws Exception {
             assertTrue(Files.isRegularFile(SCANNER), SCANNER.toString());
             String source = new String(Files.readAllBytes(SCANNER), StandardCharsets.UTF_8);

@@ -119,16 +119,30 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     + "('information_schema','mysql','performance_schema','sys') "
                     + "ORDER BY table_schema, table_name, index_name, seq_in_index";
     public static final String POSTGRES_CURRENT_DATABASE_SQL = "SELECT current_database()";
+    /**
+     * PG schema 枚举：走 {@code pg_namespace}（对所有角色可见）。
+     *
+     * <p>2026-11-28 生产实证：{@code information_schema.schemata/tables} **按当前账号权限过滤**。
+     * 只读账号 ops_readonly 在同一台库上 {@code information_schema.tables}=0，而
+     * {@code pg_class} 有 2850 个关系（表在 {@code __dst__tencentdb__sync_*} schema，账号无
+     * USAGE/SELECT）——扫描器因此把「有 2850 张表」误判成「空库（3 项）」。目录是「有什么」，
+     * 不是「我能读什么」，必须用权限中立的系统目录。</p>
+     */
     public static final String POSTGRES_SCHEMATA_SQL =
-            "SELECT schema_name FROM information_schema.schemata "
-                    + "WHERE schema_name NOT IN ('information_schema','pg_catalog') "
-                    + "AND schema_name NOT LIKE 'pg_toast%'";
+            "SELECT nspname FROM pg_namespace "
+                    + "WHERE nspname NOT IN ('information_schema','pg_catalog') "
+                    + "AND nspname NOT LIKE 'pg_toast%' "
+                    + "AND nspname NOT LIKE 'pg_temp%' "
+                    + "ORDER BY nspname";
+    /** PG 表枚举：{@code pg_class} + {@code pg_namespace}（权限中立，见上）。 */
     public static final String POSTGRES_TABLES_SQL =
-            "SELECT table_schema, table_name FROM information_schema.tables "
-                    + "WHERE table_type = 'BASE TABLE' "
-                    + "AND table_schema NOT IN ('information_schema','pg_catalog') "
-                    + "AND table_schema NOT LIKE 'pg_toast%' "
-                    + "ORDER BY table_schema, table_name";
+            "SELECT n.nspname, c.relname FROM pg_class c "
+                    + "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    + "WHERE c.relkind IN ('r','p') "
+                    + "AND n.nspname NOT IN ('information_schema','pg_catalog') "
+                    + "AND n.nspname NOT LIKE 'pg_toast%' "
+                    + "AND n.nspname NOT LIKE 'pg_temp%' "
+                    + "ORDER BY n.nspname, c.relname";
     public static final String POSTGRES_COLUMNS_SQL =
             "SELECT columns.table_schema, columns.table_name, columns.ordinal_position, "
                     + "columns.column_name, columns.udt_name, columns.character_maximum_length, "
