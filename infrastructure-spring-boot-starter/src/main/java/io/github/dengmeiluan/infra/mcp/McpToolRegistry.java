@@ -152,9 +152,10 @@ public class McpToolRegistry {
                         + "CONSOLE_LINK_UNAVAILABLE——回答「在哪个实例」请用 get 返回的 locations[]"
                         + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
                         + "三个动作都是只读探针：不吃 allow-write、不收 confirm。"
-                        + "cloud-detail（只读，2026-11-27）把已入库 TOPIC/消费组资源接到厂商 OpenAPI 实时位点："
+                        + "cloud-detail（只读，2026-11-27）把已入库 TOPIC/消费组/**QUEUE** 资源接到厂商 OpenAPI 实时位点："
                         + "resourceKey 定位云坐标（regionId/instanceId/环境）→ topic-detail/consumer-lag/"
-                        + "topics/consumer-groups；无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。"
+                        + "topics/consumer-groups/**queues**（RabbitMQ 队列；AMQP/TRABBIT 候选）；"
+                        + "无云坐标返回 CLOUD_LOCATION_NOT_FOUND 且不发起云调用。"
                         + "hosting（只读，2026-11-27）回答「这个资源在哪个实例」：位置分 direct（真实直连实例）"
                         + "与 configDerived（位置登记在配置中心）；并结合 relatedConnections 给 connections 清单与 "
                         + "verdict=DIRECT|CONNECTED|CONFIG_ONLY|UNKNOWN——CONNECTED 表示由某条连接解析且可达，"
@@ -751,10 +752,10 @@ public class McpToolRegistry {
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
         properties.put("operation", property("string",
-                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag（缺省按资源类型自动）"));
+                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|consumers（缺省按资源类型自动：CONSUMER_GROUP→consumer-lag，QUEUE→queues，其余→topic-detail）"));
         properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（缺省按候选表逐个试）"));
         properties.put("product", property("string",
-                "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|TROCKET|CKAFKA（缺省随 provider 候选）"));
+                "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|AMQP|VERVERICA|TROCKET|CKAFKA|TRABBIT（缺省随 provider 候选；AMQP/TRABBIT 用于 RabbitMQ 队列）"));
         properties.put("environment", property("string", "cloud-detail 云凭据域：prod/prd→prod，其余→test（缺省取资源位置环境）"));
         properties.put("topic", property("string", "Topic 名称（cloud-detail 的 topic-detail 可选覆盖）"));
         properties.put("groupId", property("string", "消费组 id（cloud-detail 的 consumer-detail/consumer-lag 必填；TOPIC 面板按行带上）"));
