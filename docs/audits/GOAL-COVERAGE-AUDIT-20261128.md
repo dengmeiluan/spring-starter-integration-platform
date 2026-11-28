@@ -153,3 +153,25 @@ carrierInstanceId=amqp-zpqokqwp` 且 `QueueInfoList` 含真实队列。
 - `polarpg_price_conn(qa/uat)` 是 **PERMISSION_LIMITED**（只读账号看不到表），1 = 仅实例，
   属诚实反映权限现状。
 - 本轮未改任何扫描器逻辑：资源一直都在，修的是「界面对着有数据的连接说没匹配上」。
+
+### 真实浏览器复核（2026-11-28 22:31，生产 2.0.340）
+
+探针 `console/scripts/probe-production-pipeline.mjs`（Playwright，经 SSH 隧道打宿主 7788）：
+
+```json
+{ "readyMs": 1687, "rowCount": 100, "noMatch": 0, "zero": 0 }
+```
+
+- **就绪 1687ms**（≤2s 预算），首屏 100 行真实数据；
+- **`未匹配来源` 出现 0 次**（修复前该页 171 条可达连接全部此状态）；
+- **`0 项` 0 行**；
+- 样例首行：`tdmysql_tx_spider_conn · prd · prd-config-nacos · 阿里云 MSE · MySQL · mse-2e1b1f50`。
+
+复现：
+
+```bash
+# 宿主 7788 经 SSH 隧道映射到本机 17891（不动旧的 17888/17889）
+PROD_CONSOLE_URL=http://127.0.0.1:17891/quotehub/infrastructure-console/index.html \
+PROD_CONSOLE_TOKEN=<admin JWT> \
+node infrastructure-spring-boot-starter/console/scripts/probe-production-pipeline.mjs
+```
