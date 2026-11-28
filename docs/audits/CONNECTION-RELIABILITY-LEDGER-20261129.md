@@ -2,18 +2,20 @@
 
 生产 329 条连接，按「能否连上 / 能否生成资源 / 能否验证」逐产品盘点。
 数据源：`GET /api/infrastructure/connections`(329) + `/resource-locator/sources`(308) + `/resource-locator/options`。
-宿主 `20261129005349`（starter 2.0.345）。
+宿主 `20261129042625`（starter 2.0.358）。
+
+> 2026-11-29 更新：OSS 资源已打通并落库（2.0.358），见三、四。
 
 ## 一、总览
 
 | 判定 | 条数 |
 |---|---|
-| 可靠（可达且资源>0） | **169** |
-| 可达·零资源 | **0**（资源数>0 才算可靠；OSS 一律未出资源，见三） |
+| 可靠（可达且资源>0） | **171**（OSS 4 条纳入） |
+| 可达·零资源 | **0** |
 | 可达·权限受限（见下） | 2 |
 | 可达·认证失败 | 1（ES uat） |
 | 不可达 | 32 |
-| 未验证（prod 禁主动探测 + OSS 等白名单外产品） | 118 |
+| 未验证（prod 禁主动探测） | 118 |
 | 不适用（DINGTALK，webhook 验证有副作用） | 2 |
 | 环境未配置（uat 空配置） | 5 |
 
@@ -83,6 +85,7 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | OSS 能力注册表可验证性 | 跨表一致性门禁：端点验证器产品必须 `connectivityVerifiable=true` |
 | OSS 扫描器 + 枚举 + 属性白名单 + 资源类型映射 | 后端 4952/0 |
 | OSS locator category 两处补齐（2.0.358） | `LocatorCategoryWhitelistCoverageTest` 4/4，含负控 |
+| **OSS 资源生产落库（2.0.358 发版 20261129042625）** | 定向 `POST /resource-locator/refresh {product:OSS}` **qa 2/2、uat 2/2 SUCCESS**（此前恒 FAILED/INVALID_REQUEST）；`POST /search {productTypes:[OSS]}` 返回 **2 个逻辑桶** `dmdata-shanghai` / `uat-sftpgo`（INSTANCE）；日志 4 条源各 `completed resources=1`，无 failure 行 |
 
 ## 五、诚实边界
 
