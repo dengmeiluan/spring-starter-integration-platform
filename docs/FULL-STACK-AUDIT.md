@@ -2781,6 +2781,11 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   名单空/云调用异常 → `SOURCE_PARTIAL`。
 - 测试：3 例新增（云 id → 2 条 QUEUE + carrier 三键 + SUCCESS + 零管理 HTTP 调用；EXCHANGE 缺席为成功；
   非云 instance → PARTIAL），旧用例语义同步。扫描器测试 146/0。
+- **上线（2026-11-28 09:52）**：线上 `20261128.095252-9e9ce73`（宿主 pin `9e9ce73`），health 200。
+  此前「云盘点来源队列恒 0」的代码路径已消除；**但线上队列数据的实际变化仍需一次带 QUEUE 的
+  阿里云盘点来源扫描**（宿主 `aliyun-sources: {}` 仍为空，即没有登记该来源）——本轮修的是
+  「登记后走得通」，不是「已登记」。两者要分开说，不合并成一个成功结论。
+
 
 
 
