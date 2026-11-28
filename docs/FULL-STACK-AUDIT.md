@@ -2643,4 +2643,15 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   4 条正负控测试钉死（prod→test 回退、双域不回退、已配置空名单不回退、皆空不二次查询）。
 - **诚实边界**：修法守住「域未配置不再静默吞成空」，但生产 QUEUE 要真正非 0，仍需 prod 源对应的
   凭据域能拿到访问该实例的 AK（或在宿主为该域配置凭据）。本轮不臆造、不改凭据域映射本身。
+- **上线（2026-11-28 08:22）**：线上 `20261128.082138-35e53d7`（宿主 pin `35e53d7`），health/console 200。
+  线上 329 条连接重算两张清单仍为 **可达但连不上 3 / 不可达 32**（与本地一致）。
+  源状态 `SUCCESS 264 / PARTIAL 37 / FAILED 7`；prod RABBITMQ 两条仍 `PARTIAL` —— 刷新接口对该
+  环境受生产门/凭据域约束（手刷回 `SOURCE_DISABLED`），故「回退使 prod 队列入库」**未在线上证明**，
+  只证明「逻辑有界且被测试钉死」。不夸大。
+- **AK/SK → 云元数据链路在真实账号上端到端可用（只读实测）**：`cloud-api(aliyun, ROCKETMQ5, test 域)`
+  → 实例 `rmq-cn-1wy4lxloi03`（`prd-rmq-trade`，33 组）；`topics` 回 FIFO 业务 Topic
+  （`群聊消息中心顺序加工入口…`）；`consumer-groups` 回 `broker-trading-engine_nlp_group_ordered_msg`
+  （CLUSTERING）。即「连接串连不上时用 AK/SK 取元数据」的用户诉求已成立；**缺口**是这些云实例
+  尚未登记为 `aliyun-sources` 盘点来源（宿主 `aliyun-sources: {}`），属下一步。
+
 
