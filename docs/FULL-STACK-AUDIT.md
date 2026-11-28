@@ -2904,3 +2904,9 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - **修法**：白名单 + `METADATA_LABELS` + `carrierInstanceId` 归 `identifier` 档。
 - **自查坑**：读该字段的名字是 `safeAttributes`（不是 `attributes`）；本轮开头读错键，
   一度误判「数据被覆盖」。
+
+- **上线验证（2.0.311 · 2026-11-28 11:26）**：线上 `20261128.112523-…`，Playwright 打生产隧道
+  实测队列详情抽屉：`drawerOpen:true`、**「承载实例」标签可见**、
+  **`amqp-cn-zvp2ct6pk004` 可见**、承载地域 `cn-shanghai` 可见。
+  即「后端写入 → 接口返回 → 前端白名单 → 抽屉渲染」这条链**逐段验证完毕**，
+  不再停留在「接口有值」。
