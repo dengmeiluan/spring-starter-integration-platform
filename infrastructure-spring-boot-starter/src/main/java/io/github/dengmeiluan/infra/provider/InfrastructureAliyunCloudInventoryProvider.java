@@ -141,7 +141,9 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                     itemFailure = true;
                     continue;
                 }
-                if (!registration.instanceIds.contains(canonicalInstanceId)) {
+                // 空 instanceIds = 纳管该产品全部实例（2026-11-28）；非空时按白名单精确过滤。
+                if (!registration.instanceIds.isEmpty()
+                        && !registration.instanceIds.contains(canonicalInstanceId)) {
                     continue;
                 }
                 InfrastructureSource source;

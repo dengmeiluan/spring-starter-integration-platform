@@ -331,14 +331,16 @@ public class InfrastructureResourceIdentityValidator {
             throw registrationInvalid();
         }
         validateEnum(registration.getProductType().name());
-        if (registration.getInstanceIds() == null || registration.getInstanceIds().isEmpty()) {
-            throw registrationInvalid();
-        }
-        for (String instanceId : registration.getInstanceIds()) {
-            if (!stableIdentities.add(tupleKey(
-                    "ALIYUN", environment, region, registration.getProductType().name(),
-                    canonicalIdentity(instanceId, COORDINATE_MAX_LENGTH, true)))) {
-                throw registrationInvalid();
+        // 2026-11-28：instanceIds 可为空 = **纳管该产品全部实例**（云 API 枚举到什么就是什么）。
+        // 此前强制非空，导致新开实例永远不会被盘点来源发现，必须人工改配置才能纳入。
+        // 非空时仍按白名单精确纳管（既有语义不变）。
+        if (registration.getInstanceIds() != null) {
+            for (String instanceId : registration.getInstanceIds()) {
+                if (!stableIdentities.add(tupleKey(
+                        "ALIYUN", environment, region, registration.getProductType().name(),
+                        canonicalIdentity(instanceId, COORDINATE_MAX_LENGTH, true)))) {
+                    throw registrationInvalid();
+                }
             }
         }
     }

@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.310 云盘点来源支持「纳管全部实例」· 2026-11-28）
+
+- **能力缺口**：`AliyunCatalogSourceRegistration.instanceIds` 此前**强制非空**（校验器直接
+  `registrationInvalid()`），意味着云盘点来源只能精确列实例；**新开实例永远不会被发现**，
+  必须人工改配置才能纳入——这与「持续观察、自动跟进」的诉求正相反。
+- **修法**：留空 = 纳管该产品全部实例（云 API 枚举到什么就是什么）；非空仍按白名单精确纳管，
+  既有语义与去重校验都保留（空集合跳过逐 id 的 stableIdentity 校验）。
+- 生产护栏不变：仍受 `production-enabled` / `production-products` 与
+  `production-observation-products` 双重开关约束——留空不等于无门槛纳管生产。
+- 测试：新增 `emptyInstanceIdsManagesAllInstancesFoundByCloudApi`（3 个实例全部纳管）。
+  provider 90/0。
 ### 功能（2.0.309 TOPIC/消费组也带承载坐标 · 2026-11-28）
 
 - **同一缺口在 MQ 的另一半**：2.0.300 只给 RABBITMQ/QUEUE 加了 `carrier*`，TOPIC 与

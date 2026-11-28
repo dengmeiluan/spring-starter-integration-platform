@@ -118,6 +118,29 @@ public final class CloudProviderTests {
         }
 
         @Test
+        void emptyInstanceIdsManagesAllInstancesFoundByCloudApi() {
+            // 2026-11-28：instanceIds 留空 = 纳管该产品全部实例。此前强制非空，导致新开实例
+            // 永远不会被盘点来源发现，必须人工改配置才能纳入——这是「持续观察」的硬伤。
+            gateway.instances.put(InfrastructureProductType.RDS, Arrays.asList(
+                    instance("rds-1", "A", "RUNNING", "8.0", "s1", attrs("engine", "MYSQL")),
+                    instance("rds-2", "B", "RUNNING", "8.0", "s1", attrs("engine", "MYSQL")),
+                    instance("rds-3", "C", "RUNNING", "8.0", "s1", attrs("engine", "MYSQL"))));
+            properties.getResourceCatalog().setAliyunSources(Collections.singletonMap(
+                    "rds-a", registration("uat", InfrastructureProductType.RDS)));
+
+            InfrastructureSourceDiscovery result = provider.discoverSources(scope(
+                    "uat", InfrastructureProductType.RDS, "cn-hangzhou", "rds-a"));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, result.getStatus());
+            Set<String> ids = new LinkedHashSet<>();
+            for (InfrastructureSource source : result.getSources()) {
+                ids.add(source.getInstanceId());
+            }
+            assertEquals(new LinkedHashSet<>(Arrays.asList("rds-1", "rds-2", "rds-3")), ids,
+                    "空名单必须纳管云 API 枚举到的全部实例");
+        }
+
+        @Test
         void discoversOnlyExactEnabledStructuredRegistrationAndBuildsStableSourceKey() {
             gateway.instances.put(InfrastructureProductType.RDS, Arrays.asList(
                     instance("rds-1", "Primary RDS", "RUNNING", "8.0", "rds.mysql.s1",

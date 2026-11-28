@@ -2879,3 +2879,14 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - 测试：ALIYUN 云扫描用例追加 topic/消费组 carrier 断言（`rocket-case` / `cn-test` / `aliyun`）。
 - 坑记录：`register(rules, product, type, Field...)` 是**变参**，不能把 `Field[]` 与单个
   `field(...)` 混传——抽成 `carrierFields()` 返回数组后编译报「无法应用」，必须整体替换或展开。
+
+**云盘点来源支持「纳管全部实例」（2.0.310 · 2026-11-28）**
+
+- **缺口（源码级）**：`InfrastructureResourceIdentityValidator.validateAliyunRegistration` 对
+  `instanceIds` 为空直接 `registrationInvalid()`；provider 侧 `registration.instanceIds.contains(...)`
+  过滤。合成效果是：云盘点来源**只能精确列实例**，新开实例永远不会被发现，必须人工改配置。
+- **修法**：空集合 = 纳管该产品全部实例；非空仍按白名单（既有语义与逐 id 去重校验保留）。
+- **护栏不变**：留空不等于无门槛纳管生产——仍受 `production-enabled`/`production-products`
+  与 `production-observation-products` 双重开关约束；该改动只决定「发现哪些实例」，
+  不改变任何读写权限。
+- 测试：`emptyInstanceIdsManagesAllInstancesFoundByCloudApi`（3 个实例全纳管），provider 90/0。
