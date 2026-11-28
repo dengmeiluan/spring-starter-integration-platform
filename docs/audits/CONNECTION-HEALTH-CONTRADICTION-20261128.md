@@ -51,3 +51,33 @@ connectivityStatus ∈ {UNREACHABLE, PERMISSION_LIMITED, AUTH_FAILED}
   AND healthReasonCode == 'VERIFICATION_NOT_APPLICABLE'
 # 2026-11-28 结果：30 / 329
 ```
+
+## 六、已修与「修了为何还没变」（2.0.320）
+
+**已修**：`credentialStatusOf(null, …)` 此前返回 null，导致该行在「凭据状态」任何
+一档都筛不到。现归一到 `UNPROVEN`（与 `InfrastructureConnectionCapabilities` 的
+null→UNPROVEN 口径统一），再按健康原因细分。测试 `CredentialStatusOfTest` 6 条，
+负控（恢复旧逻辑）→ 4 条红。
+
+**修了线上为何仍是 null**：`credential_status` 是**投影提升列**
+（`infra_connection_search_doc`），只在**快照发布**时写入。改代码不会回填既有行。
+
+线上实测（2.0.320 发布后）：
+```
+credentialStatuses=UNPROVEN              total=94
+credentialStatuses=UNPROVEN_PRECHECK     total=46
+credentialStatuses=UNPROVEN_UNREACHABLE  total=0   ← 那 30 条应落入此档
+```
+`UNPROVEN_UNREACHABLE = 0` 正是「列尚未回填」的证据，不是修复无效。
+
+**要让修复可见，需触发一次快照重发**（`POST /api/infrastructure/connections/refresh`）。
+这是生产写操作，需明确授权后执行；执行后应重新统计 `UNPROVEN_UNREACHABLE` 应
+≥ 30（那 30 条矛盾行的健康原因若仍为 VERIFICATION_NOT_APPLICABLE，则落入 UNPROVEN）。
+
+## 七、仍未解决：状态与健康互相矛盾的根因
+
+`credentialStatus` 归一只是让这些行「能被筛到」，**没有消除矛盾本身**
+（connectivity=PERMISSION_LIMITED 却说 VERIFICATION_NOT_APPLICABLE）。
+根因定位线索：`reprojectHealth` 用 `published.getParseStatus()`（旧）配
+`patch.getConnectivityStatus()`（新），混用两个时点；且只在 LIVE 验证路径触发，
+快照发布路径没有等价保护。下一步应在记录表上直接核对这三列是否已矛盾。
