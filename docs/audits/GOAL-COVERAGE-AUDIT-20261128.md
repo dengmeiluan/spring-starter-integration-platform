@@ -7,17 +7,18 @@
 | 1 | 「可达但连不上」「不可达」两张完整清单 | **已完成** | `docs/audits/CONNECTION-LISTS-20261128.md`：来源口径 38/5、连接口径 3/32（数字由产品 `pipelineView.ts` 直接算出，非手写复刻）；页面 `#/pipeline` 两个按钮同口径可点 |
 | 2 | 全链路可观测 + 常驻监控页 + 可干预 | **已完成** | `#/pipeline` 五段漏斗、持续失败计数（生产 ROCKETMQ 连败 4288）、归因下钻、60s 刷新、**「处置」直达该来源**（2.0.325，真浏览器点击实测跳 `?source=nacos-qa`） |
 | 3 | 某条连接识别到下线 → 打标 → 不再匹配 | **行为已生效** | `enabled=false` 真退出检索（2.0.315，`excludeDisabledSources` + 4 条门禁 + 负控）。**入口仍是 yml**，控制台只能生成片段供复制——未做成线上点按，如实记录 |
-| 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **凭据已验证，生产未配** | 两账号实测可拉：腾讯 ap-shanghai 2 实例/125 topic/291 group；阿里 cn-shanghai 6 RMQ 实例 + AMQP 1 实例。**生产 `cloud-api.*.prod` 未配置**，故线上仍回 `CLOUD_API_NOT_CONFIGURED` |
+| 4 | 连接串打不到元数据时用 AK/SK 访问云资源 | **已完成（生产已配）** | 2026-11-28 用户授权「直接配好」后写入 `/opt/app/quotehub/config/application.yml`（外部文件，发布不触碰）。`GET /cloud/availability` → aliyun/tencent prodConfigured 均 true；生产实调 ROCKETMQ5 返回 6 实例 + topic，TROCKET 返回 2 实例，AMQP 返回真实队列 |
 | 5 | RocketMQ/RabbitMQ/Kafka 元数据正确生成 | **代码全通，待凭据** | 三条产品各有云路径：Kafka `listKafkaTopics/Groups`、RocketMQ `listRocketMqTopics/Groups`、RabbitMQ `aliyunDeepScan→listQueues`；2.0.316 补 AMQP 实例枚举；carrier 三键在 100/100 队列上回填 |
 | 6 | 实时面板（拿 topic 打开就能看位点）+ MCP 同步支持 | **已完成** | `ResourceCloudLiveSection`（TOPIC/消费组/QUEUE 三种）；MCP `cloud-detail` 9 处引用、`consumer-lag` 跨产品统一动作。生产实测真实队列 → 承载坐标换算 + `queues` 默认动作 + 候选排序全通 |
 | 7 | 7 大 tab 重整合/统一（尤其表格细节） | **已完成并有门禁** | 7 项导航 + 3 分组；`verify-original-goal` 18/18（含导航 hash 负控）；表格一致性 **34/34**、会话门 20/20、全元素 40/40、键盘 28/28；页头副标题窄屏统一 |
 
 ## 未完成 / 受限项（如实列出）
 
-1. **生产云凭据未配置**（第 4/5 条的唯一阻塞）。需在宿主配
-   `infrastructure.credential-domains.prod`、`cloud-api.aliyun/tencent.prod`，
-   并登记 `aliyun-sources`（region 必须是 `cn-shanghai`，实测其他区全空）。
-   配好后同一请求即可返回真实队列/topic/位点。
+1. ~~生产云凭据未配置~~ **已于 2026-11-28 配好**：`credential-domains.prod`、
+   `cloud-api.aliyun/tencent.prod`、`aliyun-regions=[cn-shanghai]`、
+   `aliyun-sources`（ROCKETMQ/RABBITMQ/KAFKA，environment=prod）全部写入宿主
+   `/opt/app/quotehub/config/application.yml`。云端调用已实测可用；
+   云盘点来源的**首轮扫描入库**由调度器按 5min 初始延迟触发，需观察一次。
 2. **「下线打标」的 UI 入口**仍是生成 yml 片段 + 重启；`source-match-rules` 属
    `@ConfigurationProperties` 启动快照，无法运行时热改。
 3. **Flink/Ververica 只有按需查询，无入库**：`InfrastructureProductType` 无该枚举。
