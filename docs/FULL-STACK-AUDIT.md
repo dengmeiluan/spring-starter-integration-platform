@@ -2950,3 +2950,15 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   文案不回显 key。
 - **不改跨域行为**：AMQP 队列路径（2.0.298）在域未配置时有界回退；盘点路径**保持不回退**——
   盘点会枚举全部实例，跨域爆炸半径远大于读单队列。两者差异是刻意的。
+
+- **上线（2.0.312 · 2026-11-28 11:50）**：线上 `20261128.115058-5e7d705`。
+  ⚠️ **两个凭据面容易混淆**，这里写清：
+  - `infrastructure.cloud-api.aliyun.{test,prod}` —— 控制台「云 API 探针」（`/cloud/query`、
+    `cloud-api` 动作）用。未配置时**已有**清楚文案（2.0.301 做的）：
+    `CLOUD_API_NOT_CONFIGURED` + `该域的云 OpenAPI 凭据未配置（infrastructure.cloud-api.aliyun.test|prod…）`，
+    线上实测确认。
+  - `infrastructure.credential-domains.{test,prod}` —— **盘点来源扫描器**（`aliyun-sources` 走这条）
+    用。2.0.312 才补上「点名缺哪一档」的文案；因 `aliyun-sources: {}` 为空，生产暂无入口触发，
+    由单测 `unconfiguredCredentialDomainErrorNamesTheDomainAndKeys` 钉住。
+- 也就是说：要让云盘点真正跑起来，**两个面都得配**（cloud-api 用于实时探针，credential-domains
+  用于批量盘点），任一缺失都会失败——这是本轮把差异写进文档的直接原因。
