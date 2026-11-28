@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.308 SOURCE_DISABLED 首个抛点才在策略层 · 2026-11-28）
+
+- **连续三次改错位置**（2.0.305 异常类 / 2.0.306 handler / 2.0.307 下游策略门）——线上文案一字未变。
+  真正首个抛点是 `InfrastructureResourcePolicy.requireRefreshScope`：按
+  provider/product/alias/environment **过滤后为空**即抛 `SOURCE_DISABLED`，它在
+  `allowedCatalogScope` 之后、任何 service 层判断之前执行。
+- **定位方法（这次有效）**：`awk` 扫该方法的全部 `throw error(...)`，按行号对照调用链；
+  再用「jar 内是否含新文案 + 线上响应体是否变化」双证确认生效层级，而不是只跑单测。
+- **修法**：该分支带 detail（provider/product/alias/environment + 「请登记或确认角色可见」）。
+- **教训**：`SOURCE_DISABLED` 全仓有 20+ 抛点，同一错误码必须先定位**实际执行到的那一处**；
+  前三次都在「看起来相关」的位置改，属于没验证执行路径就动手。
 ### 修复（2.0.307 刷新策略门也带上「拒绝在哪一项」· 2026-11-28）
 
 - **2.0.306 仍没生效（第二次当场发现）**：`POST /refresh` 的 `SOURCE_DISABLED` 实际来自

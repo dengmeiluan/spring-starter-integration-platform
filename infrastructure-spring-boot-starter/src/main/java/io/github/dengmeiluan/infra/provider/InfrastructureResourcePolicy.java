@@ -418,7 +418,16 @@ public class InfrastructureResourcePolicy {
             }
         }
         if (result.isEmpty()) {
-            throw error(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            // 2026-11-28：这是 /refresh 报 SOURCE_DISABLED 的**真正首个抛点**（前面两轮改的是
+            // 下游分支，永远走不到）。按 scope 过滤后为空，通常意味着「该 provider/product/alias/
+            // environment 未登记」，或登记了但当前角色看不到——两者处置完全不同，必须说清。
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                    "该范围没有可刷新的已登记来源（provider=" + scope.getProviderType()
+                            + ", product=" + scope.getProductType()
+                            + ", alias=" + scope.getRegistrationAlias()
+                            + ", environment=" + environment
+                            + "）；请在资源目录登记该来源，或确认当前角色可见该范围");
         }
         return Collections.unmodifiableList(result);
     }

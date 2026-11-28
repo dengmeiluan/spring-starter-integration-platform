@@ -2833,3 +2833,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
 - **修法**：该分支带 detail（「策略门拒绝」+ provider/product/alias/environment + 下一步）。
   至此 `SOURCE_DISABLED` 在三种语境下文案可区分：策略门拒绝 / 未找到可刷新来源 / 来源禁用。
 - 验证方式：改为「线上响应体逐字比对」，而不是看单测绿——前两次正是单测绿而线上无效。
+
+**第四次才命中：SOURCE_DISABLED 首个抛点在策略层（2.0.308 · 2026-11-28）**
+
+- 2.0.305（异常类）/2.0.306（handler）/2.0.307（service 层策略门）**三次都改错位置**，
+  线上文案一字未变。真正首个抛点是
+  `InfrastructureResourcePolicy.requireRefreshScope`：按 provider/product/alias/environment
+  过滤后为空即抛 `SOURCE_DISABLED`——它先于 service 层所有判断执行。
+- **为什么前几次会被骗**：三处代码看起来都「正是处理刷新范围」的地方，且单测全绿；
+  但执行顺序要靠调用链确认，不能靠语义相似度。
+- **这次有效的定位法**：`awk` 打印该方法内全部 `throw error(...)` 与行号 → 对照
+  `refreshInternal` 的参数求值顺序 → **双证验证**（jar 内字符串 + 线上响应体），
+  只跑单测不算生效。
+- **修法**：该分支带 detail（四个坐标 + 「请登记或确认角色可见」）。

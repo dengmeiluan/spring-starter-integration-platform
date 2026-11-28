@@ -712,6 +712,14 @@ class InfrastructureResourcePolicyTest {
         properties.getResourceCatalog().setNacosSources(Collections.emptyMap());
         assertCode(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
                 () -> policy.requireRefreshScope(scope, BOTH));
+        // 2026-11-28：这里是 /refresh 报 SOURCE_DISABLED 的**首个**抛点。此前只回固定文案，
+        // 用户分不清「没登记」与「被禁用」。钉住 detail——它必须说明是哪个 provider/product/alias。
+        InfrastructureCatalogException missing = assertThrows(
+                InfrastructureCatalogException.class,
+                () -> policy.requireRefreshScope(scope, BOTH));
+        assertTrue(missing.getMessage().contains("provider="),
+                "必须说明缺的是哪个 provider，实际=" + missing.getMessage());
+        assertTrue(missing.getMessage().contains("请"), "必须给出下一步动作");
         verifyNoInteractions(resolver);
     }
 
@@ -1094,7 +1102,10 @@ class InfrastructureResourcePolicyTest {
         InfrastructureCatalogException exception = assertThrows(
                 InfrastructureCatalogException.class, operation::run);
         assertEquals(expected, exception.getErrorCode());
-        assertEquals(expected.getSafeMessage(), exception.getMessage());
+        // 2026-11-28：错误文案可以追加可读上下文（detail），但必须**以固定 safeMessage 开头**——
+        // 既保证用户仍能看到原始错误语义，也保证既有日志检索不受影响。
+        assertTrue(exception.getMessage().startsWith(expected.getSafeMessage()),
+                "消息必须以固定文案开头，实际=" + exception.getMessage());
         assertFalse(exception.toString().contains("synthetic-readonly-password"));
     }
 }
