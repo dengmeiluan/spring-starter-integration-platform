@@ -2937,3 +2937,16 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   那种形态），属独立设计，不能顺手改。
 - **动作**：改动**已还原**（`aliyun-sources: {}` 原样），只保留一条警示注释，防止下一个人重复踩坑。
   这是「先证明改动落盘且在真实层生效」的正面案例——探针在发版前挡住了会让宿主起不来的改动。
+
+**凭据域未配置时点名「缺哪一档」（2.0.312 · 2026-11-28）**
+
+- **前置事实（线上实测）**：`cloud/availability` → `aliyun.prodConfigured=false`、
+  `tencent.prodConfigured=false`。即**即使登记 prod 的 `aliyun-sources`，盘点仍会失败**——
+  这是登记之前必须先解决的配置项，不能只在文档里写「去登记」。
+- **问题**：`Domain.createCredential` 在域未配置时只回 `SOURCE_DISABLED` 固定文案，
+  分不清「域没启用」「只填了 id 没填 secret」「AK 无效」，三种处置完全不同。
+- **修法**：档位名随异常下发（`test`/`prod`）+ 配置键
+  `infrastructure.credential-domains.<domain>.*` + 需要非空的字段；客户端构建失败单独说明；
+  文案不回显 key。
+- **不改跨域行为**：AMQP 队列路径（2.0.298）在域未配置时有界回退；盘点路径**保持不回退**——
+  盘点会枚举全部实例，跨域爆炸半径远大于读单队列。两者差异是刻意的。

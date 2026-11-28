@@ -5,6 +5,7 @@ import org.junit.platform.suite.api.Suite;
 
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -144,6 +145,31 @@ public final class PropertiesBindingTests {
             assertFalse(properties.toString().contains("synthetic-prod-secret"));
             assertNoPlaintextGetter(InfrastructureAliyunCredentialProperties.Domain.class,
                     "getAccessKeyId", "getAccessKeySecret");
+        }
+
+        @Test
+        void unconfiguredCredentialDomainErrorNamesTheDomainAndKeys() {
+            // 2026-11-28：此前只回 SOURCE_DISABLED，调用方分不清「域没启用」还是「AK/SK 没填」。
+            InfrastructureAliyunCredentialProperties properties =
+                    new InfrastructureAliyunCredentialProperties();
+            // prod 完全不配置
+            InfrastructureCatalogException prod = org.junit.jupiter.api.Assertions.assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> properties.create(io.github.dengmeiluan.infra.security.AliyunCredentialDomain.PROD));
+            assertTrue(prod.getMessage().contains("prod"), "必须点名是哪个域，实际=" + prod.getMessage());
+            assertTrue(prod.getMessage().contains("infrastructure.credential-domains.prod"),
+                    "必须给出配置键名，实际=" + prod.getMessage());
+
+            // test 只填了 id 没填 secret，仍属未配置，且文案说明两个键都要非空
+            properties.getTest().setEnabled(true);
+            properties.getTest().setAccessKeyId("synthetic-test-id");
+            InfrastructureCatalogException test = org.junit.jupiter.api.Assertions.assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> properties.create(io.github.dengmeiluan.infra.security.AliyunCredentialDomain.TEST));
+            assertTrue(test.getMessage().contains("test"));
+            assertTrue(test.getMessage().contains("access-key-secret"));
+            // 文案不得回显密钥明文
+            assertFalse(test.getMessage().contains("synthetic-test-id"));
         }
 
         @Test

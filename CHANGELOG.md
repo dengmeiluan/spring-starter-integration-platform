@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.312 凭据域未配置时点名「缺哪一档」· 2026-11-28）
+
+- **问题**：云盘点来源在 prod 环境下必然失败（线上 `cloud/availability` 实测
+  `aliyun.prodConfigured=false`），但 `Domain.createCredential` 只回 `SOURCE_DISABLED`
+  固定文案——调用方分不清「域没启用」「AK/SK 没填」「key 无效」，只能逐项翻配置。
+- **修法**：`Domain` 记档位名（test/prod），异常文案带上档位与配置键
+  （`infrastructure.credential-domains.<domain>.*`）+ 需要哪几个字段非空；
+  客户端构建失败单独说明「AK/SK 无法构建客户端」，并只给异常类型不回显密钥。
+- 测试：`unconfiguredCredentialDomainErrorNamesTheDomainAndKeys`（prod 未配点名 prod 与配置键；
+  test 缺 secret 时点出 `access-key-secret`；断言不回显 id 明文）。绑定测试 78/0。
+- **与 2.0.298 的差异说明**：AMQP 队列路径在域未配置时会**有界回退**到已配置域；
+  云盘点来源走 `AliyunCredentialDomain.forEnvironment` 无回退——因为盘点会枚举**全部**实例，
+  跨域取数的爆炸半径远大于读一个队列。本轮只改善文案，不改跨域行为。
 ### 修复（2.0.311 carrier 属性此前被前端白名单静默过滤 · 2026-11-28）
 
 - **写了却看不见**：2.0.300/2.0.309 让扫描器写入 `carrierProvider/carrierInstanceId/carrierRegionId`，
