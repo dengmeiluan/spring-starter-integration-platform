@@ -13,6 +13,8 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope;
 import io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -37,6 +39,9 @@ import java.util.Set;
  */
 @Component
 public class InfrastructureObjectStorageResourceScanner implements InfrastructureResourceScanner {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(InfrastructureObjectStorageResourceScanner.class);
 
     private final InfrastructureConnectionResolver connectionResolver;
     private final InfrastructureResourceIdentityValidator identityValidator =
@@ -69,6 +74,9 @@ public class InfrastructureObjectStorageResourceScanner implements Infrastructur
             throw new IllegalArgumentException("Object storage scan supports INSTANCE only");
         }
         Set<String> buckets = bucketsOf(source);
+        log.info("[OSS-SCAN] sourceKey={} env={} instance={} buckets={} url={}",
+                source.getSourceKey(), source.getEnvironment(), source.getInstanceId(),
+                buckets, safeAttribute(source, "url"));
         if (buckets.isEmpty()) {
             // 解析结果里没有 bucket：不是「空租户」，是本连接没有可识别的存储空间。
             return InfrastructureScanBatch.failed(
@@ -90,6 +98,8 @@ public class InfrastructureObjectStorageResourceScanner implements Infrastructur
                             InfrastructureResourceType.INSTANCE, attributes))
                     .build());
         }
+        log.info("[OSS-SCAN] completed resources={} sourceKey={}", resources.size(),
+                source.getSourceKey());
         return InfrastructureScanBatch.success(resources, started,
                 Math.max(0L, java.time.Duration.between(started, Instant.now()).toMillis()));
     }
