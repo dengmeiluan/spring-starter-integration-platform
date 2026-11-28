@@ -1092,9 +1092,16 @@ public final class WebControllerTests {
                     new io.github.dengmeiluan.infra.config.InfrastructureModuleProperties();
             props.getResourceCatalog().setStaleRefreshEnabled(false);
             props.getResourceCatalog().setStaleRefreshOlderThanSeconds(3600);
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("props", props);
             InfrastructureResourceLocatorController withProps =
                     new InfrastructureResourceLocatorController(
-                            service, digestService, scanScheduler, enrichment, props);
+                            service, digestService, scanScheduler, enrichment,
+                            new io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView(
+                                    factory.getBeanProvider(
+                                            io.github.dengmeiluan.infra.config
+                                                    .InfrastructureModuleProperties.class)));
             when(service.sources(any())).thenReturn(Collections.emptyList());
 
             java.util.Map<String, Object> body = withProps.sources(request()).getBody().getData();

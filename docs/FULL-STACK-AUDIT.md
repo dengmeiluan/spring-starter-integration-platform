@@ -2746,6 +2746,20 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   19 个装配测试报 `No default constructor found`。修法：生产构造标注 `@Autowired`，
   且 properties 用 `ObjectProvider`（web 切片测试未必装配 config bean）。装配测试 160/0、全量 4799/0。
 
+**MCP 与 REST 同一刷新策略判据（2.0.302 · 2026-11-28）**
+
+- **缺口**：2.0.301 只把 `refreshPolicy` 放在 REST `/sources`，MCP 的 `sources` 动作仍是
+  `{items,count}`——AI 调用方问「为什么 QUEUE/连接 没更新」依然无答案，违反用户
+  「MCP 同步支持」的要求。
+- **修法（避免口径漂移）**：把判据抽成 `InfrastructureRefreshPolicyView`
+  （`@Component("infraRefreshPolicyView")`），REST 与 MCP 共用同一组件；controller 只取用，
+  不再各自实现一遍。MCP 新增只读动作 `infra_resources(action=refresh-policy)`，
+  权限同 search（`infra:resource-locator:view`），软注入缺席时回 `known=false`。
+- **契约门禁**：MCP 动作白名单是**钉死列表**（`newReadOnlyActionsAreRegisteredOnTheirTools`），
+  新动作未登记 agent 会收到 -32602——本次加动作即被该测试拦下并同步，证明门禁有效。
+- 测试：MCP 3 例（关闭态字段/hint、无权限拒绝、软注入缺席 known=false）+ REST 2 例；合计 567/0。
+
+
 
 
 

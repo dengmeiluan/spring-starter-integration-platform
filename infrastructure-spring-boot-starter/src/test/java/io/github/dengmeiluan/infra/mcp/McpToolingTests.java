@@ -462,10 +462,50 @@ public final class McpToolingTests {
             assertTrue(none.isEmpty(), "「没有这个来源」是正常结果不是错误");
         }
 
+        @Test
+        void refreshPolicyAnswersWhyDataIsNotAutoRefreshed() {
+            // MCP 与 REST 同一组件：AI 也要能回答「为什么 QUEUE/连接没更新」
+            io.github.dengmeiluan.infra.config.InfrastructureModuleProperties props =
+                    new io.github.dengmeiluan.infra.config.InfrastructureModuleProperties();
+            props.getResourceCatalog().setStaleRefreshEnabled(false);
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("props", props);
+            invoker.setRefreshPolicyView(
+                    new io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView(
+                            factory.getBeanProvider(
+                                    io.github.dengmeiluan.infra.config
+                                            .InfrastructureModuleProperties.class)));
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> policy = (Map<String, Object>) invoker.invoke(
+                    principal("infra:resource-locator:view"), "infra_resources",
+                    "refresh-policy", args());
+
+            assertEquals(Boolean.TRUE, policy.get("known"), "工具已装配时必须回真实值");
+            assertEquals(Boolean.FALSE, policy.get("staleRefreshEnabled"));
+            assertTrue(String.valueOf(policy.get("hint")).contains("自动重扫已关闭"));
+        }
+
+        @Test
+        void refreshPolicyRequiresResourceView() {
+            assertThrows(McpException.class, () -> invoker.invoke(
+                    principal("infra:connection:view"), "infra_resources", "refresh-policy", args()));
+        }
+
+        @Test
+        void refreshPolicyReportsUnknownWhenViewNotAssembled() {
+            // 软注入缺席（MCP 独立开门形态）：known=false，不臆测
+            @SuppressWarnings("unchecked")
+            Map<String, Object> policy = (Map<String, Object>) invoker.invoke(
+                    principal("infra:resource-locator:view"), "infra_resources",
+                    "refresh-policy", args());
+            assertEquals(Boolean.FALSE, policy.get("known"));
+        }
+
         // ── 2026-11-21 判例：结构化返回一律对象（tools/call 必须能带 structuredContent） ──
         // zcode 官方 SDK 严格校验「Tool 声明了 outputSchema 则响应必须带 structuredContent」，
         // 裸 String/裸 List 分支挂不出对象本体——回执类包 {message}，清单类包 {items,count}。
-
         @Test
         void resourceRefreshSingleReturnsMessageEnvelopeNotBareString() {
             when(resources.detail(any(), any())).thenReturn(detail("qa"));
@@ -3349,6 +3389,7 @@ public final class McpToolingTests {
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
+                            "refresh-policy",
                             "table-metadata", "topic-config", "consumer-group-detail",
                             "index-mapping", "detail-panels", "cloud-detail",
                             "verify", "live-search", "console-link")),

@@ -115,6 +115,9 @@ public class McpToolRegistry {
                         + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
                         + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中 items 为空；"
                         + "返回 {items,count} 信封）。"
+                        + "refresh-policy（只读，2026-11-28）返回刷新策略快照（staleRefreshEnabled/"
+                        + "olderThanSeconds/productionObservation 白名单/hint），回答「QUEUE/连接为何"
+                        + "不自动更新」——与 REST /sources 的 refreshPolicy 同一组件。"
                         + "2026-11-21 起资源详情面板族五个懒加载面全部暴露（只读，均与 REST "
                         + "/resource-locator/{resourceKey}/… 同一条 service 链，权限同 search/get 的 "
                         + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL + "
@@ -158,6 +161,7 @@ public class McpToolRegistry {
                         + "回答实例要用连接名/连接端点，providerType=NACOS 只是「连接定义登记在配置中心」，"
                         + "不是承载实例。",
                 Arrays.asList("search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
+                        "refresh-policy",
                         "table-metadata", "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels", "cloud-detail",
                         "verify", "live-search", "console-link"), false,

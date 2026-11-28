@@ -2,7 +2,6 @@ package io.github.dengmeiluan.infra.web;
 
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
-import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceNoteSaveRequest;
@@ -70,7 +69,7 @@ public class InfrastructureResourceLocatorController {
     private final InfrastructureResourceScanScheduler scanScheduler;
     private final InfrastructureAuditEnrichment auditEnrichment;
     /** 可空：仅用于在 /sources 暴露刷新策略（为什么数据不自动更新），不影响读写语义。 */
-    private final io.github.dengmeiluan.infra.config.InfrastructureModuleProperties properties;
+    private final io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView refreshPolicyView;
     /** 2026-11-23：全量重扫单飞位——并发点击只允许一个扫描在跑。 */
     private final AtomicBoolean refreshAllInFlight = new AtomicBoolean(false);
     private final AtomicBoolean refreshStaleInFlight = new AtomicBoolean(false);
@@ -81,27 +80,27 @@ public class InfrastructureResourceLocatorController {
             InfrastructureResourceScanScheduler scanScheduler,
             InfrastructureAuditEnrichment auditEnrichment) {
         this(service, auditDigestService, scanScheduler, auditEnrichment,
-                (InfrastructureModuleProperties) null);
+                (io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView) null);
     }
 
-    /** 4/5 参共用的赋值入口（properties 可空）。 */
+    /** 4/5 参共用的赋值入口（refreshPolicyView 可空 → /sources 回 known=false）。 */
     public InfrastructureResourceLocatorController(
             InfrastructureResourceLocatorService service,
             InfrastructureAuditDigestService auditDigestService,
             InfrastructureResourceScanScheduler scanScheduler,
             InfrastructureAuditEnrichment auditEnrichment,
-            InfrastructureModuleProperties properties) {
+            io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView refreshPolicyView) {
         this.service = service;
         this.auditDigestService = auditDigestService;
         this.scanScheduler = scanScheduler;
         this.auditEnrichment = auditEnrichment;
-        this.properties = properties;
+        this.refreshPolicyView = refreshPolicyView;
     }
 
     /**
      * 生产装配入口：单构造时 Spring 自选，多构造时**必须**显式标注，否则容器退回无参构造并启动失败
-     * （2026-11-28 实测 19 个装配测试红）。properties 用 ObjectProvider——部分装配测试只加载
-     * controller 所在的 web 切片，config 包未必在扫描范围内，缺 bean 不该让整个 controller 起不来。
+     * （2026-11-28 实测 19 个装配测试红）。策略视图用 ObjectProvider——部分装配测试只加载
+     * controller 所在的 web 切片，catalog/config 包未必在扫描范围内，缺 bean 不该让整个 controller 起不来。
      */
     @org.springframework.beans.factory.annotation.Autowired
     public InfrastructureResourceLocatorController(
@@ -109,9 +108,10 @@ public class InfrastructureResourceLocatorController {
             InfrastructureAuditDigestService auditDigestService,
             InfrastructureResourceScanScheduler scanScheduler,
             InfrastructureAuditEnrichment auditEnrichment,
-            org.springframework.beans.factory.ObjectProvider<InfrastructureModuleProperties> properties) {
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView> refreshPolicyView) {
         this(service, auditDigestService, scanScheduler, auditEnrichment,
-                properties == null ? null : properties.getIfAvailable());
+                refreshPolicyView == null ? null : refreshPolicyView.getIfAvailable());
     }
 
     @GetMapping("/options")
@@ -307,26 +307,14 @@ public class InfrastructureResourceLocatorController {
         return noStore(Result.ok(body));
     }
 
-    /** 只读策略快照（无密钥、无状态写）；properties 缺席（单测 4 参构造）时回 unknown。 */
+    /** 策略由 {@link io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView} 统一定义，
+     *  REST 与 MCP 共用同一判据；此处仅做本 controller 的取用（含 4 参构造的 known=false 兜底）。 */
     private java.util.Map<String, Object> refreshPolicy() {
+        if (refreshPolicyView != null) {
+            return refreshPolicyView.snapshot();
+        }
         java.util.Map<String, Object> policy = new java.util.LinkedHashMap<String, Object>();
-        InfrastructureModuleProperties.ResourceCatalog catalog =
-                properties == null ? null : properties.getResourceCatalog();
-        if (catalog == null) {
-            policy.put("known", Boolean.FALSE);
-            return policy;
-        }
-        policy.put("known", Boolean.TRUE);
-        policy.put("staleRefreshEnabled", catalog.isStaleRefreshEnabled());
-        policy.put("staleRefreshOlderThanSeconds", catalog.getStaleRefreshOlderThanSeconds());
-        policy.put("staleRefreshFixedDelayMillis", catalog.getStaleRefreshFixedDelayMillis());
-        policy.put("productionObservationEnabled", catalog.isProductionObservationEnabled());
-        policy.put("productionObservationProducts", catalog.getProductionObservationProducts());
-        policy.put("catalogEnabled", catalog.isEnabled());
-        if (!catalog.isStaleRefreshEnabled()) {
-            policy.put("hint", "自动重扫已关闭：来源只在被手动刷新时更新；新增的承载坐标/队列需一次"
-                    + "带 QUEUE 的刷新或开启 stale-refresh 才会回填。");
-        }
+        policy.put("known", Boolean.FALSE);
         return policy;
     }
 

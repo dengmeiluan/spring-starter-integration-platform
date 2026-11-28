@@ -255,6 +255,15 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.cloudMetadataService = cloudMetadataService;
     }
 
+    /** 刷新策略视图（2026-11-28）：REST /sources 与 MCP refresh-policy 同一判据，软注入。 */
+    private io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView refreshPolicyView;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRefreshPolicyView(
+            io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView refreshPolicyView) {
+        this.refreshPolicyView = refreshPolicyView;
+    }
+
     /** 资源级实时数据（2026-11-27）：已入库 TOPIC/消费组 → 云 OpenAPI 位点；REST 抽屉同链。 */
     private io.github.dengmeiluan.infra.cloud.InfrastructureResourceCloudDetailService resourceCloudDetailService;
 
@@ -929,6 +938,20 @@ public class McpToolInvoker implements McpToolDispatcher {
                  * 不容 null）；REST /resource-locator/sources 不走这条链，形状未动。
                  */
                 return listEnvelope(resourceSources(args, resourceScope(principal)));
+            }
+            /*
+             * 2026-11-28：刷新策略只读快照（与 REST /resource-locator/sources 的 refreshPolicy
+             * 同一组件）。AI 调用方同样会问「为什么 QUEUE/连接 没更新」——答案在配置
+             * （stale-refresh 默认关），MCP 必须能答，不能只让 REST 有。
+             */
+            if ("refresh-policy".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                if (refreshPolicyView == null) {
+                    Map<String, Object> unknown = new LinkedHashMap<String, Object>();
+                    unknown.put("known", Boolean.FALSE);
+                    return unknown;
+                }
+                return refreshPolicyView.snapshot();
             }
             /*
              * 2026-11-20：单资源单查（只读）。与资源面 infra://resources/{resourceKey} 同一条

@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（MCP refresh-policy：REST 与 MCP 同一刷新策略判据 · 2026-11-28）
+
+- 2.0.301 把刷新策略放上 REST `/sources.refreshPolicy`，但 MCP 的 `sources` 动作仍只有
+  `{items,count}`——AI 调用方问「为什么 QUEUE/连接 没更新」时无答案。用户要求「MCP 同步支持」。
+- 抽 `InfrastructureRefreshPolicyView`（`@Component("infraRefreshPolicyView")`）承载判据，
+  REST 与 MCP **共用同一组件**（避免两处各写一份口径以后漂移）；controller 只负责取用。
+- MCP 新增只读动作 `infra_resources(action=refresh-policy)`：权限同 search（`resource-locator:view`），
+  未装配策略视图时回 `known=false`（不臆测）；已加入 registry 描述与动作白名单。
+- 测试：MCP 3 例（关闭态字段 + hint、无 view 权限拒绝、软注入缺席 known=false）+ REST 2 例；
+  MCP/Web 合计 567/0。动作白名单契约测试同步（新增动作必须登记才能被 agent 调用）。
+
 ### 功能（刷新策略可观测：/sources 回答「数据为何不自动更新」· 2026-11-28）
 
 - **问题**：用户问「QUEUE / 连接为什么不自动更新」，此前只能翻日志。线上实测根因是宿主
