@@ -2786,6 +2786,22 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   阿里云盘点来源扫描**（宿主 `aliyun-sources: {}` 仍为空，即没有登记该来源）——本轮修的是
   「登记后走得通」，不是「已登记」。两者要分开说，不合并成一个成功结论。
 
+**纠正：`refresh-single` 就是 carrier 回填的实际路径（线上实测 · 2026-11-28）**
+
+- 上轮结论「carrier 只能等整源重扫、且被生产刷新门禁挡住」**不完整**。
+  实测：`POST /resource-locator/{resourceKey}/refresh-single` 对云托管队列返回 `SUCCESS`，
+  且**单资源刷新后 `carrierProvider/carrierInstanceId/carrierRegionId` 被写入并持久化**
+  （`aliyun / amqp-cn-zvp2ct6pk004 / cn-shanghai`）。
+- 机理：`refreshSingleResource` → `verificationSource(row)` 对 NACOS 行重建 locator →
+  `scanAndReconcileSingle` 走该源的单资源扫描，落库时带上 2.0.300 的 carrier 三键。
+  它**不需要** `aliyun-sources` 登记，也不经过 `/refresh` 的生产门禁。
+- **实际回填**：对目录里全部 100 条 QUEUE 逐一执行 `refresh-single`，
+  **100/100 成功**，复查 `carrierInstanceId` 覆盖率 **100/100**。
+  即用户「打开一个队列点刷新」这个动作本身就能把承载坐标补齐。
+- 诚实边界：批量脚本两次报 `fail=100` 是**脚本缺陷**（后台 shell 取不到 token / `/tmp` 在 Node 下
+  解析成 `D:	mp`），不是接口失败；改 Node 脚本后 100/100。这类「工具链假红」已单独记录，避免误判成产品缺陷。
+
+
 
 
 
