@@ -52,3 +52,37 @@ mvn -o -q dependency:build-classpath -Dmdep.includeScope=test -Dmdep.outputFile=
 ALIYUN_AK_ID=... ALIYUN_AK_SECRET=... java -cp "<probe>;<target/classes>;<jars>" AliyunRmProbe
 TENCENT_SECRET_ID=... TENCENT_SECRET_KEY=... java -cp "<probe>;<starter.jar>" TencentProbe ap-shanghai
 ```
+
+## 五、生产端到端尝试（2.0.323，2026-11-28 15:31）
+
+拿一个**真实生产 RabbitMQ 队列**走完整链路：
+
+```
+资源：area_news_content_queue（RABBITMQ / QUEUE）
+原始 location.instanceId = mse-2e1b1f50（配置中心实例）
+safeAttributes.carrierInstanceId = amqp-cn-zvp2ct6pk004（真实 AMQP 实例，与上文实测一致）
+```
+
+`GET /api/infrastructure/cloud/resource-detail?operation=queues&environment=prod` 返回：
+
+```json
+{
+  "location": {"regionId":"cn-shanghai","instanceId":"amqp-cn-zvp2ct6pk004",
+               "carrierInstanceId":"amqp-cn-zvp2ct6pk004"},
+  "operation": "queues",
+  "attempts": [
+    {"provider":"aliyun","product":"AMQP","code":"CLOUD_API_NOT_CONFIGURED","ms":0},
+    {"provider":"aliyun","product":"ROCKETMQ5","code":"CLOUD_API_NOT_CONFIGURED","ms":0}, ...
+  ]
+}
+```
+
+逐项可见：
+1. **承载坐标换算生效**——instanceId 从 mse-* 换成了真实 amqp-cn-*；
+2. **QUEUE→queues 默认动作生效**；
+3. **候选顺序把 aliyun/AMQP 排在第一**；
+4. **唯一剩余阻塞是 `CLOUD_API_NOT_CONFIGURED`**——即宿主未配置
+   `infrastructure.cloud-api.aliyun.prod`。
+
+结论：**代码链路已全通，只差生产凭据配置**。配好之后同一个请求即可返回真实队列列表
+（消息数/消费者数）。
