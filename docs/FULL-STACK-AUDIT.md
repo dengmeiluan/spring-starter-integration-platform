@@ -2618,3 +2618,29 @@ separator；分页只允许 `pagination={false}` 且 ConsolePager 消费点 ≥5
   QUEUE 行 + `SUCCESS`，`verify(dataPlane, never())` 证明不触 management HTTP）。
 - 既有用例语义同步：TDMQ「云名单为空」由 PARTIAL 改 SUCCESS（实例行仍在、不臆造队列），
   与新 fail-closed 路由一致。
+
+**监控页连通枚举对齐数据面 + AMQP 凭据域有界回退（2.0.299 · 2026-11-28）**
+
+- **可观测性真缺陷（用户点名两张清单算不出来）**：`pipelineView.classify()` 只认
+  `AVAILABLE`/`UNREACHABLE`；后端 `InfrastructureFacetValueRebuilder` 实际取值是
+  `REACHABLE / AUTH_FAILED / PERMISSION_LIMITED / NOT_VERIFIED`（源码级取证）。
+  生产 329 条连接实测：`REACHABLE 169 / NOT_VERIFIED 125 / UNREACHABLE 32 /
+  AUTH_FAILED 1 / PERMISSION_LIMITED 2`。169 条可达全部落进 `unknown` → 显示「未验证」，
+  `matchesUserList('reachable-broken')` 要求 `connect.status==='ok'` 永远不成立 → **清单恒为 0**。
+- **语义修正**：`AUTH_FAILED` 是「服务端已应答、凭据被拒」（`InfrastructureElasticsearchConnectionVerifier`
+  里 `ProbeOutcome.AUTH_FAILED` 是在 TCP/TLS/HTTP 都通之后），`PERMISSION_LIMITED` 是「网络可达、
+  只读受限」——两者都属用户语义的「可达但连不上」，不是「不可达」。只有 `UNREACHABLE`
+  （`TARGET_UNREACHABLE`/`JOB_TIMEOUT`）才是网络层不可达。新增 `denied` 归因维度。
+- **修复后两张清单（产品函数 `toPipelineRow`/`userListCounts` 直接计算）**：可达但连不上 **3**
+  （uat ES `AUTH_FAILED` + qa/uat PolarDB PG `PERMISSION_LIMITED`）；不可达 **32**（全部
+  `UNREACHABLE`、`lifecycle=degraded` 单证据，无一条双证据 `offline`）。
+- **AMQP 凭据域错配（所有 queue 正确入库的拦路石）**：2.0.298 上线后 6 条 RABBITMQ 源仍
+  `PARTIAL`/rc=1。取证：prod 源实例 `amqp-cn-zvp2ct6pk004` 云查询 → `CLOUD_API_NOT_CONFIGURED`
+  （`availability` 回 `aliyun.prodConfigured=false`、`testConfigured=true`）；而**同一实例在 test
+  域可列出真实队列**。根因=业务环境 `prod` 映射到未配置的 prod 凭据域。
+- **修法（有界、诚实）**：`AliyunAmqpQueueInventory` 仅在「选中域未配置且另一域已配置」时回退，
+  双域都配置时绝不跨域（那是两套不同凭据），可配置域为空名单/均未配置时不二次查询；回退记日志。
+  4 条正负控测试钉死（prod→test 回退、双域不回退、已配置空名单不回退、皆空不二次查询）。
+- **诚实边界**：修法守住「域未配置不再静默吞成空」，但生产 QUEUE 要真正非 0，仍需 prod 源对应的
+  凭据域能拿到访问该实例的 AK（或在宿主为该域配置凭据）。本轮不臆造、不改凭据域映射本身。
+

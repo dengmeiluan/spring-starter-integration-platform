@@ -55,19 +55,43 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
         }
         String vhost = virtualHost == null || virtualHost.trim().isEmpty()
                 ? DEFAULT_VHOST : virtualHost.trim();
+        // 业务环境 ≠ 凭据域：环境只映射到 test|prod 两个域（prod/prd→prod，其余→test），
+        // 生产实例的 AK 可能只配在 test 域。若按环境选中的域未配置而另一域已配置，
+        // 有界回退到已配置域（不跨域猜测两套不同凭据的场景），并记日志留痕实际用的域。
+        String domain = credentialDomain(cloud, environment);
+        List<String> names = queryQueues(cloud, domain, environment, region, instanceId, vhost);
+        if (names == null) {
+            String alternate = alternateConfiguredDomain(cloud, domain);
+            if (alternate != null) {
+                log.info("[AMQP-QUEUE] domain unconfigured, fallback domain={} env={} instance={}",
+                        alternate, environment, instanceId);
+                names = queryQueues(cloud, alternate, environment, region, instanceId, vhost);
+            }
+        }
+        return names == null ? Collections.emptyList() : names;
+    }
+
+    /** 返回 null 表示「该域未配置」需要回退；空列表表示域已配置但确实没有队列（不触发回退）。 */
+    private List<String> queryQueues(InfrastructureCloudMetadataService cloud, String domain,
+                                     String environment, String region, String instanceId, String vhost) {
         try {
             java.util.Map<String, Object> args = new java.util.LinkedHashMap<String, Object>();
             args.put("region", region.trim());
             args.put("instanceId", instanceId.trim());
             args.put("virtualHost", vhost);
-            args.put("environment", environment == null ? "" : environment);
+            args.put("environment", domain);
             args.put("limit", PAGE_LIMIT);
             args.put("offset", 0);
             java.util.Map<String, Object> out = cloud.query("aliyun", "AMQP", "queues", args);
-            if (out == null || !Boolean.TRUE.equals(out.get("available"))
-                    || out.get("code") != null) {
+            if (out == null) {
+                return Collections.emptyList();
+            }
+            if ("CLOUD_API_NOT_CONFIGURED".equals(out.get("code"))) {
+                return null;
+            }
+            if (!Boolean.TRUE.equals(out.get("available")) || out.get("code") != null) {
                 log.info("[AMQP-QUEUE] cloud-api unavailable code={} env={} instance={}",
-                        out == null ? "null" : out.get("code"), environment, instanceId);
+                        out.get("code"), environment, instanceId);
                 return Collections.emptyList();
             }
             return extractQueueNames(out.get("result"));
@@ -75,6 +99,36 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
             log.warn("[AMQP-QUEUE] enumeration failed env={} instance={} msg={}",
                     environment, instanceId, failure.getMessage());
             return Collections.emptyList();
+        }
+    }
+
+    /** 环境 → 凭据域（与 InfrastructureCloudApiProperties.DomainHolder.forEnvironment 同口径）。 */
+    private static String credentialDomain(InfrastructureCloudMetadataService cloud, String environment) {
+        String env = environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT);
+        return ("prod".equals(env) || "prd".equals(env) || "production".equals(env)) ? "prod" : "test";
+    }
+
+    /** 仅当另一侧（test|prod）已配置且当前域确实未配置时返回它；否则 null（不回退、不猜测）。 */
+    @SuppressWarnings("unchecked")
+    private String alternateConfiguredDomain(InfrastructureCloudMetadataService cloud, String domain) {
+        try {
+            java.util.Map<String, Object> availability = cloud.availability();
+            Object aliyun = availability == null ? null : availability.get("aliyun");
+            if (!(aliyun instanceof java.util.Map)) {
+                return null;
+            }
+            java.util.Map<String, Object> state = (java.util.Map<String, Object>) aliyun;
+            boolean prod = "prod".equals(domain);
+            String currentKey = prod ? "prodConfigured" : "testConfigured";
+            String otherKey = prod ? "testConfigured" : "prodConfigured";
+            boolean current = Boolean.TRUE.equals(state.get(currentKey));
+            boolean other = Boolean.TRUE.equals(state.get(otherKey));
+            if (current || !other) {
+                return null;
+            }
+            return prod ? "test" : "prod";
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 

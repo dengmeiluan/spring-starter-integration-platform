@@ -66,7 +66,7 @@ const stageTone = (status: StageStatus): SemanticTagTone => (
 const triageTone = (key: TriageKey): SemanticTagTone => (
   key === 'ok' ? 'success'
     : key === 'offline' || key === 'unparsed' ? 'error'
-      : key === 'incomplete' || key === 'unreachable' || key === 'mismatch' ? 'warning'
+      : key === 'incomplete' || key === 'unreachable' || key === 'denied' || key === 'mismatch' ? 'warning'
         : 'neutral'
 );
 
@@ -589,7 +589,7 @@ const PipelinePage: React.FC = () => {
         <strong>不适用</strong>（产品无验证器 / 无扫描源 / 本环境未接入扫描）不计入分母，也不算缺口；
         <strong>—（未知）≠ 0（确实没有）</strong>；SOURCE_DISABLED（未启用）单列灰色、不算失败。
         归因：已下线（连通+扫描双证据失败，默认不参与匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
-        连通失败、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
+        连通失败（网络层连不上）、认证/权限受限（可达但拿不到数据）、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
     </div>
   );

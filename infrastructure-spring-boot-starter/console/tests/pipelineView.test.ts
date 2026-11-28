@@ -120,6 +120,44 @@ test('用户两张清单：可达但连不上 / 不可达（含已下线），�
   assert.equal(applyFilters(rows, { userList: null }).length, 2);
 });
 
+test('连通枚举以数据面为准：REACHABLE 是可达、AUTH_FAILED/PERMISSION_LIMITED 进「可达但连不上」', () => {
+  // REACHABLE 是后端真实取值（InfrastructureFacetValueRebuilder）；此前只认 AVAILABLE，
+  // 169 条可达连接会全部落进「未验证」，可达但连不上清单恒为 0。
+  const reachable = toPipelineRow({ ...goodConn, connectionId: 'r', connectivityStatus: 'REACHABLE' }, null);
+  assert.equal(reachable.stages.connect.status, 'ok');
+  assert.equal(reachable.triage.key, 'ok');
+
+  // AUTH_FAILED：服务端已应答、凭据被拒——验证失败（fail 语义）但主机活着，属「可达但连不上」，
+  // 绝不能判成「不可达」或升级 offline（否则会从匹配中误剔除）。
+  const authFailed = toPipelineRow(
+    { ...goodConn, connectionId: 'a', displayName: 'es_auth', connectivityStatus: 'AUTH_FAILED', resourceCount: null },
+    { scanStatus: 'FAILED', errorCode: 'SOURCE_UNREACHABLE' },
+  );
+  assert.equal(authFailed.stages.connect.status, 'fail');
+  assert.equal(authFailed.triage.key, 'denied');
+  assert.notEqual(authFailed.lifecycle.state, 'offline', 'AUTH_FAILED 不是环境消失，不得判已下线');
+  assert.equal(matchesUserList(authFailed, 'reachable-broken'), true);
+  assert.equal(matchesUserList(authFailed, 'unreachable'), false, '认证失败不属于网络不可达');
+
+  // PERMISSION_LIMITED：网络可达但只读权限受限——同属「可达但连不上」。
+  const limited = toPipelineRow(
+    { ...goodConn, connectionId: 'p', displayName: 'pg_limited', connectivityStatus: 'PERMISSION_LIMITED' },
+    null,
+  );
+  assert.equal(limited.stages.connect.status, 'warn');
+  assert.equal(limited.triage.key, 'denied');
+  assert.equal(matchesUserList(limited, 'reachable-broken'), true);
+
+  // UNREACHABLE 仍是网络层连不上 → 不可达清单。
+  const unreachable = toPipelineRow(
+    { ...goodConn, connectionId: 'u', displayName: 'down', connectivityStatus: 'UNREACHABLE', resourceCount: null },
+    null,
+  );
+  assert.equal(unreachable.triage.key, 'unreachable');
+  assert.equal(matchesUserList(unreachable, 'unreachable'), true);
+  assert.equal(matchesUserList(unreachable, 'reachable-broken'), false);
+});
+
 test('扫描匹配：产品+环境+实例名，同键取最近一次尝试', () => {
   const sources = [
     { productType: 'MYSQL', environment: 'qa', instanceName: 'qa-inst', lastAttemptAt: '2026-11-27T05:00:00Z', errorCode: 'SOURCE_TIMEOUT' },

@@ -3,6 +3,26 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.299 监控页连通枚举对齐数据面 + AMQP 凭据域有界回退 · 2026-11-28）
+
+- **可观测性真缺陷（前端）**：`pipelineView.classify()` 只认 `AVAILABLE`/`UNREACHABLE`，
+  但后端 `InfrastructureFacetValueRebuilder` 实际取值是 `REACHABLE / AUTH_FAILED /
+  PERMISSION_LIMITED / NOT_VERIFIED`。生产 329 条连接里 **169 条可达被误显示「未验证」**，
+  用户点名的「可达但连不上」清单**恒为 0**（无法进入 `connect=ok` 分支）。
+  修法：补齐枚举；`AUTH_FAILED`（服务端已应答、凭据被拒）与 `PERMISSION_LIMITED`（网络可达、
+  只读受限）判为「可达但连不上」（新增 `denied` 归因），`UNREACHABLE`（TARGET_UNREACHABLE/
+  JOB_TIMEOUT）才是「不可达」。修复后生产两张清单：**可达但连不上 3 条 / 不可达 32 条**。
+- **所有 topic/consumer/queue 正确入库的拦路石（后端）**：生产 prod RABBITMQ 源实例
+  `amqp-cn-zvp2ct6pk004` **只配在 test 凭据域**，源环境 prod → 选 prod 域 →
+  `CLOUD_API_NOT_CONFIGURED` → 队列恒空 → 源 `PARTIAL`。修法：`AliyunAmqpQueueInventory`
+  仅在「选中域未配置且另一域已配置」时**有界回退**，双域都配置时绝不跨域（那是两套凭据），
+  并记日志留痕实际使用的域——守住「域未配置不再静默吞成空」的可观测性底线。
+  实测同一实例 test 域可列真实队列（`area_news_content_queue` 等）。
+- 测试：`pipelineView` 新增连通枚举正负控（REACHABLE=可达、AUTH_FAILED/PERMISSION_LIMITED→
+  可达但连不上、UNREACHABLE→不可达）4 断言；`AliyunAmqpQueueInventoryDomainFallbackTest`
+  4 例（prod→test 回退、双域配置不回退、已配置空名单不回退、双域皆空不二次查询）。
+  控制台全量 2667/0。
+
 ### 功能（2.0.298 阿里云 AMQP 队列经云 OpenAPI 入库 + 多厂商云名单路由 · 2026-11-28）
 
 - **第三个真缺口（同族）**：阿里云 AMQP 主机是

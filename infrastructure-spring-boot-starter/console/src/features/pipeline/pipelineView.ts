@@ -165,15 +165,25 @@ export const classify = (
   else if (ps === 'METADATA_ONLY') config = { status: 'warn', label: '仅元数据', detail: '聚合只解析出元数据（缺端点/凭据）——连接不可用' };
   else config = { status: 'fail', label: '解析失败', detail: `parseStatus=${ps}` };
 
+  // 连通状态枚举以数据面为准（InfrastructureFacetValueRebuilder）：REACHABLE / AUTH_FAILED /
+  // PERMISSION_LIMITED / NOT_VERIFIED / UNREACHABLE。此前只认 AVAILABLE（MCP 口径），
+  // 169 条 REACHABLE 全落进 unknown → 显示「未验证」，用户点名的「可达但连不上」清单恒为 0。
   const cs = String(c.connectivityStatus || '').toUpperCase();
   let connect: StageVerdict;
-  if (cs === 'AVAILABLE') connect = { status: 'ok', label: '可达', detail: `上次验证 ${c.lastVerifiedAt || '时间未知'}` };
-  else if (cs === 'UNREACHABLE') {
+  if (cs === 'AVAILABLE' || cs === 'REACHABLE') {
+    connect = { status: 'ok', label: '可达', detail: `上次验证 ${c.lastVerifiedAt || '时间未知'}` };
+  } else if (cs === 'AUTH_FAILED') {
+    // 服务端已应答（TCP/TLS/HTTP 都通）但凭据被拒：与 connectionPagePresentation 同为 error 语义
+    // （验证失败），但**不是网络不可达**——归入「可达但连不上」，不是「不可达」。
+    connect = { status: 'fail', label: '认证失败', detail: `服务端已应答、凭据被拒${c.reasonCode ? `（${c.reasonCode}）` : ''}` };
+  } else if (cs === 'PERMISSION_LIMITED') {
+    connect = { status: 'warn', label: '权限受限', detail: `网络可达但只读权限受限${c.reasonCode ? `（${c.reasonCode}）` : ''}` };
+  } else if (cs === 'UNREACHABLE') {
     const hs = String(c.healthState || '').toUpperCase();
     connect = {
       status: 'fail',
       label: '不可达',
-      detail: `连通验证失败${c.reasonCode ? `（${c.reasonCode}）` : ''}${hs ? ` · 健康=${hs}` : ''}`,
+      detail: `网络层连不上${c.reasonCode ? `（${c.reasonCode}）` : ''}${hs ? ` · 健康=${hs}` : ''}`,
     };
   } else if (cs === 'UNSUPPORTED') connect = { status: 'na', label: '不适用', detail: '该产品没有只读连通验证器——本环节不适用' };
   else connect = { status: 'unknown', label: '未验证', detail: '从未执行只读连通验证（生产环境不主动探测）' };
@@ -260,7 +270,7 @@ export const summarizeStages = (rows: ReadonlyArray<PipelineRow>): StageSummary[
 });
 
 /** 归因（排查定位的第一层）：用户不需要自己合成五列。 */
-export type TriageKey = 'offline' | 'unparsed' | 'incomplete' | 'unreachable' | 'mismatch' | 'unverified' | 'ok';
+export type TriageKey = 'offline' | 'unparsed' | 'incomplete' | 'unreachable' | 'denied' | 'mismatch' | 'unverified' | 'ok';
 
 export interface Triage {
   key: TriageKey;
@@ -273,6 +283,7 @@ export const TRIAGE_ORDER: Array<{ key: TriageKey; label: string }> = [
   { key: 'unparsed', label: '未解析' },
   { key: 'incomplete', label: '仅元数据' },
   { key: 'unreachable', label: '连通失败' },
+  { key: 'denied', label: '认证/权限受限' },
   { key: 'mismatch', label: '匹配不上' },
   { key: 'unverified', label: '未验证' },
   { key: 'ok', label: '正常' },
@@ -290,12 +301,12 @@ export const USER_LISTS: Array<{ key: UserListKey; label: string; hint: string }
   {
     key: 'reachable-broken',
     label: '可达但连不上',
-    hint: '连通验证成功，但解析/结构/匹配失败或仅元数据——连接活着，拿不到可用元数据',
+    hint: '网络到得了服务端、但拿不到可用数据：认证被拒/权限受限，或解析/结构/匹配失败、仅元数据',
   },
   {
     key: 'unreachable',
     label: '不可达',
-    hint: '连通验证失败，或连通+扫描双证据判定已下线（此清单包含已下线行）',
+    hint: '网络层连不上（TARGET_UNREACHABLE/超时），或连通+扫描双证据判定已下线（此清单包含已下线行）',
   },
 ];
 
@@ -308,6 +319,12 @@ export const matchesUserList = (
   }
   if (row.lifecycle.state === 'offline') {
     return false;
+  }
+  // 「可达但连不上」= 网络到得了服务端、但拿不到可用数据：既含纯成功但解析/匹配坏
+  // （connect=ok → unparsed/incomplete/mismatch），也含认证被拒/权限受限（connect=warn →
+  // denied：服务端已应答）。后者此前被排除，导致 ES 等 AUTH_FAILED 行两边清单都不落。
+  if (row.triage.key === 'denied') {
+    return true;
   }
   if (row.stages.connect.status !== 'ok') {
     return false;
@@ -347,6 +364,12 @@ export const triageOf = (row: {
   }
   if (stages.config.status === 'warn') {
     return { key: 'incomplete', label: '仅元数据', detail: stages.config.detail };
+  }
+  // 网络可达但数据拿不到：认证被拒 / 只读权限受限——服务端已回答（握手到了）但拿不到数据，
+  // 属用户清单「可达但连不上」，不是「连不上网络」。必须在 connect=fail 判定之前拦下：
+  // AUTH_FAILED 是 fail 语义（验证失败），但绝不能归成「连通失败/不可达」。
+  if (stages.connect.label === '认证失败' || stages.connect.label === '权限受限') {
+    return { key: 'denied', label: stages.connect.label, detail: stages.connect.detail };
   }
   if (stages.connect.status === 'fail') {
     return { key: 'unreachable', label: '连通失败', detail: stages.connect.detail };
@@ -422,16 +445,18 @@ export const applyFilters = (rows: ReadonlyArray<PipelineRow>, f: PipelineFilter
  * - 仅连通不可达：标「降级」；两者都正常：ok；全程未验证且无扫描失败：unknown。
  */
 export const lifecycleOf = (row: { stages: Record<StageKey, StageVerdict>; scan: ScanLike | null }): LifecycleVerdict => {
-  const connectFail = row.stages.connect.status === 'fail';
+  // 「网络层不可达」才升级降级/下线；AUTH_FAILED（服务端已应答、凭据被拒）虽 connect=fail，
+  // 但主机活着，不能当环境消失——否则会误判 offline 并从匹配中剔除。
+  const connectUnreachable = row.stages.connect.status === 'fail' && row.stages.connect.label === '不可达';
   const scanCode = String(row.scan?.errorCode || '').toUpperCase();
   const resourceFail = row.stages.resource.status === 'fail';
   const resourceLabel = row.stages.resource.label;
   const scanFail = scanCode === 'SOURCE_UNREACHABLE' || scanCode === 'SOURCE_TIMEOUT'
     || (resourceFail && resourceLabel !== '未匹配来源' && resourceLabel !== '零资源');
-  if (connectFail && scanFail) {
+  if (connectUnreachable && scanFail) {
     return { state: 'offline', label: '已下线', excludeFromMatching: true, detail: `连通不可达且扫描失败（${scanCode || row.stages.resource.label}）——两条独立证据指向该环境已消失，默认不参与匹配` };
   }
-  if (connectFail) {
+  if (connectUnreachable) {
     return { state: 'degraded', label: '不可达', excludeFromMatching: false, detail: '连通验证不可达（扫描尚未失败）——排查中，仍保留匹配' };
   }
   if (scanFail) {
