@@ -118,6 +118,26 @@ public final class ConnectionMapperTests {
         }
 
         @Test
+        void carryOverVerificationAlsoCarriesHealthColumns() throws Exception {
+            // 2026-11-28：健康四列必须与验证列同时继承。只继承 connectivity 会造出
+            // 「连通=权限受限、健康=不适用验证」的矛盾行（线上 329 条里 30 条如此）。
+            // 这条断言把「两者必须同进」钉进 SQL，防止后人再次拆开。
+            String xml = new String(Files.readAllBytes(XML_FILE), StandardCharsets.UTF_8);
+            int start = xml.indexOf("<update id=\"carryOverVerification\">");
+            assertTrue(start >= 0, "找不到 carryOverVerification 语句");
+            int end = xml.indexOf("</update>", start);
+            String block = xml.substring(start, end);
+            for (String col : new String[]{"health_state", "health_reason_code",
+                    "health_reason_text", "health_next_action"}) {
+                assertTrue(block.contains(col + " = old_row." + col),
+                        "carryOverVerification 必须继承 " + col + "——否则健康结论与连通状态分属两个时点");
+            }
+            // 反向：既有 6 个验证列不得被删（防止「加了健康列却挤掉了验证列」）
+            assertTrue(block.contains("connectivity_status = old_row.connectivity_status"));
+            assertTrue(block.contains("reason_code = old_row.reason_code"));
+        }
+
+        @Test
         void updateStatementsNeverUseMysqlUpdateJoinDialect() throws IOException {
             // 底座强制 PG（InfrastructureDataSourceConfig）：UPDATE ... INNER JOIN /
             // UPDATE ... JOIN 为 MySQL 方言，真 PG 上语法报错；PG 联接更新 = UPDATE ... FROM。
