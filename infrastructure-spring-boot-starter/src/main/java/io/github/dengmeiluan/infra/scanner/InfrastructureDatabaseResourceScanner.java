@@ -477,15 +477,29 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             StructureSnapshotSink structureSnapshotSink,
             StructureSignatureStore structureSignatureStore) {
         this(resolver, cloudGateway, policy, verifiers,
+                // 2026-11-29：扫描连接的读超时与验证解耦——验证 5s（接口要快），
+                // 扫描要大库容得下的值（生产 POLARDB 40,206 表 > 5s）。取 catalog 配置。
                 new DriverManagerConnectionFactory(
                         properties.getVerification().getConnectTimeoutSeconds(),
-                        properties.getVerification().getOperationTimeoutSeconds()),
+                        scanOperationTimeoutSeconds(properties)),
                 Clock.systemUTC(), permissionProofService, structureSnapshotSink,
                 properties.getResourceCatalog() == null
                         ? 600 : properties.getResourceCatalog().getScanSourceBudgetSeconds(),
                 properties.getResourceCatalog() == null
                         ? 1800 : properties.getResourceCatalog().getScanStructureSkipTtlSeconds(),
                 structureSignatureStore);
+    }
+
+    /** 扫描连接的读超时（秒）：大库 catalog 查询需要 >5s；未配置/非法时退 120。 */
+    private static int scanOperationTimeoutSeconds(InfrastructureModuleProperties properties) {
+        int value = 120;
+        if (properties.getResourceCatalog() != null) {
+            int configured = properties.getResourceCatalog().getScanOperationTimeoutSeconds();
+            if (configured >= 1) {
+                value = configured;
+            }
+        }
+        return Math.min(value, 600);
     }
 
     InfrastructureDatabaseResourceScanner(
@@ -4017,7 +4031,9 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
         int connectSeconds = timeoutSeconds(connectTimeoutSeconds);
-        int operationSeconds = timeoutSeconds(operationTimeoutSeconds);
+        // 读超时放宽到 600s:40,206 表的 information_schema.statistics 单查询实测 >5s,
+        // 沿用验证的 5s 会让大库每轮断连降级(生产 POLARDB 实测 sqlState=08S01)。
+        int operationSeconds = boundedReadTimeout(operationTimeoutSeconds);
         Properties properties = new Properties();
         properties.setProperty("user", username);
         properties.setProperty("password", password);
@@ -4186,8 +4202,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
 
         private DriverManagerConnectionFactory(
                 int connectTimeoutSeconds, int operationTimeoutSeconds) {
+            // 2026-11-29：连接超时仍严格 ≤30s；**读超时**放宽到 ≤600s——
+            // 之前两处都走 timeoutSeconds()，传入扫描用的 120 会抛
+            // "verification timeout must be between 1 and 30"，宿主启动直接失败
+            // （全量 20 条 Spring 上下文测试实测红）。
             this.connectTimeoutSeconds = timeoutSeconds(connectTimeoutSeconds);
-            this.operationTimeoutSeconds = timeoutSeconds(operationTimeoutSeconds);
+            this.operationTimeoutSeconds = boundedReadTimeout(operationTimeoutSeconds);
         }
 
         @Override
@@ -4201,5 +4221,18 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 properties.clear();
             }
         }
+    }
+
+    /**
+     * 读超时口径（2026-11-29）：连接/验证沿用严格上限 30s，扫描则需要更长——
+     * 生产 POLARDB 40,206 表的 information_schema.statistics 单查询 > 5s，
+     * 沿用验证的 5s 会让大库每轮 sqlState=08S01 断连、降级成缓存指纹。
+     * 这里只放宽**读**超时（≤600s），连接阶段仍由 timeoutSeconds 卡 30s。
+     */
+    private static int boundedReadTimeout(int value) {
+        if (value < 1) {
+            return 5;
+        }
+        return Math.min(value, 600);
     }
 }

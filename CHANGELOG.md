@@ -3,6 +3,23 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.368 大库扫描读超时与验证解耦 · 2026-11-29）
+
+- **产线验收发现**：POLARDB 40,206 表的 `information_schema.statistics` 单查询实测 > 5s，
+  而扫描连接沿用了验证口径 `operationTimeoutSeconds=5` → 每轮 `sqlState=08S01`
+  断连，日志 `full enumeration failed, degrade to cached fingerprints`。
+  表清单本身仍来自本轮真实 SQL（诚实降级），但列/索引指纹无法刷新。
+- **修法**：新增 `resource-catalog.scan-operation-timeout-seconds`（默认 120，上限 600）；
+  扫描连接用它做 JDBC 读超时，验证连接仍 5s（接口要快）。
+- **过程中修掉一个更严重的回归**：`DriverManagerConnectionFactory` 两个超时都走
+  `timeoutSeconds()`（≤30 校验），传入 120 直接抛
+  `IllegalArgumentException: verification timeout must be between 1 and 30` →
+  **宿主启动失败**（全量 20 条 Spring 上下文测试实测红）。现连接超时仍 ≤30s、
+  读超时 ≤600s，并加 `beanConstructionAcceptsLongScanReadTimeout` 防回归。
+- 门禁：`scanReadTimeoutExceedsVerificationTimeoutForBigCatalogs`（≥120、严格大于验证、
+  上限 600、非法值退 120）+ 构造器可接受 120。
+- 全量后端 **5175/0/0**。
+
 ### 修复（2.0.367 Oracle 服务名接错字段：serviceName vs database · 2026-11-29）
 
 - **网络放通后第一个会炸的地方**：连接解析器把 Oracle 的 `service_name/sid` 写进

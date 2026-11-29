@@ -270,6 +270,15 @@ public class InfrastructureModuleProperties {
         /** V4 扫描治理：单来源扫描时长预算秒数，超出中断记 PARTIAL。 */
         private int scanSourceBudgetSeconds = 600;
         /**
+         * 2026-11-29：扫描连接的 **JDBC 读超时** 秒数（默认 120，上限 600）。
+         *
+         * <p>与 {@code verification.operationTimeoutSeconds}（5s，验证要快）解耦：
+         * 生产 POLARDB 40,206 表的 {@code information_schema.statistics} 单查询实测 > 5s，
+         * 沿用验证口径会让大库每轮 {@code sqlState=08S01} 断连、降级成缓存指纹
+         * （实测日志 {@code full enumeration failed, degrade to cached fingerprints}）。</p>
+         */
+        private int scanOperationTimeoutSeconds = 120;
+        /**
          * 2026-11-24 检索投影存储损坏自愈（默认关）。@ConditionalOnProperty 读本键——
          * 字段必须在此声明，否则绑定不到值、条件恒 false，自愈 bean 永不注册（线上实测
          * 零日志的根因）。开启后探针仅命中 XX000 段文件/断言等存储损坏才 TRUNCATE+重灌。

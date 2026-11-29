@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
@@ -3007,6 +3008,47 @@ class InfrastructureDatabaseResourceScannerTest {
         assertTrue(sqlServer.startsWith("jdbc:sqlserver://10.0.0.2:1433;databaseName=etl"),
                 "SQL Server URL 必须带 databaseName: " + sqlServer);
         assertTrue(sqlServer.contains("encrypt=false"), "自签证书环境需 encrypt=false");
+    }
+
+    /** 2026-11-29：Bean 构造必须接受扫描读超时（120s）——两处都走 timeoutSeconds()
+     *  会抛 "verification timeout must be between 1 and 30"，宿主启动即失败（20 条上下文测试实测红）。 */
+    @org.junit.jupiter.api.Test
+    void beanConstructionAcceptsLongScanReadTimeout() throws Exception {
+        InfrastructureModuleProperties props = new InfrastructureModuleProperties();
+        props.getVerification().setConnectTimeoutSeconds(3);
+        props.getVerification().setOperationTimeoutSeconds(5);
+        props.getResourceCatalog().setScanOperationTimeoutSeconds(120);
+        // 直接打被抛异常的构造器：连接超时 3s + 读超时 120s 必须能构造成功
+        java.lang.reflect.Constructor<?> ctor =
+                Class.forName("io.github.dengmeiluan.infra.scanner."
+                                + "InfrastructureDatabaseResourceScanner$DriverManagerConnectionFactory")
+                        .getDeclaredConstructor(int.class, int.class);
+        ctor.setAccessible(true);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> ctor.newInstance(3, 120),
+                "读超时 120s 必须被接受（连接超时仍 ≤30s）；否则宿主启动失败");
+    }
+
+    /** 2026-11-29：扫描读超时必须大于验证超时——生产 POLARDB 40,206 表单查询 >5s，
+     *  沿用验证的 5s 会让大库每轮 sqlState=08S01 断连降级。 */
+    @org.junit.jupiter.api.Test
+    void scanReadTimeoutExceedsVerificationTimeoutForBigCatalogs() throws Exception {
+        InfrastructureModuleProperties props = new InfrastructureModuleProperties();
+        props.getVerification().setOperationTimeoutSeconds(5);
+        props.getResourceCatalog().setScanOperationTimeoutSeconds(120);
+        java.lang.reflect.Method m = InfrastructureDatabaseResourceScanner.class
+                .getDeclaredMethod("scanOperationTimeoutSeconds", InfrastructureModuleProperties.class);
+        m.setAccessible(true);
+        int scan = (int) m.invoke(null, props);
+        assertTrue(scan >= 120, "扫描读超时默认必须容得下大库 catalog 查询，实际 " + scan);
+        assertTrue(scan > props.getVerification().getOperationTimeoutSeconds(),
+                "扫描读超时必须严格大于验证超时（验证要快、扫描要容得下大库）");
+
+        props.getResourceCatalog().setScanOperationTimeoutSeconds(9999);
+        int capped = (int) m.invoke(null, props);
+        assertEquals(600, capped, "上限 600s，防单查询永久挂住扫描线程");
+        props.getResourceCatalog().setScanOperationTimeoutSeconds(0);
+        assertEquals(120, (int) m.invoke(null, props), "非法值退回默认 120");
     }
 
     /** 2026-11-29：Oracle 的库/服务名在 serviceName 字段（解析器口径），不能只看 database。
