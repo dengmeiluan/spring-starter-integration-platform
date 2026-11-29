@@ -300,17 +300,20 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                         io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory cloudInventory =
                                 cloudInventoryFor(host);
                         if (cloudInventory != null) {
+                            String cloudInstanceId = cloudInstanceIdOf(host);
+                            if (cloudInstanceId == null) {
+                                log.warn("[RABBITMQ-DEEP-SCAN] cloud host 无实例段 host={} "
+                                        + "sourceKey={}", host, source.getSourceKey());
+                                return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
+                            }
+                            String cloudRegion = cloudRegionForCall(source.getRegionId(), host);
+                            Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+                            carrier.put("carrierProvider", cloudInventoryProviderTag(cloudInventory));
+                            carrier.put("carrierInstanceId", cloudInstanceId);
+                            if (hasText(cloudRegion)) {
+                                carrier.put("carrierRegionId", cloudRegion);
+                            }
                             if (deep.contains(InfrastructureResourceType.QUEUE)) {
-                                // 云实例 id 必须来自连接串主机首段：source.getInstanceId() 是
-                                // 连接**登记**的 Nacos 实例（mse-*），拿它调云 API 会被判
-                                // instance does not exist（2026-11-28 生产实证）。
-                                String cloudInstanceId = cloudInstanceIdOf(host);
-                                if (cloudInstanceId == null) {
-                                    log.warn("[RABBITMQ-DEEP-SCAN] cloud host 无实例段 host={} "
-                                            + "sourceKey={}", host, source.getSourceKey());
-                                    return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
-                                }
-                                String cloudRegion = cloudRegionForCall(source.getRegionId(), host);
                                 List<String> cloudQueues = cloudInventory.listQueues(
                                         source.getEnvironment(), cloudRegion,
                                         cloudInstanceId, fields.get("virtualHost"));
@@ -327,16 +330,23 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                 // 地域必须取自主机（source.regionId 是登记地域，实测可能是 cn-test
                                 // 而非云实例真实地域 cn-shanghai）；virtualHost 形如 "/" 不合
                                 // PLAIN_FORMAT 且已在连接字段里，不重复记。
-                                Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
-                                carrier.put("carrierProvider", cloudInventoryProviderTag(cloudInventory));
-                                carrier.put("carrierInstanceId", cloudInstanceId);
-                                if (hasText(cloudRegion)) {
-                                    carrier.put("carrierRegionId", cloudRegion);
-                                }
                                 appendStrings(resources, identities,
                                         InfrastructureResourceType.QUEUE, cloudQueues, carrier);
                             }
-                            // 交换机/绑定：云 OpenAPI 未提供读接口时如实缺席，不臆造。
+                            if (deep.contains(InfrastructureResourceType.EXCHANGE)) {
+                                // 2026-11-29：阿里云 ListExchanges 是官方只读接口（此前误判
+                                // 「云 OpenAPI 未提供读接口」）；腾讯默认空＝暂无接口，如实缺席。
+                                List<String> cloudExchanges = cloudInventory.listExchanges(
+                                        source.getEnvironment(), cloudRegion,
+                                        cloudInstanceId, fields.get("virtualHost"));
+                                log.info("[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api exchanges={} "
+                                                + "sourceKey={} host={} cloudInstance={}",
+                                        cloudExchanges.size(), source.getSourceKey(), host, cloudInstanceId);
+                                if (!cloudExchanges.isEmpty()) {
+                                    appendStrings(resources, identities,
+                                            InfrastructureResourceType.EXCHANGE, cloudExchanges, carrier);
+                                }
+                            }
                             return null;
                         }
                         String virtualHost = fields.get("virtualHost");

@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.362 RabbitMQ Exchange 补丁：生产真正走的是 NACOS 云托管分支 · 2026-11-29）
+
+- **2.0.361 只改了一半**：它改的是 `aliyunDeepScan`（ALIYUN 盘点源分支），但生产
+  RabbitMQ 的 289/400 队列实际来自 **NACOS 源**（`nacosDeepScan` 里识别云托管 host →
+  `cloudInventory` 云 API）。该分支第 339 行仍写着「交换机如实缺席」——所以交换机仍为 0。
+- **取证**：日志 `[RABBITMQ-SCAN] ... requested=[INSTANCE, QUEUE, EXCHANGE]` 之后，
+  `[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues=289` 有、`exchanges=` 无。
+- **修法**：在 NACOS 云托管分支内，QUEUE/EXCHANGE 共用同一套 cloudInstanceId/region/
+  carrier 计算；`listExchanges` 结果非空即写入 EXCHANGE 行（带 carrier 三键），
+  腾讯默认空如实缺席。渠道：阿里云 `ListExchanges`（cloud-api 实测 56 个交换机）。
+- **门禁**：`MqResourceScannerTests` 新增 `nacosDeepScanAliyunAmqpEnumeratesExchangesThroughCloudInventory`
+  （EXCHANGE-only 不触发 listQueues、carrier 三键齐全）。
+- 全量后端 4975/0/0（8 skipped）。
+
 ### 修复（2.0.361 RabbitMQ 交换机元信息补齐：阿里云 ListExchanges · 2026-11-29）
 
 - **缺口**：`catalog-stats` 里 **EXCHANGE 恒 0**，而扫描器声明支持 `RABBITMQ×EXCHANGE`。

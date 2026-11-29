@@ -2335,6 +2335,55 @@ public final class MqResourceScannerTests {
                     any(char[].class), anyInt());
         }
 
+        /** 2026-11-29：阿里云云托管 NACOS 源的 EXCHANGE 深扫——ListExchanges 结果带 carrier 入库。 */
+        @Test
+        void nacosDeepScanAliyunAmqpEnumeratesExchangesThroughCloudInventory() {
+            InfrastructureConnectionResolver resolver = mock(InfrastructureConnectionResolver.class);
+            RabbitMqCatalogDataPlane dataPlane = mock(RabbitMqCatalogDataPlane.class);
+            RabbitMqCloudQueueInventory cloudInventory = mock(RabbitMqCloudQueueInventory.class);
+            when(cloudInventory.supports(anyString())).thenAnswer(inv ->
+                    inv.getArgument(0, String.class).contains(".mq-amqp."));
+            when(cloudInventory.listExchanges(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Arrays.asList("bond_deal_data_exchange", "amq.direct"));
+            InfrastructureSource source = source(InfrastructureProviderType.NACOS);
+            when(resolver.withResolvedConnection(any(), any())).thenAnswer(invocation -> {
+                Function<ResolvedInfrastructureConnection, Object> callback = invocation.getArgument(1);
+                Map<String, String> safe = new LinkedHashMap<>();
+                safe.put("host", "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com");
+                safe.put("port", "5672");
+                safe.put("ssl", "false");
+                safe.put("username", "MjphbXFwLWNuLXp2cDJjdDZwazAwNDpMVEFJNQ==");
+                Map<String, String> secrets = new LinkedHashMap<>();
+                secrets.put("password", "synthetic");
+                return callback.apply(new ResolvedInfrastructureConnection(
+                        source.getConnectionLocator(), "AMQP", "amqp.mq-amqp:5672",
+                        "amqp", SecretState.AVAILABLE, "SUCCESS", null,
+                        safe, secrets, Collections.emptyMap()));
+            });
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("infraAmqpExchangeTestStub", cloudInventory);
+            InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
+                    new RecordingGateway(), policy(), resolver, dataPlane,
+                    new InfrastructureModuleProperties(),
+                    factory.getBeanProvider(RabbitMqCloudQueueInventory.class));
+
+            InfrastructureScanBatch batch = scanner.scan(source,
+                    new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.EXCHANGE)));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus(), "云交换机非空 → SUCCESS");
+            ScannedInfrastructureResource exchangeRow = batch.getResources().stream()
+                    .filter(r -> r.getResourceType() == InfrastructureResourceType.EXCHANGE
+                            && "bond_deal_data_exchange".equals(r.getResourceName()))
+                    .findFirst().orElseThrow(AssertionError::new);
+            assertEquals("aliyun", exchangeRow.getSafeAttributes().get("carrierProvider"));
+            assertEquals("amqp-cn-zvp2ct6pk004", exchangeRow.getSafeAttributes().get("carrierInstanceId"));
+            assertEquals("cn-shanghai", exchangeRow.getSafeAttributes().get("carrierRegionId"));
+            verify(cloudInventory, never()).listQueues(anyString(), anyString(), anyString(), any());
+            verify(dataPlane, never()).listQueues(anyString(), anyString(), anyString(),
+                    any(char[].class), anyInt());
+        }
+
         @Test
         void nacosDeepScanFailsClosedWhenResolverHasNoConnection() {
             RecordingGateway gateway = new RecordingGateway();

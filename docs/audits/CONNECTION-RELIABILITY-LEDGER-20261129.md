@@ -27,7 +27,7 @@
 | POSTGRESQL / POLARDB_POSTGRESQL | 3 / 21 | 同上 | 同上 | 同上 | 可达 2/13，合计 **160,176**；**本轮修 pg_class 后 dataapi qa 3→2866** |
 | KAFKA | 66 | Kafka 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | Kafka Admin | 41 可达，**46,536** |
 | ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | **20 可达**（qa/uat 复验全绿，含 15 条 TDMQ 曾误标见 §三·2），**2,420** |
-| RABBITMQ | 6 | RabbitMQ 扫描器（云 OpenAPI） | INSTANCE·QUEUE·EXCHANGE | 端点 TCP | 4 可达，**1,580**（腾讯 400+388、阿里 289 队列）；**EXCHANGE 自 2.0.361 起走阿里云 `ListExchanges`（此前恒 0，误以为云无接口）** |
+| RABBITMQ | 6 | RabbitMQ 扫描器（云 OpenAPI） | INSTANCE·QUEUE·EXCHANGE | 端点 TCP | 4 可达，**1,580**（腾讯 400+388、阿里 289 队列）；**EXCHANGE 自 2.0.362 起走阿里云 `ListExchanges`（此前恒 0：既误以为云无接口，又漏改 NACOS 云托管分支）** |
 | ELASTICSEARCH | 17 | ES 扫描器 | INSTANCE·INDEX·ALIAS·DATA_STREAM | ES 只读探针 | 8 可达，**3,072**；1 条 AUTH_FAILED |
 | REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
 | MILVUS | 5 | Milvus 扫描器 | INSTANCE·COLLECTION | 端点 TCP | 1 可达，**4** |
@@ -114,6 +114,7 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | **云 MQ 元数据在库（2.0.359 实测 `catalog-stats`）** | 逻辑/物理：**TOPIC 5,760 / 39,236**、**CONSUMER_GROUP 8,406 / 22,908**、**QUEUE 480 / 1,886**（RabbitMQ 云 OpenAPI 分页拉全）；总逻辑 **51,444**、物理 **1,289,589** |
 | **实时面板（2.0.359 现场）** | KAFKA `CONSUMER_GROUP` 的 `GET /resource-locator/{key}/detail-panels` 返回 `KAFKA_CONSUMER_GROUP` 面板：消费组 / 状态=稳定 / 成员数=1 / 总堆积=0，`ttlSeconds=60`（打开面板即取实时值，不是独立实时页） |
 | **MCP 同源（2.0.359 overview）** | `serverVersion=2.0.359.RELEASE`、tools=7；`infra_resources` 暴露 `detail-panels / consumer-group-detail / topic-config / cloud-detail` 等 16 个 action，`infra_connections` 11 个（与 REST 同一服务链） |
+| **阿里云 AMQP Exchange（2.0.361/362 实测 `cloud-api`）** | `GET /cloud/query?operation=exchanges&provider=aliyun&product=AMQP&region=cn-shanghai&instanceId=amqp-cn-zvp2ct6pk004&environment=prod` → `available:true`、`maxResults=56`、**56 个交换机**（`amq.default`/`amq.direct`/`amq.topic`/`bond_deal_data_exchange`…）。此前扫描器注释「云 OpenAPI 无交换机读接口」被证伪 |
 
 ## 五、诚实边界
 
