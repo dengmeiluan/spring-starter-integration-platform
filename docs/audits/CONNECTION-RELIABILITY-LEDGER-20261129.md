@@ -277,3 +277,39 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
   护栏命中 1 次（`identityLength=63`）但扫描正常完成；重启后 **0 ERROR**。
 - 门禁：`DatabaseDialectPanelTests` +1（控制字符/超长表达式降级）、SQL 契约锁 `pretty=false`；全量 **5164/0/0**（8 skipped）。
 
+## 八、RocketMQ5 生产数据全量核对（2026-11-29，2.0.377）
+
+> 用户要求「不允许抽样，逐一检测」。核对方法：对 `aliyun-prod-rocketmq` 的 6 个云来源，
+> ① 云 OpenAPI 按页（limit=100）拉全 topics / consumer-groups；
+> ② 目录按 sourceId 拉全量逻辑资源 + 逐条 `GET detail` 取 locations 归并到实例；
+> ③ 逐实例双向集合比较；④ 每条资源 `detail` + 面板/消费组定义逐个调用。
+
+### 8.1 六实例逐条结果（目录计数 = 云 API 计数，全部一致）
+
+| 实例（显示名） | 云 TOPIC | 目录 TOPIC | 云 CG | 目录 CG | 结论 |
+|---|---:|---:|---:|---:|---|
+| rmq-cn-7xh4fg7fk0b (uat-rmq) | 122 | 122 | 281 | 281 | ✅ |
+| rmq-cn-bcd3v11p404 (prd-rmq-price) | 69 | 69 | 169 | 169 | ✅ |
+| rmq-cn-1wy4lxloi03 (prd-rmq-trade) | 26 | 26 | 33 | 33 | ✅ |
+| rmq-cn-god4pd6jr04 (prd-rmq-pirce-position-biz) | 16 | 16 | 18 | 18 | ✅ |
+| rmq-cn-smw4ddxst08 (prd-rmq-bond) | 10 | 10 | 57 | 57 | ✅ |
+| rmq-cn-kvw3t0va907 (prd-rmq-excel) | 2 | 2 | 4 | 4 | ✅ |
+| **合计** | **245** | **245** | **562** | **562** | **813 资源（含 6 INSTANCE）** |
+
+- 6 个云来源 `scanStatus=SUCCESS`，itemCount 合计 **813 = 6 INSTANCE + 245 TOPIC + 562 CG**。
+- 逐条面板：245 个 TOPIC 的 `detail`+`detail-panels`、562 个 CG 的 `detail`+`consumer-group-detail`
+  全部返回 200，**0 失败**；6 个 INSTANCE 面板 `ROCKETMQ_INSTANCE` 全部 200。
+- 说明：按 sourceId 检索消费组会返回「逻辑族」视图（同一组跨 3 实例时每源都出现，
+  如 400 > 281）——**不是多余数据**；`instance-type-matrix` 的物理实例计数与云 API 逐实例完全一致。
+
+### 8.2 为打通 RocketMQ5 修掉的五层缺陷（2.0.373–377）
+
+1. **2.0.373**：`aliyun-sources.instance-ids: []` 在发现侧=全部实例，授权侧却 0 坐标 →
+   所有云来源 `SOURCE_DISABLED`；空列表落成 ALIYUN 通配坐标。
+2. **2.0.374**：通配条件误入 `TrustedLocationMatch` 动态 SQL → PG 参数类型错误
+   （目录 `/sources` `/search` 全 500）；回滚并新增专用通配来源键查询。
+3. **2.0.375**：云资源能检索但 `detail`/面板 503——目录行匹配器仍精确比 instanceId；补通配。
+4. **2.0.376**：RocketMQ5 枚举只取第 1 页 100（122/281 实例漏 22/181）；
+   且云 TOPIC 面板走 4.x `onsTopicList` → SOURCE_PARTIAL；改逐页 + `getTopic/getConsumerGroup`。
+5. **2.0.377**：云消费组「定义」400 UNSUPPORTED；RocketMQ 扫描器实现 `consumerGroupDetails`。
+- 全量后端 **5168/0/0**（8 skipped）；MCP 2.0.377 / 7 tools / 56 actions。
