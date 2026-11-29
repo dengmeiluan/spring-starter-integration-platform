@@ -1,17 +1,17 @@
-# 生产两张清单（2026-11-29 实测 · 2.0.359）
+# 生产两张清单（2026-11-29 实测 · 2.0.363）
 
-连接总数：**329**　快照：`snapshot-20261129-015534-1`　口径：`GET /api/infrastructure/connections`（与 #/pipeline 同源）
+连接总数：**329**　快照：`snapshot-20261129-040128-1`　口径：`GET /api/infrastructure/connections`（与 #/pipeline 同源）
 
 ## 一、可达但连不上（5）
 
 > 网络到得了服务端、但拿不到可用数据：认证被拒/权限受限，或协议/白名单层拒绝。
-> **含 2 条 TCP 实测连通但 MySQL 握手失败（5–8s Communications link failure）的连接**——按「可达但连不上」而非「不可达」处理。
+> **含 2 条 MySQL qa：TCP 端口连通，但 MySQL 握手读超时（JDBC `Read timed out`）**——2.0.360 起验证器按「连接阶段 vs 读超时」分档，归 `PERMISSION_LIMITED`（可达但连不上）。
 
 | # | 连接 | 产品 · 环境 · 实例 | 解析 | 连通 | 资源数 | 原因码 | 佐证 |
 |---|---|---|---|---|---|---|---|
 | 1 | es_innodealing_conn | ELASTICSEARCH · uat · uat2-config-nacos | SUCCESS | AUTH_FAILED | 1 | CREDENTIAL_CAPABILITY_NOT_AVAILABLE |  |
-| 2 | mysql_inter_conn | MYSQL · qa · qa2-config-nacos | SUCCESS | UNREACHABLE | 1 | TARGET_UNREACHABLE | TCP 通 |
-| 3 | mysql_intl_conn | MYSQL · qa · qa2-config-nacos | SUCCESS | UNREACHABLE | 1 | TARGET_UNREACHABLE | TCP 通 |
+| 2 | mysql_inter_conn | MYSQL · qa · qa2-config-nacos | SUCCESS | PERMISSION_LIMITED | 1 | TARGET_UNREACHABLE |  |
+| 3 | mysql_intl_conn | MYSQL · qa · qa2-config-nacos | SUCCESS | PERMISSION_LIMITED | 1 | TARGET_UNREACHABLE |  |
 | 4 | polarpg_price_conn | POLARDB_POSTGRESQL · qa · qa2-config-nacos | SUCCESS | PERMISSION_LIMITED | 1 | AUTH_PERMISSION_LIMITED |  |
 | 5 | polarpg_price_conn | POLARDB_POSTGRESQL · uat · uat2-config-nacos | SUCCESS | PERMISSION_LIMITED | 1 | AUTH_PERMISSION_LIMITED |  |
 
