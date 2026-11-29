@@ -304,8 +304,9 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
         if (isRocketMq5Instance(instance)) {
-            return invoke("rocketmq5ListTopics", () -> parseRocketMq5Names(
-                    rocketMq5Client(domain, region).listTopics(instance, 1, 100), "topicName"));
+            return invoke("rocketmq5ListTopics", () -> collectRocketMq5Pages(
+                    page -> rocketMq5Client(domain, region).listTopics(instance, page, 100),
+                    "topicName"));
         }
         return invoke("onsTopicList", () -> toNamedResources(cap(
                 rocketClient(domain, region).onsTopicList(
@@ -321,8 +322,10 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
         if (isRocketMq5Instance(instance)) {
-            return invoke("rocketmq5ListConsumerGroups", () -> parseRocketMq5Names(
-                    rocketMq5Client(domain, region).listConsumerGroups(instance, 1, 100), "consumerGroupId"));
+            return invoke("rocketmq5ListConsumerGroups", () -> collectRocketMq5Pages(
+                    page -> rocketMq5Client(domain, region)
+                            .listConsumerGroups(instance, page, 100),
+                    "consumerGroupId"));
         }
         return invoke("onsGroupList", () -> toNamedResources(cap(
                 rocketClient(domain, region).onsGroupList(
@@ -338,6 +341,11 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
         String topic = requireIdentity(topicName);
+        if (isRocketMq5Instance(instance)) {
+            return invoke("rocketmq5TopicDetail", () -> parseRocketMq5Detail(
+                    rocketMq5Client(domain, region).topicDetail(instance, topic),
+                    topic, "topicName"));
+        }
         return invoke("onsTopicList", () -> exactNamed(cap(
                 rocketClient(domain, region).onsTopicList(
                         new NamedRequest(region, instance, topic, 1, 1))), topic));
@@ -352,6 +360,11 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
         String region = requireRegion(regionId);
         String instance = requireIdentity(instanceId);
         String group = requireIdentity(groupName);
+        if (isRocketMq5Instance(instance)) {
+            return invoke("rocketmq5ConsumerGroupDetail", () -> parseRocketMq5Detail(
+                    rocketMq5Client(domain, region).consumerDetail(instance, group),
+                    group, "consumerGroupId"));
+        }
         return invoke("onsGroupList", () -> exactNamed(cap(
                 rocketClient(domain, region).onsGroupList(
                         new NamedRequest(region, instance, group, 1, 1))), group));
@@ -712,6 +725,54 @@ public class DefaultInfrastructureAliyunCloudInventoryGateway
             }
         }
         return names;
+    }
+
+    /** RocketMQ5 分页枚举：pageSize 上限 100，逐页直到不满页；超 50 页记 SOURCE_PARTIAL。 */
+    static List<CloudNamedResource> collectRocketMq5Pages(
+            RocketMq5PageLoader loader, String field) throws Exception {
+        List<CloudNamedResource> all = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int pageNumber = 1; pageNumber <= 50; pageNumber++) {
+            List<CloudNamedResource> part = parseRocketMq5Names(
+                    loader.load(pageNumber), field);
+            for (CloudNamedResource item : part) {
+                if (item != null && seen.add(item.getName())) {
+                    all.add(item);
+                }
+            }
+            if (part.size() < 100) {
+                return all;
+            }
+        }
+        throw error(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+    }
+
+    interface RocketMq5PageLoader {
+        String load(int pageNumber) throws Exception;
+    }
+
+    /** RocketMQ5 单个资源详情：data 节点展平为属性 KV（标量值，排除空值）。 */
+    static Optional<CloudNamedResource> parseRocketMq5Detail(
+            String json, String expectedName, String nameField) throws Exception {
+        JsonNode data = MAPPER.readTree(json).path("data");
+        if (data.isMissingNode() || data.isNull()) {
+            return Optional.empty();
+        }
+        String name = data.path(nameField).asText("");
+        if (!expectedName.equals(name)) {
+            return Optional.empty();
+        }
+        Map<String, String> attributes = new LinkedHashMap<>();
+        java.util.Iterator<Map.Entry<String, JsonNode>> fields = data.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            if (nameField.equals(field.getKey()) || field.getValue() == null
+                    || field.getValue().isNull() || !field.getValue().isValueNode()) {
+                continue;
+            }
+            attributes.put(field.getKey(), field.getValue().asText());
+        }
+        return Optional.of(new CloudNamedResource(name, attributes));
     }
 
     private Config config(

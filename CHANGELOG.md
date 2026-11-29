@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.376 RocketMQ5 云枚举分页与详情面板 · 2026-11-29）
+
+- **全量逐条核对发现**：RocketMQ5 云枚举只取第 1 页 100 条——实例 `rmq-cn-7xh4fg7fk0b`
+  云上 122 topic/281 group，目录各 100（漏 22/181）；`rmq-cn-bcd3v11p404` group 漏 69。
+  且云端 TOPIC 面板全部 503 `SOURCE_PARTIAL`：`findRocketMqTopic` 仍走 4.x `onsTopicList`。
+- **修法**：新增 `collectRocketMq5Pages`（pageSize=100 逐页、名称去重、上限 50 页）；
+  `findRocketMqTopic/ConsumerGroup` 对 `rmq-cn-*` 走 `getTopic/getConsumerGroup` 并把
+  data 标量展平为面板属性。
+- **门禁**：gateway 测试 +2（100+22 分页、重叠去重、null/嵌套标量过滤）；全量 **5168/0/0**（8 skipped）。
+
 ### 修复（2.0.375 云资源「能检索、点不开」· 2026-11-29）
 
 - **全量逐条核对 ROCKETMQ5 时发现**：云 TOPIC/消费组已入目录且可检索，

@@ -813,6 +813,58 @@ class DefaultInfrastructureAliyunCloudInventoryGatewayTest {
     }
 
     @Test
+    void rocketMq5PaginationWalksEveryPageAndDeduplicates() throws Exception {
+        // 2026-11-29 产线实证：云 RocketMQ5 枚举只取第一页 100 —— 实例
+        // rmq-cn-7xh4fg7fk0b 云上 122 topic/281 group，目录仅各 100。
+        String page1 = rocketMq5PageJson("topicName", "t", 0, 100);
+        String page2 = rocketMq5PageJson("topicName", "t", 100, 22);
+        int[] calls = new int[1];
+        java.util.List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> all =
+                DefaultInfrastructureAliyunCloudInventoryGateway.collectRocketMq5Pages(page -> {
+                    calls[0]++;
+                    return page == 1 ? page1 : page2;
+                }, "topicName");
+        assertEquals(122, all.size(), "两页 100+22 必须全部取回");
+        assertEquals(2, calls[0], "第二页不满 100 即停");
+
+        // 重复项（翻页期间新增导致的重叠）按名称去重。
+        java.util.List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> dup =
+                DefaultInfrastructureAliyunCloudInventoryGateway.collectRocketMq5Pages(
+                        page -> page == 1
+                                ? rocketMq5PageJson("topicName", "x", 0, 100)
+                                : rocketMq5PageJson("topicName", "x", 99, 1),
+                        "topicName");
+        assertEquals(100, dup.size());
+    }
+
+    @Test
+    void rocketMq5DetailFlattensScalarAttributes() throws Exception {
+        String json = "{\"data\":{\"topicName\":\"t1\",\"messageType\":\"FIFO\","
+                + "\"status\":\"RUNNING\",\"remark\":null,\"nested\":{\"x\":1}}}";
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found =
+                DefaultInfrastructureAliyunCloudInventoryGateway.parseRocketMq5Detail(
+                        json, "t1", "topicName");
+        assertTrue(found.isPresent());
+        assertEquals("FIFO", found.get().getAttributes().get("messageType"));
+        assertFalse(found.get().getAttributes().containsKey("remark"), "null 属性不落空值");
+        assertFalse(found.get().getAttributes().containsKey("nested"), "非标量不展平");
+        assertFalse(DefaultInfrastructureAliyunCloudInventoryGateway.parseRocketMq5Detail(
+                json, "other", "topicName").isPresent());
+    }
+
+    private static String rocketMq5PageJson(String field, String prefix, int from, int count) {
+        StringBuilder json = new StringBuilder("{\"data\":{\"list\":[");
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                json.append(',');
+            }
+            json.append("{\"").append(field).append("\":\"")
+                    .append(prefix).append(from + i).append("\"}");
+        }
+        return json.append("]}}").toString();
+    }
+
+    @Test
     void invokesOnlyTheApprovedTypedReadMethods() {
         factory.rdsPages.add(page(1, 0, Collections.emptyList(), 0));
         factory.polarPages.add(page(1, 0, Collections.emptyList(), 0));
