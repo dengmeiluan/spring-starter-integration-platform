@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.369 OSS 抽屉空面板 · 2026-11-29）
+
+- **产线验收发现**：9 个产品面板抽查里 8 个正常，唯独 OSS `INSTANCE` 返回
+  `panelKind=null / sections=0` —— 资源中心抽屉点开是空的（有行、无内容）。
+  根因：面板注册表按产品路由，OSS 从未注册 provider。
+- **修法**：新增 `InfrastructureObjectStorageDetailPanelProvider`（SPI 自动装配）：
+  桶名 / 端点地址（取解析期落库的 `endpointUrl` 安全属性）/ 承载方式 /
+  **对象级清册如实说明「需云 OpenAPI，当前未接入」**，不编造对象数或容量。
+- **门禁**：`ObjectStoragePanelTests` 4 条——面板非空且回显桶名与端点；
+  无端点时不发空行；非 INSTANCE 目标抛 Unsupported；只声明 OSS×INSTANCE。
+- 全量后端 **5179/0/0**。
+
 ### 修复（2.0.368 大库扫描读超时与验证解耦 · 2026-11-29）
 
 - **产线验收发现**：POLARDB 40,206 表的 `information_schema.statistics` 单查询实测 > 5s，
