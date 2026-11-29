@@ -56,6 +56,18 @@ public class InfrastructureScanBatch {
                 InfrastructureScanStatus.FAILED, Collections.emptyList(), errorCode, null, attemptedAt, 0L);
     }
 
+    /**
+     * 带耗时的失败批（2026-11-29 2.0.370）：**已执行**且超时/取消的失败必须记真实耗时，
+     * 否则来源健康表出现「SOURCE_TIMEOUT + duration=0ms」——0ms 是本仓判定「从未执行」
+     * 的哨兵值，会让运维把「真跑了 30s 超时」误读成「根本没跑」（生产审计踩坑）。
+     */
+    public static InfrastructureScanBatch failed(
+            InfrastructureCatalogErrorCode errorCode, Instant attemptedAt, long durationMillis) {
+        return new InfrastructureScanBatch(
+                InfrastructureScanStatus.FAILED, Collections.emptyList(), errorCode, null,
+                attemptedAt, Math.max(0L, durationMillis));
+    }
+
     @Override
     public String toString() {
         return "InfrastructureScanBatch(status=" + status

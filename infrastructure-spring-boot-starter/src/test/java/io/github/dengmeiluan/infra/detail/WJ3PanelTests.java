@@ -496,6 +496,35 @@ public final class WJ3PanelTests {
         }
 
         @Test
+        public void oracleAndSqlServerSupportAllFourDatabaseTypes() {
+            // 2026-11-29 2.0.370 产线验收：ORACLE/SQLSERVER 的 INSTANCE 抽屉曾是空面板
+            // （provider 支持集漏了这两种产品）。同时 scanner 自本版起真实产出 SCHEMA
+            // （owner / 架构枚举），四类全亮才对得上「声明=产出=可点」。
+            for (InfrastructureProductType product : Arrays.asList(
+                    InfrastructureProductType.ORACLE, InfrastructureProductType.SQLSERVER)) {
+                assertEquals(new java.util.LinkedHashSet<>(Arrays.asList(
+                        InfrastructureResourceType.INSTANCE,
+                        InfrastructureResourceType.DATABASE,
+                        InfrastructureResourceType.SCHEMA,
+                        InfrastructureResourceType.TABLE)),
+                        provider().supportedResourceTypes(product), product.name());
+            }
+        }
+
+        @Test
+        public void everyDatabaseProductSupportsInstancePanel() {
+            // 普查门禁：DB 族任一产品缺失 INSTANCE 面板 = 资源中心「有行无内容」空抽屉。
+            for (InfrastructureProductType product : InfrastructureProductType.values()) {
+                if (!product.isDatabase()) {
+                    continue;
+                }
+                assertTrue(provider().supportedResourceTypes(product)
+                                .contains(InfrastructureResourceType.INSTANCE),
+                        product.name() + " 必须有 INSTANCE 面板（否则抽屉空面板）");
+            }
+        }
+
+        @Test
         public void registryLightsUpSchemaAndInstancePanels() {
             InfrastructureResourceDetailPanelProviderRegistry registry =
                     new InfrastructureResourceDetailPanelProviderRegistry(Collections

@@ -123,11 +123,19 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
      * Oracle 表枚举（2026-11-29）：{@code ALL_TABLES} 权限中立（不受当前账号 USAGE 过滤，
      * 与 PG 用 pg_class 而非 information_schema 同一判例）。SID/Service 即 catalog 维度。
      */
+    /** Oracle 系统属主过滤串（表/属主枚举共用，保持「目录中立」口径一致）。 */
+    private static final String ORACLE_SYSTEM_OWNER_FILTER =
+            "owner NOT IN ('SYS','SYSTEM','OUTLN','DBSNMP','APPQOSSYS','XDB',"
+                    + "'WMSYS','ORDSYS','CTXSYS','MDSYS','OLAPSYS','LBACSYS','AUDSYS','GSMADMIN_INTERNAL')";
     public static final String ORACLE_TABLES_SQL =
             "SELECT owner, table_name FROM all_tables "
-                    + "WHERE owner NOT IN ('SYS','SYSTEM','OUTLN','DBSNMP','APPQOSSYS','XDB',"
-                    + "'WMSYS','ORDSYS','CTXSYS','MDSYS','OLAPSYS','LBACSYS','AUDSYS','GSMADMIN_INTERNAL') "
+                    + "WHERE " + ORACLE_SYSTEM_OWNER_FILTER + " "
                     + "ORDER BY owner, table_name";
+    /** Oracle 属主（=schema）枚举：与表枚举同源同过滤，避免「声明 SCHEMA 却零产出」。 */
+    public static final String ORACLE_SCHEMAS_SQL =
+            "SELECT DISTINCT owner FROM all_tables "
+                    + "WHERE " + ORACLE_SYSTEM_OWNER_FILTER + " "
+                    + "ORDER BY owner";
     public static final String ORACLE_CURRENT_SCHEMA_SQL =
             "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM dual";
     /**
@@ -139,6 +147,11 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     + "FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id "
                     + "WHERE s.name NOT IN ('sys','INFORMATION_SCHEMA') "
                     + "ORDER BY s.name, t.name";
+    /** SQL Server 架构枚举（与表枚举同口径：系统架构/guest 剔除）。 */
+    public static final String SQLSERVER_SCHEMAS_SQL =
+            "SELECT name FROM sys.schemas "
+                    + "WHERE name NOT IN ('sys','INFORMATION_SCHEMA','guest') "
+                    + "ORDER BY name";
     public static final String SQLSERVER_CURRENT_DATABASE_SQL = "SELECT DB_NAME()";
     /**
      * PG schema 枚举：走 {@code pg_namespace}（对所有角色可见）。
@@ -1066,6 +1079,18 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     }
                 }
             }
+            if (requested.contains(InfrastructureResourceType.SCHEMA)) {
+                try (Statement statement = connection.createStatement();
+                     ResultSet rows = statement.executeQuery(
+                             isOracle(product) ? ORACLE_SCHEMAS_SQL : SQLSERVER_SCHEMAS_SQL)) {
+                    while (rows.next()) {
+                        String schema = rows.getString(1);
+                        if (schema != null && !schema.trim().isEmpty()) {
+                            add(resources, InfrastructureResourceType.SCHEMA, schema.trim(), null);
+                        }
+                    }
+                }
+            }
             if (requested.contains(InfrastructureResourceType.TABLE)) {
                 requireScanBudget(source, budgetStarted);
                 addOwnerTables(source, capturedAt, product, connection, resources, progressObserver);
@@ -1123,6 +1148,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             try (Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
+                if (isOracle(source.getProductType())) {
+                    return oracleDatabasePanels(source, target, connection);
+                }
+                if (isSqlServer(source.getProductType())) {
+                    return sqlServerDatabasePanels(source, target, connection);
+                }
                 return isPostgres(source.getProductType())
                         ? postgresDatabasePanels(source, target, connection)
                         : mysqlDatabasePanels(source, target, connection);
@@ -1155,6 +1186,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             try (Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
+                if (isOracle(source.getProductType())) {
+                    return oracleTablePanels(source, target, connection);
+                }
+                if (isSqlServer(source.getProductType())) {
+                    return sqlServerTablePanels(source, target, connection);
+                }
                 return isPostgres(source.getProductType())
                         ? postgresTablePanels(source, target, connection)
                         : mysqlTablePanels(source, target, connection);
@@ -1176,8 +1213,11 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             InfrastructureSource source,
             InfrastructureVerificationTarget target) {
         validateTarget(source, target, InfrastructureVerifyScope.RESOURCE_ONLY);
+        boolean schemaCapable = isPostgres(source.getProductType())
+                || isOracle(source.getProductType())
+                || isSqlServer(source.getProductType());
         if (target.getResourceType() != InfrastructureResourceType.SCHEMA
-                || !isPostgres(source.getProductType())
+                || !schemaCapable
                 || !supportedSource(source)) {
             throw invalidRequest();
         }
@@ -1188,6 +1228,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             try (Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
+                if (isOracle(source.getProductType())) {
+                    return oracleSchemaPanels(source, target, connection);
+                }
+                if (isSqlServer(source.getProductType())) {
+                    return sqlServerSchemaPanels(source, target, connection);
+                }
                 return postgresSchemaPanels(source, target, connection);
             } catch (SQLException exception) {
                 log.warn("[DB-SCHEMA-PANEL] query failed product={} schema={} reason={}",
@@ -1219,6 +1265,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             try (Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
+                if (isOracle(source.getProductType())) {
+                    return oracleInstancePanels(source, target, connection);
+                }
+                if (isSqlServer(source.getProductType())) {
+                    return sqlServerInstancePanels(source, target, connection);
+                }
                 return isPostgres(source.getProductType())
                         ? postgresInstancePanels(source, target, connection)
                         : mysqlInstancePanels(source, target, connection);
@@ -1389,6 +1441,478 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         return new InfrastructureResourcePanelVO(
                 "DATABASE_INSTANCE_PG", System.currentTimeMillis(), PANEL_TTL_SECONDS,
                 sections);
+    }
+
+    // ── 2026-11-29 2.0.370：Oracle / SQL Server 方言实时面 ─────────────────────
+    //
+    // 产线验收发现：ORACLE/SQLSERVER 的 INSTANCE 抽屉返回 panelKind=null/sections=0
+    // （有行、无内容）——provider 支持集未含这两种产品，scanner 也只有 MySQL/PG 分支。
+    // 本块补齐 INSTANCE/DATABASE/SCHEMA/TABLE 四类实时面。逐条查询走 panelRow 容错：
+    // v$*/sys.dm_* 视图在只读账号缺少授权时对应条目如实降级为「— + 所需权限」，
+    // 不让单个无权限视图拖垮整个面板（口径同「空要有证据」）。
+
+    /** 单行只读查询（失败或无行返回 null）：面板逐条降级，不抛错。 */
+    private static List<String> panelRow(Connection connection, String sql, String... params) {
+        List<List<String>> rows = panelRows(connection, sql, 1, params);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 有界只读查询（失败返回已取到的行/空集）：列按 1..n 顺序取字符串。 */
+    private static List<List<String>> panelRows(Connection connection, String sql,
+                                                int maxRows, String... params) {
+        List<List<String>> rows = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < params.length; i++) {
+                statement.setString(i + 1, params[i]);
+            }
+            try (ResultSet rs = statement.executeQuery()) {
+                int columns = rs.getMetaData().getColumnCount();
+                while (rows.size() < maxRows && rs.next()) {
+                    List<String> row = new ArrayList<>(columns);
+                    for (int i = 1; i <= columns; i++) {
+                        row.add(rs.getString(i));
+                    }
+                    rows.add(row);
+                }
+            }
+        } catch (SQLException failure) {
+            return rows;
+        } catch (RuntimeException failure) {
+            // 驱动在无权限视图上抛运行时异常（非 SQLException）同样逐条降级——
+            // 面板是观察面，不能因单条查询把整抽屉打成 500。
+            return rows;
+        }
+        return rows;
+    }
+
+    private static InfrastructureResourcePanelVO.Section kvSection(
+            String key, String title, List<InfrastructureResourcePanelVO.Entry> entries) {
+        return new InfrastructureResourcePanelVO.Section(
+                key, title, InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null);
+    }
+
+    /** 有值如实、无值「—」并给出为什么（权限/未收集），不静默跳行。 */
+    private static void panelEntryOrDash(
+            List<InfrastructureResourcePanelVO.Entry> entries, String label,
+            String value, String hint) {
+        if (value == null || value.trim().isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    label, "—", hint, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, value, hint, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+    }
+
+    /** 字节串 → 可读体量（非法/空回「—」，面板不因统计值异常整块失败）。 */
+    private static String panelBytes(String bytes) {
+        if (bytes == null || !bytes.trim().matches("\\d+")) {
+            return "—";
+        }
+        return PanelTextFormats.formatBytes(Long.parseLong(bytes.trim()));
+    }
+
+    /** Oracle 数据块估算体量（ALL_TABLES.BLOCKS × 8K，Oracle 默认块大小）。 */
+    private static String oracleBlocks(String blocks) {
+        if (blocks == null || !blocks.trim().matches("\\d+")) {
+            return "—";
+        }
+        return PanelTextFormats.formatBytes(Long.parseLong(blocks.trim()) * 8192L);
+    }
+
+    /** Oracle 实例面板：版本/库/实例名/主机 + v$instance 状态 + 会话数（v$ 缺授权时降级）。 */
+    private InfrastructureResourcePanelVO oracleInstancePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "实例", target.getResourceName());
+        List<String> version = panelRow(connection,
+                "SELECT version FROM product_component_version "
+                        + "WHERE product LIKE 'Oracle%' AND ROWNUM = 1");
+        panelEntryOrDash(entries, "数据库版本", version == null ? null : version.get(0), null);
+        List<String> env = panelRow(connection,
+                "SELECT SYS_CONTEXT('USERENV','DB_NAME'), SYS_CONTEXT('USERENV','INSTANCE_NAME'), "
+                        + "SYS_CONTEXT('USERENV','SERVER_HOST') FROM dual");
+        if (env != null) {
+            panelEntry(entries, "数据库", env.get(0));
+            panelEntry(entries, "实例名", env.get(1));
+            panelEntry(entries, "主机", env.get(2));
+        }
+        List<String> instance = panelRow(connection,
+                "SELECT status, TO_CHAR(startup_time,'YYYY-MM-DD HH24:MI:SS') FROM v$instance");
+        panelEntryOrDash(entries, "运行状态", instance == null ? null : instance.get(0),
+                "需只读账号具备 v$instance SELECT 权限");
+        panelEntry(entries, "启动时间", instance == null ? null : instance.get(1));
+        List<String> sessions = panelRow(connection, "SELECT COUNT(*) FROM v$session");
+        panelEntryOrDash(entries, "当前会话数", sessions == null ? null : sessions.get(0),
+                "需只读账号具备 v$session SELECT 权限");
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_INSTANCE_ORA", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                Collections.singletonList(kvSection("status", "实例状态", entries)));
+    }
+
+    /** Oracle 库/Schema 面板：属主维度表清单 + 体量估算（ALL_TABLES，权限中立）。 */
+    private InfrastructureResourcePanelVO oracleDatabasePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String database = target.getResourceName();
+        List<InfrastructureResourcePanelVO.Entry> status = new ArrayList<>();
+        panelEntry(status, "数据库", database);
+        List<String> env = panelRow(connection,
+                "SELECT SYS_CONTEXT('USERENV','SERVICE_NAME'), SYS_CONTEXT('USERENV','DB_NAME') FROM dual");
+        if (env != null) {
+            panelEntry(status, "服务名", env.get(0));
+            panelEntry(status, "数据库名", env.get(1));
+        }
+        List<InfrastructureResourcePanelVO.Entry> summary = new ArrayList<>();
+        List<String> totals = panelRow(connection,
+                "SELECT COUNT(*), COUNT(DISTINCT owner), NVL(SUM(num_rows),0), NVL(SUM(blocks),0) "
+                        + "FROM all_tables");
+        if (totals != null) {
+            summary.add(new InfrastructureResourcePanelVO.Entry(
+                    "表数量", totals.get(0), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            summary.add(new InfrastructureResourcePanelVO.Entry(
+                    "属主数量", totals.get(1), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            summary.add(new InfrastructureResourcePanelVO.Entry(
+                    "行数（估算）", nullableCount(totals.get(2)),
+                    "ALL_TABLES.NUM_ROWS 统计器估算值", InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            summary.add(new InfrastructureResourcePanelVO.Entry(
+                    "体量（估算）", oracleBlocks(totals.get(3)),
+                    "按 8K 数据块（ALL_TABLES.BLOCKS）估算", InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<List<String>> rows = new ArrayList<>();
+        List<List<String>> fetched = panelRows(connection,
+                "SELECT owner, table_name, NVL(num_rows,0), NVL(blocks,0) FROM all_tables "
+                        + "ORDER BY blocks DESC NULLS LAST", PANEL_TABLE_ROWS + 1);
+        boolean truncated = fetched.size() > PANEL_TABLE_ROWS;
+        for (List<String> row : fetched) {
+            if (rows.size() >= PANEL_TABLE_ROWS) {
+                break;
+            }
+            rows.add(Arrays.asList(row.get(0), row.get(1),
+                    nullableCount(row.get(2)), oracleBlocks(row.get(3))));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(kvSection("status", "库概览", status));
+        sections.add(kvSection("summary", "库汇总", summary));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "tables", "属主表体量", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("属主", "表名", "行数(估算)", "体量(估算)"),
+                rows, tableNote(truncated, rows.size())));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_PANEL_ORA", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** Oracle Schema（属主）面板：该属主下表的计数/体量与明细。 */
+    private InfrastructureResourcePanelVO oracleSchemaPanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String owner = target.getResourceName();
+        List<InfrastructureResourcePanelVO.Entry> overview = new ArrayList<>();
+        panelEntry(overview, "属主（Schema）", owner);
+        List<String> totals = panelRow(connection,
+                "SELECT COUNT(*), NVL(SUM(num_rows),0), NVL(SUM(blocks),0) "
+                        + "FROM all_tables WHERE owner = ?", owner);
+        if (totals != null) {
+            overview.add(new InfrastructureResourcePanelVO.Entry(
+                    "表数量", totals.get(0), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            overview.add(new InfrastructureResourcePanelVO.Entry(
+                    "行数（估算）", nullableCount(totals.get(1)),
+                    "ALL_TABLES.NUM_ROWS 统计器估算值", InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            overview.add(new InfrastructureResourcePanelVO.Entry(
+                    "体量（估算）", oracleBlocks(totals.get(2)),
+                    "按 8K 数据块估算", InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<List<String>> rows = new ArrayList<>();
+        List<List<String>> fetched = panelRows(connection,
+                "SELECT table_name, NVL(num_rows,0), NVL(blocks,0) FROM all_tables "
+                        + "WHERE owner = ? ORDER BY blocks DESC NULLS LAST",
+                PANEL_TABLE_ROWS + 1, owner);
+        boolean truncated = fetched.size() > PANEL_TABLE_ROWS;
+        for (List<String> row : fetched) {
+            if (rows.size() >= PANEL_TABLE_ROWS) {
+                break;
+            }
+            rows.add(Arrays.asList(row.get(0),
+                    nullableCount(row.get(1)), oracleBlocks(row.get(2))));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(kvSection("overview", "Schema 概览", overview));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "tables", "表体量", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, Arrays.asList("表名", "行数(估算)", "体量(估算)"),
+                rows, tableNote(truncated, rows.size())));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_SCHEMA_ORA", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** Oracle 表面板：行数/块/平均行长/表空间/统计时间 + 列数/索引数（ALL_TABLES 口径）。 */
+    private InfrastructureResourcePanelVO oracleTablePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String table = target.getResourceName();
+        String owner = parent(target);
+        List<String> meta = panelRow(connection,
+                "SELECT NVL(num_rows,0), NVL(blocks,0), NVL(avg_row_len,0), tablespace_name, "
+                        + "TO_CHAR(last_analyzed,'YYYY-MM-DD HH24:MI:SS') FROM all_tables "
+                        + "WHERE owner = ? AND table_name = ?", owner, table);
+        if (meta == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "表", table);
+        panelEntry(entries, "所属属主", owner.isEmpty() ? null : owner);
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "行数（估算）", nullableCount(meta.get(0)),
+                "ALL_TABLES.NUM_ROWS 统计器估算值（非精确 COUNT）",
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "体量（估算）", oracleBlocks(meta.get(1)),
+                "按 8K 数据块估算", InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        panelEntryOrDash(entries, "平均行长",
+                meta.get(2) == null ? null : meta.get(2) + " B", null);
+        panelEntry(entries, "表空间", meta.get(3));
+        panelEntryOrDash(entries, "最后统计时间", meta.get(4), "未收集统计信息（DBMS_STATS）");
+        List<String> columns = panelRow(connection,
+                "SELECT COUNT(*) FROM all_tab_columns WHERE owner = ? AND table_name = ?",
+                owner, table);
+        panelEntry(entries, "列数", columns == null ? null : columns.get(0));
+        List<String> indexes = panelRow(connection,
+                "SELECT COUNT(*) FROM all_indexes WHERE table_owner = ? AND table_name = ?",
+                owner, table);
+        panelEntryOrDash(entries, "索引数", indexes == null ? null : indexes.get(0),
+                "需 ALL_INDEXES 可见性（按当前账号权限过滤）");
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_TABLE_ORA", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                Collections.singletonList(kvSection("status", "表状态", entries)));
+    }
+
+    /** SQL Server 实例面板：SERVERPROPERTY 身份 + 会话/库计数（sys.dm_* 缺授权时降级）。 */
+    private InfrastructureResourcePanelVO sqlServerInstancePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "实例", target.getResourceName());
+        List<String> identity = panelRow(connection,
+                "SELECT CONVERT(varchar(128), SERVERPROPERTY('ServerName')), "
+                        + "CONVERT(varchar(64), SERVERPROPERTY('ProductVersion')), "
+                        + "CONVERT(varchar(128), SERVERPROPERTY('Edition'))");
+        if (identity != null) {
+            panelEntry(entries, "服务器名", identity.get(0));
+            panelEntry(entries, "数据库版本", identity.get(1));
+            panelEntry(entries, "版本类型", identity.get(2));
+        }
+        List<String> sessions = panelRow(connection, "SELECT COUNT(*) FROM sys.dm_exec_sessions");
+        panelEntryOrDash(entries, "当前会话数", sessions == null ? null : sessions.get(0),
+                "需 VIEW SERVER STATE 权限");
+        List<String> databases = panelRow(connection, "SELECT COUNT(*) FROM sys.databases");
+        panelEntry(entries, "数据库数", databases == null ? null : databases.get(0));
+        List<String> uptime = panelRow(connection,
+                "SELECT DATEDIFF(SECOND, sqlserver_start_time, GETDATE()) FROM sys.dm_os_sys_info");
+        panelEntryOrDash(entries, "运行天数",
+                uptime == null ? null : uptimeDays(uptime.get(0)),
+                "需 VIEW SERVER STATE 权限");
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_INSTANCE_MSSQL", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                Collections.singletonList(kvSection("status", "实例状态", entries)));
+    }
+
+    /** SQL Server 库面板：sys.databases 身份 + 文件体量 + 当前库表体量（连接库≠目标库时如实说明）。 */
+    private InfrastructureResourcePanelVO sqlServerDatabasePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String database = target.getResourceName();
+        List<String> meta = panelRow(connection,
+                "SELECT state_desc, recovery_model_desc, collation_name, "
+                        + "CONVERT(varchar(19), create_date, 120) FROM sys.databases WHERE name = ?",
+                database);
+        if (meta == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> status = new ArrayList<>();
+        panelEntry(status, "数据库", database);
+        panelEntry(status, "状态", meta.get(0));
+        panelEntry(status, "恢复模式", meta.get(1));
+        panelEntry(status, "排序规则", meta.get(2));
+        panelEntry(status, "创建时间", meta.get(3));
+        List<InfrastructureResourcePanelVO.Entry> summary = new ArrayList<>();
+        List<String> bytes = panelRow(connection,
+                "SELECT SUM(CAST(size AS BIGINT)) * 8 FROM sys.master_files WHERE database_id = DB_ID(?)",
+                database);
+        panelEntryOrDash(summary, "文件总大小",
+                bytes == null ? null : panelBytes(bytes.get(0)),
+                "需对 sys.master_files 可见");
+        List<String> current = panelRow(connection, "SELECT DB_NAME()");
+        boolean sameDatabase = current != null && current.get(0) != null
+                && current.get(0).equalsIgnoreCase(database);
+        String note = null;
+        boolean truncated = false;
+        List<List<String>> rows = new ArrayList<>();
+        if (sameDatabase) {
+            List<String> tables = panelRow(connection, "SELECT COUNT(*) FROM sys.tables");
+            panelEntry(summary, "表数量", tables == null ? null : tables.get(0));
+            List<String> rowEstimate = panelRow(connection,
+                    "SELECT SUM(CAST(rows AS BIGINT)) FROM sys.dm_db_partition_stats "
+                            + "WHERE index_id IN (0,1)");
+            panelEntryOrDash(summary, "行数（估算）",
+                    rowEstimate == null ? null : nullableCount(rowEstimate.get(0)),
+                    "需 VIEW DATABASE STATE 权限");
+            List<List<String>> fetched = panelRows(connection,
+                    "SELECT s.name, t.name, SUM(CAST(p.rows AS BIGINT)), "
+                            + "SUM(CAST(p.used_page_count AS BIGINT)) * 8 "
+                            + "FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id "
+                            + "LEFT JOIN sys.dm_db_partition_stats p "
+                            + "ON p.object_id = t.object_id AND p.index_id IN (0,1) "
+                            + "GROUP BY s.name, t.name "
+                            + "ORDER BY SUM(CAST(p.used_page_count AS BIGINT)) DESC",
+                    PANEL_TABLE_ROWS + 1);
+            truncated = fetched.size() > PANEL_TABLE_ROWS;
+            for (List<String> row : fetched) {
+                if (rows.size() >= PANEL_TABLE_ROWS) {
+                    break;
+                }
+                rows.add(Arrays.asList(row.get(0), row.get(1),
+                        nullableCount(row.get(2)), panelBytes(row.get(3))));
+            }
+        } else {
+            note = "连接的当前库=" + (current == null ? "未知" : current.get(0))
+                    + "，与目标库不同——表级统计需连接目标库（如实边界）";
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(kvSection("status", "库概览", status));
+        sections.add(kvSection("summary", "库汇总", summary));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "tables", "库表体量", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, Arrays.asList("架构", "表名", "行数(估算)", "体量"),
+                rows, note != null ? note : tableNote(truncated, rows.size())));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_PANEL_MSSQL", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** SQL Server Schema 面板：该架构下表的计数/体量与明细（sys.dm_db_partition_stats 口径）。 */
+    private InfrastructureResourcePanelVO sqlServerSchemaPanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String schema = target.getResourceName();
+        List<InfrastructureResourcePanelVO.Entry> overview = new ArrayList<>();
+        panelEntry(overview, "架构（Schema）", schema);
+        List<String> totals = panelRow(connection,
+                "SELECT COUNT(*), SUM(CAST(p.rows AS BIGINT)) "
+                        + "FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id "
+                        + "LEFT JOIN sys.dm_db_partition_stats p "
+                        + "ON p.object_id = t.object_id AND p.index_id IN (0,1) "
+                        + "WHERE s.name = ?", schema);
+        if (totals != null) {
+            overview.add(new InfrastructureResourcePanelVO.Entry(
+                    "表数量", totals.get(0), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            overview.add(new InfrastructureResourcePanelVO.Entry(
+                    "行数（估算）", nullableCount(totals.get(1)),
+                    "需 VIEW DATABASE STATE 权限（sys.dm_db_partition_stats）",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<List<String>> rows = new ArrayList<>();
+        List<List<String>> fetched = panelRows(connection,
+                "SELECT t.name, SUM(CAST(p.rows AS BIGINT)), "
+                        + "SUM(CAST(p.used_page_count AS BIGINT)) * 8 "
+                        + "FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id "
+                        + "LEFT JOIN sys.dm_db_partition_stats p "
+                        + "ON p.object_id = t.object_id AND p.index_id IN (0,1) "
+                        + "WHERE s.name = ? GROUP BY t.name "
+                        + "ORDER BY SUM(CAST(p.used_page_count AS BIGINT)) DESC",
+                PANEL_TABLE_ROWS + 1, schema);
+        boolean truncated = fetched.size() > PANEL_TABLE_ROWS;
+        for (List<String> row : fetched) {
+            if (rows.size() >= PANEL_TABLE_ROWS) {
+                break;
+            }
+            rows.add(Arrays.asList(row.get(0), nullableCount(row.get(1)), panelBytes(row.get(2))));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(kvSection("overview", "Schema 概览", overview));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "tables", "表体量", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, Arrays.asList("表名", "行数(估算)", "体量"),
+                rows, tableNote(truncated, rows.size())));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_SCHEMA_MSSQL", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** SQL Server 表面板：行数/体量 + 列数/索引数（OBJECT_ID 解析 schema.table）。 */
+    private InfrastructureResourcePanelVO sqlServerTablePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) {
+        String table = target.getResourceName();
+        String schema = parent(target);
+        List<String> exists = panelRow(connection,
+                "SELECT COUNT(*) FROM sys.objects o JOIN sys.schemas s ON o.schema_id = s.schema_id "
+                        + "WHERE s.name = ? AND o.name = ? AND o.type IN ('U')", schema, table);
+        if (exists == null || exists.get(0) == null || "0".equals(exists.get(0).trim())) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "表", table);
+        panelEntry(entries, "所属架构", schema.isEmpty() ? null : schema);
+        List<String> stats = panelRow(connection,
+                "SELECT SUM(CAST(p.rows AS BIGINT)), "
+                        + "SUM(CAST(p.used_page_count AS BIGINT)) * 8, "
+                        + "SUM(CAST(p.reserved_page_count AS BIGINT)) * 8 "
+                        + "FROM sys.dm_db_partition_stats p "
+                        + "JOIN sys.objects o ON p.object_id = o.object_id "
+                        + "JOIN sys.schemas s ON o.schema_id = s.schema_id "
+                        + "WHERE s.name = ? AND o.name = ? AND p.index_id IN (0,1)",
+                schema, table);
+        if (stats == null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "行数（估算）", "—", "需 VIEW DATABASE STATE 权限",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        } else {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "行数（估算）", nullableCount(stats.get(0)),
+                    "sys.dm_db_partition_stats 分区行合计（非精确 COUNT）",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "数据体量", panelBytes(stats.get(1)), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "预留体量", panelBytes(stats.get(2)), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<String> columns = panelRow(connection,
+                "SELECT COUNT(*) FROM sys.columns "
+                        + "WHERE object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?))",
+                schema, table);
+        panelEntryOrDash(entries, "列数", columns == null ? null : columns.get(0),
+                "需对 sys.columns 可见");
+        List<String> indexes = panelRow(connection,
+                "SELECT COUNT(*) FROM sys.indexes "
+                        + "WHERE object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?))",
+                schema, table);
+        panelEntryOrDash(entries, "索引数", indexes == null ? null : indexes.get(0),
+                "需对 sys.indexes 可见");
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_TABLE_MSSQL", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                Collections.singletonList(kvSection("status", "表状态", entries)));
     }
 
     private InfrastructureResourcePanelVO mysqlTablePanels(

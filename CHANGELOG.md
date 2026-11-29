@@ -3,6 +3,27 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.370 Oracle/SQL Server 空抽屉 + 来源扫描墙钟 · 2026-11-29）
+
+- **产线验收发现 ①**：13 个产品的面板抽查里 11 个正常，ORACLE / SQLSERVER 的
+  `INSTANCE` 资源返回 `panelKind=null / sections=0`——4 条 MSE 承载节点点开全空。
+  根因两层：面板 provider 的 `SQL_PRODUCTS` 未含这两种产品（注册表 fail-closed），
+  且 scanner 只有 MySQL/PG 两条面板分支；同时 `resourceTypes` 声明了 `SCHEMA`
+  但 `listMetadata` 从不产出（声明≠产出）。
+- **修法 ①**：provider 收编 ORACLE/SQLSERVER；scanner 补齐四类方言实时面
+  （INSTANCE/DATABASE/SCHEMA/TABLE，`ALL_TABLES` 与 `sys.*` 权限中立口径），
+  并新增 Oracle owner / SQL Server 架构的 SCHEMA 枚举。逐条查询 `panelRow` 容错：
+  `v$*`/`sys.dm_*` 缺授权时条目降级为「— + 所需权限」，整面板不 500。
+- **产线验收发现 ②**：qa 多个 MYSQL/POLARDB 来源反复 `SOURCE_TIMEOUT`，
+  `durationMillis=0`；产线成功扫描实测 p99 已达 21.7s（ROCKETMQ）、17.7s（MYSQL），
+  离默认 30s 墙太近，并发+大库直接翻墙并被退避放大。
+  修法：`scan-timeout-seconds` 默认 30 → **180**（与单条 JDBC 读超时 120s 分层）；
+  已执行超时的失败批记**真实耗时**（新 `failed(code, at, durationMillis)` 重载），
+  「0ms」只留给从未执行的 `SOURCE_BUSY`，不再把真超时伪装成未执行。
+- **门禁**：`DatabaseDialectPanelTests` 9 条（两方言四类面板 + v$ 降级 + SCHEMA 产出）、
+  `WJ3PanelTests` 支持矩阵 +2 条（ORACLE/SQLSERVER 四类型、DB 全族必须支持 INSTANCE）。
+- 全量后端 **5162/0/0**（8 skipped）。
+
 ### 修复（2.0.369 OSS 抽屉空面板 · 2026-11-29）
 
 - **产线验收发现**：9 个产品面板抽查里 8 个正常，唯独 OSS `INSTANCE` 返回

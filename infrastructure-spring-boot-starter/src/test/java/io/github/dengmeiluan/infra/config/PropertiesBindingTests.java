@@ -66,7 +66,8 @@ public final class PropertiesBindingTests {
             assertTrue(catalog.getAliyunSources().isEmpty());
             assertTrue(catalog.getNacosSources().isEmpty());
             assertEquals(300_000, catalog.getScanFixedDelayMillis());
-            assertEquals(30, catalog.getScanTimeoutSeconds());
+            // 2.0.370：墙钟 30→180——产线成功扫描实测 p99 21.7s，30s 墙在并发/大库下翻墙
+            assertEquals(180, catalog.getScanTimeoutSeconds());
             assertEquals(5, catalog.getPerSourceTimeoutSeconds());
             assertEquals(4, catalog.getMaxConcurrentSources());
             assertEquals(20, catalog.getMaxLiveSearchSources());

@@ -255,7 +255,17 @@ public class InfrastructureModuleProperties {
         private Map<String, io.github.dengmeiluan.infra.catalog.InfrastructureSourceMatchRule>
                 sourceMatchRules = Collections.emptyMap();
         private int scanFixedDelayMillis = 300_000;
-        private int scanTimeoutSeconds = 30;
+        /**
+         * 2026-11-29 2.0.370：单来源扫描墙钟预算（默认 180s，1..600）。
+         *
+         * <p>原默认 30s 低于本仓已观测到的合法扫描耗时——产线成功扫描 p90/p99：
+         * ROCKETMQ 最大 21.7s、MYSQL 最大 17.7s、KAFKA 最大 15.2s，并发下再叠加
+         * 大库（POLARDB 4 万表）就翻过 30s 墙，来源被每轮记 SOURCE_TIMEOUT 并进
+         * 退避黑洞（qa 多个 MYSQL/POLARDB 来源即此形态）。与
+         * {@code scanOperationTimeoutSeconds}（单条 JDBC 查询读超时，120s）分层：
+         * 本值是「整轮扫描」上限，必须 ≥ 单查询上限 + 枚举/落库开销。</p>
+         */
+        private int scanTimeoutSeconds = 180;
         private int perSourceTimeoutSeconds = 5;
         private int maxConcurrentSources = 4;
         private int maxLiveSearchSources = 20;

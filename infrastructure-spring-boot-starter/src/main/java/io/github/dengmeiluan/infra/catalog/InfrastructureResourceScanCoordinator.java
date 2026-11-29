@@ -648,6 +648,7 @@ public class InfrastructureResourceScanCoordinator {
             return InfrastructureScanBatch.failed(
                     InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
         }
+        long startedNanos = System.nanoTime();
         try {
             InfrastructureScanBatch result = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
             return result == null
@@ -660,19 +661,26 @@ public class InfrastructureResourceScanCoordinator {
             // 的超时才是扫描/源端超时 SOURCE_TIMEOUT。
             InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
             cancelScan(future, operation, source.getSourceKey(), token);
-            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt);
+            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt,
+                    elapsedMillis(startedNanos));
         } catch (InterruptedException exception) {
             cancelScan(future, operation, source.getSourceKey(), token);
             Thread.currentThread().interrupt();
             return InfrastructureScanBatch.failed(
-                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt);
+                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt,
+                    elapsedMillis(startedNanos));
         } catch (CancellationException exception) {
             InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
             cancelScan(future, operation, source.getSourceKey(), token);
-            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt);
+            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt,
+                    elapsedMillis(startedNanos));
         } catch (ExecutionException exception) {
             return InfrastructureScanBatch.failed(errorCode(exception.getCause()), attemptedAt);
         }
+    }
+
+    private static long elapsedMillis(long startedNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
     }
 
     private static InfrastructureCatalogErrorCode timeoutErrorCode(OperationState operation) {

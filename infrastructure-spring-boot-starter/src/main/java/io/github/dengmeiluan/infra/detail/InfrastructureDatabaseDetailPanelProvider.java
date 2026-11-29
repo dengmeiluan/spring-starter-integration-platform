@@ -44,7 +44,11 @@ public class InfrastructureDatabaseDetailPanelProvider implements ResourceDetail
                     InfrastructureProductType.POSTGRESQL,
                     InfrastructureProductType.POLARDB_POSTGRESQL,
                     InfrastructureProductType.RDS,
-                    InfrastructureProductType.POLARDB)));
+                    InfrastructureProductType.POLARDB,
+                    // 2026-11-29 2.0.370：产线验收 ORACLE/SQLSERVER 的 INSTANCE 抽屉
+                    // panelKind=null/sections=0——支持集漏了这两种产品，注册表 fail-closed。
+                    InfrastructureProductType.ORACLE,
+                    InfrastructureProductType.SQLSERVER)));
 
     private final InfrastructureDatabaseResourceScanner scanner;
 
@@ -69,7 +73,12 @@ public class InfrastructureDatabaseDetailPanelProvider implements ResourceDetail
         // INSTANCE 六系都产。
         boolean postgres = productType == InfrastructureProductType.POSTGRESQL
                 || productType == InfrastructureProductType.POLARDB_POSTGRESQL;
-        return Collections.unmodifiableSet(postgres
+        // 2026-11-29 2.0.370：Oracle（owner）与 SQL Server（schema）自本版起真实产出
+        // SCHEMA 资源（此前 resourceTypes 声明了但 listMetadata 从不产出），四类全亮。
+        boolean schemaCapable = postgres
+                || productType == InfrastructureProductType.ORACLE
+                || productType == InfrastructureProductType.SQLSERVER;
+        return Collections.unmodifiableSet(schemaCapable
                 ? java.util.EnumSet.of(InfrastructureResourceType.INSTANCE,
                         InfrastructureResourceType.DATABASE,
                         InfrastructureResourceType.SCHEMA,

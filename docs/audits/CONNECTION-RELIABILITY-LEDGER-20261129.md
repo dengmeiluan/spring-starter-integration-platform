@@ -203,8 +203,8 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 
 | 产品 | 资源模型 | 驱动前提 | 网络前提 | 结论 |
 |---|---|---|---|---|
-| ORACLE | SCHEMA·TABLE（`ALL_TABLES`/`ALL_OBJECTS`） | **缺**：宿主 fat jar 无 `ojdbc*` | qa `172.16.2.242:1521` TCP 不通 | **当前不能补**——需先加 JDBC 驱动依赖 + 放通网络 |
-| SQLSERVER | SCHEMA·TABLE（`sys.tables`） | **缺**：宿主 fat jar 无 `mssql-jdbc`/`jtds` | qa `172.16.100.185:1433` TCP 不通 | **当前不能补**——同 ORACLE |
+| ORACLE | INSTANCE·DATABASE·SCHEMA·TABLE（`ALL_TABLES`，owner=SCHEMA） | **已补**（2.0.366 起 `ojdbc11` 入 jar；生产 `T4CConnection`/`08006` 实测驱动在跑） | qa `172.16.2.242:1521` TCP 不通 | **全链已就绪，仅等网络放通**；2.0.370 补齐四类实时面板（此前 INSTANCE 抽屉空） |
+| SQLSERVER | INSTANCE·DATABASE·SCHEMA·TABLE（`sys.tables`/`sys.schemas`） | **已补**（2.0.366 起 `mssql-jdbc` 入 jar） | qa `172.16.100.185:1433` TCP 不通 | 同 ORACLE（2.0.370 面板就绪） |
 | CANAL | INSTANCE·DESTINATION（Admin REST `/destinations`） | 无需驱动 | 配置是 SSH `:22`，非 Admin `:11111`；qa 22 也不通 | **补不了**：需另登记 Canal Admin 地址（当前配置无此坐标） |
 | KETTLEPACK | PROJECT·JOB·REPOSITORY（REST） | 无需驱动 | `*.svc.cluster.local` 集群内 DNS，宿主集群外不可解析 | **当前不能补**：需集群内代理或改登记外部地址 |
 | DINGTALK | 无资源层级 | — | — | **无需补**（webhook 无枚举语义） |
