@@ -114,7 +114,7 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | **云 MQ 元数据在库（2.0.359 实测 `catalog-stats`）** | 逻辑/物理：**TOPIC 5,760 / 39,236**、**CONSUMER_GROUP 8,406 / 22,908**、**QUEUE 480 / 1,886**（RabbitMQ 云 OpenAPI 分页拉全）；总逻辑 **51,444**、物理 **1,289,589** |
 | **实时面板（2.0.359 现场）** | KAFKA `CONSUMER_GROUP` 的 `GET /resource-locator/{key}/detail-panels` 返回 `KAFKA_CONSUMER_GROUP` 面板：消费组 / 状态=稳定 / 成员数=1 / 总堆积=0，`ttlSeconds=60`（打开面板即取实时值，不是独立实时页） |
 | **MCP 同源（2.0.359 overview）** | `serverVersion=2.0.359.RELEASE`、tools=7；`infra_resources` 暴露 `detail-panels / consumer-group-detail / topic-config / cloud-detail` 等 16 个 action，`infra_connections` 11 个（与 REST 同一服务链） |
-| **阿里云 AMQP Exchange（2.0.361/362 实测 `cloud-api`）** | `GET /cloud/query?operation=exchanges&provider=aliyun&product=AMQP&region=cn-shanghai&instanceId=amqp-cn-zvp2ct6pk004&environment=prod` → `available:true`、`maxResults=56`、**56 个交换机**（`amq.default`/`amq.direct`/`amq.topic`/`bond_deal_data_exchange`…）。此前扫描器注释「云 OpenAPI 无交换机读接口」被证伪 |
+| **阿里云 AMQP Exchange（2.0.361/362 实测 `cloud-api`）** | `GET /cloud/query?operation=exchanges&provider=aliyun&product=AMQP&region=cn-shanghai&instanceId=amqp-cn-zvp2ct6pk004&environment=prod` → `available:true`、`maxResults=56`、**56 个交换机**（`amq.default`/`amq.direct`/`amq.topic`/`bond_deal_data_exchange`…）。此前扫描器注释「云 OpenAPI 无交换机读接口」被证伪；2.0.362 发版 `20261129114311` 后 `POST /search {productTypes:[RABBITMQ], resourceTypes:[EXCHANGE]}` 返回 **total=56**（`amq.default`/`amq.direct`/`area_news_content_exchange`…），此前恒 0 |
 
 ## 五、诚实边界
 
