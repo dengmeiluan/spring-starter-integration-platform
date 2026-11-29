@@ -147,6 +147,22 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | **MILVUS** | `host:19530` + rw/ro 用户 | INSTANCE·COLLECTION（已实现） | 是（已做） | **能解析**；qa 的 19530 当前 TCP 不通，历史资源仍在（4 项），属网络问题不是解析问题 |
 | **MySQL（qa）** | 有 host/port/用户，**无 database 字段** | host/port/user（已入库） | 若要 TABLE 则需库名 | **TCP 可达但 MySQL 握手失败**（JDBC `Communications link failure`，5–8s）→ 属「可达但连不上」（白名单/SSL/凭据层），**不是不可达**；也缺库名，无法枚举表 |
 
+### 5.1 逐产品类型覆盖审计（2026-11-29 实测，声明 vs 实际）
+
+| 产品 | 声明类型 | 实际有数据（`total`） | 结论 |
+|---|---|---|---|
+| MYSQL | INSTANCE·DATABASE·TABLE | 3 / 916 / 24,999 | 完整 |
+| POSTGRESQL | INSTANCE·DATABASE·SCHEMA·TABLE | **0** / 1 / 13 / 145 | INSTANCE=0 是**逻辑族归并**：3 条 PG 连接的实例名与 POLARDB_PG 同族（`postgres_compatible`），已归到该产品（实测 POLARDB_POSTGRESQL INSTANCE=3），非缺失 |
+| KAFKA | INSTANCE·TOPIC·CG | 3 / 3,698 / 5,519 | 完整 |
+| ROCKETMQ | INSTANCE·TOPIC·CG | 3 / 2,062 / 2,887 | 完整 |
+| RABBITMQ | INSTANCE·QUEUE·EXCHANGE | 3 / 480 / **56** | 完整（EXCHANGE 为今日新增） |
+| ELASTICSEARCH | INSTANCE·INDEX·ALIAS·DATA_STREAM | 3 / 769 / 34 / **0** | DATA_STREAM=0 为**真实环境事实**：扫描器请求已含该类型（日志 `requested=[…DATA_STREAM]`），各实例 `_data_stream` 真返回 0——该集群未使用 data stream 特性 |
+| REDIS | INSTANCE | 3 | 完整（+ 今日新增 key-value 查询） |
+| MILVUS | INSTANCE·COLLECTION | 3 / 6 | 完整 |
+
+> 审计方法：`POST /resource-locator/search {productTypes:[X], resourceTypes:[Y]}` 逐格取 `total`；
+> 两个「0」均追到真因而非放过（PG 逻辑族归并 / ES 环境无数据流）。
+
 ### 6.0 已放弃的产品（用户 2026-11-29 裁决）
 
 **CANAL / KETTLEPACK / DINGTALK 不再投入**——用户明确「直接放弃，暂时没什么意义」。
