@@ -922,7 +922,11 @@ public class InfrastructureResourcePolicy {
                         || resourceType == InfrastructureResourceType.TABLE;
             }
             if (productType == InfrastructureProductType.POSTGRESQL
-                    || productType == InfrastructureProductType.POLARDB_POSTGRESQL) {
+                    || productType == InfrastructureProductType.POLARDB_POSTGRESQL
+                    // 2026-11-29：Oracle/SQL Server 与 PG 同形态（库·模式·表）——
+                    // 漏此分支会让定向刷新在策略层直接 UNSUPPORTED_RESOURCE_TYPE。
+                    || productType == InfrastructureProductType.ORACLE
+                    || productType == InfrastructureProductType.SQLSERVER) {
                 return resourceType == InfrastructureResourceType.INSTANCE
                         || resourceType == InfrastructureResourceType.DATABASE
                         || resourceType == InfrastructureResourceType.SCHEMA

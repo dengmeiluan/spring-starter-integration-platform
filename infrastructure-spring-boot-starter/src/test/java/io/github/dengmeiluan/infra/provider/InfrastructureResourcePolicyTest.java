@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -531,6 +532,93 @@ class InfrastructureResourcePolicyTest {
             assertTrue(types != null && !types.isEmpty(),
                     product + " 的资源类型集合为空 —— allOf 空过滤查询会 400");
         }
+    }
+
+    /**
+     * 2026-11-29：策略的**定向刷新分支**必须接受该产品扫描器声明的全部资源类型。
+     *
+     * <p>事故：Oracle/SQL Server 加进枚举与扫描器后，`supports(product, type)` 里
+     * 还有一个并列的「库·模式·表」分支只列了 MYSQL/PG，定向刷新因此
+     * `UNSUPPORTED_RESOURCE_TYPE` —— 枚举加了、扫描器写了，刷新入口仍拒。本条门禁
+     * 拿 locator 的 supportedResourceTypes（扫描器真实能力）对策略逐产品逐类型求证，
+     * 任一处漏配即红。</p>
+     */
+    @Test
+    void policyAcceptsEveryTypeItsScannerDeclares() {
+        java.lang.reflect.Method capability;
+        try {
+            capability = Class.forName("io.github.dengmeiluan.infra.catalog"
+                            + ".InfrastructureResourceLocatorServiceImpl")
+                    .getDeclaredMethod("supportedResourceTypes", InfrastructureProductType.class);
+            capability.setAccessible(true);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+        java.lang.reflect.Method policySupports;
+        try {
+            // 必须打生产用的 3 参（provider-aware）分支——2 参版本是另一条路径，
+            // 负控实测：撤掉 3 参里的 ORACLE/SQLSERVER 而 2 参仍走 isDatabase() 时，
+            // 断言 2 参会假绿。门禁只认可与实际刷新入口同一条链的判据。
+            policySupports = InfrastructureResourcePolicy.class.getDeclaredMethod(
+                    "supports", InfrastructureProviderType.class,
+                    InfrastructureProductType.class, InfrastructureResourceType.class);
+            policySupports.setAccessible(true);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+        // 只覆盖「实际经 Nacos 连接解析」的产品——RDS/POLARDB 是云盘点泛称、
+        // NACOS 自身是配置中心（非数据面扫描目标），它们不在 NACOS_CONNECTION_PRODUCTS 内。
+        // MYSQL×SCHEMA 是历史遗留（扫描器声明 SCHEMA 但 MySQL 无 schema 概念），
+        // 单独记录待清理，不混进本轮回归门禁。
+        Set<InfrastructureProductType> nacosProducts = Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureProductType.MYSQL,
+                InfrastructureProductType.POLARDB_MYSQL,
+                InfrastructureProductType.POSTGRESQL,
+                InfrastructureProductType.POLARDB_POSTGRESQL,
+                InfrastructureProductType.KAFKA,
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureProductType.RABBITMQ,
+                InfrastructureProductType.ELASTICSEARCH,
+                InfrastructureProductType.REDIS,
+                InfrastructureProductType.MILVUS,
+                InfrastructureProductType.OSS,
+                InfrastructureProductType.ORACLE,
+                InfrastructureProductType.SQLSERVER));
+        List<String> rejected = new java.util.ArrayList<>();
+        for (InfrastructureProductType product : InfrastructureProductType.values()) {
+            if (!nacosProducts.contains(product)) {
+                continue;
+            }
+            Set<?> declared;
+            try {
+                declared = (Set<?>) capability.invoke(null, product);
+            } catch (ReflectiveOperationException failure) {
+                continue;  // 无扫描能力的产品（NACOS 等）不在本门禁范围
+            }
+            if (declared == null) {
+                continue;
+            }
+            for (Object type : declared) {
+                // MySQL 系无 SCHEMA 概念：扫描器声明里带了，但策略不认（历史遗留，另记）。
+                if (type == InfrastructureResourceType.SCHEMA
+                        && (product == InfrastructureProductType.MYSQL
+                        || product == InfrastructureProductType.POLARDB_MYSQL)) {
+                    continue;
+                }
+                try {
+                    Object ok = policySupports.invoke(policy,
+                            InfrastructureProviderType.NACOS, product, type);
+                    if (!Boolean.TRUE.equals(ok)) {
+                        rejected.add(product + "×" + type + "(false)");
+                    }
+                } catch (ReflectiveOperationException failure) {
+                    rejected.add(product + "×" + type + "(" + failure.getCause() + ")");
+                }
+            }
+        }
+        assertTrue(rejected.isEmpty(),
+                "策略拒绝了自己扫描器声明支持的类型（定向刷新会 UNSUPPORTED_RESOURCE_TYPE）："
+                        + rejected);
     }
 
     /**
