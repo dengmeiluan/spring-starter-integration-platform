@@ -4016,6 +4016,22 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             properties.setProperty("defaultFetchSize", "1000");
             return properties;
         }
+        // 2026-11-29：Oracle thin 与 SQL Server 的超时口径不同——
+        // Oracle 走 oracle.net.CONNECT_TIMEOUT / oracle.jdbc.ReadTimeout（毫秒）；
+        // SQL Server 走 loginTimeout（秒）与 socketTimeout（毫秒）。此前未支持会在此抛
+        // Unsupported database JDBC endpoint，扫描永远连不上（驱动层假红）。
+        if (endpoint.startsWith("jdbc:oracle:thin:")) {
+            properties.setProperty("oracle.net.CONNECT_TIMEOUT",
+                    String.valueOf(connectSeconds * 1000));
+            properties.setProperty("oracle.jdbc.ReadTimeout",
+                    String.valueOf(operationSeconds * 1000));
+            return properties;
+        }
+        if (endpoint.startsWith("jdbc:sqlserver:")) {
+            properties.setProperty("loginTimeout", String.valueOf(connectSeconds));
+            properties.setProperty("socketTimeout", String.valueOf(operationSeconds * 1000));
+            return properties;
+        }
         properties.clear();
         throw new IllegalArgumentException("Unsupported database JDBC endpoint");
     }

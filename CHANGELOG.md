@@ -3,6 +3,36 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.366 引了包却连不上：driverProperties 不认 Oracle/SQLServer 方言 · 2026-11-29）
+
+- **用户问「直接引包为什么不能解决」——答案是引包只做了第一步**。2.0.364 把驱动引进来了、
+  2.0.365 把刷新入口放行了，但生产实测 ORACLE 定向刷新仍 `READONLY_VERIFICATION_FAILED`，
+  日志落在 `driverProperties ... IllegalArgumentException: Unsupported database JDBC endpoint`：
+  该方法只认 `jdbc:postgresql:` 与 `jdbc:mysql:`，其余一律抛。
+- **修法**：补两段方言超时口径——
+  Oracle `oracle.net.CONNECT_TIMEOUT`（毫秒）+ `oracle.jdbc.ReadTimeout`（毫秒）；
+  SQL Server `loginTimeout`（秒）+ `socketTimeout`（毫秒）。
+- **门禁**：`dialectJdbcUrlsAllYieldDriverPropertiesWithTimeouts` 对四种 URL 逐一求证
+  必须拿到带超时键的 Properties——漏一种即扫描期抛异常。
+- **当前真实边界**（不是代码问题）：宿主实测四端点 TCP 全部 `connect timed out`
+  （Oracle 127s、SQL Server 5s，驱动 `LOADED`）。**驱动层与协议层已就绪**，
+  需安全组放通 1521/1433 才会产出表级元数据。
+- 全量后端 **5172/0/0**。
+
+### 修复（2.0.365 定向刷新策略漏 Oracle/SQLServer · 2026-11-29）
+
+- **2.0.364 只补了扫描器**：`POST /resource-locator/refresh {product:ORACLE}` 仍回
+  `UNSUPPORTED_RESOURCE_TYPE` —— 策略层还有一条并列的「库·模式·表」分支只列了
+  MYSQL/PG，枚举加了、扫描器写了，**刷新入口仍拒**。
+- **修法**：该分支补 ORACLE/SQLSERVER。
+- **门禁（带负控）**：`policyAcceptsEveryTypeItsScannerDeclares` 用反射拿 locator
+  `supportedResourceTypes`（扫描器真实能力）× 策略 3 参 `supports(provider,product,type)`
+  （生产刷新实际走的那条）逐项求证。**首版门禁打的是 2 参 `supports`，负控不红 → 判定假绿**，
+  改打 3 参后撤分支精确红 6 条（ORACLE/SQLSERVER × DATABASE/SCHEMA/TABLE），
+  同时暴露出既有遗留：MYSQL 扫描器声明 SCHEMA 而策略不认（MySQL 无 schema 概念），
+  已单独标注待清理、不入本轮回归。
+- 全量后端 **5171/0/0**。
+
 ### 功能（2.0.364 Oracle/SQLServer 直接引驱动 + Redis key-value 查询 · 2026-11-29）
 
 **1) Oracle / SQL Server：引包 + 方言扫描（用户裁决「这个就直接引包啊」）**

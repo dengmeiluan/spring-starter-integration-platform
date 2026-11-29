@@ -58,6 +58,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -3006,6 +3007,30 @@ class InfrastructureDatabaseResourceScannerTest {
         assertTrue(sqlServer.startsWith("jdbc:sqlserver://10.0.0.2:1433;databaseName=etl"),
                 "SQL Server URL 必须带 databaseName: " + sqlServer);
         assertTrue(sqlServer.contains("encrypt=false"), "自签证书环境需 encrypt=false");
+    }
+
+    /** 2026-11-29：四种方言 URL 都必须能拿到带超时键的 Properties——漏一种即扫描期
+     *  抛 Unsupported database JDBC endpoint（Oracle 实测驱动层假红）。 */
+    @org.junit.jupiter.api.Test
+    void dialectJdbcUrlsAllYieldDriverPropertiesWithTimeouts() throws Exception {
+        InfrastructureDatabaseResourceScanner instance = scanner(new RecordingResolver(),
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), null);
+        java.lang.reflect.Method m = InfrastructureDatabaseResourceScanner.class
+                .getDeclaredMethod("driverProperties", String.class, String.class,
+                        String.class, int.class, int.class);
+        m.setAccessible(true);
+        String[][] cases = {
+                {"jdbc:mysql://db:3306/app", "connectTimeout"},
+                {"jdbc:postgresql://db:5432/app", "connectTimeout"},
+                {"jdbc:oracle:thin:@//db:1521/ORCL", "oracle.net.CONNECT_TIMEOUT"},
+                {"jdbc:sqlserver://db:1433;databaseName=etl;encrypt=false", "loginTimeout"},
+        };
+        for (String[] c : cases) {
+            java.util.Properties p = (java.util.Properties) m.invoke(
+                    instance, c[0], "u", "p", 5, 8);
+            assertNotNull(p.getProperty(c[1]),
+                    c[0] + " 必须带 " + c[1] + " 超时键，否则扫描期抛 Unsupported endpoint");
+        }
     }
 
     private static InfrastructureSource postgresSource() {
