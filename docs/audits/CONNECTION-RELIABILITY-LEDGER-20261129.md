@@ -16,6 +16,8 @@
 | 认证失败 / 权限受限（已含上行） | 1 / 2 |
 | 不可达 | **14**（每条经宿主 TCP 独立复核「TCP 不通」） |
 | 未验证（prod 禁主动探测） | 121 |
+| └ 其中**有扫描成功被动证据**（同产品+环境来源 itemCount>0） | **108**（ES7/KAFKA22/MILVUS2/MYSQL16/POLARDB_MYSQL15/POLARDB_PG7/PG1/RABBITMQ2/REDIS25/ROCKETMQ11） |
+| └ 无任何证据（全为特殊/不可达产品） | **13**（CANAL2/KETTLEPACK2/ORACLE2/SQLSERVER2/DINGTALK3/OSS-prod2） |
 | 不适用（DINGTALK，webhook 验证有副作用） | 2 |
 | 环境未配置（uat 空配置） | 5 |
 
