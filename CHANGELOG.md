@@ -3,6 +3,28 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.367 Oracle 服务名接错字段：serviceName vs database · 2026-11-29）
+
+- **网络放通后第一个会炸的地方**：连接解析器把 Oracle 的 `service_name/sid` 写进
+  `safeFields.serviceName`（`DatabaseConnectionParser:147`），而扫描器
+  `openConnection` 只读 `fields.get("database")` → `jdbcUrl` 永远拿到 null →
+  **回退默认 `ORCL`**。真实 PDB（如 `DMETLPDB`）根本不是 ORCL，放通网络也会连不上。
+- **修法**：新增 `databaseOf(product, fields)`——Oracle 优先 `serviceName`、回退
+  `database`；其余产品不变。两处 `jdbcUrl` 调用点统一走它。
+- **门禁**：`oracleServiceNameBeatsDatabaseFieldDefault`（serviceName 优先、
+  无则回退 database、SQL Server 仍取 database）。
+- 全量后端 **5173/0/0**。
+
+### 网络可达性实测（2026-11-29，用户问「本地是不是能打通」）
+
+- 本机（DNS `10.65.2.99`）：`172.16.2.242:1521`、`172.16.100.185:1433` 全 FAIL（ICMP 也丢包）。
+- 宿主：**同段对照** `172.16.100.14` ping 通（0.24ms）、`172.16.50.186:8080` TCP 通，
+  还能解析内网域名 `nexus.innodealing.com → 172.16.13.115`；但
+  `172.16.100.185` ICMP 100% 丢包、1433/445/3389/8080 全 FAIL，
+  `172.16.2.242` 1521/22/80 全 FAIL。
+- **结论**：不是端口未放通，是**目标主机级隔离**（同段对照可达）；代码侧已全链就绪
+  （驱动 LOADED + `T4CConnection` 真跑 + 方言 SQL），需网络侧放通这两台主机或提供跳板。
+
 ### 修复（2.0.366 引了包却连不上：driverProperties 不认 Oracle/SQLServer 方言 · 2026-11-29）
 
 - **用户问「直接引包为什么不能解决」——答案是引包只做了第一步**。2.0.364 把驱动引进来了、

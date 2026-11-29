@@ -3009,6 +3009,29 @@ class InfrastructureDatabaseResourceScannerTest {
         assertTrue(sqlServer.contains("encrypt=false"), "自签证书环境需 encrypt=false");
     }
 
+    /** 2026-11-29：Oracle 的库/服务名在 serviceName 字段（解析器口径），不能只看 database。
+     *  负控历史：只读 database → 恒用 ORCL，真实 PDB 连不上。 */
+    @org.junit.jupiter.api.Test
+    void oracleServiceNameBeatsDatabaseFieldDefault() {
+        java.util.Map<String, String> fields = new java.util.HashMap<>();
+        fields.put("serviceName", "DMETLPDB");
+        fields.put("database", "ignored");
+        assertEquals("DMETLPDB",
+                InfrastructureDatabaseResourceScanner.databaseOf(
+                        InfrastructureProductType.ORACLE, fields));
+        fields.clear();
+        fields.put("database", "fallbackdb");
+        assertEquals("fallbackdb",
+                InfrastructureDatabaseResourceScanner.databaseOf(
+                        InfrastructureProductType.ORACLE, fields),
+                "无 serviceName 时回退 database，不能直接给 ORCL");
+        assertEquals("etl_qa",
+                InfrastructureDatabaseResourceScanner.databaseOf(
+                        InfrastructureProductType.SQLSERVER,
+                        java.util.Collections.singletonMap("database", "etl_qa")),
+                "SQL Server 仍取 database");
+    }
+
     /** 2026-11-29：四种方言 URL 都必须能拿到带超时键的 Properties——漏一种即扫描期
      *  抛 Unsupported database JDBC endpoint（Oracle 实测驱动层假红）。 */
     @org.junit.jupiter.api.Test

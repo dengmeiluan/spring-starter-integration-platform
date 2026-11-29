@@ -3754,11 +3754,13 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     || username == null || username.trim().isEmpty()) {
                 throw requiredCredential();
             }
-            endpoint = jdbcUrl(source.getProductType(), endpoint, fields.get("database"));
+            endpoint = jdbcUrl(source.getProductType(), endpoint,
+                    databaseOf(source.getProductType(), fields));
         } else if (endpoint != null && !endpoint.trim().isEmpty()
                 && !endpoint.startsWith("jdbc:")) {
             // host 字段是裸 host:port（非完整 JDBC URL），需要补全 JDBC scheme
-            endpoint = jdbcUrl(source.getProductType(), endpoint, fields.get("database"));
+            endpoint = jdbcUrl(source.getProductType(), endpoint,
+                    databaseOf(source.getProductType(), fields));
         }
         if (endpoint == null || endpoint.trim().isEmpty()
                 || username == null || username.trim().isEmpty()
@@ -3901,6 +3903,23 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
     private static boolean isPostgres(InfrastructureProductType product) {
         return product == InfrastructureProductType.POSTGRESQL
                 || product == InfrastructureProductType.POLARDB_POSTGRESQL;
+    }
+
+    /**
+     * 库/服务名取值口径（2026-11-29）：Oracle 连接解析器把 service_name/sid 落在
+     * {@code serviceName} 字段（见 DatabaseConnectionParser），而其余产品落 {@code database}。
+     * 扫描器此前只读 database → Oracle 永远用默认 ORCL，真实 PDB 连不上。
+     */
+    static String databaseOf(InfrastructureProductType product, Map<String, String> fields) {
+        if (fields == null) {
+            return null;
+        }
+        if (isOracle(product)) {
+            String service = fields.get("serviceName");
+            return service != null && !service.trim().isEmpty()
+                    ? service : fields.get("database");
+        }
+        return fields.get("database");
     }
 
     private static boolean isOracle(InfrastructureProductType product) {
