@@ -4837,7 +4837,8 @@ public class InfrastructureResourceLocatorServiceImpl
         return Collections.unmodifiableList(result);
     }
 
-    private static boolean matchesAllowed(
+    /** 目录行 × 授权坐标匹配（包级可见：通配语义的门禁直接打这里）。 */
+    static boolean matchesAllowed(
             InfrastructureResourceCatalog row,
             List<InfrastructureAllowedLocation> allowed) {
         for (InfrastructureAllowedLocation location : allowed) {
@@ -4847,7 +4848,11 @@ public class InfrastructureResourceLocatorServiceImpl
                     && Objects.equals(row.getRegionId(), location.getRegionId())
                     && Objects.equals(row.getRegistrationAlias(),
                     location.getRegistrationAlias())
-                    && Objects.equals(row.getInstanceId(), location.getInstanceId())
+                    // 2026-11-29 2.0.374：ALIYUN「纳管全部实例」通配坐标（instanceId=null）
+                    // 匹配任意实例行——否则云资源能检索但 open/面板全 503 SOURCE_DISABLED。
+                    && ((location.getProviderType() == InfrastructureProviderType.ALIYUN
+                            && location.getInstanceId() == null)
+                            || Objects.equals(row.getInstanceId(), location.getInstanceId()))
                     && Objects.equals(row.getNamespaceId(), location.getNamespaceId())
                     && Objects.equals(row.getNamespaceName(), location.getNamespaceName())
                     && matchesRegisteredGroup(location, row.getConfigGroup())
@@ -5024,14 +5029,40 @@ public class InfrastructureResourceLocatorServiceImpl
                 && System.currentTimeMillis() - cached.cachedAt < AUTHZ_KEYS_TTL_MILLIS) {
             return cached.keys;
         }
-        List<String> keys = catalogMapper.selectAuthorizedSourceKeys(origin, allowed);
-        if (keys == null) {
-            throw internalError();
+        // 2026-11-29 2.0.374：ALIYUN「纳管全部实例」通配坐标（instanceId=null）单独走
+        // 不限定 instance_id 的查询；混进 TrustedLocationMatch 会让 PG 无法推断参数类型
+        // （产线实测 BadSqlGrammar: could not determine data type of parameter $10）。
+        List<InfrastructureAllowedLocation> exact = new ArrayList<>();
+        List<InfrastructureAllowedLocation> wildcard = new ArrayList<>();
+        for (InfrastructureAllowedLocation location : allowed) {
+            if (location.getProviderType() == InfrastructureProviderType.ALIYUN
+                    && location.getInstanceId() == null) {
+                wildcard.add(location);
+            } else {
+                exact.add(location);
+            }
+        }
+        List<String> keys = new ArrayList<>();
+        if (!exact.isEmpty()) {
+            List<String> exactKeys = catalogMapper.selectAuthorizedSourceKeys(origin, exact);
+            if (exactKeys == null) {
+                throw internalError();
+            }
+            keys.addAll(exactKeys);
+        }
+        if (!wildcard.isEmpty()) {
+            List<String> wildcardKeys = catalogMapper
+                    .selectAuthorizedSourceKeysForWildcard(origin, wildcard);
+            if (wildcardKeys == null) {
+                throw internalError();
+            }
+            keys.addAll(wildcardKeys);
         }
         List<String> safe = new ArrayList<>(keys.size());
         for (String key : keys) {
             String trimmed = key == null ? null : key.trim();
-            if (trimmed != null && LOCATOR_SOURCE_KEY.matcher(trimmed).matches()) {
+            if (trimmed != null && LOCATOR_SOURCE_KEY.matcher(trimmed).matches()
+                    && !safe.contains(trimmed)) {
                 safe.add(trimmed);
             }
         }

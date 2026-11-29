@@ -130,6 +130,46 @@ import static org.mockito.Mockito.when;
 class InfrastructureResourceLocatorServiceImplTest {
 
     @Test
+    void aliyunWildcardLocationOpensCloudCatalogRow() {
+        // 2026-11-29 产线实测：ALIYUN 通配登记（instance-ids: []）让云 RocketMQ5 的
+        // TOPIC/CG 入了目录，但点开详情/面板全 503 SOURCE_DISABLED——目录行匹配器
+        // matchesAllowed(row, allowed) 仍按 instanceId 精确比较。通配坐标必须匹配任意
+        // 实例行，否则「能检索、点不开」。
+        InfrastructureResourceCatalog cloudTopic = row(
+                InfrastructureProviderType.ALIYUN, "prod",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "futures_basis_index", null,
+                "aliyun-prod-rocketmq", "rmq-cn-god4pd6jr04");
+        InfrastructureAllowedLocation wildcard = allowed(
+                InfrastructureProviderType.ALIYUN, "prod",
+                InfrastructureProductType.ROCKETMQ, "aliyun-prod-rocketmq", null);
+
+        assertTrue(InfrastructureResourceLocatorServiceImpl.matchesAllowed(
+                        cloudTopic, java.util.Collections.singletonList(wildcard)),
+                "ALIYUN 通配坐标必须匹配该实例下的目录行（否则详情/面板 503）");
+
+        InfrastructureAllowedLocation otherInstance = allowed(
+                InfrastructureProviderType.ALIYUN, "prod",
+                InfrastructureProductType.ROCKETMQ, "aliyun-prod-rocketmq", "rmq-cn-other");
+        assertFalse(InfrastructureResourceLocatorServiceImpl.matchesAllowed(
+                        cloudTopic, java.util.Collections.singletonList(otherInstance)),
+                "非通配的其它实例坐标仍不得误配（精确语义不变）");
+
+        // 反例：NACOS 空 instanceId 不是通配，必须继续拒绝。
+        InfrastructureResourceCatalog nacosRow = row(
+                InfrastructureProviderType.NACOS, "prod",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "BenchmarkTest", null,
+                "prd-config-nacos", "mse-a");
+        InfrastructureAllowedLocation nacosEmpty = allowed(
+                InfrastructureProviderType.NACOS, "prod",
+                InfrastructureProductType.ROCKETMQ, "prd-config-nacos", null);
+        assertFalse(InfrastructureResourceLocatorServiceImpl.matchesAllowed(
+                        nacosRow, java.util.Collections.singletonList(nacosEmpty)),
+                "仅 ALIYUN 允许通配，NACOS 空实例坐标不得放行");
+    }
+
+    @Test
     void resourceOrderByOfWhitelistsProjectionColumnsAndFallsBackOnUnknown() {
         // 二百四十四批 F：跨页排序下推——白名单产物只含投影表物理列+asc/desc 字面量（注入面封闭）
         org.junit.jupiter.api.Assertions.assertEquals(

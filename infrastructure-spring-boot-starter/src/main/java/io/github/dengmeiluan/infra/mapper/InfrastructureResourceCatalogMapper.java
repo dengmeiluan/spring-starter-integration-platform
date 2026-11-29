@@ -28,6 +28,15 @@ public interface InfrastructureResourceCatalogMapper {
      * 143ms 半连接）。
      * <p>authzLocations 非 null 且非空（调用侧 allowed 为空时短路不触本查询）。</p>
      */
+    /**
+     * 2026-11-29 2.0.374：ALIYUN 通配坐标（instance-ids: []）的授权来源键。
+     * 与 {@link #selectAuthorizedSourceKeys} 分 SQL：通配不限定 instance_id。
+     */
+    List<String> selectAuthorizedSourceKeysForWildcard(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @org.apache.ibatis.annotations.Param("authzLocations")
+            java.util.List<io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation> authzLocations);
+
     List<String> selectAuthorizedSourceKeys(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzLocations") List<InfrastructureAllowedLocation> authzLocations);

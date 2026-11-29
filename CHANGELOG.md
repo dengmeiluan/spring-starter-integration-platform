@@ -3,6 +3,29 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.375 云资源「能检索、点不开」· 2026-11-29）
+
+- **全量逐条核对 ROCKETMQ5 时发现**：云 TOPIC/消费组已入目录且可检索，
+  但 `GET /{resourceKey}` 与 `detail-panels` 全部 **503 SOURCE_DISABLED**——
+  目录行匹配器 `matchesAllowed(row, allowed)` 仍按 `instanceId` 精确比较，
+  ALIYUN 通配坐标（instanceId=null）匹配不到任何行。
+- **修法**：该匹配器同样对 ALIYUN 通配放行；NACOS 空实例坐标仍严格拒绝。
+- **门禁**：`InfrastructureResourceLocatorServiceImplTest#aliyunWildcardLocationOpensCloudCatalogRow`
+  （云行可见 / 非通配不误配 / NACOS 空实例拒绝三条断言），全量 **5166/0/0**（8 skipped）。
+
+### 修复（2.0.374 通配授权 SQL 参数类型事故 · 2026-11-29）
+
+- **事故**：2.0.373 在 `TrustedLocationMatch` 内用 `<if test="location.providerType.name()...">`
+  去掉通配坐标的 `instance_id` 条件，导致 PG 报
+  `could not determine data type of parameter $10`——`/sources`、`/search`、`/catalog-stats`、
+  `/options` 全部 500（目录查询不可用）。**已立即回滚该动态 SQL**。
+- **修法**：通配坐标不再进 `TrustedLocationMatch`；新增专用
+  `selectAuthorizedSourceKeysForWildcard`（不限定 instance_id/namespace/group/data_id，
+  无「? is null」参数），`resolveAuthorizedSourceKeys` 按 exact / wildcard 分流合并。
+- 原 2.0.373 目标不变：ALIYUN `instance-ids: []` 落成授权通配坐标，云 RocketMQ5
+  INSTANCE/TOPIC/CONSUMER_GROUP 可入库/可检索。
+- 全量待复跑。
+
 ### 修复（2.0.373 云来源「全部实例」授权通配 · 2026-11-29）
 
 - **用户核查 ROCKETMQ5 生产数据发现**：`ALIYUN-DISCOVERY env=prod product=ROCKETMQ

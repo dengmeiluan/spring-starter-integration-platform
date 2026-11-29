@@ -176,12 +176,8 @@
             and product_type = #{location.productType}
             and ((registration_alias = #{location.registrationAlias})
                  or (registration_alias is null and #{location.registrationAlias} is null))
-            <!-- 2026-11-29 2.0.373：ALIYUN 空 instance-ids 的通配坐标（instanceId=null）
-                 不限定实例；其余产品仍按精确/双 null 匹配。 -->
-            <if test="location.instanceId != null or location.providerType.name() != 'ALIYUN'">
             and ((instance_id = #{location.instanceId})
                  or (instance_id is null and #{location.instanceId} is null))
-            </if>
             and ((namespace_id = #{location.namespaceId})
                  or (namespace_id is null and #{location.namespaceId} is null))
             and ((namespace_name = #{location.namespaceName})
@@ -251,6 +247,36 @@
         select distinct source_key from infra_resource_source_registry
         where catalog_origin = #{origin}
         <include refid="TrustedLocationMatch"/>
+    </select>
+
+    <!-- 2026-11-29 2.0.374：ALIYUN「纳管全部实例」（instance-ids: []）的授权来源键。
+         与 TrustedLocationMatch 分开：通配坐标不限定 instance_id/namespace/group/data_id，
+         避免在参数化 SQL 里引入「? is null」导致 PG 无法推断参数类型的 500。
+         仅由 locator 对 instanceId=null 的 ALIYUN 坐标调用。 -->
+    <select id="selectAuthorizedSourceKeysForWildcard" resultType="string">
+        select distinct source_key from infra_resource_source_registry
+        where catalog_origin = #{origin}
+        and (
+        <foreach collection="authzLocations" item="location" separator=" or ">
+            (provider_type = #{location.providerType}
+            and environment = #{location.environment}
+            and region_id = #{location.regionId}
+            and product_type = #{location.productType}
+            and registration_alias = #{location.registrationAlias}
+            <choose>
+                <when test="location.allowedResourceTypes != null and location.allowedResourceTypes.size > 0">
+                    and resource_type in
+                    <foreach collection="location.allowedResourceTypes" item="allowedResourceType"
+                             open="(" separator="," close=")">
+                        #{allowedResourceType}
+                    </foreach>
+                </when>
+                <otherwise>
+                    and 1 = 0
+                </otherwise>
+            </choose>)
+        </foreach>
+        )
     </select>
 
     <select id="selectActiveBySourceKey" resultMap="InfrastructureResourceCatalogMap">

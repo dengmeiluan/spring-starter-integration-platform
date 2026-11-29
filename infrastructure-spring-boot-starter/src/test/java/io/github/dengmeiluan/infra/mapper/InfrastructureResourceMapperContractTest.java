@@ -748,7 +748,7 @@ class InfrastructureResourceMapperContractTest {
                 // 2.0.21 新批准项:列表装配 DISTINCT ON 去重(source_key 半连接内置)
                 "selectActivePositionsByIdentities",
                 // V7 源注册表新增批准项
-                "upsertSourceRegistry", "selectAuthorizedSourceKeys",
+                "upsertSourceRegistry", "selectAuthorizedSourceKeys", "selectAuthorizedSourceKeysForWildcard",
                 // 2026-11-13 /sources：来源声明端点读源注册表（来源 × 资源类型）
                 "selectSourceRegistryRows",
                 // 2026-11-28 /sources：来源的真实实例名（由已入库资源 instance_name 反推，
@@ -797,6 +797,9 @@ class InfrastructureResourceMapperContractTest {
         // V7 源注册表新批准项的参数名单
         expectedParamNames.put("upsertSourceRegistry", Collections.singletonList("records"));
         expectedParamNames.put("selectAuthorizedSourceKeys", Arrays.asList("origin", "authzLocations"));
+        // 2026-11-29 2.0.374：ALIYUN 通配坐标的授权来源键（instance-ids: []）
+        expectedParamNames.put("selectAuthorizedSourceKeysForWildcard",
+                Arrays.asList("origin", "authzLocations"));
         expectedParamNames.put("selectSourceRegistryRows", Arrays.asList("origin", "sourceKeys"));
         // 2026-11-28：来源→真实实例名（批量），参数与上面同构
         expectedParamNames.put("selectInstanceNamesBySourceKeys", Arrays.asList("origin", "sourceKeys"));
