@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.378 云 Topic「配置」503 · 2026-11-29）
+
+- **产线实测**：云 RocketMQ5 Topic 的 `topic-config` 返回 503 `SOURCE_PARTIAL`
+  —— `topicConfigs` 一律要求 NACOS namesrv，云来源被迫走 4.x admin 通道失败。
+- **修法**：ALIYUN 云来源改走 5.0 `getTopic`，标量字段展平为 KV（与面板同源，
+  不编造队列数/权限位）；NACOS 路径不变。
+- **附带修复**：消费组实时位点把**组名当 topic** 传给 `GetConsumerGroupLag` → 静默
+  `totalLag=0`（组名≠topic 名时恒「无堆积」）。`CONSUMER_GROUP` 未显式带 topic 时不再伪造，
+  由云侧按组聚合；`resolveTopic` 纯函数钉住语义。
+- **门禁**：`MqResourceScannerTests` +1（云 Topic 配置读云详情、无资源如实 404）、
+  `InfrastructureResourceCloudDetailServiceTest` +1（组名不伪造 topic）。
+
 ### 修复（2.0.377 云消费组「定义」400 UNSUPPORTED · 2026-11-29）
 
 - **全量逐条核对发现**：云来源 RocketMQ 消费组的「定义」端点（`consumer-group-detail`）

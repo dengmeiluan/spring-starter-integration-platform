@@ -75,4 +75,22 @@ public class InfrastructureResourceCloudDetailServiceTest {
         query.put("result", listPayload);
         assertFalse(InfrastructureResourceCloudDetailService.hasErrorEnvelope(query));
     }
+
+    @Test
+    public void consumerGroupDoesNotInventTopicFromGroupName() {
+        // 2026-11-29 产线：组名当 topic → GetConsumerGroupLag 静默 totalLag=0。
+        org.junit.Assert.assertNull(InfrastructureResourceCloudDetailService.resolveTopic(
+                "CONSUMER_GROUP", null, "grp-x", null));
+        org.junit.Assert.assertNull(InfrastructureResourceCloudDetailService.resolveTopic(
+                "CONSUMER_GROUP", "  ", "grp-x", "grp-x"));
+        org.junit.Assert.assertEquals("t1",
+                InfrastructureResourceCloudDetailService.resolveTopic(
+                        "CONSUMER_GROUP", "t1", "grp-x", null));
+        org.junit.Assert.assertEquals("phys-topic",
+                InfrastructureResourceCloudDetailService.resolveTopic(
+                        "TOPIC", null, "logical-topic", "phys-topic"));
+        org.junit.Assert.assertEquals("logical-topic",
+                InfrastructureResourceCloudDetailService.resolveTopic(
+                        "TOPIC", null, "logical-topic", " "));
+    }
 }

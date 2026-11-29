@@ -1176,6 +1176,42 @@ public final class MqResourceScannerTests {
         }
 
         @Test
+        void aliyunTopicConfigReadsCloudDetailInsteadOfFailing() {
+            // 2026-11-29 2.0.378：云端 Topic「配置」曾返回 503 SOURCE_PARTIAL
+            // （topicConfigs 一律要求 NACOS namesrv）；云来源必须走 getTopic。
+            RecordingCloudGateway gateway = new RecordingCloudGateway();
+            gateway.foundTopic = Optional.of(named("orders", attrs(
+                    "messageType", "NORMAL", "maxSendTps", "5000")));
+            InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);
+            InfrastructureVerificationTarget target =
+                    InfrastructureVerificationTarget.builder()
+                            .resourceKey("k")
+                            .productType(InfrastructureProductType.ROCKETMQ)
+                            .resourceType(InfrastructureResourceType.TOPIC)
+                            .resourceName("orders")
+                            .parentPath(null)
+                            .build();
+
+            InfrastructureResourceDefinitionVO definition = scanner(gateway,
+                    new RecordingSelfHostedGateway(), mock(InfrastructureResourcePolicy.class))
+                    .topicConfigs(source, target);
+
+            assertEquals(1, gateway.findTopicCalls);
+            assertTrue(definition.getDefinitionText().contains("messageType=NORMAL"));
+            assertTrue(definition.getDefinitionText().contains("maxSendTps=5000"));
+
+            gateway.foundTopic = Optional.empty();
+            InfrastructureCatalogException missing =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            InfrastructureCatalogException.class,
+                            () -> scanner(gateway, new RecordingSelfHostedGateway(),
+                                    mock(InfrastructureResourcePolicy.class))
+                                    .topicConfigs(source, target));
+            assertEquals(InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND,
+                    missing.getErrorCode());
+        }
+
+        @Test
         void aliyunInstanceOnlyScanDoesNotCallAList() {
             RecordingCloudGateway gateway = new RecordingCloudGateway();
             InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);

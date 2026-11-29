@@ -86,8 +86,12 @@ public class InfrastructureResourceCloudDetailService {
         String effectiveRegionId = coords[1];
         String op = blank(operation) || "auto".equalsIgnoreCase(operation)
                 ? defaultOperation(resourceType) : operation;
-        String topicName = !blank(topic) ? topic
-                : (blank(loc.getPhysicalResourceName()) ? resourceName : loc.getPhysicalResourceName());
+        // 2026-11-29 2.0.378：CONSUMER_GROUP 未显式带 topic 时不得回退成资源名——
+        // 组名当 topic 传给 GetConsumerGroupLag 会静默返回 totalLag=0（产线实测：
+        // onshore-clearing-venus_trd_asset_flow_divide 组名≠topic 名，位点恒「无堆积」）。
+        // 云侧 groupId 单独查询（topicName 空）由 GetConsumerGroupLag 按组聚合。
+        String topicName = resolveTopic(resourceType, topic, resourceName,
+                loc.getPhysicalResourceName());
         String groupName = !blank(groupId) ? groupId
                 : ("CONSUMER_GROUP".equals(resourceType) ? resourceName : null);
 
@@ -228,6 +232,22 @@ public class InfrastructureResourceCloudDetailService {
             out.put("last", last);
         }
         return out;
+    }
+
+    /**
+     * 2026-11-29 2.0.378：实时位点的 topic 解析。CONSUMER_GROUP 未显式带 topic 时返回 null
+     * ——把组名当 topic 传给 GetConsumerGroupLag 会静默回 totalLag=0（产线实测组名≠topic 名）。
+     * 其它类型仍按物理名/资源名回退（TOPIC 面板依赖它）。
+     */
+    static String resolveTopic(String resourceType, String explicitTopic,
+                               String resourceName, String physicalName) {
+        if (!blank(explicitTopic)) {
+            return explicitTopic;
+        }
+        if ("CONSUMER_GROUP".equals(resourceType)) {
+            return null;
+        }
+        return blank(physicalName) ? resourceName : physicalName;
     }
 
     private static String defaultOperation(String resourceType) {

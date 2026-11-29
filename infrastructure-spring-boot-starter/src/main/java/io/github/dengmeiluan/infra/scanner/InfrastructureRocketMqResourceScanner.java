@@ -527,11 +527,16 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
             throw invalidRequest();
         }
 
-        // RocketMQ Topic 配置只支持 Nacos 连接来源（需要 name-server 地址）
+        // 2026-11-29 2.0.378：云来源（ALIYUN, rmq-cn-*）走 5.0 getTopic；
+        // 此前一律要求 NACOS 连接，云端 Topic 点「配置」返回 503 SOURCE_PARTIAL（实测）。
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            return cloudTopicConfig(source, target);
+        }
+        // 其余（NACOS）需要 name-server 地址
         if (source.getProviderType() != InfrastructureProviderType.NACOS
                 || source.getConnectionLocator() == null) {
             throw new UnsupportedOperationException(
-                "RocketMQ topic config requires Nacos connection source");
+                "RocketMQ topic config requires Nacos or ALIYUN cloud source");
         }
 
         return resolver.withResolvedConnection(
@@ -592,6 +597,33 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                     }
                 }
             });
+    }
+
+    /** 云 Topic 配置：5.0 {@code getTopic} 的标量字段展平为 KV（与面板同源，不编造队列数）。 */
+    private InfrastructureResourceDefinitionVO cloudTopicConfig(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        try {
+            found = cloudGateway.findRocketMqTopic(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        StringBuilder text = new StringBuilder();
+        java.util.List<String> keys =
+                new java.util.ArrayList<>(found.get().getAttributes().keySet());
+        java.util.Collections.sort(keys);
+        for (String key : keys) {
+            text.append(key).append('=')
+                    .append(found.get().getAttributes().get(key)).append((char) 10);
+        }
+        return new InfrastructureResourceDefinitionVO(text.toString());
     }
 
     private Set<InfrastructureResourceType> validateRequested(
