@@ -34,7 +34,7 @@
 | REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
 | MILVUS | 5 | Milvus 扫描器 | INSTANCE·COLLECTION | 端点 TCP | 1 可达，**4** |
 | **OSS/COS** | 6 | **本轮新增**（桶即 INSTANCE） | **仅 INSTANCE（桶）**；对象级需云 OpenAPI（未接入） | **本轮新增** 端点 TCP | 4 条 qa/uat 实调 **REACHABLE（2–16ms）**；资源生成曾卡在 4 层代码闸门（见三） |
-| ORACLE / SQLSERVER | 3 / 3 | **无扫描器** | — | 端点 TCP（均有产品注册） | 各 1 条不可达、2 条未验证（含 prod） |
+| ORACLE / SQLSERVER | 3 / 3 | **2.0.364 起有扫描器**（JDBC+方言；`ojdbc8`/`mssql-jdbc` 已随 starter 引包，宿主 jar 实测在 lib 内） | INSTANCE·DATABASE·SCHEMA·TABLE（待网络放通） | 端点 TCP | **宿主真实 JDBC 实测**：两驱动均 `LOADED`，但四端点全部 `connect timed out`（Oracle 127s、SQL Server 5s）——**驱动已就位，当前卡在网络**；放通安全组即出表级元数据 |
 | CANAL | 3 | **无扫描器** | 配置是 **SSH 到宿主机**（`192.168.19.203:22`），非数据面 | 端点 TCP | qa 不可达、uat 空配置 |
 | KETTLEPACK | 3 | **无扫描器** | 配置是 **HTTP 服务地址**（`*.svc.cluster.local:9089`） | 端点 TCP | qa 不可达（集群内域名，宿主机外不可解析） |
 | DINGTALK | 3 | **无扫描器** | 仅是 webhook token，**无资源可枚举** | **不适用** | — |
