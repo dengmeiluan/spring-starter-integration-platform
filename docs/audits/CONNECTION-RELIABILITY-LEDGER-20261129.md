@@ -111,6 +111,7 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | OSS 扫描器 + 枚举 + 属性白名单 + 资源类型映射 | 后端 4952/0 |
 | OSS locator category 两处补齐（2.0.358） | `LocatorCategoryWhitelistCoverageTest` 4/4，含负控 |
 | **OSS 资源生产落库（2.0.358 发版 20261129042625）** | 定向 `POST /resource-locator/refresh {product:OSS}` **qa 2/2、uat 2/2 SUCCESS**（此前恒 FAILED/INVALID_REQUEST）；`POST /search {productTypes:[OSS]}` 返回 **2 个逻辑桶** `dmdata-shanghai` / `uat-sftpgo`（INSTANCE）；日志 4 条源各 `completed resources=1`，无 failure 行 |
+| **云 MQ 元数据在库（2.0.359 实测 `catalog-stats`）** | 逻辑/物理：**TOPIC 5,760 / 39,236**、**CONSUMER_GROUP 8,406 / 22,908**、**QUEUE 480 / 1,886**（RabbitMQ 云 OpenAPI 分页拉全）；总逻辑 **51,444**、物理 **1,289,589** |
 
 ## 五、诚实边界
 
