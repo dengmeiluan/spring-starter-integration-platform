@@ -3,6 +3,26 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.359 RocketMQ「不可达」误判：TDMQ 不支持集群信息接口 · 2026-11-29）
+
+- **现象**：生产 32 条「不可达」里 15 条是腾讯云 TDMQ RocketMQ；但在宿主上
+  `bash /dev/tcp` 实测这些 namesrv 端口**全部连得通**，且它们各自都扫描出过资源。
+- **取证**（宿主侧复现验证器的同一调用）：`examineBrokerClusterInfo()`（请求码 106）
+  返回 `MQBrokerException(CODE: 3, DESC: request type 106 not supported)`；
+  `fetchAllTopicList()`（206）同样 `CODE: 3`；但 `examineTopicRouteInfo()`
+  （105）正常——系统 topic `RMQ_SYS_TRANS_HALF_TOPIC` 19ms 返回 1 个队列。
+  即 **TDMQ 5.x 只支持按 topic 查路由，不支持集群信息/全量 topic**。
+- **根因**：`InfrastructureRocketMqAdminReadOnlyProbe` 把「服务端已应答但请求码不支持」
+  和「连接超时/拒绝」一起归入 `ProbeOutcome.UNREACHABLE` —— 前者是可达，
+  后者才不可达。同一事实两种含义被压成一个词，于是 15 条被误标「网络不可达」。
+- **修法**：集群信息调用异常时**回落按 topic 路由**（`RMQ_SYS_TRANS_HALF_TOPIC`）。
+  服务端给出权威应答（拿到路由，或明确回 `TOPIC_NOT_EXIST`）即判 `REACHABLE`；
+  只有真正无应答（超时/拒绝/未知主机）才交回原异常分类。判据抽成纯函数
+  `RocketMqTopicRouteFallback.decide`。
+- **门禁**：`RocketMqTopicRouteFallbackTest` 3 条（权威应答→可达；`TOPIC_NOT_EXIST`
+  →可达；**静默→null 交回原分类**，防止把真不可达误判为可达）。
+- 全量后端 4966/0/0（8 skipped）。
+
 ### 修复（2.0.358 OSS 扫描结果入不了库：locator category 三处口径补齐 · 2026-11-29）
 
 - **现象**：OSS 扫描器跑通了（`[OSS-SCAN] completed resources=1`），但下一行立刻

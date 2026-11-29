@@ -26,7 +26,7 @@
 | MYSQL / POLARDB_MYSQL | 46 / 41 | 数据库扫描器 | INSTANCE·DATABASE·SCHEMA·TABLE | 扫描器型 | 26/26 可达，资源 **441,664 / 531,503** |
 | POSTGRESQL / POLARDB_POSTGRESQL | 3 / 21 | 同上 | 同上 | 同上 | 可达 2/13，合计 **160,176**；**本轮修 pg_class 后 dataapi qa 3→2866** |
 | KAFKA | 66 | Kafka 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | Kafka Admin | 41 可达，**46,536** |
-| ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | 5 可达（15 不可达=内网直连不通），**2,420** |
+| ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | 5 可达，**2,420**；15 条曾被误标「不可达」见 §三·2 |
 | RABBITMQ | 6 | RabbitMQ 扫描器（云 OpenAPI） | INSTANCE·QUEUE·EXCHANGE | 端点 TCP | 4 可达，**1,580**（腾讯 400+388、阿里 289 队列） |
 | ELASTICSEARCH | 17 | ES 扫描器 | INSTANCE·INDEX·ALIAS·DATA_STREAM | ES 只读探针 | 8 可达，**3,072**；1 条 AUTH_FAILED |
 | REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
