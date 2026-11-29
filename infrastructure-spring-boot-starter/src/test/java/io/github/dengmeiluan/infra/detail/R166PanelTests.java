@@ -254,6 +254,36 @@ public final class R166PanelTests {
             assertNull(plane.queuePathName, "云托管队列不得走 15672 管理面取详情");
         }
 
+        /** 2026-11-29：云托管交换机（阿里云 ListExchanges 入库）同样不得 SOURCE_DISABLED。 */
+        @Test
+        public void cloudManagedExchangePanelExplainsInsteadOfFailingClosed() {
+            StubPlane plane = new StubPlane();
+            ResolvedInfrastructureConnection cloud = connection();
+            Map<String, String> safe = new LinkedHashMap<>(cloud.getSafeFields());
+            safe.put("host", "amqp-cn-zvp2ct6pk004.mq-amqp.cn-shanghai-867405-a-internal.aliyuncs.com");
+            Map<String, String> secrets = new LinkedHashMap<>();
+            secrets.put("password", "pw");
+            ResolvedInfrastructureConnection cloudConn = new ResolvedInfrastructureConnection(
+                    LOCATOR, "RabbitMQ cloud", "amqp://cloud:5672", "u",
+                    SecretState.AVAILABLE, "SUCCESS", null, safe,
+                    secrets, Collections.emptyMap());
+            InfrastructureRabbitMqDetailPanelProvider provider =
+                    new InfrastructureRabbitMqDetailPanelProvider(
+                            resolverOf(cloudConn), plane, new InfrastructureModuleProperties());
+
+            InfrastructureResourcePanelVO panel = provider.buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.EXCHANGE, "area_news_content_exchange"));
+
+            assertEquals("RABBITMQ_EXCHANGE", panel.getPanelKind());
+            String flat = String.valueOf(panel.getSections());
+            assertTrue(flat.contains("云托管"), "必须说明这是云托管交换机");
+            assertTrue(flat.contains("area_news_content_exchange"));
+            assertTrue(flat.contains("承载实例"), "必须给出承载实例行");
+            assertTrue(flat.contains("amqp-cn-zvp2ct6pk004"), "承载实例 = 主机首段");
+            assertNull(plane.exchangePathName, "云托管交换机不得走 15672 管理面取绑定");
+        }
+
         @Test
         public void carrierInstanceComesFromHostHead() {
             assertEquals("amqp-cn-zvp2ct6pk004",

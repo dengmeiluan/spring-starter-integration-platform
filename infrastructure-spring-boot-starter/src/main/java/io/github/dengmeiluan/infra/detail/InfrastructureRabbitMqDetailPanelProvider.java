@@ -277,6 +277,12 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
 
     private InfrastructureResourcePanelVO exchangePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        // 2026-11-29：云托管交换机（阿里云 ListExchanges 已入库）无 15672 管理面，
+        // 点开不该是 SOURCE_DISABLED——给如实面板（交换机名/承载实例/接入主机/绑定关系出口）。
+        String cloudHost = cloudManagedHost(source);
+        if (cloudHost != null) {
+            return cloudExchangePanels(target.getResourceName(), cloudHost);
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
@@ -291,6 +297,36 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                     "RABBITMQ_EXCHANGE", System.currentTimeMillis(), TTL_SECONDS,
                     Collections.unmodifiableList(sections));
         }, target.getResourceName());
+    }
+
+    /** 云托管交换机的如实面板：无 15672，绑定关系请走 cloud-api / MCP。 */
+    private InfrastructureResourcePanelVO cloudExchangePanels(String exchangeName, String host) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "交换机", exchangeName, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "承载方式", "云托管 RabbitMQ（无标准 15672 管理面）", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        String carrierInstance = carrierInstanceFromHost(host);
+        if (carrierInstance != null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "承载实例", carrierInstance, "云实例 id（交换机实际所在实例）",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "接入主机", host, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "绑定关系", "经云 OpenAPI（cloud-api）读取，不在本面板", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        InfrastructureResourcePanelVO.Section section = new InfrastructureResourcePanelVO.Section(
+                "exchange", "交换机元信息",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null,
+                "该交换机由阿里云 ListExchanges 枚举入库；路由/绑定明细请走资源「实时」卡或 MCP "
+                        + "infra_resources(action=detail-panels)。");
+        return new InfrastructureResourcePanelVO(
+                "RABBITMQ_EXCHANGE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(section));
     }
 
     /** 绑定关系子表：source=本 exchange（「消息从这里流向哪些目的地」）。 */

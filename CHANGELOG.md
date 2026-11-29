@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.363 RabbitMQ 交换机抽屉 SOURCE_DISABLED：云托管如实面板 · 2026-11-29）
+
+- **2.0.362 让 56 个交换机入库，但点开抽屉报 `SOURCE_DISABLED`**：`exchangePanels` 只认
+  「NACOS 源 + 15672 管理面」，云托管主机（阿里云 AMQP）没有 15672，直接拒。
+- **修法**：`exchangePanels` 先判 `cloudManagedHost` → 走 `cloudExchangePanels` 如实面板
+  （交换机 / 承载方式 / 承载实例 / 接入主机 / 绑定关系出口说明），全程不触 15672。
+- **门禁**：`R166PanelTests` 新增 `cloudManagedExchangePanelExplainsInsteadOfFailingClosed`
+  （kind=RABBITMQ_EXCHANGE、含承载实例、管理面路径必须为 null）。
+- 全量后端 4976/0/0（8 skipped）。
+
 ### 修复（2.0.362 RabbitMQ Exchange 补丁：生产真正走的是 NACOS 云托管分支 · 2026-11-29）
 
 - **2.0.361 只改了一半**：它改的是 `aliyunDeepScan`（ALIYUN 盘点源分支），但生产
