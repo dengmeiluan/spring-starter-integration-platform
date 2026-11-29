@@ -210,7 +210,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             "SELECT namespace.nspname, table_class.relname, index_class.relname, "
                     + "index_meta.indisprimary, index_meta.indisunique, index_column.ordinality, "
                     + "COALESCE(attribute.attname, "
-                    + "pg_get_indexdef(index_meta.indexrelid, index_column.ordinality::integer, true)) "
+                    + "pg_get_indexdef(index_meta.indexrelid, index_column.ordinality::integer, false)) "
                     + "FROM pg_catalog.pg_index index_meta "
                     + "JOIN pg_catalog.pg_class table_class "
                     + "ON table_class.oid = index_meta.indrelid "
@@ -3093,7 +3093,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     String generation = rows.getString(10);
                     String identity = rows.getString(11);
                     boolean identityColumn = identity != null && !identity.trim().isEmpty();
-                    fingerprint.column(
+                    if (!fingerprintColumn(fingerprint,
                             requiredPositiveInt(rows.getString(3)),
                             required(rows.getString(4)),
                             required(rows.getString(5)),
@@ -3103,7 +3103,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                             "YES".equalsIgnoreCase(rows.getString(9)),
                             identityColumn || (generation != null
                                     && !"NEVER".equalsIgnoreCase(generation)),
-                            identityColumn);
+                            identityColumn)) {
+                        incomplete.add(key);
+                        continue;
+                    }
                     withColumns.add(key);
                 }
             }
@@ -3122,13 +3125,15 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         incomplete.add(key);
                         continue;
                     }
-                    fingerprint.indexColumn(
+                    if (!fingerprintIndexColumn(fingerprint,
                             required(rows.getString(3)),
                             Boolean.parseBoolean(rows.getString(4)),
                             Boolean.parseBoolean(rows.getString(5)),
                             requiredPositiveInt(rows.getString(6)),
                             columnIdentity,
-                            null);
+                            null)) {
+                        incomplete.add(key);
+                    }
                 }
             }
             report(progressObserver, "READ_INDEXES", "COMPLETED", tableCount, tableCount);
@@ -3282,7 +3287,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     if (fingerprint == null) {
                         continue;
                     }
-                    fingerprint.column(
+                    if (!fingerprintColumn(fingerprint,
                             requiredPositiveInt(rows.getString(3)),
                             required(rows.getString(4)),
                             required(rows.getString(5)),
@@ -3291,7 +3296,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                             optionalInt(rows.getString(8)),
                             "YES".equalsIgnoreCase(rows.getString(9)),
                             generated(rows.getString(10), rows.getString(11)),
-                            containsIgnoreCase(rows.getString(10), "auto_increment"));
+                            containsIgnoreCase(rows.getString(10), "auto_increment"))) {
+                        incomplete.add(key);
+                        continue;
+                    }
                     withColumns.add(key);
                 }
             }
@@ -3312,13 +3320,15 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         continue;
                     }
                     String indexName = required(rows.getString(3));
-                    fingerprint.indexColumn(
+                    if (!fingerprintIndexColumn(fingerprint,
                             indexName,
                             "PRIMARY".equalsIgnoreCase(indexName),
                             "0".equals(rows.getString(4)),
                             requiredPositiveInt(rows.getString(5)),
                             columnIdentity,
-                            optionalInt(rows.getString(7)));
+                            optionalInt(rows.getString(7)))) {
+                        incomplete.add(key);
+                    }
                 }
             }
             report(progressObserver, "READ_INDEXES", "COMPLETED", tableCount, tableCount);
@@ -3563,7 +3573,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         if (fingerprint == null) {
                             continue;
                         }
-                        fingerprint.column(
+                        if (!fingerprintColumn(fingerprint,
                                 requiredPositiveInt(rows.getString(3)),
                                 required(rows.getString(4)),
                                 required(rows.getString(5)),
@@ -3572,7 +3582,11 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                                 optionalInt(rows.getString(8)),
                                 "YES".equalsIgnoreCase(rows.getString(9)),
                                 generated(rows.getString(10), rows.getString(11)),
-                                containsIgnoreCase(rows.getString(10), "auto_increment"));
+                                containsIgnoreCase(rows.getString(10), "auto_increment"))) {
+                            // 该路径无 incomplete 参数：不加入 withColumns 即被
+                            // completeFingerprintSha 排除（跳过指纹优化），枚举继续。
+                            continue;
+                        }
                         withColumns.add(rowKey);
                     }
                 }
@@ -3610,13 +3624,15 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                             continue;
                         }
                         String indexName = required(rows.getString(3));
-                        fingerprint.indexColumn(
+                        if (!fingerprintIndexColumn(fingerprint,
                                 indexName,
                                 "PRIMARY".equalsIgnoreCase(indexName),
                                 "0".equals(rows.getString(4)),
                                 requiredPositiveInt(rows.getString(5)),
                                 columnIdentity,
-                                optionalInt(rows.getString(7)));
+                                optionalInt(rows.getString(7)))) {
+                            incomplete.add(rowKey);
+                        }
                     }
                 }
             }
@@ -3971,6 +3987,45 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
     private static String tableKey(String schema, String table) {
         requireTableIdentity(schema, table);
         return schema + '\u0000' + table;
+    }
+
+    /**
+     * 2026-11-29 2.0.372：结构指纹的列签名遇非法标识符（空/超长/控制字符）**不得中断整库扫描**。
+     * 生产实证：PG 表达式索引经 {@code pg_get_indexdef(...,pretty=true)} 返回带换行的表达式，
+     * {@link DatabaseTableStructureFingerprint} 的 requireToken 抛 IllegalArgumentException，
+     * 被 scanInsideResolver 兜底成整源 FAILED（重启后 176 次）——一个怪索引拖死整个库的目录刷新。
+     * 处理：返回 false 由调用方把该表记入 incomplete（跳过指纹优化，枚举继续），并留 WARN。
+     */
+    static boolean fingerprintColumn(DatabaseTableStructureFingerprint fingerprint,
+                                     int position, String name, String normalizedType,
+                                     Long length, Integer precision, Integer scale,
+                                     boolean nullable, boolean generated, boolean autoIncrement) {
+        try {
+            fingerprint.column(position, name, normalizedType, length, precision, scale,
+                    nullable, generated, autoIncrement);
+            return true;
+        } catch (IllegalArgumentException invalidMetadata) {
+            log.warn("[DEEP-SCAN] unusable column signature name={} length={} reason={}",
+                    name, name == null ? -1 : name.length(), invalidMetadata.getMessage());
+            return false;
+        }
+    }
+
+    /** 索引签名的同款护栏（见 {@link #fingerprintColumn}）。 */
+    static boolean fingerprintIndexColumn(DatabaseTableStructureFingerprint fingerprint,
+                                          String indexName, boolean primary, boolean unique,
+                                          int position, String columnIdentity,
+                                          Integer prefixLength) {
+        try {
+            fingerprint.indexColumn(indexName, primary, unique, position, columnIdentity,
+                    prefixLength);
+            return true;
+        } catch (IllegalArgumentException invalidMetadata) {
+            log.warn("[DEEP-SCAN] unusable index signature index={} identityLength={} reason={}",
+                    indexName, columnIdentity == null ? -1 : columnIdentity.length(),
+                    invalidMetadata.getMessage());
+            return false;
+        }
     }
 
     private static String required(String value) {

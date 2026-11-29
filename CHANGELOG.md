@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.372 结构指纹不中断整库扫描 · 2026-11-29）
+
+- **产线 2.0.371 实测**：`DEEP-SCAN RuntimeException ... Invalid structure metadata`
+  （PG 表达式索引经 `pg_get_indexdef(..., pretty=true)` 返回带换行的表达式，
+  `DatabaseTableStructureFingerprint.requireToken` 抛 `IllegalArgumentException`），
+  整源扫描被兜底成 FAILED——一个怪索引拖死整个库的目录刷新。
+- **修法**：PG 索引 SQL 改 `pretty=false`；六个列/索引指纹调用点统一加护栏
+  （`fingerprintColumn`/`fingerprintIndexColumn`）：非法标识符只把该表记入
+  incomplete（跳过指纹优化），**枚举与落库继续**，并留 WARN 带表/列名便于定位。
+- **门禁**：`DatabaseDialectPanelTests` +1（控制字符 / 超长表达式降级、正常签名收录）。
+- 全量后端 **5164/0/0**（8 skipped）。
+
 ### 修复（2.0.371 面板连接失败分档 · 2026-11-29）
 
 - **产线 2.0.370 实测**：ORACLE/SQLSERVER 抽屉已不再是 `UNSUPPORTED_RESOURCE_TYPE`，

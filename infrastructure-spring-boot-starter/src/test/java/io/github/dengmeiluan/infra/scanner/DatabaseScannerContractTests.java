@@ -61,9 +61,14 @@ public final class DatabaseScannerContractTests {
             // 缺陷 B（42883）实锤：unnest(...) WITH ORDINALITY 产出的 ordinality 是 bigint，
             // pg_get_indexdef(oid, integer, boolean) 第二参要求 integer，PG 不做 int8→int4
             // 隐式降级——函数调用处必须显式 ::integer 强转（pg_onshore 两实例必现失败实证）。
+            // 2026-11-29 2.0.372：pretty 参数改 false——true 会让表达式索引返回带换行的
+            // 文本，指纹 requireToken 抛 IllegalArgumentException 致整源 FAILED（产线实测）。
             assertTrue(source.contains(
+                    "pg_get_indexdef(index_meta.indexrelid, index_column.ordinality::integer, false)"),
+                    "ordinality 必须 ::integer 强转；pretty 必须 false（换行会中断结构指纹）");
+            assertFalse(source.contains(
                     "pg_get_indexdef(index_meta.indexrelid, index_column.ordinality::integer, true)"),
-                    "ordinality 必须 ::integer 强转后传入 pg_get_indexdef");
+                    "pretty=true 的旧形态不得回归");
             // 双锁：未强转的旧形态不得回归。
             assertFalse(source.contains(
                     "pg_get_indexdef(index_meta.indexrelid, index_column.ordinality, true)"),

@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -414,6 +415,29 @@ class DatabaseDialectPanelTests {
         assertEquals("16.0 KiB", kv.get("预留体量"));
         assertEquals("9", kv.get("列数"));
         assertEquals("2", kv.get("索引数"));
+    }
+
+    @Test
+    void unusableStructureMetadataDoesNotAbortFingerprint() {
+        // 产线 2.0.371 实测：PG 表达式索引的 pg_get_indexdef(pretty=true) 带换行 →
+        // requireToken 抛 IllegalArgumentException → 整源 FAILED（重启后 176 次）。
+        // 2.0.372：SQL 改 pretty=false，且非法标识符只跳过该表指纹、不中断扫描。
+        io.github.dengmeiluan.infra.scanner.DatabaseTableStructureFingerprint fingerprint =
+                io.github.dengmeiluan.infra.scanner.DatabaseTableStructureFingerprint.create();
+        assertFalse(InfrastructureDatabaseResourceScanner.fingerprintIndexColumn(
+                        fingerprint, "idx_expr", false, false, 1,
+                        "lower((name)::text)" + (char) 10, null),
+                "带控制字符的索引表达式必须降级（false），不得抛异常中断整库扫描");
+        StringBuilder huge = new StringBuilder();
+        for (int i = 0; i < 2_100; i++) {
+            huge.append('x');
+        }
+        assertFalse(InfrastructureDatabaseResourceScanner.fingerprintIndexColumn(
+                        fingerprint, "idx_huge", false, false, 1, huge.toString(), null),
+                "超长表达式同样降级，不中断扫描");
+        assertTrue(InfrastructureDatabaseResourceScanner.fingerprintIndexColumn(
+                        fingerprint, "idx_ok", false, false, 1, "amount", null),
+                "正常索引签名照常收录");
     }
 
     // ──── 扫描产出 SCHEMA（声明=产出） ────
