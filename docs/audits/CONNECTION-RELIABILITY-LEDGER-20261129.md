@@ -249,4 +249,19 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
   列入下一轮；在此之前零条目只能当「该键本轮无产出」，不能当「实例没有资源」，也不能当成功。
 - ES/RocketMQ 的 5 条零条目是真实网络事实（与 §一 的 14 条不可达同源）。
 
+### 7.4 2.0.371 产线实测快照（2026-11-29 18:26，发布号 20261129182136）
+
+| 项 | 实测 |
+|---|---|
+| 连接解析 | 329 条：SUCCESS 324 + METADATA_ONLY 5，**失败 0** |
+| 连通判定 | REACHABLE 189 / NOT_VERIFIED 121 / UNREACHABLE 14 / AUTH_FAILED 1 / PERMISSION_LIMITED 4 |
+| 可达但零资源 | **0** |
+| 资源目录 | **58,625 逻辑 / 1,583,174 物理**；TABLE 41,984 / 1,500,748；TOPIC 5,760；CONSUMER_GROUP 8,410；QUEUE 480；EXCHANGE 56 |
+| 逐产品 search | MYSQL 33,049 / POLARDB_MYSQL 5,350 / POLARDB_PG 4,528 / KAFKA 9,224 / ROCKETMQ 4,952 / RABBITMQ 539 / ES 806 / PG 159 / MILVUS 9 / REDIS 3 / OSS 2 / ORACLE 2 / SQLSERVER 2 |
+| 来源 | 316（zeroItem 42，口径见 7.3；扫描正常轮次进行中） |
+| 能力面 | 13 产品 × 11 资源类型；MCP **2.0.371 / 7 tools / 56 actions** |
+| 启动后错误 | `Started 18:22:51` 后无 ERROR（G 段列出的 18:00–18:09 属重启前旧进程） |
+
+> **TABLE 从 2.0.369 的 34,867 → 41,984（+7,117）**：本发布把单来源墙钟 30→180s 后，
+> 大库（POLARDB/MYSQL）此前被判超时的全量枚举得以完成——这是本轮「数据正确」最直接的增益证据。
 
