@@ -141,3 +141,18 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | **REDIS** | `redis://host:6379/db` + 密码 | **仅 INSTANCE** | **不值得**：键级需 `SCAN`，大 key 遍历成本与风险高 | **能解析但刻意不做**（产品级取舍，非能力缺失）；72 条各 1 个资源即真实形态 |
 | **MILVUS** | `host:19530` + rw/ro 用户 | INSTANCE·COLLECTION（已实现） | 是（已做） | **能解析**；qa 的 19530 当前 TCP 不通，历史资源仍在（4 项），属网络问题不是解析问题 |
 | **MySQL（qa）** | 有 host/port/用户，**无 database 字段** | host/port/user（已入库） | 若要 TABLE 则需库名 | **TCP 可达但 MySQL 握手失败**（JDBC `Communications link failure`，5–8s）→ 属「可达但连不上」（白名单/SSL/凭据层），**不是不可达**；也缺库名，无法枚举表 |
+
+### 6.1 「可补扫描器」可行性判定（2026-11-29 实测前提）
+
+> 用户要求「可以补充扫描器的就请补充，本身就是要尽量能全部打通获取所有中间件的元信息」。逐项核查**硬前提**（驱动 / 网络 / 资源模型）后，结论如下：
+
+| 产品 | 资源模型 | 驱动前提 | 网络前提 | 结论 |
+|---|---|---|---|---|
+| ORACLE | SCHEMA·TABLE（`ALL_TABLES`/`ALL_OBJECTS`） | **缺**：宿主 fat jar 无 `ojdbc*` | qa `172.16.2.242:1521` TCP 不通 | **当前不能补**——需先加 JDBC 驱动依赖 + 放通网络 |
+| SQLSERVER | SCHEMA·TABLE（`sys.tables`） | **缺**：宿主 fat jar 无 `mssql-jdbc`/`jtds` | qa `172.16.100.185:1433` TCP 不通 | **当前不能补**——同 ORACLE |
+| CANAL | INSTANCE·DESTINATION（Admin REST `/destinations`） | 无需驱动 | 配置是 SSH `:22`，非 Admin `:11111`；qa 22 也不通 | **补不了**：需另登记 Canal Admin 地址（当前配置无此坐标） |
+| KETTLEPACK | PROJECT·JOB·REPOSITORY（REST） | 无需驱动 | `*.svc.cluster.local` 集群内 DNS，宿主集群外不可解析 | **当前不能补**：需集群内代理或改登记外部地址 |
+| DINGTALK | 无资源层级 | — | — | **无需补**（webhook 无枚举语义） |
+
+> 附：ORACLE/SQLSERVER 的**解析层次**本身是明确的（JDBC + 系统目录表即可到表级），因此一旦宿主补上驱动、
+> 网络放通，扫描器可按 `InfrastructureDatabaseResourceScanner` 同款模式扩展；当前是**前提缺失**，不是设计放弃。

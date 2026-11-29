@@ -27,7 +27,7 @@
 <dependency>
     <groupId>io.github.dengmeiluan</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.359.RELEASE</version>
+    <version>2.0.360.RELEASE</version>
 </dependency>
 ```
 

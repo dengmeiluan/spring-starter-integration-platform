@@ -3970,12 +3970,43 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
      * 否则运维会被引导换口令而非查网络。认证拒绝（28000）与无 sqlState 的异常
      * 保守留在 READONLY_VERIFICATION_FAILED（凭据域语义不变）。
      */
-    private static InfrastructureCatalogErrorCode connectionFailureCode(SQLException exception) {
+    /**
+     * SQLException → 目录错误码分档（2026-11-29 细化）。
+     *
+     * <p>SQLState 08* 默认仍是「网络不可达」（连接拒绝/未知主机/连接超时/无法判明）。
+     * 只有**能确证**是「TCP 已连上、读握手包超时」（{@code SocketTimeoutException}
+     * 且 message 不含 "connect"）才改判「可达但连不上」。
+     *
+     * <p>生产实证：mysql_inter_conn(qa) 为 {@code SocketTimeoutException: Read timed out}
+     * （宿主 /dev/tcp 3306 端口通）；同配置 uat 为 {@code connect timed out}（TCP 不通）。
+     * 此前两者同译 SOURCE_UNREACHABLE，把 qa 错标成不可达。保守判据确保
+     * 「没说清楚原因的 08*」仍按不可达处理，不制造新的误判。
+     */
+    static InfrastructureCatalogErrorCode connectionFailureCode(SQLException exception) {
         String sqlState = exception.getSQLState();
         if (sqlState != null && sqlState.startsWith("08")) {
-            return InfrastructureCatalogErrorCode.SOURCE_UNREACHABLE;
+            return readTimeoutAfterConnect(exception)
+                    ? InfrastructureCatalogErrorCode.READONLY_VERIFICATION_FAILED
+                    : InfrastructureCatalogErrorCode.SOURCE_UNREACHABLE;
         }
         return InfrastructureCatalogErrorCode.READONLY_VERIFICATION_FAILED;
+    }
+
+    /** 原因链里是否有「已连接后的读超时」：SocketTimeoutException 且非 connect 阶段。 */
+    private static boolean readTimeoutAfterConnect(Throwable failure) {
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth++ < 10) {
+            if (current instanceof java.net.SocketTimeoutException) {
+                String message = current.getMessage();
+                if (message != null
+                        && !message.toLowerCase(java.util.Locale.ROOT).contains("connect")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @FunctionalInterface

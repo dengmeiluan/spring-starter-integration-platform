@@ -3,6 +3,25 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.360 SQL 连接失败分档：读超时 ≠ 不可达 · 2026-11-29）
+
+- **现象**：`mysql_inter_conn(qa)`、`mysql_intl_conn(qa)` 显示「不可达」，但宿主
+  `/dev/tcp` 实测 3306 端口连通，资源也各有 1 项。
+- **取证**（宿主侧 JDBC 复现，5s connect / 8s socket）：
+  - qa：`java.net.SocketTimeoutException: **Read timed out**` —— TCP 已连接、
+    等 MySQL 握手包超时（8.2s）
+  - uat：`java.net.SocketTimeoutException: **connect timed out**` —— 连接阶段即失败（5.1s）
+  两种事实都带 SQLState `08S01`，旧 `connectionFailureCode` 一律译
+  `SOURCE_UNREACHABLE`，把 qa 也标成「网络不可达」。
+- **修法**：`08*` 内再分档——只有**连接阶段**失败（`ConnectException` /
+  `NoRouteToHostException` / `UnknownHostException` / message 含 “connect” 的
+  `SocketTimeoutException`）译 `SOURCE_UNREACHABLE`；TCP 已连上后的读超时等
+  译 `READONLY_VERIFICATION_FAILED`（验证器映射 PERMISSION_LIMITED，
+  归「可达但连不上」清单）。
+- **门禁**：`DatabaseConnectionFailureCodeTest` 5 条——读超时→非不可达、
+  连接超时/拒绝/未知主机→不可达、深层原因链仍能识别、非 08* 维持凭据失败。
+- 全量后端 4972/0/0（8 skipped）。
+
 ### 修复（2.0.359 RocketMQ「不可达」误判：TDMQ 不支持集群信息接口 · 2026-11-29）
 
 - **现象**：生产 32 条「不可达」里 15 条是腾讯云 TDMQ RocketMQ；但在宿主上
