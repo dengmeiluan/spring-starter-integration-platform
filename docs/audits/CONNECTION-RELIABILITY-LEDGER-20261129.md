@@ -211,3 +211,42 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 
 > 附：ORACLE/SQLSERVER 的**解析层次**本身是明确的（JDBC + 系统目录表即可到表级），因此一旦宿主补上驱动、
 > 网络放通，扫描器可按 `InfrastructureDatabaseResourceScanner` 同款模式扩展；当前是**前提缺失**，不是设计放弃。
+
+## 七、2.0.369→2.0.371 产线验收补洞（2026-11-29 晚）
+
+### 7.1 面板覆盖普查（13 产品抽样，detail-panels 实调）
+
+| 产品 | 抽样面板 | 结果 |
+|---|---|---|
+| MYSQL / POLARDB_MYSQL / POSTGRESQL / POLARDB_POSTGRESQL | TABLE / DATABASE / SCHEMA | `DATABASE_*`，2–3 节，200 |
+| KAFKA / ROCKETMQ / RABBITMQ(QUEUE+EXCHANGE) | TOPIC / QUEUE / EXCHANGE | 非空，200 |
+| ELASTICSEARCH（INDEX+ALIAS）/ REDIS / MILVUS / OSS | 对应面板 | 非空，200（OSS=2.0.369 新增桶面板） |
+| ORACLE / SQLSERVER | INSTANCE | 2.0.369 前 `UNSUPPORTED_RESOURCE_TYPE`（**空抽屉**）→ 2.0.370 注册 provider → 2.0.371 连接失败按 `sqlState=08*` 如实译 **`SOURCE_UNREACHABLE`**（1521/1433 网络事实，不再谎报凭据失败） |
+
+- **根因（2.0.369 验收发现）**：面板 provider 的 `SQL_PRODUCTS` 缺 ORACLE/SQLSERVER（注册表 fail-closed），
+  scanner 也只有 MySQL/PG 两条面板分支；且两产品 `resourceTypes` 声明 `SCHEMA` 但 `listMetadata` 从不产出（声明≠产出）。
+- **2.0.370 修复**：provider 收编；scanner 补 INSTANCE/DATABASE/SCHEMA/TABLE 四类方言实时面
+  （`ALL_TABLES` / `sys.*`，逐条查询容错：`v$*`/`sys.dm_*` 缺授权降级「— + 所需权限」）；
+  新增 Oracle owner / SQL Server 架构 SCHEMA 枚举。
+- **门禁**：`DatabaseDialectPanelTests` 10 条、`WJ3PanelTests` 支持矩阵 +2 条（含「DB 全族必须支持 INSTANCE」普查）。
+
+### 7.2 来源扫描墙钟与失败耗时语义（2.0.370）
+
+- 产线成功扫描实测 p99：ROCKETMQ 21.7s、MYSQL 17.7s、KAFKA 15.2s——原默认墙钟 **30s** 在并发/大库下翻墙，
+  来源被每轮记 `SOURCE_TIMEOUT` 并进退避黑洞。
+- 修法：`scan-timeout-seconds` 默认 **180**；已执行的超时失败批记**真实耗时**
+  （`failed(code, at, durationMillis)`），`0ms` 只留给从未执行的 `SOURCE_BUSY`（「未执行 ≠ 超时」）。
+- 边界：`SOURCE_BUSY`（队列/并发门未获得执行机会）仍是 0ms，属如实语义。
+
+### 7.3 来源页零条目与目录数据的口径差（**待收口，不阻塞数据正确性**）
+
+- 2.0.369 快照：316 个来源中 40 个 `itemCount=0`；其中 ES prod×3、ES qa×1、ROCKETMQ prod×1
+  为**真实不可达**（TCP 复核），其余多为 qa/uat 的 BUSY/TIMEOUT 波动行。
+- **实测口径差（未解释，不粉饰）**：POLARDB_PG uat 的 7 个来源全部 `itemCount=0`，
+  但同条件检索返回 **1,054 行**（INSTANCE 1 / DATABASE 1 / SCHEMA 40 / TABLE 1,012）。
+  → `itemCount` 只统计「当前 sourceKey 名下」的投影；历史扫描/跨源采纳的资源不在其内。
+- 结论：**资源在、检索得，来源页计数口径需要收口**（按逻辑组归并或增列「本键/归并」两列），
+  列入下一轮；在此之前零条目只能当「该键本轮无产出」，不能当「实例没有资源」，也不能当成功。
+- ES/RocketMQ 的 5 条零条目是真实网络事实（与 §一 的 14 条不可达同源）。
+
+

@@ -294,6 +294,34 @@ class DatabaseDialectPanelTests {
         assertEquals("10 天", kv.get("运行天数"));
     }
 
+    @Test
+    void panelConnectionFailureSurfacesAsSourceUnreachable() {
+        // 产线 2.0.370 实测：ORACLE 面板曾返回 503「Read-only credential verification
+        // failed」——连接建立期 08xxx 被泛化成凭据失败。面板须与扫描同口径译
+        // SOURCE_UNREACHABLE，运维才会去查网络而不是换口令。
+        FixedResolver resolver = new FixedResolver();
+        InfrastructureSource oracle = source(InfrastructureProductType.ORACLE);
+        resolver.resolved = resolved(oracle, "jdbc:oracle:thin:@//db.test:1521/ORCL");
+        InfrastructureDatabaseResourceScanner unreachable = new InfrastructureDatabaseResourceScanner(
+                resolver, null, null,
+                Collections.<ReadOnlyCredentialVerifier>singletonList(new NoopVerifier()),
+                (endpoint, username, password) -> {
+                    throw new SQLException("IO Error: The Network Adapter could not establish "
+                            + "the connection", "08006");
+                },
+                Clock.fixed(Instant.parse("2026-11-29T09:00:00Z"), ZoneOffset.UTC),
+                (InfrastructurePermissionProofService) null, null, 600);
+
+        io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException failure =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException.class,
+                        () -> unreachable.instanceDetailPanels(oracle,
+                                target(InfrastructureProductType.ORACLE,
+                                        InfrastructureResourceType.INSTANCE, "mse-5ac47200")));
+        assertEquals(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode
+                        .SOURCE_UNREACHABLE, failure.getErrorCode());
+    }
+
     // ──── DATABASE / SCHEMA / TABLE ────
 
     @Test

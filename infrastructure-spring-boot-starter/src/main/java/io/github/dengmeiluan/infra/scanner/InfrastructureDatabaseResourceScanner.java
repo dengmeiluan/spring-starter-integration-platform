@@ -1161,7 +1161,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 log.warn("[DB-PANEL] query failed product={} database={} reason={}",
                         source.getProductType(), target.getResourceName(),
                         exception.getMessage());
-                throw verificationFailure();
+                throw new InfrastructureCatalogException(connectionFailureCode(exception));
             }
         });
     }
@@ -1199,7 +1199,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 log.warn("[DB-TABLE-PANEL] query failed product={} table={} reason={}",
                         source.getProductType(), target.getResourceName(),
                         exception.getMessage());
-                throw verificationFailure();
+                throw new InfrastructureCatalogException(connectionFailureCode(exception));
             }
         });
     }
@@ -1239,7 +1239,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 log.warn("[DB-SCHEMA-PANEL] query failed product={} schema={} reason={}",
                         source.getProductType(), target.getResourceName(),
                         exception.getMessage());
-                throw verificationFailure();
+                throw new InfrastructureCatalogException(connectionFailureCode(exception));
             }
         });
     }
@@ -1278,7 +1278,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 log.warn("[DB-INSTANCE-PANEL] query failed product={} instance={} reason={}",
                         source.getProductType(), target.getResourceName(),
                         exception.getMessage());
-                throw verificationFailure();
+                throw new InfrastructureCatalogException(connectionFailureCode(exception));
             }
         });
     }

@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.371 面板连接失败分档 · 2026-11-29）
+
+- **产线 2.0.370 实测**：ORACLE/SQLSERVER 抽屉已不再是 `UNSUPPORTED_RESOURCE_TYPE`，
+  但目标 1521/1433 不通时返回 503「Read-only credential verification failed」——
+  连接建立期 `sqlState=08xxx` 被泛化成凭据失败，会把运维引向换口令。
+- **修法**：四个 DB 面板的 `SQLException` 出口改用扫描同款 `connectionFailureCode()`
+  分档：08* → `SOURCE_UNREACHABLE`；只有确证「TCP 已连上、读握手超时」与认证拒绝
+  才留在凭据语义。门禁 `DatabaseDialectPanelTests` +1（10 条）。
+- 全量后端 **5163/0/0**（8 skipped）。
+
 ### 修复（2.0.370 Oracle/SQL Server 空抽屉 + 来源扫描墙钟 · 2026-11-29）
 
 - **产线验收发现 ①**：13 个产品的面板抽查里 11 个正常，ORACLE / SQLSERVER 的
