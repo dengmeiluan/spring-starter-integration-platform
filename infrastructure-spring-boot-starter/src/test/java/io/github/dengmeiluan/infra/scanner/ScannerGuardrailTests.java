@@ -241,9 +241,10 @@ public final class ScannerGuardrailTests {
                         || signature.contains("delete") || signature.contains("send")
                         || signature.contains("publish") || signature.contains("message"), signature);
             }
-            // 2026-09-01：topicConfigs（TOPIC 配置定义只读端点）登记入白名单，与 Kafka 同权
+            // 2026-09-01：topicConfigs（TOPIC 配置定义只读端点）登记入白名单，与 Kafka 同权；
+            // 2026-11-29 2.0.377：consumerGroupDetails 补云来源消费组定义（只读 GetConsumerGroup）
             assertEquals(new LinkedHashSet<>(Arrays.asList(
-                    "productTypes", "scan", "verify", "topicConfigs")),
+                    "productTypes", "scan", "verify", "topicConfigs", "consumerGroupDetails")),
                     publicMethods);
         }
 

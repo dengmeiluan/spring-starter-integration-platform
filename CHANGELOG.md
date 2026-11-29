@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.377 云消费组「定义」400 UNSUPPORTED · 2026-11-29）
+
+- **全量逐条核对发现**：云来源 RocketMQ 消费组的「定义」端点（`consumer-group-detail`）
+  返回 400 UNSUPPORTED——scanner 只有 KAFKA 实现 `consumerGroupDetails`。
+- **修法**：RocketMQ 扫描器实现该方法（仅 ALIYUN 云来源），转发
+  `getConsumerGroup` 并把 data 标量展平为稳定 KV 文本（与面板同源同字段，不编造位点）；
+  NACOS 来源仍如实声明不支持。
+- **门禁**：ScannerGuardrailTests 只读面白名单补登记该方法（30/30）；全量 **5168/0/0**（8 skipped）。
+
 ### 修复（2.0.376 RocketMQ5 云枚举分页与详情面板 · 2026-11-29）
 
 - **全量逐条核对发现**：RocketMQ5 云枚举只取第 1 页 100 条——实例 `rmq-cn-7xh4fg7fk0b`

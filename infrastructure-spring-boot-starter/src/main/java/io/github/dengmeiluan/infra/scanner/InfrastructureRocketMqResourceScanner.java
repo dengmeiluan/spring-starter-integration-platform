@@ -469,6 +469,53 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                 InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND, null, started);
     }
 
+    /**
+     * 2026-11-29 2.0.377：RocketMQ 消费组定义（云来源）。
+     *
+     * <p>产线全量核对发现：云端消费组点开「定义」返回 400 UNSUPPORTED —— scanner 只有
+     * KAFKA 实现 consumerGroupDetails，RocketMQ 默认抛 UnsupportedOperationException。
+     * 云来源（ALIYUN, rmq-cn-*）转发 5.0 {@code GetConsumerGroup}，把 data 标量展平成
+     * 稳定 KV 文本（与面板同源同字段，不编造位点）。</p>
+     */
+    @Override
+    public InfrastructureResourceDefinitionVO consumerGroupDetails(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target) {
+        validateSource(source);
+        if (target == null
+                || target.getResourceType() != InfrastructureResourceType.CONSUMER_GROUP
+                || !hasText(target.getResourceName())) {
+            throw invalidRequest();
+        }
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN) {
+            throw new UnsupportedOperationException(
+                    "RocketMQ consumer group details require ALIYUN cloud source");
+        }
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        try {
+            found = cloudGateway.findRocketMqConsumerGroup(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        StringBuilder text = new StringBuilder();
+        text.append("consumerGroupId=").append(found.get().getName()).append((char) 10);
+        java.util.List<String> keys =
+                new java.util.ArrayList<>(found.get().getAttributes().keySet());
+        java.util.Collections.sort(keys);
+        for (String key : keys) {
+            text.append(key).append('=')
+                    .append(found.get().getAttributes().get(key)).append((char) 10);
+        }
+        return new InfrastructureResourceDefinitionVO(text.toString());
+    }
+
     @Override
     public InfrastructureResourceDefinitionVO topicConfigs(
             InfrastructureSource source,
