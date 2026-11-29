@@ -4629,8 +4629,11 @@ public class InfrastructureResourceLocatorServiceImpl
                     && Objects.equals(source.getRegionId(), location.getRegionId())
                     && Objects.equals(source.getRegistrationAlias(),
                     location.getRegistrationAlias())
-                    && Objects.equals(source.getInstanceId(),
-                    location.getInstanceId())
+                    // ALIYUN 空 instance-ids 的通配坐标（location.instanceId=null）匹配任意实例。
+                    && ((location.getProviderType() == InfrastructureProviderType.ALIYUN
+                            && location.getInstanceId() == null)
+                            || Objects.equals(source.getInstanceId(),
+                            location.getInstanceId()))
                     && Objects.equals(source.getNamespaceId(),
                     location.getNamespaceId())
                     && Objects.equals(source.getNamespaceName(),

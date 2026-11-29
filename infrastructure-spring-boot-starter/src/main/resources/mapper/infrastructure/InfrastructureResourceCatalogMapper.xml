@@ -176,8 +176,12 @@
             and product_type = #{location.productType}
             and ((registration_alias = #{location.registrationAlias})
                  or (registration_alias is null and #{location.registrationAlias} is null))
+            <!-- 2026-11-29 2.0.373：ALIYUN 空 instance-ids 的通配坐标（instanceId=null）
+                 不限定实例；其余产品仍按精确/双 null 匹配。 -->
+            <if test="location.instanceId != null or location.providerType.name() != 'ALIYUN'">
             and ((instance_id = #{location.instanceId})
                  or (instance_id is null and #{location.instanceId} is null))
+            </if>
             and ((namespace_id = #{location.namespaceId})
                  or (namespace_id is null and #{location.namespaceId} is null))
             and ((namespace_name = #{location.namespaceName})

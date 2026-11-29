@@ -460,7 +460,25 @@ public class InfrastructureResourcePolicy {
                 single.setAliyunSources(Collections.singletonMap(
                         entry.getKey(), registration));
                 identityValidator.validateCatalogRegistrations(single);
-                for (String instanceId : registration.getInstanceIds()) {
+                // 2026-11-29 2.0.373：instance-ids: [] 在发现侧表示「纳管该产品全部实例」，
+                // 授权侧此前循环空列表 = 0 个坐标 —— 云来源全部 SOURCE_DISABLED，
+                // 云 RocketMQ5 的 INSTANCE/TOPIC/CONSUMER_GROUP 永远不入目录（产线实证）。
+                // 空列表落成一条「实例通配」坐标（instanceId=null，仅 ALIYUN 生效）。
+                java.util.List<String> instanceIds = registration.getInstanceIds() == null
+                        ? java.util.Collections.<String>emptyList()
+                        : new java.util.ArrayList<>(registration.getInstanceIds());
+                if (instanceIds.isEmpty()) {
+                    put(result, InfrastructureAllowedLocation.builder()
+                            .providerType(InfrastructureProviderType.ALIYUN)
+                            .environment(requireEnvironment(registration.getEnvironment()))
+                            .regionId(canonical(registration.getRegionId()))
+                            .productType(registration.getProductType())
+                            .registrationAlias(canonical(entry.getKey()))
+                            .instanceId(null)
+                            .build());
+                    continue;
+                }
+                for (String instanceId : instanceIds) {
                     put(result, InfrastructureAllowedLocation.builder()
                             .providerType(InfrastructureProviderType.ALIYUN)
                             .environment(requireEnvironment(registration.getEnvironment()))
@@ -816,7 +834,14 @@ public class InfrastructureResourcePolicy {
                 || !Objects.equals(first.getRegionId(), second.getRegionId())
                 || !Objects.equals(first.getRegistrationAlias(),
                 second.getRegistrationAlias())
-                || !Objects.equals(first.getInstanceId(), second.getInstanceId())
+                // ALIYUN 空 instance-ids 的通配坐标（instanceId=null）匹配任意实例——
+                // sameLocation 两侧都可能承载通配（调用点注册坐标/请求坐标顺序不一），
+                // 任一侧是 ALIYUN 通配即跳过实例比较。
+                || (!((first.getProviderType() == InfrastructureProviderType.ALIYUN
+                        && first.getInstanceId() == null)
+                        || (second.getProviderType() == InfrastructureProviderType.ALIYUN
+                        && second.getInstanceId() == null))
+                        && !Objects.equals(first.getInstanceId(), second.getInstanceId()))
                 || !Objects.equals(first.getNamespaceId(), second.getNamespaceId())
                 || !Objects.equals(first.getNamespaceName(), second.getNamespaceName())
                 || !matchesRegisteredGroup(first, second.getGroup())) {

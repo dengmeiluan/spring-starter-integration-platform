@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.373 云来源「全部实例」授权通配 · 2026-11-29）
+
+- **用户核查 ROCKETMQ5 生产数据发现**：`ALIYUN-DISCOVERY env=prod product=ROCKETMQ
+  discoveredSources=6`（云 API 六实例），但目录检索 `rmq-cn-*` **0 条**、`[ROCKETMQ-SCAN]`
+  一次都没有——云 RocketMQ5 的 INSTANCE/TOPIC/CONSUMER_GROUP 从未入库。
+- **根因**：`aliyun-sources.instance-ids: []` 在**发现侧**表示「纳管该产品全部实例」，
+  但策略 `addAliyunLocations` 循环空列表 = **0 条授权坐标** → 每个云来源
+  `requireScheduledScan` 报 `SOURCE_DISABLED`（无异常日志、无注册行、无扫描）。
+- **修法**：空列表落成 ALIYUN「实例通配」坐标（`instanceId=null`）；策略
+  `sameLocation` 与 locator `matchesAllowed` 对 ALIYUN 通配跳过实例比较；
+  `TrustedLocationMatch` SQL 对通配坐标不限定 `instance_id`。
+- **门禁**：`InfrastructureResourcePolicyTest#aliyunWildcardRegistrationAllowsEveryDiscoveredInstance`
+  （先红后绿）+ 全量 **5165/0/0**（8 skipped）。
+- **发布后验收项**：`/sources` 出现 6 个 prod ROCKETMQ 云来源；`rmq-cn-*` 可检索；
+  `[ROCKETMQ-SCAN] aliyun cloud deep scan ... enumerated=` 出现；面板/cloud-detail 可查位点。
+
 ### 修复（2.0.372 结构指纹不中断整库扫描 · 2026-11-29）
 
 - **产线 2.0.371 实测**：`DEEP-SCAN RuntimeException ... Invalid structure metadata`

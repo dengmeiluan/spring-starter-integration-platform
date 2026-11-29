@@ -782,6 +782,51 @@ class InfrastructureResourcePolicyTest {
     }
 
     @Test
+    void aliyunWildcardRegistrationAllowsEveryDiscoveredInstance() {
+        // 2026-11-29 产线实证：aliyun-sources.instance-ids: [] 在发现阶段表示「纳管全部实例」
+        // （ALIYUN-DISCOVERY discoveredSources=6），但授权坐标循环空列表 = 0 个坐标 →
+        // 每个云来源 requireScheduledScan 报 SOURCE_DISABLED，云 RocketMQ5 的
+        // INSTANCE/TOPIC/CONSUMER_GROUP 永远不入目录。空列表必须落成「实例通配」坐标。
+        properties.getResourceCatalog().setAliyunRegions(
+                Collections.singletonList("cn-shanghai"));
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("ROCKETMQ"));
+        AliyunCatalogSourceRegistration registration = new AliyunCatalogSourceRegistration();
+        registration.setEnabled(true);
+        registration.setEnvironment("prod");
+        registration.setRegionId("cn-shanghai");
+        registration.setProductType(InfrastructureProductType.ROCKETMQ);
+        registration.setInstanceIds(Collections.emptySet());
+        properties.getResourceCatalog().setAliyunSources(
+                Collections.singletonMap("aliyun-prod-rocketmq", registration));
+
+        InfrastructureSource source = InfrastructureSource.builder()
+                .sourceKey("source-rmq5")
+                .providerType(InfrastructureProviderType.ALIYUN)
+                .environment("prod")
+                .regionId("cn-shanghai")
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("aliyun-prod-rocketmq")
+                .instanceId("rmq-cn-1wy4lxloi03")
+                .safeAttributes(Collections.emptyMap())
+                .build();
+
+        assertDoesNotThrow(() -> policy.requireScheduledScan(source,
+                EnumSet.of(InfrastructureResourceType.INSTANCE,
+                        InfrastructureResourceType.TOPIC,
+                        InfrastructureResourceType.CONSUMER_GROUP)));
+        assertTrue(policy.allowedCatalogScope(VIEW, InfrastructureCatalogAction.SEARCH,
+                        Collections.singleton(InfrastructureResourceType.INSTANCE))
+                        .stream().anyMatch(location ->
+                                location.getProviderType() == InfrastructureProviderType.ALIYUN
+                                        && location.getProductType()
+                                        == InfrastructureProductType.ROCKETMQ
+                                        && location.getInstanceId() == null),
+                "通配登记必须点亮一条可见坐标（否则 /sources 与检索都看不到云资源）");
+    }
+
+    @Test
     void scheduledProductionDeepScanRequiresSystemProductionGates() {
         selfHostedProperties.setClusters(Collections.singletonMap(
                 "rocket-a", validSelfHosted("prod")));
