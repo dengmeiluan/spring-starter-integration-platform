@@ -187,6 +187,9 @@ public class InfrastructureCloudMetadataService {
                 // 2026-11-28 生产实测：AMQP ListQueues 强制要求 VirtualHost（缺 = MissingVirtualHost），
                 // 而资源级 cloud-detail 只有实例与队列名、没有 vhost 入参——默认 "/"（AMQP 的默认 vhost）。
                 if ("queues".equals(operation)) return parse(client.listQueues(id, vhostOrDefault(virtualHost), limit, nextToken));
+                // 2026-11-29：ListExchanges 是官方只读接口（SDK ListExchangesRequest），
+                // 此前「云 OpenAPI 无交换机读接口」的判断有误——交换机名单可入库。
+                if ("exchanges".equals(operation)) return parse(client.listExchanges(id, vhostOrDefault(virtualHost), limit, nextToken));
             }
             if ("ONS".equals(product)) {
                 AliyunOnsSdkClient client = new AliyunOnsSdkClient(

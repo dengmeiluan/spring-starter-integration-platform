@@ -186,8 +186,9 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             InfrastructureSource source,
             Set<InfrastructureResourceType> deep,
             Instant started) {
-        if (!deep.contains(InfrastructureResourceType.QUEUE)) {
-            // 只要求 EXCHANGE：云 OpenAPI 无交换机读接口，如实缺席（成功、不臆造）
+        boolean wantsQueue = deep.contains(InfrastructureResourceType.QUEUE);
+        boolean wantsExchange = deep.contains(InfrastructureResourceType.EXCHANGE);
+        if (!wantsQueue && !wantsExchange) {
             return success(resources, started);
         }
         RabbitMqCloudQueueInventory candidate = null;
@@ -198,21 +199,13 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             }
         }
         if (candidate == null) {
+            if (!wantsQueue) {
+                // 只要求交换机且当前云侧无对应名单实现（如腾讯）→ 如实缺席（成功、不臆造）
+                return success(resources, started);
+            }
             // 云实例 id 不是任何已知云 MQ 形态（如 mse-* 登记实例误配为 ALIYUN 来源）
             log.warn("[RABBITMQ-DEEP-SCAN] aliyun source instance not a cloud MQ id sourceKey={} "
                     + "instance={}", source.getSourceKey(), source.getInstanceId());
-            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
-        }
-        List<String> queues;
-        try {
-            queues = candidate.listQueues(source.getEnvironment(), source.getRegionId(),
-                    source.getInstanceId(), null);
-        } catch (RuntimeException failure) {
-            log.warn("[RABBITMQ-DEEP-SCAN] aliyun queue enumeration failed sourceKey={} instance={} "
-                    + "msg={}", source.getSourceKey(), source.getInstanceId(), failure.getMessage());
-            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
-        }
-        if (queues == null || queues.isEmpty()) {
             return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
         }
         Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
@@ -221,9 +214,47 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());
         }
-        appendStrings(resources, identities, InfrastructureResourceType.QUEUE, queues, carrier);
-        log.info("[RABBITMQ-DEEP-SCAN] aliyun cloud-managed queues={} sourceKey={} instance={}",
-                queues.size(), source.getSourceKey(), source.getInstanceId());
+        boolean queueAbsent = false;
+        if (wantsQueue) {
+            List<String> queues;
+            try {
+                queues = candidate.listQueues(source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), null);
+            } catch (RuntimeException failure) {
+                log.warn("[RABBITMQ-DEEP-SCAN] aliyun queue enumeration failed sourceKey={} instance={} "
+                        + "msg={}", source.getSourceKey(), source.getInstanceId(), failure.getMessage());
+                return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+            }
+            if (queues == null || queues.isEmpty()) {
+                queueAbsent = true;
+            } else {
+                appendStrings(resources, identities, InfrastructureResourceType.QUEUE, queues, carrier);
+                log.info("[RABBITMQ-DEEP-SCAN] aliyun cloud-managed queues={} sourceKey={} instance={}",
+                        queues.size(), source.getSourceKey(), source.getInstanceId());
+            }
+        }
+        if (wantsExchange) {
+            // 2026-11-29：阿里云 ListExchanges 是官方只读接口（此前误判「无交换机读接口」）；
+            // 腾讯侧默认空＝该云暂无接口，如实缺席、不臆造。
+            List<String> exchanges;
+            try {
+                exchanges = candidate.listExchanges(source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), null);
+            } catch (RuntimeException failure) {
+                log.warn("[RABBITMQ-DEEP-SCAN] aliyun exchange enumeration failed sourceKey={} instance={} "
+                        + "msg={}", source.getSourceKey(), source.getInstanceId(), failure.getMessage());
+                return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+            }
+            if (exchanges != null && !exchanges.isEmpty()) {
+                appendStrings(resources, identities, InfrastructureResourceType.EXCHANGE, exchanges, carrier);
+                log.info("[RABBITMQ-DEEP-SCAN] aliyun cloud-managed exchanges={} sourceKey={} instance={}",
+                        exchanges.size(), source.getSourceKey(), source.getInstanceId());
+            }
+        }
+        // 队列缺席仍是「可疑的部分结果」（云实例应有队列）；交换机缺席按设计如实成功。
+        if (queueAbsent) {
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
         return success(resources, started);
     }
 

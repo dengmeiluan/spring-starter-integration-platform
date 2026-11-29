@@ -50,6 +50,17 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
 
     @Override
     public List<String> listQueues(String environment, String region, String instanceId, String virtualHost) {
+        return listNames(environment, region, instanceId, virtualHost, "queues", "AMQP-QUEUE");
+    }
+
+    /** 交换机名单（2026-11-29）：与队列同链同分页，走官方 {@code ListExchanges}。 */
+    @Override
+    public List<String> listExchanges(String environment, String region, String instanceId, String virtualHost) {
+        return listNames(environment, region, instanceId, virtualHost, "exchanges", "AMQP-EXCHANGE");
+    }
+
+    private List<String> listNames(String environment, String region, String instanceId,
+                                   String virtualHost, String operation, String tag) {
         InfrastructureCloudMetadataService cloud = cloudProvider.getIfAvailable();
         if (cloud == null || region == null || region.trim().isEmpty()
                 || instanceId == null || instanceId.trim().isEmpty()) {
@@ -61,30 +72,32 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
         // 生产实例的 AK 可能只配在 test 域。若按环境选中的域未配置而另一域已配置，
         // 有界回退到已配置域（不跨域猜测两套不同凭据的场景），并记日志留痕实际用的域。
         String domain = credentialDomain(cloud, environment);
-        PageResult first = queryQueues(cloud, domain, environment, region, instanceId, vhost);
+        PageResult first = queryAll(cloud, domain, environment, region, instanceId, vhost, operation, tag);
         if (first == null) {
             String alternate = alternateConfiguredDomain(cloud, domain);
             if (alternate != null) {
-                log.info("[AMQP-QUEUE] domain unconfigured, fallback domain={} env={} instance={}",
-                        alternate, environment, instanceId);
-                first = queryQueues(cloud, alternate, environment, region, instanceId, vhost);
+                log.info("[{}] domain unconfigured, fallback domain={} env={} instance={}",
+                        tag, alternate, environment, instanceId);
+                first = queryAll(cloud, alternate, environment, region, instanceId, vhost, operation, tag);
             }
         }
         return first == null ? Collections.<String>emptyList() : first.names;
     }
 
     /**
-     * 全量队列（有界翻页）。返回 {@code null} 仅表示「该域未配置」（需回退）；调用失败/确实无队列
+     * 全量名单（有界翻页）。返回 {@code null} 仅表示「该域未配置」（需回退）；调用失败/确实无名单
      * 返回空 PageResult（不触发回退，因为不是配置问题）。
      */
-    private PageResult queryQueues(InfrastructureCloudMetadataService cloud, String domain,
-                                   String environment, String region, String instanceId, String vhost) {
+    private PageResult queryAll(InfrastructureCloudMetadataService cloud, String domain,
+                                String environment, String region, String instanceId, String vhost,
+                                String operation, String tag) {
         // 2026-11-28 生产实证：单实例队列 >200，MaxResults 上限 100 且带 nextToken——
         // 只取首 100 会静默丢掉后段。有界翻页（100×20=2000 上限）。
         Set<String> all = new LinkedHashSet<String>();
         String nextToken = null;
         for (int page = 0; page < MAX_PAGES; page++) {
-            PageResult pageResult = queryPage(cloud, domain, environment, region, instanceId, vhost, nextToken);
+            PageResult pageResult = queryPage(
+                    cloud, domain, environment, region, instanceId, vhost, operation, tag, nextToken);
             if (pageResult == null) {
                 return null;
             }
@@ -97,8 +110,8 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
             }
             nextToken = pageResult.nextToken;
         }
-        log.info("[AMQP-QUEUE] pagination capped at {} pages ({} queues) env={} instance={}",
-                MAX_PAGES, all.size(), environment, instanceId);
+        log.info("[{}] pagination capped at {} pages ({} names) env={} instance={}",
+                tag, MAX_PAGES, all.size(), environment, instanceId);
         return new PageResult(new ArrayList<String>(all), null, false);
     }
 
@@ -118,7 +131,7 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
     /** 单页；返回 null 表示该域未配置（需回退）。 */
     private PageResult queryPage(InfrastructureCloudMetadataService cloud, String domain,
                                 String environment, String region, String instanceId, String vhost,
-                                String nextToken) {
+                                String operation, String tag, String nextToken) {
         try {
             java.util.Map<String, Object> args = new java.util.LinkedHashMap<String, Object>();
             args.put("region", region.trim());
@@ -130,7 +143,7 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
             if (nextToken != null && !nextToken.isEmpty()) {
                 args.put("nextToken", nextToken);
             }
-            java.util.Map<String, Object> out = cloud.query("aliyun", "AMQP", "queues", args);
+            java.util.Map<String, Object> out = cloud.query("aliyun", "AMQP", operation, args);
             if (out == null) {
                 return new PageResult(Collections.<String>emptyList(), null, true);
             }
@@ -138,15 +151,15 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
                 return null;
             }
             if (!Boolean.TRUE.equals(out.get("available")) || out.get("code") != null) {
-                log.info("[AMQP-QUEUE] cloud-api unavailable code={} env={} instance={}",
-                        out.get("code"), environment, instanceId);
+                log.info("[{}] cloud-api unavailable code={} env={} instance={}",
+                        tag, out.get("code"), environment, instanceId);
                 return new PageResult(Collections.<String>emptyList(), null, true);
             }
             Object result = out.get("result");
             return new PageResult(extractQueueNames(result), extractNextToken(result), false);
         } catch (RuntimeException failure) {
-            log.warn("[AMQP-QUEUE] enumeration failed env={} instance={} msg={}",
-                    environment, instanceId, failure.getMessage());
+            log.warn("[{}] enumeration failed env={} instance={} msg={}",
+                    tag, environment, instanceId, failure.getMessage());
             return new PageResult(Collections.<String>emptyList(), null, true);
         }
     }
@@ -251,9 +264,11 @@ public class AliyunAmqpQueueInventory implements RabbitMqCloudQueueInventory {
         if (!node.isObject()) {
             return;
         }
-        // 只在 queue 形状的对象上取 name（含 ownerId/vhostName 等特征键），
-        // 避免误把 vhost 的 name 当队列名。
-        boolean queueLike = node.has("ownerId") || node.has("vhostName") || node.has("autoDeleteState");
+        // 只在 queue/exchange 形状的对象上取 name（含 ownerId/vhostName/autoDeleteState 等特征键），
+        // 避免误把 vhost 的 name 当资源名。2026-11-29：交换机额外以 exchangeType 识别
+        // （ExchangeVO 的 vHostName 是大写 H，不能只靠 vhostName）。
+        boolean queueLike = node.has("ownerId") || node.has("vhostName") || node.has("autoDeleteState")
+                || node.has("exchangeType");
         if (queueLike) {
             JsonNode name = node.get("name");
             if (name != null && name.isTextual()) {

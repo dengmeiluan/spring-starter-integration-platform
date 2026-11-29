@@ -78,6 +78,27 @@ class AliyunAmqpQueueInventoryTest {
         return v;
     }
 
+    /** 2026-11-29：交换机响应形状（ExchangeVO：name / exchangeType / vHostName）。 */
+    @Test
+    void parsesExchangesFromProductionShape() {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("exchanges", java.util.Arrays.asList(
+                exchange("order.exchange"), exchange("dlx.exchange"), exchange("  ")));
+        body.put("data", data);
+        List<String> names = inventory(false).extractQueueNames(body);
+        assertEquals(java.util.Arrays.asList("order.exchange", "dlx.exchange"), names,
+                "交换机名去重去空；vHostName 大写 H 也要能识别");
+    }
+
+    private static Map<String, Object> exchange(String name) {
+        Map<String, Object> e = new LinkedHashMap<String, Object>();
+        e.put("name", name);
+        e.put("exchangeType", "direct");
+        e.put("vHostName", "/");
+        return e;
+    }
+
     @Test
     void nullPayloadYieldsEmpty() {
         assertEquals(0, inventory(false).extractQueueNames(null).size());

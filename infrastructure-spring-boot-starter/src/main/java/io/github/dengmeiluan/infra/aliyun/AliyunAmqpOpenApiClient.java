@@ -66,6 +66,19 @@ public final class AliyunAmqpOpenApiClient {
         return call("ListQueues", params);
     }
 
+    /** 交换机名单（2026-11-29）：与 ListQueues 同参数形态的官方只读动作。 */
+    public String listExchanges(String instanceId, String virtualHost, int currentPage, int pageSize)
+            throws IOException {
+        Map<String, String> params = new LinkedHashMap<String, String>();
+        params.put("InstanceId", instanceId);
+        if (virtualHost != null && !virtualHost.isEmpty()) {
+            params.put("VirtualHost", virtualHost);
+        }
+        params.put("CurrentPage", String.valueOf(currentPage));
+        params.put("PageSize", String.valueOf(pageSize));
+        return call("ListExchanges", params);
+    }
+
     String signedUrl(String action, Map<String, String> actionParams) {
         Map<String, String> params = new LinkedHashMap<String, String>();
         params.put("Action", action);

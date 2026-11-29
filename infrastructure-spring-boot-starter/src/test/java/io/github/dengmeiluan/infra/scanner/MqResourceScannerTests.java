@@ -2437,6 +2437,48 @@ public final class MqResourceScannerTests {
             assertEquals(0, gateway.totalCalls());
         }
 
+        /** 2026-11-29：阿里云 {@code ListExchanges} 是官方只读接口——交换机名单可入库并带 carrier 坐标。 */
+        @Test
+        void aliyunInventorySourceEnumeratesExchangesThroughCloudInventory() {
+            RabbitMqCloudQueueInventory inventory = mock(RabbitMqCloudQueueInventory.class);
+            when(inventory.supports(anyString())).thenReturn(true);
+            when(inventory.listExchanges(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Arrays.asList("order.exchange", "dlx.exchange"));
+            InfrastructureSource source = source(InfrastructureProviderType.ALIYUN);
+            InfrastructureSource probe = InfrastructureSource.builder()
+                    .providerType(InfrastructureProviderType.ALIYUN)
+                    .environment("uat").regionId("cn-shanghai")
+                    .productType(InfrastructureProductType.RABBITMQ)
+                    .registrationAlias("aliyun-uat")
+                    .instanceId("amqp-cn-zvp2ct6pk004")
+                    .instanceName("amqp-cn-zvp2ct6pk004")
+                    .safeAttributes(source.getSafeAttributes())
+                    .build();
+            InfrastructureSource inventorySource = copy(probe,
+                    new InfrastructureResourceKeyFactory().sourceKey(probe),
+                    source.getSafeAttributes());
+            org.springframework.beans.factory.support.DefaultListableBeanFactory factory =
+                    new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+            factory.registerSingleton("infraAmqpInventoryStub", inventory);
+            InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
+                    new RecordingGateway(), policy(), mock(InfrastructureConnectionResolver.class),
+                    mock(RabbitMqCatalogDataPlane.class),
+                    new InfrastructureModuleProperties(),
+                    factory.getBeanProvider(RabbitMqCloudQueueInventory.class));
+
+            InfrastructureScanBatch batch = scanner.scan(inventorySource,
+                    new LinkedHashSet<>(Collections.singletonList(InfrastructureResourceType.EXCHANGE)));
+
+            assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus(), "交换机名单非空 → SUCCESS");
+            ScannedInfrastructureResource exchange = batch.getResources().stream()
+                    .filter(r -> r.getResourceType() == InfrastructureResourceType.EXCHANGE
+                            && "order.exchange".equals(r.getResourceName()))
+                    .findFirst().orElseThrow(AssertionError::new);
+            assertEquals("aliyun", exchange.getSafeAttributes().get("carrierProvider"));
+            assertEquals("amqp-cn-zvp2ct6pk004", exchange.getSafeAttributes().get("carrierInstanceId"));
+            assertEquals("cn-shanghai", exchange.getSafeAttributes().get("carrierRegionId"));
+        }
+
         /** 只要求 EXCHANGE：云 OpenAPI 无交换机读接口 → 成功但如实缺席（不臆造、不报错）。 */
         @Test
         void aliyunInventorySourceReportsExchangeAbsenceAsSuccess() {

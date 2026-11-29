@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.361 RabbitMQ 交换机元信息补齐：阿里云 ListExchanges · 2026-11-29）
+
+- **缺口**：`catalog-stats` 里 **EXCHANGE 恒 0**，而扫描器声明支持 `RABBITMQ×EXCHANGE`。
+  代码注释称「云 OpenAPI 无交换机读接口」——**这是错的**：`aliyun-java-sdk-amqp-open`
+  自带 `ListExchangesRequest`（参数 InstanceId / VirtualHost / MaxResults / NextToken），
+  响应 `ExchangeVO.name` 即交换机名。
+- **修法**：
+  - `AliyunAmqpSdkClient.listExchanges(...)`（NextToken 分页，与 ListQueues 同款）；
+  - `InfrastructureCloudMetadataService` 增加 AMQP `exchanges` operation；
+  - `RabbitMqCloudQueueInventory` 增加默认 `listExchanges`（腾讯无该接口→默认空，如实缺席不臆造）；
+  - `AliyunAmqpQueueInventory` 队列/交换机共用同一套有界翻页与凭据域回退；
+  - 扫描器 `aliyunDeepScan` 同时处理 QUEUE/EXCHANGE，交换机行带 carrier 承载坐标；
+  - `SafeResourceAttributeValidator` 给 `RABBITMQ×EXCHANGE` 放行 carrier 三键（此前无字段→属性校验直接 INVALID_REQUEST）。
+- **门禁**：`MqResourceScannerTests` 新增「阿里云交换机名单入库 + carrier 三键」；交换机缺席仍按成功（不臆造）。
+- 全量后端 4974/0/0（8 skipped）。
+
 ### 修复（2.0.360 SQL 连接失败分档：读超时 ≠ 不可达 · 2026-11-29）
 
 - **现象**：`mysql_inter_conn(qa)`、`mysql_intl_conn(qa)` 显示「不可达」，但宿主

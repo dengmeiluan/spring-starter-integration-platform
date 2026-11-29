@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.aliyun;
 
 import com.aliyuncs.DefaultAcsClient;
 import com.aliyuncs.IAcsClient;
+import com.aliyuncs.amqp_open.model.v20191212.ListExchangesRequest;
+import com.aliyuncs.amqp_open.model.v20191212.ListExchangesResponse;
 import com.aliyuncs.amqp_open.model.v20191212.ListInstancesRequest;
 import com.aliyuncs.amqp_open.model.v20191212.ListInstancesResponse;
 import com.aliyuncs.amqp_open.model.v20191212.ListQueuesRequest;
@@ -17,7 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *
  * <p>2026-11-27 起运行时走官方 SDK（用户口径：能用官方 SDK 就用官方 SDK）。
  * 该版本接口用 NextToken/MaxResults 分页（不是 CurrentPage/PageSize）；
- * 三个只读动作：ListInstances / ListVirtualHosts / ListQueues；无写路径。</p>
+ * 四个只读动作：ListInstances / ListVirtualHosts / ListQueues / ListExchanges；无写路径。</p>
  */
 public final class AliyunAmqpSdkClient {
 
@@ -69,6 +71,28 @@ public final class AliyunAmqpSdkClient {
             request.setNextToken(nextToken);
         }
         ListQueuesResponse response = client.getAcsResponse(request);
+        return mapper.writeValueAsString(response);
+    }
+
+    /**
+     * 交换机名单（2026-11-29）：{@code ListExchanges} 与 ListQueues 同款 NextToken 分页。
+     * 此前扫描器注释称「云 OpenAPI 无交换机读接口」是错的——SDK 自带的
+     * {@link ListExchangesRequest} 即该接口。
+     */
+    public String listExchanges(String instanceId, String virtualHost, int maxResults, String nextToken)
+            throws Exception {
+        ListExchangesRequest request = new ListExchangesRequest();
+        request.setProtocol(ProtocolType.HTTPS);
+        request.setSysEndpoint(endpoint);
+        request.setInstanceId(instanceId);
+        if (virtualHost != null && !virtualHost.isEmpty()) {
+            request.setVirtualHost(virtualHost);
+        }
+        request.setMaxResults(maxResults);
+        if (nextToken != null && !nextToken.isEmpty()) {
+            request.setNextToken(nextToken);
+        }
+        ListExchangesResponse response = client.getAcsResponse(request);
         return mapper.writeValueAsString(response);
     }
 }

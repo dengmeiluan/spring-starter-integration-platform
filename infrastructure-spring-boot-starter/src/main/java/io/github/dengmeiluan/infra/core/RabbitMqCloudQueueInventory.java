@@ -38,4 +38,15 @@ public interface RabbitMqCloudQueueInventory {
      * @return 非空队列名列表；失败/未配置返回空列表
      */
     List<String> listQueues(String environment, String region, String instanceId, String virtualHost);
+
+    /**
+     * 列出云 RabbitMQ 实例在某虚拟主机下的交换机名（2026-11-29）。
+     *
+     * <p>默认空 = 该云侧没有交换机读接口（如腾讯 TDMQ 暂无），扫描器如实缺席、不臆造；
+     * 阿里云 AMQP 已实现（官方 {@code ListExchanges}）。</p>
+     */
+    default List<String> listExchanges(String environment, String region,
+                                       String instanceId, String virtualHost) {
+        return java.util.Collections.emptyList();
+    }
 }

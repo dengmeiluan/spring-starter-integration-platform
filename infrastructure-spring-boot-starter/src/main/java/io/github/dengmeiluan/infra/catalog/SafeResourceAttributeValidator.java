@@ -132,7 +132,11 @@ public class SafeResourceAttributeValidator {
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
                 field("carrierRegionId", plainFormat()));
-        register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.EXCHANGE);
+        // 2026-11-29：交换机也可来自云名单（阿里云 ListExchanges），与队列同款承载坐标。
+        register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.EXCHANGE,
+                field("carrierProvider", plainFormat()),
+                field("carrierInstanceId", plainFormat()),
+                field("carrierRegionId", plainFormat()));
 
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
