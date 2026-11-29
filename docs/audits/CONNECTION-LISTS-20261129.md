@@ -2,6 +2,10 @@
 
 连接总数：**329**　快照：`snapshot-20261129-040128-1`　口径：`GET /api/infrastructure/connections`（与 #/pipeline 同源）
 
+> 2.0.371 复核（2026-11-29 18:26，快照 `snapshot-20261129-102351-1`）：连通计数**未变**——
+> REACHABLE 189 / NOT_VERIFIED 121 / UNREACHABLE 14 / AUTH_FAILED 1 / PERMISSION_LIMITED 4；
+> 本文件两张清单（5 + 14）仍为终态。ORACLE/SQLSERVER 仅补齐了面板能力（2.0.370/371），网络仍不通。
+
 ## 一、可达但连不上（5）
 
 > 网络到得了服务端、但拿不到可用数据：认证被拒/权限受限，或协议/白名单层拒绝。
