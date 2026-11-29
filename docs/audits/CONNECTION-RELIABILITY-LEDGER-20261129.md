@@ -112,6 +112,8 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 | OSS locator category 两处补齐（2.0.358） | `LocatorCategoryWhitelistCoverageTest` 4/4，含负控 |
 | **OSS 资源生产落库（2.0.358 发版 20261129042625）** | 定向 `POST /resource-locator/refresh {product:OSS}` **qa 2/2、uat 2/2 SUCCESS**（此前恒 FAILED/INVALID_REQUEST）；`POST /search {productTypes:[OSS]}` 返回 **2 个逻辑桶** `dmdata-shanghai` / `uat-sftpgo`（INSTANCE）；日志 4 条源各 `completed resources=1`，无 failure 行 |
 | **云 MQ 元数据在库（2.0.359 实测 `catalog-stats`）** | 逻辑/物理：**TOPIC 5,760 / 39,236**、**CONSUMER_GROUP 8,406 / 22,908**、**QUEUE 480 / 1,886**（RabbitMQ 云 OpenAPI 分页拉全）；总逻辑 **51,444**、物理 **1,289,589** |
+| **实时面板（2.0.359 现场）** | KAFKA `CONSUMER_GROUP` 的 `GET /resource-locator/{key}/detail-panels` 返回 `KAFKA_CONSUMER_GROUP` 面板：消费组 / 状态=稳定 / 成员数=1 / 总堆积=0，`ttlSeconds=60`（打开面板即取实时值，不是独立实时页） |
+| **MCP 同源（2.0.359 overview）** | `serverVersion=2.0.359.RELEASE`、tools=7；`infra_resources` 暴露 `detail-panels / consumer-group-detail / topic-config / cloud-detail` 等 16 个 action，`infra_connections` 11 个（与 REST 同一服务链） |
 
 ## 五、诚实边界
 
