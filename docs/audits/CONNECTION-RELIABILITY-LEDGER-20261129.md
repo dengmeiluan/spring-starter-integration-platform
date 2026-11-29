@@ -249,19 +249,31 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
   列入下一轮；在此之前零条目只能当「该键本轮无产出」，不能当「实例没有资源」，也不能当成功。
 - ES/RocketMQ 的 5 条零条目是真实网络事实（与 §一 的 14 条不可达同源）。
 
-### 7.4 2.0.371 产线实测快照（2026-11-29 18:26，发布号 20261129182136）
+### 7.4 2.0.372 产线实测快照（2026-11-29 18:47，发布号 20261129183654）
 
 | 项 | 实测 |
 |---|---|
 | 连接解析 | 329 条：SUCCESS 324 + METADATA_ONLY 5，**失败 0** |
 | 连通判定 | REACHABLE 189 / NOT_VERIFIED 121 / UNREACHABLE 14 / AUTH_FAILED 1 / PERMISSION_LIMITED 4 |
 | 可达但零资源 | **0** |
-| 资源目录 | **58,625 逻辑 / 1,583,174 物理**；TABLE 41,984 / 1,500,748；TOPIC 5,760；CONSUMER_GROUP 8,410；QUEUE 480；EXCHANGE 56 |
-| 逐产品 search | MYSQL 33,049 / POLARDB_MYSQL 5,350 / POLARDB_PG 4,528 / KAFKA 9,224 / ROCKETMQ 4,952 / RABBITMQ 539 / ES 806 / PG 159 / MILVUS 9 / REDIS 3 / OSS 2 / ORACLE 2 / SQLSERVER 2 |
-| 来源 | 316（zeroItem 42，口径见 7.3；扫描正常轮次进行中） |
-| 能力面 | 13 产品 × 11 资源类型；MCP **2.0.371 / 7 tools / 56 actions** |
-| 启动后错误 | `Started 18:22:51` 后无 ERROR（G 段列出的 18:00–18:09 属重启前旧进程） |
+| 资源目录 | **59,006 逻辑 / 1,583,639 物理**；TABLE 41,984 / 1,500,748；TOPIC 5,945；CONSUMER_GROUP 8,606；QUEUE 480；EXCHANGE 56 |
+| 逐产品 search | MYSQL 33,049 / POLARDB_MYSQL 5,676 / POLARDB_PG 4,528 / KAFKA 9,224 / ROCKETMQ 5,333 / RABBITMQ 539 / ES 806 / PG 159 / MILVUS 9 / REDIS 3 / OSS 2 / ORACLE 2 / SQLSERVER 2 |
+| 来源 | 316（zeroItem **31**；18:43 轮次 114 源 = 110 SUCCESS + 4 PARTIAL + **0 FAILED**） |
+| 能力面 | 13 产品 × 11 资源类型；MCP **2.0.372 / 7 tools / 56 actions** |
+| 启动后错误 | `Started 18:38:13` 后 **0 ERROR**（G 段列出的 18:00–18:09 属重启前旧进程） |
 
 > **TABLE 从 2.0.369 的 34,867 → 41,984（+7,117）**：本发布把单来源墙钟 30→180s 后，
 > 大库（POLARDB/MYSQL）此前被判超时的全量枚举得以完成——这是本轮「数据正确」最直接的增益证据。
+
+### 7.5 2.0.372：结构指纹不再中断整库扫描（本轮最深的解析缺陷）
+
+- **现场**：`DEEP-SCAN RuntimeException ... Invalid structure metadata`（`DatabaseTableStructureFingerprint.requireToken`）
+  整源被兜底成 FAILED。命中样本：`idx_tpsitico_curve_term_id_issue_datetime`（PostgreSQL 表达式/怪标识符）。
+- **根因**：PG `pg_get_indexdef(..., pretty=true)` 的表达式文本可含换行；指纹校验把控制字符当非法输入直接抛错，
+  而调用点未隔离 → 一个索引拖死整个库的目录刷新。
+- **修法**：SQL 改 `pretty=false`；六个列/索引指纹调用点统一护栏——非法签名只把该表记入
+  `incomplete`（跳过指纹优化），**枚举与落库继续**，WARN 留表/索引名定位。
+- **产线验证（2.0.372，18:43 轮次）**：114 源 = 110 SUCCESS / 4 PARTIAL / **0 FAILED**；
+  护栏命中 1 次（`identityLength=63`）但扫描正常完成；重启后 **0 ERROR**。
+- 门禁：`DatabaseDialectPanelTests` +1（控制字符/超长表达式降级）、SQL 契约锁 `pretty=false`；全量 **5164/0/0**（8 skipped）。
 
