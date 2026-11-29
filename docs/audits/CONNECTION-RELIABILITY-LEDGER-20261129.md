@@ -10,12 +10,12 @@
 
 | 判定 | 条数 |
 |---|---|
-| 可靠（可达且资源>0） | **171**（OSS 4 条纳入） |
+| 可靠（可达且资源>0） | **189**（reachable） |
 | 可达·零资源 | **0** |
-| 可达·权限受限（见下） | 2 |
-| 可达·认证失败 | 1（ES uat） |
-| 不可达 | 32 |
-| 未验证（prod 禁主动探测） | 118 |
+| **可达但连不上（清单见 `CONNECTION-LISTS-20261129.md`）** | **5** = ES(uat) 认证失败 1 + PolarDB PG(qa/uat) 权限受限 2 + MySQL qa 握手失败 2 |
+| 认证失败 / 权限受限（已含上行） | 1 / 2 |
+| 不可达 | **14**（每条经宿主 TCP 独立复核「TCP 不通」） |
+| 未验证（prod 禁主动探测） | 121 |
 | 不适用（DINGTALK，webhook 验证有副作用） | 2 |
 | 环境未配置（uat 空配置） | 5 |
 
@@ -26,7 +26,7 @@
 | MYSQL / POLARDB_MYSQL | 46 / 41 | 数据库扫描器 | INSTANCE·DATABASE·SCHEMA·TABLE | 扫描器型 | 26/26 可达，资源 **441,664 / 531,503** |
 | POSTGRESQL / POLARDB_POSTGRESQL | 3 / 21 | 同上 | 同上 | 同上 | 可达 2/13，合计 **160,176**；**本轮修 pg_class 后 dataapi qa 3→2866** |
 | KAFKA | 66 | Kafka 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | Kafka Admin | 41 可达，**46,536** |
-| ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | 5 可达，**2,420**；15 条曾被误标「不可达」见 §三·2 |
+| ROCKETMQ | 31 | RocketMQ 扫描器 | INSTANCE·TOPIC·CONSUMER_GROUP | RocketMQ Admin | **20 可达**（qa/uat 复验全绿，含 15 条 TDMQ 曾误标见 §三·2），**2,420** |
 | RABBITMQ | 6 | RabbitMQ 扫描器（云 OpenAPI） | INSTANCE·QUEUE·EXCHANGE | 端点 TCP | 4 可达，**1,580**（腾讯 400+388、阿里 289 队列） |
 | ELASTICSEARCH | 17 | ES 扫描器 | INSTANCE·INDEX·ALIAS·DATA_STREAM | ES 只读探针 | 8 可达，**3,072**；1 条 AUTH_FAILED |
 | REDIS | 72 | Redis 扫描器 | **仅 INSTANCE**（产品无键级扫描器） | Lettuce 只读 | 45 可达，45（1 条/连接，诚实） |
@@ -76,6 +76,31 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
 > 枚举里，走不到 `copyLocatorSnapshot`，因此不影响本轮；若将来把这三类纳入 catalog，
 > 必须同步扩白名单（门禁会在那时立刻变红）。
 
+## 三之二、RocketMQ「不可达」误判：TDMQ 不支持集群信息接口（2.0.359）
+
+生产原 32 条「不可达」里 **15 条**是腾讯云 TDMQ RocketMQ。但它们在宿主上
+`bash /dev/tcp` 实测**全部连得通**，且各自都扫描出过资源（1 项/连接）。
+
+**取证方式**：用应用自带的 rocketmq-client 4.9.8（从 fat jar `BOOT-INF/lib` 取），
+以连接自身的 namesrv + AK/SK 复现验证器的同一调用：
+
+| 调用（请求码） | 结果 |
+|---|---|
+| `examineBrokerClusterInfo()`（106） | `MQBrokerException(CODE: 3, DESC: request type 106 not supported)` |
+| `fetchAllTopicList()`（206） | `MQClientException(CODE: 3, DESC: request type 206 not supported)` |
+| `examineTopicRouteInfo("RMQ_SYS_TRANS_HALF_TOPIC")`（105） | **OK，19ms，1 个队列** |
+| `examineTopicRouteInfo("__exist_probe__")`（105） | `CODE: 17 No topic route info`（服务端权威应答） |
+
+**结论（回答「能否解析」）**：TDMQ 的 namesrv **可达且可解析**——只是它只实现
+客户端路由类请求（105），不实现管理面的集群信息（106）与全量 topic（206）。
+旧探针把「服务端应答了但请求码不支持」和「连接超时/拒绝」都压成
+`UNREACHABLE`，一个词两种含义 → 15 条被误标。
+
+**修法**：106 失败时回落 105；拿到路由或明确 `TOPIC_NOT_EXIST` 均判 `REACHABLE`；
+只有真正无应答才交回原异常分类（`RocketMqTopicRouteFallback`，3 条门禁）。
+**复验**：2.0.359 发布后对 15 条逐一执行 MCP/WS `VERIFY`，**15/15 全部 `REACHABLE`**；
+生产 `UNREACHABLE` 32 → 14。
+
 ## 四、本轮修复与实证
 
 | 修复 | 证据 |
@@ -95,5 +120,21 @@ tencent-uat），允许位置是对的。真正卡住的是代码里的四层，
    这是安全边界，不是能力缺失。
 3. **`polarpg_price_conn(qa/uat)` = 1**：`READONLY_VERIFICATION_FAILED`，
    uat 日志实证 `database "price" does not exist` —— 配置指向的库不存在。
-4. **`polarpg_tool_conn(qa)` 不可达**、`prod` 资源为 1：网络与配置事实。
+4. **`polarpg_tool_conn(qa)` 已复验 REACHABLE**（2026-11-29；此前记录的「不可达」是陈旧误存，
+   该连接同期已扫出 18,725 项资源，两者本就矛盾）。`prod` 资源为 4。
 5. **OSS 对象级清册未实现**：需云 OpenAPI（阿里云 OSS / 腾讯 COS ListObjects）与读权限。
+
+## 六、特殊中间件：可解析层次 / 是否需要解析 / 能否解析
+
+> 用户要求「遇到特别特殊的中间件或配置，必须深度研究，至少明确可解析的层次以及是否需要解析，或者能否解析」。下表逐产品给结论，均基于本轮实测配置形态。
+
+| 产品 | 配置形态（实测） | 可解析层次 | 是否需要解析 | 能否解析（结论） |
+|---|---|---|---|---|
+| **CANAL** | SSH 主机 `192.168.19.203:22`，root+密码 | host/port/user（已入库） | **当前不需要**：它指向宿主机 SSH，不是 Canal 服务面 | **不能按当前配置解析资源**。Canal 的资源面是 Admin REST（默认 11111）的 `/destinations`；配置没给这个端口。要资源须另登记 Admin 地址；qa 的 22 端口本身也不通（内网隔离） |
+| **KETTLEPACK** | HTTP 服务 `onshore-kettle-pack.qa2.svc.cluster.local:9089`，admin+密码 | URL/host/port/user（已入库） | 若要项目/作业/仓库才需要 | **技术上可解析**（KettlePack 有 REST API），但域名是 K8s 集群内 DNS，**宿主在集群外解析不到**（18ms 失败）→ 当前网络位置不能解析；需集群内代理或改登记外部地址 |
+| **DINGTALK** | 仅 webhook `access_token`（多条），无端点 | 无资源层级 | **不需要** | **不适用**：webhook 只有发送语义，无资源可枚举；主动探测还会触发真实消息（有副作用），故 `VERIFICATION_NOT_APPLICABLE` |
+| **ORACLE** | `172.16.2.242:1521` + 用户 | host/port/user（已入库） | 若要 SCHEMA/TABLE 则需要 | **技术上可解析**（`ALL_TABLES`/`ALL_OBJECTS`），但**当前无扫描器**；且 qa 的 1521 TCP 不通（网络先决条件未满足） |
+| **SQLSERVER** | `172.16.100.185:1433` + SA | host/port/user（已入库） | 同上 | **技术上可解析**（`sys.tables`），**当前无扫描器**；qa 的 1433 TCP 不通 |
+| **REDIS** | `redis://host:6379/db` + 密码 | **仅 INSTANCE** | **不值得**：键级需 `SCAN`，大 key 遍历成本与风险高 | **能解析但刻意不做**（产品级取舍，非能力缺失）；72 条各 1 个资源即真实形态 |
+| **MILVUS** | `host:19530` + rw/ro 用户 | INSTANCE·COLLECTION（已实现） | 是（已做） | **能解析**；qa 的 19530 当前 TCP 不通，历史资源仍在（4 项），属网络问题不是解析问题 |
+| **MySQL（qa）** | 有 host/port/用户，**无 database 字段** | host/port/user（已入库） | 若要 TABLE 则需库名 | **TCP 可达但 MySQL 握手失败**（JDBC `Communications link failure`，5–8s）→ 属「可达但连不上」（白名单/SSL/凭据层），**不是不可达**；也缺库名，无法枚举表 |
