@@ -120,6 +120,27 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     + "ORDER BY table_schema, table_name, index_name, seq_in_index";
     public static final String POSTGRES_CURRENT_DATABASE_SQL = "SELECT current_database()";
     /**
+     * Oracle 表枚举（2026-11-29）：{@code ALL_TABLES} 权限中立（不受当前账号 USAGE 过滤，
+     * 与 PG 用 pg_class 而非 information_schema 同一判例）。SID/Service 即 catalog 维度。
+     */
+    public static final String ORACLE_TABLES_SQL =
+            "SELECT owner, table_name FROM all_tables "
+                    + "WHERE owner NOT IN ('SYS','SYSTEM','OUTLN','DBSNMP','APPQOSSYS','XDB',"
+                    + "'WMSYS','ORDSYS','CTXSYS','MDSYS','OLAPSYS','LBACSYS','AUDSYS','GSMADMIN_INTERNAL') "
+                    + "ORDER BY owner, table_name";
+    public static final String ORACLE_CURRENT_SCHEMA_SQL =
+            "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM dual";
+    /**
+     * SQL Server 表枚举（2026-11-29）：{@code sys.tables}+{@code sys.schemas} 只列当前库，
+     * 系统库/系统架构剔除。多库枚举需逐库切换（当前实现只扫连接指定库，如实边界）。
+     */
+    public static final String SQLSERVER_TABLES_SQL =
+            "SELECT s.name AS schema_name, t.name AS table_name "
+                    + "FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id "
+                    + "WHERE s.name NOT IN ('sys','INFORMATION_SCHEMA') "
+                    + "ORDER BY s.name, t.name";
+    public static final String SQLSERVER_CURRENT_DATABASE_SQL = "SELECT DB_NAME()";
+    /**
      * PG schema 枚举：走 {@code pg_namespace}（对所有角色可见）。
      *
      * <p>2026-11-28 生产实证：{@code information_schema.schemata/tables} **按当前账号权限过滤**。
@@ -395,7 +416,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     InfrastructureProductType.POSTGRESQL,
                     InfrastructureProductType.POLARDB_POSTGRESQL,
                     InfrastructureProductType.RDS,
-                    InfrastructureProductType.POLARDB)));
+                    InfrastructureProductType.POLARDB,
+                    // 2026-11-29：Oracle / SQL Server 走同一 JDBC 扫描链（方言分派见 listMetadata）
+                    InfrastructureProductType.ORACLE,
+                    InfrastructureProductType.SQLSERVER)));
     private static final Map<InfrastructureProductType, Set<InfrastructureResourceType>> RESOURCE_TYPES =
             resourceTypes();
     /** 面板子表行数上限与 TTL（第十六轮元信息面板）。 */
@@ -1010,6 +1034,27 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             if (requested.contains(InfrastructureResourceType.TABLE)) {
                 requireScanBudget(source, budgetStarted);
                 addPostgresTables(source, capturedAt, connection, resources, progressObserver);
+            }
+            backfillDatabaseTableCounts(resources, product);
+            return;
+        }
+        // 2026-11-29：Oracle / SQL Server 方言（与 MySQL/PG 同结构，SQL 与目录表不同）。
+        // catalog（DATABASE）= 当前库/Service；schema = owner（Oracle）或 schema（SQL Server）；
+        // table = 实际表名。均走权限中立的系统目录（all_tables / sys.tables）。
+        if (isOracle(product) || isSqlServer(product)) {
+            if (requested.contains(InfrastructureResourceType.DATABASE)) {
+                try (Statement statement = connection.createStatement();
+                     ResultSet rows = statement.executeQuery(
+                             isOracle(product) ? ORACLE_CURRENT_SCHEMA_SQL
+                                     : SQLSERVER_CURRENT_DATABASE_SQL)) {
+                    while (rows.next()) {
+                        add(resources, InfrastructureResourceType.DATABASE, rows.getString(1), null);
+                    }
+                }
+            }
+            if (requested.contains(InfrastructureResourceType.TABLE)) {
+                requireScanBudget(source, budgetStarted);
+                addOwnerTables(source, capturedAt, product, connection, resources, progressObserver);
             }
             backfillDatabaseTableCounts(resources, product);
             return;
@@ -2394,6 +2439,41 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         statement.setString(2, target.getResourceName());
     }
 
+    /**
+     * Oracle / SQL Server 表枚举（2026-11-29）：两方言只有表清单，不做列/索引指纹
+     * （结构签名留空 → 结构 staleness 由 TTL 兜底，与 PG 无创建时间列时的处理一致）。
+     */
+    private void addOwnerTables(
+            InfrastructureSource source,
+            Instant capturedAt,
+            InfrastructureProductType product,
+            Connection connection,
+            List<ScannedInfrastructureResource> resources,
+            Consumer<InfrastructureScanProgress> progressObserver) throws SQLException {
+        Map<String, TableIdentity> tables = new LinkedHashMap<>();
+        report(progressObserver, "READ_TABLES", "RUNNING", 0, 0);
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(
+                     isOracle(product) ? ORACLE_TABLES_SQL : SQLSERVER_TABLES_SQL)) {
+            while (rows.next()) {
+                String schema = rows.getString(1);
+                String table = rows.getString(2);
+                requireTableIdentity(schema, table);
+                tables.putIfAbsent(tableKey(schema, table), new TableIdentity(schema, table));
+            }
+        }
+        int tableCount = tables.size();
+        report(progressObserver, "READ_TABLES", "COMPLETED", tableCount, tableCount);
+        log.info("[DEEP-SCAN] {} tables enumerated sourceKey={} tables={}",
+                product, source.getSourceKey(), tableCount);
+        if (tables.isEmpty()) {
+            return;
+        }
+        addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
+                Collections.<String, DatabaseTableStructureFingerprint>emptyMap(),
+                Collections.<String, String>emptyMap(), false, progressObserver);
+    }
+
     private void addPostgresTables(
             InfrastructureSource source,
             Instant capturedAt,
@@ -3698,6 +3778,14 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
     }
 
     private String jdbcUrl(InfrastructureProductType product, String endpoint, String database) {
+        // 2026-11-29：Oracle 用 thin 驱动的 @//host:port/serviceName 形态；
+        // SQL Server 用标准 host:port;databaseName= 形态。
+        if (isOracle(product)) {
+            return oracleJdbcUrl(endpoint, database);
+        }
+        if (isSqlServer(product)) {
+            return sqlServerJdbcUrl(endpoint, database);
+        }
         String scheme = isPostgres(product) ? "jdbc:postgresql://" : "jdbc:mysql://";
         String url = scheme + endpoint;
         if (isPostgres(product)) {
@@ -3815,6 +3903,45 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 || product == InfrastructureProductType.POLARDB_POSTGRESQL;
     }
 
+    private static boolean isOracle(InfrastructureProductType product) {
+        return product == InfrastructureProductType.ORACLE;
+    }
+
+    private static boolean isSqlServer(InfrastructureProductType product) {
+        return product == InfrastructureProductType.SQLSERVER;
+    }
+
+    /**
+     * Oracle thin URL：{@code jdbc:oracle:thin:@//host:port/service}。
+     * 配置的 database 若形如 {@code SID} 且注明 sid 用法无法区分——统一按 Service Name
+     * 处理（PolarDB-O / RDS-Oracle 均暴露 service），缺省用 {@code ORCL}。
+     */
+    private static String oracleJdbcUrl(String endpoint, String database) {
+        String service = database == null || database.trim().isEmpty()
+                ? "ORCL" : database.trim();
+        if (!service.matches("[A-Za-z0-9._$-]+")) {
+            throw invalidRequest();
+        }
+        String hostPort = endpoint.contains("://")
+                ? endpoint.substring(endpoint.indexOf("://") + 3) : endpoint;
+        hostPort = hostPort.replaceFirst("^/+", "");
+        return "jdbc:oracle:thin:@//" + hostPort + "/" + service;
+    }
+
+    /** SQL Server URL：{@code jdbc:sqlserver://host:port;databaseName=db;encrypt=false}。 */
+    private static String sqlServerJdbcUrl(String endpoint, String database) {
+        String hostPort = endpoint.contains("://")
+                ? endpoint.substring(endpoint.indexOf("://") + 3) : endpoint;
+        hostPort = hostPort.replaceFirst("^/+", "");
+        String db = database == null ? "" : database.trim();
+        if (!db.isEmpty() && !db.matches("[A-Za-z0-9._$-]+")) {
+            throw invalidRequest();
+        }
+        return "jdbc:sqlserver://" + hostPort
+                + (db.isEmpty() ? "" : ";databaseName=" + db)
+                + ";encrypt=false;trustServerCertificate=true";
+    }
+
     private static boolean postgresSystem(String value) {
         return value != null && (POSTGRES_SYSTEM_SCHEMAS.contains(value) || value.startsWith("pg_toast"));
     }
@@ -3915,6 +4042,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 InfrastructureResourceType.DATABASE, InfrastructureResourceType.SCHEMA,
                 InfrastructureResourceType.TABLE));
         map.put(InfrastructureProductType.POLARDB, map.get(InfrastructureProductType.RDS));
+        // 2026-11-29：Oracle 的 catalog=Service/SID（DATABASE），owner=SCHEMA，table=TABLE；
+        // SQL Server 的 catalog=库（DATABASE），schema=SCHEMA，table=TABLE。两者同形态。
+        map.put(InfrastructureProductType.ORACLE, map.get(InfrastructureProductType.RDS));
+        map.put(InfrastructureProductType.SQLSERVER, map.get(InfrastructureProductType.RDS));
         return Collections.unmodifiableMap(map);
     }
 

@@ -76,6 +76,22 @@ public class SafeResourceAttributeValidator {
         register(rules, InfrastructureProductType.POLARDB_POSTGRESQL, InfrastructureResourceType.SCHEMA);
         register(rules, InfrastructureProductType.POLARDB_POSTGRESQL, InfrastructureResourceType.TABLE,
                 databaseTableFields());
+        // 2026-11-29：Oracle / SQL Server 迁入枚举后必须同步放行属性——
+        // 漏一处即整批 invalidRequest（与 RABBITMQ×EXCHANGE 零字段事故同型）。
+        register(rules, InfrastructureProductType.ORACLE, InfrastructureResourceType.INSTANCE,
+                field("displayName", displayText()));
+        register(rules, InfrastructureProductType.ORACLE, InfrastructureResourceType.DATABASE,
+                field("tableCount", integer(1_000_000)));
+        register(rules, InfrastructureProductType.ORACLE, InfrastructureResourceType.SCHEMA);
+        register(rules, InfrastructureProductType.ORACLE, InfrastructureResourceType.TABLE,
+                databaseTableFields());
+        register(rules, InfrastructureProductType.SQLSERVER, InfrastructureResourceType.INSTANCE,
+                field("displayName", displayText()));
+        register(rules, InfrastructureProductType.SQLSERVER, InfrastructureResourceType.DATABASE,
+                field("tableCount", integer(1_000_000)));
+        register(rules, InfrastructureProductType.SQLSERVER, InfrastructureResourceType.SCHEMA);
+        register(rules, InfrastructureProductType.SQLSERVER, InfrastructureResourceType.TABLE,
+                databaseTableFields());
 
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),

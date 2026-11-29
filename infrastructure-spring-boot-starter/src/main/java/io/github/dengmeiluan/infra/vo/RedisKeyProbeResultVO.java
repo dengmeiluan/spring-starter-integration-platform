@@ -9,5 +9,7 @@ public class RedisKeyProbeResultVO {
     String outcome;
     String type;
     Long ttlSeconds;
+    String value;
+    boolean valueTruncated;
     String message;
 }

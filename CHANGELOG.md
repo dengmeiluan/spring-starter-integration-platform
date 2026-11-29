@@ -3,6 +3,33 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 功能（2.0.364 Oracle/SQLServer 直接引驱动 + Redis key-value 查询 · 2026-11-29）
+
+**1) Oracle / SQL Server：引包 + 方言扫描（用户裁决「这个就直接引包啊」）**
+- `pom.xml` 新增 `ojdbc8:19.8.0.0` 与 `mssql-jdbc:9.4.1.jre8`（均 Java 8 兼容、Maven Central 可达，
+  compile 随 starter 传递）。
+- 产品枚举补 `ORACLE`/`SQLSERVER`（此前只以字符串存在 → 数据面扫描器无法装配），
+  并同步：`isDatabase()`、locator category（DATABASE）、策略授权面、属性白名单、
+  DB 扫描器 `PRODUCTS`/`RESOURCE_TYPES`。
+- 方言实现：Oracle `jdbc:oracle:thin:@//host:port/service` + `ALL_TABLES`（权限中立，
+  与 PG 用 pg_class 同一判例）+ `USERENV CURRENT_SCHEMA`；SQL Server
+  `jdbc:sqlserver://host:port;databaseName=…;encrypt=false` + `sys.tables/sys.schemas` + `DB_NAME()`。
+- **诚实边界**：网络前提未满足——宿主实测三环境 1521/1433 全部 TCP 不通
+  （prod Oracle `120.24.23.219` ICMP 通但端口 8s 静默丢弃）。扫描会以
+  `SOURCE_UNREACHABLE` 如实失败，**不会伪造资源**；一旦安全组放通即出表级元数据。
+
+**2) Redis key-value 查询（用户裁决「REDIS 仅仅提供 key - value 查询即可」）**
+- string 键：在 EXISTS/TYPE/TTL 之外读取一次 GET；值经 `RedisValueMasker`
+  截断（2048 字符，界面标「已截断」）与凭据形态打码（JWT / Bearer / password|secret|
+  token|accessKey 键值）。
+- **边界未松**：仅测试域（dev/qa/uat）返回值内容；生产仍只回 EXISTS/TYPE/TTL 并在回执写明
+  口径。非 string 类型不取值（如实说明），枚举与多字段读取、写命令仍全线禁止
+  （`ScannerGuardrailTests` 钉住探针只允许单键 GET 且必须经 Masker）。
+- 抽屉新增「Key 值」行（等宽、限高 220px 内滚，只用既有设计令牌）。
+
+门禁：`RedisValueMaskerTest` 4 条、`ScannerGuardrailTests` 30 条、
+`InfrastructureDatabaseResourceScannerTest` 88 条（新增 Oracle/SQLServer 方言扫描与 URL 形态）。
+全量后端 **5170/0/0**，前端 **2678/0**。
 ### 修复（2.0.363 RabbitMQ 交换机抽屉 SOURCE_DISABLED：云托管如实面板 · 2026-11-29）
 
 - **2.0.362 让 56 个交换机入库，但点开抽屉报 `SOURCE_DISABLED`**：`exchangePanels` 只认

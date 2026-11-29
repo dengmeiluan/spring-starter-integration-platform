@@ -1176,7 +1176,9 @@ class InfrastructureDatabaseResourceScannerTest {
         assertEquals(new LinkedHashSet<>(Arrays.asList(
                 InfrastructureProductType.MYSQL, InfrastructureProductType.POLARDB_MYSQL,
                 InfrastructureProductType.POSTGRESQL, InfrastructureProductType.POLARDB_POSTGRESQL,
-                InfrastructureProductType.RDS, InfrastructureProductType.POLARDB)), scanner.productTypes());
+                InfrastructureProductType.RDS, InfrastructureProductType.POLARDB,
+                InfrastructureProductType.ORACLE, InfrastructureProductType.SQLSERVER)),
+                scanner.productTypes());
     }
 
     @Test
@@ -2915,6 +2917,95 @@ class InfrastructureDatabaseResourceScannerTest {
 
     private static InfrastructureSource mysqlSource() {
         return source(InfrastructureProviderType.NACOS, InfrastructureProductType.MYSQL);
+    }
+
+    /**
+     * 2026-11-29：Oracle / SQL Server 走同一 DB 扫描链（方言分派）。
+     * 锁两件事：目录/表来自权限中立系统表；表行必须真实入库。
+     */
+    @org.junit.jupiter.api.Test
+    void oracleScanEnumeratesTablesFromAllTables() throws Exception {
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        Statement schema = mock(Statement.class);
+        Statement tables = mock(Statement.class);
+        // rows() 内部会 mock(ResultSet)，不能在 thenReturn 参数里内联调用（Mockito 禁止嵌套桩）
+        ResultSet oracleSchemaRows = rows(new String[][]{{"DMETL"}});
+        ResultSet oracleTableRows = rows(new String[][]{{"DMETL", "ORDERS"}, {"DMETL", "POSITIONS"}});
+        when(schema.executeQuery(InfrastructureDatabaseResourceScanner.ORACLE_CURRENT_SCHEMA_SQL))
+                .thenReturn(oracleSchemaRows);
+        when(tables.executeQuery(InfrastructureDatabaseResourceScanner.ORACLE_TABLES_SQL))
+                .thenReturn(oracleTableRows);
+        when(connection.createStatement()).thenReturn(schema, tables);
+        InfrastructureSource oracle = source(InfrastructureProviderType.NACOS,
+                InfrastructureProductType.ORACLE);
+        resolver.resolved = resolved(oracle,
+                "jdbc:oracle:thin:@//db.test:1521/ORCL", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), connection);
+
+        InfrastructureScanBatch batch = scanner.scan(oracle,
+                EnumSet.of(InfrastructureResourceType.DATABASE, InfrastructureResourceType.TABLE));
+
+        assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus());
+        assertEquals(4, batch.getResources().size(), "INSTANCE + DATABASE + 2 TABLE");
+        assertEquals("DMETL", batch.getResources().get(1).getResourceName());
+        assertEquals("ORDERS", batch.getResources().get(2).getResourceName());
+        assertEquals("POSITIONS", batch.getResources().get(3).getResourceName());
+        verify(tables).executeQuery(InfrastructureDatabaseResourceScanner.ORACLE_TABLES_SQL);
+        verify(connection).close();
+    }
+
+    @org.junit.jupiter.api.Test
+    void sqlServerScanEnumeratesTablesFromSysTables() throws Exception {
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        Statement database = mock(Statement.class);
+        Statement tables = mock(Statement.class);
+        ResultSet sqlServerDbRows = rows(new String[][]{{"etl_qa"}});
+        ResultSet sqlServerTableRows = rows(new String[][]{{"dbo", "T_ORDER"}, {"dbo", "T_TRADE"}});
+        when(database.executeQuery(InfrastructureDatabaseResourceScanner.SQLSERVER_CURRENT_DATABASE_SQL))
+                .thenReturn(sqlServerDbRows);
+        when(tables.executeQuery(InfrastructureDatabaseResourceScanner.SQLSERVER_TABLES_SQL))
+                .thenReturn(sqlServerTableRows);
+        when(connection.createStatement()).thenReturn(database, tables);
+        InfrastructureSource sqlServer = source(InfrastructureProviderType.NACOS,
+                InfrastructureProductType.SQLSERVER);
+        resolver.resolved = resolved(sqlServer,
+                "jdbc:sqlserver://db.test:1433;databaseName=etl_qa", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), connection);
+
+        InfrastructureScanBatch batch = scanner.scan(sqlServer,
+                EnumSet.of(InfrastructureResourceType.DATABASE, InfrastructureResourceType.TABLE));
+
+        assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus());
+        assertEquals(4, batch.getResources().size(), "INSTANCE + DATABASE + 2 TABLE");
+        assertEquals("etl_qa", batch.getResources().get(1).getResourceName());
+        assertEquals("T_ORDER", batch.getResources().get(2).getResourceName());
+        verify(tables).executeQuery(InfrastructureDatabaseResourceScanner.SQLSERVER_TABLES_SQL);
+        verify(connection).close();
+    }
+
+    /** 方言 URL 形态门禁：Oracle thin @//service、SQL Server ;databaseName=。 */
+    @org.junit.jupiter.api.Test
+    void dialectJdbcUrlsCarryServiceAndDatabase() throws Exception {
+        InfrastructureDatabaseResourceScanner instance = scanner(new RecordingResolver(),
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), null);
+        java.lang.reflect.Method m = InfrastructureDatabaseResourceScanner.class
+                .getDeclaredMethod("jdbcUrl", InfrastructureProductType.class,
+                        String.class, String.class);
+        m.setAccessible(true);
+        assertEquals("jdbc:oracle:thin:@//10.0.0.1:1521/ORCL",
+                m.invoke(instance, InfrastructureProductType.ORACLE, "10.0.0.1:1521", "ORCL"));
+        assertEquals("jdbc:oracle:thin:@//10.0.0.1:1521/ORCL",
+                m.invoke(instance, InfrastructureProductType.ORACLE, "10.0.0.1:1521", null),
+                "缺省 service 不得留空路径");
+        String sqlServer = (String) m.invoke(instance, InfrastructureProductType.SQLSERVER,
+                "10.0.0.2:1433", "etl");
+        assertTrue(sqlServer.startsWith("jdbc:sqlserver://10.0.0.2:1433;databaseName=etl"),
+                "SQL Server URL 必须带 databaseName: " + sqlServer);
+        assertTrue(sqlServer.contains("encrypt=false"), "自签证书环境需 encrypt=false");
     }
 
     private static InfrastructureSource postgresSource() {

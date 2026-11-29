@@ -345,8 +345,26 @@ public final class ScannerGuardrailTests {
             String source = new String(Files.readAllBytes(Paths.get(
                     "src/main/java/io/github/dengmeiluan/infra/core/InfrastructureRedisKeyProbeService.java")),
                     StandardCharsets.UTF_8);
+            // 2026-11-29 契约变更：GET 下移到 Inspector（测试域 key-value 查询），
+            // 服务层本身仍不得直连 Redis 命令；枚举/配置类命令全线禁止。
             assertFalse(Pattern.compile("\\b(?:KEYS|SCAN|GET|CONFIG)\\b").matcher(source).find(),
                     "service must not invoke dangerous Redis commands");
+        }
+
+        /**
+         * 2026-11-29：key-value 查询放开后，探针实现只允许单键 GET；
+         * 枚举、多字段读取与写命令仍全线禁止，且取值必须经 RedisValueMasker。
+         */
+        @Test
+        void redisProbeAllowsOnlySingleKeyGetAndMasksValues() throws IOException {
+            String source = new String(Files.readAllBytes(Paths.get(
+                    "src/main/java/io/github/dengmeiluan/infra/core/"
+                            + "InfrastructureLettuceRedisReadOnlyProbe.java")), StandardCharsets.UTF_8);
+            assertFalse(Pattern.compile("\\b(?:KEYS|SCAN|HGETALL|LRANGE|ZRANGE|SMEMBERS|XREAD|CONFIG|FLUSHALL|DEL)\\b")
+                            .matcher(source).find(),
+                    "probe must not enumerate, multi-read or write");
+            assertTrue(source.contains("commands.get("), "string 取值必须走单键 GET");
+            assertTrue(source.contains("RedisValueMasker"), "取值必须经 RedisValueMasker 截断/打码");
         }
 
         @Test

@@ -639,6 +639,10 @@ public class InfrastructureResourceCatalogServiceImpl
             case POLARDB_MYSQL:
             case POSTGRESQL:
             case POLARDB_POSTGRESQL:
+            // 2026-11-29：Oracle / SQL Server 迁入枚举后同属数据库类目，
+            // 否则落 default 抛 invalidRequest → 扫描结果永远入不了库。
+            case ORACLE:
+            case SQLSERVER:
                 return "DATABASE";
             case REDIS:
                 return "CACHE";

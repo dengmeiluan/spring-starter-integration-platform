@@ -19,7 +19,7 @@
     <!-- 目录名 = artifactId；版本形态 x.y.z.RELEASE（沿用本仓历史版本形态）。 -->
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.363.RELEASE</version>
+    <version>2.0.364.RELEASE</version>
     <packaging>jar</packaging>
     <name>infrastructure-spring-boot-starter</name>
     <description>基础设施连接中心与资源目录 starter（console 内嵌）</description>
@@ -127,6 +127,20 @@
             <artifactId>kafka-clients</artifactId>
             <version>3.1.2</version>
             <scope>provided</scope>
+        </dependency>
+        <!-- 2026-11-29：Oracle / SQL Server 元数据扫描直接引 JDBC 驱动（用户裁决「直接引包」）。
+             宿主通常不带这两种驱动，故 compile 随 starter 传递；两者均 Java 8 兼容、Maven Central 可达。
+             注意：驱动只解决协议层——若目标端口被安全组丢弃（生产实测 1521/1433 超时），
+             扫描仍会以 SOURCE_UNREACHABLE 如实失败，不会伪造资源。 -->
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc8</artifactId>
+            <version>19.8.0.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.microsoft.sqlserver</groupId>
+            <artifactId>mssql-jdbc</artifactId>
+            <version>9.4.1.jre8</version>
         </dependency>
 
         <!-- ===== Task 3 迁入代码依赖缺口补齐（C2 规程：宿主必带栈一律 provided；版本=worktree backend mvn -o dependency:list 实证仲裁值） ===== -->

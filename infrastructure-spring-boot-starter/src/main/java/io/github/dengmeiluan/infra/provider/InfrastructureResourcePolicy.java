@@ -63,7 +63,11 @@ public class InfrastructureResourcePolicy {
                     // 扫描器装配了也永远不会被派发（/options.productTypes 只回 10 项，
                     // /sources 无 OSS 源），表现为「资源恒 null」。可达性由端点探针验证，
                     // 资源层只产 INSTANCE（桶）。
-                    InfrastructureProductType.OSS));
+                    InfrastructureProductType.OSS,
+                    // 2026-11-29：Oracle / SQL Server 迁入枚举后必须同时进授权面——
+                    // 否则与 OSS 事故同型：连接在目录里可见，却没有任何允许位置，扫描器永不派发。
+                    InfrastructureProductType.ORACLE,
+                    InfrastructureProductType.SQLSERVER));
 
     private final InfrastructureModuleProperties properties;
     private final InfrastructureSelfHostedRocketMqProperties selfHostedProperties;

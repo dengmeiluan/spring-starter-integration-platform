@@ -18,12 +18,18 @@ public enum InfrastructureProductType {
     // 2026-11-29：对象存储（阿里云 OSS / 腾讯 COS）。此前只在能力注册表里以字符串
     // 存在，枚举缺失导致无法接入扫描器——六条 OSS 连接资源恒 null。
     OSS,
+    // 2026-11-29：Oracle / SQL Server（用户裁决「直接引包」）。此前只以字符串存在于
+    // 连接解析与端点验证器，枚举缺失使数据面扫描器无法装配——两条产品资源恒 null。
+    // 迁移到枚举后走同一套数据库方言扫描链（jdbc + 系统目录表）。
+    ORACLE,
+    SQLSERVER,
     NACOS;
 
     public boolean isDatabase() {
         return this == MYSQL || this == POSTGRESQL
                 || this == POLARDB_MYSQL || this == POLARDB_POSTGRESQL
-                || this == RDS || this == POLARDB;
+                || this == RDS || this == POLARDB
+                || this == ORACLE || this == SQLSERVER;
     }
 
     /**

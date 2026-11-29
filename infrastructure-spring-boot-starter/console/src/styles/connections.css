@@ -1266,6 +1266,24 @@
   gap: 8px;
 }
 
+/* 2026-11-29：string 键取值展示（测试域 key-value 查询）。等宽 + 限高内滚——
+   长 value 不得把抽屉撑开或挤出可视区；值本身已由服务端截断/打码。
+   样式只走既有令牌（--qh-mono / --qh-bg-code / --infra-radius-md /
+   --infra-type-*/ ），不新增 CSS 变量、不写裸圆角与裸字号。 */
+.infra-redis-value {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-bg-code);
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-muted);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .connection-field-copy-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,7 +1,11 @@
 package io.github.dengmeiluan.infra.core;
 
 /**
- * Raw outcome of a single O(1) key inspection on a Redis database.
+ * Raw outcome of a single key inspection on a Redis database.
+ *
+ * <p>2026-11-29（用户裁决「REDIS 仅仅提供 key-value 查询即可」）：在 EXISTS/TYPE/TTL
+ * 之外增加 {@code value}——仅 string 类型按键读取一次，供测试域 key-value 查询使用。
+ * 值由探针侧截断与凭据形态打码（{@link RedisValueMasker}），本类只承载结果。</p>
  */
 public final class RedisKeyInspection {
 
@@ -9,16 +13,22 @@ public final class RedisKeyInspection {
     private final String type;
     private final Long ttlSeconds;
     private final String message;
+    private final String value;
+    private final boolean valueTruncated;
 
     private RedisKeyInspection(
             RedisKeyProbeOutcome outcome,
             String type,
             Long ttlSeconds,
-            String message) {
+            String message,
+            String value,
+            boolean valueTruncated) {
         this.outcome = outcome;
         this.type = type;
         this.ttlSeconds = ttlSeconds;
         this.message = message;
+        this.value = value;
+        this.valueTruncated = valueTruncated;
     }
 
     public static Builder outcome(RedisKeyProbeOutcome outcome) {
@@ -44,11 +54,23 @@ public final class RedisKeyInspection {
         return message;
     }
 
+    /** string 类型的键值（已截断/打码）；非 string 或未读取时为 null。 */
+    public String getValue() {
+        return value;
+    }
+
+    /** 值是否因超出上限被截断（true 时界面必须显式提示「已截断」）。 */
+    public boolean isValueTruncated() {
+        return valueTruncated;
+    }
+
     public static final class Builder {
         private final RedisKeyProbeOutcome outcome;
         private String type;
         private Long ttlSeconds;
         private String message;
+        private String value;
+        private boolean valueTruncated;
 
         private Builder(RedisKeyProbeOutcome outcome) {
             this.outcome = outcome;
@@ -69,8 +91,14 @@ public final class RedisKeyInspection {
             return this;
         }
 
+        public Builder value(String value, boolean truncated) {
+            this.value = value;
+            this.valueTruncated = truncated;
+            return this;
+        }
+
         public RedisKeyInspection build() {
-            return new RedisKeyInspection(outcome, type, ttlSeconds, message);
+            return new RedisKeyInspection(outcome, type, ttlSeconds, message, value, valueTruncated);
         }
     }
 }

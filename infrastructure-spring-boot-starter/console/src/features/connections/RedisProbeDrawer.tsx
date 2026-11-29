@@ -66,7 +66,7 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
             <Alert
               type="info"
               showIcon
-              title="仅测试环境（dev/qa/uat）连接支持探活；仅执行 EXISTS/TYPE/TTL 只读检查，不枚举 Key、不读取值内容。"
+              title="测试环境（dev/qa/uat）：EXISTS/TYPE/TTL + string 键取值（值经截断与凭据打码）；不枚举 Key。生产环境仍只做 EXISTS/TYPE/TTL，不返回值内容。"
             />
             {probeTarget ? (
               <Typography.Text type="secondary">
@@ -136,6 +136,21 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
                   {probeResult?.type ? <div><dt>Key 类型</dt><dd><code>{probeResult.type}</code></dd></div> : null}
                   {probeResult?.ttlSeconds != null ? (
                     <div><dt>TTL</dt><dd>{Number(probeResult.ttlSeconds) < 0 ? '永久' : `剩余 ${Number(probeResult.ttlSeconds).toLocaleString()} 秒`}</dd></div>
+                  ) : null}
+                  {/* 2026-11-29：string 键展示取值（测试域）。值已在服务端截断/打码，
+                      这里只如实标注是否截断，不再做二次加工。 */}
+                  {probeResult?.value !== undefined && probeResult?.value !== null ? (
+                    <div>
+                      <dt>{probeResult?.valueTruncated ? 'Key 值（已截断）' : 'Key 值'}</dt>
+                      <dd>
+                        <pre className="infra-redis-value" aria-label="Key 值">{String(probeResult.value)}</pre>
+                      </dd>
+                    </div>
+                  ) : (probeResult?.type && String(probeResult.type).toLowerCase() !== 'string') ? (
+                    <div>
+                      <dt>Key 值</dt>
+                      <dd>非 string 类型（{String(probeResult.type)}）：本轮仅提供 string 键的 key-value 查询</dd>
+                    </div>
                   ) : null}
                   <div>
                     <dt>耗时（端到端）</dt>

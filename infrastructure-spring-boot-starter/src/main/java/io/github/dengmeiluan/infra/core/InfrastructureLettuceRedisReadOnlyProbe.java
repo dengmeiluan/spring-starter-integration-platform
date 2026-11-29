@@ -71,10 +71,19 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             String type = session.commands.type(key);
             long ttl = session.commands.ttl(key);
             Long ttlSeconds = ttl < 0L ? null : Long.valueOf(ttl);
-            return RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND)
+            RedisKeyInspection.Builder inspection = RedisKeyInspection
+                    .outcome(RedisKeyProbeOutcome.FOUND)
                     .type(type)
-                    .ttlSeconds(ttlSeconds)
-                    .build();
+                    .ttlSeconds(ttlSeconds);
+            // 2026-11-29（用户裁决「REDIS 仅仅提供 key-value 查询即可」）：string 键读一次值，
+            // 按 RedisValueMasker 截断/打码。非 string 不给 value——单键多字段读取不在本轮范围，
+            // 如实缺席好过返回半截结构让人误读。
+            if ("string".equalsIgnoreCase(type)) {
+                String raw = session.commands.get(key);
+                RedisValueMasker.Masked masked = RedisValueMasker.mask(raw);
+                inspection.value(masked.getValue(), masked.isTruncated());
+            }
+            return inspection.build();
         } catch (RedisCommandExecutionException exception) {
             return commandInspectionFailure(exception);
         } catch (RuntimeException exception) {

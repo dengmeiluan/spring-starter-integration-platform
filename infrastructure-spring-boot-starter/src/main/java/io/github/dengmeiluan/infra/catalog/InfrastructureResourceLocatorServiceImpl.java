@@ -4241,7 +4241,11 @@ public class InfrastructureResourceLocatorServiceImpl
         return productType == InfrastructureProductType.MYSQL
                 || productType == InfrastructureProductType.POLARDB_MYSQL
                 || productType == InfrastructureProductType.POSTGRESQL
-                || productType == InfrastructureProductType.POLARDB_POSTGRESQL;
+                || productType == InfrastructureProductType.POLARDB_POSTGRESQL
+                // 2026-11-29：Oracle/SQL Server 的连接 category 同为 DATABASE；
+                // locator 反推与写入端 digest 必须同源，否则恒 sourceDisabled。
+                || productType == InfrastructureProductType.ORACLE
+                || productType == InfrastructureProductType.SQLSERVER;
     }
 
     /**

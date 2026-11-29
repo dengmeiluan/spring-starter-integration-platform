@@ -124,9 +124,13 @@ public final class ReadOnlyProbeTests {
             assertEquals(1, inspector.calls, "生产只读探针必须真的走到网络边界");
             assertEquals("string", result.getType());
             assertEquals(Long.valueOf(120L), result.getTtlSeconds());
-            // 回执必须自述口径，避免调用方误以为拿到了生产数据内容
-            assertTrue(result.getMessage() != null && result.getMessage().contains("不读取键值内容"),
-                    "生产回执必须写明「不读取键值内容」，实际：" + result.getMessage());
+            // 回执必须自述口径，避免调用方误以为拿到了生产数据内容。
+            // 2026-11-29：测试域开放 key-value 查询后，生产口径改为「取值查询只在测试域开放」。
+            assertTrue(result.getMessage() != null
+                            && (result.getMessage().contains("不读取键值内容")
+                            || result.getMessage().contains("取值查询只在测试域")),
+                    "生产回执必须写明不返回值内容，实际：" + result.getMessage());
+            assertNull(result.getValue(), "生产环境不得回传值内容");
         }
 
         @Test

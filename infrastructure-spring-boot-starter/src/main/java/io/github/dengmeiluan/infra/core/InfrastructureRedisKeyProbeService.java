@@ -33,9 +33,9 @@ public class InfrastructureRedisKeyProbeService {
     private final RedisKeyInspector inspector;
     private final Clock clock;
 
-    /** 生产只读探针的口径说明（回执可见；值永不读取）。 */
+    /** 生产回执口径：只读探针不给值内容（测试域才开放 key-value 查询）。 */
     private static final String PRODUCTION_READ_ONLY_NOTE =
-            "生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容";
+            "生产只读探测：仅 EXISTS/TYPE/TTL；取值查询只在测试域（dev/qa/uat）开放";
 
     public InfrastructureRedisKeyProbeService(
             InfrastructureConnectionSnapshotCache cache,
@@ -110,14 +110,17 @@ public class InfrastructureRedisKeyProbeService {
         boolean production = isProductionEnvironment(environment);
         RedisKeyProbeResult probed = resolver.withResolvedConnection(source, resolved ->
                 probeResolved(connectionId, key, resolved));
-        if (!production || probed == null) {
+        if (probed == null) {
+            return null;
+        }
+        if (!production) {
+            // 测试域（dev/qa/uat）：key-value 查询开放，值为 string 键的（已打码/截断）实际内容。
             return probed;
         }
-        // 2026-11-24：生产环境放行**只读**探针（用户实问「这个 redis-key 在生产是否存在」）。
-        // 底线不变：Inspector 契约只发 EXISTS/TYPE/TTL，**从不读值**（接口 javadoc +
-        // 守卫测试双钉）。回执把口径写明，避免调用方误以为拿到了生产数据内容。
+        // 生产：维持原边界——不回传值内容，仅给 key 是否存在及类型/TTL；
+        // 回执写明口径，避免调用方误以为「查不到值」是键为空。
         return new RedisKeyProbeResult(probed.getConnectionId(), probed.getKey(),
-                probed.getOutcome(), probed.getType(), probed.getTtlSeconds(),
+                probed.getOutcome(), probed.getType(), probed.getTtlSeconds(), null, false,
                 appendNote(probed.getMessage(), PRODUCTION_READ_ONLY_NOTE));
     }
 
@@ -160,9 +163,9 @@ public class InfrastructureRedisKeyProbeService {
             String connectionId,
             String key,
             RedisKeyInspection inspection) {
-        return result(connectionId, key, inspection.getOutcome(),
-                inspection.getType(), inspection.getTtlSeconds(),
-                inspection.getMessage());
+        return new RedisKeyProbeResult(connectionId, key, inspection.getOutcome(),
+                inspection.getType(), inspection.getTtlSeconds(), inspection.getValue(),
+                inspection.isValueTruncated(), inspection.getMessage());
     }
 
     /** 持久快照里的连接行环境（冷启动回退；任何读失败都按「不可得」处理）。 */
@@ -208,7 +211,8 @@ public class InfrastructureRedisKeyProbeService {
             String type,
             Long ttlSeconds,
             String message) {
-        return new RedisKeyProbeResult(connectionId, key, outcome, type, ttlSeconds, message);
+        return new RedisKeyProbeResult(connectionId, key, outcome, type, ttlSeconds,
+                null, false, message);
     }
 
     private static int parseInt(String value, int min, int max) {

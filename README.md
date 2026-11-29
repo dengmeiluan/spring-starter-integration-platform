@@ -76,7 +76,7 @@ npm run design-review:sheet           # 拼成一张可整屏浏览的大图 + �
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.363.RELEASE</version>
+    <version>2.0.364.RELEASE</version>
 </dependency>
 ```
 
@@ -106,7 +106,7 @@ infrastructure:
 
 | 目录 | 坐标 | 状态 |
 |---|---|---|
-| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.363.RELEASE` | 在用 |
+| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.364.RELEASE` | 在用 |
 
 **结构约定：并列目录、互不引用。** 仓根没有 Maven pom，每个 starter 一个顶层目录、
 各自的 pom 直接继承 `org.springframework.boot:spring-boot-starter-parent`（**从 Maven Central 解析**）。
