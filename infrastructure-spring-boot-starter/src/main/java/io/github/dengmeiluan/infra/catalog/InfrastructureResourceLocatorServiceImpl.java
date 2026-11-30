@@ -4339,6 +4339,13 @@ public class InfrastructureResourceLocatorServiceImpl
             if (location.isConnectionDataIds()) {
                 continue;
             }
+            // 2026-11-30：云「纳管全部实例」通配坐标（instanceId=null）没有单一 sourceKey——
+            // 拼键会在 validateSource(require instanceId) 处抛 INVALID_REQUEST，把只读
+            // /options 整条打成 400（生产实证）。通配来源由 resolveAuthorizedSourceKeys
+            // 的 wildcard 分支解析，这里跳过。
+            if (cloudWildcard(location)) {
+                continue;
+            }
             InfrastructureSource source = source(location);
             result.add(keyFactory.sourceKey(source));
         }

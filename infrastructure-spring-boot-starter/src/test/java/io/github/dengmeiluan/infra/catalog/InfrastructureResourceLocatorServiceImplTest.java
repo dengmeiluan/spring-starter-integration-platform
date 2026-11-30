@@ -2517,6 +2517,32 @@ class InfrastructureResourceLocatorServiceImplTest {
     }
 
     @Test
+    void optionsToleratesCloudWildcardLocationWithoutInstanceId() {
+        // 2026-11-30 生产：TENCENT 纳管全部实例（instanceId=null）的通配 location，
+        // 会让 sourceKeys() 在 keyFactory 校验处抛 INVALID_REQUEST → 整个 /options 400。
+        InfrastructureAllowedLocation wildcard = InfrastructureAllowedLocation.builder()
+                .providerType(InfrastructureProviderType.TENCENT)
+                .environment("prod")
+                .regionId("ap-shanghai")
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("tencent-prod-rocketmq")
+                .instanceId(null)
+                .allowedResourceTypes(Collections.singleton(
+                        InfrastructureResourceType.INSTANCE))
+                .build();
+        when(policy.allowedCatalogScope(eq(VIEW),
+                eq(InfrastructureCatalogAction.OPTIONS), anySet()))
+                .thenReturn(Collections.singletonList(wildcard));
+        when(catalogMapper.selectAuthorizedSourceKeysForWildcard(
+                eq(InfrastructureCatalogOrigin.REAL), anyList()))
+                .thenReturn(Collections.emptyList());
+
+        InfrastructureResourceOptionsVO view = service.options(VIEW);
+
+        assertNotNull(view, "通配坐标必须被容忍，不能把只读 options 打成 400");
+    }
+
+    @Test
     void optionsFacetsCacheHitIssuesNoQueriesForSameAllowedScope() {
         InfrastructureAllowedLocation allowed = allowed(
                 InfrastructureProviderType.ALIYUN, "uat",
