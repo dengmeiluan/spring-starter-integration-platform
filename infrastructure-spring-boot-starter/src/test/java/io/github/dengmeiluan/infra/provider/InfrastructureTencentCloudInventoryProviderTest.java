@@ -185,6 +185,41 @@ class InfrastructureTencentCloudInventoryProviderTest {
     }
 
     @Test
+    void kafkaGroupSubscriptionsFindSubscribedInfoBesideTopicList() {
+        // 2026-11-30：TopicList 与 GroupList 同级的响应里，按 ConsumerGroup 取名会先落到
+        // TopicList 元素 → SubscribedInfo 永远找不到（订阅 Topic 子表恒空）。
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        Map<String, Object> subscribed = new LinkedHashMap<String, Object>();
+        subscribed.put("TopicName", "datasync_plus-topic");
+        subscribed.put("TopicId", "inter-topic-x");
+        subscribed.put("Partition", Collections.singletonList(0));
+        Map<String, Object> group = new LinkedHashMap<String, Object>();
+        group.put("ConsumerGroupName", "g1");
+        group.put("SubscribedInfo", Collections.singletonList(subscribed));
+        Map<String, Object> topicList = new LinkedHashMap<String, Object>();
+        topicList.put("TopicId", "inter-topic-x");
+        topicList.put("TopicName", "datasync_plus-topic");
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("TopicList", Collections.singletonList(topicList));
+        result.put("GroupList", Collections.singletonList(group));
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("Result", result);
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("Response", response);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("available", Boolean.TRUE);
+        out.put("result", body);
+        when(cloud.query(eq("tencent"), eq("CKAFKA"), eq("consumer-detail"), anyMap()))
+                .thenReturn(out);
+
+        InfrastructureTencentCloudReader reader = new InfrastructureTencentCloudReader(cloud);
+        List<Map<String, String>> rows =
+                reader.listKafkaGroupSubscriptions("prod", "ap-shanghai", "ckafka-1", "g1");
+        assertEquals(1, rows.size());
+        assertEquals("datasync_plus-topic", rows.get(0).get("TopicName"));
+    }
+
+    @Test
     void wildcardRegistrationAllowsEveryTencentInstance() {
         // 与 ALIYUN 同语义：instance-ids 空 = 全部实例（生产配置即空）。
         InfrastructureModuleProperties properties = props();

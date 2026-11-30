@@ -120,8 +120,9 @@ public class InfrastructureTencentCloudReader {
             return Collections.emptyList();
         }
         JsonNode data = detailNode(product, response);
-        data = pickDetailItem(product, operation, data, paramValue,
-                "TOPIC".equals(arrayName) ? "Topic" : "ConsumerGroup");
+        // 不要先 pickDetailItem：CKAFKA 的 TopicList 与 GroupList 同级，按 "ConsumerGroup"
+        // 取名会先命中 TopicList 元素，SubscribedInfo 就永远找不到（2026-11-30 实测）。
+        // findArray 自己会沿 Result/GroupList 下钻。
         JsonNode found = findArray(data, arrayName);
         if (found == null || !found.isArray()) {
             return Collections.emptyList();
