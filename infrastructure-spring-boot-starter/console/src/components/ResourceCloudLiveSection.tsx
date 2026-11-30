@@ -570,11 +570,65 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setChildPage(1);
     try {
       const body = await run({ operation: 'topic-detail' });
-      if (body) setDetail(body);
+      if (body) {
+        if (body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+          // 2026-11-30 同款回落：Topic 位置只记 Nacos（mse-*）时，云实例上查不到，
+          // 但自建 RocketMQ 集群有路由/配置/订阅组——按同一命名空间回落元信息面板。
+          const fallback = await loadSelfHostedTopic();
+          if (fallback) {
+            setError(null);
+            setHint(null);
+            setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+            setLastAt(new Date().toLocaleTimeString());
+            setDetail(fallback);
+            return;
+          }
+        }
+        setDetail(body);
+      }
     } finally {
       setDetailLoading(false);
     }
-  }, [run]);
+  }, [run, loadSelfHostedTopic]);
+
+  /**
+   * Topic 的自建集群回落（2026-11-30）：云实例上无承载时，用同一 Nacos 命名空间的
+   * 只读 admin 面板（topic 元信息 + 路由 + 关联消费组）填卡片，不再只报「未定位到」。
+   */
+  const loadSelfHostedTopic = useCallback(async (): Promise<Record<string, unknown> | null> => {
+    try {
+      const panels = await getInfrastructureResourcePanels(resourceKey, environment);
+      const sections = (panels?.sections || []).filter(Boolean);
+      const sectionOf = (key: string) => sections.find((s) => s.key === key);
+      const topicInfo: Record<string, unknown> = {};
+      (sectionOf('topic')?.entries || []).forEach((entry) => {
+        if (entry?.label) topicInfo[entry.label] = entry.value;
+      });
+      const groups = sectionOf('groups');
+      const columns = (groups?.columns || []) as string[];
+      const columnIndex = (name: string) => columns.findIndex((c) => String(c).includes(name));
+      const subscriptions = (groups?.rows || []).map((row) => ({
+        ConsumerGroup: row?.[columnIndex('消费组')] ?? row?.[0] ?? '',
+        ConsumerLag: row?.[columnIndex('堆积')] ?? row?.[3] ?? '',
+        LastUpdateTime: row?.[columnIndex('时间')] ?? row?.[4] ?? '',
+        Tps: row?.[columnIndex('TPS')] ?? row?.[5] ?? '',
+      })).filter((row) => row.ConsumerGroup);
+      if (!Object.keys(topicInfo).length && !subscriptions.length) return null;
+      return {
+        available: true,
+        product: 'SELF_HOSTED',
+        location: { providerType: 'NACOS', resolvedBy: 'self-hosted-admin' },
+        view: {
+          ...(Object.keys(topicInfo).length ? { topicInfo } : {}),
+          subscriptions,
+          subscriptionsNote: '云实例上无此 Topic 的承载位置：已按 Nacos 命名空间从自建 RocketMQ 集群读取元信息与订阅组',
+          membersSource: 'self-hosted-admin',
+        },
+      };
+    } catch {
+      return null;
+    }
+  }, [resourceKey, environment]);
 
   const loadGroupDetail = useCallback(async (group: string) => {
     setDetailLoading(true);

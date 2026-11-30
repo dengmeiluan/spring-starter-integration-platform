@@ -51,6 +51,13 @@ test('云上无承载时回落自建 RocketMQ 在线客户端（不把配置声�
   assert.match(source, /self-hosted-admin/, '成员来源未如实标注');
 });
 
+test('Topic 侧同样回落自建 RocketMQ（云上无承载不等于没元信息）', () => {
+  assert.match(source, /body\.code === 'CLOUD_TOPIC_LOCATE_FAILED'[\s\S]{0,200}loadSelfHostedTopic/,
+    'Topic 定位失败时未回落自建集群');
+  assert.match(source, /sectionOf\('topic'\)/, '未取 Topic 元信息段');
+  assert.match(source, /sectionOf\('groups'\)/, '未取关联消费组段');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');

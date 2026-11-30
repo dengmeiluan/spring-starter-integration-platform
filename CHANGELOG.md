@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.417 TOPIC 侧同样回落自建 RocketMQ · 2026-11-30）
+
+- 2.0.416 只给消费组接了「云上无承载 → 自建集群」回落；TOPIC 仍只报未定位到。
+  现在 `topic-detail` 返回 `CLOUD_TOPIC_LOCATE_FAILED` 时，同样按 Nacos 命名空间回落
+  `detail-panels`：Topic 元信息（队列数/权限/顺序）+ 关联消费组（堆积/位点/TPS）并入卡片，
+  卡头「自建 RocketMQ · 按 Nacos 命名空间读取」。
+- 生产实测样本：`QUICKFIXJ_BROKER_SIX_TIER_QUOTE`、`aigc-task`（各 1 组）、
+  `analytics_i_org_login`（2 组）在自建集群有订阅组与位点。
+- 测试：控制台契约 +1（topic 回落 + 两个 section）；控制台 2695/2694 pass。
+
 ### 新增（2.0.416 云上无承载时回落自建 RocketMQ 在线客户端 · 2026-11-30）
 
 - 生产实报的 mse-only 组（位置只记 Nacos `mse-*`）在云 MQ 实例上确实没有承载——50 个样本
