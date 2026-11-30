@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.408 选择云位置后立即重取 · 2026-11-30）
+
+- 2.0.407 在 Segmented onChange 里 `setChosenLocation` 后立刻调用 `loadGroups()`：
+  callback 闭包仍是旧 chosenLocation，首次重取不带 environment/provider，界面停在歧义态。
+  改为「chosenLocation 变化 → effect 触发 loadGroups」，在状态提交后的渲染里取数；
+  浏览器实测选择「prod · 阿里云」后请求带 environment=prod&provider=aliyun 并出订阅 Topic。
+
 ### 修复（2.0.407 未带 environment 时也禁止默认取第一个云位置 · 2026-11-30）
 
 - 2.0.406 的歧义判定只在 environment 非空时生效；抽屉未选环境时 `environment` 为空，

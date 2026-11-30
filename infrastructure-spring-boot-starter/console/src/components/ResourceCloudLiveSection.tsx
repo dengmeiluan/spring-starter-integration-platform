@@ -443,6 +443,13 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [run]);
 
+  // 选中云位置后按「环境+厂商」重取：必须在状态提交后的渲染里调用 loadGroups——
+  // 在 onChange 里 setState 后立刻调 loadGroups 会闭包到旧 chosenLocation（实测仍不带参数）。
+  useEffect(() => {
+    if (!chosenLocation) return;
+    void loadGroups();
+  }, [chosenLocation, loadGroups]);
+
   useEffect(() => {
     if (!supported || !active) return;
     void loadGroups();
@@ -608,7 +615,6 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
                   environment: candidate.environment ? String(candidate.environment) : undefined,
                   providerType: candidate.providerType ? String(candidate.providerType) : undefined,
                 });
-                void loadGroups();
               }
             }}
           />

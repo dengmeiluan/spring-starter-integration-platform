@@ -20,7 +20,7 @@ test('多云同环境必须渲染 provider 选择器且不默认猜云', () => {
   assert.match(source, /environment: chosenLocation\?\.environment \|\| environment/, '未把所选环境透传到实时请求');
   assert.match(source, /locationCandidates\.length > 1/, '未按候选数量显示云位置选择器');
   assert.match(source, /setChosenLocation\(\{/, '选择云位置后未写入环境+厂商');
-  assert.match(source, /void loadGroups\(\);/, '切换云位置后未重取（沿用旧云数据）');
+  assert.match(source, /if \(!chosenLocation\) return;[\s\S]{0,80}void loadGroups\(\);/, '切换云位置后未在状态提交后重取');
 });
 
 test('provider 必须透传到实时请求与队列指标请求', () => {
