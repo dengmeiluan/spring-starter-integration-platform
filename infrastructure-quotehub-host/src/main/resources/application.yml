@@ -1,0 +1,274 @@
+# ============================================================================
+# QuoteHub infrastructure 独立生产宿主
+# ----------------------------------------------------------------------------
+# 设计口径：
+#   1) 只放「配置键 + 环境变量占位符」，真实地址/账号/口令一律由部署环境注入，
+#      仓库里不出现任何明文凭据；
+#   2) 与 QuoteHub 主站 application.yml 的 infrastructure 段保持同键同名，
+#      主站移除 starter 依赖后，这段配置可以原样搬过来，不需要重新设计；
+#   3) 两套数据源：spring.datasource.* = QuoteHub MySQL（审计/权限/MCP 密钥），
+#      infrastructure.datasource.* = infrastructure PG（连接中心/资源目录）。
+# ============================================================================
+server:
+  port: ${QUOTEHUB_INFRA_PORT:7791}
+  servlet:
+    context-path: /quotehub/infra
+  compression:
+    enabled: true
+    mime-types: text/html,text/css,application/javascript,application/json,image/svg+xml
+    min-response-size: 2KB
+
+spring:
+  application:
+    name: quotehub-infra-host
+  # 与主站同款：本地开发可直接复用根目录 .env（properties 格式），
+  # 生产由 systemd EnvironmentFile / 容器 env 注入；文件不存在时静默跳过。
+  config:
+    import:
+      - "optional:file:.env[.properties]"
+      - "optional:file:../.env[.properties]"
+  # 主库是 QuoteHub 的既存 MySQL，本服务不拥有它的 schema —— 迁移仍由主站 Flyway 负责。
+  flyway:
+    enabled: false
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${QUOTEHUB_DB_URL:}
+    username: ${QUOTEHUB_DB_USERNAME:}
+    password: ${QUOTEHUB_DB_PASSWORD:}
+    hikari:
+      pool-name: quotehub-infra-mysql
+      maximum-pool-size: ${QUOTEHUB_INFRA_MYSQL_POOL_SIZE:8}
+      minimum-idle: 1
+      connection-timeout: 3000
+  # 与主站共用同一个 Redis：单点登录黑名单（quotehub:blacklist:<jti>）与 starter 缓存。
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    database: ${REDIS_DATABASE:0}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-wait: -1ms
+        max-idle: 8
+        min-idle: 0
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+
+mybatis:
+  # 本服务没有自己的 mapper。这里必须显式限定成 mapper/*.xml（与 QuoteHub 主站同一写法）：
+  # MyBatis 默认是 classpath*:/mapper/**/*.xml，会把 starter jar 里 mapper/infrastructure/*.xml
+  # （PG 方言、依赖 starter 自己的类型别名与 SqlSessionFactory）一并塞进宿主 SqlSessionFactory，
+  # 启动期就可能因为解析不到类型别名而失败。缩到一级目录后两者互不干扰。
+  mapper-locations: classpath*:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+# 与 QuoteHub 主站完全相同的 JWT 密钥与有效期：token 由主站签发，本服务只验签。
+jwt:
+  secret: ${JWT_SECRET:}
+  expiration-minutes: 720
+
+quotehub:
+  infra:
+    # 内部同步端点服务令牌（X-Infra-Sync-Token）。留空 = 一律 403（fail closed）。
+    sync-token: ${QUOTEHUB_INFRA_SYNC_TOKEN:}
+
+infrastructure:
+  # client 模式（默认）：鉴权由本宿主的 InfrastructureSecurityContext 提供。
+  # 绝不设 mode=console —— 那是内置全权限账号，只能用于本机演示。
+  enabled: true
+  # 独立服务拥有 infra PG schema 的迁移权（主站已不跑这套迁移）。
+  # locations 只取 starter 默认 classpath:infra-schema-pg，不要覆盖成旧的 MySQL 目录。
+  flyway:
+    enabled: ${QUOTEHUB_INFRA_FLYWAY_ENABLED:true}
+  schema:
+    # flyway 在场时 auto-ddl 不必开启；保留同名开关以便故障时临时兜底。
+    auto-ddl: ${QUOTEHUB_INFRA_SCHEMA_AUTO_DDL:false}
+  # infra 业务库（PostgreSQL）。环境变量名沿用 QuoteHub 当前 embed 的命名，运维无需改 .env：
+  # INFRASTRUCTURE_DATASOURCE_URL / USERNAME / PASSWORD / SCHEMA。
+  # 该库需由 DBA 预装 pg_search 扩展（CREATE EXTENSION pg_search;）。
+  datasource:
+    url: ${INFRASTRUCTURE_DATASOURCE_URL:}
+    username: ${INFRASTRUCTURE_DATASOURCE_USERNAME:}
+    password: ${INFRASTRUCTURE_DATASOURCE_PASSWORD:}
+    schema: ${INFRASTRUCTURE_DATASOURCE_SCHEMA:infra}
+  credential-domains:
+    test:
+      enabled: ${QUOTEHUB_INFRA_ALIYUN_TEST_ENABLED:false}
+      access-key-id: ${QUOTEHUB_INFRA_ALIYUN_TEST_ACCESS_KEY_ID:}
+      access-key-secret: ${QUOTEHUB_INFRA_ALIYUN_TEST_ACCESS_KEY_SECRET:}
+    prod:
+      enabled: ${QUOTEHUB_INFRA_ALIYUN_PROD_ENABLED:false}
+      access-key-id: ${QUOTEHUB_INFRA_ALIYUN_PROD_ACCESS_KEY_ID:}
+      access-key-secret: ${QUOTEHUB_INFRA_ALIYUN_PROD_ACCESS_KEY_SECRET:}
+  # 云 OpenAPI 兜底取证凭据（MCP cloud-api；只读，未配置 = 结构化 available:false）
+  cloud-api:
+    aliyun:
+      test:
+        enabled: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_TEST_ENABLED:false}
+        access-key-id: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_TEST_ACCESS_KEY_ID:}
+        access-key-secret: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_TEST_ACCESS_KEY_SECRET:}
+      prod:
+        enabled: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_PROD_ENABLED:false}
+        access-key-id: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_PROD_ACCESS_KEY_ID:}
+        access-key-secret: ${QUOTEHUB_INFRA_CLOUD_ALIYUN_PROD_ACCESS_KEY_SECRET:}
+    tencent:
+      test:
+        enabled: ${QUOTEHUB_INFRA_CLOUD_TENCENT_TEST_ENABLED:false}
+        access-key-id: ${QUOTEHUB_INFRA_CLOUD_TENCENT_TEST_SECRET_ID:}
+        access-key-secret: ${QUOTEHUB_INFRA_CLOUD_TENCENT_TEST_SECRET_KEY:}
+      prod:
+        enabled: ${QUOTEHUB_INFRA_CLOUD_TENCENT_PROD_ENABLED:false}
+        access-key-id: ${QUOTEHUB_INFRA_CLOUD_TENCENT_PROD_SECRET_ID:}
+        access-key-secret: ${QUOTEHUB_INFRA_CLOUD_TENCENT_PROD_SECRET_KEY:}
+  regions: ${QUOTEHUB_MSE_REGIONS:}
+  instances: dev-qa-config-nacos,uat-config-nacos,qa2-config-nacos,uat2-config-nacos
+  namespaces: intl-qa,qa,qa-spider,uat
+  groups: ${QUOTEHUB_MSE_GROUPS:public}
+  cache-seconds: 300
+  reveal-seconds: 30
+  page-size: 100
+  request-timeout-seconds: 10
+  # 控制台在 nginx 上的基址（含 context-path）。留空 = 不提供 resource 深链。
+  console-base-url: ${QUOTEHUB_INFRA_CONSOLE_BASE_URL:}
+  export:
+    max-records: ${QUOTEHUB_INFRA_EXPORT_MAX_RECORDS:1000}
+    max-bytes: ${QUOTEHUB_INFRA_EXPORT_MAX_BYTES:10485760}
+  jobs:
+    max-jobs: ${QUOTEHUB_INFRA_JOB_MAX_JOBS:200}
+    retention-seconds: ${QUOTEHUB_INFRA_JOB_RETENTION_SECONDS:300}
+  verification:
+    max-concurrency: ${QUOTEHUB_INFRA_VERIFICATION_MAX_CONCURRENCY:2}
+    connect-timeout-seconds: ${QUOTEHUB_INFRA_VERIFICATION_CONNECT_TIMEOUT_SECONDS:3}
+    operation-timeout-seconds: ${QUOTEHUB_INFRA_VERIFICATION_OPERATION_TIMEOUT_SECONDS:5}
+    max-selected-records: ${QUOTEHUB_INFRA_VERIFICATION_MAX_SELECTED_RECORDS:100}
+    audit:
+      reuse-hours: ${QUOTEHUB_INFRA_VERIFICATION_AUDIT_REUSE_HOURS:24}
+      retention-days: ${QUOTEHUB_INFRA_VERIFICATION_AUDIT_RETENTION_DAYS:90}
+      cleanup-batch-size: ${QUOTEHUB_INFRA_VERIFICATION_AUDIT_CLEANUP_BATCH_SIZE:500}
+  connection-snapshot:
+    enabled: ${QUOTEHUB_INFRA_CONNECTION_SNAPSHOT_ENABLED:false}
+    refresh-initial-delay-millis: ${QUOTEHUB_INFRA_CONNECTION_REFRESH_INITIAL_DELAY_MILLIS:60000}
+    refresh-fixed-delay-millis: ${QUOTEHUB_INFRA_CONNECTION_REFRESH_FIXED_DELAY_MILLIS:3600000}
+  platform-link:
+    secret-key: ${QUOTEHUB_INFRA_PLATFORM_LINK_SECRET_KEY:}
+  snapshots:
+    keep-latest-snapshots: ${QUOTEHUB_INFRA_SNAPSHOTS_KEEP_LATEST:50}
+    keep-structure-versions: ${QUOTEHUB_INFRA_SNAPSHOTS_KEEP_STRUCTURE_VERSIONS:2}
+    cleanup-batch-size: ${QUOTEHUB_INFRA_SNAPSHOTS_CLEANUP_BATCH_SIZE:500}
+  # MCP 外部接入：本服务独占 /quotehub/infra/mcp，与 ES 的 /quotehub/es/mcp 不冲突。
+  mcp:
+    enabled: ${QUOTEHUB_INFRA_MCP_ENABLED:true}
+    path: ${QUOTEHUB_INFRA_MCP_PATH:/mcp}
+    # key 明文回显主密钥。留空 = 进程内随机（重启后旧密文不可解，只能轮换重签）。
+    # 生产必须注入固定值；与 QuoteHub 现用键保持一致。
+    key-encryption-key: ${QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY:}
+  config-center:
+    enabled: ${QUOTEHUB_INFRA_CONFIG_CENTER_ENABLED:false}
+    scope: ${QUOTEHUB_INFRA_CONFIG_CENTER_SCOPE:ALL}
+    namespaces:
+      - namespace-id: qa
+        namespace-name: qa
+        environment: qa
+      - namespace-id: uat
+        namespace-name: uat
+        environment: uat
+      - namespace-id: intl-prd
+        namespace-name: intl-prd
+        environment: prod
+      - namespace-id: spider
+        namespace-name: spider
+        environment: prod
+      - namespace-id: prd
+        namespace-name: prd
+        environment: prod
+  nacos-data-plane-instances:
+    aliyun-qa:
+      enabled: ${QUOTEHUB_NACOS_ALIYUN_QA_ENABLED:false}
+      environment: qa
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ${QUOTEHUB_NACOS_ALIYUN_QA_INSTANCE_ID:}
+      instance-name: dev-qa-config-nacos
+      server-address: ${QUOTEHUB_NACOS_ALIYUN_QA_SERVER_ADDRESS:}
+      namespace-ids: intl-qa,qa,qa-spider
+      groups: public
+    aliyun-uat:
+      enabled: ${QUOTEHUB_NACOS_ALIYUN_UAT_ENABLED:false}
+      environment: uat
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ${QUOTEHUB_NACOS_ALIYUN_UAT_INSTANCE_ID:}
+      instance-name: uat-config-nacos
+      server-address: ${QUOTEHUB_NACOS_ALIYUN_UAT_SERVER_ADDRESS:}
+      namespace-ids: uat
+      groups: public
+    tencent-qa:
+      enabled: ${QUOTEHUB_NACOS_TENCENT_QA_ENABLED:false}
+      environment: qa
+      provider-type: TENCENT_MSE
+      region-id: cn-shanghai
+      instance-id: ${QUOTEHUB_NACOS_TENCENT_QA_INSTANCE_ID:}
+      instance-name: qa2-config-nacos
+      server-address: ${QUOTEHUB_NACOS_TENCENT_QA_SERVER_ADDRESS:}
+      namespace-ids: qa
+      groups: public
+    tencent-uat:
+      enabled: ${QUOTEHUB_NACOS_TENCENT_UAT_ENABLED:false}
+      environment: uat
+      provider-type: TENCENT_MSE
+      region-id: cn-shanghai
+      instance-id: ${QUOTEHUB_NACOS_TENCENT_UAT_INSTANCE_ID:}
+      instance-name: uat2-config-nacos
+      server-address: ${QUOTEHUB_NACOS_TENCENT_UAT_SERVER_ADDRESS:}
+      namespace-ids: uat
+      groups: public
+    aliyun-prod:
+      enabled: ${QUOTEHUB_NACOS_ALIYUN_PROD_ENABLED:false}
+      environment: prod
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ${QUOTEHUB_NACOS_ALIYUN_PROD_INSTANCE_ID:}
+      instance-name: prd-config-nacos
+      server-address: ${QUOTEHUB_NACOS_ALIYUN_PROD_SERVER_ADDRESS:}
+      namespace-ids: intl-prd,spider,prd
+      groups: public
+  resource-catalog:
+    enabled: ${QUOTEHUB_INFRA_CATALOG_ENABLED:false}
+    scan-fixed-delay-millis: ${QUOTEHUB_INFRA_SCAN_FIXED_DELAY_MILLIS:300000}
+    scan-batch-reuse-ttl-seconds: ${QUOTEHUB_INFRA_SCAN_BATCH_REUSE_TTL_SECONDS:1200}
+    reconcile-pause-millis: ${QUOTEHUB_INFRA_RECONCILE_PAUSE_MILLIS:2000}
+    scan-max-concurrent-reconciles: ${QUOTEHUB_INFRA_SCAN_MAX_CONCURRENT_RECONCILES:2}
+    scan-initial-delay-millis: ${QUOTEHUB_INFRA_SCAN_INITIAL_DELAY_MILLIS:300000}
+    stale-refresh-enabled: ${QUOTEHUB_INFRA_STALE_REFRESH_ENABLED:false}
+    stale-refresh-fixed-delay-millis: ${QUOTEHUB_INFRA_STALE_REFRESH_FIXED_DELAY_MILLIS:300000}
+    stale-refresh-initial-delay-millis: ${QUOTEHUB_INFRA_STALE_REFRESH_INITIAL_DELAY_MILLIS:120000}
+    stale-refresh-older-than-seconds: ${QUOTEHUB_INFRA_STALE_REFRESH_OLDER_THAN_SECONDS:3600}
+    stale-refresh-max-sources: ${QUOTEHUB_INFRA_STALE_REFRESH_MAX_SOURCES:20}
+    production-enabled: ${QUOTEHUB_INFRA_PRODUCTION_ENABLED:false}
+    production-products: ${QUOTEHUB_INFRA_PRODUCTION_PRODUCTS:RDS,POLARDB}
+    production-deep-scan-products: ${QUOTEHUB_INFRA_PRODUCTION_DEEP_SCAN_PRODUCTS:}
+    production-observation-enabled: ${QUOTEHUB_INFRA_PRODUCTION_OBSERVATION_ENABLED:true}
+    production-observation-products: ${QUOTEHUB_INFRA_PRODUCTION_OBSERVATION_PRODUCTS:MYSQL,POSTGRESQL,POLARDB_MYSQL,POLARDB_POSTGRESQL,RDS,POLARDB,KAFKA,ROCKETMQ,RABBITMQ,ELASTICSEARCH,REDIS,MILVUS,NACOS}
+    aliyun-regions: ${QUOTEHUB_INFRA_ALIYUN_REGIONS:}
+    # 云盘点来源是嵌套结构，只能写在 yml 里（Spring Boot 2.7 无法把 "{}" 字符串绑定成 Map）
+    aliyun-sources: {}
+    nacos-sources: {}
+    self-heal-search-projection: ${QUOTEHUB_INFRA_SELF_HEAL_SEARCH_PROJECTION:true}
+  self-hosted-rocket-mq:
+    enabled: ${QUOTEHUB_ROCKETMQ_READONLY_ENABLED:false}
+    username: ${QUOTEHUB_ROCKETMQ_READONLY_USERNAME:}
+    password: ${QUOTEHUB_ROCKETMQ_READONLY_PASSWORD:}
+    clusters: {}
+  audit:
+    hmac-key: ${QUOTEHUB_INFRA_AUDIT_HMAC_KEY:}
+
+logging:
+  level:
+    root: INFO
+    io.github.dengmeiluan.infra: INFO
+  # 日志文件与 QuoteHub 主站（logs/quotehub.log）分开，便于独立排障与独立轮转
+  config: classpath:logback-spring.xml
