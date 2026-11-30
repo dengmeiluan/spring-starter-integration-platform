@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.399 云 MQ「详情空视图」 · 2026-11-30）
+
+- **用户截图「元信息不直观/好多 bug」的根因**：`attachView` 只认腾讯的
+  `Response` 包裹；阿里云 RocketMQ5/ALIKAFKA 的 tea SDK 把业务字段放在顶层
+  `data`（ALIKAFKA GetConsumerProgress 甚至顶层 `consumerProgress`），于是
+  这三类详情**视图永远为空**，界面只能摊平 `result.Response.Tps` 这种裸键。
+- **修法**：统一载荷解包（`Response` / `result.Response` / `data` / 顶层 tea 载荷），
+  并补齐映射——RocketMQ5 topic-detail（驼峰键）、consumer-detail（嵌套
+  `consumeRetryPolicy`）、GetConsumerGroupLag（`totalLag` + `topicLagMap`）；
+  ALIKAFKA 消费组（状态/总堆积/分区堆积/在线客户端）与 Topic 分区位点；
+  CKAFKA topic-detail 按 `Result.TopicList[0]` 下钻。原始 `result` 保留给 MCP 排障。
+- **前端**：实时卡新增「Topic 堆积 / 分区堆积 / 分区位点」三张子表（列按本批行
+  实际字段裁剪），毫秒时间戳（`*Timestamp`）本地化，消费组状态枚举中文化；
+  `consumer-members` 仅对 CKAFKA 调（ALIKAFKA/TROCKET 无此动作，无条件并取
+  会额外弹 INVALID_ARGUMENTS 红条）。
+
 ### 新增（2.0.379 腾讯云 MQ 来源接入 · 2026-11-30）
 
 - **用户核查腾讯云元数据**：AK/SK 已配置且运行时读族全通（TROCKET 2 实例 /

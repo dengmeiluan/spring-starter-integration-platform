@@ -82,6 +82,16 @@ const FIELD_LABELS: Record<string, string> = {
   VirtualHost: 'VHost', RequestId: '',
   state: '消费组状态', protocol: '分配策略', memberCount: '在线客户端数',
   TotalTopic: '订阅 Topic 数', TotalPartition: '分区总数',
+  State: '消费组状态', TotalLag: '总堆积量', LastConsumeTimestamp: '最后消费时间',
+  TotalReadyCount: '待消费总量', TotalInflightCount: '在途消息总量',
+  ReadyCount: '待消费', InflightCount: '在途', DeliveryDuration: '投递耗时（ms）',
+  PartitionCount: '分区数', BrokerOffset: '最新位点', ConsumerOffset: '提交位点',
+  MinOffset: '最小位点', MaxOffset: '最大位点', MessageCount: '消息数',
+  ClientId: 'Client ID', ClientIp: '客户端地址', MemberId: 'Member ID',
+  MaxSendTps: '最大发送 TPS', MaxReceiveTps: '最大接收 TPS',
+  LiteTopicExpiration: 'Lite Topic 过期', DeliveryOrderType: '投递顺序',
+  FixedIntervalRetryTime: '重试间隔（分）', RetryPolicy: '重试策略',
+  LastUpdateTime: '最后更新时间', InstanceId: '实例 ID', RegionId: '地域', Note: '备注',
 };
 
 const ENUM_TEXT: Record<string, string> = {
@@ -89,6 +99,10 @@ const ENUM_TEXT: Record<string, string> = {
   PUSH: '推送（PUSH）', PULL: '拉取（PULL）',
   CLUSTERING: '集群消费', BROADCASTING: '广播消费',
   Stable: '稳定（Stable）', Dead: '无成员（Dead）',
+  STABLE: '稳定（Stable）', DEAD: '无成员（Dead）', EMPTY: '空闲（Empty）',
+  PREPARING_REBALANCE: '重平衡中（Preparing）', RUNNING: '运行中',
+  Orderly: '顺序（Orderly）', Concurrent: '并发（Concurrent）',
+  FixedRetryPolicy: '固定间隔重试',
   Empty: '空闲（Empty）', PreparingRebalance: '重平衡中（Preparing）',
   range: '按范围（range）', roundrobin: '轮询（roundrobin）',
   cooperative_sticky: '协作粘性（cooperative-sticky）',
@@ -103,7 +117,8 @@ function fieldValue(key: string, raw: unknown): string {
   if (raw === null || raw === undefined) return '';
   const text = String(raw);
   if (ENUM_TEXT[text]) return ENUM_TEXT[text];
-  if ((key.endsWith('Time') || key === 'CreatedTime') && /^[0-9]{12,}$/.test(text)) {
+  if ((key.endsWith('Time') || key.endsWith('Timestamp') || key === 'CreatedTime')
+    && /^[0-9]{12,}$/.test(text)) {
     const n = Number(text);
     return n > 0 ? new Date(n).toLocaleString() : '—';
   }
@@ -228,7 +243,12 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     if (isGroup) {
       // 位点（consumer-lag）与在线客户端（consumer-members）是两个官方接口，
       // 并行取并在前端合并 view，避免为「客户端连接」再造第二个卡片。
-      const members = await run({ operation: 'consumer-members' }).catch(() => null);
+      // 只有 CKafka 有 DescribeGroupInfo；其余产品的消费者列表已在位点载荷里，
+      // 无条件并取会让卡片多出一条 INVALID_ARGUMENTS 红条（ALIKAFKA/TROCKET 均无此动作）。
+      const product = String(body.product || '').toUpperCase();
+      const members = product === 'CKAFKA'
+        ? await run({ operation: 'consumer-members' }).catch(() => null)
+        : null;
       const merged = { ...body };
       const baseView = (body.view && typeof body.view === 'object') ? body.view as ViewMap : {};
       const memberView = (members && members.view && typeof members.view === 'object')
@@ -309,6 +329,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       </div>
     );
   };
+
+  // 同一张「Topic 堆积」表要同时承载两类产品：Kafka 回分区数/堆积量，RocketMQ5 回
+  // 待消费/在途/投递耗时——列按本批行实际有的键裁剪，避免整列空白。
+  const presentColumns = (rows: ViewMap[], cols: { title: string; key: string; align?: 'right' }[]) =>
+    cols.filter((c) => rows.some((r) => r[c.key] !== undefined && r[c.key] !== null && String(r[c.key]) !== ''));
 
   const renderChildTable = (title: string, rows: ViewMap[], columns: { title: string; key: string; align?: 'right' }[]) => {
     if (rows.length === 0) return null;
@@ -466,6 +491,32 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: 'Topic ID', key: 'TopicId' },
             { title: '分区', key: 'Partition' },
             { title: '提交位点', key: 'Offset', align: 'right' as const },
+          ])}
+          {renderChildTable('Topic 堆积', objectRows(liveView.topicLag), presentColumns(objectRows(liveView.topicLag), [
+            { title: 'Topic', key: 'TopicName' },
+            { title: '分区数', key: 'PartitionCount', align: 'right' as const },
+            { title: '待消费', key: 'ReadyCount', align: 'right' as const },
+            { title: '在途', key: 'InflightCount', align: 'right' as const },
+            { title: '投递耗时（ms）', key: 'DeliveryDuration', align: 'right' as const },
+            { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
+            { title: '最后消费时间', key: 'LastConsumeTimestamp' },
+          ]))}
+          {renderChildTable('分区堆积', objectRows(liveView.partitionLag), [
+            { title: 'Topic', key: 'TopicName' },
+            { title: '分区', key: 'Partition', align: 'right' as const },
+            { title: '最新位点', key: 'BrokerOffset', align: 'right' as const },
+            { title: '提交位点', key: 'ConsumerOffset', align: 'right' as const },
+            { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
+            { title: '客户端', key: 'ClientId' },
+            { title: '客户端地址', key: 'ClientIp' },
+          ])}
+          {renderChildTable('分区位点', objectRows(liveView.topicPartitions), [
+            { title: 'Topic', key: 'TopicName' },
+            { title: '分区', key: 'Partition', align: 'right' as const },
+            { title: '最小位点', key: 'MinOffset', align: 'right' as const },
+            { title: '最大位点', key: 'MaxOffset', align: 'right' as const },
+            { title: '消息数', key: 'MessageCount', align: 'right' as const },
+            { title: '最后更新', key: 'LastUpdateTimestamp' },
           ])}
           {liveView.subscriptionsNote
             ? <Alert style={{ marginTop: 8 }} type="info" showIcon message={String(liveView.subscriptionsNote)} />

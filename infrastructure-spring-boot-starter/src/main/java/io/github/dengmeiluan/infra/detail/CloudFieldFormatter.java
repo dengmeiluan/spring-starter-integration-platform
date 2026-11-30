@@ -89,6 +89,26 @@ public final class CloudFieldFormatter {
         labels.put("Policy", "策略");
         labels.put("VirtualHost", "VHost");
         labels.put("Node", "节点");
+        labels.put("State", "消费组状态");
+        labels.put("TotalLag", "总堆积量");
+        labels.put("TotalReadyCount", "待消费总量");
+        labels.put("TotalInflightCount", "在途消息总量");
+        labels.put("ReadyCount", "待消费");
+        labels.put("InflightCount", "在途");
+        labels.put("DeliveryDuration", "投递耗时（ms）");
+        labels.put("LastConsumeTimestamp", "最后消费时间");
+        labels.put("PartitionCount", "分区数");
+        labels.put("BrokerOffset", "最新位点");
+        labels.put("ConsumerOffset", "提交位点");
+        labels.put("ClientId", "Client ID");
+        labels.put("ClientIp", "客户端地址");
+        labels.put("MemberId", "Member ID");
+        labels.put("MaxSendTps", "最大发送 TPS");
+        labels.put("MaxReceiveTps", "最大接收 TPS");
+        labels.put("LiteTopicExpiration", "Lite Topic 过期");
+        labels.put("DeliveryOrderType", "投递顺序");
+        labels.put("FixedIntervalRetryTime", "重试间隔（分）");
+        labels.put("RegionId", "地域");
         labels.put("RequestId", null);
         LABELS = Collections.unmodifiableMap(labels);
 
@@ -101,6 +121,14 @@ public final class CloudFieldFormatter {
         enums.put("PULL", "拉取（PULL）");
         enums.put("CLUSTERING", "集群消费（CLUSTERING）");
         enums.put("BROADCASTING", "广播消费（BROADCASTING）");
+        enums.put("RUNNING", "运行中");
+        enums.put("STABLE", "稳定（Stable）");
+        enums.put("DEAD", "无成员（Dead）");
+        enums.put("EMPTY", "空闲（Empty）");
+        enums.put("PREPARING_REBALANCE", "重平衡中（Preparing）");
+        enums.put("Orderly", "顺序（Orderly）");
+        enums.put("Concurrent", "并发（Concurrent）");
+        enums.put("FixedRetryPolicy", "固定间隔重试");
         enums.put("true", "是");
         enums.put("false", "否");
         ENUMS = Collections.unmodifiableMap(enums);
@@ -142,7 +170,8 @@ public final class CloudFieldFormatter {
     }
 
     private static boolean isEpochMillis(String key, String text) {
-        if (!(key.endsWith("Time") || key.endsWith("Created")) || !text.matches("[0-9]{12,}")) {
+        if (!(key.endsWith("Time") || key.endsWith("Timestamp") || key.endsWith("Created"))
+                || !text.matches("[0-9]{12,}")) {
             return false;
         }
         long value = Long.parseLong(text);

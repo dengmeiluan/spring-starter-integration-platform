@@ -228,4 +228,131 @@ public class InfrastructureResourceCloudDetailServiceTest {
                 InfrastructureResourceCloudDetailService.resolveTopic(
                         "TOPIC", null, "logical-topic", " "));
     }
+
+    /**
+     * 2026-11-30 生产实采（alikafka_serverless-cn-1ls3thgps01，截图同款消费组）：
+     * ALIKAFKA GetConsumerProgress 无 Response 包裹，顶层 consumerProgress；此前视图恒空。
+     */
+    @Test
+    public void alikafkaConsumerLagBuildsKafkaProgressView() {
+        Map<String, Object> offset = map("brokerOffset", 1838786L, "consumerOffset", 1838700L,
+                "clientId", "consumer-grp-4", "clientIp", "/172.16.22.187",
+                "memberId", "consumer-grp-4-uuid", "partition", 0);
+        Map<String, Object> topic = map("topic", "dw_bill_detail",
+                "totalDiff", 86L,
+                "offsetList", map("offsetList", Collections.<Object>singletonList(offset)));
+        Map<String, Object> progress = map("lastTimestamp", 1796018431000L, "totalDiff", 86L,
+                "state", "STABLE",
+                "topicList", map("topicList", Collections.<Object>singletonList(topic)));
+        Map<String, Object> payload = map("code", 200, "success", Boolean.TRUE, "consumerProgress", progress);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", payload);
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue("无 Response 包裹的顶层载荷也必须生成视图", view != null);
+        Map<?, ?> info = (Map<?, ?>) view.get("groupInfo");
+        assertEquals("STABLE", info.get("State"));
+        assertEquals(86L, info.get("TotalLag"));
+        List<?> topicRows = (List<?>) view.get("topicLag");
+        assertEquals(1, topicRows.size());
+        assertEquals("dw_bill_detail", ((Map<?, ?>) topicRows.get(0)).get("TopicName"));
+        assertEquals(1, ((Map<?, ?>) topicRows.get(0)).get("PartitionCount"));
+        List<?> partitionRows = (List<?>) view.get("partitionLag");
+        assertEquals(1, partitionRows.size());
+        Map<?, ?> row = (Map<?, ?>) partitionRows.get(0);
+        assertEquals(86L, row.get("ConsumerLag"));
+        assertEquals("172.16.22.187", row.get("ClientIp"));
+        List<?> members = (List<?>) view.get("members");
+        assertEquals("clientId 去重成在线客户端表", 1, members.size());
+        assertEquals("consumer-grp-4", ((Map<?, ?>) members.get(0)).get("ClientId"));
+    }
+
+    /** RocketMQ5 GetConsumerGroupLag 生产实采：data.topicLagMap/totalLag（无 Response）。 */
+    @Test
+    public void rocketMq5ConsumerLagBuildsTopicLagView() {
+        Map<String, Object> lag = map("readyCount", 0, "inflightCount", 64,
+                "deliveryDuration", 52, "lastConsumeTimestamp", 1796019778099L);
+        Map<String, Object> data = map(
+                "totalLag", lag,
+                "topicLagMap", map("broker_trading_nlp_group_ordered_msg", lag));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", map("code", null, "success", Boolean.TRUE, "data", data));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue(view != null);
+        Map<?, ?> info = (Map<?, ?>) view.get("groupInfo");
+        assertEquals(64, info.get("TotalInflightCount"));
+        assertEquals(52, info.get("DeliveryDuration"));
+        List<?> rows = (List<?>) view.get("topicLag");
+        assertEquals(1, rows.size());
+        Map<?, ?> row = (Map<?, ?>) rows.get(0);
+        assertEquals("broker_trading_nlp_group_ordered_msg", row.get("TopicName"));
+        assertEquals(0, row.get("ReadyCount"));
+    }
+
+    /** RocketMQ5 topic-detail：data 驼峰键（topicName/messageType/maxSendTps/createTime）。 */
+    @Test
+    public void rocketMq5TopicDetailMapsCamelCaseData() {
+        Map<String, Object> data = map("topicName", "broker_trading_nlp_group_ordered_msg",
+                "messageType", "FIFO", "status", "RUNNING", "maxSendTps", 3000,
+                "createTime", "2026-10-28 15:01:46", "updateTime", "2026-10-28 15:01:54",
+                "remark", "群聊消息中心顺序加工入口", "instanceId", "rmq-cn-1wy4lxloi03",
+                "regionId", "cn-shanghai");
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", map("code", null, "success", Boolean.TRUE, "data", data));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue(view != null);
+        Map<?, ?> info = (Map<?, ?>) view.get("topicInfo");
+        assertEquals("broker_trading_nlp_group_ordered_msg", info.get("TopicName"));
+        assertEquals("FIFO", info.get("TopicType"));
+        assertEquals(3000, info.get("MaxSendTps"));
+        assertEquals("2026-10-28 15:01:46", info.get("CreatedTime"));
+        assertEquals("2026-10-28 15:01:54", info.get("LastUpdateTime"));
+        assertEquals("rmq-cn-1wy4lxloi03", info.get("InstanceId"));
+    }
+
+    /** RocketMQ5 consumer-detail：嵌套 consumeRetryPolicy 必须摊到概要里。 */
+    @Test
+    public void rocketMq5ConsumerDetailMapsRetryPolicy() {
+        Map<String, Object> data = map("consumerGroupId", "grp-nlp",
+                "messageModel", "CLUSTERING", "deliveryOrderType", "Orderly",
+                "status", "RUNNING", "maxReceiveTps", 2000,
+                "createTime", "2026-10-28 15:03:56", "updateTime", "2026-10-28 15:04:04",
+                "consumeRetryPolicy", map("retryPolicy", "FixedRetryPolicy",
+                        "maxRetryTimes", 16, "fixedIntervalRetryTime", 1,
+                        "deadLetterTargetTopic", "dlq-topic"));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", map("code", null, "success", Boolean.TRUE, "data", data));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> info = (Map<?, ?>) ((Map<?, ?>) out.get("view")).get("groupInfo");
+        assertEquals("grp-nlp", info.get("ConsumerGroupName"));
+        assertEquals("Orderly", info.get("DeliveryOrderType"));
+        assertEquals(2000, info.get("MaxReceiveTps"));
+        assertEquals("FixedRetryPolicy", info.get("RetryPolicy"));
+        assertEquals(16, info.get("MaxRetryTimes"));
+        assertEquals(1, info.get("FixedIntervalRetryTime"));
+        assertEquals("dlq-topic", info.get("DeadLetterTargetTopic"));
+    }
+
+    /** ALIKAFKA topic-detail：topicStatus.offsetTable → 分区位点表（生产实采形状）。 */
+    @Test
+    public void alikafkaTopicStatusBuildsPartitionView() {
+        Map<String, Object> item = map("topic", "datasync_plus_ddl_prd_trade",
+                "partition", 0, "minOffset", 3L, "maxOffset", 13L, "lastUpdateTimestamp", 1790079280000L);
+        Map<String, Object> status = map("totalCount", 0, "lastTimeStamp", 0,
+                "offsetTable", map("offsetTable", Collections.<Object>singletonList(item)));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", map("code", 200, "success", Boolean.TRUE, "topicStatus", status));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue(view != null);
+        Map<?, ?> info = (Map<?, ?>) view.get("topicInfo");
+        assertEquals("datasync_plus_ddl_prd_trade", info.get("TopicName"));
+        assertEquals(1, info.get("PartitionCount"));
+        List<?> rows = (List<?>) view.get("topicPartitions");
+        Map<?, ?> row = (Map<?, ?>) rows.get(0);
+        assertEquals(10L, row.get("MessageCount"));
+        assertEquals(1790079280000L, row.get("LastUpdateTimestamp"));
+    }
 }
