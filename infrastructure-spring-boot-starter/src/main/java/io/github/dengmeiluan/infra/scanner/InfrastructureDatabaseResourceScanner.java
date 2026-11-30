@@ -4554,8 +4554,27 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 + ";encrypt=false;trustServerCertificate=true";
     }
 
-    private static boolean postgresSystem(String value) {
-        return value != null && (POSTGRES_SYSTEM_SCHEMAS.contains(value) || value.startsWith("pg_toast"));
+    /**
+     * 生产脏例(2026-11-30):腾讯 DTS 同步在库内建的内部影子 schema
+     * {@code __dst__tencentdb__sync_*}(生产实测 2420+ 个关系,表名是同步服务的哈希、
+     * 业务不可读也不是业务表)。它们经 pg_class 中立枚举进了资源中心,把「表」刷成
+     * 32 位十六进制名。内部同步 schema 与 pg_toast 同类:系统噪声,不入业务目录。
+     */
+    private static final String[] INTERNAL_SYNC_SCHEMA_PREFIXES = {"__dst__tencentdb"};
+
+    static boolean postgresSystem(String value) {
+        if (value == null) {
+            return false;
+        }
+        if (POSTGRES_SYSTEM_SCHEMAS.contains(value) || value.startsWith("pg_toast")) {
+            return true;
+        }
+        for (String prefix : INTERNAL_SYNC_SCHEMA_PREFIXES) {
+            if (value.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isSystemSchema(String value) {

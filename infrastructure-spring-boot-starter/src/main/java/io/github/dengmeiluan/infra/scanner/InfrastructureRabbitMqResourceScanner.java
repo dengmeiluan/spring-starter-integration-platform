@@ -91,6 +91,15 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
     private final SafeResourceAttributeValidator attributeValidator =
             new SafeResourceAttributeValidator();
 
+    /** 未解析的配置占位符名(如 {@code ${rabbitmq.queue.x}}):不是业务资源,不入目录。 */
+    private static final java.util.regex.Pattern PLACEHOLDER_NAME =
+            java.util.regex.Pattern.compile("\\$\\{[^{}]*\\}");
+
+    /** 包级可见:门禁直接判「这个名字该不该入库」。 */
+    static boolean placeholderName(String value) {
+        return value != null && PLACEHOLDER_NAME.matcher(value.trim()).matches();
+    }
+
     public InfrastructureRabbitMqResourceScanner(
             AliyunCloudInventoryGateway cloudGateway,
             InfrastructureResourcePolicy policy,
@@ -571,6 +580,13 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         }
         for (String value : values) {
             if (value == null || value.trim().isEmpty()) {
+                continue;
+            }
+            // 2026-11-30 生产脏例:云实例上真实存在名为 "${rabbitmq.queue.xxx}" 的队列
+            // (生产端占位符未解析就声明了队列),入库后资源中心出现环境变量样的名字。
+            // 这类名字不是业务队列(是配置未解析的产物),不入目录;其余名字原样保留。
+            if (placeholderName(value)) {
+                log.warn("[RABBITMQ-SCAN] 跳过未解析占位符资源 type={} name={}", type, value);
                 continue;
             }
             ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
