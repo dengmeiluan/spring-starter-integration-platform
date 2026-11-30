@@ -52,3 +52,26 @@
   卡头明示「实例名判定 uat」。
 - 抽样 10 个 mse-only 组在云上确实不存在；「组存在但成员为空」与「组不存在」现在是两种不同回执
   （前者 `membersSource=cloud-api` + 成员 0，后者 `CONSUMER_GROUP_NOT_FOUND`）。
+
+## 5. 追加：2.0.416 云上无承载 → 自建 RocketMQ（2026-11-30 21:18）
+
+**根因再确认**：40 个 mse-only 组样本 + 早前 10 个 = **50/50 在云 MQ 实例上不存在**。它们不是
+「没有消费者」——而是承载在**自建 RocketMQ 集群**（namesrv 172.16.x:9876，宿主侧 TCP 4/4 可达）。
+
+**数据本来就在，只是实时卡没接**：`detail-panels`（`DefaultMQAdminExt` 只读，按 Nacos 命名空间
+解析 namesrv/ACL）对 `announcement_operation_record_history_transfer` 返回「在线消费实例」16 行
+（172.16.21.52:39242 等，JAVA V4_7_1）、订阅 Topic 2 行、队列位点 17 行、总堆积 2、消费 TPS 0.1。
+
+**改动（2.0.416，仅前端）**：`CLOUD_TOPIC_LOCATE_FAILED` 时按同一环境回落 `detail-panels`，
+把 connections/topics/group 三段并入实时卡；`membersSource=self-hosted-admin`，卡头标
+「自建 RocketMQ · 按 Nacos 命名空间读取」，注记「云实例上无此组的承载位置」。
+
+**真浏览器验证（1440，宿主 2.0.416.RELEASE）**：选中 prod 候选后——
+- 标题「消费者实例（IP）（16）」、可见 16 个 `172.16.x` 地址；
+- 「订阅队列数 17 / 总堆积 2 / 消费 TPS 0.1 条/秒 / 最近消费时间 21:18:39」；
+- 网络：`consumer-lag` → `detail-panels` 均 200；不再出现「未定位到」。
+
+**部署拓扑注意（并行会话）**：QuoteHub 仓 HEAD 已拆分（`d4e27fd` 移除内嵌 starter，控制台改由
+`infrastructure-quotehub-host` 7791 承载），但 7791 尚未上线、线上仍是 7788 内嵌控制台。本轮
+2.0.416 宿主包按**仍含 starter 的基线 `6bd023a`** 构建（pin 2.0.416），避免把未上线的拆分形态
+提前发布。后续拆分上线时应 pin ≥2.0.416。
