@@ -75,3 +75,44 @@
 `infrastructure-quotehub-host` 7791 承载），但 7791 尚未上线、线上仍是 7788 内嵌控制台。本轮
 2.0.416 宿主包按**仍含 starter 的基线 `6bd023a`** 构建（pin 2.0.416），避免把未上线的拆分形态
 提前发布。后续拆分上线时应 pin ≥2.0.416。
+
+## 6. 事故与纠正：2.0.417 误带并行 WIP（2026-11-30 22:02）
+
+- **现象**：部署 2.0.417 后，内嵌宿主（7788）控制台所有 `/quotehub/api/infrastructure/*` 返回
+  404，抽屉只显示「请求未能完成」，实时卡全空；WebSocket 走 `/quotehub/infra/ws/...`。
+- **根因**：并行会话在本仓**工作区**改了 `console/src/api/request.ts` 等三处（控制台基址改
+  `/quotehub/infra`、静态资源挂 `{ctx}/console`），尚未提交；我们的 `mvn clean deploy`
+  从工作区构建控制台，把这份 WIP 打进了 2.0.417。发布门禁因 quotehub 脏树设了
+  `QUOTEHUB_ALLOW_DIRTY=1`，同时绕过了本仓工作区检查——两个口子叠加。
+- **纠正**：2.0.418 从 `git archive HEAD` 干净构建（临时树 junction 复用 node_modules），
+  控制台回到 `<ctx>/infrastructure-console/` 与 API 基址 `<ctx>`。2.0.417 视为作废
+  （nexus 不允许覆盖，消费方请勿 pin）。并行会话的拆分基址改动留在其工作区，待 7791 上线随其发布。
+- **纪律**：控制台产物类发布一律从 `git archive HEAD` 构建，不读工作区；`ALLOW_DIRTY`
+  只在「另一仓」脏时使用，且构建源必须与豁免仓无关。
+
+## 7. 追加：2.0.419 元信息页签 TDZ 崩溃修复（2026-11-30 22:2x）
+
+- 2.0.417/418 在元信息页签整块崩溃：实浏览器 `pageerror` 捕获
+  `ReferenceError: Cannot access 'pn' before initialization`（ResourceLocatorPage chunk）；
+  表现为切页签后抽屉消失、实时卡永不出现。
+- 根因：2.0.417 新增的 `loadTopicDetail` 在依赖数组里引用了**后声明**的
+  `loadSelfHostedTopic`（`const` TDZ）。实时卡仅在元信息页签挂载，所以恰好一进页签就炸。
+- 修复：声明前移；新增源码顺序守卫（2 个回落 hook 必须先声明后引用）。
+- 2.0.419 干净构建并部署后，实浏览器复验：TOPIC 回落与消费组回落均渲染（见 §8）。
+
+## 8. 2.0.419 线上复验（2026-11-30 22:25，宿主 2.0.419.RELEASE）
+
+**TOPIC**（`analytics_i_org_login`，位置仅 `mse-2e1b1f50/prod`）：
+- 元信息页签正常（无 pageerror）；实时卡切「Topic 详情」后：
+  「自建 RocketMQ · 按 Nacos 命名空间读取」，基础信息（读/写队列 4、读写权限 读+写、非顺序），
+  「订阅 Group（2）」：`onshore-data-sync_analytics_i_org_login_to_analytics_i_org_login`、
+  `..._to_bond_ext_i_org_login`（均离线、堆积 0）；注记「云实例上无此 Topic 的承载位置」。
+- 请求：`resource-detail`×2 + `detail-panels`×2 均 200；无「未定位到」。
+
+**消费组**（`announcement_operation_record_history_transfer`，prod+qa 多 Nacos 位置）：
+- 选 prod 后：「自建 RocketMQ · 按 Nacos 命名空间读取」，订阅队列 17、总堆积 0、
+  「消费者实例（IP）（16）」：172.16.21.52:39242 … 172.16.23.201:57642（JAVA V4_7_1）。
+- 无 pageerror、无「未定位到」。
+
+**结论**：2.0.417/418 的两层缺陷（误带 WIP 基址 → API 404；TDZ → 元信息崩溃）在 2.0.419
+全部消除；消费组与 TOPIC 的「云上无承载 → 自建集群」回落均可在线使用。
