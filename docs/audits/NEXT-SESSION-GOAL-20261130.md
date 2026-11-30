@@ -3,8 +3,8 @@
 > 用途：把本文件全文作为新会话的首条目标消息（或首条 prompt 的附件）。它整合了原始用户目标、
 > 本次会话的全部调整与证据、环境坐标、发版链、安全红线、剩余任务与验收定义。
 > 读取顺序：本文件 → 仓根 `AGENTS.md` → `CONTRIBUTING.md` → `docs/QUALITY-CHECKLIST.md`。
-> **2026-11-30 晚增补**：基线已升到 starter `2.0.403.RELEASE` / 宿主 `20261130.164842-df2df50`
-> （源码 commit `df2df50`，GitHub master `16cbccfe`）；A/B/C/D/E/F 已完成，证据见 §10 与
+> **2026-11-30 晚增补**：基线已升到 starter `2.0.403.RELEASE` / 宿主 `20261130.170107-df2df50`
+> （源码 commit `df2df50`，GitHub master 见仓；16:58 漂移见下「版本漂移恢复」）；A/B/C/D/E/F 已完成，证据见 §10 与
 > `docs/audits/DECISION-OFFLINE-LIFECYCLE-20261130.md`。
 
 ---
@@ -339,5 +339,6 @@
 | E 实时面剩余深度 | 完成（2026-11-30，2.0.403） | 实测阿里云 AMQP `ListQueues`（cn-shanghai `amqp-cn-zvp2ct6pk004`）字段仅 name/ownerId/vhostName/attributes/createTime/lastConsumeTime——无消息数/消费者数；腾讯 TRABBIT `DescribeRabbitMQQueues` 有 `MessageHeapCount`/`ConsumersNumber`。UI 增加「来源限制」注记（不以 0 冒充）；CloudMonitor 接入需新 CMS 读接口 + AK 权限验证，列为后续独立任务 |
 | F 门禁刷新 | 完成（2026-11-30，2.0.402 构建） | pages-render **42/42**（CDP 9444 自起）、clicks **124/124**、all-elements **40/40**、keyboard **28/28**、reflow-zoom **12/12**、theme-contrast **66/66**、reduce-motion **9/9**、breakpoints **192/192**、table-consistency **40/40**、col-resize **27/27**、table-scroll **80/80**、prefs 全过（mcp 无概览开关 SKIP）、jitter 全过、CLS ≤0.1（六页×两档+交互五例）；生产 IA 140/140 |
 | G 治理脏例 | 完成（2.0.400/401） | 连接 329/329 干净；资源名 15,726 占位符 0；broker `${...}` 已标注 |
+| 版本漂移恢复 | 完成（2026-11-30 17:02） | 16:58 并行发布用未带 `-Dquotehub.app.version` 的包覆盖宿主，版本回读变 `dev`（console 产物仍为 2.0.403，含注记 chunk）；以同源 HEAD `df2df50` 重建并部署 `20261130.170107-df2df50`，回读一致、console 200；功能回归：拖拽 5/5、AMQP 注记 1440/390 均在（docOverflow 0） |
 | 2.0.403 发版 + AMQP 指标注记 | 完成（2026-11-30） | 宿主 `20261130.164842-df2df50`（pin `df2df50`，GitHub `16cbccfe`）；生产实测 AMQP 队列卡 20 行且 `data-note="amqp-queue-metrics-limited"` 出现（指标两列不再无解释留白）；拖拽回归 5/5（v2.0.403、grips=6、291→351、刷新保持）；控制台 2685/0/1（2686） |
 | 2.0.402 发版 + 实时卡拖拽修复 | 完成（2026-11-30） | 用户实报「表格无法拖动」根因=实时卡三族表未接列宽拖拽；修复后生产 5/5：徽标 v2.0.402、grips=6、291→351 无选区、偏好落 `infra.cloudLive.colWidths.v1`、刷新保持；契约测试 5 条（负控会咬）；控制台 2683/0/1、typecheck 0、lint 0；宿主 `20261130.163859-96b9bb7`、console 200 |
