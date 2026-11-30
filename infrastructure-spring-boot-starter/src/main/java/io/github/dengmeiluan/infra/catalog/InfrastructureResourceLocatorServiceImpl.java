@@ -359,7 +359,7 @@ public class InfrastructureResourceLocatorServiceImpl
             // 2026-11-30 诊断：生产 /options 恒 400 但无任何日志，无法区分「参数校验」
             // 与「注册数据非法」。这里把真实异常与位置打进 WARN（不含凭据），
             // 定位完保留——只读端点失败必须可诊断。
-            log.warn("[Infrastructure] options 失败: {}", failure.toString());
+            log.warn("[Infrastructure] options 失败: {}", failure.toString(), failure);
             throw failure;
         }
     }
@@ -5068,12 +5068,21 @@ public class InfrastructureResourceLocatorServiceImpl
             keys.addAll(exactKeys);
         }
         if (!wildcard.isEmpty()) {
-            List<String> wildcardKeys = catalogMapper
-                    .selectAuthorizedSourceKeysForWildcard(origin, wildcard);
-            if (wildcardKeys == null) {
-                throw internalError();
+            List<String> wildcardKeys;
+            try {
+                wildcardKeys = catalogMapper
+                        .selectAuthorizedSourceKeysForWildcard(origin, wildcard);
+            } catch (RuntimeException failure) {
+                // 2026-11-30：通配坐标查询一旦在库上报错（类型推断/游标），会把
+                // 只读的 /options 整条打成 400，而同源的 /sources 仍 200——现象难以归因。
+                // 通配只是「再加一批来源」，失败时退化为只用精确集，并留 WARN。
+                log.warn("[Infrastructure] 通配来源解析失败，本次仅用精确坐标: {}",
+                        failure.toString(), failure);
+                wildcardKeys = Collections.emptyList();
             }
-            keys.addAll(wildcardKeys);
+            if (wildcardKeys != null) {
+                keys.addAll(wildcardKeys);
+            }
         }
         List<String> safe = new ArrayList<>(keys.size());
         for (String key : keys) {
