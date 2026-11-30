@@ -435,6 +435,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         } catch {
           membersNote = `${product} 的消费者实例接口调用失败（${membersOp}）；在线客户端数仍以位点接口为准`;
         }
+      } else if (product === 'ONS') {
+        membersNote = 'ONS 位点接口（OnsConsumerAccumulate）不返回客户端 IP；可在云控制台查看消费者实例';
       }
       const merged = { ...body };
       const baseView = (body.view && typeof body.view === 'object') ? body.view as ViewMap : {};

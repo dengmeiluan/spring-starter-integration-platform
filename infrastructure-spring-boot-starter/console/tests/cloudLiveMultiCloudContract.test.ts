@@ -34,6 +34,7 @@ test('消费组必须展示消费者实例（IP）并在不可得时如实说明
   assert.match(source, /'consumer-connections'/, '未接入 consumer-connections');
   assert.match(source, /data-note="consumer-members-unavailable"/, '接口无明细时缺诚实说明锚点');
   assert.match(source, /ClientAddr/, '成员表缺客户端地址列');
+  assert.match(source, /不返回客户端 IP/, '无成员接口的产品必须如实说明来源限制');
 });
 
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {

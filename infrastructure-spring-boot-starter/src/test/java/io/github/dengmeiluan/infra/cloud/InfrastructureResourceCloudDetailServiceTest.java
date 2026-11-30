@@ -146,6 +146,21 @@ public class InfrastructureResourceCloudDetailServiceTest {
     }
 
     @Test
+    public void alikafkaProgressCarriesClientIpAsMemberAddress() {
+        Map<String, Object> offset = map("brokerOffset", 10, "consumerOffset", 4, "partition", 0,
+                "clientId", "consumer-grp-1", "clientIp", "/172.16.22.96", "memberId", "m-1");
+        Map<String, Object> topic = map("topic", "t1", "offsetList", Arrays.asList(offset));
+        Map<String, Object> progress = map("lastTimestamp", 1L, "topicList", map("topicList", Arrays.asList(topic)));
+        Map<String, Object> out = map("result", map("result", map("consumerProgress", progress)));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<String, Object> view = cast(out.get("view"));
+        java.util.List<Map<String, Object>> members = castList(view.get("members"));
+        assertEquals(1, members.size());
+        assertEquals("172.16.22.96", members.get(0).get("ClientAddr"));
+        assertEquals("172.16.22.96", members.get(0).get("ClientHost"));
+    }
+
+    @Test
     public void rocketMqConsumerConnectionsBecomeMembersViewWithIp() {
         Map<String, Object> conn = map("clientId", "172.17.135.197@17392#1", "hostname", "172.17.135.197",
                 "egressIp", "1.2.3.4", "language", "java", "version", "1.0", "messageModel", "CLUSTERING");

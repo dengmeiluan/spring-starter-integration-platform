@@ -303,6 +303,7 @@ public class InfrastructureResourceCloudDetailService {
                     Map<String, Object> row = new LinkedHashMap<String, Object>();
                     putIfPresent(row, "ClientId", m.get("ClientId"));
                     putIfPresent(row, "ClientHost", m.get("ClientHost"));
+                    putIfPresent(row, "ClientAddr", m.get("ClientHost"));
                     putIfPresent(row, "MemberId", m.get("MemberId"));
                     rows.add(row);
                 }
@@ -701,6 +702,7 @@ public class InfrastructureResourceCloudDetailService {
                             Map<String, Object> member = new LinkedHashMap<String, Object>();
                             member.put("ClientId", clientId);
                             putIfPresent(member, "ClientHost", ip);
+                            putIfPresent(member, "ClientAddr", ip);
                             putIfPresent(member, "MemberId", offset.get("memberId"));
                             members.put(clientId, member);
                         }

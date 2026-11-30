@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.411 ALIKAFKA/CKAFKA 成员 IP 补齐 · 2026-11-30）
+
+- ALIKAFKA `GetConsumerProgress.topicList[].offsetList[]` 已含 `clientIp/clientId/memberId`，
+  但成员行只有 `ClientHost` 键，新的组视图「消费者实例（IP）」按 `ClientAddr` 取列会漏掉——
+  后端为 ALIKAFKA/CKAFKA 成员同时写 `ClientAddr` 别名；实测 agent-recharge-group-prd
+  可见 `/172.16.22.96`。ONS 位点接口（OnsConsumerAccumulate）不返回客户端 IP，
+  组视图如实说明「可在云控制台查看消费者实例」。
+- 后端 +1 单测（ALIKAFKA 位点→成员 IP）；控制台 2691/0/1。
+
 ### 新增（2.0.410 消费者实例 IP 列表 + 实例名环境判定 · 2026-11-30）
 
 - **消费者实例（IP）**：消费组实时卡新增「消费者实例（IP）」表——clientId、客户端地址、
