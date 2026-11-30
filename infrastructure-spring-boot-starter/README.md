@@ -27,7 +27,7 @@
 基础设施**连接中心 + 资源目录**一体化 starter：多 provider 连接探活 / 连接诊断 / 任务进度推送，
 以及基础设施资源的登记 / 扫描 / 目录定位。内嵌独立构建的 React console，构建产物随 jar 分发。
 
-- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.408.RELEASE`
+- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.409.RELEASE`
 - 编译基线：Java 8，parent `org.springframework.boot:spring-boot-starter-parent:2.7.18`（Maven Central，公共可构建）
 - AI 接入指南：[AGENTS.md](AGENTS.md)
 
@@ -91,7 +91,7 @@
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.408.RELEASE</version>
+    <version>2.0.409.RELEASE</version>
 </dependency>
 ```
 

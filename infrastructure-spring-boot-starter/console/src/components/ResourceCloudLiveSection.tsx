@@ -318,6 +318,23 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [environment, resourceKey, chosenLocation]);
 
+  /** 位置环境标签与实例名疑似不符（2026-11-30 实报：uat2-rmq-5-tx 被来源登记为 prod）。 */
+  const envNameMismatch = (candidate: Record<string, unknown>): boolean => {
+    const env = String(candidate.environment || '').toLowerCase();
+    const name = `${String(candidate.instanceName || '')} ${String(candidate.physicalResourceName || '')}`.toLowerCase();
+    if (!env || !name.trim()) {
+      return false;
+    }
+    if (env === 'prod' || env === 'prd' || env === 'production') {
+      return /(uat|(?<![a-z])qa(?![a-z])|test|(?<![a-z])dev(?![a-z])|sit)/.test(name);
+    }
+    return /(prd|prod)/.test(name);
+  };
+  const providerLabelOf = (provider: string): string => (
+    provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
+      : provider === 'NACOS' ? 'Nacos' : (provider || '未知')
+  );
+
   /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
   const loadQueueMetrics = useCallback(async (product: string) => {
     if (product !== 'AMQP') {
@@ -600,11 +617,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             )))}
             options={locationCandidates.map((candidate, index) => {
               const provider = String(candidate.providerType || '');
-              const label = provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
-                : provider === 'NACOS' ? 'Nacos' : (provider || '未知');
               const env = candidate.environment ? `${String(candidate.environment)} · ` : '';
+              const suspect = envNameMismatch(candidate) ? ' ⚠' : '';
               return {
-                label: `${env}${label}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}`,
+                label: `${env}${providerLabelOf(provider)}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}${suspect}`,
                 value: String(index),
               };
             })}
@@ -619,6 +635,16 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             }}
           />
         </Space>
+      ) : null}
+
+      {locationCandidates.some(envNameMismatch) ? (
+        <div className="infra-muted" data-note="location-env-name-mismatch" style={{ marginBottom: 8 }}>
+          位置环境标签与实例名疑似不符，请核对来源配置：
+          {locationCandidates.filter(envNameMismatch).map((candidate) => (
+            `${String(candidate.environment || '?')} · ${providerLabelOf(String(candidate.providerType || ''))} ·`
+            + ` ${String(candidate.instanceName || candidate.instanceId || '?')}`
+          )).join('；')}
+        </div>
       ) : null}
 
       {hint ? <Alert type="info" showIcon message={hint} /> : null}

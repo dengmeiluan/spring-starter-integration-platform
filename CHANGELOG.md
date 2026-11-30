@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.409 位置环境与实例名不符警示 · 2026-11-30）
+
+- 生产核对：同一消费组的腾讯位置实例名为 **uat2-rmq-5-tx**，却由来源
+  `tencent-prod-rocketmq` 登记为 prod（阿里云位置为 `prd-rmq-bond`）。这是来源侧
+  环境标注问题，平台不擅自改标签。
+- 实时卡位置选择器：候选的「环境/厂商/地域」标签在实例名与环境疑似不符时加 ⚠，
+  并在下方注明「位置环境标签与实例名疑似不符，请核对来源配置」（`data-note="location-env-name-mismatch"`），
+  点名可疑候选；同名规则也覆盖 qa/uat 环境里出现 prod 实例名的情况。
+- 控制台 **2690 pass / 0 fail / 1 skip**。
+
 ### 修复（2.0.408 选择云位置后立即重取 · 2026-11-30）
 
 - 2.0.407 在 Segmented onChange 里 `setChosenLocation` 后立刻调用 `loadGroups()`：

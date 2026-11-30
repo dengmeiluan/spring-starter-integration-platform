@@ -28,6 +28,12 @@ test('provider 必须透传到实时请求与队列指标请求', () => {
   assert.match(source, /operation: 'queue-metrics',[\s\S]{0,160}chosenLocation\.providerType/, '队列指标请求未带 provider 覆盖');
 });
 
+test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
+  assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
+  assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');
+  assert.match(source, /请核对来源配置/, '警示必须给出下一步');
+});
+
 test('消费组用 topicLag 展示订阅 Topic（阿里云 RocketMQ5 接口自带按 Topic 堆积）', () => {
   assert.match(source, /isGroup \? '订阅 Topic（按 Topic 堆积）' : 'Topic 堆积'/, '组视图未把 topicLag 标为订阅 Topic');
   assert.match(source, /isGroup \? 'groupTopics' : 'topicLag'/, '组视图未使用独立列记忆命名空间');
