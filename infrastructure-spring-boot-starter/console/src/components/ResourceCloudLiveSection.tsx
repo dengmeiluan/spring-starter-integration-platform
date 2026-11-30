@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Segmented, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
 import { ConsolePager } from './console/tableKit';
@@ -164,11 +164,19 @@ const SUPPORTED = new Set(['TOPIC', 'CONSUMER_GROUP', 'QUEUE']);
 /** 子表分页（复用 ConsolePager；一抽屉两表共用一个页码，切表时重置）。 */
 const CHILD_PAGE_SIZE = 10;
 
+/** 云侧队列名含未解析模板变量（${...} / $VAR）：真实存在于 broker 的脏名，警示而非隐藏。 */
+const TEMPLATE_NAME = /\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/;
+
+function looksLikeTemplate(name: string): boolean {
+  return TEMPLATE_NAME.test(name);
+}
+
 interface QueueRow {
   key: string;
   name: string;
   messages: string;
   consumers: string;
+  placeholder?: boolean;
 }
 
 const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
@@ -230,12 +238,17 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       const body = await run({ operation: 'queues' });
       if (!body) return;
       const list = pluckArray(body.result ?? body);
-      setQueueRows(list.map((it, i) => ({
-        key: pick(it, ['name', 'queueName', 'QueueName']) || `queue-${i}`,
-        name: pick(it, ['name', 'queueName', 'QueueName']) || '(未命名)',
-        messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
-        consumers: pickConsumerCount(it),
-      })).filter((r) => r.name !== '(未命名)'));
+      setQueueRows(list.map((it, i) => {
+        const raw = pick(it, ['name', 'queueName', 'QueueName']);
+        const name = raw || '(未命名)';
+        return {
+          key: raw || `queue-${i}`,
+          name,
+          messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
+          consumers: pickConsumerCount(it),
+          placeholder: raw ? looksLikeTemplate(raw) : false,
+        };
+      }).filter((r) => r.name !== '(未命名)'));
       return;
     }
     const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
@@ -433,7 +446,22 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             dataSource={queueRows}
             scroll={{ y: 220 }}
             columns={[
-              { title: '队列', dataIndex: 'name', key: 'name', ellipsis: true },
+              {
+                title: '队列', dataIndex: 'name', key: 'name', ellipsis: true,
+                render: (_: unknown, row: QueueRow) => (
+                  <span>
+                    {row.name}
+                    {row.placeholder ? (
+                      <Tooltip title="名称含未解析模板变量（broker 上真实存在；请到来源端修正建队列配置）">
+                        <WarningOutlined
+                          aria-label="疑似未解析模板变量"
+                          style={{ color: 'var(--qh-warning)', marginLeft: 6 }}
+                        />
+                      </Tooltip>
+                    ) : null}
+                  </span>
+                ),
+              },
               { title: '消息数', dataIndex: 'messages', key: 'messages', width: 96, align: 'right' as const },
               { title: '消费者', dataIndex: 'consumers', key: 'consumers', width: 88, align: 'right' as const },
             ]}

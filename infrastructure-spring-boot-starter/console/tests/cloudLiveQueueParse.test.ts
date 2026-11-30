@@ -108,11 +108,16 @@ function pickConsumerCount(row: Record<string, unknown>): string {
 function toRows(payload: ReturnType<typeof tdmqPayload>) {
   const body = payload as unknown as Record<string, unknown>;
   const list = pluckArray(body.result ?? body);
-  return list.map((it) => ({
-    name: pick(it, ['name', 'queueName', 'QueueName']),
-    messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
-    consumers: pickConsumerCount(it),
-  }));
+  return list.map((it) => {
+    const name = pick(it, ['name', 'queueName', 'QueueName']);
+    return {
+      name,
+      messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
+      consumers: pickConsumerCount(it),
+      // 镜像组件内 looksLikeTemplate：疑似未解析模板（broker 真实脏名）要打警示。
+      placeholder: /\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/.test(name),
+    };
+  });
 }
 
 test('腾讯 TDMQ 专享版响应渲染出真实队列名/消息数/消费者数', () => {
@@ -122,6 +127,8 @@ test('腾讯 TDMQ 专享版响应渲染出真实队列名/消息数/消费者数
   assert.equal(rows[0].messages, '7', 'MessageHeapCount 必须映射到消息数');
   assert.equal(rows[0].consumers, '2', 'ConsumerDetail.ConsumersNumber 必须映射到消费者数');
   assert.equal(rows[1].name, 'MQ_QUEUE_FOCUS_BOND_FINANCIAL_DELAY');
+  assert.equal(rows[0].placeholder, true, '${...} 名称必须被识别为疑似未解析模板');
+  assert.equal(rows[1].placeholder, false, '正常队列名不得误报');
 });
 
 test('阿里云 AMQP 响应仍渲染出队列（回退不破坏既有形状）', () => {
@@ -143,4 +150,6 @@ test('镜像解析规则与组件源码一致（防止只改一侧）', () => {
   assert.ok(src.includes("'MessageHeapCount'"), '组件必须认识 TDMQ 的 MessageHeapCount');
   assert.ok(src.includes('.ConsumerDetail'), '组件必须读 ConsumerDetail.ConsumersNumber');
   assert.ok(src.includes("'MessagesCount'"), '组件须保留 MessagesCount 兼容键');
+  assert.ok(src.includes('looksLikeTemplate'), '组件必须识别疑似未解析模板名');
+  assert.ok(src.includes('疑似未解析模板变量'), '疑似模板名必须有可见的警示无障碍名');
 });
