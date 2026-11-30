@@ -220,6 +220,38 @@ class InfrastructureTencentCloudInventoryProviderTest {
     }
 
     @Test
+    void kafkaGroupMembersReadFromDescribeGroupInfoResultArray() {
+        // 2026-11-30 用户质疑「SDK 是不是查不到在线客户端」：官方是另一个接口
+        // DescribeGroupInfo（Result 是数组，Members 在数组元素内），不是 DescribeConsumerGroup。
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        Map<String, Object> member = new LinkedHashMap<String, Object>();
+        member.put("MemberId", "consumer-1-/10.0.0.1");
+        member.put("ClientId", "consumer-1");
+        member.put("ClientHost", "/10.0.0.1");
+        Map<String, Object> groupInfo = new LinkedHashMap<String, Object>();
+        groupInfo.put("ErrorCode", "0");
+        groupInfo.put("State", "Stable");
+        groupInfo.put("Group", "g1");
+        groupInfo.put("Members", Collections.singletonList(member));
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("Result", Collections.singletonList(groupInfo));
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("Response", response);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("available", Boolean.TRUE);
+        out.put("result", body);
+        when(cloud.query(eq("tencent"), eq("CKAFKA"), eq("consumer-members"), anyMap()))
+                .thenReturn(out);
+
+        InfrastructureTencentCloudReader reader = new InfrastructureTencentCloudReader(cloud);
+        List<Map<String, String>> rows =
+                reader.listKafkaGroupMembers("prod", "ap-shanghai", "ckafka-1", "g1");
+        assertEquals(1, rows.size());
+        assertEquals("consumer-1", rows.get(0).get("ClientId"));
+        assertEquals("/10.0.0.1", rows.get(0).get("ClientHost"));
+    }
+
+    @Test
     void wildcardRegistrationAllowsEveryTencentInstance() {
         // 与 ALIYUN 同语义：instance-ids 空 = 全部实例（生产配置即空）。
         InfrastructureModuleProperties properties = props();

@@ -95,6 +95,17 @@ public class InfrastructureTencentCloudReader {
     }
 
     /**
+     * CKafka 消费组在线成员（{@code DescribeGroupInfo}，控制台「客户端连接」表）：
+     * 每个 Result[0].Members[] 一行（MemberId/ClientId/ClientHost/Assignment）。
+     * 组不在线时 Result[0].Members 为空——如实返回空表，不伪造。
+     */
+    public List<Map<String, String>> listKafkaGroupMembers(
+            String environment, String regionId, String instanceId, String groupId) {
+        return listNested("CKAFKA", environment, regionId, instanceId,
+                "consumer-members", "groupId", groupId, "Members");
+    }
+
+    /**
      * CKAFKA 消费组的订阅明细（{@code DescribeConsumerGroup} 的
      * {@code Result.GroupList[].SubscribedInfo[]}）：TopicName / TopicId / Partition / Offset。
      */
@@ -173,6 +184,16 @@ public class InfrastructureTencentCloudReader {
         JsonNode result = node.path("Result").path(name);
         if (result.isArray()) {
             return result;
+        }
+        // DescribeGroupInfo 的 Result 本身是数组（每元素一个组），Members 在其内。
+        JsonNode resultNode = node.path("Result");
+        if (resultNode.isArray()) {
+            for (JsonNode group : resultNode) {
+                JsonNode nested = group.path(name);
+                if (nested.isArray()) {
+                    return nested;
+                }
+            }
         }
         for (JsonNode item : node.path("GroupList")) {
             JsonNode nested = item.path(name);
@@ -407,6 +428,10 @@ public class InfrastructureTencentCloudReader {
     private static JsonNode detailNode(String product, JsonNode response) {
         if ("CKAFKA".equals(product)) {
             JsonNode result = response.path("Result");
+            // DescribeGroupInfo 的 Result 是数组：保留外层，让 findArray 能遍历元素。
+            if (result.isArray()) {
+                return response;
+            }
             return result.isMissingNode() || result.isNull() ? response : result;
         }
         return response;

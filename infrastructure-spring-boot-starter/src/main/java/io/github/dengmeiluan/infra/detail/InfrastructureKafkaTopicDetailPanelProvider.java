@@ -194,9 +194,56 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
         if (subscription != null) {
             sections.add(subscription);
         }
+        InfrastructureResourcePanelVO.Section members =
+                kafkaMemberSection(source, target, topic);
+        if (members != null) {
+            sections.add(members);
+        }
         return new InfrastructureResourcePanelVO(
                 topic ? "KAFKA_TOPIC" : "KAFKA_CONSUMER_GROUP",
                 System.currentTimeMillis(), TTL_SECONDS, sections);
+    }
+
+    /**
+     * 消费组「在线客户端」表（2026-11-30，用户质疑「SDK 是不是查不到」）：
+     * 官方确实分两个接口——DescribeConsumerGroup 给位点，DescribeGroupInfo 给在线成员。
+     * 这里用后者（GroupList 必填）真读 MemberId/ClientId/ClientHost 与分配分区。
+     */
+    private InfrastructureResourcePanelVO.Section kafkaMemberSection(
+            InfrastructureSource source, InfrastructureVerificationTarget target, boolean topic) {
+        if (topic || source.getProviderType() != InfrastructureProviderType.TENCENT
+                || tencentReader == null) {
+            return null;
+        }
+        List<Map<String, String>> rows;
+        try {
+            rows = tencentReader.listKafkaGroupMembers(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        List<List<String>> rendered = new ArrayList<>();
+        for (Map<String, String> row : rows) {
+            rendered.add(Arrays.asList(
+                    row.getOrDefault("ClientId", ""),
+                    row.getOrDefault("ClientHost", ""),
+                    row.getOrDefault("MemberId", "")));
+        }
+        String note;
+        if (rendered.isEmpty()) {
+            note = "云侧无在线客户端（组未激活或全部离线）";
+        } else if (rendered.size() >= 200) {
+            note = "仅展示前 200 行";
+        } else {
+            note = null;
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "members", "在线客户端（" + rendered.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Client ID", "客户端地址", "Member ID"),
+                rendered, note);
     }
 
     /**

@@ -145,6 +145,19 @@ public final class TencentOpenApiClient {
                 + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
     }
 
+    /**
+     * CKafka 消费组在线成员（2026-11-30，官方 API 597/40838 DescribeGroupInfo）。
+     *
+     * <p>这是控制台「客户端连接」表的数据源：State / Protocol / Members[]
+     * （MemberId / ClientId / ClientHost / Assignment.Topics[].Partitions）。
+     * {@code DescribeConsumerGroup} 只给位点与订阅，两者是不同接口——只调前者
+     * 永远看不到在线客户端（用户截图里质疑的正是这一点）。</p>
+     */
+    public String describeCkafkaGroupInfo(String instanceId, String groupName) throws IOException {
+        return call("DescribeGroupInfo", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"GroupList\":[\"" + escape(groupName) + "\"]}");
+    }
+
     public String describeCkafkaConsumerGroup(String instanceId, String groupName) throws IOException {
         return call("DescribeConsumerGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"GroupName\":\"" + escape(groupName) + "\"}");

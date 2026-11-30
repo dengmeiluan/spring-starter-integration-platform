@@ -92,13 +92,15 @@ public class InfrastructureCloudMetadataService {
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
-                || "topic-detail".equals(op) || "consumer-detail".equals(op) || "consumer-lag".equals(op);
+                || "topic-detail".equals(op) || "consumer-detail".equals(op)
+                || "consumer-lag".equals(op) || "consumer-members".equals(op);
         if (needsInstance) {
             instanceId = requireInstance(instanceId);
         }
         // 组/主题参数同属「先校验后凭据门」：未配置凭据时也要如实报缺参，否则用户配完
         // AK/SK 才发现参数不全，白跑一轮。
-        if ("consumer-detail".equals(op) || "consumer-lag".equals(op)) {
+        if ("consumer-detail".equals(op) || "consumer-lag".equals(op)
+                || "consumer-members".equals(op)) {
             requireGroup(str(args, "groupId"));
         }
         if ("topic-detail".equals(op)) {
@@ -250,6 +252,9 @@ public class InfrastructureCloudMetadataService {
                 if ("consumer-detail".equals(operation)) return parse(client.describeCkafkaConsumerGroup(id, requireGroup(groupId)));
                 // CKafka DescribeConsumerGroup 回 TopicList/Partition/Lag/Offset，consumer-lag 同源。
                 if ("consumer-lag".equals(operation)) return parse(client.describeCkafkaConsumerGroup(id, requireGroup(groupId)));
+                // 在线客户端成员走另一个官方接口 DescribeGroupInfo（597/40838，GroupList 必填）：
+                // 只调 DescribeConsumerGroup 永远看不到 ClientId/ClientHost（控制台「客户端连接」表）。
+                if ("consumer-members".equals(operation)) return parse(client.describeCkafkaGroupInfo(id, requireGroup(groupId)));
             }
             if ("TRABBIT".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.trabbit(

@@ -257,6 +257,37 @@ public class InfrastructureResourceCloudDetailService {
             return;
         }
         Map<?, ?> response = (Map<?, ?>) responseNode;
+        Object resultArray = response.get("Result");
+        if (resultArray instanceof List && !((List<?>) resultArray).isEmpty()
+                && ((List<?>) resultArray).get(0) instanceof Map) {
+            // DescribeGroupInfo：Result 是数组（每元素一个组），Members 在元素内。
+            Map<?, ?> first = (Map<?, ?>) ((List<?>) resultArray).get(0);
+            Object members = first.get("Members");
+            if (members instanceof List) {
+                List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+                for (Object item : (List<?>) members) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> m = (Map<?, ?>) item;
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    putIfPresent(row, "ClientId", m.get("ClientId"));
+                    putIfPresent(row, "ClientHost", m.get("ClientHost"));
+                    putIfPresent(row, "MemberId", m.get("MemberId"));
+                    rows.add(row);
+                }
+                Map<String, Object> info = new LinkedHashMap<String, Object>();
+                putIfPresent(info, "ConsumerGroup", first.get("Group"));
+                putIfPresent(info, "state", first.get("State"));
+                putIfPresent(info, "protocol", first.get("Protocol"));
+                putIfPresent(info, "memberCount", rows.size());
+                Map<String, Object> groupView = new LinkedHashMap<String, Object>();
+                groupView.put("groupInfo", info);
+                groupView.put("members", rows);
+                out.put("view", groupView);
+                return;
+            }
+        }
         // CKAFKA 的详情又嵌一层 Result（TopicList/GroupList 在其内）；仅在顶层无字段时下钻，
         // 避免 TROCKET/TRABBIT 的平铺响应被误判。
         if (response.get("Result") instanceof Map) {

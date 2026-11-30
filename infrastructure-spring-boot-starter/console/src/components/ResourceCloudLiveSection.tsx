@@ -436,6 +436,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '过滤类型', key: 'ExpressionType' },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
           ])}
+          {renderChildTable('在线客户端', objectRows(liveView.members), [
+            { title: 'Client ID', key: 'ClientId' },
+            { title: '客户端地址', key: 'ClientHost' },
+            { title: 'Member ID', key: 'MemberId' },
+          ])}
           {renderChildTable('订阅 Topic', objectRows(liveView.subscribedTopics), [
             { title: 'Topic', key: 'TopicName' },
             { title: 'Topic ID', key: 'TopicId' },
