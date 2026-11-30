@@ -353,6 +353,18 @@ public class InfrastructureResourceLocatorServiceImpl
 
     @Override
     public InfrastructureResourceOptionsVO options(InfrastructureAccessScope access) {
+        try {
+            return optionsInternal(access);
+        } catch (RuntimeException failure) {
+            // 2026-11-30 诊断：生产 /options 恒 400 但无任何日志，无法区分「参数校验」
+            // 与「注册数据非法」。这里把真实异常与位置打进 WARN（不含凭据），
+            // 定位完保留——只读端点失败必须可诊断。
+            log.warn("[Infrastructure] options 失败: {}", failure.toString());
+            throw failure;
+        }
+    }
+
+    private InfrastructureResourceOptionsVO optionsInternal(InfrastructureAccessScope access) {
         requireView(access);
         Set<InfrastructureResourceType> requested =
                 Collections.unmodifiableSet(EnumSet.allOf(InfrastructureResourceType.class));
