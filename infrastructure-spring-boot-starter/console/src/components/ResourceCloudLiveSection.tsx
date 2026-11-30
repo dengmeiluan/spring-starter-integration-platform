@@ -90,7 +90,7 @@ const FIELD_LABELS: Record<string, string> = {
   ClientId: 'Client ID', ClientIp: '客户端地址', MemberId: 'Member ID',
   MaxSendTps: '最大发送 TPS', MaxReceiveTps: '最大接收 TPS',
   LiteTopicExpiration: 'Lite Topic 过期', DeliveryOrderType: '投递顺序',
-  FixedIntervalRetryTime: '重试间隔（分）', RetryPolicy: '重试策略',
+  FixedIntervalRetryTime: '重试间隔（分）', RetryPolicy: '重试策略', RetryInterval: '重试间隔（秒）',
   LastUpdateTime: '最后更新时间', InstanceId: '实例 ID', RegionId: '地域', Note: '备注',
 };
 

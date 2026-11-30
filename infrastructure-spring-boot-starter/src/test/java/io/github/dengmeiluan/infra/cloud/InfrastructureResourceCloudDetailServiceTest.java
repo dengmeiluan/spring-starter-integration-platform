@@ -335,6 +335,53 @@ public class InfrastructureResourceCloudDetailServiceTest {
         assertEquals("dlq-topic", info.get("DeadLetterTargetTopic"));
     }
 
+    /** 腾讯 TROCKET DescribeConsumerGroup 不回组名（生产实采）；靠请求 groupId 回填。 */
+    @Test
+    public void trocketConsumerLagWithoutGroupNameStillBuildsView() {
+        Map<String, Object> response = map("RequestId", "r1", "ConsumerNum", 8, "Tps", 0,
+                "ConsumerLag", 0, "ConsumeType", "PUSH", "CreatedTime", 1793081395000L,
+                "ConsumeEnable", Boolean.TRUE, "ConsumeMessageOrderly", Boolean.TRUE,
+                "RetryPolicy", map("PolicyType", "EXPONENTIAL", "RetryInterval", 1),
+                "MaxRetryTimes", 16, "MessageModel", "CLUSTERING", "ConsumeModel", "CLUSTERING");
+        Map<String, Object> envelope = map("provider", "tencent", "product", "TROCKET",
+                "operation", "consumer-lag", "environment", "prod", "region", "ap-shanghai",
+                "available", Boolean.TRUE, "result", map("Response", response));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", envelope);
+        out.put("groupId", "broker-trading-engine_nlp_group_ordered_msg");
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue("无组名回显的组详情也必须出视图", view != null);
+        Map<?, ?> info = (Map<?, ?>) view.get("groupInfo");
+        assertEquals("broker-trading-engine_nlp_group_ordered_msg", info.get("ConsumerGroupName"));
+        assertEquals(8, info.get("ConsumerNum"));
+        assertEquals("EXPONENTIAL", info.get("RetryPolicy"));
+        assertEquals(1, info.get("RetryInterval"));
+    }
+
+    /** 生产 detail() 的 result 是 cloud.query 信封，阿里 tea 载荷再嵌一层 result。 */
+    @Test
+    public void teaPayloadInsideQueryEnvelopeStillBuildsView() {
+        Map<String, Object> offset = map("brokerOffset", 10L, "consumerOffset", 10L,
+                "clientId", "c1", "clientIp", "/10.0.0.1", "partition", 0);
+        Map<String, Object> topic = map("topic", "t1", "totalDiff", 0L,
+                "offsetList", map("offsetList", Collections.<Object>singletonList(offset)));
+        Map<String, Object> vendor = map("code", 200, "success", Boolean.TRUE,
+                "consumerProgress", map("state", "STABLE", "totalDiff", 0L, "lastTimestamp", 1796020219000L,
+                        "topicList", map("topicList", Collections.<Object>singletonList(topic))));
+        Map<String, Object> envelope = map("provider", "aliyun", "product", "ALIKAFKA",
+                "operation", "consumer-lag", "environment", "prod", "region", "cn-shanghai",
+                "available", Boolean.TRUE, "result", vendor);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", envelope);
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<?, ?> view = (Map<?, ?>) out.get("view");
+        assertTrue("cloud.query 信封内的 tea 载荷必须解包出视图", view != null);
+        assertEquals("STABLE", ((Map<?, ?>) view.get("groupInfo")).get("State"));
+        assertEquals(1, ((List<?>) view.get("topicLag")).size());
+        assertEquals(1, ((List<?>) view.get("members")).size());
+    }
+
     /** ALIKAFKA topic-detail：topicStatus.offsetTable → 分区位点表（生产实采形状）。 */
     @Test
     public void alikafkaTopicStatusBuildsPartitionView() {

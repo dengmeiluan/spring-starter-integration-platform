@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.400 信封解包与组名回填 · 2026-11-30）
+
+- **生产复核发现 2.0.399 仍空视图**：`detail()` 把 `cloud.query` 的信封整体放在
+  `result` 下（`{provider,...,result:{code,consumerProgress}}`），阿里 tea 载荷比
+  自测样本多一层——统一解包补「信封内层 tea 业务键」分支。
+- **腾讯 TROCKET 组详情不回组名**：`DescribeConsumerGroup` 只回 ConsumerNum/Tps/
+  ConsumeType 等字段，旧判据按组名键识别→整卡空视图；改为请求 `groupId` 参与判组
+  并回填「消费组」一格，嵌套 `RetryPolicy{PolicyType,RetryInterval}` 一并摊平。
+
 ### 修复（2.0.399 云 MQ「详情空视图」 · 2026-11-30）
 
 - **用户截图「元信息不直观/好多 bug」的根因**：`attachView` 只认腾讯的

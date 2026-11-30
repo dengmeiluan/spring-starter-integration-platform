@@ -242,6 +242,11 @@ public class InfrastructureResourceCloudDetailService {
      * 控制台式表格；原始 result 保留（MCP 与排障仍要看原样）。字段值仍由服务端格式化。
      */
     static void attachView(Map<String, Object> out) {
+        attachView(out, text(out.get("groupId")));
+    }
+
+    @SuppressWarnings("unchecked")
+    static void attachView(Map<String, Object> out, String requestedGroup) {
         Object raw = out.get("result");
         if (!(raw instanceof Map)) {
             return;
@@ -289,10 +294,17 @@ public class InfrastructureResourceCloudDetailService {
 
         attachTopicView(response, view);
         attachKafkaTopicStatusView(response, view);
-        attachGroupView(response, view);
+        attachGroupView(response, view, requestedGroup);
         attachKafkaProgressView(response, view);
         attachRocketMqLagView(response, view);
         attachQueueView(response, view);
+        Object info = view.get("groupInfo");
+        if (requestedGroup != null && info instanceof Map
+                && ((Map<?, ?>) info).get("ConsumerGroupName") == null) {
+            // 2026-11-30 生产：腾讯 TROCKET DescribeConsumerGroup 不回组名，
+            // 卡片只有请求参数知道它是哪个组——回填，别让「消费组」一格空着。
+            ((Map<String, Object>) info).put("ConsumerGroupName", requestedGroup);
+        }
         if (!view.isEmpty()) {
             out.put("view", view);
         }
@@ -309,9 +321,16 @@ public class InfrastructureResourceCloudDetailService {
         if (!(node instanceof Map)) {
             Object result = raw.get("result");
             if (result instanceof Map) {
-                node = ((Map<?, ?>) result).get("Response");
+                Map<?, ?> nested = (Map<?, ?>) result;
+                node = nested.get("Response");
                 if (!(node instanceof Map)) {
-                    node = ((Map<?, ?>) result).get("data");
+                    node = nested.get("data");
+                }
+                // 2026-11-30 生产：detail() 的 result 是 cloud.query 信封
+                // {provider,...,result:{code,consumerProgress|topicStatus}}；阿里 tea 载荷
+                // 没有 Response/data 包裹，必须把信封内层当业务体，否则视图仍恒空。
+                if (!(node instanceof Map) && hasTeaBusinessKeys(nested)) {
+                    node = nested;
                 }
             }
         }
@@ -321,11 +340,15 @@ public class InfrastructureResourceCloudDetailService {
         if (node instanceof Map) {
             return (Map<?, ?>) node;
         }
-        if (raw.get("consumerProgress") != null || raw.get("topicLagMap") != null
-                || raw.get("topicStatus") != null) {
+        if (hasTeaBusinessKeys(raw)) {
             return raw;
         }
         return null;
+    }
+
+    private static boolean hasTeaBusinessKeys(Map<?, ?> node) {
+        return node.get("consumerProgress") != null || node.get("topicLagMap") != null
+                || node.get("topicStatus") != null;
     }
 
     private static boolean hasResourceIdentity(Map<?, ?> node) {
@@ -432,10 +455,18 @@ public class InfrastructureResourceCloudDetailService {
     }
 
     /** CONSUMER_GROUP：Group 概要 + 订阅 Topic 表（RocketMQ5 data 驼峰键一并识别）。 */
-    private static void attachGroupView(Map<?, ?> source, Map<String, Object> view) {
+    private static void attachGroupView(Map<?, ?> source, Map<String, Object> view, String requestedGroup) {
         Map<?, ?> response = source;
-        if (first(response, "ConsumerGroup", "ConsumerGroupName", "consumerGroupId",
-                "GroupList", "GroupListForMonitor") == null) {
+        boolean groupLike = first(response, "ConsumerGroup", "ConsumerGroupName", "consumerGroupId",
+                "GroupList", "GroupListForMonitor") != null;
+        if (!groupLike && requestedGroup != null
+                && first(response, "ConsumerNum", "ConsumerLag", "Tps", "ConsumeType", "ConsumeEnable") != null
+                && first(response, "Topic", "TopicName", "topicName") == null) {
+            // 腾讯 TROCKET DescribeConsumerGroup 不回组名，但回 ConsumerNum/Tps/ConsumeType
+            // 等只有组才有的字段；配合请求里的 groupId 判成组，别让视图恒空。
+            groupLike = true;
+        }
+        if (!groupLike) {
             return;
         }
         // CKAFKA 的组字段在 GroupList[0]（ConsumerGroupName），顶层只有计数；
@@ -482,6 +513,15 @@ public class InfrastructureResourceCloudDetailService {
             if (info.get("DeadLetterTargetTopic") == null) {
                 putIfPresent(info, "DeadLetterTargetTopic", r.get("deadLetterTargetTopic"));
             }
+        }
+        // 腾讯 TROCKET 的重试策略同样是嵌套对象：{PolicyType, RetryInterval}
+        Object trocketRetry = groupSource.get("RetryPolicy");
+        if (trocketRetry instanceof Map) {
+            Map<?, ?> r = (Map<?, ?>) trocketRetry;
+            putIfPresent(info, "RetryPolicy", r.get("PolicyType"));
+            putIfPresent(info, "RetryInterval", r.get("RetryInterval"));
+        } else if (trocketRetry != null) {
+            putIfPresent(info, "RetryPolicy", trocketRetry);
         }
         view.put("groupInfo", info);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
