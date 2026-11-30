@@ -81,6 +81,27 @@ public class InfrastructureResourceCloudDetailServiceTest {
     }
 
     @Test
+    public void ckafkaGroupInfoFallsBackToGroupListFirstElement() {
+        // 2026-11-30 生产：CKAFKA 消费组实时卡「详情」空白——组字段在 GroupList[0]，
+        // 顶层只有计数，groupInfo 判定取不到任何字段。
+        Map<String, Object> group = map("ConsumerGroupName", "g1", "ConsumeEnable", Boolean.TRUE,
+                "ConsumeType", "PUSH");
+        Map<String, Object> payload = map("Response", map("Result", map(
+                "TotalTopic", 1, "GroupList", Arrays.asList(group))));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", payload);
+        InfrastructureResourceCloudDetailService.attachView(out);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> view = (Map<String, Object>) out.get("view");
+        assertTrue("消费组视图必须有 groupInfo", view != null && view.get("groupInfo") instanceof Map);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> info = (Map<String, Object>) view.get("groupInfo");
+        assertEquals("g1", info.get("ConsumerGroupName"));
+        assertEquals(Boolean.TRUE, info.get("ConsumeEnable"));
+        assertEquals(1, info.get("TotalTopic"));
+    }
+
+    @Test
     public void cloudFieldFormatterTranslatesKnownKeysAndHidesRequestId() {
         assertEquals("消息类型", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.label("TopicType"));
         assertEquals("顺序消息", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.value("TopicType", "FIFO"));

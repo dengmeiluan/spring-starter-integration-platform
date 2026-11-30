@@ -296,12 +296,28 @@ public class InfrastructureResourceCloudDetailService {
         // CONSUMER_GROUP / consumer-lag：Group 概要 + 订阅 Topic 表
         if (response.get("ConsumerGroup") != null || response.get("ConsumerGroupName") != null
                 || response.get("GroupList") != null || response.get("GroupListForMonitor") != null) {
+            // CKAFKA 的组字段在 GroupList[0]（ConsumerGroupName），顶层只有计数；
+            // TROCKET 的组字段在 Response 顶层。先顶层、后 GroupList[0] 兜底。
+            Map<?, ?> groupSource = response;
+            Object groups = response.get("GroupList");
+            if (groups instanceof List && !((List<?>) groups).isEmpty()
+                    && ((List<?>) groups).get(0) instanceof Map) {
+                Map<?, ?> first = (Map<?, ?>) ((List<?>) groups).get(0);
+                if (first.get("ConsumerGroupName") != null || first.get("ConsumerGroup") != null) {
+                    groupSource = first;
+                }
+            }
             Map<String, Object> info = new LinkedHashMap<String, Object>();
             for (String key : new String[]{"ConsumerGroup", "ConsumerGroupName", "ConsumerNum",
                     "Tps", "ConsumerLag", "ConsumeType", "ConsumeModel", "MessageModel",
                     "ConsumeEnable", "ConsumeMessageOrderly", "MaxRetryTimes", "SubString",
-                    "DeadLetterTargetTopic", "CreatedTime", "Remark", "ConsumeMessageOrderly"}) {
-                putIfPresent(info, key, response.get(key));
+                    "DeadLetterTargetTopic", "CreatedTime", "Remark", "ConsumeMessageOrderly",
+                    "TotalTopic", "TotalPartition"}) {
+                Object value = groupSource.get(key);
+                if (value == null) {
+                    value = response.get(key);
+                }
+                putIfPresent(info, key, value);
             }
             view.put("groupInfo", info);
             List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
