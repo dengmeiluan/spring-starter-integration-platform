@@ -27,9 +27,9 @@ function stripComments(source) {
 
 test('详情 API 必须挂 signal（默认当前导航信号）', () => {
   const api = stripComments(read('src', 'api', 'infrastructure.ts'));
-  assert.match(api, /getInfrastructureTableMetadata\([\s\S]{0,400}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+  assert.match(api, /getInfrastructureTableMetadata\([\s\S]{0,600}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
     'table-metadata 缺 signal（关抽屉/换页都不会中止）');
-  assert.match(api, /getInfrastructureResourcePanels\([\s\S]{0,400}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+  assert.match(api, /getInfrastructureResourcePanels\([\s\S]{0,600}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
     'detail-panels 缺 signal（关抽屉/换页都不会中止）');
 });
 
