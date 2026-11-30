@@ -692,16 +692,54 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         for (Map.Entry<String, String> attribute
                 : sortAttributes(found.get().getAttributes())) {
-            entry(entries, attribute.getKey(), attribute.getValue());
+            cloudEntry(entries, attribute.getKey(), attribute.getValue());
         }
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(new InfrastructureResourcePanelVO.Section(
-                "topic", "Topic 元信息（腾讯云清单属性）",
+                "topic", "Topic 基础信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
+        sections.add(subscriptionGroupsSection(source, target));
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_TOPIC_TENCENT", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
+    }
+
+    /** 控制台「订阅 Group」表：组名 / 在线 / 消费方式 / 订阅规则 / 堆积量。 */
+    private InfrastructureResourcePanelVO.Section subscriptionGroupsSection(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        List<Map<String, String>> rows;
+        try {
+            rows = tencentReader.listRocketMqTopicSubscriptions(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            rows = Collections.emptyList();
+        }
+        List<List<String>> rendered = new ArrayList<>();
+        for (Map<String, String> row : rows) {
+            rendered.add(Arrays.asList(
+                    text(row, "ConsumerGroup"),
+                    "true".equalsIgnoreCase(text(row, "IsOnline")) ? "在线" : "离线",
+                    CloudFieldFormatter.value("ConsumeType", text(row, "ConsumeType")),
+                    text(row, "SubString"),
+                    CloudFieldFormatter.value("ExpressionType", text(row, "ExpressionType")),
+                    text(row, "ConsumerLag")));
+        }
+        String note = rows.isEmpty()
+                ? "该 Topic 暂无订阅 Group（云侧返回空，不是加载失败）"
+                : (rows.size() >= 200 ? "仅展示前 200 行" : null);
+        return new InfrastructureResourcePanelVO.Section(
+                "subscriptions", "订阅 Group（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("消费组", "状态", "消费方式", "订阅规则", "过滤类型", "堆积量"),
+                rendered, note);
+    }
+
+    private static String text(Map<String, String> row, String key) {
+        String value = row.get(key);
+        return value == null ? "" : value;
     }
 
     /** 腾讯云 TROCKET 消费组面板：DescribeConsumerGroup 标量属性直出。 */
@@ -728,13 +766,16 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "消费组", target.getResourceName(), null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例 ID", source.getInstanceId(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         for (Map.Entry<String, String> attribute
                 : sortAttributes(found.get().getAttributes())) {
-            entry(entries, attribute.getKey(), attribute.getValue());
+            cloudEntry(entries, attribute.getKey(), attribute.getValue());
         }
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(new InfrastructureResourcePanelVO.Section(
-                "group", "消费组元信息（腾讯云清单属性）",
+                "group", "消费组基础信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
         return new InfrastructureResourcePanelVO(
@@ -808,6 +849,26 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
             return "只写";
         }
         return "禁止读写";
+    }
+
+    /** 云属性行：中文标签 + 枚举/时间翻译 + 在线状态染色；RequestId 等噪声丢弃。 */
+    private static void cloudEntry(List<InfrastructureResourcePanelVO.Entry> entries,
+                                   String key, String raw) {
+        String label = CloudFieldFormatter.label(key);
+        if (label == null || raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+        String tail = key.substring(key.lastIndexOf('.') + 1);
+        InfrastructureResourcePanelVO.EntryState state = InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        if ("IsOnline".equals(tail)) {
+            state = "true".equalsIgnoreCase(raw) ? InfrastructureResourcePanelVO.EntryState.OK
+                    : InfrastructureResourcePanelVO.EntryState.WARN;
+        } else if ("ConsumeEnable".equals(tail)) {
+            state = "true".equalsIgnoreCase(raw) ? InfrastructureResourcePanelVO.EntryState.OK
+                    : InfrastructureResourcePanelVO.EntryState.ERROR;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, CloudFieldFormatter.value(tail, raw), null, state));
     }
 
     private static void entry(

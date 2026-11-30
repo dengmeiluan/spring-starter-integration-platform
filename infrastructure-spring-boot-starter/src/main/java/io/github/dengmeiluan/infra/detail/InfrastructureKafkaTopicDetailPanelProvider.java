@@ -165,24 +165,79 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 target.getResourceType() == InfrastructureResourceType.TOPIC ? "Topic" : "消费组",
                 target.getResourceName(), null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例 ID", source.getInstanceId(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         java.util.List<String> keys =
                 new java.util.ArrayList<>(found.getAttributes().keySet());
         java.util.Collections.sort(keys);
         for (String key : keys) {
             String value = found.getAttributes().get(key);
-            if (value != null && !value.isEmpty()) {
-                entries.add(new InfrastructureResourcePanelVO.Entry(
-                        key, value, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            String label = CloudFieldFormatter.label(key);
+            if (value == null || value.isEmpty() || label == null) {
+                continue;
             }
+            int dot = key.lastIndexOf('.');
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    label, CloudFieldFormatter.value(dot >= 0 ? key.substring(dot + 1) : key, value),
+                    null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        boolean topic = target.getResourceType() == InfrastructureResourceType.TOPIC;
+        String title = topic ? "Topic 基础信息" : "消费组基础信息";
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "detail", title,
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        InfrastructureResourcePanelVO.Section subscription =
+                kafkaSubscriptionSection(source, target, topic);
+        if (subscription != null) {
+            sections.add(subscription);
         }
         return new InfrastructureResourcePanelVO(
-                target.getResourceType() == InfrastructureResourceType.TOPIC
-                        ? "KAFKA_TOPIC" : "KAFKA_CONSUMER_GROUP",
-                System.currentTimeMillis(), TTL_SECONDS,
-                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
-                        "detail", "云清单属性",
-                        InfrastructureResourcePanelVO.SectionType.KV_TABLE,
-                        entries, null, null, null, null)));
+                topic ? "KAFKA_TOPIC" : "KAFKA_CONSUMER_GROUP",
+                System.currentTimeMillis(), TTL_SECONDS, sections);
+    }
+
+    /**
+     * 2026-11-30 控制台式子表：
+     * <ul>
+     *   <li>TOPIC → 消费组的订阅面取自实例组列表的过滤（CKafka 无按 topic 反查组的读接口）；</li>
+     *   <li>CONSUMER_GROUP → {@code DescribeConsumerGroup.Result.GroupList[].SubscribedInfo}
+     *       即订阅 Topic 表（Topic / 分区 / 提交位点）。</li>
+     * </ul>
+     * 读失败/无数据返回 null（不编造空表）。
+     */
+    private InfrastructureResourcePanelVO.Section kafkaSubscriptionSection(
+            InfrastructureSource source, InfrastructureVerificationTarget target, boolean topic) {
+        if (source.getProviderType() != InfrastructureProviderType.TENCENT
+                || tencentReader == null || topic) {
+            return null;
+        }
+        List<Map<String, String>> rows;
+        try {
+            rows = tencentReader.listKafkaGroupSubscriptions(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        List<List<String>> rendered = new ArrayList<>();
+        for (Map<String, String> row : rows) {
+            rendered.add(Arrays.asList(
+                    row.getOrDefault("TopicName", ""),
+                    row.getOrDefault("TopicId", ""),
+                    row.getOrDefault("Partition", "")));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "subscriptions", "订阅 Topic（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "Topic ID", "分区"),
+                rendered, rows.size() >= 200 ? "仅展示前 200 行" : null);
     }
 
     private io.github.dengmeiluan.infra.provider.model.CloudNamedResource findCloud(

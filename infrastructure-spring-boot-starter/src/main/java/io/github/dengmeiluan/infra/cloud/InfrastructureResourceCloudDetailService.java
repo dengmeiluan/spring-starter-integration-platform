@@ -168,6 +168,7 @@ public class InfrastructureResourceCloudDetailService {
                         out.put("product", located.get("product"));
                         out.put("result", result);
                         out.put("attempts", new ArrayList<Map<String, Object>>());
+                        attachView(out);
                         return out;
                     }
                     out.put("locateQuery", result);
@@ -214,6 +215,7 @@ public class InfrastructureResourceCloudDetailService {
                     out.put("product", candidate[1]);
                     out.put("result", result);
                     out.put("attempts", attempts);
+                    attachView(out);
                     return out;
                 }
                 last = result;
@@ -232,6 +234,134 @@ public class InfrastructureResourceCloudDetailService {
             out.put("last", last);
         }
         return out;
+    }
+
+    /**
+     * 2026-11-30 用户反馈「实时卡把 result.Response.Tps 这种裸键摊平，不直观」：
+     * 在原始 result 之外追加**结构化视图**（groups/topic/group/queue 四种），前端按视图渲染
+     * 控制台式表格；原始 result 保留（MCP 与排障仍要看原样）。字段值仍由服务端格式化。
+     */
+    static void attachView(Map<String, Object> out) {
+        Object raw = out.get("result");
+        if (!(raw instanceof Map)) {
+            return;
+        }
+        Object responseNode = ((Map<?, ?>) raw).get("Response");
+        if (!(responseNode instanceof Map)) {
+            responseNode = ((Map<?, ?>) raw).get("result");
+            if (responseNode instanceof Map) {
+                responseNode = ((Map<?, ?>) responseNode).get("Response");
+            }
+        }
+        if (!(responseNode instanceof Map)) {
+            return;
+        }
+        Map<?, ?> response = (Map<?, ?>) responseNode;
+        // CKAFKA 的详情又嵌一层 Result（TopicList/GroupList 在其内）；仅在顶层无字段时下钻，
+        // 避免 TROCKET/TRABBIT 的平铺响应被误判。
+        if (response.get("Result") instanceof Map) {
+            response = (Map<?, ?>) response.get("Result");
+        }
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+
+        // TOPIC：基础信息 + 订阅 Group 表（TROCKET SubscriptionData / CKAFKA 无按 topic 反查）
+        if (response.get("Topic") != null || response.get("TopicName") != null) {
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            for (String key : new String[]{"Topic", "TopicName", "TopicType", "QueueNum",
+                    "PartitionNum", "ReplicaNum", "MsgTTL", "Remark", "Note",
+                    "SubscriptionCount", "CreatedTime", "CreateTime", "Status"}) {
+                putIfPresent(info, key, response.get(key));
+            }
+            view.put("topicInfo", info);
+            Object subs = response.get("SubscriptionData");
+            if (subs instanceof List) {
+                List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+                for (Object item : (List<?>) subs) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> m = (Map<?, ?>) item;
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    for (String key : new String[]{"ConsumerGroup", "IsOnline", "ConsumeType",
+                            "ConsumeModel", "SubString", "ExpressionType", "ConsumerLag",
+                            "MaxRetryTimes", "ConsumeMessageOrderly"}) {
+                        putIfPresent(row, key, m.get(key));
+                    }
+                    rows.add(row);
+                }
+                view.put("subscriptions", rows);
+            }
+        }
+
+        // CONSUMER_GROUP / consumer-lag：Group 概要 + 订阅 Topic 表
+        if (response.get("ConsumerGroup") != null || response.get("ConsumerGroupName") != null
+                || response.get("GroupList") != null || response.get("GroupListForMonitor") != null) {
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            for (String key : new String[]{"ConsumerGroup", "ConsumerGroupName", "ConsumerNum",
+                    "Tps", "ConsumerLag", "ConsumeType", "ConsumeModel", "MessageModel",
+                    "ConsumeEnable", "ConsumeMessageOrderly", "MaxRetryTimes", "SubString",
+                    "DeadLetterTargetTopic", "CreatedTime", "Remark", "ConsumeMessageOrderly"}) {
+                putIfPresent(info, key, response.get(key));
+            }
+            view.put("groupInfo", info);
+            List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+            collectKafkaSubscribed(response, rows);
+            if (!rows.isEmpty()) {
+                view.put("subscribedTopics", rows);
+            }
+        }
+
+        // QUEUE（TRABBIT）：队列实时指标
+        if (response.get("QueueName") != null || response.get("QueueInfoList") != null) {
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            for (String key : new String[]{"QueueName", "QueueType", "MessageHeapCount",
+                    "MessageRateIn", "MessageRateOut", "Durable", "AutoDelete", "Exclusive",
+                    "Policy", "VirtualHost", "CreateTime", "ModifyTime"}) {
+                putIfPresent(info, key, response.get(key));
+            }
+            view.put("queueInfo", info);
+        }
+        if (!view.isEmpty()) {
+            out.put("view", view);
+        }
+    }
+
+    private static void collectKafkaSubscribed(Map<?, ?> response, List<Map<String, Object>> rows) {
+        Object groups = response.get("GroupList");
+        if (!(groups instanceof List)) {
+            return;
+        }
+        for (Object group : (List<?>) groups) {
+            if (!(group instanceof Map)) {
+                continue;
+            }
+            Object subscribed = ((Map<?, ?>) group).get("SubscribedInfo");
+            if (!(subscribed instanceof List)) {
+                continue;
+            }
+            for (Object info : (List<?>) subscribed) {
+                if (!(info instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> m = (Map<?, ?>) info;
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                putIfPresent(row, "TopicName", m.get("TopicName"));
+                putIfPresent(row, "TopicId", m.get("TopicId"));
+                putIfPresent(row, "Partition", m.get("Partition"));
+                Object offsets = m.get("PartitionOffset");
+                if (offsets instanceof List && !((List<?>) offsets).isEmpty()
+                        && ((List<?>) offsets).get(0) instanceof Map) {
+                    putIfPresent(row, "Offset", ((Map<?, ?>) ((List<?>) offsets).get(0)).get("Offset"));
+                }
+                rows.add(row);
+            }
+        }
+    }
+
+    private static void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null && !"".equals(value)) {
+            target.put(key, value);
+        }
     }
 
     /**

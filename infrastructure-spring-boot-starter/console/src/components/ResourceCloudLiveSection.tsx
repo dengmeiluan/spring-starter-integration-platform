@@ -10,6 +10,7 @@ import { Alert, Button, Descriptions, Segmented, Skeleton, Space, Table, Tag, To
 import { ReloadOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
+import { ConsolePager } from './console/tableKit';
 
 interface ResourceCloudLiveSectionProps {
   resourceKey: string;
@@ -64,6 +65,57 @@ function pickConsumerCount(row: Record<string, unknown>): string {
   return '';
 }
 
+/** 中文标签 + 枚举/时间/单位翻译（与服务端 CloudFieldFormatter 同口径的展示层兜底）。 */
+const FIELD_LABELS: Record<string, string> = {
+  ConsumerGroup: '消费组', ConsumerGroupName: '消费组', GroupName: '消费组',
+  IsOnline: '在线', ConsumeType: '消费方式', ConsumeModel: '消费模式', MessageModel: '消费模式',
+  SubString: '订阅规则', ExpressionType: '过滤类型', ConsumerLag: '堆积量',
+  MaxRetryTimes: '最大重试次数', ConsumeMessageOrderly: '顺序消费', ConsumerNum: '在线消费者数',
+  Tps: 'TPS', ConsumeEnable: '消费开启', DeadLetterTargetTopic: '死信 Topic',
+  CreatedTime: '创建时间', CreateTime: '创建时间', Remark: '描述',
+  Topic: 'Topic', TopicName: 'Topic', TopicType: '消息类型', QueueNum: '队列数',
+  PartitionNum: '分区数', ReplicaNum: '副本数', MsgTTL: '消息保留时长',
+  SubscriptionCount: '订阅 Group 数', Status: '状态', TopicId: 'Topic ID',
+  Partition: '分区', Offset: '提交位点', QueueType: '队列类型',
+  MessageHeapCount: '堆积消息数', MessageRateIn: '入队速率', MessageRateOut: '出队速率',
+  Durable: '持久化', AutoDelete: '自动删除', Exclusive: '独占', Policy: '策略',
+  VirtualHost: 'VHost', RequestId: '',
+};
+
+const ENUM_TEXT: Record<string, string> = {
+  FIFO: '顺序消息', NORMAL: '普通消息', DELAY: '延时消息', TRANSACTION: '事务消息',
+  PUSH: '推送（PUSH）', PULL: '拉取（PULL）',
+  CLUSTERING: '集群消费', BROADCASTING: '广播消费',
+  true: '是', false: '否',
+};
+
+function fieldLabel(key: string): string {
+  return FIELD_LABELS[key] ?? key;
+}
+
+function fieldValue(key: string, raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw);
+  if (ENUM_TEXT[text]) return ENUM_TEXT[text];
+  if ((key.endsWith('Time') || key === 'CreatedTime') && /^[0-9]{12,}$/.test(text)) {
+    const n = Number(text);
+    return n > 0 ? new Date(n).toLocaleString() : '—';
+  }
+  if (key === 'MsgTTL' && /^[0-9]+$/.test(text)) return `${text} 小时`;
+  return text;
+}
+
+type ViewMap = Record<string, unknown>;
+
+function asView(body: Record<string, unknown> | null): ViewMap | null {
+  if (!body || typeof body.view !== 'object' || body.view === null) return null;
+  return body.view as ViewMap;
+}
+
+function objectRows(value: unknown): ViewMap[] {
+  return Array.isArray(value) ? (value.filter((r) => r && typeof r === 'object') as ViewMap[]) : [];
+}
+
 function flatten(node: unknown, prefix = '', out: { k: string; v: string }[] = [], depth = 0) {
   if (node === null || node === undefined) return out;
   if (typeof node !== 'object') {
@@ -87,6 +139,9 @@ function flatten(node: unknown, prefix = '', out: { k: string; v: string }[] = [
  * 门外——表现为「RabbitMQ 资源打开抽屉没有实时卡」。
  */
 const SUPPORTED = new Set(['TOPIC', 'CONSUMER_GROUP', 'QUEUE']);
+
+/** 子表分页（复用 ConsolePager；一抽屉两表共用一个页码，切表时重置）。 */
+const CHILD_PAGE_SIZE = 10;
 
 interface QueueRow {
   key: string;
@@ -113,6 +168,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const [detailLoading, setDetailLoading] = useState(false);
   const [lastAt, setLastAt] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  const [childPage, setChildPage] = useState(1);
 
   const run = useCallback(async (params: ResourceCloudDetailParams) => {
     const seq = ++requestSeq.current;
@@ -177,6 +233,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
+    setChildPage(1);
     try {
       const body = await run({ operation: 'topic-detail' });
       if (body) setDetail(body);
@@ -187,6 +244,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
   const loadGroupDetail = useCallback(async (group: string) => {
     setDetailLoading(true);
+    setChildPage(1);
     setDetailName(group);
     try {
       const body = await run({ operation: 'consumer-lag', groupId: group });
@@ -210,7 +268,83 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
   if (!supported) return null;
 
-  const detailRows = detail ? flatten((detail as Record<string, unknown>).result ?? detail) : [];
+  const liveView = asView(detail);
+  const detailRows = detail && !liveView ? flatten((detail as Record<string, unknown>).result ?? detail) : [];
+
+  const renderInfoTable = (title: string, info: ViewMap | null | undefined) => {
+    if (!info) return null;
+    const rows = Object.entries(info)
+      .filter(([k, v]) => v !== null && v !== undefined && String(v) !== '' && fieldLabel(k) !== '')
+      .map(([k, v]) => ({ key: k, label: fieldLabel(k), value: fieldValue(k, v) }));
+    if (rows.length === 0) return null;
+    return (
+      <div style={{ marginTop: 12 }}>
+        <div className="infra-muted" style={{ marginBottom: 6 }}>{title}</div>
+        <Descriptions
+          bordered
+          size="small"
+          column={2}
+          items={rows.map((r) => ({ key: r.key, label: r.label, children: r.value }))}
+        />
+      </div>
+    );
+  };
+
+  const renderChildTable = (title: string, rows: ViewMap[], columns: { title: string; key: string; align?: 'right' }[]) => {
+    if (rows.length === 0) return null;
+    return (
+      <div style={{ marginTop: 12 }}>
+        <div className="infra-muted" style={{ marginBottom: 6 }}>{title}（{rows.length}）</div>
+        <Table
+          size="small"
+          rowKey={(row, i) => `${String(row.TopicName ?? row.ConsumerGroup ?? row.QueueName ?? '')}-${i ?? 0}`}
+          pagination={false}
+          dataSource={rows.slice((childPage - 1) * CHILD_PAGE_SIZE, childPage * CHILD_PAGE_SIZE)}
+          scroll={{ y: 240 }}
+          columns={columns.map((c) => ({
+            title: c.title,
+            key: c.key,
+            align: c.align,
+            ellipsis: true,
+            render: (_: unknown, row: ViewMap) => {
+              const raw = row[c.key];
+              if (c.key === 'IsOnline') {
+                const online = String(raw) === 'true';
+                return (
+                  <span>
+                    <i className={`infra-dot infra-dot-${online ? 'ok' : 'warn'}`} aria-hidden="true" />
+                    {online ? '在线' : '离线'}
+                  </span>
+                );
+              }
+              if (c.key === 'ConsumeEnable') {
+                const enabled = String(raw) === 'true';
+                return (
+                  <span>
+                    <i className={`infra-dot infra-dot-${enabled ? 'ok' : 'err'}`} aria-hidden="true" />
+                    {enabled ? '已开启' : '已关闭'}
+                  </span>
+                );
+              }
+              return fieldValue(c.key, raw);
+            },
+          }))}
+        />
+        {rows.length > CHILD_PAGE_SIZE ? (
+          <ConsolePager
+            size="small"
+            total={rows.length}
+            page={childPage}
+            pageSize={CHILD_PAGE_SIZE}
+            showSizeChanger={false}
+            showQuickJumper={false}
+            summary={`共 ${rows.length} 条`}
+            onChange={(next) => setChildPage(next)}
+          />
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <div className="infra-card" data-panel="cloud-live" style={{ marginTop: 12 }}>
@@ -286,7 +420,31 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       ) : null}
 
       {detailLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
-      {!detailLoading && detailRows.length > 0 ? (
+      {!detailLoading && liveView ? (
+        <div>
+          <div className="infra-muted" style={{ marginTop: 8, fontWeight: 600 }}>
+            {detailName ? `详情 · ${detailName}` : '详情'}
+          </div>
+          {renderInfoTable('基础信息', liveView.topicInfo as ViewMap | undefined)}
+          {renderInfoTable('消费进度', liveView.groupInfo as ViewMap | undefined)}
+          {renderInfoTable('队列信息', liveView.queueInfo as ViewMap | undefined)}
+          {renderChildTable('订阅 Group', objectRows(liveView.subscriptions), [
+            { title: '消费组', key: 'ConsumerGroup' },
+            { title: '状态', key: 'IsOnline' },
+            { title: '消费方式', key: 'ConsumeType' },
+            { title: '订阅规则', key: 'SubString' },
+            { title: '过滤类型', key: 'ExpressionType' },
+            { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
+          ])}
+          {renderChildTable('订阅 Topic', objectRows(liveView.subscribedTopics), [
+            { title: 'Topic', key: 'TopicName' },
+            { title: 'Topic ID', key: 'TopicId' },
+            { title: '分区', key: 'Partition' },
+            { title: '提交位点', key: 'Offset', align: 'right' as const },
+          ])}
+        </div>
+      ) : null}
+      {!detailLoading && !liveView && detailRows.length > 0 ? (
         <Descriptions
           bordered
           size="small"
@@ -295,7 +453,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           items={detailRows.slice(0, 32).map((kv, i) => ({ key: i, label: kv.k, children: kv.v }))}
         />
       ) : null}
-      {!detailLoading && !error && detail && detailRows.length === 0 ? (
+      {!detailLoading && !error && detail && detailRows.length === 0 && !liveView ? (
         <EmptyState compact hint="云侧返回了空结构（不是加载失败）">暂无位点数据</EmptyState>
       ) : null}
     </div>

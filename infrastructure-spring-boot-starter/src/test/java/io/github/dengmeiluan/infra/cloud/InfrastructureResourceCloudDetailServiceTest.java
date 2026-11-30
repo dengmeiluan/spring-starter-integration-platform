@@ -7,7 +7,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -30,6 +32,65 @@ public class InfrastructureResourceCloudDetailServiceTest {
             m.put(String.valueOf(kv[i]), kv[i + 1]);
         }
         return m;
+    }
+
+    @Test
+    public void trocketTopicViewCarriesSubscriptionsTable() {
+        // 2026-11-30 用户截图：Topic 面板只有 result.Response.* 裸键，没有控制台「订阅 Group」表。
+        Map<String, Object> sub1 = map("ConsumerGroup", "g-best-quote", "IsOnline", Boolean.TRUE,
+                "ConsumeType", "PUSH", "SubString", "*", "ExpressionType", "TAG",
+                "ConsumerLag", 0);
+        Map<String, Object> payload = map("Response", map(
+                "Topic", "broker_best_price_v2_cloud", "TopicType", "FIFO", "QueueNum", 16,
+                "MsgTTL", 72, "SubscriptionCount", 1,
+                "SubscriptionData", Arrays.asList(sub1)));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", payload);
+        InfrastructureResourceCloudDetailService.attachView(out);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> view = (Map<String, Object>) out.get("view");
+        assertTrue("Topic 详情必须带结构化视图", view != null);
+        assertTrue(view.get("topicInfo") instanceof Map);
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> rows =
+                (java.util.List<Map<String, Object>>) view.get("subscriptions");
+        assertEquals(1L, (long) rows.size());
+        assertEquals("g-best-quote", rows.get(0).get("ConsumerGroup"));
+    }
+
+    @Test
+    public void ckafkaGroupViewCollectsSubscribedTopics() {
+        Map<String, Object> subscribed = map("TopicName", "topic-a", "TopicId", "topic-xxx",
+                "Partition", Arrays.asList(0),
+                "PartitionOffset", Arrays.asList(map("Partition", "0", "Offset", 42)));
+        Map<String, Object> payload = map("Response", map("Result", map(
+                "GroupList", Arrays.asList(map("ConsumerGroupName", "g1",
+                        "SubscribedInfo", Arrays.asList(subscribed))))));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("result", payload);
+        InfrastructureResourceCloudDetailService.attachView(out);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> view = (Map<String, Object>) out.get("view");
+        assertTrue(view != null);
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> rows =
+                (java.util.List<Map<String, Object>>) view.get("subscribedTopics");
+        assertEquals(1L, (long) rows.size());
+        assertEquals("topic-a", rows.get(0).get("TopicName"));
+        assertEquals("42", String.valueOf(rows.get(0).get("Offset")));
+    }
+
+    @Test
+    public void cloudFieldFormatterTranslatesKnownKeysAndHidesRequestId() {
+        assertEquals("消息类型", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.label("TopicType"));
+        assertEquals("顺序消息", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.value("TopicType", "FIFO"));
+        assertEquals("72 小时", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.value("MsgTTL", "72"));
+        assertNull("RequestId 是噪声，必须不展示",
+                io.github.dengmeiluan.infra.detail.CloudFieldFormatter.label("RequestId"));
+        assertEquals("未登记字段保留原名，不猜语义",
+                "notARealField", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.label("notARealField"));
+        // TROCKET LastUpdateTime=-1 是「未发生」哨兵，不得渲染成 1969 年时间
+        assertEquals("-1", io.github.dengmeiluan.infra.detail.CloudFieldFormatter.value("LastUpdateTime", "-1"));
     }
 
     @Test

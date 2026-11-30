@@ -82,6 +82,106 @@ public class InfrastructureTencentCloudReader {
                 "groupId", group, "ConsumerGroup");
     }
 
+    /**
+     * Topic 的订阅 Group 明细（2026-11-30，控制台「订阅 Group」表）：
+     * {@code DescribeTopic} 的 {@code SubscriptionData[]} 每项即一行（ConsumerGroup /
+     * IsOnline / ConsumeType / SubString / ExpressionType / ConsumerLag）。
+     * 只读；找不到 topic 返回空列表。
+     */
+    public List<Map<String, String>> listRocketMqTopicSubscriptions(
+            String environment, String regionId, String instanceId, String topic) {
+        return listNested("TROCKET", environment, regionId, instanceId,
+                "topic-detail", "topic", topic, "SubscriptionData");
+    }
+
+    /**
+     * CKAFKA 消费组的订阅明细（{@code DescribeConsumerGroup} 的
+     * {@code Result.GroupList[].SubscribedInfo[]}）：TopicName / TopicId / Partition / Offset。
+     */
+    public List<Map<String, String>> listKafkaGroupSubscriptions(
+            String environment, String regionId, String instanceId, String groupId) {
+        return listNested("CKAFKA", environment, regionId, instanceId,
+                "consumer-detail", "groupId", groupId, "SubscribedInfo");
+    }
+
+    /**
+     * 嵌套明细数组：先按单资源查详情，再沿给定数组键收集元素（元素内标量铺平为行）。
+     * 2026-11-30：控制台式面板需要「订阅 Group / 订阅 Topic」这种**子表**，
+     * 而 {@link CloudNamedResource} 只承载标量，子表必须单独取。
+     */
+    private List<Map<String, String>> listNested(String product, String environment, String regionId,
+                                                 String instanceId, String operation,
+                                                 String paramName, String paramValue,
+                                                 String arrayName) {
+        Map<String, Object> args = args(environment, regionId, instanceId, null);
+        args.put(paramName, paramValue);
+        JsonNode response = query(product, operation, args);
+        if (response == null) {
+            return Collections.emptyList();
+        }
+        JsonNode data = detailNode(product, response);
+        data = pickDetailItem(product, operation, data, paramValue,
+                "TOPIC".equals(arrayName) ? "Topic" : "ConsumerGroup");
+        JsonNode found = findArray(data, arrayName);
+        if (found == null || !found.isArray()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+        for (JsonNode item : found) {
+            Map<String, String> row = new LinkedHashMap<String, String>();
+            Iterator<Map.Entry<String, JsonNode>> fields = item.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                JsonNode value = field.getValue();
+                if (value == null || value.isNull()) {
+                    continue;
+                }
+                if (value.isValueNode()) {
+                    row.put(field.getKey(), value.asText());
+                } else if (value.isArray()) {
+                    StringBuilder joined = new StringBuilder();
+                    for (JsonNode element : value) {
+                        if (element.isValueNode()) {
+                            if (joined.length() > 0) {
+                                joined.append(", ");
+                            }
+                            joined.append(element.asText());
+                        }
+                    }
+                    if (joined.length() > 0) {
+                        row.put(field.getKey(), joined.toString());
+                    }
+                }
+            }
+            if (!row.isEmpty()) {
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /** 在节点自身与一层 Result/Response 里找同名数组（CKAFKA 在 Result 内）。 */
+    private static JsonNode findArray(JsonNode node, String name) {
+        if (node == null) {
+            return null;
+        }
+        JsonNode direct = node.path(name);
+        if (direct.isArray()) {
+            return direct;
+        }
+        JsonNode result = node.path("Result").path(name);
+        if (result.isArray()) {
+            return result;
+        }
+        for (JsonNode item : node.path("GroupList")) {
+            JsonNode nested = item.path(name);
+            if (nested.isArray()) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
     // ──── CKAFKA ────
 
     public List<CloudNamedResource> listKafkaTopics(String environment, String regionId,
