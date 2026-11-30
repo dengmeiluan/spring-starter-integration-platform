@@ -159,6 +159,9 @@ public class InfrastructureTencentCloudReader {
             args.put("offset", page * PAGE_SIZE);
             JsonNode response = query(product, operation, args);
             if (response == null) {
+                log.warn("[TENCENT-READER] page unavailable product={} operation={} instance={} "
+                        + "offset={} fetched={}", product, operation, instanceId,
+                        page * PAGE_SIZE, all.size());
                 return all;
             }
             JsonNode list = listNode(product, operation, response);
@@ -176,7 +179,7 @@ public class InfrastructureTencentCloudReader {
                         listAttributes(product, operation, item)));
                 added++;
             }
-            long total = longValue(response, "TotalCount");
+            long total = totalCount(product, response);
             if (added == 0 || list.size() < PAGE_SIZE
                     || (total >= 0 && all.size() >= total)) {
                 warnShortPagination(product, operation, instanceId, all.size(), total);
@@ -184,6 +187,17 @@ public class InfrastructureTencentCloudReader {
             }
         }
         return all;
+    }
+
+    /** CKAFKA 的 TotalCount 在 Result 内，其余产品在 Response 顶层。 */
+    private static long totalCount(String product, JsonNode response) {
+        if ("CKAFKA".equals(product)) {
+            long resultTotal = longValue(response.path("Result"), "TotalCount");
+            if (resultTotal >= 0) {
+                return resultTotal;
+            }
+        }
+        return longValue(response, "TotalCount");
     }
 
     /** 分页被上限/空页截断时如实留痕（此前只入前 300 条、日志无痕）。 */
@@ -252,6 +266,10 @@ public class InfrastructureTencentCloudReader {
             return null;
         }
         if (out == null || !Boolean.TRUE.equals(out.get("available")) || out.get("code") != null) {
+            log.warn("[TENCENT-READER] cloud query failed product={} operation={} code={} msg={}",
+                    product, operation,
+                    out == null ? "null" : out.get("code"),
+                    out == null ? "null" : out.get("message"));
             return null;
         }
         JsonNode root;
