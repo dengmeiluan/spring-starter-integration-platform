@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.405 resource-detail 信封解包 · 2026-11-30）
+
+- **与 2.0.399 同款「多一层信封」**：resource-detail 的 `result` 是 cloud.query 外层
+  （`{provider,...,result:{metrics}}`），2.0.404 前端按 `result.metrics` 读会得到空，
+  队列卡误判「指标未取到」。现按递归解包（metrics 或 result 下钻，深度 ≤4），
+  与后端 `result.result.metrics`（实测 72 个队列）对齐；契约定点锁定 `unwrapMetrics(body.result)`。
+
 ### 新增（2.0.404 AMQP 队列指标接入云监控 · 2026-11-30）
 
 - **E 项落地（实测生产 AK 具备 CMS 读权限）**：新增只读读路径 `queue-metrics`

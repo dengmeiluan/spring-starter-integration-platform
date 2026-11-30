@@ -31,6 +31,7 @@ test('接入云监控 queue-metrics 并在取到后合并（2026-11-30 E）', ()
   assert.match(source, /messages: m\.messages != null \? String\(m\.messages\)/, '消息数未从指标合并');
   assert.match(source, /consumers: m\.consumers != null \? String\(m\.consumers\)/, '消费者数未从指标合并');
   assert.match(source, /CloudMonitor 指标本次未取到/, '取数失败必须如实说明');
+  assert.match(source, /unwrapMetrics\(body\.result\)/, '必须解包 resource-detail 外层信封（result.result.metrics）');
 });
 
 test('队列列仍绑定来源字段（不得硬编码 0）', () => {

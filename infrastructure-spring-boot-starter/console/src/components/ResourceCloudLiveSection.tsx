@@ -299,10 +299,19 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     try {
       const payload = await fetchResourceCloudDetail(resourceKey, { environment, operation: 'queue-metrics' });
       const body = payload as Record<string, unknown>;
-      const result = (body.result && typeof body.result === 'object')
-        ? body.result as Record<string, unknown> : null;
-      const metrics = (result && result.metrics && typeof result.metrics === 'object')
-        ? result.metrics as Record<string, Record<string, unknown>> : null;
+      // 与 2.0.399 同款信封：resource-detail 的 result 是 cloud.query 的外层
+      // （{provider,...,result:{metrics}}），腾讯/阿里内部还有 Response/data 包裹。
+      const unwrapMetrics = (value: unknown, depth = 0): Record<string, Record<string, unknown>> | null => {
+        if (!value || typeof value !== 'object' || depth > 4) {
+          return null;
+        }
+        const obj = value as Record<string, unknown>;
+        if (obj.metrics && typeof obj.metrics === 'object') {
+          return obj.metrics as Record<string, Record<string, unknown>>;
+        }
+        return unwrapMetrics(obj.result, depth + 1);
+      };
+      const metrics = unwrapMetrics(body.result);
       if (body.code || !metrics) {
         setQueueMetricState('miss');
         return;
