@@ -91,11 +91,13 @@ public class InfrastructureResourceCloudDetailService {
             }
             return out;
         }
-        if (blank(provider) && !blank(environment) && candidateLocs.size() > 1) {
-            // 同一环境挂多个云位置（如 prod 同时有阿里云与腾讯云实例）：不猜，交给调用方选。
+        if (blank(provider) && candidateLocs.size() > 1) {
+            // 多个云位置（同环境多云、或调用方未带 environment）：不猜，交给调用方选。
+            // 生产实测：抽屉未选环境时 environment 为空，旧行为取第一条 = 腾讯云数据
+            // 冒充 prod（用户实报）。这里与 environment 是否为空无关，一律显式选择。
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_LOCATION_AMBIGUOUS");
-            out.put("hint", "同一环境（" + environment + "）存在多个云位置，请指定 provider 后再取实时数据");
+            out.put("hint", "该资源有多个云位置（环境/厂商见 locationCandidates），请指定 environment+provider 后再取实时数据");
             return out;
         }
         String env = blank(environment) ? loc.getEnvironment() : environment;

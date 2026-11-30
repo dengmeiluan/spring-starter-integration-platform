@@ -207,9 +207,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const [queueMetricState, setQueueMetricState] = useState<'idle' | 'loading' | 'ok' | 'miss'>('idle');
   /** 同环境多云位置（2026-11-30 用户实报 prod/qa 混用）：不做默认猜测，交给用户选 provider。 */
   const [locationCandidates, setLocationCandidates] = useState<Array<Record<string, unknown>>>([]);
-  const [providerChoice, setProviderChoice] = useState<string | undefined>(undefined);
+  /** 选中的云位置（环境+厂商）：抽屉未选环境时也能精确取数，不再默认取第一条。 */
+  const [chosenLocation, setChosenLocation] = useState<{ environment?: string; providerType?: string } | undefined>(undefined);
   useEffect(() => {
-    setProviderChoice(undefined);
+    setChosenLocation(undefined);
     setLocationCandidates([]);
   }, [resourceKey, environment]);
 
@@ -272,10 +273,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setHint(null);
     try {
       const mergedParams: ResourceCloudDetailParams = {
-        environment,
+        environment: chosenLocation?.environment || environment,
         ...params,
-        ...(providerChoice && !(params as { provider?: string }).provider
-          ? { provider: providerChoice } : {}),
+        ...(chosenLocation?.providerType && !(params as { provider?: string }).provider
+          ? { provider: chosenLocation.providerType } : {}),
       };
       const payload = await fetchResourceCloudDetail(resourceKey, mergedParams);
       if (seq !== requestSeq.current) return null;
@@ -315,7 +316,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [environment, resourceKey, providerChoice]);
+  }, [environment, resourceKey, chosenLocation]);
 
   /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
   const loadQueueMetrics = useCallback(async (product: string) => {
@@ -325,9 +326,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setQueueMetricState('loading');
     try {
       const payload = await fetchResourceCloudDetail(resourceKey, {
-        environment,
+        environment: chosenLocation?.environment || environment,
         operation: 'queue-metrics',
-        ...(providerChoice ? { provider: providerChoice } : {}),
+        ...(chosenLocation?.providerType ? { provider: chosenLocation.providerType } : {}),
       });
       const body = payload as Record<string, unknown>;
       // 与 2.0.399 同款信封：resource-detail 的 result 是 cloud.query 的外层
@@ -362,7 +363,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     } catch {
       setQueueMetricState('miss');
     }
-  }, [environment, resourceKey, providerChoice]);
+  }, [environment, resourceKey, chosenLocation]);
 
   const loadGroups = useCallback(async () => {
     setDetail(null);
@@ -586,19 +587,29 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           <span className="infra-muted">云位置（同环境多云，选择后取该厂商数据）：</span>
           <Segmented
             size="small"
-            value={providerChoice || ''}
-            options={locationCandidates.map((candidate) => {
+            value={String(locationCandidates.findIndex((candidate) => (
+              candidate.environment === chosenLocation?.environment
+              && candidate.providerType === chosenLocation?.providerType
+            )))}
+            options={locationCandidates.map((candidate, index) => {
               const provider = String(candidate.providerType || '');
               const label = provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
                 : provider === 'NACOS' ? 'Nacos' : (provider || '未知');
+              const env = candidate.environment ? `${String(candidate.environment)} · ` : '';
               return {
-                label: `${label}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}`,
-                value: provider,
+                label: `${env}${label}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}`,
+                value: String(index),
               };
             })}
             onChange={(value) => {
-              setProviderChoice(String(value));
-              void loadGroups();
+              const candidate = locationCandidates[Number(value)];
+              if (candidate) {
+                setChosenLocation({
+                  environment: candidate.environment ? String(candidate.environment) : undefined,
+                  providerType: candidate.providerType ? String(candidate.providerType) : undefined,
+                });
+                void loadGroups();
+              }
             }}
           />
         </Space>

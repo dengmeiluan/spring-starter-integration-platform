@@ -17,14 +17,15 @@ const source = stripComments(
 
 test('多云同环境必须渲染 provider 选择器且不默认猜云', () => {
   assert.match(source, /CLOUD_LOCATION_AMBIGUOUS/, '未识别后端的多云歧义码');
+  assert.match(source, /environment: chosenLocation\?\.environment \|\| environment/, '未把所选环境透传到实时请求');
   assert.match(source, /locationCandidates\.length > 1/, '未按候选数量显示云位置选择器');
-  assert.match(source, /setProviderChoice\(String\(value\)\)/, '选择云位置后未写入 provider');
+  assert.match(source, /setChosenLocation\(\{/, '选择云位置后未写入环境+厂商');
   assert.match(source, /void loadGroups\(\);/, '切换云位置后未重取（沿用旧云数据）');
 });
 
 test('provider 必须透传到实时请求与队列指标请求', () => {
-  assert.match(source, /provider: providerChoice/, '实时请求未带 provider 覆盖');
-  assert.match(source, /operation: 'queue-metrics',[\s\S]{0,120}providerChoice/, '队列指标请求未带 provider 覆盖');
+  assert.match(source, /provider: chosenLocation\.providerType/, '实时请求未带 provider 覆盖');
+  assert.match(source, /operation: 'queue-metrics',[\s\S]{0,160}chosenLocation\.providerType/, '队列指标请求未带 provider 覆盖');
 });
 
 test('消费组用 topicLag 展示订阅 Topic（阿里云 RocketMQ5 接口自带按 Topic 堆积）', () => {

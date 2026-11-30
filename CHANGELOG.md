@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.407 未带 environment 时也禁止默认取第一个云位置 · 2026-11-30）
+
+- 2.0.406 的歧义判定只在 environment 非空时生效；抽屉未选环境时 `environment` 为空，
+  后端仍取第一条（腾讯云）——界面会先显示腾讯数据，用户实报的「混用」未除根。
+- 现**与 environment 是否为空无关**：候选云位置 >1 且未指定 provider 一律返回
+  `CLOUD_LOCATION_AMBIGUOUS` + `locationCandidates`；前端选择项携带「环境+厂商+地域」，
+  选中后同时透传 environment 与 provider。后端单测补「未带 environment 仍返回全部候选」。
+
 ### 修复（2.0.406 同环境多云位置选择 / 禁止跨环境取数 · 2026-11-30）
 
 - **用户实报「prod/qa 混用」根因**：资源位置选择在无该环境坐标时**静默回退**到别的环境
