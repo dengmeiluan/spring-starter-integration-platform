@@ -753,7 +753,7 @@ public class McpToolRegistry {
         // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
         properties.put("operation", property("string",
                 "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|consumers|queue-metrics（缺省按资源类型自动：CONSUMER_GROUP→consumer-lag，QUEUE→queues，其余→topic-detail）"));
-        properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（缺省按候选表逐个试）"));
+        properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（同环境多云时必须显式指定，否则返回 CLOUD_LOCATION_AMBIGUOUS）"));
         properties.put("product", property("string",
                 "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|AMQP|VERVERICA|TROCKET|CKAFKA|TRABBIT（缺省随 provider 候选；AMQP/TRABBIT 用于 RabbitMQ 队列）"));
         properties.put("environment", property("string", "cloud-detail 云凭据域：prod/prd→prod，其余→test（缺省取资源位置环境）"));

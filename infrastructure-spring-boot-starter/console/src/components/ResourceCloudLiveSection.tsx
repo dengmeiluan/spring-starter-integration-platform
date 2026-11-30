@@ -205,6 +205,13 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const [childPage, setChildPage] = useState(1);
   /** AMQP 队列指标（CloudMonitor）取数状态：idle/loading/ok/miss（2026-11-30 E 项）。 */
   const [queueMetricState, setQueueMetricState] = useState<'idle' | 'loading' | 'ok' | 'miss'>('idle');
+  /** 同环境多云位置（2026-11-30 用户实报 prod/qa 混用）：不做默认猜测，交给用户选 provider。 */
+  const [locationCandidates, setLocationCandidates] = useState<Array<Record<string, unknown>>>([]);
+  const [providerChoice, setProviderChoice] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setProviderChoice(undefined);
+    setLocationCandidates([]);
+  }, [resourceKey, environment]);
 
   /* 2026-11-30 用户实报「表格无法拖动」（表头拖拽变成选字）：实时卡三族表（队列/消费组/
      子表）从未接列宽拖拽——无手柄、无 data-resizable。统一收编与扫描状态子表同一套
@@ -264,9 +271,23 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setError(null);
     setHint(null);
     try {
-      const payload = await fetchResourceCloudDetail(resourceKey, { environment, ...params });
+      const mergedParams: ResourceCloudDetailParams = {
+        environment,
+        ...params,
+        ...(providerChoice && !(params as { provider?: string }).provider
+          ? { provider: providerChoice } : {}),
+      };
+      const payload = await fetchResourceCloudDetail(resourceKey, mergedParams);
       if (seq !== requestSeq.current) return null;
       const body = payload as Record<string, unknown>;
+      if (Array.isArray(body.locationCandidates)) {
+        setLocationCandidates(body.locationCandidates as Array<Record<string, unknown>>);
+      }
+      if (body.code === 'CLOUD_LOCATION_AMBIGUOUS') {
+        setHint(String(body.hint || '同一环境存在多个云位置，请先选择 provider'));
+        setRows([]);
+        return null;
+      }
       if (body.available === false) {
         setHint(String(body.hint || body.code || '暂无云坐标'));
         setRows([]);
@@ -276,7 +297,13 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         setError(`${String(body.code)}${body.hint ? '：' + String(body.hint) : ''}`);
       }
       if (body.provider) {
-        setResolvedBy(`${String(body.provider)} / ${String(body.product || '')}`);
+        const loc = (body.location && typeof body.location === 'object')
+          ? body.location as Record<string, unknown> : {};
+        setResolvedBy([
+          `${String(body.provider)} / ${String(body.product || '')}`,
+          body.region ? String(body.region) : '',
+          loc.instanceId ? String(loc.instanceId) : '',
+        ].filter(Boolean).join(' · '));
       }
       setLastAt(new Date().toLocaleTimeString());
       return body;
@@ -288,7 +315,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [environment, resourceKey]);
+  }, [environment, resourceKey, providerChoice]);
 
   /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
   const loadQueueMetrics = useCallback(async (product: string) => {
@@ -297,7 +324,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
     setQueueMetricState('loading');
     try {
-      const payload = await fetchResourceCloudDetail(resourceKey, { environment, operation: 'queue-metrics' });
+      const payload = await fetchResourceCloudDetail(resourceKey, {
+        environment,
+        operation: 'queue-metrics',
+        ...(providerChoice ? { provider: providerChoice } : {}),
+      });
       const body = payload as Record<string, unknown>;
       // 与 2.0.399 同款信封：resource-detail 的 result 是 cloud.query 的外层
       // （{provider,...,result:{metrics}}），腾讯/阿里内部还有 Response/data 包裹。
@@ -331,7 +362,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     } catch {
       setQueueMetricState('miss');
     }
-  }, [environment, resourceKey]);
+  }, [environment, resourceKey, providerChoice]);
 
   const loadGroups = useCallback(async () => {
     setDetail(null);
@@ -550,6 +581,29 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         </Space>
       </div>
 
+      {locationCandidates.length > 1 ? (
+        <Space size={8} wrap style={{ marginBottom: 8 }}>
+          <span className="infra-muted">云位置（同环境多云，选择后取该厂商数据）：</span>
+          <Segmented
+            size="small"
+            value={providerChoice || ''}
+            options={locationCandidates.map((candidate) => {
+              const provider = String(candidate.providerType || '');
+              const label = provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
+                : provider === 'NACOS' ? 'Nacos' : (provider || '未知');
+              return {
+                label: `${label}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}`,
+                value: provider,
+              };
+            })}
+            onChange={(value) => {
+              setProviderChoice(String(value));
+              void loadGroups();
+            }}
+          />
+        </Space>
+      ) : null}
+
       {hint ? <Alert type="info" showIcon message={hint} /> : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
 
@@ -657,7 +711,12 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '分区', key: 'Partition' },
             { title: '提交位点', key: 'Offset', align: 'right' as const },
           ], 'subscribedTopics')}
-          {renderChildTable('Topic 堆积', objectRows(liveView.topicLag), presentColumns(objectRows(liveView.topicLag), [
+          {renderChildTable(isGroup ? '订阅 Topic（按 Topic 堆积）' : 'Topic 堆积', objectRows(liveView.topicLag), presentColumns(objectRows(liveView.topicLag), isGroup ? [
+            { title: 'Topic', key: 'TopicName' },
+            { title: '待消费', key: 'ReadyCount', align: 'right' as const },
+            { title: '在途', key: 'InflightCount', align: 'right' as const },
+            { title: '投递耗时（ms）', key: 'DeliveryDuration', align: 'right' as const },
+          ] : [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区数', key: 'PartitionCount', align: 'right' as const },
             { title: '待消费', key: 'ReadyCount', align: 'right' as const },
@@ -665,7 +724,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '投递耗时（ms）', key: 'DeliveryDuration', align: 'right' as const },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
             { title: '最后消费时间', key: 'LastConsumeTimestamp' },
-          ]), 'topicLag')}
+          ]), isGroup ? 'groupTopics' : 'topicLag')}
           {renderChildTable('分区堆积', objectRows(liveView.partitionLag), [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区', key: 'Partition', align: 'right' as const },

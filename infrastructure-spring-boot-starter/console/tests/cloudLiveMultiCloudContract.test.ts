@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripComments } from './helpers/sourceText.ts';
+import test from 'node:test';
+
+/**
+ * 同环境多云位置（2026-11-30 用户实报 prod/qa 混用）。
+ *
+ * 一个消费组/主题可能在同环境挂多个云位置（如 prod 同时有腾讯云与阿里云实例）。
+ * 旧实现取第一条并跨环境回退：qa 请求会拿到 prod 的腾讯坐标，等于把另一套数据
+ * 当本环境实时面。现后端返回 CLOUD_LOCATION_AMBIGUOUS + locationCandidates，
+ * 前端必须显式提供 provider 选择，并用所选云重取。
+ */
+const source = stripComments(
+  readFileSync(new URL('../src/components/ResourceCloudLiveSection.tsx', import.meta.url), 'utf8'),
+).replace(/\r\n/g, '\n');
+
+test('多云同环境必须渲染 provider 选择器且不默认猜云', () => {
+  assert.match(source, /CLOUD_LOCATION_AMBIGUOUS/, '未识别后端的多云歧义码');
+  assert.match(source, /locationCandidates\.length > 1/, '未按候选数量显示云位置选择器');
+  assert.match(source, /setProviderChoice\(String\(value\)\)/, '选择云位置后未写入 provider');
+  assert.match(source, /void loadGroups\(\);/, '切换云位置后未重取（沿用旧云数据）');
+});
+
+test('provider 必须透传到实时请求与队列指标请求', () => {
+  assert.match(source, /provider: providerChoice/, '实时请求未带 provider 覆盖');
+  assert.match(source, /operation: 'queue-metrics',[\s\S]{0,120}providerChoice/, '队列指标请求未带 provider 覆盖');
+});
+
+test('消费组用 topicLag 展示订阅 Topic（阿里云 RocketMQ5 接口自带按 Topic 堆积）', () => {
+  assert.match(source, /isGroup \? '订阅 Topic（按 Topic 堆积）' : 'Topic 堆积'/, '组视图未把 topicLag 标为订阅 Topic');
+  assert.match(source, /isGroup \? 'groupTopics' : 'topicLag'/, '组视图未使用独立列记忆命名空间');
+});

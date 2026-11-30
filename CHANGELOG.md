@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.406 同环境多云位置选择 / 禁止跨环境取数 · 2026-11-30）
+
+- **用户实报「prod/qa 混用」根因**：资源位置选择在无该环境坐标时**静默回退**到别的环境
+  （qa 请求拿到 prod 的腾讯实例），且同环境多云时取第一条——prod 的阿里云与腾讯云实例
+  被混成一套实时数据。现改为：environment 非空时只接受该环境位置（无则
+  `CLOUD_LOCATION_NOT_FOUND`，不跨环境）；同环境多云且未指定 provider 时返回
+  `CLOUD_LOCATION_AMBIGUOUS` + `locationCandidates`，前端在实时卡提供「云位置」选择并
+  透传 provider；指定不存在厂商 → `CLOUD_LOCATION_PROVIDER_NOT_FOUND`。TOPIC/消费组/队列通用。
+- **消费组关联 Topic**：阿里云 RocketMQ5 `GetConsumerGroupLag` 的 `topicLagMap` 在组视图
+  以「订阅 Topic（按 Topic 堆积）」表呈现（Topic/待消费/在途/投递耗时）；腾讯 TROCKET
+  无该字段时保持原有诚实说明。用户选的阿里云位置即可看到关联 Topic。
+- 测试：后端 +1（同环境多云候选/provider 选择/qa 不跨环境回退）；前端契约 +3；
+  控制台 **2689 pass / 0 fail / 1 skip（2690）**。
+
 ### 修复（2.0.405 resource-detail 信封解包 · 2026-11-30）
 
 - **与 2.0.399 同款「多一层信封」**：resource-detail 的 `result` 是 cloud.query 外层

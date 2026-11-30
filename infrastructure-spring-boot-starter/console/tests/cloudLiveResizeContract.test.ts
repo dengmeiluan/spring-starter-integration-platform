@@ -37,11 +37,13 @@ test('子表每列有显式宽与 onHeaderCell（无显式宽 rc-table 不渲染
 
 test('全部 renderChildTable 调用都带分区键', () => {
   assert.match(source, /const renderChildTable = \(/, 'renderChildTable 定义缺失');
-  const calls = source.match(/renderChildTable\('/g) ?? [];
+  const calls = source.match(/renderChildTable\(/g) ?? [];
   assert.equal(calls.length, 6, `renderChildTable 调用应为 6，实际 ${calls.length}`);
-  for (const key of ['subscriptions', 'members', 'subscribedTopics', 'topicLag', 'partitionLag', 'topicPartitions']) {
+  for (const key of ['subscriptions', 'members', 'subscribedTopics', 'partitionLag', 'topicPartitions']) {
     assert.ok(source.includes(`], '${key}')`) || source.includes(`]), '${key}')`), `分区 ${key} 未传分区键`);
   }
+  // 2026-11-30：Topic 堆积在组视图里改名「订阅 Topic」，分区键按 isGroup 切换。
+  assert.ok(source.includes("isGroup ? 'groupTopics' : 'topicLag'"), 'Topic 堆积/订阅 Topic 未传分区键');
 });
 
 test('队列/消费组表的列也带列宽与列序锚', () => {

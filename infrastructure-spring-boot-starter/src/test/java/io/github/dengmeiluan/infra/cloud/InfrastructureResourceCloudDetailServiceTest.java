@@ -87,6 +87,30 @@ public class InfrastructureResourceCloudDetailServiceTest {
                 InfrastructureResourceCloudDetailService.pickLocation(locations, "prod").getInstanceId());
     }
 
+
+    @Test
+    public void multiCloudSameEnvironmentRequiresProviderAndNeverCrossesEnvironment() {
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations =
+                Arrays.asList(
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.TENCENT,
+                                "rmq-4zpzjzpoe"),
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.ALIYUN,
+                                "rmq-cn-smw4ddxst08"));
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> candidates =
+                new java.util.ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO>();
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO picked =
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod", null, candidates);
+        assertEquals("同环境多云必须把所有候选交给调用方选择", 2, candidates.size());
+        assertEquals("rmq-4zpzjzpoe", picked.getInstanceId());
+        assertEquals("指定 provider 后必须取该厂商实例",
+                "rmq-cn-smw4ddxst08",
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod", "aliyun", null).getInstanceId());
+        org.junit.Assert.assertNull("qa 请求不得静默回退到 prod 云坐标（本次用户实报的根因）",
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "qa", null, null));
+        org.junit.Assert.assertNull("指定了不存在的厂商位置必须返回 null（上层报 PROVIDER_NOT_FOUND）",
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod", "tencent-x", null));
+    }
+
     @Test
     public void trocketTopicViewCarriesSubscriptionsTable() {
         // 2026-11-30 用户截图：Topic 面板只有 result.Response.* 裸键，没有控制台「订阅 Group」表。

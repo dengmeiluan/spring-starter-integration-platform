@@ -64,16 +64,38 @@ public class InfrastructureResourceCloudDetailService {
         String resourceType = detail.getResource() == null || detail.getResource().getResourceType() == null
                 ? "" : detail.getResource().getResourceType().name();
         String resourceName = detail.getResource() == null ? null : detail.getResource().getLogicalResourceName();
-        InfrastructureResourceLocationVO loc = pickLocation(detail.getLocations(), environment);
+        List<InfrastructureResourceLocationVO> candidateLocs = new ArrayList<InfrastructureResourceLocationVO>();
+        InfrastructureResourceLocationVO loc = pickLocation(detail.getLocations(), environment, provider, candidateLocs);
+        out.put("locationCandidates", describeLocations(candidateLocs));
         Map<String, Object> resource = new LinkedHashMap<String, Object>();
         resource.put("resourceKey", resourceKey);
         resource.put("resourceType", resourceType);
         resource.put("resourceName", resourceName);
         out.put("resource", resource);
-        if (loc == null || blank(loc.getInstanceId()) || blank(loc.getRegionId())) {
+        if (loc == null) {
             out.put("available", Boolean.FALSE);
-            out.put("code", "CLOUD_LOCATION_NOT_FOUND");
-            out.put("hint", "该资源没有可用的云坐标（regionId/instanceId）；直连类资源请走既有定义/元信息面板");
+            List<String> environments = environmentNames(detail.getLocations());
+            if (!blank(provider)) {
+                out.put("code", "CLOUD_LOCATION_PROVIDER_NOT_FOUND");
+                out.put("hint", "环境 " + environment + " 下没有 provider=" + provider
+                        + " 的云位置（见 locationCandidates）");
+            } else if (!blank(environment)) {
+                // 2026-11-30 用户实报：prod/qa 数据被混用——此前没有该环境的位置会静默回退到
+                // 别的环境（qa 请求拿到 prod 腾讯坐标）。跨环境取云 = 把另一套数据当本环境。
+                out.put("code", "CLOUD_LOCATION_NOT_FOUND");
+                out.put("hint", "环境 " + environment + " 在目录中没有云坐标；不跨环境取数"
+                        + (environments.isEmpty() ? "" : "（目录登记环境：" + String.join("/", environments) + "）"));
+            } else {
+                out.put("code", "CLOUD_LOCATION_NOT_FOUND");
+                out.put("hint", "该资源没有可用的云坐标（regionId/instanceId）；直连类资源请走既有定义/元信息面板");
+            }
+            return out;
+        }
+        if (blank(provider) && !blank(environment) && candidateLocs.size() > 1) {
+            // 同一环境挂多个云位置（如 prod 同时有阿里云与腾讯云实例）：不猜，交给调用方选。
+            out.put("available", Boolean.TRUE);
+            out.put("code", "CLOUD_LOCATION_AMBIGUOUS");
+            out.put("hint", "同一环境（" + environment + "）存在多个云位置，请指定 provider 后再取实时数据");
             return out;
         }
         String env = blank(environment) ? loc.getEnvironment() : environment;
@@ -100,6 +122,9 @@ public class InfrastructureResourceCloudDetailService {
         location.put("instanceId", effectiveInstanceId);
         location.put("instanceName", loc.getInstanceName());
         location.put("environment", env);
+        location.put("providerType", loc.getProviderType() == null ? null : loc.getProviderType().name());
+        location.put("productType", loc.getProductType() == null ? null : loc.getProductType().name());
+        location.put("physicalResourceName", loc.getPhysicalResourceName());
         if (!effectiveInstanceId.equals(loc.getInstanceId())) {
             location.put("carrierInstanceId", effectiveInstanceId);
         }
@@ -920,45 +945,93 @@ public class InfrastructureResourceCloudDetailService {
      * <p>口径：**云实例 location 优先**（provider 为云且 instanceId 是云形态/或带承载实例），
      * 同环境内按原顺序取第一个云 location；没有任何云 location 才回落 Nacos 位置。</p>
      */
+    /** 兼容入口：不带 provider/候选（既有单测与内部调用）。 */
     static InfrastructureResourceLocationVO pickLocation(
             List<InfrastructureResourceLocationVO> locations, String environment) {
+        return pickLocation(locations, environment, null, null);
+    }
+
+    /**
+     * 环境内选位置（2026-11-30 修复「prod/qa 混用」）：
+     * - environment 非空时**只**接受该环境的位置，绝不跨环境回退；
+     * - provider 非空时只接受该厂商的云位置（同环境多云时必选）；
+     * - outCandidates 回填环境内候选（云位置优先），供 UI/MCP 选择与诊断。
+     */
+    static InfrastructureResourceLocationVO pickLocation(
+            List<InfrastructureResourceLocationVO> locations, String environment, String provider,
+            List<InfrastructureResourceLocationVO> outCandidates) {
         if (locations == null || locations.isEmpty()) {
             return null;
         }
-        InfrastructureResourceLocationVO cloudMatch = null;
-        InfrastructureResourceLocationVO cloudFallback = null;
-        InfrastructureResourceLocationVO anyMatch = null;
-        InfrastructureResourceLocationVO anyFallback = null;
+        List<InfrastructureResourceLocationVO> envMatching = new ArrayList<InfrastructureResourceLocationVO>();
         for (InfrastructureResourceLocationVO location : locations) {
             if (blank(location.getInstanceId()) || blank(location.getRegionId())) {
                 continue;
             }
-            boolean matchesEnv = blank(environment) || environment.equals(location.getEnvironment());
-            boolean cloud = isCloudLocation(location);
-            if (cloud && matchesEnv) {
-                if (cloudMatch == null) {
-                    cloudMatch = location;
-                }
-            } else if (cloud) {
-                if (cloudFallback == null) {
-                    cloudFallback = location;
-                }
-            } else if (matchesEnv) {
-                if (anyMatch == null) {
-                    anyMatch = location;
-                }
-            } else if (anyFallback == null) {
-                anyFallback = location;
+            if (blank(environment) || environment.equalsIgnoreCase(location.getEnvironment())) {
+                envMatching.add(location);
             }
         }
-        if (cloudMatch != null) {
-            return cloudMatch;
+        List<InfrastructureResourceLocationVO> clouds = new ArrayList<InfrastructureResourceLocationVO>();
+        for (InfrastructureResourceLocationVO location : envMatching) {
+            if (isCloudLocation(location)) {
+                clouds.add(location);
+            }
         }
-        // 同环境优先于「异环境的云」——跨环境取云会把别的数据集当成当前环境实时面。
-        if (anyMatch != null) {
-            return anyMatch;
+        List<InfrastructureResourceLocationVO> pool = clouds.isEmpty() ? envMatching : clouds;
+        if (outCandidates != null) {
+            outCandidates.addAll(pool);
         }
-        return cloudFallback != null ? cloudFallback : anyFallback;
+        if (pool.isEmpty()) {
+            return null;
+        }
+        // provider 只过滤「云位置」：Nacos/直连位置仍走既有名字反查链（topic-locator），
+        // 不能被 MCP 传来的 provider 误杀。
+        if (!blank(provider) && !clouds.isEmpty()) {
+            for (InfrastructureResourceLocationVO location : pool) {
+                if (location.getProviderType() != null
+                        && provider.equalsIgnoreCase(location.getProviderType().name())) {
+                    return location;
+                }
+            }
+            return null;
+        }
+        return pool.get(0);
+    }
+
+    /** 位置候选（不含凭据；environment/provider/product/region/instance/physicalName）。 */
+    static List<Map<String, Object>> describeLocations(List<InfrastructureResourceLocationVO> locations) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (locations == null) {
+            return out;
+        }
+        for (InfrastructureResourceLocationVO location : locations) {
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("environment", location.getEnvironment());
+            item.put("providerType", location.getProviderType() == null ? null : location.getProviderType().name());
+            item.put("productType", location.getProductType() == null ? null : location.getProductType().name());
+            item.put("regionId", location.getRegionId());
+            item.put("instanceId", location.getInstanceId());
+            item.put("instanceName", location.getInstanceName());
+            item.put("physicalResourceName", location.getPhysicalResourceName());
+            out.add(item);
+        }
+        return out;
+    }
+
+    /** 目录登记的环境集合（去重，保持出现顺序；用于跨环境提示）。 */
+    static List<String> environmentNames(List<InfrastructureResourceLocationVO> locations) {
+        List<String> out = new ArrayList<String>();
+        if (locations == null) {
+            return out;
+        }
+        for (InfrastructureResourceLocationVO location : locations) {
+            String env = location.getEnvironment();
+            if (!blank(env) && !out.contains(env)) {
+                out.add(env);
+            }
+        }
+        return out;
     }
 
     /** 云承载 location：provider 是云厂商，或 instanceId 本身就是云 MQ 实例形态。 */
