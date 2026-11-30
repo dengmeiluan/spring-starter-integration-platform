@@ -63,6 +63,8 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
 
     /** 消费组行数上限：单 topic 关联组数通常个位数，上限只防病态集群。 */
     private static final int MAX_GROUP_ROWS = 50;
+    /** 消费组反查订阅面时的 Topic 扫描上限（每条一次 DescribeTopic，有界才敢在面板里跑）。 */
+    private static final int MAX_SUBSCRIPTION_SCAN_TOPICS = 300;
     private static final long TTL_SECONDS = 60;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter
             .ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
@@ -705,6 +707,71 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 Collections.unmodifiableList(sections));
     }
 
+    /**
+     * 消费组「订阅 Topic」表（2026-11-30）：TROCKET 的 DescribeConsumerGroup 不回订阅面，
+     * 但 Topic 详情里的 SubscriptionData 带 ConsumerGroup。反查 = 遍历实例 Topic 列表，
+     * 命中即得（有界：只查前 300 个 topic，超出如实标注，避免一次面板打爆云 API）。
+     * 读失败返回 null（不编造空表）。
+     */
+    private InfrastructureResourcePanelVO.Section subscribedTopicsSection(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (tencentReader == null) {
+            return null;
+        }
+        List<String> topics;
+        try {
+            List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> all =
+                    tencentReader.listRocketMqTopics(source.getEnvironment(),
+                            source.getRegionId(), source.getInstanceId());
+            topics = new ArrayList<>();
+            for (io.github.dengmeiluan.infra.provider.model.CloudNamedResource topic : all) {
+                if (topic != null && topic.getName() != null) {
+                    topics.add(topic.getName());
+                }
+            }
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        int scanned = 0;
+        List<List<String>> rows = new ArrayList<>();
+        boolean truncated = false;
+        for (String topic : topics) {
+            if (scanned >= MAX_SUBSCRIPTION_SCAN_TOPICS) {
+                truncated = true;
+                break;
+            }
+            scanned++;
+            List<Map<String, String>> subscriptions;
+            try {
+                subscriptions = tencentReader.listRocketMqTopicSubscriptions(
+                        source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), topic);
+            } catch (RuntimeException exception) {
+                continue;
+            }
+            for (Map<String, String> subscription : subscriptions) {
+                if (!target.getResourceName().equals(subscription.get("ConsumerGroup"))) {
+                    continue;
+                }
+                rows.add(Arrays.asList(topic,
+                        "true".equalsIgnoreCase(subscription.get("IsOnline")) ? "在线" : "离线",
+                        CloudFieldFormatter.value("ConsumeType", subscription.get("ConsumeType")),
+                        subscription.get("SubString") == null ? "" : subscription.get("SubString"),
+                        CloudFieldFormatter.value("ExpressionType", subscription.get("ExpressionType")),
+                        subscription.get("ConsumerLag") == null ? "" : subscription.get("ConsumerLag")));
+            }
+        }
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "subscribedTopics", "订阅 Topic（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "状态", "消费方式", "订阅规则", "过滤类型", "堆积量"),
+                rows, truncated ? "仅扫描前 " + MAX_SUBSCRIPTION_SCAN_TOPICS + " 个 Topic" : null);
+    }
+
     /** 控制台「订阅 Group」表：组名 / 在线 / 消费方式 / 订阅规则 / 堆积量。 */
     private InfrastructureResourcePanelVO.Section subscriptionGroupsSection(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
@@ -778,6 +845,10 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 "group", "消费组基础信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
+        InfrastructureResourcePanelVO.Section topics = subscribedTopicsSection(source, target);
+        if (topics != null) {
+            sections.add(topics);
+        }
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));

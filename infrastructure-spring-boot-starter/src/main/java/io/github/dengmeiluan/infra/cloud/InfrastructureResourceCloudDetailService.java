@@ -324,6 +324,13 @@ public class InfrastructureResourceCloudDetailService {
             collectKafkaSubscribed(response, rows);
             if (!rows.isEmpty()) {
                 view.put("subscribedTopics", rows);
+            } else if (groupSource != response) {
+                // 2026-11-30 生产实测：CKafka DescribeConsumerGroup 对多数组不返回
+                // SubscribedInfo（列表里有该组，按组查只回计数/空订阅）。这是云侧限制，
+                // 不是加载失败；如实标注，避免用户以为面板坏了。
+                view.put("subscriptionsNote",
+                        "云侧未返回订阅明细（DescribeConsumerGroup 只回了组计数）；"
+                                + "订阅 Topic 可在实例的 Topic 列表里按组反查");
             }
         }
 

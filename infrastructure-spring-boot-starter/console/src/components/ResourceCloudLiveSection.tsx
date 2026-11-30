@@ -442,6 +442,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '分区', key: 'Partition' },
             { title: '提交位点', key: 'Offset', align: 'right' as const },
           ])}
+          {liveView.subscriptionsNote
+            ? <Alert style={{ marginTop: 8 }} type="info" showIcon message={String(liveView.subscriptionsNote)} />
+            : null}
         </div>
       ) : null}
       {!detailLoading && !liveView && detailRows.length > 0 ? (
