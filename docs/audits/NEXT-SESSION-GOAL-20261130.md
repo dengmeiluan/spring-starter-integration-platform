@@ -3,6 +3,9 @@
 > 用途：把本文件全文作为新会话的首条目标消息（或首条 prompt 的附件）。它整合了原始用户目标、
 > 本次会话的全部调整与证据、环境坐标、发版链、安全红线、剩余任务与验收定义。
 > 读取顺序：本文件 → 仓根 `AGENTS.md` → `CONTRIBUTING.md` → `docs/QUALITY-CHECKLIST.md`。
+> **2026-11-30 晚增补**：基线已升到 starter `2.0.402.RELEASE` / 宿主 `20261130.163859-96b9bb7`
+> （源码 commit `96b9bb7`，GitHub master `dd27a24e`）；A/B/C2/C3/F 已完成，证据见 §10 与
+> `docs/audits/DECISION-OFFLINE-LIFECYCLE-20261130.md`。
 
 ---
 
@@ -327,12 +330,13 @@
 
 | 项 | 状态 | 最近证据 |
 |---|---|---|
-| A 7 tab IA 现状审计 | 未开始 | — |
-| B 全组件统一残余面 | 部分 | 表门禁 34/34；ROUTES 扩充未做 |
+| A 7 tab IA 现状审计 | 完成（2026-11-30） | 本地构建 129/129、生产 2.0.401 140/140；7 路由×3 档标题=导航名、左轨 7 项/3 分组、390 底栏 7 短名且 docOverflow 全 0；内联 query→search 迁移、跨路由清空、同路由保留 3/3；截图 `quotehub-ops/screenshots-probe/ia-20261130/`（21+21） |
+| B 全组件统一残余面 | 完成（2026-11-30） | `verify:table-consistency` **40/40**（34→40：+platform-links 路由、抽屉「扫描状态」子表×4、配置「定义」页）；生产实测：导出预检表 12/600/#5f6368/36、grip 命中、行内动作 30、预设色 0；实时卡分区位点子表 grips=6、拖拽 291→351 无选区、刷新保持（2.0.402） |
 | C1 处置深链 | 完成（2026-11-30） | `#/sources?source=3a6c197a…` + 详情面板 sourceId/priority/规则；截图 sources-deeplink2.png |
-| C2 服务端「下线不参与匹配」 | 缺口已定性，待决策 | 现状仅前端过滤；无 decommission 字段 |
-| C3 手动打标下线 | 待决策 | — |
+| C2 服务端「下线不参与匹配」 | 已决策（2026-11-30） | 采用**视图口径**：下线只影响链路页匹配/视图，不改扫描/来源规则；服务端无 decommission 字段（grep 0 命中）；UI 文案写明作用域（2.0.402）。记录 `docs/audits/DECISION-OFFLINE-LIFECYCLE-20261130.md` |
+| C3 手动打标下线 | 已决策：暂不实现 | 保留双证据自动 + 处置深链；理由/复评条件见决策记录（权限/审计/MCP 配套与误标风险） |
 | D 云覆盖缺口 | 未开始 | ONS 无实例 / Ververica 无 SK（990301）/ ORACLE·SQLSERVER 不可达 |
 | E 实时面剩余深度 | 未开始 | AMQP 队列指标列为空（ListQueues 无指标） |
-| F 门禁刷新 | 部分 | 34/34、40/40、28/28、12/12、66/66、9/9 绿；pages-render 待跑（CDP 可自起） |
+| F 门禁刷新 | 完成（2026-11-30，2.0.402 构建） | pages-render **42/42**（CDP 9444 自起）、clicks **124/124**、all-elements **40/40**、keyboard **28/28**、reflow-zoom **12/12**、theme-contrast **66/66**、reduce-motion **9/9**、breakpoints **192/192**、table-consistency **40/40**；生产 IA 140/140 |
 | G 治理脏例 | 完成（2.0.400/401） | 连接 329/329 干净；资源名 15,726 占位符 0；broker `${...}` 已标注 |
+| 2.0.402 发版 + 实时卡拖拽修复 | 完成（2026-11-30） | 用户实报「表格无法拖动」根因=实时卡三族表未接列宽拖拽；修复后生产 5/5：徽标 v2.0.402、grips=6、291→351 无选区、偏好落 `infra.cloudLive.colWidths.v1`、刷新保持；契约测试 5 条（负控会咬）；控制台 2683/0/1、typecheck 0、lint 0；宿主 `20261130.163859-96b9bb7`、console 200 |
