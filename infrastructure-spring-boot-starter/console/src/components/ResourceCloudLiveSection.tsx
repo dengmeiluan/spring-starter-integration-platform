@@ -5,12 +5,17 @@
  * （RocketMQ 4.0/5.0、RabbitMQ、Kafka，阿里云/腾讯云自动判别）。与 MCP `infra_resources.cloud-detail`
  * 同一条服务链；无云坐标时结构化提示，不伪造空表。
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Segmented, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
 import { ConsolePager } from './console/tableKit';
+import { useColumnWidths } from '../hooks/useColumnWidths';
+import { createHeaderResizeCell } from './table/HeaderResizeCell';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
+import { yieldedRowWidths } from '../utils/panelColumnYield';
+import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../features/resource-locator/panelTableView.ts';
 
 interface ResourceCloudLiveSectionProps {
   resourceKey: string;
@@ -199,6 +204,58 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const requestSeq = useRef(0);
   const [childPage, setChildPage] = useState(1);
 
+  /* 2026-11-30 用户实报「表格无法拖动」（表头拖拽变成选字）：实时卡三族表（队列/消费组/
+     子表）从未接列宽拖拽——无手柄、无 data-resizable。统一收编与扫描状态子表同一套
+     （DOM 实测右侧让位；列必须有显式宽，否则 rc-table 不渲染 colgroup，拖拽空转）。 */
+  const LIVE_COL_WIDTHS_KEY = 'infra.cloudLive.colWidths.v1';
+  const {
+    colWidths: liveColWidths,
+    resetColumnWidth: resetLiveColWidth,
+    setColumnWidths: setLiveColWidths,
+  } = useColumnWidths(LIVE_COL_WIDTHS_KEY);
+  const liveWidthOf = (key: string, fallback: number) => liveColWidths[key] ?? fallback;
+  const liveResizeProps = (key: string) => ({
+    'data-resizable': key,
+  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
+  const liveResizeCell = useMemo(() => createHeaderResizeCell({
+    min: PANEL_COL_MIN_WIDTH,
+    max: PANEL_COL_MAX_WIDTH,
+    widthOf: (key) => liveColWidths[key] ?? 120,
+    onDragStart: (key, event) => beginTableColumnResize({
+      event,
+      key,
+      baseWidth: liveColWidths[key] ?? 120,
+      minWidth: PANEL_COL_MIN_WIDTH,
+      maxWidth: PANEL_COL_MAX_WIDTH,
+      onCommit: (widths) => setLiveColWidths(widths),
+    }),
+    onReset: (key) => resetLiveColWidth(key),
+    onKeyDown: (key, event) => {
+      const cell = (event.currentTarget as HTMLElement).closest('th');
+      if (event.key === 'Home') {
+        event.preventDefault();
+        resetLiveColWidth(key);
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+      }
+      event.preventDefault();
+      const base = cell
+        ? Math.round(cell.getBoundingClientRect().width)
+        : liveColWidths[key] ?? 120;
+      const step = event.shiftKey ? 24 : 8;
+      const { next, changed } = yieldedRowWidths({
+        row: cell?.parentElement ?? null,
+        key,
+        px: base + (event.key === 'ArrowRight' ? step : -step),
+        min: PANEL_COL_MIN_WIDTH,
+        max: PANEL_COL_MAX_WIDTH,
+      });
+      if (changed) setLiveColWidths(next);
+    },
+  }), [liveColWidths, resetLiveColWidth, setLiveColWidths]);
+
   const run = useCallback(async (params: ResourceCloudDetailParams) => {
     const seq = ++requestSeq.current;
     setLoading(true);
@@ -348,7 +405,12 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const presentColumns = (rows: ViewMap[], cols: { title: string; key: string; align?: 'right' }[]) =>
     cols.filter((c) => rows.some((r) => r[c.key] !== undefined && r[c.key] !== null && String(r[c.key]) !== ''));
 
-  const renderChildTable = (title: string, rows: ViewMap[], columns: { title: string; key: string; align?: 'right' }[]) => {
+  const renderChildTable = (
+    title: string,
+    rows: ViewMap[],
+    columns: { title: string; key: string; align?: 'right' }[],
+    sectionKey: string,
+  ) => {
     if (rows.length === 0) return null;
     return (
       <div style={{ marginTop: 12 }}>
@@ -359,12 +421,18 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           pagination={false}
           dataSource={rows.slice((childPage - 1) * CHILD_PAGE_SIZE, childPage * CHILD_PAGE_SIZE)}
           scroll={{ y: 240 }}
-          columns={columns.map((c) => ({
-            title: c.title,
-            key: c.key,
-            align: c.align,
-            ellipsis: true,
-            render: (_: unknown, row: ViewMap) => {
+          components={{ header: { cell: liveResizeCell } }}
+          columns={columns.map((c, index) => {
+            const widthKey = `live|${sectionKey}|${c.key}`;
+            const fallbackWidth = index === 0 ? 200 : c.align === 'right' ? 100 : 120;
+            return {
+              title: c.title,
+              key: c.key,
+              align: c.align,
+              ellipsis: true,
+              width: liveWidthOf(widthKey, fallbackWidth),
+              onHeaderCell: () => liveResizeProps(widthKey),
+              render: (_: unknown, row: ViewMap) => {
               const raw = row[c.key];
               if (c.key === 'IsOnline') {
                 const online = String(raw) === 'true';
@@ -385,8 +453,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
                 );
               }
               return fieldValue(c.key, raw);
-            },
-          }))}
+              },
+            };
+          })}
         />
         {rows.length > CHILD_PAGE_SIZE ? (
           <ConsolePager
@@ -445,9 +514,12 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             pagination={false}
             dataSource={queueRows}
             scroll={{ y: 220 }}
+            components={{ header: { cell: liveResizeCell } }}
             columns={[
               {
                 title: '队列', dataIndex: 'name', key: 'name', ellipsis: true,
+                width: liveWidthOf('live|queues|name', 220),
+                onHeaderCell: () => liveResizeProps('live|queues|name'),
                 render: (_: unknown, row: QueueRow) => (
                   <span>
                     {row.name}
@@ -462,8 +534,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
                   </span>
                 ),
               },
-              { title: '消息数', dataIndex: 'messages', key: 'messages', width: 96, align: 'right' as const },
-              { title: '消费者', dataIndex: 'consumers', key: 'consumers', width: 88, align: 'right' as const },
+              { title: '消息数', dataIndex: 'messages', key: 'messages', width: liveWidthOf('live|queues|messages', 96), align: 'right' as const,
+                onHeaderCell: () => liveResizeProps('live|queues|messages') },
+              { title: '消费者', dataIndex: 'consumers', key: 'consumers', width: liveWidthOf('live|queues|consumers', 88), align: 'right' as const,
+                onHeaderCell: () => liveResizeProps('live|queues|consumers') },
             ]}
             locale={{ emptyText: <EmptyState compact hint="该实例未返回队列（不是加载失败）">暂无队列</EmptyState> }}
           />
@@ -478,8 +552,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             pagination={false}
             dataSource={rows}
             scroll={{ y: 220 }}
+            components={{ header: { cell: liveResizeCell } }}
             columns={[
-              { title: '消费组', dataIndex: 'name', key: 'name', ellipsis: true },
+              { title: '消费组', dataIndex: 'name', key: 'name', ellipsis: true,
+                width: liveWidthOf('live|groups|name', 220),
+                onHeaderCell: () => liveResizeProps('live|groups|name') },
               {
                 title: '', key: 'action', width: 72, align: 'right' as const,
                 render: (_: unknown, row: LiveRow) => (
@@ -508,18 +585,18 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '订阅规则', key: 'SubString' },
             { title: '过滤类型', key: 'ExpressionType' },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
-          ])}
+          ], 'subscriptions')}
           {renderChildTable('在线客户端', objectRows(liveView.members), [
             { title: 'Client ID', key: 'ClientId' },
             { title: '客户端地址', key: 'ClientHost' },
             { title: 'Member ID', key: 'MemberId' },
-          ])}
+          ], 'members')}
           {renderChildTable('订阅 Topic', objectRows(liveView.subscribedTopics), [
             { title: 'Topic', key: 'TopicName' },
             { title: 'Topic ID', key: 'TopicId' },
             { title: '分区', key: 'Partition' },
             { title: '提交位点', key: 'Offset', align: 'right' as const },
-          ])}
+          ], 'subscribedTopics')}
           {renderChildTable('Topic 堆积', objectRows(liveView.topicLag), presentColumns(objectRows(liveView.topicLag), [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区数', key: 'PartitionCount', align: 'right' as const },
@@ -528,7 +605,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '投递耗时（ms）', key: 'DeliveryDuration', align: 'right' as const },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
             { title: '最后消费时间', key: 'LastConsumeTimestamp' },
-          ]))}
+          ]), 'topicLag')}
           {renderChildTable('分区堆积', objectRows(liveView.partitionLag), [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区', key: 'Partition', align: 'right' as const },
@@ -537,7 +614,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
             { title: '客户端', key: 'ClientId' },
             { title: '客户端地址', key: 'ClientIp' },
-          ])}
+          ], 'partitionLag')}
           {renderChildTable('分区位点', objectRows(liveView.topicPartitions), [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区', key: 'Partition', align: 'right' as const },
@@ -545,7 +622,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '最大位点', key: 'MaxOffset', align: 'right' as const },
             { title: '消息数', key: 'MessageCount', align: 'right' as const },
             { title: '最后更新', key: 'LastUpdateTimestamp' },
-          ])}
+          ], 'topicPartitions')}
           {liveView.subscriptionsNote
             ? <Alert style={{ marginTop: 8 }} type="info" showIcon message={String(liveView.subscriptionsNote)} />
             : null}

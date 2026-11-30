@@ -27,6 +27,9 @@ const ROUTES = [
   ['sources', '.infrastructure-sources-page, .sources-page', '.sources-directory-head'],
   ['mcp', '.mcp-tools-page', '.mcp-table-audit .is-head'],
   ['pipeline', '.pipeline-page'],
+  // 2026-11-30：第 7 页补入（平台链接是卡片族，无表格——本项证明「7 路由全覆盖」
+  // 且该页确实没有表格面，不是漏掉未测）。
+  ['platform-links', '.platform-links-page'],
 ];
 
 /** 判据（--self-test 用假样本证明会咬）。 */
@@ -180,6 +183,80 @@ const drawerHeaderOk = drawer.ready
 record('drawer.childTable.head', drawerHeaderOk, JSON.stringify(drawer.header ?? null));
 record('drawer.childTable.grip', drawer.ready && drawer.gripHit === true, `hit=${drawer.gripHit}`);
 record('drawer.childTable.sortCaret', drawer.ready && drawer.caret === true, `caret=${drawer.caret}`);
+
+// ── 2026-11-30 覆盖扩充：抽屉「扫描状态」子表 + 「配置定义」页 + 导出抽屉预检表 ──
+// 判据与抽屉子表同档（紧凑 36±2；排印/预设色/行内动作与主表一字不差）。
+const compactHeadVerdict = (m) => m.size === '12px' && m.weight === '600'
+  && m.color === 'rgb(95, 99, 104)'
+  && (m.ls === '0.24px' || m.ls === 'normal')
+  && Math.abs(m.height - 36) <= 2;
+
+await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('.infra-resource-drawer .ant-tabs-tab')]
+    .find((t) => t.textContent?.includes('扫描状态'));
+  tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+});
+await page.waitForTimeout(1500);
+const scan = await page.evaluate(() => {
+  const body = document.querySelector('.infra-resource-drawer .ant-drawer-body');
+  if (!body) return { ready: false };
+  const heads = [...body.querySelectorAll('thead th')].filter((th) => th.getBoundingClientRect().width > 0);
+  const head = heads.find((th) => th.querySelector('.ant-col-resize-grip')) || heads[0];
+  if (!head) return { ready: false };
+  const cs = getComputedStyle(head);
+  const buttons = [...body.querySelectorAll('thead button, tbody button')]
+    .map((b) => Math.round(b.getBoundingClientRect().height)).filter((h) => h > 0);
+  const preset = [...body.querySelectorAll('.ant-tag')]
+    .filter((t) => /ant-tag-(success|warning|error|processing|red|green|gold|volcano|blue|purple|cyan)/.test(String(t.className))).length;
+  return {
+    ready: true,
+    header: { size: cs.fontSize, weight: cs.fontWeight, color: cs.color, height: Math.round(head.getBoundingClientRect().height), ls: cs.letterSpacing },
+    grip: Boolean(head.querySelector('.ant-col-resize-grip')),
+    maxButton: buttons.length ? Math.max(...buttons) : 0,
+    preset,
+  };
+});
+record('drawer.scanStates.head', scan.ready && compactHeadVerdict(scan.header), JSON.stringify(scan.header ?? null));
+record('drawer.scanStates.grip', scan.ready && scan.grip === true, `grip=${scan.grip}`);
+record('drawer.scanStates.rowActionHeight', scan.ready && scan.maxButton <= 30, `max=${scan.maxButton}`);
+record('drawer.scanStates.presetTags', scan.ready && scan.preset === 0, `preset=${scan.preset}`);
+
+// 「配置定义」Tab：深链 res-005（预览数据里的 KAFKA TOPIC，definitionKind=TOPIC_CONFIG）
+await page.goto(`${BASE}?resourceKey=res-005#/resource-locator`, { waitUntil: 'domcontentloaded' });
+await page.waitForSelector('.infra-resource-drawer .ant-drawer-body', { timeout: 20000 });
+await page.waitForTimeout(1200);
+await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('.infra-resource-drawer .ant-tabs-tab')]
+    .find((t) => t.textContent?.includes('配置定义'));
+  tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+});
+await page.waitForTimeout(2000);
+const def = await page.evaluate(() => {
+  const body = document.querySelector('.infra-resource-drawer .ant-drawer-body');
+  const pane = [...(body?.querySelectorAll('.infra-detail-stack') ?? [])]
+    .find((el) => el.getBoundingClientRect().width > 0);
+  if (!pane) return { ready: false };
+  const text = (pane.textContent || '').trim();
+  const heads = [...pane.querySelectorAll('thead th')].filter((th) => th.getBoundingClientRect().width > 0);
+  const head = heads.find((th) => th.querySelector('.ant-col-resize-grip')) || heads[0] || null;
+  const cs = head ? getComputedStyle(head) : null;
+  return {
+    ready: true,
+    textLen: text.length,
+    failed: text.includes('定义加载失败'),
+    hasTable: Boolean(head),
+    header: cs ? { size: cs.fontSize, weight: cs.fontWeight, color: cs.color, height: Math.round(head.getBoundingClientRect().height), ls: cs.letterSpacing } : null,
+  };
+});
+record('drawer.definition.pane', def.ready && def.textLen > 10 && !def.failed, def.ready ? `textLen=${def.textLen} failed=${def.failed}` : 'pane 未渲染');
+if (def.ready && def.hasTable) {
+  record('drawer.definition.head', compactHeadVerdict(def.header), JSON.stringify(def.header));
+}
+
+// 导出预检表（.connection-preflight-items）在预览站不可渲染：预检依赖**实时通道**
+// （WS 长任务往返），flat-preview 没有该通道，诚实地停在「预检生成失败」——
+// 不在无通道环境伪造一张表来充数。该表的排印/手柄由生产实测取证（见审计文档
+// NEXT-SESSION-GOAL 的 B 项证据），契约侧由 HeaderResizeCell/exportDrawer 单测锁定。
 
 await browser.close();
 const failed = results.filter((item) => !item.ok).length;

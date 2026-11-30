@@ -562,7 +562,7 @@ const PipelinePage: React.FC = () => {
             {item.label}（{listCounts[item.key]}）
           </Button>
         ))}
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }} title="已下线=连通与扫描两条独立证据均失败；默认不参与匹配，也不出现在本视图">
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }} title="已下线=连通与扫描两条独立证据均失败；默认不参与本页的链路匹配与视图（扫描/来源匹配规则不受影响）">
           <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
         </label>
         {stageFilter ? (
@@ -619,7 +619,7 @@ const PipelinePage: React.FC = () => {
         口径：<strong>连接解析</strong>=连接聚合解析结果（parseStatus）；<strong>连通验证</strong>=只读探测，生产不主动探测；
         <strong>不适用</strong>（产品无验证器 / 无扫描源 / 本环境未接入扫描）不计入分母，也不算缺口；
         <strong>—（未知）≠ 0（确实没有）</strong>；SOURCE_DISABLED（未启用）单列灰色、不算失败。
-        归因：已下线（连通+扫描双证据失败，默认不参与匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
+        归因：已下线（连通+扫描双证据失败，默认不参与本页链路匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
         连通失败（网络层连不上）、认证/权限受限（可达但拿不到数据）、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
       {refreshPolicy?.known && !refreshPolicy.staleRefreshEnabled ? (

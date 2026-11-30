@@ -58,7 +58,6 @@ import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromC
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
-  ariaSortOf,
   nextListSort,
   type ConfigCenterListSort,
   type ConfigCenterSortField,

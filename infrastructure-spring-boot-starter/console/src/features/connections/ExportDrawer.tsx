@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConsolePager } from '../../components/console/tableKit';
 import EmptyState from '../../components/EmptyState';
 import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
@@ -110,13 +110,16 @@ export function ExportDrawer(props: ExportDrawerProps) {
   /* 2026-11-27 分页统一：预检明细表原 ad-hoc antd Pagination（每页 8）→ ConsolePager（同全站语言）。 */
   const [prePage, setPrePage] = useState(1);
   const [prePageSize, setPrePageSize] = useState(8);
-  const preItems = preflight?.items ?? [];
+  const preItems = useMemo(() => preflight?.items ?? [], [preflight]);
   const pagedPreItems = useMemo(
     () => preItems.slice((prePage - 1) * prePageSize, prePage * prePageSize),
     [preItems, prePage, prePageSize],
   );
-  const preColWidth = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
-    widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths);
+  const preColWidth = useCallback(
+    (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
+      widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths),
+    [preColWidths],
+  );
   /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
    * 分组手柄范式给 th 挂 ←/→ ±8、Shift ±24、Home 复位（与双击同语义）；钳制与
    * 鼠标拖拽同界（PANEL_COL_MIN/MAX_WIDTH 60..800，nudgeColumnWidth 内收敛）。 */
@@ -165,7 +168,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
         setPreColumnWidths(next);
       }
     },
-  }), [preColWidths, preColWidth, resetPreColWidth, setPreColumnWidths]);
+  }), [preColWidth, resetPreColWidth, setPreColumnWidths]);
   void yieldedPanelWidths;
   const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
     .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);

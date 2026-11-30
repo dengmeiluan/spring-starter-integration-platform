@@ -25,7 +25,8 @@ export interface TableColumnResizeOptions {
 export function beginTableColumnResize({
   event,
   key,
-  baseWidth,
+  // DOM 实测宽才是让位基准（宽屏填充会让偏好宽≠显示宽）；入参保留兼容调用方。
+  baseWidth: _baseWidth = 0,
   minWidth = 40,
   maxWidth = 1200,
   onCommit,

@@ -480,7 +480,7 @@ export const lifecycleOf = (row: { stages: Record<StageKey, StageVerdict>; scan:
   const scanFail = scanCode === 'SOURCE_UNREACHABLE' || scanCode === 'SOURCE_TIMEOUT'
     || (resourceFail && resourceLabel !== '未匹配来源' && resourceLabel !== '零资源');
   if (connectUnreachable && scanFail) {
-    return { state: 'offline', label: '已下线', excludeFromMatching: true, detail: `连通不可达且扫描失败（${scanCode || row.stages.resource.label}）——两条独立证据指向该环境已消失，默认不参与匹配` };
+    return { state: 'offline', label: '已下线', excludeFromMatching: true, detail: `连通不可达且扫描失败（${scanCode || row.stages.resource.label}）——两条独立证据指向该环境已消失，默认不参与本页链路匹配（扫描/来源匹配规则不受影响）` };
   }
   if (connectUnreachable) {
     return { state: 'degraded', label: '不可达', excludeFromMatching: false, detail: '连通验证不可达（扫描尚未失败）——排查中，仍保留匹配' };
