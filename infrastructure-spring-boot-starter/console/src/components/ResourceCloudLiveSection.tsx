@@ -304,6 +304,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           `${String(body.provider)} / ${String(body.product || '')}`,
           body.region ? String(body.region) : '',
           loc.instanceId ? String(loc.instanceId) : '',
+          loc.resolvedBy === 'namespace-inferred'
+            ? `按命名空间 ${String(loc.namespace || '')} 推断 ${String(loc.inferredEnvironment || '')}`
+            : '',
         ].filter(Boolean).join(' · '));
       }
       setLastAt(new Date().toLocaleTimeString());
@@ -413,8 +416,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       // 无条件并取会让卡片多出一条 INVALID_ARGUMENTS 红条（ALIKAFKA/TROCKET 均无此动作）。
       const product = String(body.product || '').toUpperCase();
       // 消费者实例（IP）次要动作按产品门控：失败不叠红条，但必须如实标注「未返回明细」。
+      // ONS 的 OnsConsumerGetConnection 同样返回客户端连接（ClientAddr/ClientId/Language/Version）。
       const membersOp = product === 'CKAFKA' ? 'consumer-members'
-        : (product === 'ROCKETMQ5' || product === 'TROCKET') ? 'consumer-connections'
+        : (product === 'ROCKETMQ5' || product === 'TROCKET' || product === 'ONS') ? 'consumer-connections'
           : null;
       let memberView: ViewMap = {};
       let membersNote: string | null = null;
@@ -435,8 +439,6 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         } catch {
           membersNote = `${product} 的消费者实例接口调用失败（${membersOp}）；在线客户端数仍以位点接口为准`;
         }
-      } else if (product === 'ONS') {
-        membersNote = 'ONS 位点接口（OnsConsumerAccumulate）不返回客户端 IP；可在云控制台查看消费者实例';
       }
       // TROCKET DescribeConsumerGroup 不带订阅 Topic：后端逐个客户端聚合（consumer-client-topics）。
       let topicAggView: ViewMap = {};

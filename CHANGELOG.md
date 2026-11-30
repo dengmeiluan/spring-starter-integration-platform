@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.413 ONS 消费者实例 IP + 按 Nacos 命名空间推断云实例 · 2026-11-30）
+
+- **ONS 消费者实例（IP）**：`OnsConsumerGetConnection`（Data.ConnectionList.ConnectionDo[]，
+  含 ClientAddr/ClientId/Language/Version）接入 `consumer-connections`；修正 2.0.411 的
+  「ONS 不返回客户端 IP」错误结论。前端 ONS 组同样渲染「消费者实例（IP）」表。
+- **按 Nacos 命名空间推断云实例**：资源位置只记 Nacos（mse-*，生产实测 733 个资源）时，
+  用命名空间（prd/qa/uat/intl-prd）推断环境，只在**同环境**云实例中反查（实例名线索
+  prd-rmq-* / qa2-* / uat2-* 优先）；反查产品族收窄到资源类型（ROCKETMQ → ROCKETMQ5/ONS/TROCKET，
+  KAFKA → ALIKAFKA/CKAFKA），杜绝同名 Kafka 组冒充 ROCKETMQ 组（生产实测曾命中 alikafka_pre-*）。
+- 回执 `location.resolvedBy=namespace-inferred` + `inferredEnvironment`/`namespace`，
+  推断依据可见而非含糊；未命中时 `locate.instanceEvidence` 带回该环境参与判定的实例名与
+  `rmq.env` 标签（最多 12 条），回答「为什么没定位到」。
+- 顺序修正：`rmq-cn-*`（阿里云）优先 ROCKETMQ5，不再先拿腾讯 TROCKET 空跑。
+- 测试：后端 +8（ONS 成员视图、命名空间推断、产品族收窄、环境过滤反查、
+  `rmq.env` 标签证据、未命中证据）；控制台 2692/0/1。
+
 ### 新增（2.0.412 腾讯消费组订阅 Topic 聚合 + 原始返回可见 · 2026-11-30）
 
 - **TROCKET 消费组看不到关联 Topic**：`DescribeConsumerGroup` 不带订阅关系；新增只读

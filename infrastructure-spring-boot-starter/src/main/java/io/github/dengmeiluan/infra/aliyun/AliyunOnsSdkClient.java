@@ -5,6 +5,8 @@ import com.aliyun.credentials.models.Config;
 import com.aliyun.ons20190214.models.OnsGroupListRequest;
 import com.aliyun.ons20190214.models.OnsConsumerAccumulateRequest;
 import com.aliyun.ons20190214.models.OnsConsumerAccumulateResponse;
+import com.aliyun.ons20190214.models.OnsConsumerGetConnectionRequest;
+import com.aliyun.ons20190214.models.OnsConsumerGetConnectionResponse;
 import com.aliyun.ons20190214.models.OnsGroupListResponse;
 import com.aliyun.ons20190214.models.OnsInstanceInServiceListRequest;
 import com.aliyun.ons20190214.models.OnsInstanceInServiceListResponse;
@@ -64,6 +66,18 @@ public final class AliyunOnsSdkClient {
     public String consumerDetail(String instanceId, String groupId) throws Exception {
         OnsConsumerAccumulateResponse response = client.onsConsumerAccumulate(
                 new OnsConsumerAccumulateRequest().setInstanceId(instanceId).setGroupId(groupId).setDetail(true));
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    /**
+     * 消费者在线连接（2026-11-30 用户实报「看不到消费者实例 IP」）：
+     * OnsConsumerGetConnection 返回 Data.ConnectionList.ConnectionDo[]
+     * （ClientId / ClientAddr / Language / Version）。此前误判「ONS 不返回客户端 IP」，
+     * 实际只是没接这个接口。只读。
+     */
+    public String consumerConnections(String instanceId, String groupId) throws Exception {
+        OnsConsumerGetConnectionResponse response = client.onsConsumerGetConnection(
+                new OnsConsumerGetConnectionRequest().setInstanceId(instanceId).setGroupId(groupId));
         return mapper.writeValueAsString(response.getBody());
     }
 

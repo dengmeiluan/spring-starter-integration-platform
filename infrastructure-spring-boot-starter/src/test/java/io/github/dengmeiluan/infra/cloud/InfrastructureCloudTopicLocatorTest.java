@@ -174,4 +174,92 @@ public class InfrastructureCloudTopicLocatorTest {
                 map("Body", map("InstanceList", Arrays.asList(map("instanceId", "a"), map("InstanceId", "b")))));
         assertEquals(Arrays.asList("a", "b"), ids);
     }
+
+    @Test
+    public void productFamilyNarrowsCandidates() {
+        // 2026-11-30：ROCKETMQ 资源不得被同名 Kafka 组「命中」——产品族必须收窄。
+        assertEquals(Arrays.asList("ROCKETMQ5", "ONS"),
+                InfrastructureCloudTopicLocator.products("aliyun", "ROCKETMQ"));
+        assertEquals(Arrays.asList("TROCKET"),
+                InfrastructureCloudTopicLocator.products("tencent", "ROCKETMQ"));
+        assertEquals(Arrays.asList("ALIKAFKA"),
+                InfrastructureCloudTopicLocator.products("aliyun", "KAFKA"));
+        assertEquals("无产品族时保持全量",
+                InfrastructureCloudTopicLocator.PRODUCTS_BY_PROVIDER.get("aliyun"),
+                InfrastructureCloudTopicLocator.products("aliyun", null));
+    }
+
+    /** 假云：阿里云 RocketMQ5 两个实例（uat/prd 各一）+ 一个 Kafka 实例；组只在 prd 实例上。 */
+    private static final class FakeFamilyCloud extends InfrastructureCloudMetadataService {
+        final List<String> attempted = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        final List<String> productsCalled = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+
+        FakeFamilyCloud() {
+            super(new InfrastructureCloudApiProperties(), new ObjectMapper());
+        }
+
+        @Override
+        public Map<String, Object> query(String provider, String product, String operation,
+                                         Map<String, Object> args) {
+            productsCalled.add(product);
+            if ("instances".equals(operation)) {
+                if ("aliyun".equals(provider) && "ROCKETMQ5".equals(product)) {
+                    return map("available", Boolean.TRUE, "result", map("data", map("list", Arrays.asList(
+                            map("instanceId", "rmq-cn-uat", "instanceName", "uat-rmq"),
+                            map("instanceId", "rmq-cn-prd", "instanceName", "prd-rmq-price")))));
+                }
+                if ("aliyun".equals(provider) && "ALIKAFKA".equals(product)) {
+                    return map("available", Boolean.TRUE, "result", map("InstanceList",
+                            Arrays.asList(map("InstanceId", "alikafka_x"))));
+                }
+                return map("available", Boolean.TRUE, "result", map("data", map("list",
+                        java.util.Collections.emptyList())));
+            }
+            if ("consumer-detail".equals(operation)) {
+                String instanceId = String.valueOf(args.get("instanceId"));
+                attempted.add(instanceId);
+                if ("rmq-cn-prd".equals(instanceId) && "group-quote".equals(args.get("groupId"))) {
+                    return map("available", Boolean.TRUE, "result", map("data", map("groupId", args.get("groupId"))));
+                }
+                return map("available", Boolean.TRUE, "code", "CLOUD_API_FAILED");
+            }
+            return map("available", Boolean.TRUE, "code", "CLOUD_API_FAILED");
+        }
+    }
+
+    @Test
+    public void environmentScopedByNamespaceAndProductFamily() {
+        // 资源位置只有 mse-*（Nacos）时按命名空间推断环境 prd：只试实例名带 prd 的云实例；
+        // 且只试 ROCKETMQ 族产品（绝不拿同名 Kafka 组冒充）。
+        FakeFamilyCloud cloud = new FakeFamilyCloud();
+        InfrastructureCloudTopicLocator locator = new InfrastructureCloudTopicLocator(providerOf(cloud));
+        Map<String, Object> hit = locator.locateConsumer("group-quote", "cn-shanghai", "prod", "ROCKETMQ");
+        assertEquals(Boolean.TRUE, hit.get("found"));
+        assertEquals("rmq-cn-prd", hit.get("instanceId"));
+        assertEquals("ROCKETMQ5", hit.get("product"));
+        assertFalse("uat 实例不能被 prod 查询扫到", cloud.attempted.contains("rmq-cn-uat"));
+        assertFalse("Kafka 产品不得参与 ROCKETMQ 组定位", cloud.productsCalled.contains("ALIKAFKA"));
+    }
+
+    @Test
+    public void envTagIsEvidenceEvenWhenInstanceNameHasNoHint() {
+        // 生产实测：阿里云 RocketMQ5 实例带 tags[rmq.env=prd]；实例名无线索时标签仍可判定环境。
+        assertEquals("prd", InfrastructureCloudTopicLocator.collectEnvTags(
+                map("list", Arrays.asList(map("instanceId", "rmq-cn-x",
+                        "tags", Arrays.asList(map("key", "rmq.env", "value", "prd")))))).get("rmq-cn-x"));
+        assertEquals("uat2-rmq-5-tx", InfrastructureCloudTopicLocator.collectInstanceNames(
+                map("list", Arrays.asList(map("instanceId", "rmq-y",
+                        "instanceName", "uat2-rmq-5-tx")))).get("rmq-y"));
+    }
+
+    @Test
+    public void missCarriesEnvironmentAndEvidence() {
+        FakeFamilyCloud cloud = new FakeFamilyCloud();
+        InfrastructureCloudTopicLocator locator = new InfrastructureCloudTopicLocator(providerOf(cloud));
+        Map<String, Object> miss = locator.locateConsumer("group-none", "cn-shanghai", "prod", "ROCKETMQ");
+        assertEquals(Boolean.FALSE, miss.get("found"));
+        assertEquals("prod", miss.get("environment"));
+        assertEquals("ROCKETMQ", miss.get("productFamily"));
+        assertTrue("未命中必须带实例证据（说明为何没定位到）", miss.get("instanceEvidence") instanceof List);
+    }
 }

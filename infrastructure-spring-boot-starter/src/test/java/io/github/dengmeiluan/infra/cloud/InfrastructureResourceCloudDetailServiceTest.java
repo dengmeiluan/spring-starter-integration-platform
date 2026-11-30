@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.cloud;
 
 import org.junit.Test;
 
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
+
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -199,6 +201,40 @@ public class InfrastructureResourceCloudDetailServiceTest {
         assertEquals(1, members.size());
         assertEquals("11.139.244.247:58330", members.get(0).get("ClientAddr"));
         assertEquals("JAVA", members.get(0).get("Language"));
+    }
+
+    @Test
+    public void onsConsumerConnectionsBecomeMembersViewWithIp() {
+        // 2026-11-30 用户实报「ONS 看不到消费者实例 IP」：OnsConsumerGetConnection 的
+        // Data.ConnectionList.ConnectionDo[] 必须变成 members 行（此前误判无此接口）。
+        Map<String, Object> conn = map("ClientId", "30.5.121.10@24813#1", "ClientAddr", "30.5.121.10:24813",
+                "Language", "JAVA", "Version", "V4_8_0");
+        Map<String, Object> body = map("Data", map("ConnectionList", map("ConnectionDo", Arrays.asList(conn))));
+        Map<String, Object> out = map("result", map("result", body));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<String, Object> view = cast(out.get("view"));
+        java.util.List<Map<String, Object>> members = castList(view.get("members"));
+        assertEquals(1, members.size());
+        assertEquals("30.5.121.10:24813", members.get(0).get("ClientAddr"));
+        assertEquals("JAVA", members.get(0).get("Language"));
+        assertEquals("cloud-api", view.get("membersSource"));
+    }
+
+    @Test
+    public void namespaceInfersEnvironmentForNacosOnlyLocation() {
+        // 位置只记 mse-*（Nacos）时，命名空间 prd/qa/uat 是推断环境的锚点。
+        InfrastructureResourceLocationVO prd = location("mse-2e1b1f50", "prd", "prd-config-nacos");
+        InfrastructureResourceLocationVO qa = location("mse-5ac47200", "qa", "qa2-config-nacos");
+        InfrastructureResourceLocationVO uat = location("mse-95a386b0", "uat", "uat2-config-nacos");
+        assertEquals("prod", InfrastructureResourceCloudDetailService.inferEnvironmentFromLocation(prd));
+        assertEquals("qa", InfrastructureResourceCloudDetailService.inferEnvironmentFromLocation(qa));
+        assertEquals("uat", InfrastructureResourceCloudDetailService.inferEnvironmentFromLocation(uat));
+    }
+
+    private static InfrastructureResourceLocationVO location(String instanceId, String namespaceId, String instanceName) {
+        return new InfrastructureResourceLocationVO(
+                "rk", "prod", null, null, null, "cn-shanghai", instanceId, instanceName,
+                null, namespaceId, namespaceId, null, null, null, null);
     }
 
     @Test

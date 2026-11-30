@@ -168,10 +168,20 @@ public class InfrastructureResourceCloudDetailService {
         boolean consumerOnly = "CONSUMER_GROUP".equals(resourceType) && !explicitTopic && !blank(groupName);
         if (topicLocator != null && !looksLikeCloudInstance(effectiveInstanceId)
                 && (consumerOnly || (topicName != null && ("TOPIC".equals(resourceType) || explicitTopic)))) {
+            // 2026-11-30 用户裁决：位置只记 Nacos（mse-*）时按**命名空间/环境**推断云实例，
+            // 不再全产品乱猜。环境来自位置（namespaceId/namespace 嗅探）或调用参数；
+            // 产品族来自资源类型（ROCKETMQ/KAFKA/RABBITMQ），杜绝同名跨产品误命中。
+            String locateEnv = normalizeEnvironment(blank(env) ? inferEnvironmentFromLocation(loc) : env);
+            String family = loc.getProductType() == null ? null : loc.getProductType().name();
+            Map<String, Object> locateContext = new LinkedHashMap<String, Object>();
+            locateContext.put("environment", locateEnv);
+            locateContext.put("productFamily", family);
+            locateContext.put("namespace", loc.getNamespace());
+            out.put("locateContext", locateContext);
             try {
                 Map<String, Object> located = consumerOnly
-                        ? topicLocator.locateConsumer(groupName, loc.getRegionId())
-                        : topicLocator.locate(topicName, loc.getRegionId());
+                        ? topicLocator.locateConsumer(groupName, loc.getRegionId(), locateEnv, family)
+                        : topicLocator.locate(topicName, loc.getRegionId(), locateEnv, family);
                 out.put("locate", located);
                 if (Boolean.TRUE.equals(located.get("found"))) {
                     Map<String, Object> resolvedArgs = new LinkedHashMap<String, Object>();
@@ -194,7 +204,15 @@ public class InfrastructureResourceCloudDetailService {
                         location.put("regionId", located.get("region"));
                         location.put("instanceId", located.get("instanceId"));
                         location.remove("instanceName");
-                        location.put("resolvedBy", "topic-scan");
+                        // 位置只记 Nacos（mse-*）时，环境取自命名空间——回执必须说清推断依据，
+                        // 不拿「topic-scan」含糊掉「按命名空间推断」这一层。
+                        location.put("resolvedBy", blank(locateEnv) ? "topic-scan" : "namespace-inferred");
+                        if (!blank(locateEnv)) {
+                            location.put("inferredEnvironment", locateEnv);
+                        }
+                        if (!blank(loc.getNamespace())) {
+                            location.put("namespace", loc.getNamespace());
+                        }
                         out.put("available", Boolean.TRUE);
                         out.put("provider", located.get("provider"));
                         out.put("product", located.get("product"));
@@ -207,8 +225,11 @@ public class InfrastructureResourceCloudDetailService {
                 }
                 out.put("available", Boolean.TRUE);
                 out.put("code", "CLOUD_TOPIC_LOCATE_FAILED");
-                out.put("hint", "该 Topic 在候选云实例中未定位到（见 locate.scanned/ms）；"
-                        + "可先刷新对应 MQ 连接把 Topic 以云实例坐标入库，或显式指定 provider/product");
+                out.put("hint", "该 " + (consumerOnly ? "消费组" : "Topic") + " 在候选云实例中未定位到"
+                        + (blank(locateEnv) ? "" : "（按命名空间推断环境 " + locateEnv
+                            + "，仅在同环境 " + (blank(family) ? "" : family + " ") + "实例内反查）")
+                        + "（见 locate.scanned/ms 与 locate.instanceEvidence）；"
+                        + "可先刷新对应 MQ 连接把坐标入库，或显式指定 provider/product");
                 return out;
             } catch (RuntimeException ignored) {
                 // 定位失败不阻断既有候选链：继续下面的常规尝试
@@ -389,6 +410,16 @@ public class InfrastructureResourceCloudDetailService {
                 list = ((Map<?, ?>) data).get("connections");
             }
         }
+        // ONS OnsConsumerGetConnection：Data.ConnectionList.ConnectionDo[]（ClientAddr 带 ip:port）。
+        if (!(list instanceof List) && response.get("Data") instanceof Map) {
+            Object connList = ((Map<?, ?>) response.get("Data")).get("ConnectionList");
+            if (connList instanceof Map) {
+                Object dos = ((Map<?, ?>) connList).get("ConnectionDo");
+                if (dos instanceof List) {
+                    list = dos;
+                }
+            }
+        }
         if (!(list instanceof List)) {
             return;
         }
@@ -412,6 +443,23 @@ public class InfrastructureResourceCloudDetailService {
             view.put("members", rows);
             view.put("membersSource", "cloud-api");
         }
+    }
+
+    /**
+     * 从位置自身推断环境（2026-11-30）：优先 Nacos 命名空间（prd/qa/uat/intl-prd），
+     * 其次实例名线索。位置只记 mse-*（Nacos）时，这就是「按命名空间推断云实例」的锚点。
+     */
+    static String inferEnvironmentFromLocation(InfrastructureResourceLocationVO loc) {
+        if (loc == null) {
+            return "";
+        }
+        String ns = !blank(loc.getNamespaceId()) ? loc.getNamespaceId() : loc.getNamespace();
+        String normalized = normalizeEnvironment(ns);
+        if (!blank(normalized)) {
+            return normalized;
+        }
+        String hint = environmentHintOf(loc.getInstanceName());
+        return hint == null ? "" : hint;
     }
 
     /** 实例名里的环境线索（uat2-rmq-5-tx → uat；prd-rmq-bond → prod）；无线索返回 null。 */
@@ -441,6 +489,9 @@ public class InfrastructureResourceCloudDetailService {
         String env = environment.trim().toLowerCase();
         if ("prd".equals(env) || "production".equals(env)) return "prod";
         if ("sit".equals(env)) return "test";
+        // Nacos 命名空间常带前缀/后缀（intl-prd / prd2）：仍归入 prod，供实例环境过滤使用。
+        if (env.endsWith("-prd") || env.endsWith("-prod") || "prd2".equals(env)) return "prod";
+        if (env.startsWith("prd-") || env.startsWith("prod-")) return "prod";
         return env;
     }
 
@@ -484,7 +535,10 @@ public class InfrastructureResourceCloudDetailService {
         return node.get("consumerProgress") != null || node.get("topicLagMap") != null
                 || node.get("topicStatus") != null
                 // TROCKET 组→订阅 Topic 聚合载荷（consumer-client-topics）也需被识别
-                || node.get("topics") instanceof List;
+                || node.get("topics") instanceof List
+                // ONS OnsConsumerGetConnection：{"Data":{"ConnectionList":{"ConnectionDo":[...]}}}
+                || (node.get("Data") instanceof Map
+                    && ((Map<?, ?>) node.get("Data")).get("ConnectionList") instanceof Map);
     }
 
     private static boolean hasResourceIdentity(Map<?, ?> node) {
@@ -994,6 +1048,10 @@ public class InfrastructureResourceCloudDetailService {
             first = "ONS";
         } else if (id.startsWith("alikafka_") || id.startsWith("alikafka-")) {
             first = "ALIKAFKA";
+        } else if (id.startsWith("rmq-cn-")) {
+            // 阿里云 RocketMQ 实例 id 形如 rmq-cn-xxxx；腾讯 TDMQ 是 rmq-xxxx 不带地域段。
+            // 不区分会把阿里云实例先拿去调腾讯 TROCKET（生产实测跨厂商空跑）。
+            first = "ROCKETMQ5";
         } else if (id.startsWith("rmq-")) {
             first = "TROCKET";
         }

@@ -57,7 +57,7 @@ public class McpToolRegistry {
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
                         + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag 深查)、AMQP(instances/virtual-hosts/queues/queue-metrics 云监控指标)、"
                         + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
-                        + "consumer-detail（带 groupId）回在线状态/堆积量；consumer-lag（带 groupId，可带 topic）统一回实时位点；consumer-connections（带 groupId）回消费者实例与客户端 IP（ROCKETMQ5 ListConsumerConnections / TROCKET DescribeConsumerClientList），consumer-client-topics（TROCKET 逐客户端聚合订阅 Topic+堆积）；"
+                        + "consumer-detail（带 groupId）回在线状态/堆积量；consumer-lag（带 groupId，可带 topic）统一回实时位点；consumer-connections（带 groupId）回消费者实例与客户端 IP（ROCKETMQ5 ListConsumerConnections / TROCKET DescribeConsumerClientList / ONS OnsConsumerGetConnection），consumer-client-topics（TROCKET 逐客户端聚合订阅 Topic+堆积）；"
                         + "VERVERICA(Flink 工作空间 deployments/jobs，另有 deployment-detail/job-detail；需 workspace，可带 namespace/deploymentId/jobId)、"
                         + "tencent: TROCKET(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag)、"
                         + "CKAFKA(instances/topics/consumer-groups/topic-detail/consumer-detail/consumer-lag)、"

@@ -299,6 +299,11 @@ public class InfrastructureCloudMetadataService {
                 // ONS 的 consumerDetail 就是 OnsConsumerAccumulate(detail=true)——累积量即位点，
                 // 与 RocketMQ5 GetConsumerGroupLag 同义；consumer-lag 是跨产品统一动作名。
                 if ("consumer-lag".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
+                // 2026-11-30 用户实报：ONS 消费组看不到消费者实例 IP。此前误判「ONS 无此接口」，
+                // 实际 OnsConsumerGetConnection 返回 Data.ConnectionList.ConnectionDo[]（含 ClientAddr）。
+                if ("consumer-connections".equals(operation)) {
+                    return parse(client.consumerConnections(id, requireGroup(groupId)));
+                }
             }
             if ("ALIKAFKA".equals(product)) {
                 AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
