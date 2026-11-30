@@ -140,7 +140,10 @@ class InfrastructureTencentCloudInventoryProviderTest {
                 reader.listRocketMqTopics("prod", "ap-shanghai", "rmq-4zpzjzpoe");
         assertEquals(1, topics.size());
         assertEquals("futures_bond_index_ctd_flow", topics.get(0).getName());
-        assertEquals("16", topics.get(0).getAttributes().get("QueueNum"));
+        assertEquals("16", topics.get(0).getAttributes().get("queueNum"));
+        assertTrue(!topics.get(0).getAttributes().containsKey("QueueNum"),
+                "列表属性必须是白名单规范键，原样字段会让目录落库整批 invalidRequest");
+        assertTrue(!topics.get(0).getAttributes().containsKey("TopicType"));
 
         List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> groups =
                 reader.listKafkaConsumerGroups("prod", "ap-shanghai", "ckafka-na537mrv");

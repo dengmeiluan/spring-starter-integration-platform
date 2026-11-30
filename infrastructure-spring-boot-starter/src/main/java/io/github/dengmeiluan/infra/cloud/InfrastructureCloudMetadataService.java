@@ -248,7 +248,15 @@ public class InfrastructureCloudMetadataService {
             if ("TRABBIT".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.trabbit(
                         credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
-                if ("instances".equals(operation)) return parse(client.listTrabbitServerlessInstances(limit, offset));
+                if ("instances".equals(operation)) {
+                    Object serverless = parse(client.listTrabbitServerlessInstances(limit, offset));
+                    if (!instancesEmpty(serverless)) return serverless;
+                    // 专享版(amqp-*)不在 Serverless 实例列表内(2026-11-30 生产：
+                    // 账户有 amqp-825jjm79，Serverless 返回 0) → 走 TDMQ VIP 实例列表。
+                    TencentOpenApiClient tdmq = TencentOpenApiClient.tdmq(
+                            credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                    return parse(tdmq.describeTdmqRabbitMqVipInstances(limit, offset));
+                }
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
                 if ("queues".equals(operation)) {
@@ -321,6 +329,27 @@ public class InfrastructureCloudMetadataService {
     /** AMQP/TDMQ 的 vhost 缺省值：两家 OpenAPI 的 queues/consumers 都要求非空（默认 "/"）。 */
     static String vhostOrDefault(String virtualHost) {
         return virtualHost == null || virtualHost.trim().isEmpty() ? "/" : virtualHost.trim();
+    }
+
+    /** Serverless 实例列表为空（或调用失败）：Response.Instances 空 / TotalCount 0 / Error 非空。 */
+    static boolean instancesEmpty(Object parsed) {
+        if (!(parsed instanceof Map)) {
+            return true;
+        }
+        Object response = ((Map<?, ?>) parsed).get("Response");
+        if (!(response instanceof Map)) {
+            return true;
+        }
+        Map<?, ?> responseMap = (Map<?, ?>) response;
+        if (responseMap.get("Error") instanceof Map) {
+            return true;
+        }
+        Object total = responseMap.get("TotalCount");
+        if (total instanceof Number && ((Number) total).longValue() == 0L) {
+            return true;
+        }
+        Object instances = responseMap.get("Instances");
+        return !(instances instanceof java.util.List) || ((java.util.List<?>) instances).isEmpty();
     }
 
     static boolean instanceUnknown(Object parsed) {

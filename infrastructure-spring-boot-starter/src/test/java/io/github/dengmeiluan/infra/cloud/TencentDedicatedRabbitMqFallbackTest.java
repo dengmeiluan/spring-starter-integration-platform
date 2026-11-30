@@ -72,6 +72,30 @@ class TencentDedicatedRabbitMqFallbackTest {
     }
 
     @Test
+    void emptyServerlessInstanceListFallsBackToVipInstances() throws Exception {
+        assertTrue(InfrastructureCloudMetadataService.instancesEmpty(parse(
+                "{\"Response\":{\"TotalCount\":0,\"Instances\":[]}}")));
+        assertTrue(InfrastructureCloudMetadataService.instancesEmpty(parse(
+                "{\"Response\":{\"Error\":{\"Code\":\"FailedOperation\",\"Message\":\"x\"}}}")));
+        assertFalse(InfrastructureCloudMetadataService.instancesEmpty(parse(
+                "{\"Response\":{\"TotalCount\":1,\"Instances\":[{\"InstanceId\":\"amqp-825jjm79\"}]}}")),
+                "有 Serverless 实例时不得再覆盖为 VIP 列表");
+        // 2026-11-30 生产：账户只有专享实例 amqp-825jjm79，Serverless 返回 0，
+        // 不做实例兜底则 RABBITMQ 来源盘点恒 0。
+    }
+
+    @Test
+    void instancesBranchWiresTdmqVipFallbackInSource() throws Exception {
+        Path source = Paths.get("src/main/java/io/github/dengmeiluan/infra/cloud/"
+                + "InfrastructureCloudMetadataService.java");
+        String text = new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
+        assertTrue(text.contains("instancesEmpty(serverless)"),
+                "instances 分支必须先判定 Serverless 实例列表是否为空");
+        assertTrue(text.contains("describeTdmqRabbitMqVipInstances("),
+                "必须调用 DescribeRabbitMQVipInstances，否则专享版实例永远不会被盘点");
+    }
+
+    @Test
     void queuesBranchWiresTdmqFallbackInSource() throws Exception {
         Path source = Paths.get("src/main/java/io/github/dengmeiluan/infra/cloud/"
                 + "InfrastructureCloudMetadataService.java");

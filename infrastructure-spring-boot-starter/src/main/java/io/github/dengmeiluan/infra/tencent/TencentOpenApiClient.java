@@ -102,6 +102,19 @@ public final class TencentOpenApiClient {
     }
 
     /**
+     * TDMQ 专享版 RabbitMQ(amqp-*)实例列表（2026-11-30，官方 API 1179/82205）。
+     *
+     * <p>trabbit(Serverless) {@code ListRabbitMQServerlessInstances} 对专享实例返回空，
+     * 只走 Serverless 会让 RABBITMQ 来源盘点恒 0；专享实例从 tdmq(2020-02-17)
+     * {@code DescribeRabbitMQVipInstances} 发现，响应同为 {@code Response.Instances[]}
+     * （InstanceId/InstanceName/Status），调用方无感。</p>
+     */
+    public String describeTdmqRabbitMqVipInstances(int limit, int offset) throws IOException {
+        return call("DescribeRabbitMQVipInstances",
+                "{\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
+    /**
      * TDMQ 专享版 RabbitMQ(amqp-*)队列列表(2026-11-28 生产实证)。
      *
      * <p>{@code trabbit}(Serverless)API 对专享实例一律回 "instance does not exist";

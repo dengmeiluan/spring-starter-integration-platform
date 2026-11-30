@@ -520,15 +520,25 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                 || !hasText(target.getResourceName())) {
             throw invalidRequest();
         }
-        if (source.getProviderType() != InfrastructureProviderType.ALIYUN) {
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.TENCENT) {
             throw new UnsupportedOperationException(
-                    "RocketMQ consumer group details require ALIYUN cloud source");
+                    "RocketMQ consumer group details require ALIYUN or TENCENT cloud source");
+        }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT
+                && tencentReader == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
         try {
-            found = cloudGateway.findRocketMqConsumerGroup(
-                    source.getEnvironment(), source.getRegionId(),
-                    source.getInstanceId(), target.getResourceName());
+            found = source.getProviderType() == InfrastructureProviderType.TENCENT
+                    ? tencentReader.findRocketMqConsumerGroup(
+                            source.getEnvironment(), source.getRegionId(),
+                            source.getInstanceId(), target.getResourceName())
+                    : cloudGateway.findRocketMqConsumerGroup(
+                            source.getEnvironment(), source.getRegionId(),
+                            source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
@@ -564,6 +574,9 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         // 此前一律要求 NACOS 连接，云端 Topic 点「配置」返回 503 SOURCE_PARTIAL（实测）。
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
             return cloudTopicConfig(source, target);
+        }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return tencentTopicConfig(source, target);
         }
         // 其余（NACOS）需要 name-server 地址
         if (source.getProviderType() != InfrastructureProviderType.NACOS
@@ -630,6 +643,40 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                     }
                 }
             });
+    }
+
+    private static String flattenDefinition(
+            io.github.dengmeiluan.infra.provider.model.CloudNamedResource resource) {
+        java.util.List<String> keys = new java.util.ArrayList<>(resource.getAttributes().keySet());
+        java.util.Collections.sort(keys);
+        StringBuilder text = new StringBuilder();
+        for (String key : keys) {
+            text.append(key).append('=').append(resource.getAttributes().get(key)).append((char) 10);
+        }
+        return text.toString();
+    }
+
+    /** 腾讯云 Topic 配置：TROCKET {@code DescribeTopic} 标量字段展平为 KV（同面板同源）。 */
+    private InfrastructureResourceDefinitionVO tencentTopicConfig(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (tencentReader == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        try {
+            found = tencentReader.findRocketMqTopic(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        return new InfrastructureResourceDefinitionVO(flattenDefinition(found.get()));
     }
 
     /** 云 Topic 配置：5.0 {@code getTopic} 的标量字段展平为 KV（与面板同源，不编造队列数）。 */

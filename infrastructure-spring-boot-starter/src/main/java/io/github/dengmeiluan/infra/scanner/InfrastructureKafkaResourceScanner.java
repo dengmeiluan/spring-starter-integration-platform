@@ -416,6 +416,9 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         if (target.getResourceType() != InfrastructureResourceType.TOPIC) {
             throw invalidRequest();
         }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return cloudDefinition(source, target, true);
+        }
         if (source.getConnectionLocator() == null) {
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
@@ -463,6 +466,9 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         if (target.getResourceType() != InfrastructureResourceType.CONSUMER_GROUP) {
             throw invalidRequest();
         }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return cloudDefinition(source, target, false);
+        }
         if (source.getConnectionLocator() == null) {
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
@@ -496,6 +502,41 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
                 Arrays.fill(password, '\0');
             }
         });
+    }
+
+    /**
+     * 腾讯云 CKAFKA 定义（2026-11-30）：云来源没有连接串（instanceId 即坐标），
+     * 定义只能走云 OpenAPI DescribeTopicDetail / DescribeConsumerGroup。此前直接按
+     * connectionLocator 判 SOURCE_DISABLED，目录里可打开的腾讯 Topic 定义区恒空。
+     */
+    private io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO cloudDefinition(
+            InfrastructureSource source, InfrastructureVerificationTarget target, boolean topic) {
+        if (tencentReader == null) {
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        try {
+            found = topic
+                    ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                            source.getInstanceId(), target.getResourceName())
+                    : tencentReader.findKafkaConsumerGroup(source.getEnvironment(), source.getRegionId(),
+                            source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        StringBuilder text = new StringBuilder();
+        java.util.List<String> keys =
+                new java.util.ArrayList<>(found.get().getAttributes().keySet());
+        java.util.Collections.sort(keys);
+        for (String key : keys) {
+            text.append(key).append(" = ")
+                    .append(found.get().getAttributes().get(key)).append((char) 10);
+        }
+        return new io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO(
+                text.toString().trim());
     }
 
     /** 消费组详情白名单序 KV 文本（等宽行）；空 map → 空串。 */

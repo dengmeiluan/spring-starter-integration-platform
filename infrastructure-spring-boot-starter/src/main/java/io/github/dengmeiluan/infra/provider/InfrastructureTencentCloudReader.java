@@ -166,7 +166,8 @@ public class InfrastructureTencentCloudReader {
                 if (name == null || name.isEmpty() || !seen.add(name)) {
                     continue;
                 }
-                all.add(new CloudNamedResource(name, scalarAttributes(item, nameField)));
+                all.add(new CloudNamedResource(name,
+                        listAttributes(product, operation, item)));
                 added++;
             }
             long total = longValue(response, "TotalCount");
@@ -261,6 +262,39 @@ public class InfrastructureTencentCloudReader {
             args.put("virtualHost", virtualHost);
         }
         return args;
+    }
+
+    /**
+     * 2026-11-30 生产事故：列表项此前把**全部标量字段**原样塞进 attributes
+     * （TopicType/MsgTTL/Remark/InstanceId...）。目录落库前 SafeResourceAttributeValidator
+     * 按产品×类型白名单校验，未知键直接 invalidRequest —— 每个 TOPIC/CONSUMER_GROUP 都被
+     * 判非法丢弃，扫描日志「enumerated=125/291」而目录只有 INSTANCE 1 条。
+     *
+     * <p>列表只输出白名单内的规范键（QueueNum→queueNum、SubscribeTopicNum→subscriptionCount）；
+     * 详情/面板仍用 {@link #scalarAttributes} 保留完整字段。CKAFKA/TRABBIT 列表项没有
+     * 可入库的数值字段（TopicId/Protocol/QueueType 等不在白名单），返回空属性。</p>
+     */
+    private static Map<String, String> listAttributes(String product, String operation,
+                                                      JsonNode item) {
+        Map<String, String> attributes = new LinkedHashMap<String, String>();
+        if ("TROCKET".equals(product) && "topics".equals(operation)) {
+            copyInteger(attributes, item, "QueueNum", "queueNum");
+        } else if ("TROCKET".equals(product) && "consumer-groups".equals(operation)) {
+            copyInteger(attributes, item, "SubscribeTopicNum", "subscriptionCount");
+        }
+        return attributes;
+    }
+
+    private static void copyInteger(Map<String, String> out, JsonNode item,
+                                    String sourceField, String targetField) {
+        JsonNode value = item.path(sourceField);
+        if (value.isMissingNode() || value.isNull()) {
+            return;
+        }
+        String text = value.asText();
+        if (text != null && text.matches("0|[1-9][0-9]{0,8}")) {
+            out.put(targetField, text);
+        }
     }
 
     /** 单资源属性：只收标量字段（跳过 name 字段自身/对象数组），值为字符串。 */
