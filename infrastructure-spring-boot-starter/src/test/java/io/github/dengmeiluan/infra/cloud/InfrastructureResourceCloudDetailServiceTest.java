@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.cloud;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,58 @@ public class InfrastructureResourceCloudDetailServiceTest {
             m.put(String.valueOf(kv[i]), kv[i + 1]);
         }
         return m;
+    }
+
+    private static io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO location(
+            String env, io.github.dengmeiluan.infra.catalog.InfrastructureProviderType provider,
+            String instanceId) {
+        return new io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO(
+                "rk", env, provider,
+                io.github.dengmeiluan.infra.catalog.InfrastructureProductType.KAFKA,
+                provider == io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS
+                        ? "aliyun-prod" : "aliyun-prod-kafka",
+                "cn-shanghai", instanceId, null, null, null, null, null, null,
+                Collections.<String, String>emptyMap(), null);
+    }
+
+    @Test
+    public void liveCardPrefersCloudLocationOverNacosForSameEnvironment() {
+        // 2026-11-30 用户截图：Kafka 消费组同时有 NACOS(mse-*) 与 ALIYUN(alikafka_*)，
+        // 旧实现取第一个 → mse-* → 走名字反查云 → 反查失败整卡报错。
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations =
+                Arrays.asList(
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS,
+                                "mse-2e1b1f50"),
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.ALIYUN,
+                                "alikafka_serverless-cn-x"));
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO picked =
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod");
+        assertEquals("同环境内必须优先云实例坐标，别让 Nacos 触发名字反查",
+                "alikafka_serverless-cn-x", picked.getInstanceId());
+    }
+
+    @Test
+    public void liveCardFallsBackToNacosWhenNoCloudLocation() {
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations =
+                Collections.singletonList(
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS,
+                                "mse-2e1b1f50"));
+        assertEquals("无云坐标时保留 Nacos 位置（按名字反查的既有兜底不能丢）",
+                "mse-2e1b1f50",
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod").getInstanceId());
+    }
+
+    @Test
+    public void liveCardKeepsSameEnvironmentOverForeignCloud() {
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO> locations =
+                Arrays.asList(
+                        location("prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS,
+                                "mse-2e1b1f50"),
+                        location("qa", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.ALIYUN,
+                                "alikafka_serverless-cn-x"));
+        assertEquals("异环境云不得压过同环境位置——会取到别的数据集",
+                "mse-2e1b1f50",
+                InfrastructureResourceCloudDetailService.pickLocation(locations, "prod").getInstanceId());
     }
 
     @Test

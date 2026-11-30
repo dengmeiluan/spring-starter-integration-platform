@@ -557,24 +557,64 @@ public class InfrastructureResourceCloudDetailService {
                 || id.startsWith("alikafka_") || id.startsWith("alikafka-") || id.startsWith("ckafka-");
     }
 
-    private static InfrastructureResourceLocationVO pickLocation(List<InfrastructureResourceLocationVO> locations,
-                                                                 String environment) {
+    /**
+     * 2026-11-30 生产缺陷（用户截图）：Kafka 消费组同时有 NACOS(mse-*) 与 ALIYUN(alikafka_*)
+     * 两个 location，旧实现只按环境取第一个 → 选中 mse-* → 无云坐标 → 走「按名字反查云实例」
+     * 兜底，反查一失败整张实时卡报 CLOUD_TOPIC_LOCATE_FAILED。
+     *
+     * <p>口径：**云实例 location 优先**（provider 为云且 instanceId 是云形态/或带承载实例），
+     * 同环境内按原顺序取第一个云 location；没有任何云 location 才回落 Nacos 位置。</p>
+     */
+    static InfrastructureResourceLocationVO pickLocation(
+            List<InfrastructureResourceLocationVO> locations, String environment) {
         if (locations == null || locations.isEmpty()) {
             return null;
         }
-        InfrastructureResourceLocationVO fallback = null;
+        InfrastructureResourceLocationVO cloudMatch = null;
+        InfrastructureResourceLocationVO cloudFallback = null;
+        InfrastructureResourceLocationVO anyMatch = null;
+        InfrastructureResourceLocationVO anyFallback = null;
         for (InfrastructureResourceLocationVO location : locations) {
             if (blank(location.getInstanceId()) || blank(location.getRegionId())) {
                 continue;
             }
-            if (!blank(environment) && environment.equals(location.getEnvironment())) {
-                return location;
-            }
-            if (fallback == null) {
-                fallback = location;
+            boolean matchesEnv = blank(environment) || environment.equals(location.getEnvironment());
+            boolean cloud = isCloudLocation(location);
+            if (cloud && matchesEnv) {
+                if (cloudMatch == null) {
+                    cloudMatch = location;
+                }
+            } else if (cloud) {
+                if (cloudFallback == null) {
+                    cloudFallback = location;
+                }
+            } else if (matchesEnv) {
+                if (anyMatch == null) {
+                    anyMatch = location;
+                }
+            } else if (anyFallback == null) {
+                anyFallback = location;
             }
         }
-        return fallback;
+        if (cloudMatch != null) {
+            return cloudMatch;
+        }
+        // 同环境优先于「异环境的云」——跨环境取云会把别的数据集当成当前环境实时面。
+        if (anyMatch != null) {
+            return anyMatch;
+        }
+        return cloudFallback != null ? cloudFallback : anyFallback;
+    }
+
+    /** 云承载 location：provider 是云厂商，或 instanceId 本身就是云 MQ 实例形态。 */
+    private static boolean isCloudLocation(InfrastructureResourceLocationVO location) {
+        if (location == null) {
+            return false;
+        }
+        String provider = location.getProviderType() == null ? ""
+                : location.getProviderType().name();
+        return "ALIYUN".equals(provider) || "TENCENT".equals(provider)
+                || looksLikeCloudInstance(location.getInstanceId());
     }
 
     private static boolean blank(String value) {
