@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.403 AMQP 队列指标来源限制注记 · 2026-11-30）
+
+- **E 项评估（当轮实测取证）**：阿里云 AMQP `ListQueues`（cn-shanghai
+  `amqp-cn-zvp2ct6pk004`）只回 name/ownerId/vhostName/attributes/createTime/
+  lastConsumeTime，**不回**消息数/消费者数；腾讯 TRABBIT `DescribeRabbitMQQueues`
+  才回 `MessageHeapCount`/`ConsumerDetail.ConsumersNumber`。
+- **UI 如实标注**：AMQP 队列卡在「全部行都缺两列指标」时给出注记
+  「消息数/消费者数：AMQP ListQueues 不返回该指标（来源限制）；CloudMonitor
+  指标未接入，不以 0 冒充」（`data-note="amqp-queue-metrics-limited"`）。
+  CloudMonitor 接入需新 CMS 读接口与 AK 权限验证，列为后续独立任务。
+- 新增源码契约测试 2 条（注记条件 + 列绑定来源字段、不得渲染成 0）。
+  控制台 **2685 pass / 0 fail / 1 skip（2686）**。
+
 ### 修复（2.0.402 实时卡表格可拖拽 + 已下线作用域文案 · 2026-11-30）
 
 - **用户实报「表格无法拖动」**：资源抽屉「元信息 → 实时（云 OpenAPI）」的

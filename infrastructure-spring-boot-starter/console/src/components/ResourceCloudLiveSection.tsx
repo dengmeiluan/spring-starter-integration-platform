@@ -543,6 +543,14 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           />
         )
       ) : null}
+      {/* 2026-11-30 E 项：AMQP（阿里云 RabbitMQ）ListQueues 只回元数据，不回消息数/消费者数
+          （腾讯 TRABBIT 的 DescribeRabbitMQQueues 会回 MessageHeapCount/ConsumersNumber）。
+          来源限制要写明，**不以 0 冒充**；CloudMonitor 指标接入见审计文档 E 项评估。 */}
+      {isQueue && queueRows.length > 0 && queueRows.every((r) => !r.messages && !r.consumers) ? (
+        <div className="infra-muted" data-note="amqp-queue-metrics-limited" style={{ marginTop: 6 }}>
+          消息数/消费者数：AMQP ListQueues 不返回该指标（来源限制）；CloudMonitor 指标未接入，不以 0 冒充。
+        </div>
+      ) : null}
 
       {!isGroup && !isQueue && view === 'groups' ? (
         loading && rows.length === 0 ? <Skeleton active paragraph={{ rows: 3 }} /> : (
