@@ -220,7 +220,21 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
     if (!body) return;
     if (isGroup) {
-      setDetail(body);
+      // 位点（consumer-lag）与在线客户端（consumer-members）是两个官方接口，
+      // 并行取并在前端合并 view，避免为「客户端连接」再造第二个卡片。
+      const members = await run({ operation: 'consumer-members' }).catch(() => null);
+      const merged = { ...body };
+      const baseView = (body.view && typeof body.view === 'object') ? body.view as ViewMap : {};
+      const memberView = (members && members.view && typeof members.view === 'object')
+        ? members.view as ViewMap : {};
+      const memberRows = objectRows(memberView.members);
+      if (baseView || memberRows.length) {
+        merged.view = { ...baseView, ...(memberRows.length ? { members: memberRows } : {}) };
+      }
+      if (memberView.groupInfo && baseView.groupInfo) {
+        (merged.view as ViewMap).groupInfo = { ...(memberView.groupInfo as ViewMap), ...(baseView.groupInfo as ViewMap) };
+      }
+      setDetail(merged);
       setDetailName(String(body.groupId || body.topic || '') || null);
       return;
     }
