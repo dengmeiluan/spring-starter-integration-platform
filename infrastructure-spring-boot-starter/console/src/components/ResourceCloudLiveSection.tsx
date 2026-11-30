@@ -337,6 +337,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
       : provider === 'NACOS' ? 'Nacos' : (provider || '未知')
   );
+  // 候选的真实可选差异（2026-11-30）：同环境同 provider 的重复 Nacos 行不是选择项。
+  const distinctLocationKinds = new Set(locationCandidates.map((candidate) => (
+    `${String(candidate.environment || '')}|${String(candidate.providerType || '')}`
+  ))).size;
 
   /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
   const loadQueueMetrics = useCallback(async (product: string) => {
@@ -656,7 +660,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         </Space>
       </div>
 
-      {locationCandidates.length > 1 ? (
+      {distinctLocationKinds > 1 ? (
         <Space size={8} wrap style={{ marginBottom: 8 }}>
           <span className="infra-muted">云位置（同环境多云，选择后取该厂商数据）：</span>
           <Segmented

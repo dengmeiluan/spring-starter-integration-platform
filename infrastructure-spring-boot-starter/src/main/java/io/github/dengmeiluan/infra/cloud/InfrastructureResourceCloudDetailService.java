@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -91,10 +92,12 @@ public class InfrastructureResourceCloudDetailService {
             }
             return out;
         }
-        if (blank(provider) && candidateLocs.size() > 1) {
+        if (blank(provider) && candidateLocs.size() > 1 && ambiguousCandidates(candidateLocs)) {
             // 多个云位置（同环境多云、或调用方未带 environment）：不猜，交给调用方选。
             // 生产实测：抽屉未选环境时 environment 为空，旧行为取第一条 = 腾讯云数据
             // 冒充 prod（用户实报）。这里与 environment 是否为空无关，一律显式选择。
+            // 2026-11-30：同一环境同一 provider 的重复 Nacos 位置（配置中心同实例多行）
+            // 不再算歧义——它们没有可选项差异，选中任何一条结果相同。
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_LOCATION_AMBIGUOUS");
             out.put("hint", "该资源有多个云位置（环境/厂商见 locationCandidates），请指定 environment+provider 后再取实时数据");
@@ -1115,6 +1118,20 @@ public class InfrastructureResourceCloudDetailService {
      * <p>口径：**云实例 location 优先**（provider 为云且 instanceId 是云形态/或带承载实例），
      * 同环境内按原顺序取第一个云 location；没有任何云 location 才回落 Nacos 位置。</p>
      */
+    /**
+     * 候选是否存在**真实可选差异**（2026-11-30）：同环境同 provider 的重复 Nacos 行
+     * （配置中心同实例多条目）不是歧义；只有环境或厂商不同才需要调用方选择。
+     */
+    static boolean ambiguousCandidates(List<InfrastructureResourceLocationVO> locations) {
+        LinkedHashSet<String> keys = new LinkedHashSet<String>();
+        for (InfrastructureResourceLocationVO location : locations) {
+            String envKey = location.getEnvironment() == null ? "" : location.getEnvironment();
+            String providerKey = location.getProviderType() == null ? "" : location.getProviderType().name();
+            keys.add(envKey + "|" + providerKey);
+        }
+        return keys.size() > 1;
+    }
+
     /** 兼容入口：不带 provider/候选（既有单测与内部调用）。 */
     static InfrastructureResourceLocationVO pickLocation(
             List<InfrastructureResourceLocationVO> locations, String environment) {

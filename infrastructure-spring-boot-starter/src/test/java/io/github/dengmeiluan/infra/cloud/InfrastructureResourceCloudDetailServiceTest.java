@@ -238,6 +238,39 @@ public class InfrastructureResourceCloudDetailServiceTest {
     }
 
     @Test
+    public void duplicateNacosCandidatesAreNotAmbiguous() {
+        // 2026-11-30：同环境同 provider 的重复 Nacos 行（配置中心多条目）不是可选差异；
+        // 真正的多云/跨环境才算歧义。
+        InfrastructureResourceLocationVO qa1 = new InfrastructureResourceLocationVO(
+                "rk", "qa", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS, null,
+                null, "cn-shanghai", "mse-5ac47200", "qa2-config-nacos", null, "qa", "qa",
+                null, null, null, null);
+        InfrastructureResourceLocationVO qa2 = new InfrastructureResourceLocationVO(
+                "rk", "qa", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS, null,
+                null, "cn-shanghai", "mse-5ac47200", "qa2-config-nacos", null, "qa", "qa",
+                null, null, null, null);
+        assertFalse("同环境同 provider 的重复行不是歧义",
+                InfrastructureResourceCloudDetailService.ambiguousCandidates(Arrays.asList(qa1, qa2)));
+        InfrastructureResourceLocationVO uat = new InfrastructureResourceLocationVO(
+                "rk", "uat", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS, null,
+                null, "cn-shanghai", "mse-95a386b0", "uat2-config-nacos", null, "uat", "uat",
+                null, null, null, null);
+        assertTrue("跨环境必须歧义",
+                InfrastructureResourceCloudDetailService.ambiguousCandidates(Arrays.asList(qa1, uat)));
+        InfrastructureResourceLocationVO aliyunProd = new InfrastructureResourceLocationVO(
+                "rk", "prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.ALIYUN, null,
+                null, "cn-shanghai", "rmq-cn-1wy4lxloi03", "prd-rmq-trade", null, null, null,
+                null, null, null, null);
+        InfrastructureResourceLocationVO tencentProd = new InfrastructureResourceLocationVO(
+                "rk", "prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.TENCENT, null,
+                null, "ap-shanghai", "rmq-482gqe327", "qa2-rmq-5-tx", null, null, null,
+                null, null, null, null);
+        assertTrue("同环境多云必须歧义",
+                InfrastructureResourceCloudDetailService.ambiguousCandidates(
+                        Arrays.asList(aliyunProd, tencentProd)));
+    }
+
+    @Test
     public void trocketTopicViewCarriesSubscriptionsTable() {
         // 2026-11-30 用户截图：Topic 面板只有 result.Response.* 裸键，没有控制台「订阅 Group」表。
         Map<String, Object> sub1 = map("ConsumerGroup", "g-best-quote", "IsOnline", Boolean.TRUE,

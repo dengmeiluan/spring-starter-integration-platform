@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.414 重复 Nacos 位置不再误判 AMBIGUOUS · 2026-11-30）
+
+- 同一环境同一 provider 的重复 Nacos 位置（配置中心同实例多条目）不再触发
+  `CLOUD_LOCATION_AMBIGUOUS`——它们没有可选差异，选中任何一条结果相同；只有环境或厂商
+  真正不同才要求调用方选择。此前 qa 环境抽屉卡在「请选择云位置」且选项全是 Nacos，
+  按命名空间推断云实例的链路根本走不到。
+- 前端选择器同步按「环境+provider 去重数」显隐（重复 Nacos 行不再渲染选择器）。
+- 测试：后端 +1（同 provider 重复/跨环境/多云判据）；控制台 2692/0/1。
+
 ### 新增（2.0.413 ONS 消费者实例 IP + 按 Nacos 命名空间推断云实例 · 2026-11-30）
 
 - **ONS 消费者实例（IP）**：`OnsConsumerGetConnection`（Data.ConnectionList.ConnectionDo[]，

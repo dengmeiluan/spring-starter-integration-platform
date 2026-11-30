@@ -18,7 +18,7 @@ const source = stripComments(
 test('多云同环境必须渲染 provider 选择器且不默认猜云', () => {
   assert.match(source, /CLOUD_LOCATION_AMBIGUOUS/, '未识别后端的多云歧义码');
   assert.match(source, /environment: chosenLocation\?\.environment \|\| environment/, '未把所选环境透传到实时请求');
-  assert.match(source, /locationCandidates\.length > 1/, '未按候选数量显示云位置选择器');
+  assert.match(source, /distinctLocationKinds > 1/, '未按真实可选差异显示云位置选择器（同厂商重复 Nacos 行不算选项）');
   assert.match(source, /setChosenLocation\(\{/, '选择云位置后未写入环境+厂商');
   assert.match(source, /if \(!chosenLocation\) return;[\s\S]{0,80}void loadGroups\(\);/, '切换云位置后未在状态提交后重取');
 });
