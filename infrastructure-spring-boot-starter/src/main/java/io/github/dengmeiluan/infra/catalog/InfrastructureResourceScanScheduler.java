@@ -687,10 +687,31 @@ public class InfrastructureResourceScanScheduler {
 
     private static Set<String> configuredRegions(
             InfrastructureModuleProperties.ResourceCatalog catalog) {
-        List<String> configured = catalog.getAliyunRegions();
-        return configured == null
-                ? Collections.emptySet()
-                : Collections.unmodifiableSet(new LinkedHashSet<>(configured));
+        // 2026-11-30：云 registery 的 region 集合必须同时覆盖 aliyun-regions 与
+        // tencent-sources 的 region（ap-*）——此前只取 aliyun-regions，发现 scope 的
+        // regionIds 过滤把腾讯来源全部剔除（TENCENT-DISCOVERY discoveredSources=0）。
+        Set<String> configured = new LinkedHashSet<>();
+        if (catalog.getAliyunRegions() != null) {
+            for (String region : catalog.getAliyunRegions()) {
+                if (region != null && !region.trim().isEmpty()) {
+                    configured.add(region.trim().toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+        }
+        if (catalog.getTencentSources() != null) {
+            for (io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration registration
+                    : catalog.getTencentSources().values()) {
+                if (registration != null && registration.isEnabled()
+                        && registration.getRegionId() != null
+                        && !registration.getRegionId().trim().isEmpty()) {
+                    configured.add(registration.getRegionId().trim()
+                            .toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+        }
+        return configured.isEmpty()
+                ? Collections.<String>emptySet()
+                : Collections.unmodifiableSet(configured);
     }
 
     private static Set<InfrastructureResourceType> scheduledResourceTypes(
