@@ -12,7 +12,9 @@ import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -94,6 +96,7 @@ public class InfrastructureCloudMetadataService {
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
                 || "queue-metrics".equals(op) || "consumer-connections".equals(op)
+                || "consumer-client-topics".equals(op)
                 || "topic-detail".equals(op) || "consumer-detail".equals(op)
                 || "consumer-lag".equals(op) || "consumer-members".equals(op);
         if (needsInstance) {
@@ -102,7 +105,8 @@ public class InfrastructureCloudMetadataService {
         // 组/主题参数同属「先校验后凭据门」：未配置凭据时也要如实报缺参，否则用户配完
         // AK/SK 才发现参数不全，白跑一轮。
         if ("consumer-detail".equals(op) || "consumer-lag".equals(op)
-                || "consumer-members".equals(op) || "consumer-connections".equals(op)) {
+                || "consumer-members".equals(op) || "consumer-connections".equals(op)
+                || "consumer-client-topics".equals(op)) {
             requireGroup(str(args, "groupId"));
         }
         if ("topic-detail".equals(op)) {
@@ -152,6 +156,78 @@ public class InfrastructureCloudMetadataService {
         }
         out.put("result", result);
         return out;
+    }
+
+    /** TROCKET 组→订阅 Topic：ListClients(20) → 每个 ClientId 的 DescribeConsumerClient.TopicList（最多 10 个客户端）。 */
+    private Map<String, Object> trocketGroupTopics(TencentOpenApiClient client, String instanceId,
+                                                   String groupId) throws IOException {
+        String listJson = client.describeTrocketConsumerClients(instanceId, groupId, 20, 0);
+        Map<?, ?> listRoot = objectMapper.readValue(listJson, Map.class);
+        Map<?, ?> listResp = asMap(listRoot.get("Response"), listRoot);
+        Object data = listResp.get("Data");
+        Map<String, Map<String, Object>> byTopic = new LinkedHashMap<String, Map<String, Object>>();
+        int scanned = 0;
+        boolean truncated = false;
+        if (data instanceof List) {
+            for (Object item : (List<?>) data) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Object clientId = ((Map<?, ?>) item).get("ClientId");
+                if (clientId == null) {
+                    continue;
+                }
+                if (scanned >= 10) {
+                    truncated = true;
+                    break;
+                }
+                scanned++;
+                String detailJson = client.describeTrocketConsumerClient(instanceId, groupId, String.valueOf(clientId));
+                Map<?, ?> detailRoot = objectMapper.readValue(detailJson, Map.class);
+                Map<?, ?> detailResp = asMap(detailRoot.get("Response"), detailRoot);
+                Object topicList = detailResp.get("TopicList");
+                if (!(topicList instanceof List)) {
+                    continue;
+                }
+                for (Object topicNode : (List<?>) topicList) {
+                    if (!(topicNode instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> topic = (Map<?, ?>) topicNode;
+                    Object name = topic.get("Topic");
+                    if (name == null) {
+                        continue;
+                    }
+                    String key = String.valueOf(name);
+                    Map<String, Object> row = byTopic.get(key);
+                    if (row == null) {
+                        row = new LinkedHashMap<String, Object>();
+                        row.put("TopicName", key);
+                        row.put("ConsumerLag", topic.get("ConsumerLag"));
+                        row.put("QueueNum", topic.get("QueueNum"));
+                        row.put("SubString", topic.get("SubString"));
+                        row.put("LastUpdateTime", topic.get("LastUpdateTime"));
+                        byTopic.put(key, row);
+                    } else {
+                        Object lag = topic.get("ConsumerLag");
+                        Object current = row.get("ConsumerLag");
+                        if (lag instanceof Number && (!(current instanceof Number)
+                                || ((Number) lag).longValue() > ((Number) current).longValue())) {
+                            row.put("ConsumerLag", lag);
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("topics", new ArrayList<Map<String, Object>>(byTopic.values()));
+        out.put("clientsScanned", scanned);
+        out.put("truncated", truncated);
+        return out;
+    }
+
+    private static Map<?, ?> asMap(Object value, Map<?, ?> fallback) {
+        return value instanceof Map ? (Map<?, ?>) value : fallback;
     }
 
     private Object dispatch(String provider, String product, String operation, String region,
@@ -255,6 +331,11 @@ public class InfrastructureCloudMetadataService {
                 // 2026-11-30：消费组下客户端连接（DescribeConsumerClientList）——ClientAddr 即客户端 IP。
                 if ("consumer-connections".equals(operation)) {
                     return parse(client.describeTrocketConsumerClients(id, requireGroup(groupId), limit, offset));
+                }
+                // 2026-11-30：TROCKET DescribeConsumerGroup 不带订阅 Topic——逐个客户端
+                // 调 DescribeConsumerClient（TopicList）聚合，组视图才有「订阅 Topic」。
+                if ("consumer-client-topics".equals(operation)) {
+                    return trocketGroupTopics(client, id, requireGroup(groupId));
                 }
             }
             if ("CKAFKA".equals(product)) {

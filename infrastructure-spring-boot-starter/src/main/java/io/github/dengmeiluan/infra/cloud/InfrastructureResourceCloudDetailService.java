@@ -325,6 +325,7 @@ public class InfrastructureResourceCloudDetailService {
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         attachConsumerConnections(response, view);
+        attachGroupTopicsView(response, view);
 
         attachTopicView(response, view);
         attachKafkaTopicStatusView(response, view);
@@ -341,6 +342,33 @@ public class InfrastructureResourceCloudDetailService {
         }
         if (!view.isEmpty()) {
             out.put("view", view);
+        }
+    }
+
+    /** TROCKET 组→订阅 Topic（DescribeConsumerClient.TopicList 聚合）：topics[] → view.topicLag。 */
+    @SuppressWarnings("unchecked")
+    private static void attachGroupTopicsView(Map<?, ?> response, Map<String, Object> view) {
+        Object topics = response.get("topics");
+        if (!(topics instanceof List)) {
+            return;
+        }
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (Object item : (List<?>) topics) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> topic = (Map<?, ?>) item;
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            putIfPresent(row, "TopicName", first(topic, "TopicName", "Topic"));
+            putIfPresent(row, "ConsumerLag", topic.get("ConsumerLag"));
+            putIfPresent(row, "QueueNum", topic.get("QueueNum"));
+            putIfPresent(row, "SubString", topic.get("SubString"));
+            putIfPresent(row, "LastUpdateTime", topic.get("LastUpdateTime"));
+            rows.add(row);
+        }
+        if (!rows.isEmpty()) {
+            view.put("topicLag", rows);
+            view.put("topicLagSource", "trocket-client-detail");
         }
     }
 
@@ -454,7 +482,9 @@ public class InfrastructureResourceCloudDetailService {
 
     private static boolean hasTeaBusinessKeys(Map<?, ?> node) {
         return node.get("consumerProgress") != null || node.get("topicLagMap") != null
-                || node.get("topicStatus") != null;
+                || node.get("topicStatus") != null
+                // TROCKET 组→订阅 Topic 聚合载荷（consumer-client-topics）也需被识别
+                || node.get("topics") instanceof List;
     }
 
     private static boolean hasResourceIdentity(Map<?, ?> node) {

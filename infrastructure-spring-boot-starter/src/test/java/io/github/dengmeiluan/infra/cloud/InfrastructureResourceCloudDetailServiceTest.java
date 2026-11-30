@@ -161,6 +161,20 @@ public class InfrastructureResourceCloudDetailServiceTest {
     }
 
     @Test
+    public void trocketClientTopicsBecomeGroupTopicLag() {
+        Map<String, Object> topic = map("TopicName", "t1", "ConsumerLag", 3, "QueueNum", 4,
+                "SubString", "*", "LastUpdateTime", 123L);
+        Map<String, Object> out = map("result", map("result", map("topics", Arrays.asList(topic), "clientsScanned", 1)));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<String, Object> view = cast(out.get("view"));
+        java.util.List<Map<String, Object>> rows = castList(view.get("topicLag"));
+        assertEquals(1, rows.size());
+        assertEquals("t1", rows.get(0).get("TopicName"));
+        assertEquals(3, ((Number) rows.get(0).get("ConsumerLag")).intValue());
+        assertEquals("trocket-client-detail", view.get("topicLagSource"));
+    }
+
+    @Test
     public void rocketMqConsumerConnectionsBecomeMembersViewWithIp() {
         Map<String, Object> conn = map("clientId", "172.17.135.197@17392#1", "hostname", "172.17.135.197",
                 "egressIp", "1.2.3.4", "language", "java", "version", "1.0", "messageModel", "CLUSTERING");

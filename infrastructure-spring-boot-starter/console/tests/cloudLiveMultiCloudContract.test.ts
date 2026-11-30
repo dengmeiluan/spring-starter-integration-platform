@@ -28,6 +28,12 @@ test('provider 必须透传到实时请求与队列指标请求', () => {
   assert.match(source, /operation: 'queue-metrics',[\s\S]{0,160}chosenLocation\.providerType/, '队列指标请求未带 provider 覆盖');
 });
 
+test('腾讯消费组必须聚合订阅 Topic，并保留原始返回入口（不丢字段）', () => {
+  assert.match(source, /operation: 'consumer-client-topics'/, 'TROCKET 组未拉取订阅 Topic 聚合');
+  assert.match(source, /data-note="cloud-raw-result"/, '缺「原始返回」折叠区（未映射字段不能消失）');
+  assert.match(source, /title: '堆积量', key: 'ConsumerLag'/, '组订阅 Topic 表缺堆积量列');
+});
+
 test('消费组必须展示消费者实例（IP）并在不可得时如实说明', () => {
   assert.match(source, /消费者实例（IP）/, '缺消费者实例表');
   assert.match(source, /operation: membersOp/, '未调用消费者实例接口');

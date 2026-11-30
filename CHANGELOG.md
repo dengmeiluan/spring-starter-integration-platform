@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.412 腾讯消费组订阅 Topic 聚合 + 原始返回可见 · 2026-11-30）
+
+- **TROCKET 消费组看不到关联 Topic**：`DescribeConsumerGroup` 不带订阅关系；新增只读
+  `consumer-client-topics`——先用 `DescribeConsumerClientList` 取客户端（上限 20），
+  再逐个 `DescribeConsumerClient.TopicList` 聚合（最多 10 个客户端，`truncated` 如实标记），
+  返回 Topic/堆积量/队列数/订阅规则/最后更新时间；组视图「订阅 Topic」表对腾讯同样成立。
+- **不丢字段**：实时卡底部新增可折叠「原始返回（未映射字段也在这里，排障用）」
+  （`data-note=cloud-raw-result`）——结构化视图未覆盖的字段不再在界面上消失。
+- payloadOf 识别 `topics[]` 业务键（否则聚合载荷会被当成无业务键、视图静默为空）。
+- 测试：后端 +1（聚合→topicLag）；前端契约 +1；控制台 2692/0/1。
+
 ### 修复（2.0.411 ALIKAFKA/CKAFKA 成员 IP 补齐 · 2026-11-30）
 
 - ALIKAFKA `GetConsumerProgress.topicList[].offsetList[]` 已含 `clientIp/clientId/memberId`，

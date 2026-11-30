@@ -142,6 +142,13 @@ public final class TencentOpenApiClient {
                 + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
     }
 
+    /** 单个消费者客户端详情（2026-11-30）：TopicList 给该客户端订阅的 Topic 与堆积。 */
+    public String describeTrocketConsumerClient(String instanceId, String groupId, String clientId) throws IOException {
+        return call("DescribeConsumerClient", "{\"InstanceId\":\"" + escape(instanceId)
+                + "\",\"ConsumerGroup\":\"" + escape(groupId)
+                + "\",\"ClientId\":\"" + escape(clientId) + "\"}");
+    }
+
     public String describeTrocketConsumerGroup(String instanceId, String groupId) throws IOException {
         return call("DescribeConsumerGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"ConsumerGroup\":\"" + escape(groupId) + "\"}");

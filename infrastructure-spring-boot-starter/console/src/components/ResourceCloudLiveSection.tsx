@@ -438,14 +438,37 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       } else if (product === 'ONS') {
         membersNote = 'ONS 位点接口（OnsConsumerAccumulate）不返回客户端 IP；可在云控制台查看消费者实例';
       }
+      // TROCKET DescribeConsumerGroup 不带订阅 Topic：后端逐个客户端聚合（consumer-client-topics）。
+      let topicAggView: ViewMap = {};
+      if (product === 'TROCKET') {
+        try {
+          const payload = await fetchResourceCloudDetail(resourceKey, {
+            environment: chosenLocation?.environment || environment,
+            operation: 'consumer-client-topics',
+            groupId: String(body.groupId || ''),
+            ...(chosenLocation?.providerType ? { provider: chosenLocation.providerType } : {}),
+          });
+          const tBody = payload as Record<string, unknown>;
+          const tv = (tBody.view && typeof tBody.view === 'object') ? tBody.view as ViewMap : {};
+          if (objectRows(tv.topicLag).length) {
+            topicAggView = tv;
+          }
+        } catch {
+          // 订阅 Topic 为次要不阻断：位点与成员仍展示
+        }
+      }
       const merged = { ...body };
       const baseView = (body.view && typeof body.view === 'object') ? body.view as ViewMap : {};
       const memberRows = objectRows(memberView.members);
+      const baseTopicRows = objectRows(baseView.topicLag);
+      const aggTopicRows = objectRows(topicAggView.topicLag);
       if (baseView || memberRows.length) {
         merged.view = {
           ...baseView,
           ...(memberRows.length ? { members: memberRows } : {}),
           ...(membersNote ? { membersNote } : {}),
+          ...(!baseTopicRows.length && aggTopicRows.length
+            ? { topicLag: aggTopicRows, topicLagSource: topicAggView.topicLagSource } : {}),
         };
       }
       if (memberView.groupInfo && baseView.groupInfo) {
@@ -802,6 +825,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '待消费', key: 'ReadyCount', align: 'right' as const },
             { title: '在途', key: 'InflightCount', align: 'right' as const },
             { title: '投递耗时（ms）', key: 'DeliveryDuration', align: 'right' as const },
+            { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
+            { title: '队列数', key: 'QueueNum', align: 'right' as const },
+            { title: '订阅规则', key: 'SubString' },
+            { title: '最后更新', key: 'LastUpdateTime' },
           ] : [
             { title: 'Topic', key: 'TopicName' },
             { title: '分区数', key: 'PartitionCount', align: 'right' as const },
@@ -844,6 +871,16 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       ) : null}
       {!detailLoading && !error && detail && detailRows.length === 0 && !liveView ? (
         <EmptyState compact hint="云侧返回了空结构（不是加载失败）">暂无位点数据</EmptyState>
+      ) : null}
+      {detail && detail.result ? (
+        <details data-note="cloud-raw-result" style={{ marginTop: 10 }}>
+          <summary className="infra-muted" style={{ cursor: 'pointer' }}>
+            原始返回（未映射字段也在这里，排障用）
+          </summary>
+          <pre style={{ maxHeight: 220, overflow: 'auto', fontSize: 12, marginTop: 6 }}>
+            {JSON.stringify(detail.result, null, 2)}
+          </pre>
+        </details>
       ) : null}
     </div>
   );
