@@ -401,6 +401,7 @@ export const productTypeLabel = (value: string | null | undefined) => (
 const PROVIDER_TYPE_LABELS: Record<string, string> = {
   NACOS: 'Nacos',
   ALIYUN: '阿里云',
+  TENCENT: '腾讯云',
   SELF_HOSTED: '自建',
 };
 

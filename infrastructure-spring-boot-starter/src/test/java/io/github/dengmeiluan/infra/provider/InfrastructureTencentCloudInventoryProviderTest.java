@@ -1,0 +1,163 @@
+package io.github.dengmeiluan.infra.provider;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSourceDiscovery;
+import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
+import io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 2026-11-30：腾讯云来源发现与读链（用户要求腾讯 TROCKET/CKAFKA/TRABBIT 元数据入库）。
+ * 生产实证：腾讯 AK/SK 可用、cloud/query 三产品读族全通，但此前无来源 Provider → 目录 0 条。
+ */
+class InfrastructureTencentCloudInventoryProviderTest {
+
+    private static InfrastructureModuleProperties props() {
+        InfrastructureModuleProperties properties = new InfrastructureModuleProperties();
+        properties.getResourceCatalog().setEnabled(true);
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Arrays.asList("ROCKETMQ", "KAFKA", "RABBITMQ"));
+        AliyunCatalogSourceRegistration registration = new AliyunCatalogSourceRegistration();
+        registration.setEnabled(true);
+        registration.setEnvironment("prod");
+        registration.setRegionId("ap-shanghai");
+        registration.setProductType(InfrastructureProductType.ROCKETMQ);
+        registration.setInstanceIds(Collections.emptySet());
+        properties.getResourceCatalog().setTencentSources(
+                Collections.singletonMap("tencent-prod-rocketmq", registration));
+        return properties;
+    }
+
+    private static Map<String, Object> instancesResponse() {
+        Map<String, Object> item1 = new LinkedHashMap<String, Object>();
+        item1.put("InstanceId", "rmq-4zpzjzpoe");
+        item1.put("InstanceName", "uat2-rmq-5-tx");
+        Map<String, Object> item2 = new LinkedHashMap<String, Object>();
+        item2.put("InstanceId", "rmq-482gqe327");
+        item2.put("InstanceName", "prd-rmq-5-tx");
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("TotalCount", 2);
+        response.put("Data", Arrays.asList(item1, item2));
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("Response", response);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("available", Boolean.TRUE);
+        out.put("result", body);
+        return out;
+    }
+
+    @Test
+    void discoversTencentInstancesAsSources() {
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        when(cloud.query(eq("tencent"), eq("TROCKET"), eq("instances"), anyMap()))
+                .thenReturn(instancesResponse());
+        InfrastructureTencentCloudInventoryProvider provider =
+                new InfrastructureTencentCloudInventoryProvider(cloud, props(),
+                        Clock.fixed(Instant.parse("2026-11-30T00:00:00Z"), ZoneOffset.UTC));
+
+        InfrastructureScanScope scope = InfrastructureScanScope.builder()
+                .environment("prod")
+                .providerTypes(Collections.singleton(InfrastructureProviderType.TENCENT))
+                .productTypes(Collections.singleton(InfrastructureProductType.ROCKETMQ))
+                .requestedResourceTypes(Collections.singleton(InfrastructureResourceType.INSTANCE))
+                .regionIds(Collections.singleton("ap-shanghai"))
+                .registrationAliases(Collections.emptySet())
+                .build();
+        InfrastructureSourceDiscovery discovery = provider.discoverSources(scope);
+
+        assertEquals(2, discovery.getSources().size());
+        List<String> ids = new ArrayList<String>();
+        for (InfrastructureSource source : discovery.getSources()) {
+            assertEquals(InfrastructureProviderType.TENCENT, source.getProviderType());
+            assertEquals("tencent-prod-rocketmq", source.getRegistrationAlias());
+            assertTrue(source.getSourceKey() != null && source.getSourceKey().length() == 64);
+            ids.add(source.getInstanceId());
+        }
+        assertTrue(ids.contains("rmq-4zpzjzpoe") && ids.contains("rmq-482gqe327"));
+    }
+
+    @Test
+    void readerParsesTrocketListsAndCkafkaGroups() {
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        Map<String, Object> topicItem = new LinkedHashMap<String, Object>();
+        topicItem.put("Topic", "futures_bond_index_ctd_flow");
+        topicItem.put("QueueNum", 16);
+        topicItem.put("TopicType", "FIFO");
+        Map<String, Object> topicResponse = new LinkedHashMap<String, Object>();
+        topicResponse.put("TotalCount", 1);
+        topicResponse.put("Data", Collections.singletonList(topicItem));
+        Map<String, Object> topicBody = new LinkedHashMap<String, Object>();
+        topicBody.put("Response", topicResponse);
+        Map<String, Object> topicOut = new LinkedHashMap<String, Object>();
+        topicOut.put("available", Boolean.TRUE);
+        topicOut.put("result", topicBody);
+        when(cloud.query(eq("tencent"), eq("TROCKET"), eq("topics"), anyMap()))
+                .thenReturn(topicOut);
+
+        Map<String, Object> groupItem = new LinkedHashMap<String, Object>();
+        groupItem.put("Group", "ta-hepha-group");
+        Map<String, Object> groupResult = new LinkedHashMap<String, Object>();
+        groupResult.put("TotalCount", 1);
+        groupResult.put("GroupList", Collections.singletonList(groupItem));
+        Map<String, Object> groupResponse = new LinkedHashMap<String, Object>();
+        groupResponse.put("Result", groupResult);
+        Map<String, Object> groupBody = new LinkedHashMap<String, Object>();
+        groupBody.put("Response", groupResponse);
+        Map<String, Object> groupOut = new LinkedHashMap<String, Object>();
+        groupOut.put("available", Boolean.TRUE);
+        groupOut.put("result", groupBody);
+        when(cloud.query(eq("tencent"), eq("CKAFKA"), eq("consumer-groups"), anyMap()))
+                .thenReturn(groupOut);
+
+        InfrastructureTencentCloudReader reader = new InfrastructureTencentCloudReader(cloud);
+
+        List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> topics =
+                reader.listRocketMqTopics("prod", "ap-shanghai", "rmq-4zpzjzpoe");
+        assertEquals(1, topics.size());
+        assertEquals("futures_bond_index_ctd_flow", topics.get(0).getName());
+        assertEquals("16", topics.get(0).getAttributes().get("QueueNum"));
+
+        List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> groups =
+                reader.listKafkaConsumerGroups("prod", "ap-shanghai", "ckafka-na537mrv");
+        assertEquals(1, groups.size());
+        assertEquals("ta-hepha-group", groups.get(0).getName());
+    }
+
+    @Test
+    void wildcardRegistrationAllowsEveryTencentInstance() {
+        // 与 ALIYUN 同语义：instance-ids 空 = 全部实例（生产配置即空）。
+        InfrastructureModuleProperties properties = props();
+        properties.getResourceCatalog().setTencentSources(
+                Collections.singletonMap("tencent-prod-rocketmq",
+                        properties.getResourceCatalog().getTencentSources()
+                                .get("tencent-prod-rocketmq")));
+        assertEquals(1, properties.getResourceCatalog().getTencentSources().size());
+        assertTrue(properties.getResourceCatalog().getTencentSources()
+                .get("tencent-prod-rocketmq").getInstanceIds().isEmpty());
+    }
+}

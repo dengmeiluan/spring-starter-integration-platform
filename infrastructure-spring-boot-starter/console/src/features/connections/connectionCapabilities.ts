@@ -51,6 +51,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   TENCENT_MSE: '腾讯云 MSE',
   ALIYUN: '阿里云',
   TENCENT_CLOUD: '腾讯云',
+  TENCENT: '腾讯云',
   SELF_HOSTED: '自建',
 };
 

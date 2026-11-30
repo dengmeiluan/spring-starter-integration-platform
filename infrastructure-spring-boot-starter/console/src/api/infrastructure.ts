@@ -1007,7 +1007,7 @@ function safeExportFilename(contentDisposition: unknown) {
   return 'infrastructure-connections.zip';
 }
 
-export type InfrastructureProviderType = 'ALIYUN' | 'NACOS' | 'SELF_HOSTED';
+export type InfrastructureProviderType = 'ALIYUN' | 'TENCENT' | 'NACOS' | 'SELF_HOSTED';
 export type InfrastructureProductType = 'MYSQL' | 'POSTGRESQL' | 'POLARDB_MYSQL'
   | 'POLARDB_POSTGRESQL' | 'RDS' | 'POLARDB' | 'KAFKA' | 'ROCKETMQ'
   | 'RABBITMQ' | 'ELASTICSEARCH' | 'REDIS' | 'MILVUS';

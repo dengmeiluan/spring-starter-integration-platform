@@ -4,6 +4,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
@@ -57,6 +58,22 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     private final KafkaCatalogDataPlane dataPlane;
     private final InfrastructureModuleProperties properties;
 
+    /** 2026-11-30：云来源（ALIYUN/TENCENT）实时面板读链，可选装配。 */
+    private io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway cloudGateway;
+    private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudGateway(
+            io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway gateway) {
+        this.cloudGateway = gateway;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTencentReader(
+            io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
+
     public InfrastructureKafkaTopicDetailPanelProvider(
             InfrastructureConnectionResolver resolver,
             KafkaCatalogDataPlane dataPlane,
@@ -89,6 +106,10 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
         if (source == null || target == null) {
             throw new UnsupportedOperationException("Kafka panels require a target");
         }
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN
+                || source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return cloudPanels(source, target);
+        }
         if (target.getResourceType() == InfrastructureResourceType.CONSUMER_GROUP) {
             return consumerGroupPanels(source, target);
         }
@@ -101,6 +122,102 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                     "Kafka panels support INSTANCE, TOPIC and CONSUMER_GROUP only");
         }
         return topicPanels(source, target);
+    }
+
+    /**
+     * 云来源面板（2026-11-30）：阿里云 ALIKAFKA / 腾讯 CKAFKA 走各自 OpenAPI 单资源详情。
+     * 此前 Kafka 面板只认 Nacos 连接，云盘点资源全部 SOURCE_DISABLED（点开即失败）。
+     */
+    private InfrastructureResourcePanelVO cloudPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
+            List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实例", target.getResourceName(), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            for (Map.Entry<String, String> attribute
+                    : source.getSafeAttributes().entrySet()) {
+                if (attribute.getValue() != null && !attribute.getValue().isEmpty()) {
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            attribute.getKey(), attribute.getValue(), null,
+                            InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                }
+            }
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "承载方式", source.getProviderType() == InfrastructureProviderType.TENCENT
+                    ? "腾讯云 CKafka（OpenAPI 只读）" : "阿里云 Kafka（OpenAPI 只读）",
+                    null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            return new InfrastructureResourcePanelVO(
+                    "KAFKA_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                            "overview", "集群概览",
+                            InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                            entries, null, null, null, null)));
+        }
+        io.github.dengmeiluan.infra.provider.model.CloudNamedResource found = findCloud(
+                source, target);
+        if (found == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                target.getResourceType() == InfrastructureResourceType.TOPIC ? "Topic" : "消费组",
+                target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        java.util.List<String> keys =
+                new java.util.ArrayList<>(found.getAttributes().keySet());
+        java.util.Collections.sort(keys);
+        for (String key : keys) {
+            String value = found.getAttributes().get(key);
+            if (value != null && !value.isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        key, value, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            }
+        }
+        return new InfrastructureResourcePanelVO(
+                target.getResourceType() == InfrastructureResourceType.TOPIC
+                        ? "KAFKA_TOPIC" : "KAFKA_CONSUMER_GROUP",
+                System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                        "detail", "云清单属性",
+                        InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                        entries, null, null, null, null)));
+    }
+
+    private io.github.dengmeiluan.infra.provider.model.CloudNamedResource findCloud(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        try {
+            java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+            boolean topic = target.getResourceType() == InfrastructureResourceType.TOPIC;
+            if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+                if (tencentReader == null) {
+                    throw new InfrastructureCatalogException(
+                            InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+                }
+                found = topic
+                        ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), target.getResourceName())
+                        : tencentReader.findKafkaConsumerGroup(source.getEnvironment(),
+                        source.getRegionId(), source.getInstanceId(), target.getResourceName());
+            } else {
+                if (cloudGateway == null) {
+                    throw new InfrastructureCatalogException(
+                            InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+                }
+                found = topic
+                        ? cloudGateway.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), target.getResourceName())
+                        : cloudGateway.findKafkaConsumerGroup(source.getEnvironment(),
+                        source.getRegionId(), source.getInstanceId(), target.getResourceName());
+            }
+            return found != null && found.isPresent() ? found.get() : null;
+        } catch (InfrastructureCatalogException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
     }
 
     private InfrastructureResourcePanelVO topicPanels(

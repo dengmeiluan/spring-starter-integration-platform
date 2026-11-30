@@ -22,6 +22,7 @@ import io.github.dengmeiluan.infra.catalog.SafeResourceAttributeValidator;
 import io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
+import io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.model.CloudInfrastructureInstance;
 import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
@@ -53,6 +54,17 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
                     InfrastructureResourceType.CONSUMER_GROUP));
 
     private final AliyunCloudInventoryGateway cloudGateway;
+
+    /**
+     * 2026-11-30：腾讯云 CKAFKA 读链（可选装配）。null 时 TENCENT 来源如实
+     * SOURCE_DISABLED（不猜测、不调用阿里云 SDK）。
+     */
+    private InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTencentReader(InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
     private final InfrastructureResourcePolicy policy;
     private final InfrastructureConnectionResolver resolver;
     private final KafkaCatalogDataPlane dataPlane;
@@ -97,7 +109,8 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             return InfrastructureScanBatch.failed(policyError, started);
         }
         if (source.getProviderType() != InfrastructureProviderType.ALIYUN
-                && source.getProviderType() != InfrastructureProviderType.NACOS) {
+                && source.getProviderType() != InfrastructureProviderType.NACOS
+                && source.getProviderType() != InfrastructureProviderType.TENCENT) {
             return InfrastructureScanBatch.failed(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
         }
@@ -115,15 +128,28 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         }
 
         try {
+            if (source.getProviderType() == InfrastructureProviderType.TENCENT
+                    && tencentReader == null) {
+                return InfrastructureScanBatch.failed(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+            }
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 appendNamed(resources, identities, InfrastructureResourceType.TOPIC, source,
-                        cloudGateway.listKafkaTopics(
+                        source.getProviderType() == InfrastructureProviderType.TENCENT
+                                ? tencentReader.listKafkaTopics(
+                                source.getEnvironment(), source.getRegionId(),
+                                source.getInstanceId())
+                                : cloudGateway.listKafkaTopics(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId()));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
                 appendNamed(resources, identities, InfrastructureResourceType.CONSUMER_GROUP, source,
-                        cloudGateway.listKafkaConsumerGroups(
+                        source.getProviderType() == InfrastructureProviderType.TENCENT
+                                ? tencentReader.listKafkaConsumerGroups(
+                                source.getEnvironment(), source.getRegionId(),
+                                source.getInstanceId())
+                                : cloudGateway.listKafkaConsumerGroups(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId()));
             }
@@ -163,7 +189,8 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         if (source.getProviderType() == InfrastructureProviderType.NACOS) {
             return verifyNacosNamed(source, target, started);
         }
-        if (source.getProviderType() != InfrastructureProviderType.ALIYUN) {
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.TENCENT) {
             return result(source, target, InfrastructureVerificationStatus.FAILED,
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
         }
@@ -186,9 +213,24 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             InfrastructureSource source,
             InfrastructureVerificationTarget target,
             Instant started) {
-        Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                source.getEnvironment(), source.getRegionId(),
-                InfrastructureProductType.KAFKA, source.getInstanceId());
+        Optional<CloudInfrastructureInstance> found;
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            if (tencentReader == null) {
+                throw sourcePartial();
+            }
+            Optional<CloudNamedResource> tencentInstance = tencentReader.findInstance(
+                    "CKAFKA", source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId());
+            found = tencentInstance.isPresent()
+                    ? Optional.of(new CloudInfrastructureInstance(
+                    tencentInstance.get().getName(), tencentInstance.get().getName(),
+                    null, null, null, tencentInstance.get().getAttributes()))
+                    : Optional.<CloudInfrastructureInstance>empty();
+        } else {
+            found = cloudGateway.findInstance(
+                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureProductType.KAFKA, source.getInstanceId());
+        }
         if (found == null) {
             throw sourcePartial();
         }
@@ -298,12 +340,23 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudNamedResource> found;
+        boolean tencent = source.getProviderType() == InfrastructureProviderType.TENCENT;
+        if (tencent && tencentReader == null) {
+            throw sourcePartial();
+        }
         if (target.getResourceType() == InfrastructureResourceType.TOPIC) {
-            found = cloudGateway.findKafkaTopic(
+            found = tencent
+                    ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName())
+                    : cloudGateway.findKafkaTopic(
                     source.getEnvironment(), source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } else {
-            found = cloudGateway.findKafkaConsumerGroup(
+            found = tencent
+                    ? tencentReader.findKafkaConsumerGroup(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName())
+                    : cloudGateway.findKafkaConsumerGroup(
                     source.getEnvironment(), source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         }
@@ -755,11 +808,13 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
      */
     private static Map<String, String> carrierOf(InfrastructureSource source) {
         Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
-        if (source == null || source.getProviderType() != InfrastructureProviderType.ALIYUN
-                || !hasText(source.getInstanceId())) {
+        if (source == null || !hasText(source.getInstanceId())
+                || (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.TENCENT)) {
             return carrier;
         }
-        carrier.put("carrierProvider", "aliyun");
+        carrier.put("carrierProvider", source.getProviderType() == InfrastructureProviderType.TENCENT
+                ? "tencent" : "aliyun");
         carrier.put("carrierInstanceId", source.getInstanceId());
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());

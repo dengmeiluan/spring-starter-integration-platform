@@ -229,6 +229,12 @@ public class InfrastructureModuleProperties {
         private List<String> productionObservationProducts = Collections.emptyList();
         private List<String> aliyunRegions = Collections.emptyList();
         private Map<String, AliyunCatalogSourceRegistration> aliyunSources = Collections.emptyMap();
+        /**
+         * 2026-11-30：腾讯云 OpenAPI 来源登记（TROCKET/CKAFKA/TRABBIT 同一形态：
+         * enabled/environment/regionId/productType/instanceIds）。产品用目录产品名
+         * （ROCKETMQ/KAFKA/RABBITMQ），由 Provider 映射到云产品（TROCKET/CKAFKA/TRABBIT）。
+         */
+        private Map<String, AliyunCatalogSourceRegistration> tencentSources = Collections.emptyMap();
         private Map<String, NacosCatalogSourceRegistration> nacosSources = Collections.emptyMap();
         /**
          * 来源合并优先级（source_key → 数字，小者先命中）。
@@ -385,6 +391,15 @@ public class InfrastructureModuleProperties {
 
         public void setAliyunSources(Map<String, AliyunCatalogSourceRegistration> aliyunSources) {
             this.aliyunSources = immutableMap(aliyunSources);
+        }
+
+        public Map<String, AliyunCatalogSourceRegistration> getTencentSources() {
+            return tencentSources;
+        }
+
+        public void setTencentSources(
+                Map<String, AliyunCatalogSourceRegistration> tencentSources) {
+            this.tencentSources = immutableMap(tencentSources);
         }
 
         public void setNacosSources(Map<String, NacosCatalogSourceRegistration> nacosSources) {

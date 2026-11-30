@@ -1,0 +1,300 @@
+package io.github.dengmeiluan.infra.provider;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
+import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 腾讯云 MQ 元数据读取器（2026-11-30）。
+ *
+ * <p>把 {@link InfrastructureCloudMetadataService} 的 tencent 读族收口成扫描器/面板需要的
+ * 形状（与 {@code AliyunCloudInventoryGateway} 同名方法语义一致）：TROCKET/CKAFKA 的
+ * topics/consumer-groups 全量分页、topic-detail/consumer-detail 单资源属性、TRABBIT 的
+ * queues/vhosts。响应形状逐产品已知（生产采样）：</p>
+ *
+ * <ul>
+ *   <li>TROCKET：{@code Response.Data[].Topic} / {@code Response.Data[].ConsumerGroup}；</li>
+ *   <li>CKAFKA：{@code Response.Result.TopicList[].TopicName} /
+ *       {@code Response.Result.GroupList[].Group}；</li>
+ *   <li>TRABBIT：{@code Response.QueueInfoList[].QueueName} /
+ *       {@code Response.VirtualHostList[].VirtualHost}。</li>
+ * </ul>
+ *
+ * <p>只读、有界（100/页、≤50 页）；失败返回空列表/空 Optional，由调用方按 PARTIAL 处理。</p>
+ */
+@Component
+public class InfrastructureTencentCloudReader {
+
+    private static final int PAGE_SIZE = 100;
+    private static final int MAX_PAGES = 50;
+    private static final String PROVIDER = "tencent";
+
+    private final InfrastructureCloudMetadataService cloud;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public InfrastructureTencentCloudReader(InfrastructureCloudMetadataService cloud) {
+        if (cloud == null) {
+            throw new IllegalArgumentException("Tencent cloud reader requires metadata service");
+        }
+        this.cloud = cloud;
+    }
+
+    // ──── TROCKET ────
+
+    public List<CloudNamedResource> listRocketMqTopics(String environment, String regionId,
+                                                       String instanceId) {
+        return listAll("TROCKET", environment, regionId, instanceId, "topics", "Topic");
+    }
+
+    public List<CloudNamedResource> listRocketMqConsumerGroups(String environment, String regionId,
+                                                               String instanceId) {
+        return listAll("TROCKET", environment, regionId, instanceId, "consumer-groups",
+                "ConsumerGroup");
+    }
+
+    public Optional<CloudNamedResource> findRocketMqTopic(String environment, String regionId,
+                                                          String instanceId, String topic) {
+        return find("TROCKET", environment, regionId, instanceId, "topic-detail",
+                "topic", topic, "Topic");
+    }
+
+    public Optional<CloudNamedResource> findRocketMqConsumerGroup(String environment, String regionId,
+                                                                  String instanceId, String group) {
+        return find("TROCKET", environment, regionId, instanceId, "consumer-detail",
+                "groupId", group, "ConsumerGroup");
+    }
+
+    // ──── CKAFKA ────
+
+    public List<CloudNamedResource> listKafkaTopics(String environment, String regionId,
+                                                    String instanceId) {
+        return listAll("CKAFKA", environment, regionId, instanceId, "topics", "TopicName");
+    }
+
+    public List<CloudNamedResource> listKafkaConsumerGroups(String environment, String regionId,
+                                                            String instanceId) {
+        return listAll("CKAFKA", environment, regionId, instanceId, "consumer-groups", "Group");
+    }
+
+    public Optional<CloudNamedResource> findKafkaTopic(String environment, String regionId,
+                                                       String instanceId, String topic) {
+        return find("CKAFKA", environment, regionId, instanceId, "topic-detail",
+                "topic", topic, "TopicName");
+    }
+
+    public Optional<CloudNamedResource> findKafkaConsumerGroup(String environment, String regionId,
+                                                               String instanceId, String group) {
+        return find("CKAFKA", environment, regionId, instanceId, "consumer-detail",
+                "groupId", group, "Group");
+    }
+
+    // ──── TRABBIT ────
+
+    public List<CloudNamedResource> listRabbitMqQueues(String environment, String regionId,
+                                                       String instanceId, String virtualHost) {
+        return listAll("TRABBIT", environment, regionId, instanceId, "queues", "QueueName",
+                virtualHost);
+    }
+
+    public List<String> listRabbitMqVirtualHosts(String environment, String regionId,
+                                                 String instanceId) {
+        List<CloudNamedResource> vhosts = listAll("TRABBIT", environment, regionId, instanceId,
+                "virtual-hosts", "VirtualHost");
+        List<String> names = new ArrayList<String>(vhosts.size());
+        for (CloudNamedResource vhost : vhosts) {
+            if (vhost.getName() != null && !vhost.getName().isEmpty()) {
+                names.add(vhost.getName());
+            }
+        }
+        return names;
+    }
+
+    /** 单实例查找（KAFKA/ROCKETMQ 的 verify 用）：按产品实例列表逐页匹配 id。 */
+    public Optional<CloudNamedResource> findInstance(String product, String environment,
+                                                     String regionId, String instanceId) {
+        List<CloudNamedResource> all = listAll(product, environment, regionId, null,
+                "instances", "InstanceId");
+        for (CloudNamedResource instance : all) {
+            if (instance != null && instanceId != null
+                    && instanceId.equalsIgnoreCase(instance.getName())) {
+                return Optional.of(instance);
+            }
+        }
+        return Optional.empty();
+    }
+
+    // ──── implementation ────
+
+    private List<CloudNamedResource> listAll(String product, String environment, String regionId,
+                                             String instanceId, String operation, String nameField) {
+        return listAll(product, environment, regionId, instanceId, operation, nameField, null);
+    }
+
+    private List<CloudNamedResource> listAll(String product, String environment, String regionId,
+                                             String instanceId, String operation, String nameField,
+                                             String virtualHost) {
+        List<CloudNamedResource> all = new ArrayList<CloudNamedResource>();
+        Set<String> seen = new HashSet<String>();
+        for (int page = 0; page < MAX_PAGES; page++) {
+            Map<String, Object> args = args(environment, regionId, instanceId, virtualHost);
+            args.put("limit", PAGE_SIZE);
+            args.put("offset", page * PAGE_SIZE);
+            JsonNode response = query(product, operation, args);
+            if (response == null) {
+                return all;
+            }
+            JsonNode list = listNode(product, operation, response);
+            if (list == null || !list.isArray()) {
+                return all;
+            }
+            int added = 0;
+            for (JsonNode item : list) {
+                String name = text(item, nameField);
+                if (name == null || name.isEmpty() || !seen.add(name)) {
+                    continue;
+                }
+                all.add(new CloudNamedResource(name, scalarAttributes(item, nameField)));
+                added++;
+            }
+            long total = longValue(response, "TotalCount");
+            if (added == 0 || list.size() < PAGE_SIZE
+                    || (total >= 0 && all.size() >= total)) {
+                return all;
+            }
+        }
+        return all;
+    }
+
+    private Optional<CloudNamedResource> find(String product, String environment, String regionId,
+                                              String instanceId, String operation,
+                                              String paramName, String paramValue,
+                                              String nameField) {
+        Map<String, Object> args = args(environment, regionId, instanceId, null);
+        args.put(paramName, paramValue);
+        JsonNode response = query(product, operation, args);
+        if (response == null) {
+            return Optional.empty();
+        }
+        JsonNode data = detailNode(product, response);
+        if (data == null || data.isMissingNode() || data.isNull()) {
+            return Optional.empty();
+        }
+        String name = text(data, nameField);
+        if (name == null || name.isEmpty()) {
+            name = paramValue;
+        }
+        return Optional.of(new CloudNamedResource(name, scalarAttributes(data, nameField)));
+    }
+
+    /** 云查询外层 result 是 {@code {RequestId, Response:{...}}}。 */
+    private JsonNode query(String product, String operation, Map<String, Object> args) {
+        Map<String, Object> out;
+        try {
+            out = cloud.query(PROVIDER, product, operation, args);
+        } catch (RuntimeException failure) {
+            return null;
+        }
+        if (out == null || !Boolean.TRUE.equals(out.get("available")) || out.get("code") != null) {
+            return null;
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.valueToTree(out.get("result"));
+        } catch (IllegalArgumentException failure) {
+            return null;
+        }
+        JsonNode response = root.path("Response");
+        if (response.isMissingNode() || response.isNull()) {
+            response = root.path("result").path("Response");
+        }
+        return response.isMissingNode() || response.isNull() ? null : response;
+    }
+
+    private static JsonNode listNode(String product, String operation, JsonNode response) {
+        if ("CKAFKA".equals(product)) {
+            JsonNode result = response.path("Result");
+            if ("instances".equals(operation)) {
+                return result.path("InstanceList");
+            }
+            return "topics".equals(operation) ? result.path("TopicList") : result.path("GroupList");
+        }
+        if ("instances".equals(operation)) {
+            return response.path("Instances");
+        }
+        if ("TRABBIT".equals(product)) {
+            return "queues".equals(operation)
+                    ? response.path("QueueInfoList") : response.path("VirtualHostList");
+        }
+        return response.path("Data");
+    }
+
+    private static JsonNode detailNode(String product, JsonNode response) {
+        if ("CKAFKA".equals(product)) {
+            JsonNode result = response.path("Result");
+            return result.isMissingNode() || result.isNull() ? response : result;
+        }
+        return response;
+    }
+
+    private static Map<String, Object> args(String environment, String regionId,
+                                            String instanceId, String virtualHost) {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("environment", environment);
+        args.put("region", regionId);
+        if (instanceId != null && !instanceId.isEmpty()) {
+            args.put("instanceId", instanceId);
+        }
+        if (virtualHost != null && !virtualHost.isEmpty()) {
+            args.put("virtualHost", virtualHost);
+        }
+        return args;
+    }
+
+    /** 单资源属性：只收标量字段（跳过 name 字段自身/对象数组），值为字符串。 */
+    private static Map<String, String> scalarAttributes(JsonNode node, String nameField) {
+        Map<String, String> attributes = new LinkedHashMap<String, String>();
+        if (node == null || !node.isObject()) {
+            return attributes;
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            if (nameField.equals(field.getKey())) {
+                continue;
+            }
+            JsonNode value = field.getValue();
+            if (value == null || value.isNull() || !value.isValueNode()) {
+                continue;
+            }
+            attributes.put(field.getKey(), value.asText());
+        }
+        return attributes;
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        return value.isMissingNode() || value.isNull() ? null : value.asText();
+    }
+
+    private static long longValue(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        return value.isMissingNode() || value.isNull() ? -1L : value.asLong(-1L);
+    }
+
+    private static String lower(String value) {
+        return value == null ? null : value.trim().toLowerCase(Locale.ROOT);
+    }
+}

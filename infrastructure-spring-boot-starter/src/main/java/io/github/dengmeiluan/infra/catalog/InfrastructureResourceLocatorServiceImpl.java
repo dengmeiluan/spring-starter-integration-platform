@@ -4531,7 +4531,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 && location.getNamespaceName() == null
                 && location.getGroup() == null
                 && location.getDataId() == null;
-        if (location.getProviderType() == InfrastructureProviderType.ALIYUN) {
+        if (location.getProviderType() == InfrastructureProviderType.ALIYUN
+                || location.getProviderType() == InfrastructureProviderType.TENCENT) {
             return nacosCoordinatesAbsent;
         }
         if (location.getProviderType() == InfrastructureProviderType.SELF_HOSTED) {
@@ -4618,6 +4619,13 @@ public class InfrastructureResourceLocatorServiceImpl
                 source.getRegistrationAlias());
     }
 
+    /** 2026-11-30：ALIYUN/TENCENT 空 instance-ids 的通配坐标。 */
+    private static boolean cloudWildcard(InfrastructureAllowedLocation location) {
+        return location != null && location.getInstanceId() == null
+                && (location.getProviderType() == InfrastructureProviderType.ALIYUN
+                || location.getProviderType() == InfrastructureProviderType.TENCENT);
+    }
+
     private static boolean matchesAllowed(
             InfrastructureSource source,
             List<InfrastructureAllowedLocation> allowed) {
@@ -4630,8 +4638,7 @@ public class InfrastructureResourceLocatorServiceImpl
                     && Objects.equals(source.getRegistrationAlias(),
                     location.getRegistrationAlias())
                     // ALIYUN 空 instance-ids 的通配坐标（location.instanceId=null）匹配任意实例。
-                    && ((location.getProviderType() == InfrastructureProviderType.ALIYUN
-                            && location.getInstanceId() == null)
+                    && ((cloudWildcard(location))
                             || Objects.equals(source.getInstanceId(),
                             location.getInstanceId()))
                     && Objects.equals(source.getNamespaceId(),
@@ -4850,8 +4857,7 @@ public class InfrastructureResourceLocatorServiceImpl
                     location.getRegistrationAlias())
                     // 2026-11-29 2.0.374：ALIYUN「纳管全部实例」通配坐标（instanceId=null）
                     // 匹配任意实例行——否则云资源能检索但 open/面板全 503 SOURCE_DISABLED。
-                    && ((location.getProviderType() == InfrastructureProviderType.ALIYUN
-                            && location.getInstanceId() == null)
+                    && (cloudWildcard(location)
                             || Objects.equals(row.getInstanceId(), location.getInstanceId()))
                     && Objects.equals(row.getNamespaceId(), location.getNamespaceId())
                     && Objects.equals(row.getNamespaceName(), location.getNamespaceName())
@@ -5035,8 +5041,7 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureAllowedLocation> exact = new ArrayList<>();
         List<InfrastructureAllowedLocation> wildcard = new ArrayList<>();
         for (InfrastructureAllowedLocation location : allowed) {
-            if (location.getProviderType() == InfrastructureProviderType.ALIYUN
-                    && location.getInstanceId() == null) {
+            if (cloudWildcard(location)) {
                 wildcard.add(location);
             } else {
                 exact.add(location);

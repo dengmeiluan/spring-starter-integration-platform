@@ -74,6 +74,15 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
     private final InfrastructureResourceScanStateMapper scanStateMapper;
     private final InfrastructureCatalogRuntime runtime;
 
+    /** 2026-11-30：腾讯云 TROCKET 读链（可选装配）。null 时 TENCENT 面板如实不可用。 */
+    private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTencentReader(
+            io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
+
     public InfrastructureRocketMqTopicDetailPanelProvider(
             InfrastructureConnectionResolver resolver,
             RocketMqTopicPanelProbe probe,
@@ -130,6 +139,8 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 return nacosPanels(source, target);
             case ALIYUN:
                 return aliyunPanels(source, target);
+            case TENCENT:
+                return tencentTopicPanels(source, target);
             default:
                 throw new UnsupportedOperationException(
                         "RocketMQ panels require NACOS or ALIYUN source");
@@ -424,8 +435,11 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
             return aliyunGroupPanels(source, target);
         }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return tencentGroupPanels(source, target);
+        }
         throw new UnsupportedOperationException(
-                "RocketMQ group panels require NACOS or ALIYUN source");
+                "RocketMQ group panels require NACOS, ALIYUN or TENCENT source");
     }
 
     private InfrastructureResourcePanelVO nacosGroupPanels(
@@ -650,6 +664,82 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
         } catch (NumberFormatException exception) {
             return fallback;
         }
+    }
+
+    /** 腾讯云 TROCKET Topic 面板：DescribeTopicDetail 标量属性直出（与 cloud-detail 同源）。 */
+    private InfrastructureResourcePanelVO tencentTopicPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (tencentReader == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        Optional<CloudNamedResource> found;
+        try {
+            found = tencentReader.findRocketMqTopic(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "Topic", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        for (Map.Entry<String, String> attribute
+                : sortAttributes(found.get().getAttributes())) {
+            entry(entries, attribute.getKey(), attribute.getValue());
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "topic", "Topic 元信息（腾讯云清单属性）",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "ROCKETMQ_TOPIC_TENCENT", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
+    }
+
+    /** 腾讯云 TROCKET 消费组面板：DescribeConsumerGroup 标量属性直出。 */
+    private InfrastructureResourcePanelVO tencentGroupPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (tencentReader == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        Optional<CloudNamedResource> found;
+        try {
+            found = tencentReader.findRocketMqConsumerGroup(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (found == null || !found.isPresent()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费组", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        for (Map.Entry<String, String> attribute
+                : sortAttributes(found.get().getAttributes())) {
+            entry(entries, attribute.getKey(), attribute.getValue());
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "group", "消费组元信息（腾讯云清单属性）",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
     }
 
     private InfrastructureResourcePanelVO aliyunPanels(

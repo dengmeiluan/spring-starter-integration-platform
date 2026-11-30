@@ -3,6 +3,25 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.379 腾讯云 MQ 来源接入 · 2026-11-30）
+
+- **用户核查腾讯云元数据**：AK/SK 已配置且运行时读族全通（TROCKET 2 实例 /
+  CKAFKA 7 实例 / TRABBIT 0），但 starter **没有腾讯来源登记 Provider**，
+  腾讯实例从未进入资源目录（`aliyun-*` 盘点只覆盖阿里云）。
+- **新增 `InfrastructureProviderType.TENCENT`**（发现通道；键空间
+  `source-v1/TENCENT/region/product/instance`，与 ALIYUN 同形态不重叠）。
+- **配置**：`infrastructure.resource-catalog.tencent-sources`（与 aliyun-sources 同结构；
+  空 instance-ids = 全部实例）；产品用目录名 ROCKETMQ/KAFKA/RABBITMQ，Provider 映射
+  TROCKET/CKAFKA/TRABBIT。
+- **Provider**：`InfrastructureTencentCloudInventoryProvider`（实例发现/翻页/属性白名单）；
+  `InfrastructureTencentCloudReader`（topics/groups/queues/vhosts 全量分页 +
+  topic-detail/consumer-detail 标量展平）。
+- **扫描**：RocketMQ/Kafka/RabbitMQ 扫描器补 TENCENT 分支（TROCKET TOPIC+CG、
+  CKAFKA TOPIC+CG、TRABBIT QUEUE）；面板补云来源分支（此前云 Kafka 资源点开即失败）。
+- **策略/授权**：`addTencentLocations`、通配坐标（同 ALIYUN）、locator 通配/行匹配；
+  登记校验（tencent region 为 ap-* 形态，不依赖 aliyun-regions）。
+- 全量 **5173/0/0**（8 skipped）。
+
 ### 修复（2.0.378 云 Topic「配置」503 · 2026-11-29）
 
 - **产线实测**：云 RocketMQ5 Topic 的 `topic-config` 返回 503 `SOURCE_PARTIAL`
@@ -55,7 +74,7 @@
   无「? is null」参数），`resolveAuthorizedSourceKeys` 按 exact / wildcard 分流合并。
 - 原 2.0.373 目标不变：ALIYUN `instance-ids: []` 落成授权通配坐标，云 RocketMQ5
   INSTANCE/TOPIC/CONSUMER_GROUP 可入库/可检索。
-- 全量待复跑。
+- 全量 **5173/0/0**（8 skipped）。
 
 ### 修复（2.0.373 云来源「全部实例」授权通配 · 2026-11-29）
 

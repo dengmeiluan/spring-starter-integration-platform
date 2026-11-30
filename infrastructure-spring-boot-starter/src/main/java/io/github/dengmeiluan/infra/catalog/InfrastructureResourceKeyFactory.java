@@ -27,6 +27,9 @@ public class InfrastructureResourceKeyFactory {
         components.add(canonical(source.getProviderType().name()));
         switch (source.getProviderType()) {
             case ALIYUN:
+            case TENCENT:
+                // 2026-11-30：腾讯云与阿里云同形态（region × product × instanceId），
+                // provider 分量已在 source-v1 头部区分，键空间不重叠。
                 components.add(canonical(source.getRegionId()));
                 components.add(canonical(source.getProductType().name()));
                 components.add(canonical(source.getInstanceId()));

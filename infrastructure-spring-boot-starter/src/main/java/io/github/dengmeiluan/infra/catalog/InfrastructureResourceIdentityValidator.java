@@ -32,6 +32,7 @@ public class InfrastructureResourceIdentityValidator {
         validateOptionalIdentity(source.getInstanceName(), COORDINATE_MAX_LENGTH);
         switch (source.getProviderType()) {
             case ALIYUN:
+            case TENCENT:
                 validateIdentity(source.getInstanceId(), COORDINATE_MAX_LENGTH, true);
                 break;
             case NACOS:
@@ -163,6 +164,21 @@ public class InfrastructureResourceIdentityValidator {
                         throw registrationInvalid();
                     }
                     validateAliyunRegistration(entry.getValue(), regions, stableIdentities);
+                }
+            }
+        }
+        Set<String> tencentAliases = new HashSet<>();
+        if (catalog.getTencentSources() != null) {
+            for (Map.Entry<String, AliyunCatalogSourceRegistration> entry
+                    : catalog.getTencentSources().entrySet()) {
+                if (entry.getValue() == null) {
+                    throw registrationInvalid();
+                }
+                if (entry.getValue().isEnabled()) {
+                    if (!tencentAliases.add(validateAlias(entry.getKey()))) {
+                        throw registrationInvalid();
+                    }
+                    validateTencentRegistration(entry.getValue(), stableIdentities);
                 }
             }
         }
@@ -338,6 +354,30 @@ public class InfrastructureResourceIdentityValidator {
             for (String instanceId : registration.getInstanceIds()) {
                 if (!stableIdentities.add(tupleKey(
                         "ALIYUN", environment, region, registration.getProductType().name(),
+                        canonicalIdentity(instanceId, COORDINATE_MAX_LENGTH, true)))) {
+                    throw registrationInvalid();
+                }
+            }
+        }
+    }
+
+    /**
+     * 2026-11-30：腾讯云来源登记校验。region 不要求属于 aliyun-regions（腾讯 region
+     * 是 ap-* 形态），只做 canonical 非空校验；空 instance-ids = 全部实例。
+     */
+    private static void validateTencentRegistration(
+            AliyunCatalogSourceRegistration registration,
+            Set<String> stableIdentities) {
+        String environment = validateEnvironment(registration.getEnvironment());
+        String region = canonicalIdentity(registration.getRegionId(), REGION_MAX_LENGTH, true);
+        if (registration.getProductType() == null) {
+            throw registrationInvalid();
+        }
+        validateEnum(registration.getProductType().name());
+        if (registration.getInstanceIds() != null) {
+            for (String instanceId : registration.getInstanceIds()) {
+                if (!stableIdentities.add(tupleKey(
+                        "TENCENT", environment, region, registration.getProductType().name(),
                         canonicalIdentity(instanceId, COORDINATE_MAX_LENGTH, true)))) {
                     throw registrationInvalid();
                 }

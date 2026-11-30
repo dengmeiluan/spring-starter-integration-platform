@@ -23,6 +23,7 @@ import io.github.dengmeiluan.infra.catalog.SafeResourceAttributeValidator;
 import io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource;
 import io.github.dengmeiluan.infra.cloud.AliyunAmqpQueueInventory;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
+import io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.model.CloudInfrastructureInstance;
 import org.springframework.stereotype.Component;
@@ -61,6 +62,17 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
     private static final int TLS_MANAGEMENT_PORT = 15671;
 
     private final AliyunCloudInventoryGateway cloudGateway;
+
+    /**
+     * 2026-11-30：腾讯云 TRABBIT 读链（可选装配）。null 时 TENCENT 来源如实
+     * SOURCE_DISABLED（不猜测、不调用阿里云 SDK）。
+     */
+    private InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTencentReader(InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
     private final InfrastructureResourcePolicy policy;
     private final InfrastructureConnectionResolver resolver;
     private final RabbitMqCatalogDataPlane dataPlane;
@@ -149,7 +161,8 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             return InfrastructureScanBatch.failed(policyError, started);
         }
         if (source.getProviderType() != InfrastructureProviderType.ALIYUN
-                && source.getProviderType() != InfrastructureProviderType.NACOS) {
+                && source.getProviderType() != InfrastructureProviderType.NACOS
+                && source.getProviderType() != InfrastructureProviderType.TENCENT) {
             return InfrastructureScanBatch.failed(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
         }
@@ -172,6 +185,9 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         // 导致「登记了阿里云盘点来源」时 RABBITMQ 队列永远入不了库（2.0.298 之后仍如此）。
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
             return aliyunDeepScan(resources, identities, source, deep, started);
+        }
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return tencentDeepScan(resources, identities, source, deep, started);
         }
         return partial(resources, InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
     }
@@ -256,6 +272,61 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
         }
         return success(resources, started);
+    }
+
+    /** 腾讯云 TRABBIT：队列走 DescribeRabbitMQServerlessQueues（vhost 默认 /）。 */
+    private InfrastructureScanBatch tencentDeepScan(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> deep,
+            Instant started) {
+        if (tencentReader == null) {
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+        }
+        boolean wantsQueue = deep.contains(InfrastructureResourceType.QUEUE);
+        boolean wantsExchange = deep.contains(InfrastructureResourceType.EXCHANGE);
+        if (!wantsQueue) {
+            // 腾讯 TDMQ 无交换机读接口：只要求交换机时如实缺席，不臆造。
+            return success(resources, started);
+        }
+        List<String> queues;
+        try {
+            queues = queueNames(tencentReader.listRabbitMqQueues(
+                    source.getEnvironment(), source.getRegionId(),
+                    source.getInstanceId(), "/"));
+        } catch (RuntimeException failure) {
+            log.warn("[RABBITMQ-DEEP-SCAN] tencent queue enumeration failed sourceKey={} instance={} "
+                    + "msg={}", source.getSourceKey(), source.getInstanceId(), failure.getMessage());
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
+        carrier.put("carrierProvider", "tencent");
+        carrier.put("carrierInstanceId", source.getInstanceId());
+        if (hasText(source.getRegionId())) {
+            carrier.put("carrierRegionId", source.getRegionId());
+        }
+        if (queues.isEmpty()) {
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        appendStrings(resources, identities, InfrastructureResourceType.QUEUE, queues, carrier);
+        log.info("[RABBITMQ-DEEP-SCAN] tencent queues={} sourceKey={} instance={}",
+                queues.size(), source.getSourceKey(), source.getInstanceId());
+        return success(resources, started);
+    }
+
+    private static List<String> queueNames(
+            List<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> values) {
+        List<String> names = new ArrayList<String>();
+        if (values == null) {
+            return names;
+        }
+        for (io.github.dengmeiluan.infra.provider.model.CloudNamedResource value : values) {
+            if (value != null && hasText(value.getName())) {
+                names.add(value.getName());
+            }
+        }
+        return names;
     }
 
     private InfrastructureScanBatch nacosDeepScan(
@@ -638,7 +709,8 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         if (source.getProviderType() == InfrastructureProviderType.NACOS) {
             return verifyNacosNamed(source, target, started);
         }
-        if (source.getProviderType() != InfrastructureProviderType.ALIYUN) {
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.TENCENT) {
             return result(source, target, InfrastructureVerificationStatus.FAILED,
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
         }
@@ -646,6 +718,23 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         try {
             if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
                 return verifyInstance(source, target, started);
+            }
+            if (source.getProviderType() == InfrastructureProviderType.TENCENT
+                    && target.getResourceType() == InfrastructureResourceType.QUEUE) {
+                if (tencentReader == null) {
+                    return result(source, target, InfrastructureVerificationStatus.FAILED,
+                            InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
+                }
+                boolean present = queueNames(tencentReader.listRabbitMqQueues(
+                        source.getEnvironment(), source.getRegionId(),
+                        source.getInstanceId(), "/")).contains(target.getResourceName());
+                return result(source, target,
+                        present ? InfrastructureVerificationStatus.FOUND
+                                : InfrastructureVerificationStatus.NOT_FOUND,
+                        present ? null : InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND,
+                        present ? namedResource(target.getResourceType(), target.getResourceName())
+                                : null,
+                        started);
             }
             // No RabbitMQ queue/exchange lookup exists on the gateway yet; fail closed
             // rather than returning NOT_FOUND for resources we could never see.
@@ -746,9 +835,25 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             InfrastructureSource source,
             InfrastructureVerificationTarget target,
             Instant started) {
-        Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
+        Optional<CloudInfrastructureInstance> found;
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            if (tencentReader == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> tencentInstance =
+                    tencentReader.findInstance("TRABBIT", source.getEnvironment(),
+                            source.getRegionId(), source.getInstanceId());
+            found = tencentInstance.isPresent()
+                    ? Optional.of(new CloudInfrastructureInstance(
+                    tencentInstance.get().getName(), tencentInstance.get().getName(),
+                    null, null, null, tencentInstance.get().getAttributes()))
+                    : Optional.<CloudInfrastructureInstance>empty();
+        } else {
+            found = cloudGateway.findInstance(
                 source.getEnvironment(), source.getRegionId(),
                 InfrastructureProductType.RABBITMQ, source.getInstanceId());
+        }
         if (found == null) {
             throw sourcePartial();
         }

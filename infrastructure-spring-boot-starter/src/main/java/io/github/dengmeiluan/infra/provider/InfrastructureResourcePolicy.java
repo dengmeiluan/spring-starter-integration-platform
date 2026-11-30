@@ -246,6 +246,7 @@ public class InfrastructureResourcePolicy {
         requireCatalogEnabled();
         Map<String, InfrastructureAllowedLocation> result = new LinkedHashMap<>();
         addAliyunLocations(result);
+        addTencentLocations(result);
         addNacosLocations(result);
         addNacosDataPlaneLocations(result);
         addSelfHostedLocations(result);
@@ -481,6 +482,55 @@ public class InfrastructureResourcePolicy {
                 for (String instanceId : instanceIds) {
                     put(result, InfrastructureAllowedLocation.builder()
                             .providerType(InfrastructureProviderType.ALIYUN)
+                            .environment(requireEnvironment(registration.getEnvironment()))
+                            .regionId(canonical(registration.getRegionId()))
+                            .productType(registration.getProductType())
+                            .registrationAlias(canonical(entry.getKey()))
+                            .instanceId(canonical(instanceId))
+                            .build());
+                }
+            } catch (InfrastructureCatalogException exception) {
+                // Invalid current registrations are inert.
+            }
+        }
+    }
+
+    /** 2026-11-30：腾讯云来源登记（与 aliyun-sources 同形态；空 instance-ids = 全部实例）。 */
+    private void addTencentLocations(Map<String, InfrastructureAllowedLocation> result) {
+        InfrastructureModuleProperties.ResourceCatalog catalog = catalog();
+        if (catalog.getTencentSources() == null || !validTencentRegistrations(catalog)) {
+            return;
+        }
+        for (Map.Entry<String, AliyunCatalogSourceRegistration> entry
+                : catalog.getTencentSources().entrySet()) {
+            AliyunCatalogSourceRegistration registration = entry.getValue();
+            if (registration == null || !registration.isEnabled()) {
+                continue;
+            }
+            try {
+                InfrastructureModuleProperties.ResourceCatalog single =
+                        new InfrastructureModuleProperties.ResourceCatalog();
+                single.setAliyunRegions(catalog.getAliyunRegions());
+                single.setTencentSources(Collections.singletonMap(
+                        entry.getKey(), registration));
+                identityValidator.validateCatalogRegistrations(single);
+                java.util.List<String> instanceIds = registration.getInstanceIds() == null
+                        ? java.util.Collections.<String>emptyList()
+                        : new java.util.ArrayList<>(registration.getInstanceIds());
+                if (instanceIds.isEmpty()) {
+                    put(result, InfrastructureAllowedLocation.builder()
+                            .providerType(InfrastructureProviderType.TENCENT)
+                            .environment(requireEnvironment(registration.getEnvironment()))
+                            .regionId(canonical(registration.getRegionId()))
+                            .productType(registration.getProductType())
+                            .registrationAlias(canonical(entry.getKey()))
+                            .instanceId(null)
+                            .build());
+                    continue;
+                }
+                for (String instanceId : instanceIds) {
+                    put(result, InfrastructureAllowedLocation.builder()
+                            .providerType(InfrastructureProviderType.TENCENT)
                             .environment(requireEnvironment(registration.getEnvironment()))
                             .regionId(canonical(registration.getRegionId()))
                             .productType(registration.getProductType())
@@ -748,6 +798,20 @@ public class InfrastructureResourcePolicy {
         }
     }
 
+    private boolean validTencentRegistrations(
+            InfrastructureModuleProperties.ResourceCatalog catalog) {
+        try {
+            InfrastructureModuleProperties.ResourceCatalog current =
+                    new InfrastructureModuleProperties.ResourceCatalog();
+            current.setAliyunRegions(catalog.getAliyunRegions());
+            current.setTencentSources(catalog.getTencentSources());
+            identityValidator.validateCatalogRegistrations(current);
+            return true;
+        } catch (InfrastructureCatalogException exception) {
+            return false;
+        }
+    }
+
     private boolean validNacosRegistrations(
             Map<String, NacosCatalogSourceRegistration> registrations) {
         try {
@@ -824,6 +888,13 @@ public class InfrastructureResourcePolicy {
         result.putIfAbsent(locationKey(location), location);
     }
 
+    /** 2026-11-30：ALIYUN/TENCENT 空 instance-ids 的通配坐标（instanceId=null）。 */
+    private static boolean cloudWildcard(InfrastructureAllowedLocation location) {
+        return location != null && location.getInstanceId() == null
+                && (location.getProviderType() == InfrastructureProviderType.ALIYUN
+                || location.getProviderType() == InfrastructureProviderType.TENCENT);
+    }
+
     private static boolean sameLocation(
             InfrastructureAllowedLocation first,
             InfrastructureAllowedLocation second) {
@@ -837,10 +908,7 @@ public class InfrastructureResourcePolicy {
                 // ALIYUN 空 instance-ids 的通配坐标（instanceId=null）匹配任意实例——
                 // sameLocation 两侧都可能承载通配（调用点注册坐标/请求坐标顺序不一），
                 // 任一侧是 ALIYUN 通配即跳过实例比较。
-                || (!((first.getProviderType() == InfrastructureProviderType.ALIYUN
-                        && first.getInstanceId() == null)
-                        || (second.getProviderType() == InfrastructureProviderType.ALIYUN
-                        && second.getInstanceId() == null))
+                || (!(cloudWildcard(first) || cloudWildcard(second))
                         && !Objects.equals(first.getInstanceId(), second.getInstanceId()))
                 || !Objects.equals(first.getNamespaceId(), second.getNamespaceId())
                 || !Objects.equals(first.getNamespaceName(), second.getNamespaceName())

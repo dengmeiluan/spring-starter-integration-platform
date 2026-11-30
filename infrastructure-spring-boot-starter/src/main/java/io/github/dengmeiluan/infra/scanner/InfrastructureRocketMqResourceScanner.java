@@ -20,6 +20,7 @@ import io.github.dengmeiluan.infra.catalog.MiddlewareFamilyConfirmer;
 import io.github.dengmeiluan.infra.catalog.SafeResourceAttributeValidator;
 import io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
+import io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.SelfHostedRocketMqGateway;
 import io.github.dengmeiluan.infra.provider.model.CloudInfrastructureInstance;
@@ -60,6 +61,17 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
     private static final String DLQ_TOPIC_PREFIX = "%DLQ%";
 
     private final AliyunCloudInventoryGateway cloudGateway;
+
+    /**
+     * 2026-11-30：腾讯云 TROCKET 读链（可选装配）。null 时 TENCENT 来源如实
+     * SOURCE_DISABLED（不猜测、不调用阿里云 SDK）。
+     */
+    private InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTencentReader(InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
     private final SelfHostedRocketMqGateway selfHostedGateway;
     private final InfrastructureResourcePolicy policy;
     private final InfrastructureConnectionResolver resolver;
@@ -138,6 +150,27 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.CONSUMER_GROUP, source,
                         () -> cloudGateway.listRocketMqConsumerGroups(
+                                source.getEnvironment(), source.getRegionId(),
+                                source.getInstanceId())));
+            }
+        } else if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            if (tencentReader == null) {
+                return InfrastructureScanBatch.failed(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+            }
+            log.info("[ROCKETMQ-SCAN] tencent cloud deep scan env={} region={} instance={} types={}",
+                    source.getEnvironment(), source.getRegionId(), source.getInstanceId(), deep);
+            if (deep.contains(InfrastructureResourceType.TOPIC)) {
+                error = merge(error, appendCloudList(resources, identities,
+                        InfrastructureResourceType.TOPIC, source,
+                        () -> tencentReader.listRocketMqTopics(
+                                source.getEnvironment(), source.getRegionId(),
+                                source.getInstanceId())));
+            }
+            if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
+                error = merge(error, appendCloudList(resources, identities,
+                        InfrastructureResourceType.CONSUMER_GROUP, source,
+                        () -> tencentReader.listRocketMqConsumerGroups(
                                 source.getEnvironment(), source.getRegionId(),
                                 source.getInstanceId())));
             }
@@ -769,11 +802,13 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
      */
     private static Map<String, String> carrierOf(InfrastructureSource source) {
         Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
-        if (source == null || source.getProviderType() != InfrastructureProviderType.ALIYUN
-                || !hasText(source.getInstanceId())) {
+        if (source == null || !hasText(source.getInstanceId())
+                || (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.TENCENT)) {
             return carrier;
         }
-        carrier.put("carrierProvider", "aliyun");
+        carrier.put("carrierProvider", source.getProviderType() == InfrastructureProviderType.TENCENT
+                ? "tencent" : "aliyun");
         carrier.put("carrierInstanceId", source.getInstanceId());
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());

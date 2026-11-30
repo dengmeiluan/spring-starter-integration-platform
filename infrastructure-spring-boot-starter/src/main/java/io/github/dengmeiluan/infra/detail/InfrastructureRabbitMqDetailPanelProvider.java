@@ -74,6 +74,15 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
             ".*[^\\s/:]+:[^\\s@]+@[^\\s]+.*");
 
     private final InfrastructureConnectionResolver resolver;
+
+    /** 2026-11-30：腾讯云 TRABBIT 读链（可选装配）。 */
+    private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTencentReader(
+            io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
+        this.tencentReader = reader;
+    }
     private final RabbitMqCatalogDataPlane dataPlane;
     private final InfrastructureModuleProperties properties;
 
@@ -126,6 +135,9 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
 
     private InfrastructureResourcePanelVO queuePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            return tencentQueuePanels(source, target);
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
             // ALIYUN 无队列/交换机 API、SELF_HOSTED 无管理通道：如实不可用
             throw new InfrastructureCatalogException(
@@ -148,6 +160,50 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                     "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
                     Collections.unmodifiableList(sections));
         }, target.getResourceName());
+    }
+
+    /** 腾讯云 TRABBIT 队列面板：云清单属性（QueueName/ConsumerNum 等，能取到什么给什么）。 */
+    private InfrastructureResourcePanelVO tencentQueuePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (tencentReader == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "队列", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "承载方式", "腾讯云 TDMQ RabbitMQ（云 OpenAPI 只读）", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        try {
+            for (io.github.dengmeiluan.infra.provider.model.CloudNamedResource queue
+                    : tencentReader.listRabbitMqQueues(source.getEnvironment(),
+                    source.getRegionId(), source.getInstanceId(), "/")) {
+                if (queue != null && target.getResourceName() != null
+                        && target.getResourceName().equals(queue.getName())) {
+                    java.util.List<String> keys =
+                            new java.util.ArrayList<>(queue.getAttributes().keySet());
+                    java.util.Collections.sort(keys);
+                    for (String key : keys) {
+                        String value = queue.getAttributes().get(key);
+                        if (value != null && !value.isEmpty()) {
+                            entries.add(new InfrastructureResourcePanelVO.Entry(
+                                    key, value, null,
+                                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                        }
+                    }
+                    break;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 云读失败时保留身份与承载信息，面板不因此整块失败。
+        }
+        return new InfrastructureResourcePanelVO(
+                "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                        "queue", "队列元信息", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                        entries, null, null, null, null)));
     }
 
     private InfrastructureResourcePanelVO.Section queueSection(
@@ -277,6 +333,20 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
 
     private InfrastructureResourcePanelVO exchangePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "交换机", target.getResourceName(), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "腾讯 TDMQ 暂无交换机读接口（队列由云清单枚举）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+            return new InfrastructureResourcePanelVO(
+                    "RABBITMQ_EXCHANGE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                            "exchange", "交换机元信息", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                            entries, null, null, null, null)));
+        }
         // 2026-11-29：云托管交换机（阿里云 ListExchanges 已入库）无 15672 管理面，
         // 点开不该是 SOURCE_DISABLED——给如实面板（交换机名/承载实例/接入主机/绑定关系出口）。
         String cloudHost = cloudManagedHost(source);
@@ -370,6 +440,28 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
      */
     private InfrastructureResourcePanelVO instancePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
+            List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实例", target.getResourceName(), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            for (Map.Entry<String, String> attribute : source.getSafeAttributes().entrySet()) {
+                if (attribute.getValue() != null && !attribute.getValue().isEmpty()) {
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            attribute.getKey(), attribute.getValue(), null,
+                            InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                }
+            }
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "承载方式", "腾讯云 TDMQ RabbitMQ（云 OpenAPI 只读）", null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            return new InfrastructureResourcePanelVO(
+                    "RABBITMQ_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                            "overview", "实例概览",
+                            InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                            entries, null, null, null, null)));
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
