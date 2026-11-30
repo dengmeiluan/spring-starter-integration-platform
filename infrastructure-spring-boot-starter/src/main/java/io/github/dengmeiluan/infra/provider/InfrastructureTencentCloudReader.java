@@ -3,6 +3,8 @@ package io.github.dengmeiluan.infra.provider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
 import org.springframework.stereotype.Component;
 
@@ -37,6 +39,9 @@ import java.util.Set;
  */
 @Component
 public class InfrastructureTencentCloudReader {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(InfrastructureTencentCloudReader.class);
 
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 50;
@@ -158,6 +163,7 @@ public class InfrastructureTencentCloudReader {
             }
             JsonNode list = listNode(product, operation, response);
             if (list == null || !list.isArray()) {
+                warnShortPagination(product, operation, instanceId, all.size(), longValue(response, "TotalCount"));
                 return all;
             }
             int added = 0;
@@ -173,10 +179,21 @@ public class InfrastructureTencentCloudReader {
             long total = longValue(response, "TotalCount");
             if (added == 0 || list.size() < PAGE_SIZE
                     || (total >= 0 && all.size() >= total)) {
+                warnShortPagination(product, operation, instanceId, all.size(), total);
                 return all;
             }
         }
         return all;
+    }
+
+    /** 分页被上限/空页截断时如实留痕（此前只入前 300 条、日志无痕）。 */
+    private static void warnShortPagination(String product, String operation, String instanceId,
+                                            int fetched, long total) {
+        if (total >= 0 && fetched < total) {
+            log.warn("[TENCENT-READER] pagination short product={} operation={} instance={} "
+                    + "fetched={} total={}（目录会缺行，检查分页上限/云 API 返回）",
+                    product, operation, instanceId, fetched, total);
+        }
     }
 
     private Optional<CloudNamedResource> find(String product, String environment, String regionId,

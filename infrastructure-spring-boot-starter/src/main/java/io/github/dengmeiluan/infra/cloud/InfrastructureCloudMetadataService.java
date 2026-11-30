@@ -34,7 +34,13 @@ public class InfrastructureCloudMetadataService {
 
     private static final Pattern REGION = Pattern.compile("^[a-z][a-z0-9-]{2,40}$");
     private static final Pattern INSTANCE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$");
-    private static final int MAX_PAGE = 200;
+    /**
+     * 2026-11-30：原上限 200 与调用方分页冲突——腾讯 CKAFKA 单实例 998 topic / 1632 组、
+     * TRABBIT 400 队列，reader 按 100/页翻到 offset=300 即被 400 拒绝，异常被吞后只入
+     * 前 300 条（生产实测 catalog=171..300 vs cloud=998）。offset 是只读游标，
+     * 放到 5000（reader MAX_PAGES×PAGE_SIZE 的最大可达值）即可覆盖现有规模。
+     */
+    private static final int MAX_PAGE = 5000;
 
     private final InfrastructureCloudApiProperties properties;
     private final ObjectMapper objectMapper;

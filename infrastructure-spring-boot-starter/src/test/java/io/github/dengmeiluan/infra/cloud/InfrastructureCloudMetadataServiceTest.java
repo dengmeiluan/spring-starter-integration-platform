@@ -63,6 +63,21 @@ class InfrastructureCloudMetadataServiceTest {
     }
 
     @Test
+    void deepPaginationOffsetsBeyond200AreAccepted() {
+        // 2026-11-30 生产：CKAFKA 单实例 998 topic/1632 组，reader 翻到 offset=300
+        // 被旧上限 200 判 400，异常被吞后只入前 300 条。offset 是只读游标，必须放行。
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("region", "ap-shanghai");
+        args.put("instanceId", "ckafka-1");
+        args.put("limit", "100");
+        args.put("offset", "900");
+        Map<String, Object> out = service(false)
+                .query("tencent", "CKAFKA", "topics", args);
+        assertEquals("CLOUD_API_NOT_CONFIGURED", out.get("code"),
+                "offset=900 必须越过参数校验，落到凭据门而不是 400");
+    }
+
+    @Test
     void consumerLagRequiresGroupBeforeAnyCall() {
         Map<String, Object> noGroup = new LinkedHashMap<String, Object>();
         noGroup.put("region", "cn-shanghai");
