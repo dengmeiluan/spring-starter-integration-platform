@@ -93,7 +93,7 @@ public class InfrastructureCloudMetadataService {
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
-                || "queue-metrics".equals(op)
+                || "queue-metrics".equals(op) || "consumer-connections".equals(op)
                 || "topic-detail".equals(op) || "consumer-detail".equals(op)
                 || "consumer-lag".equals(op) || "consumer-members".equals(op);
         if (needsInstance) {
@@ -102,7 +102,7 @@ public class InfrastructureCloudMetadataService {
         // 组/主题参数同属「先校验后凭据门」：未配置凭据时也要如实报缺参，否则用户配完
         // AK/SK 才发现参数不全，白跑一轮。
         if ("consumer-detail".equals(op) || "consumer-lag".equals(op)
-                || "consumer-members".equals(op)) {
+                || "consumer-members".equals(op) || "consumer-connections".equals(op)) {
             requireGroup(str(args, "groupId"));
         }
         if ("topic-detail".equals(op)) {
@@ -187,6 +187,10 @@ public class InfrastructureCloudMetadataService {
                 if ("topic-detail".equals(operation)) return parse(client.topicDetail(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
                 if ("consumer-lag".equals(operation)) return parse(client.consumerLag(id, requireGroup(groupId), topic));
+                // 2026-11-30：消费者客户端连接（ListConsumerConnections）——clientId/客户端 IP/语言/版本。
+                if ("consumer-connections".equals(operation)) {
+                    return parse(client.listConsumerConnections(id, requireGroup(groupId)));
+                }
             }
             if ("AMQP".equals(product)) {
                 AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
@@ -248,6 +252,10 @@ public class InfrastructureCloudMetadataService {
                 if ("consumer-detail".equals(operation)) return parse(client.describeTrocketConsumerGroup(id, requireGroup(groupId)));
                 // 腾讯侧组详情即含堆积；consumer-lag 与 consumer-detail 同参同源，跨产品动作名统一。
                 if ("consumer-lag".equals(operation)) return parse(client.describeTrocketConsumerGroup(id, requireGroup(groupId)));
+                // 2026-11-30：消费组下客户端连接（DescribeConsumerClientList）——ClientAddr 即客户端 IP。
+                if ("consumer-connections".equals(operation)) {
+                    return parse(client.describeTrocketConsumerClients(id, requireGroup(groupId), limit, offset));
+                }
             }
             if ("CKAFKA".equals(product)) {
                 TencentOpenApiClient client = TencentOpenApiClient.ckafka(

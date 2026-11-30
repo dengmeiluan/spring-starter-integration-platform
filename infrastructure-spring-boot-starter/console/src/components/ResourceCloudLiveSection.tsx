@@ -412,16 +412,39 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       // 只有 CKafka 有 DescribeGroupInfo；其余产品的消费者列表已在位点载荷里，
       // 无条件并取会让卡片多出一条 INVALID_ARGUMENTS 红条（ALIKAFKA/TROCKET 均无此动作）。
       const product = String(body.product || '').toUpperCase();
-      const members = product === 'CKAFKA'
-        ? await run({ operation: 'consumer-members' }).catch(() => null)
-        : null;
+      // 消费者实例（IP）次要动作按产品门控：失败不叠红条，但必须如实标注「未返回明细」。
+      const membersOp = product === 'CKAFKA' ? 'consumer-members'
+        : (product === 'ROCKETMQ5' || product === 'TROCKET') ? 'consumer-connections'
+          : null;
+      let memberView: ViewMap = {};
+      let membersNote: string | null = null;
+      if (membersOp) {
+        try {
+          const payload = await fetchResourceCloudDetail(resourceKey, {
+            environment: chosenLocation?.environment || environment,
+            operation: membersOp,
+            groupId: String(body.groupId || ''),
+            ...(chosenLocation?.providerType ? { provider: chosenLocation.providerType } : {}),
+          });
+          const mBody = payload as Record<string, unknown>;
+          memberView = (mBody.view && typeof mBody.view === 'object') ? mBody.view as ViewMap : {};
+          if (mBody.code || objectRows(memberView.members).length === 0) {
+            membersNote = `${product} 的消费者实例接口未返回明细（${membersOp}：${String(mBody.code || 'EMPTY')}）；`
+              + '在线客户端数仍以位点接口为准';
+          }
+        } catch {
+          membersNote = `${product} 的消费者实例接口调用失败（${membersOp}）；在线客户端数仍以位点接口为准`;
+        }
+      }
       const merged = { ...body };
       const baseView = (body.view && typeof body.view === 'object') ? body.view as ViewMap : {};
-      const memberView = (members && members.view && typeof members.view === 'object')
-        ? members.view as ViewMap : {};
       const memberRows = objectRows(memberView.members);
       if (baseView || memberRows.length) {
-        merged.view = { ...baseView, ...(memberRows.length ? { members: memberRows } : {}) };
+        merged.view = {
+          ...baseView,
+          ...(memberRows.length ? { members: memberRows } : {}),
+          ...(membersNote ? { membersNote } : {}),
+        };
       }
       if (memberView.groupInfo && baseView.groupInfo) {
         (merged.view as ViewMap).groupInfo = { ...(memberView.groupInfo as ViewMap), ...(baseView.groupInfo as ViewMap) };
@@ -435,7 +458,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, isQueue, run, loadQueueMetrics]);
+  }, [isGroup, isQueue, run, loadQueueMetrics, chosenLocation, environment, resourceKey]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
@@ -617,8 +640,13 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             )))}
             options={locationCandidates.map((candidate, index) => {
               const provider = String(candidate.providerType || '');
-              const env = candidate.environment ? `${String(candidate.environment)} · ` : '';
-              const suspect = envNameMismatch(candidate) ? ' ⚠' : '';
+              const declared = candidate.environment ? String(candidate.environment) : '';
+              const hint = candidate.environmentHint ? String(candidate.environmentHint) : '';
+              const conflict = candidate.environmentConflict === true && hint;
+              const env = conflict
+                ? `${hint}（实例名判定；来源登记 ${declared}） · `
+                : (declared ? `${declared} · ` : '');
+              const suspect = conflict || envNameMismatch(candidate) ? ' ⚠' : '';
               return {
                 label: `${env}${providerLabelOf(provider)}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}${suspect}`,
                 value: String(index),
@@ -643,6 +671,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           {locationCandidates.filter(envNameMismatch).map((candidate) => (
             `${String(candidate.environment || '?')} · ${providerLabelOf(String(candidate.providerType || ''))} ·`
             + ` ${String(candidate.instanceName || candidate.instanceId || '?')}`
+            + (candidate.environmentHint ? `（实例名判定 ${String(candidate.environmentHint)}）` : '')
           )).join('；')}
         </div>
       ) : null}
@@ -743,11 +772,23 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '过滤类型', key: 'ExpressionType' },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
           ], 'subscriptions')}
-          {renderChildTable('在线客户端', objectRows(liveView.members), [
-            { title: 'Client ID', key: 'ClientId' },
-            { title: '客户端地址', key: 'ClientHost' },
-            { title: 'Member ID', key: 'MemberId' },
-          ], 'members')}
+          {renderChildTable(isGroup ? '消费者实例（IP）' : '在线客户端', objectRows(liveView.members),
+            presentColumns(objectRows(liveView.members), isGroup ? [
+              { title: 'Client ID', key: 'ClientId' },
+              { title: '客户端地址', key: 'ClientAddr' },
+              { title: '语言', key: 'Language' },
+              { title: '版本', key: 'Version' },
+              { title: '消费模式', key: 'MessageModel' },
+            ] : [
+              { title: 'Client ID', key: 'ClientId' },
+              { title: '客户端地址', key: 'ClientHost' },
+              { title: 'Member ID', key: 'MemberId' },
+            ]), isGroup ? 'consumerInstances' : 'members')}
+          {isGroup && liveView.membersNote && objectRows(liveView.members).length === 0 ? (
+            <div className="infra-muted" data-note="consumer-members-unavailable" style={{ marginTop: 6 }}>
+              {String(liveView.membersNote)}
+            </div>
+          ) : null}
           {renderChildTable('订阅 Topic', objectRows(liveView.subscribedTopics), [
             { title: 'Topic', key: 'TopicName' },
             { title: 'Topic ID', key: 'TopicId' },

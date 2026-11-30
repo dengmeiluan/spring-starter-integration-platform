@@ -135,6 +135,13 @@ public final class TencentOpenApiClient {
                 + ",\"Topic\":\"" + escape(topic) + "\"}");
     }
 
+    /** 消费组下客户端连接列表（2026-11-30，5.x）：ClientId/ClientAddr/Language/Version/ConsumerLag。 */
+    public String describeTrocketConsumerClients(String instanceId, String groupId, int limit, int offset) throws IOException {
+        return call("DescribeConsumerClientList", "{\"InstanceId\":\"" + escape(instanceId)
+                + "\",\"ConsumerGroup\":\"" + escape(groupId)
+                + "\",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
     public String describeTrocketConsumerGroup(String instanceId, String groupId) throws IOException {
         return call("DescribeConsumerGroup", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"ConsumerGroup\":\"" + escape(groupId) + "\"}");

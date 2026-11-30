@@ -127,6 +127,11 @@ public class InfrastructureResourceCloudDetailService {
         location.put("providerType", loc.getProviderType() == null ? null : loc.getProviderType().name());
         location.put("productType", loc.getProductType() == null ? null : loc.getProductType().name());
         location.put("physicalResourceName", loc.getPhysicalResourceName());
+        String envHint = environmentHintOf(loc.getInstanceName());
+        if (envHint != null) {
+            location.put("environmentHint", envHint);
+            location.put("environmentConflict", !envHint.equals(normalizeEnvironment(env)));
+        }
         if (!effectiveInstanceId.equals(loc.getInstanceId())) {
             location.put("carrierInstanceId", effectiveInstanceId);
         }
@@ -318,6 +323,7 @@ public class InfrastructureResourceCloudDetailService {
             response = (Map<?, ?>) response.get("Result");
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
+        attachConsumerConnections(response, view);
 
         attachTopicView(response, view);
         attachKafkaTopicStatusView(response, view);
@@ -335,6 +341,78 @@ public class InfrastructureResourceCloudDetailService {
         if (!view.isEmpty()) {
             out.put("view", view);
         }
+    }
+
+    /**
+     * 消费者实例（IP）视图（2026-11-30 用户实报「看不到消费者实例 ip 列表」）：
+     * - 阿里云 RocketMQ5 ListConsumerConnections：body.data.connections[{clientId,hostname,egressIp,language,version,messageModel}]
+     * - 腾讯 TROCKET DescribeConsumerClientList：Response.Data[{ClientId,ClientAddr,Language,Version,ConsumerLag}]
+     * 客户端地址优先 hostname（RocketMQ5 里含义是客户端 IP），其次 ClientAddr（形态 ip:port）。
+     */
+    private static void attachConsumerConnections(Map<?, ?> response, Map<String, Object> view) {
+        Object list = response.get("connections");
+        if (!(list instanceof List)) {
+            list = response.get("Data");
+        }
+        if (!(list instanceof List)) {
+            Object data = response.get("data");
+            if (data instanceof Map) {
+                list = ((Map<?, ?>) data).get("connections");
+            }
+        }
+        if (!(list instanceof List)) {
+            return;
+        }
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (Object item : (List<?>) list) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            putIfPresent(row, "ClientId", first(m, "clientId", "ClientId"));
+            putIfPresent(row, "ClientAddr", first(m, "hostname", "ClientAddr", "ClientIp", "clientIp", "address"));
+            putIfPresent(row, "EgressIp", first(m, "egressIp", "EgressIp"));
+            putIfPresent(row, "Language", first(m, "language", "Language"));
+            putIfPresent(row, "Version", first(m, "version", "Version"));
+            putIfPresent(row, "MessageModel", first(m, "messageModel", "MessageModel"));
+            putIfPresent(row, "ConsumerLag", first(m, "consumerLag", "ConsumerLag"));
+            rows.add(row);
+        }
+        if (!rows.isEmpty()) {
+            view.put("members", rows);
+            view.put("membersSource", "cloud-api");
+        }
+    }
+
+    /** 实例名里的环境线索（uat2-rmq-5-tx → uat；prd-rmq-bond → prod）；无线索返回 null。 */
+    static String environmentHintOf(String instanceName) {
+        if (blank(instanceName)) {
+            return null;
+        }
+        String name = instanceName.toLowerCase();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(^|[^a-z])(uat|qa|sit|test|dev|prd|prod)([0-9]*)([^a-z]|$)")
+                .matcher(name);
+        if (!matcher.find()) {
+            return null;
+        }
+        String token = matcher.group(2);
+        if ("uat".equals(token)) return "uat";
+        if ("qa".equals(token)) return "qa";
+        if ("sit".equals(token) || "test".equals(token)) return "test";
+        if ("dev".equals(token)) return "dev";
+        return "prod";
+    }
+
+    static String normalizeEnvironment(String environment) {
+        if (blank(environment)) {
+            return "";
+        }
+        String env = environment.trim().toLowerCase();
+        if ("prd".equals(env) || "production".equals(env)) return "prod";
+        if ("sit".equals(env)) return "test";
+        return env;
     }
 
     /**
@@ -1016,6 +1094,11 @@ public class InfrastructureResourceCloudDetailService {
             item.put("instanceId", location.getInstanceId());
             item.put("instanceName", location.getInstanceName());
             item.put("physicalResourceName", location.getPhysicalResourceName());
+            String hint = environmentHintOf(location.getInstanceName());
+            if (hint != null) {
+                item.put("environmentHint", hint);
+                item.put("environmentConflict", !hint.equals(normalizeEnvironment(location.getEnvironment())));
+            }
             out.add(item);
         }
         return out;

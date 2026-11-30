@@ -6,6 +6,8 @@ import com.aliyun.rocketmq20220801.models.GetConsumerGroupLagRequest;
 import com.aliyun.rocketmq20220801.models.GetConsumerGroupLagResponse;
 import com.aliyun.rocketmq20220801.models.GetConsumerGroupResponse;
 import com.aliyun.rocketmq20220801.models.GetTopicResponse;
+import com.aliyun.rocketmq20220801.models.ListConsumerConnectionsRequest;
+import com.aliyun.rocketmq20220801.models.ListConsumerConnectionsResponse;
 import com.aliyun.rocketmq20220801.models.ListConsumerGroupsRequest;
 import com.aliyun.rocketmq20220801.models.ListConsumerGroupsResponse;
 import com.aliyun.rocketmq20220801.models.ListInstancesRequest;
@@ -54,6 +56,13 @@ public final class AliyunRocketMq5SdkClient {
 
     public String topicDetail(String instanceId, String topic) throws Exception {
         GetTopicResponse response = client.getTopic(instanceId, topic);
+        return mapper.writeValueAsString(response.getBody());
+    }
+
+    /** 消费者客户端连接（2026-11-30）：clientId/hostname(客户端 IP)/egressIp/language/version/messageModel。 */
+    public String listConsumerConnections(String instanceId, String consumerGroupId) throws Exception {
+        ListConsumerConnectionsResponse response = client.listConsumerConnections(instanceId, consumerGroupId,
+                new ListConsumerConnectionsRequest());
         return mapper.writeValueAsString(response.getBody());
     }
 

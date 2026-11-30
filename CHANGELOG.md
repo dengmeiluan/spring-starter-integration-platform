@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.410 消费者实例 IP 列表 + 实例名环境判定 · 2026-11-30）
+
+- **消费者实例（IP）**：消费组实时卡新增「消费者实例（IP）」表——clientId、客户端地址、
+  语言、版本、消费模式。新增只读 `consumer-connections`（REST/MCP 同链）：
+  - 阿里云 ROCKETMQ5：`ListConsumerConnections`（hostname 即客户端 IP、egressIp、language/version/messageModel）；
+  - 腾讯 TROCKET：`DescribeConsumerClientList`（ClientAddr/ClientId/Language/Version/ConsumerLag，5.x 集群）；
+  - 产品门控：CKAFKA 仍走 DescribeGroupInfo；ALIKAFKA/ONS 无该接口时不发请求，并显示
+    「消费者实例接口未返回明细」的诚实说明（不以空表冒充完整）。
+- **环境判定（按实例名）**：候选位置新增 `environmentHint/environmentConflict`——
+  `uat2-rmq-5-tx` 之类实例名会被判定为 uat，选择器标签显示「uat（实例名判定；来源登记 prod）」
+  并加 ⚠；不再把腾讯测试实例当作 prod 直接展示。TOPIC/消费组/队列共用同一判据。
+- 测试：后端 +3（环境推断/两种成员载荷→成员视图）；前端契约 2 条；控制台 2691/0/1。
+
 ### 修复（2.0.409 位置环境与实例名不符警示 · 2026-11-30）
 
 - 生产核对：同一消费组的腾讯位置实例名为 **uat2-rmq-5-tx**，却由来源

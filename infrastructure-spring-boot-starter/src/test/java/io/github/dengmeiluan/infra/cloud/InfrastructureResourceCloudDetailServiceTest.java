@@ -125,6 +125,53 @@ public class InfrastructureResourceCloudDetailServiceTest {
         assertEquals("未带 environment 时也必须把全部云候选交给调用方（不能默认取第一条）", 2, candidates.size());
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> cast(Object value) {
+        return (Map<String, Object>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<Map<String, Object>> castList(Object value) {
+        return (java.util.List<Map<String, Object>>) value;
+    }
+
+    @Test
+    public void environmentHintReadsInstanceNameAndDetectsConflict() {
+        assertEquals("实例名 uat2-rmq-5-tx 必须判定为 uat", "uat",
+                InfrastructureResourceCloudDetailService.environmentHintOf("uat2-rmq-5-tx"));
+        assertEquals("实例名 prd-rmq-bond 判定 prod", "prod",
+                InfrastructureResourceCloudDetailService.environmentHintOf("prd-rmq-bond"));
+        org.junit.Assert.assertNull("无环境线索的实例名不臆测",
+                InfrastructureResourceCloudDetailService.environmentHintOf("rmq-4zpzjzpoe"));
+    }
+
+    @Test
+    public void rocketMqConsumerConnectionsBecomeMembersViewWithIp() {
+        Map<String, Object> conn = map("clientId", "172.17.135.197@17392#1", "hostname", "172.17.135.197",
+                "egressIp", "1.2.3.4", "language", "java", "version", "1.0", "messageModel", "CLUSTERING");
+        Map<String, Object> data = map("connections", Arrays.asList(conn));
+        Map<String, Object> out = map("result", map("result", map("data", data)));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<String, Object> view = cast(out.get("view"));
+        java.util.List<Map<String, Object>> members = castList(view.get("members"));
+        assertEquals(1, members.size());
+        assertEquals("172.17.135.197", members.get(0).get("ClientAddr"));
+        assertEquals("java", members.get(0).get("Language"));
+    }
+
+    @Test
+    public void trocketConsumerClientsBecomeMembersViewWithAddr() {
+        Map<String, Object> client = map("ClientId", "11.139.244.247@75043#1", "ClientAddr", "11.139.244.247:58330",
+                "Language", "JAVA", "Version", "V4_9_3", "ConsumerLag", 0);
+        Map<String, Object> out = map("result", map("Response", map("Data", Arrays.asList(client))));
+        InfrastructureResourceCloudDetailService.attachView(out);
+        Map<String, Object> view = cast(out.get("view"));
+        java.util.List<Map<String, Object>> members = castList(view.get("members"));
+        assertEquals(1, members.size());
+        assertEquals("11.139.244.247:58330", members.get(0).get("ClientAddr"));
+        assertEquals("JAVA", members.get(0).get("Language"));
+    }
+
     @Test
     public void trocketTopicViewCarriesSubscriptionsTable() {
         // 2026-11-30 用户截图：Topic 面板只有 result.Response.* 裸键，没有控制台「订阅 Group」表。

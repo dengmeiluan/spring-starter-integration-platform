@@ -28,9 +28,18 @@ test('provider 必须透传到实时请求与队列指标请求', () => {
   assert.match(source, /operation: 'queue-metrics',[\s\S]{0,160}chosenLocation\.providerType/, '队列指标请求未带 provider 覆盖');
 });
 
+test('消费组必须展示消费者实例（IP）并在不可得时如实说明', () => {
+  assert.match(source, /消费者实例（IP）/, '缺消费者实例表');
+  assert.match(source, /operation: membersOp/, '未调用消费者实例接口');
+  assert.match(source, /'consumer-connections'/, '未接入 consumer-connections');
+  assert.match(source, /data-note="consumer-members-unavailable"/, '接口无明细时缺诚实说明锚点');
+  assert.match(source, /ClientAddr/, '成员表缺客户端地址列');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');
+  assert.match(source, /实例名判定/, '候选标签必须用实例名推断环境');
   assert.match(source, /请核对来源配置/, '警示必须给出下一步');
 });
 
