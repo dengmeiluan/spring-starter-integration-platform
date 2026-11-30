@@ -3,6 +3,26 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.419 元信息页签 TDZ 崩溃：回落 hook 声明顺序 · 2026-11-30）
+
+- 2.0.417/418 切到「元信息」页签时整块 React 子树崩溃：
+  `ReferenceError: Cannot access 'pn' before initialization`（实浏览器 pageerror 捕获）。
+  根因：`loadTopicDetail` 的依赖数组引用了**在其后面才声明**的 `loadSelfHostedTopic`
+  （`const` 的 TDZ），而实时卡只在元信息页签挂载——所以恰好一切页签就炸、抽屉消失。
+- 修复：`loadSelfHostedTopic` 声明前移；新增源码顺序守卫（两个回落 hook 必须先声明后引用）。
+- 2.0.419 取代 2.0.417/418；控制台 2696/2695、typecheck 0。
+
+### 修复（2.0.418 纠正 2.0.417 误带并行 WIP：控制台基址回退宿主前缀 · 2026-11-30）
+
+- **2.0.417 作废**：其控制台产物从工作区构建，误带入了另一会话未提交的「控制台基址
+  改 `/quotehub/infra`」改动，导致内嵌宿主（7788）下所有 `/quotehub/api/infrastructure/*`
+  404、实时卡全空。发布门禁的 ALLOW_DIRTY 同时绕过了本仓工作区检查，构建又直接读工作区——
+  两个口子叠加才会发生。
+- 2.0.418 从 **HEAD 归档**（`git archive`）干净构建：控制台仍挂
+  `<ctx>/infrastructure-console/`、API 基址 `<ctx>`（宿主 `/quotehub`），不含任何未提交 WIP。
+- 并行会话的拆分基址改动保留在其工作区，待 7791 服务上线时随其提交发布。
+- 测试沿用 2.0.417（TOPIC 回落）；后端 5219/0、控制台 2695/2694。
+
 ### 新增（2.0.417 TOPIC 侧同样回落自建 RocketMQ · 2026-11-30）
 
 - 2.0.416 只给消费组接了「云上无承载 → 自建集群」回落；TOPIC 仍只报未定位到。

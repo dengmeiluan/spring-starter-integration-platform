@@ -565,32 +565,6 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     })).filter((r) => r.name !== '(未命名)'));
   }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, chosenLocation, environment, resourceKey]);
 
-  const loadTopicDetail = useCallback(async () => {
-    setDetailLoading(true);
-    setChildPage(1);
-    try {
-      const body = await run({ operation: 'topic-detail' });
-      if (body) {
-        if (body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
-          // 2026-11-30 同款回落：Topic 位置只记 Nacos（mse-*）时，云实例上查不到，
-          // 但自建 RocketMQ 集群有路由/配置/订阅组——按同一命名空间回落元信息面板。
-          const fallback = await loadSelfHostedTopic();
-          if (fallback) {
-            setError(null);
-            setHint(null);
-            setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
-            setLastAt(new Date().toLocaleTimeString());
-            setDetail(fallback);
-            return;
-          }
-        }
-        setDetail(body);
-      }
-    } finally {
-      setDetailLoading(false);
-    }
-  }, [run, loadSelfHostedTopic]);
-
   /**
    * Topic 的自建集群回落（2026-11-30）：云实例上无承载时，用同一 Nacos 命名空间的
    * 只读 admin 面板（topic 元信息 + 路由 + 关联消费组）填卡片，不再只报「未定位到」。
@@ -629,6 +603,32 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       return null;
     }
   }, [resourceKey, environment]);
+
+  const loadTopicDetail = useCallback(async () => {
+    setDetailLoading(true);
+    setChildPage(1);
+    try {
+      const body = await run({ operation: 'topic-detail' });
+      if (body) {
+        if (body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+          // 2026-11-30 同款回落：Topic 位置只记 Nacos（mse-*）时，云实例上查不到，
+          // 但自建 RocketMQ 集群有路由/配置/订阅组——按同一命名空间回落元信息面板。
+          const fallback = await loadSelfHostedTopic();
+          if (fallback) {
+            setError(null);
+            setHint(null);
+            setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+            setLastAt(new Date().toLocaleTimeString());
+            setDetail(fallback);
+            return;
+          }
+        }
+        setDetail(body);
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [run, loadSelfHostedTopic]);
 
   const loadGroupDetail = useCallback(async (group: string) => {
     setDetailLoading(true);
