@@ -298,9 +298,14 @@ public class InfrastructureResourceScanCoordinator {
                     source, requested, attemptedAt, token, operation, observer,
                     bypassReuseCaches);
             int resourceCount = batch.getResources().size();
-            // 2.0.177：摘要跳过对「手动/陈旧刷新」同样生效——它们只绕过**批次复用**（必须真读中间件），
+            // 2.0.177：摘要跳过对「陈旧刷新」生效——它们只绕过**批次复用**（必须真读中间件），
             // 不应绕过「目录没变就不重写」。否则每轮 20 个测试源仍在整批 upsert，宿主 PG 持续被打爆。
-            if (skippedByDigest(source, batch)) {
+            //
+            // 2026-11-30 生产缺口：**用户手动刷新**必须强制 reconcile。实测：扫描规则修正后
+            // （剔除内部 schema/占位符队列），本批资源集合与上轮摘要完全相同 → 走 SKIPPED_UNCHANGED
+            // → 既不写新行也不标记旧行失活，脏行永久留在目录里（点刷新等于什么都没发生）。
+            // 口径差异：手动刷新是「让目录与这一次真实枚举对齐」，必须跑 missing→失活。
+            if (!bypassReuseCaches && skippedByDigest(source, batch)) {
                 observer.accept(new InfrastructureScanProgress(
                         "RECONCILE_CATALOG", "SKIPPED_UNCHANGED", resourceCount, resourceCount));
                 touchScanSuccessWithoutRewrite(source, batch, attemptedAt);
