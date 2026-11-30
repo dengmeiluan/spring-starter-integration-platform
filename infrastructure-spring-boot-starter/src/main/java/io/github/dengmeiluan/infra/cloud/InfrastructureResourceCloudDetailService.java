@@ -277,7 +277,6 @@ public class InfrastructureResourceCloudDetailService {
                     rows.add(row);
                 }
                 Map<String, Object> info = new LinkedHashMap<String, Object>();
-                putIfPresent(info, "ConsumerGroup", first.get("Group"));
                 putIfPresent(info, "state", first.get("State"));
                 putIfPresent(info, "protocol", first.get("Protocol"));
                 putIfPresent(info, "memberCount", rows.size());

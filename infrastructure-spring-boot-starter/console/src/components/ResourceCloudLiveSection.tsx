@@ -80,12 +80,18 @@ const FIELD_LABELS: Record<string, string> = {
   MessageHeapCount: '堆积消息数', MessageRateIn: '入队速率', MessageRateOut: '出队速率',
   Durable: '持久化', AutoDelete: '自动删除', Exclusive: '独占', Policy: '策略',
   VirtualHost: 'VHost', RequestId: '',
+  state: '消费组状态', protocol: '分配策略', memberCount: '在线客户端数',
+  TotalTopic: '订阅 Topic 数', TotalPartition: '分区总数',
 };
 
 const ENUM_TEXT: Record<string, string> = {
   FIFO: '顺序消息', NORMAL: '普通消息', DELAY: '延时消息', TRANSACTION: '事务消息',
   PUSH: '推送（PUSH）', PULL: '拉取（PULL）',
   CLUSTERING: '集群消费', BROADCASTING: '广播消费',
+  Stable: '稳定（Stable）', Dead: '无成员（Dead）',
+  Empty: '空闲（Empty）', PreparingRebalance: '重平衡中（Preparing）',
+  range: '按范围（range）', roundrobin: '轮询（roundrobin）',
+  cooperative_sticky: '协作粘性（cooperative-sticky）',
   true: '是', false: '否',
 };
 
