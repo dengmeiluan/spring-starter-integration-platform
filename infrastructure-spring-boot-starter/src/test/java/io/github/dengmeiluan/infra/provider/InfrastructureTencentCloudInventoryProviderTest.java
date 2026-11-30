@@ -152,6 +152,39 @@ class InfrastructureTencentCloudInventoryProviderTest {
     }
 
     @Test
+    void ckafkaTopicDetailDrillsIntoResultTopicList() {
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        Map<String, Object> topic = new LinkedHashMap<String, Object>();
+        topic.put("TopicName", "datasync_plus-bond_price_china_bond_valuation_2026_09");
+        topic.put("PartitionNum", 10);
+        topic.put("ReplicaNum", 2);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("TotalCount", 1);
+        result.put("TopicList", Collections.singletonList(topic));
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("Result", result);
+        response.put("RequestId", "r");
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("Response", response);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("available", Boolean.TRUE);
+        out.put("result", body);
+        when(cloud.query(eq("tencent"), eq("CKAFKA"), eq("topic-detail"), anyMap()))
+                .thenReturn(out);
+
+        InfrastructureTencentCloudReader reader = new InfrastructureTencentCloudReader(cloud);
+        java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found =
+                reader.findKafkaTopic("prod", "ap-shanghai", "ckafka-dvmw4vrg",
+                        "datasync_plus-bond_price_china_bond_valuation_2026_09");
+        // 2026-11-30 生产：面板只剩 RequestId，根因是 Result 下 TopicList[] 未下钻。
+        assertTrue(found.isPresent());
+        assertEquals("datasync_plus-bond_price_china_bond_valuation_2026_09",
+                found.get().getName());
+        assertEquals("10", found.get().getAttributes().get("PartitionNum"));
+        assertEquals("2", found.get().getAttributes().get("ReplicaNum"));
+    }
+
+    @Test
     void wildcardRegistrationAllowsEveryTencentInstance() {
         // 与 ALIYUN 同语义：instance-ids 空 = 全部实例（生产配置即空）。
         InfrastructureModuleProperties properties = props();

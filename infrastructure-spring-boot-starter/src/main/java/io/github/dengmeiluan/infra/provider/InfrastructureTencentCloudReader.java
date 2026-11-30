@@ -210,11 +210,37 @@ public class InfrastructureTencentCloudReader {
         if (data == null || data.isMissingNode() || data.isNull()) {
             return Optional.empty();
         }
+        data = pickDetailItem(product, operation, data, paramValue, nameField);
         String name = text(data, nameField);
         if (name == null || name.isEmpty()) {
             name = paramValue;
         }
         return Optional.of(new CloudNamedResource(name, scalarAttributes(data, nameField)));
+    }
+
+    /**
+     * CKafka 单资源详情的外层是 {@code Result.TopicList[]}（topic）或
+     * {@code Result.GroupList[]/TopicList[]}（消费组）。此前直接对 Result 取标量，
+     * 面板只剩 RequestId（2026-11-30 生产实测）。这里下钻到匹配元素；找不到时退回原节点。
+     */
+    private static JsonNode pickDetailItem(String product, String operation, JsonNode data,
+                                           String wanted, String nameField) {
+        if (!"CKAFKA".equals(product)) {
+            return data;
+        }
+        for (String arrayName : new String[]{"TopicList", "GroupList"}) {
+            JsonNode list = data.path(arrayName);
+            if (!list.isArray() || list.size() == 0) {
+                continue;
+            }
+            for (JsonNode item : list) {
+                if (wanted != null && wanted.equals(text(item, nameField))) {
+                    return item;
+                }
+            }
+            return list.get(0);
+        }
+        return data;
     }
 
     /** 云查询外层 result 是 {@code {RequestId, Response:{...}}}。 */

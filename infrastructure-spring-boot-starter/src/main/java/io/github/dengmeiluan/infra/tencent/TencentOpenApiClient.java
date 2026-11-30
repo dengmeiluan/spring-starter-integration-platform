@@ -155,9 +155,11 @@ public final class TencentOpenApiClient {
                 + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
     }
 
+    /** CKafka 单 topic 详情：官方 DescribeTopicDetail 的过滤参数是 SearchWord，不是 TopicName
+     * （2026-11-30 生产实测 TopicName 回 UnknownParameter）。Limit=1 精确命中。 */
     public String describeCkafkaTopicDetail(String instanceId, String topicName) throws IOException {
         return call("DescribeTopicDetail", "{\"InstanceId\":\"" + escape(instanceId) + "\""
-                + ",\"TopicName\":\"" + escape(topicName) + "\"}");
+                + ",\"SearchWord\":\"" + escape(topicName) + "\",\"Limit\":1,\"Offset\":0}");
     }
 
     public String call(String action, String payloadJson) throws IOException {
