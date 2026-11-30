@@ -55,7 +55,7 @@ public class McpToolRegistry {
                         + "cloud-api（只读，2026-11-27）云 OpenAPI 兜底取证：控制台/直连不可达时用厂商"
                         + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
-                        + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag 深查)、AMQP(instances/virtual-hosts/queues)、"
+                        + "aliyun: ROCKETMQ5/ONS(instances/topics/consumer-groups，另有 topic-detail/consumer-detail/consumer-lag 深查)、AMQP(instances/virtual-hosts/queues/queue-metrics 云监控指标)、"
                         + "ALIKAFKA(instances/topics/consumer-groups)，ONS/ALIKAFKA 另有 topic-detail（带 topic）回分区/队列数、"
                         + "consumer-detail（带 groupId）回在线状态/堆积量；consumer-lag（带 groupId，可带 topic）统一回实时位点；"
                         + "VERVERICA(Flink 工作空间 deployments/jobs，另有 deployment-detail/job-detail；需 workspace，可带 namespace/deploymentId/jobId)、"
@@ -685,7 +685,7 @@ public class McpToolRegistry {
                 "连接 id（get / related / verification-history / redis-key-probe 必填）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
-                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers|deployments|jobs|deployment-detail|job-detail"));
+                "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers|deployments|jobs|deployment-detail|job-detail|queue-metrics"));
         properties.put("provider", property("string", "cloud-api 提供商：aliyun|tencent"));
         properties.put("product", property("string", "cloud-api 产品：ROCKETMQ5|ONS|AMQP|ALIKAFKA|VERVERICA|TROCKET|CKAFKA|TRABBIT"));
         properties.put("workspace", property("string", "Ververica 工作空间名（VERVERICA 的 deployments/jobs/详情必填）"));
@@ -696,7 +696,7 @@ public class McpToolRegistry {
         properties.put("groupId", property("string", "消费组 id 过滤（ONS/ALIKAFKA 的 consumer-groups 可选）"));
         properties.put("region", property("string", "云地域，如 cn-shanghai / ap-shanghai（cloud-api 必填）"));
         properties.put("instanceId", property("string", "云实例 id（cloud-api 部分操作必填）"));
-        properties.put("virtualHost", property("string", "AMQP 虚拟主机（queues 可选）"));
+        properties.put("virtualHost", property("string", "AMQP 虚拟主机（queues / queue-metrics 可选，缺省 /）"));
         properties.put("limit", property("integer", "每页条数（cloud-api，默认 20，上限 200）"));
         properties.put("offset", property("integer", "偏移（cloud-api，默认 0）"));
         properties.put("environment", property("string", "凭据域选择：prod/prd→prod，其余→test"));
@@ -752,7 +752,7 @@ public class McpToolRegistry {
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         // 2026-11-27：cloud-detail 资源级实时参数（topic/groupId 由动作按需使用）。
         properties.put("operation", property("string",
-                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|consumers（缺省按资源类型自动：CONSUMER_GROUP→consumer-lag，QUEUE→queues，其余→topic-detail）"));
+                "cloud-detail 操作：topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|consumers|queue-metrics（缺省按资源类型自动：CONSUMER_GROUP→consumer-lag，QUEUE→queues，其余→topic-detail）"));
         properties.put("provider", property("string", "cloud-detail 厂商覆盖：aliyun|tencent（缺省按候选表逐个试）"));
         properties.put("product", property("string",
                 "cloud-detail 产品覆盖：ROCKETMQ5|ONS|ALIKAFKA|AMQP|VERVERICA|TROCKET|CKAFKA|TRABBIT（缺省随 provider 候选；AMQP/TRABBIT 用于 RabbitMQ 队列）"));

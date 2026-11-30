@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.404 AMQP 队列指标接入云监控 · 2026-11-30）
+
+- **E 项落地（实测生产 AK 具备 CMS 读权限）**：新增只读读路径 `queue-metrics`
+  （aliyun/AMQP）：STS `GetCallerIdentity` 取账号 ID + 云监控 `DescribeMetricList`
+  （`acs_amqp` 命名空间，`InstanceVhostQueueMessageAccum` / `InstanceVhostQueueConsumers`，
+  维度 userId/regionId/instanceId/vhostName）。实测不带 queueName 维度可一次返回该
+  vhost 下全部队列数据点，因此一次调用覆盖整页；后端按「每队列最新时间点」归并并缓存 30s。
+- **前端**：AMQP 队列卡在 `queues` 之后静默合并指标——消息数/消费者数两列不再留白；
+  取到即隐藏来源限制注记；CMS 失败/无数据时仍如实标注「本次未取到（不以 0 冒充）」。
+  腾讯 TRABBIT 保持 DescribeRabbitMQQueues 的 MessageHeapCount/ConsumersNumber 不变。
+- **MCP**：`cloud-api` / `cloud-detail` 操作面新增 `queue-metrics`（注册表描述与
+  `docs/MCP.md` 同步；REST 与 MCP 同一条 service 链）。
+- 测试：后端单测 2 条（最新时间点归并/跳过空 queueName）；前端契约 3 条
+  （调用、按队列名合并、失败文案）。控制台 **2686 pass / 0 fail / 1 skip（2687）**。
+
 ### 修复（2.0.403 AMQP 队列指标来源限制注记 · 2026-11-30）
 
 - **E 项评估（当轮实测取证）**：阿里云 AMQP `ListQueues`（cn-shanghai

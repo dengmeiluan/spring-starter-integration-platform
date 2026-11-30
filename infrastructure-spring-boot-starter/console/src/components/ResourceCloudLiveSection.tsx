@@ -203,6 +203,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const [lastAt, setLastAt] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const [childPage, setChildPage] = useState(1);
+  /** AMQP 队列指标（CloudMonitor）取数状态：idle/loading/ok/miss（2026-11-30 E 项）。 */
+  const [queueMetricState, setQueueMetricState] = useState<'idle' | 'loading' | 'ok' | 'miss'>('idle');
 
   /* 2026-11-30 用户实报「表格无法拖动」（表头拖拽变成选字）：实时卡三族表（队列/消费组/
      子表）从未接列宽拖拽——无手柄、无 data-resizable。统一收编与扫描状态子表同一套
@@ -288,9 +290,44 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [environment, resourceKey]);
 
+  /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
+  const loadQueueMetrics = useCallback(async (product: string) => {
+    if (product !== 'AMQP') {
+      return;
+    }
+    setQueueMetricState('loading');
+    try {
+      const payload = await fetchResourceCloudDetail(resourceKey, { environment, operation: 'queue-metrics' });
+      const body = payload as Record<string, unknown>;
+      const result = (body.result && typeof body.result === 'object')
+        ? body.result as Record<string, unknown> : null;
+      const metrics = (result && result.metrics && typeof result.metrics === 'object')
+        ? result.metrics as Record<string, Record<string, unknown>> : null;
+      if (body.code || !metrics) {
+        setQueueMetricState('miss');
+        return;
+      }
+      setQueueRows((prev) => prev.map((row) => {
+        const m = metrics[row.name];
+        if (!m) {
+          return row;
+        }
+        return {
+          ...row,
+          messages: m.messages != null ? String(m.messages) : row.messages,
+          consumers: m.consumers != null ? String(m.consumers) : row.consumers,
+        };
+      }));
+      setQueueMetricState('ok');
+    } catch {
+      setQueueMetricState('miss');
+    }
+  }, [environment, resourceKey]);
+
   const loadGroups = useCallback(async () => {
     setDetail(null);
     setDetailName(null);
+    setQueueMetricState('idle');
     if (isQueue) {
       const body = await run({ operation: 'queues' });
       if (!body) return;
@@ -306,6 +343,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           placeholder: raw ? looksLikeTemplate(raw) : false,
         };
       }).filter((r) => r.name !== '(未命名)'));
+      void loadQueueMetrics(String(body.product || '').toUpperCase());
       return;
     }
     const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
@@ -339,7 +377,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, isQueue, run]);
+  }, [isGroup, isQueue, run, loadQueueMetrics]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
@@ -546,9 +584,14 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       {/* 2026-11-30 E 项：AMQP（阿里云 RabbitMQ）ListQueues 只回元数据，不回消息数/消费者数
           （腾讯 TRABBIT 的 DescribeRabbitMQQueues 会回 MessageHeapCount/ConsumersNumber）。
           来源限制要写明，**不以 0 冒充**；CloudMonitor 指标接入见审计文档 E 项评估。 */}
-      {isQueue && queueRows.length > 0 && queueRows.every((r) => !r.messages && !r.consumers) ? (
+      {isQueue && queueRows.length > 0 && queueRows.every((r) => !r.messages && !r.consumers)
+        && queueMetricState !== 'ok' ? (
         <div className="infra-muted" data-note="amqp-queue-metrics-limited" style={{ marginTop: 6 }}>
-          消息数/消费者数：AMQP ListQueues 不返回该指标（来源限制）；CloudMonitor 指标未接入，不以 0 冒充。
+          {queueMetricState === 'loading'
+            ? '消息数/消费者数：正在读取 CloudMonitor 指标…'
+            : queueMetricState === 'miss'
+              ? '消息数/消费者数：CloudMonitor 指标本次未取到（不以 0 冒充）；可稍后刷新重试。'
+              : '消息数/消费者数：AMQP ListQueues 不返回该指标（来源限制）；CloudMonitor 指标未接入，不以 0 冒充。'}
         </div>
       ) : null}
 

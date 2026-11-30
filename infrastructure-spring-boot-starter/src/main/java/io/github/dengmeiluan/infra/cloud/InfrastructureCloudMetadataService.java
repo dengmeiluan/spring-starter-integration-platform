@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.cloud;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.aliyun.AliyunAmqpSdkClient;
+import io.github.dengmeiluan.infra.aliyun.AliyunCmsQueueMetricsClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunKafkaSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunOnsSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
@@ -92,6 +93,7 @@ public class InfrastructureCloudMetadataService {
         // 否则用户配置完凭据才发现参数错了，两轮试错。
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
+                || "queue-metrics".equals(op)
                 || "topic-detail".equals(op) || "consumer-detail".equals(op)
                 || "consumer-lag".equals(op) || "consumer-members".equals(op);
         if (needsInstance) {
@@ -195,6 +197,12 @@ public class InfrastructureCloudMetadataService {
                 // 2026-11-28 生产实测：AMQP ListQueues 强制要求 VirtualHost（缺 = MissingVirtualHost），
                 // 而资源级 cloud-detail 只有实例与队列名、没有 vhost 入参——默认 "/"（AMQP 的默认 vhost）。
                 if ("queues".equals(operation)) return parse(client.listQueues(id, vhostOrDefault(virtualHost), limit, nextToken));
+                // 2026-11-30 E 项：队列指标走云监控（ListQueues 不回消息数/消费者数）
+                if ("queue-metrics".equals(operation)) {
+                    return new AliyunCmsQueueMetricsClient(credential.getAccessKeyId(),
+                            credential.getAccessKeySecret(), objectMapper)
+                            .queueMetrics(region, id, vhostOrDefault(virtualHost), 15);
+                }
                 // 2026-11-29：ListExchanges 是官方只读接口（SDK ListExchangesRequest），
                 // 此前「云 OpenAPI 无交换机读接口」的判断有误——交换机名单可入库。
                 if ("exchanges".equals(operation)) return parse(client.listExchanges(id, vhostOrDefault(virtualHost), limit, nextToken));
