@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Segmented, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
-import { fetchResourceCloudDetail, type ResourceCloudDetailParams } from '../api/infrastructure';
+import { fetchResourceCloudDetail, getInfrastructureResourcePanels, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
 import { ConsolePager } from './console/tableKit';
 import { useColumnWidths } from '../hooks/useColumnWidths';
@@ -396,6 +396,57 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [environment, resourceKey, chosenLocation]);
 
+  /**
+   * 云上无承载时的自建 RocketMQ 回落（2026-11-30）：位置只记 Nacos（mse-*）的组，
+   * 云 MQ 实例上查不到（生产 50 样本 0 命中），但自建集群的只读 admin 面板有在线客户端。
+   * 与元信息面板同一条服务链（detail-panels → DefaultMQAdminExt，只读、TTL 缓存）。
+   */
+  const loadSelfHostedGroup = useCallback(async (
+    groupId: string,
+  ): Promise<Record<string, unknown> | null> => {
+    if (!groupId) return null;
+    try {
+      const panels = await getInfrastructureResourcePanels(resourceKey, environment);
+      const sections = (panels?.sections || []).filter(Boolean);
+      const sectionOf = (key: string) => sections.find((s) => s.key === key);
+      const connections = sectionOf('connections');
+      const members = (connections?.rows || []).map((row) => ({
+        ClientAddr: row?.[0] || '', ClientId: row?.[1] || '',
+        Version: row?.[2] || '', Language: row?.[3] || '',
+      })).filter((row) => row.ClientAddr);
+      const topics = sectionOf('topics');
+      const columns = (topics?.columns || []) as string[];
+      const columnIndex = (name: string) => columns.findIndex((c) => String(c).includes(name));
+      const topicLag = (topics?.rows || []).map((row) => ({
+        TopicName: row?.[columnIndex('Topic')] || row?.[0] || '',
+        QueueNum: row?.[columnIndex('队列')] ?? row?.[1] ?? '',
+        ConsumerLag: row?.[columnIndex('堆积')] ?? row?.[2] ?? '',
+        LastUpdateTime: row?.[columnIndex('时间')] ?? row?.[2] ?? '',
+      })).filter((row) => row.TopicName);
+      const group = sectionOf('group');
+      const groupInfo: Record<string, unknown> = {};
+      (group?.entries || []).forEach((entry) => {
+        if (entry?.label) groupInfo[entry.label] = entry.value;
+      });
+      if (!members.length && !topicLag.length && !Object.keys(groupInfo).length) return null;
+      return {
+        available: true,
+        product: 'SELF_HOSTED',
+        groupId,
+        location: { providerType: 'NACOS', resolvedBy: 'self-hosted-admin' },
+        view: {
+          ...(Object.keys(groupInfo).length ? { groupInfo } : {}),
+          ...(topicLag.length ? { topicLag } : {}),
+          members,
+          membersSource: 'self-hosted-admin',
+          membersNote: '云实例上无此组的承载位置：已按 Nacos 命名空间从自建 RocketMQ 集群读取在线客户端',
+        },
+      };
+    } catch {
+      return null;
+    }
+  }, [resourceKey, environment]);
+
   const loadGroups = useCallback(async () => {
     setDetail(null);
     setDetailName(null);
@@ -420,6 +471,22 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
     const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
     if (!body) return;
+    if (isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+      // 2026-11-30 用户实报「怎么会没实例呢」：这类组的位置只记 Nacos（mse-*），
+      // 云 MQ 实例上确实没有承载（生产 50 样本 0 命中）——但自建 RocketMQ 集群里有，
+      // 元信息面板（DefaultMQAdminExt 只读）能列出在线客户端。按同一 Nacos 命名空间
+      // 回落自建集群，接到实时卡，不再只给一句「未定位到」。
+      const fallback = await loadSelfHostedGroup(String(body.groupId || ''));
+      if (fallback) {
+        setError(null);
+        setHint(null);
+        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+        setLastAt(new Date().toLocaleTimeString());
+        setDetail(fallback);
+        setDetailName(String(fallback.groupId || '') || null);
+        return;
+      }
+    }
     if (isGroup) {
       // 位点（consumer-lag）与在线客户端（consumer-members）是两个官方接口，
       // 并行取并在前端合并 view，避免为「客户端连接」再造第二个卡片。
@@ -496,7 +563,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, isQueue, run, loadQueueMetrics, chosenLocation, environment, resourceKey]);
+  }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, chosenLocation, environment, resourceKey]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);

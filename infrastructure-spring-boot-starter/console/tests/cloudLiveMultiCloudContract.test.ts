@@ -43,6 +43,14 @@ test('消费组必须展示消费者实例（IP）并在不可得时如实说明
   assert.match(source, /ClientAddr/, '成员表缺客户端地址列');
 });
 
+test('云上无承载时回落自建 RocketMQ 在线客户端（不把配置声明组当「没实例」）', () => {
+  assert.match(source, /body\.code === 'CLOUD_TOPIC_LOCATE_FAILED'[\s\S]{0,300}loadSelfHostedGroup/,
+    '云定位失败时未回落自建集群');
+  assert.match(source, /getInfrastructureResourcePanels/, '回落未走既有 detail-panels 只读链');
+  assert.match(source, /sectionOf\('connections'\)/, '未取「在线消费实例」段');
+  assert.match(source, /self-hosted-admin/, '成员来源未如实标注');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');

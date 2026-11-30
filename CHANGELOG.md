@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 新增（2.0.416 云上无承载时回落自建 RocketMQ 在线客户端 · 2026-11-30）
+
+- 生产实报的 mse-only 组（位置只记 Nacos `mse-*`）在云 MQ 实例上确实没有承载——50 个样本
+  0 命中（旧反查曾拿同名 Kafka 组顶替，直查 `consumerProgress:null`）。但这些组在自建
+  RocketMQ 集群里有真实消费者：元信息面板（`detail-panels` → `DefaultMQAdminExt` 只读，
+  按 Nacos 命名空间解析 namesrv/ACL）实测返回 16 个在线客户端 IP。
+- 实时卡：云定位返回 `CLOUD_TOPIC_LOCATE_FAILED` 时，按同一环境回落 `detail-panels`，
+  把「在线消费实例」「订阅 Topic」「队列位点」并入卡片（`membersSource=self-hosted-admin`，
+  注记「已按 Nacos 命名空间从自建 RocketMQ 集群读取」），不再只给一句「未定位到」。
+- 测试：控制台契约 +1（回落链与来源标注）；控制台 2694/0（2693 pass/1 skip）、typecheck 0。
+
 ### 修复（2.0.415 环境以实例名为准：uat2-*/qa2-* 被登记 prod 时不再取不到 · 2026-11-30）
 
 - 生产实报：uat 消费组的位置只有 `rmq-4zpzjzpoe`（实例名 `uat2-rmq-5-tx`），来源把它登记成
