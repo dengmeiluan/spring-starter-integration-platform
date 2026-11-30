@@ -35,6 +35,25 @@ class CloudCoordResolutionTest {
     }
 
     @Test
+    void environmentConflictFallsBackToInstanceNameEvidence() {
+        // 2026-11-30 生产实报：uat2-rmq-5-tx 被来源登记为 prod；uat 用户按登记环境
+        // 取不到自己的位置。实例名是第一手环境证据——请求 uat 时应采用它，
+        // 而请求 qa 时不得采用（实例名判定 uat）。
+        InfrastructureResourceLocationVO vo = new InfrastructureResourceLocationVO(
+                "rk", "prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.TENCENT, null,
+                null, "ap-shanghai", "rmq-4zpzjzpoe", "uat2-rmq-5-tx", null, null, null,
+                null, null, null, null);
+        java.util.List<InfrastructureResourceLocationVO> single = java.util.Arrays.asList(vo);
+        InfrastructureResourceLocationVO picked =
+                InfrastructureResourceCloudDetailService.pickLocation(single, "uat");
+        org.junit.Assert.assertNotNull("请求 uat 时必须按实例名采用 uat2-* 位置", picked);
+        org.junit.Assert.assertNull("请求 qa 时不得采用 uat2-* 位置",
+                InfrastructureResourceCloudDetailService.pickLocation(single, "qa"));
+        org.junit.Assert.assertNull("请求 prod 时不得采用 uat2-* 位置（登记环境冲突，实例名优先）",
+                InfrastructureResourceCloudDetailService.pickLocation(single, "prod"));
+    }
+
+    @Test
     void configCenterInstanceFallsBackToCarrier() {
         InfrastructureResourceLocationVO vo = loc("mse-5ac47200", "cn-hangzhou",
                 carrier("amqp-cn-zvp2ct6pk004", "cn-shanghai"));

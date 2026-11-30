@@ -1155,7 +1155,22 @@ public class InfrastructureResourceCloudDetailService {
             if (blank(location.getInstanceId()) || blank(location.getRegionId())) {
                 continue;
             }
-            if (blank(environment) || environment.equalsIgnoreCase(location.getEnvironment())) {
+            if (blank(environment)) {
+                envMatching.add(location);
+                continue;
+            }
+            // 2026-11-30 用户裁决：来源侧把 uat2-*/qa2-* 实例登记成 prod（生产实报）。
+            // 实例名是第一手环境证据——登记环境与请求一致、但实例名判定为别的环境时，
+            // 以实例名判定的环境为准；只有登记与实例名都不指向请求环境才排除。
+            String hint = environmentHintOf(location.getInstanceName());
+            String requested = normalizeEnvironment(environment);
+            if (hint != null) {
+                if (hint.equalsIgnoreCase(requested)) {
+                    envMatching.add(location);
+                }
+                continue;
+            }
+            if (environment.equalsIgnoreCase(location.getEnvironment())) {
                 envMatching.add(location);
             }
         }

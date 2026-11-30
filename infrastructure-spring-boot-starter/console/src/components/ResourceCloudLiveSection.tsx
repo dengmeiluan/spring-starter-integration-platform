@@ -328,10 +328,17 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     if (!env || !name.trim()) {
       return false;
     }
-    if (env === 'prod' || env === 'prd' || env === 'production') {
-      return /(uat|(?<![a-z])qa(?![a-z])|test|(?<![a-z])dev(?![a-z])|sit)/.test(name);
+    // 2026-11-30：只看实例名。physicalResourceName 是组/主题名，业务词里的 qa/test
+    // 会误报冲突（生产实测：onshore..._group 被判冲突）；且已按请求环境选中候选时
+    // 不再重复警示——后端已按实例名采用位置并在 location 标 environmentConflict。
+    const quoted = String(candidate.instanceName || '').toLowerCase();
+    if (!quoted.trim()) {
+      return false;
     }
-    return /(prd|prod)/.test(name);
+    if (env === 'prod' || env === 'prd' || env === 'production') {
+      return /(uat|(?<![a-z])qa(?![a-z])|test|(?<![a-z])dev(?![a-z])|sit)/.test(quoted);
+    }
+    return /(prd|prod)/.test(quoted);
   };
   const providerLabelOf = (provider: string): string => (
     provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
