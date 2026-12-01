@@ -670,13 +670,21 @@ export interface InfrastructureConnectionRelatedResource {
   locationCount: number;
 }
 
+/** P0-1 反查回包（2026-12-01 有界化）：total=聚合后总行数，rows≤limit，truncated=被截断。 */
+export interface InfrastructureConnectionRelatedResourcesPage {
+  total: number;
+  truncated: boolean;
+  rows: InfrastructureConnectionRelatedResource[];
+}
+
 /** P0-1：该连接同源坐标下的活跃资源行（三态语义见上方契约块）。 */
 export function fetchConnectionRelatedResources(
   connectionId: string,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; limit?: number },
 ) {
-  return request.get<unknown, InfrastructureConnectionRelatedResource[] | null>(
-    `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-resources`,
+  const limit = options?.limit ?? 200;
+  return request.get<unknown, InfrastructureConnectionRelatedResourcesPage | null>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-resources?limit=${limit}`,
     { signal: options?.signal ?? currentNavigationSignal(), suppressGlobalError: true },
   );
 }

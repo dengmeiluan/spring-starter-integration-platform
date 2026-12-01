@@ -170,7 +170,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto; /* K12 列宽默认值声明点（var() 守卫要求）；inline 拖拽值同元素更高会盖过，须与轨道回退、CC_COL_DEFAULT_WIDTHS 同步 */ --cc-col-w-2: 160px; --cc-col-w-3: 176px; --cc-col-w-4: 84px; --cc-col-w-5: 150px;
+  overflow-y: auto; /* K12 列宽默认值声明点（var() 守卫要求）；inline 拖拽值同元素更高会盖过，须与轨道回退、CC_COL_DEFAULT_WIDTHS 同步 */ --cc-col-w-2: 150px; --cc-col-w-3: 190px; --cc-col-w-4: 100px; --cc-col-w-5: 132px;
 }
 
 /* 扁平语言 v2（2026-11-17）：上一版这里写着「极细分隔线，不用斑马纹——读起来像
@@ -188,7 +188,7 @@
 .config-center-row {
   display: grid;
   /* 2026-11-21 写侧闭环：第四轨=最近变更（RelativeTime + md5 短码，数据面没给时空缺） */
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-5, 150px);
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 190px) var(--cc-col-w-5, 132px);
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
@@ -210,7 +210,10 @@
      ——WCAG 1.4.4 判例（2026-11-25）。76+72+64+gaps 仍放得下。 */
   /* 2026-11-26：76px 轨装不下 11px 等宽的 PROPERTIES（实测 94px），「PRO…」是硬裁。
      列表端点恒不返回 sizeBytes（生产同形），把省下的宽度给格式胶囊与 public 签。 */
-  grid-template-columns: minmax(0, 96px) minmax(0, 64px) minmax(0, 1fr);
+  /* 2026-12-01：格式列的总宽受外层轨（--cc-col-w-3=160）约束，112+60 反把它挤爆
+     （「PROPERT…」再现）。按实测内容宽分配：PROPERTIES 11px 等宽 ~66px + 胶囊内衬 12
+     → 88px 足够；签档 52px；余下给字符数。 */
+  grid-template-columns: minmax(0, 104px) minmax(0, 56px) minmax(0, 1fr);
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -241,7 +244,7 @@
   z-index: 1;
   background: var(--qh-panel-bg);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-5, 150px) var(--cc-col-w-4, 84px);
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 190px) var(--cc-col-w-5, 132px) var(--cc-col-w-4, 100px);
   gap: 12px;
   padding: 2px 10px 6px;
   /* 视觉审计（2026-11-19 实拍）：无下缘时列头与首行之间只有空白，"列头感"弱。
@@ -486,7 +489,7 @@
 }
 
 .config-center-row-diff {
-  flex: 0 0 var(--cc-col-w-4, 84px);
+  flex: 0 0 var(--cc-col-w-4, 100px);
   align-self: center;
   padding: 2px 0;
   border: 0;
@@ -507,7 +510,9 @@
    padding 使其逃逸容器 stretch。组头语境覆盖为 stretch + 垂直 padding 8px（与折叠钮同值）拉齐
    行高；行内（row-wrap）的 row-diff 不在作用域，保持行内轻钮档。row-wrap 内 dropdown vs
    row-diff 的 18.2px 差是主控件 vs 行内轻钮的层级语言，保留不动（豁免记档）。 */
-.config-center-group-head .config-center-row-diff { align-self: stretch; padding: 8px 0; }
+/* 2026-12-01：组头两个降组入口此前共用行内那条 100px 尾轨 → 「整组对比…」「环境矩阵…」
+   都被裁成省略号（截图实报）。组头语境改为各自吃内容宽，不再受行轨约束。 */
+.config-center-group-head .config-center-row-diff { align-self: stretch; padding: 8px var(--infra-space-2); flex: 0 0 auto; width: auto; white-space: nowrap; }
 
 /* 并排对比：左右各自一列行号 + 内容 */
 .config-center-diff {

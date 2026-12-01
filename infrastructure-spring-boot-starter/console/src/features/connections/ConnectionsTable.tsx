@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Skeleton, Space, Table, Tooltip, Typography } from 'antd';
+import { Button, Skeleton, Space, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { ApiOutlined, ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { RowNavKey } from '../table-align/rowNav';
@@ -17,6 +17,7 @@ import SemanticTag from '../../components/SemanticTag';
 import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
 import { formatDateTime } from '../../utils/datetime';
 import { useTableWindowSync } from '../../hooks/useTableWindowSync';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
 import { hitRowDataAttr } from '../../hooks/useTableFind';
 import { calculateWindowSpacers, type WindowedRenderView } from '../windowedTable';
 import { mapMeasureRowKey } from '../../utils/measureRowChildren';
@@ -101,6 +102,11 @@ export interface ConnectionsTableProps {
   onRefreshSources?: () => void;
   refreshSourcesDisabled?: boolean;
   refreshSourcesHint?: string | null;
+  /* 2026-12-01 统一表格引擎接线：列宽提交/复位与列头右键菜单由页面单口提供
+     （偏好空间让位在页面侧，宽度单一事实源仍是 tablePrefs）。 */
+  onWidthsChange: (widths: Record<string, number>) => void;
+  onWidthReset: (key: string) => void;
+  onHeaderContextMenu: (target: { x: number; y: number; colKey: string }) => void;
 }
 
 export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
@@ -108,6 +114,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
     columns, dataSource, rowSelection, density, scrollHostRef, refetching,
     hitCurrentRow, sortLabel, headerExtra, findRowState, listLoadedOnce, listLoadFailed, loading,
     emptyState, keyword, selectionCount,
+    onWidthsChange, onWidthReset, onHeaderContextMenu,
   } = props;
   const isEmpty = dataSource.length === 0;
 
@@ -346,7 +353,22 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   })();
 
   return (
-    <Table<InfrastructureConnectionVO>
+    <ConsoleTableSurface<InfrastructureConnectionVO>
+      tableId="connections"
+      // 2026-12-01：列宽偏好由页面 tablePrefs 托管（widthsFromColumns），引擎只补
+      // 手柄/列序锚/整格拖拽/键盘与列头右键菜单——不再由列工厂各造一套。
+      widthsFromColumns
+      hostRendersTitle
+      minColumnWidth={40}
+      maxColumnWidth={1200}
+      widths={{}}
+      onWidthsChange={onWidthsChange}
+      onWidthReset={onWidthReset}
+      widthKeyOf={(key) => key}
+      onHeaderContextMenu={(key, event) => {
+        event.preventDefault();
+        onHeaderContextMenu({ x: event.clientX, y: event.clientY, colKey: key });
+      }}
       className={`infrastructure-table connection-density-${density}${refetching ? ' is-refetching' : ''}`}
       size="small"
       rowKey="connectionId"

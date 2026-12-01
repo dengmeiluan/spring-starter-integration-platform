@@ -35,7 +35,7 @@ export const DEFAULT_COLUMNS: ColumnDef[] = [
   // 顺序上也要排第一。Provider/产品退到身份之后，读一行先读「这是什么」再读「它从哪来」。
   // 2026-11-23 v3.2：252→248——1440 实测整表剩 4px 横滚（底部横条永远可见）；
   // 名称列吃 4px 差值是零信息损失（长名本来就有 tooltip）。
-  { key: 'name', title: '连接名', width: 248, visible: true, fixed: 'left' },
+  { key: 'name', title: '连接名', width: 240, visible: true, fixed: 'left' },
   { key: 'provider', title: '提供方', width: 108, visible: true },
   { key: 'product', title: '产品', width: 100, visible: true },
   { key: 'instance', title: '实例坐标', width: 164, visible: true },

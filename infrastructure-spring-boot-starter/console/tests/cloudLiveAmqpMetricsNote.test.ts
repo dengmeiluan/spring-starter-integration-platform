@@ -35,7 +35,9 @@ test('接入云监控 queue-metrics 并在取到后合并（2026-11-30 E）', ()
 });
 
 test('队列列仍绑定来源字段（不得硬编码 0）', () => {
-  assert.match(source, /dataIndex: 'messages'/, '消息数列必须绑定来源字段');
-  assert.match(source, /dataIndex: 'consumers'/, '消费者列必须绑定来源字段');
-  assert.doesNotMatch(source, /columns[\s\S]{0,400}messages[\s\S]{0,120}render:\s*\(\)\s*=>\s*0/, '不得把缺失指标渲染成 0');
+  // 2026-12-01 收编 ConsoleTable 后列值为声明式 render（缺省按行取值）：
+  // 判据仍是「列绑定 row.messages / row.consumers」，且不得把缺失渲染成 0。
+  assert.match(source, /sortValue: \(row\) => row\.messages/, '消息数列必须绑定来源字段');
+  assert.match(source, /sortValue: \(row\) => row\.consumers/, '消费者列必须绑定来源字段');
+  assert.doesNotMatch(source, /messages[\s\S]{0,120}render:\s*\(\)\s*=>\s*0/, '不得把缺失指标渲染成 0');
 });

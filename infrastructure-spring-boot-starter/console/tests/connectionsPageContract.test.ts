@@ -775,7 +775,10 @@ test('connection page keeps the 1280 by 720 workbench dense enough for an intern
   );
   // 首屏状态收敛为单行健康带，替代原 10 格 KPI 卡片网格（min-height:50px 卡片已随网格删除）。
   assert.match(styles, /\.infra-connection-health-band\s*{[^}]*flex:\s*0 0 auto;/);
-  assert.match(combinedSource, /<Table<InfrastructureConnectionVO>[\s\S]{0,260}size="small"/);
+  // 2026-12-01：连接表改由 ConsoleTableSurface 承载（同一引擎，size="small" 由引擎下发）。
+  assert.match(combinedSource, /<ConsoleTableSurface<InfrastructureConnectionVO>/);
+  const surface = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  assert.match(surface, /size="small"/, '统一引擎必须以 small 密度渲染（与 1280×720 视口口径一致）');
 });
 
 test('frozen selection status stays inline so the table keeps its viewport height', () => {
@@ -1782,13 +1785,12 @@ test('2.0.53 第三十轮：可疑点 7 透明化——策略阻断徽标自解�
   assert.ok(detailDrawerSource.includes('<Tooltip title={drawerStatusTooltip}'));
 });
 
-test('第三十二轮：列宽拖拽记忆——onHeaderCell 热区接线+widths 持久化+右缘判定', () => {
-  // 拖拽入口：列装配层 onHeaderCell 注入 data-resizable 标记与 mousedown 处理
-  assert.match(connectionColumnsSource, /'data-resizable': def\.key/);
-  assert.match(connectionColumnsSource, /onMouseDown: \(event: React\.MouseEvent<HTMLTableCellElement>\) => \{/);
-  assert.match(connectionColumnsSource, /startColumnResize\(event, def\.key, widthOf\(def, tablePrefs\.widths\)\)/);
-  // 2026-11-27 统一右侧让位拖拽：两个页面的 startColumnResize 都调用共享工具。
-  assert.match(source, /beginTableColumnResize\(\{ event, key, baseWidth, onCommit: applyColumnWidths \}\)/);
+test('第三十二轮：列宽拖拽记忆——引擎注入列序锚+widths 持久化+右缘判定', () => {
+  // 2026-12-01：列装配层不再持手势；统一引擎注入 data-resizable 并由页面提交偏好。
+  const surface = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  assert.match(surface, /'data-resizable': widthKey/, '引擎必须注入列序锚');
+  assert.match(surface, /beginTableColumnResize\(/, '引擎必须接共享右侧让位');
+  assert.match(source, /onWidthsChange=\{applyColumnWidths\}/, '页面必须把引擎提交并回偏好');
   const resizeUtil = readFileSync(new URL('../src/utils/tableColumnResize.ts', import.meta.url), 'utf8');
   assert.match(resizeUtil, /event\.clientX < rect\.right - 8/, '右缘 8px 热区判定在共享工具里');
   assert.match(resizeUtil, /col\.style\.width = `/, '实时跟随=直改 colgroup col 宽（零 React 重渲）');

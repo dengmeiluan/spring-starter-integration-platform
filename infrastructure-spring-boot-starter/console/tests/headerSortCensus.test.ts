@@ -12,7 +12,7 @@ import test from 'node:test';
  * null）、单源文案（sortCycleLabel）。任何新表只要写了 sorter 就逃不掉。
  */
 const SORTER_FILES = [
-  'components/ResourceDetailPanels.tsx',
+  'components/table/ConsoleTable.tsx',
   'features/connections/connectionColumnRenderers.tsx',
   'features/resource-locator/resourceColumns.tsx',
   'pages/ResourceLocatorPage.tsx',

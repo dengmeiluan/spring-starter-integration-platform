@@ -170,7 +170,7 @@ test('预览站的 mock 必须能收到 POST 请求体（否则搜索整条失�
   // 这类偏差不报错，只让"我验过了"变成假证据，所以必须钉住。
   const preview = readFileSync(new URL('../scripts/flat-preview.mjs', import.meta.url), 'utf8');
   assert.match(preview, /function api\(path, search, requestBody\)/, 'api() 没有接收请求体');
-  assert.match(preview, /const body = api\(path, search, requestBody\)/, '分发处没有把请求体传进去');
+  assert.match(preview, /const body = api\((?:apiPath|path), search, requestBody\)/, '分发处没有把请求体传进去');
   // 两个检索端点都必须用 requestBody 里的 keyword。
   // 2026-11-24：锚点钉**精确分支符号**而不是路径前缀——新增 `/connections/dbx-config`
   // 分支后，`indexOf('/infrastructure/connections')` 会先命中它，切片里没有 requestBody，

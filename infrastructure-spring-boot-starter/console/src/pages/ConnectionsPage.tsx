@@ -1,7 +1,6 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
 import { widthOf } from '../features/connections/connectionTablePrefs';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { firstSortDirection, type SortKind } from '../components/console/tableKit';
@@ -1455,16 +1454,6 @@ export default function ConnectionsPage() {
     applyTablePrefs({ ...tablePrefs, widths: merged });
   }, [applyTablePrefs, tablePrefs]);
 
-  const startColumnResize = useCallback((
-    event: React.MouseEvent<HTMLElement>,
-    key: string,
-    baseWidth: number,
-  ) => {
-    // 2026-11-27 统一「右侧让位」拖拽：用户实报向右拖却压左侧（1fr 数据列被压扁）。
-    // 拖拽期按 yieldResizeWidths 同步目标+右邻列宽，松手一次提交宽度 map。
-    beginTableColumnResize({ event, key, baseWidth, onCommit: applyColumnWidths });
-  }, [applyColumnWidths]);
-
   const toggleColumnVisibility = useCallback((visibleKeys: string[]) => {
     const visible = new Set(visibleKeys);
     applyTablePrefs({
@@ -2530,13 +2519,10 @@ export default function ConnectionsPage() {
       columnRenderers,
       tablePrefs,
       tableSort,
-      startColumnResize,
-      applyColumnWidth: applyColumnPreference,
       tableContentWidth,
-      setColMenu,
       compact: compactLayout,
     }),
-    [columnRenderers, tablePrefs, tableSort, startColumnResize, applyColumnPreference, tableContentWidth, setColMenu, compactLayout],
+    [columnRenderers, tablePrefs, tableSort, tableContentWidth, compactLayout],
   );
 
   /* R7+R9 列头键盘（在装配层 onHeaderCell 之上再包一层，不 hack DOM）：
@@ -3473,6 +3459,9 @@ export default function ConnectionsPage() {
 
       {connectionView === 'list' ? (
       <ConnectionTableRegion
+        onWidthsChange={applyColumnWidths}
+        onWidthReset={(key) => applyColumnPreference(key, DEFAULT_COLUMNS.find((c) => c.key === key)?.width ?? 120)}
+        onHeaderContextMenu={setColMenu}
         regionRef={tableRegionRef}
         loading={loading}
         listLoadedOnce={listLoadedOnce}

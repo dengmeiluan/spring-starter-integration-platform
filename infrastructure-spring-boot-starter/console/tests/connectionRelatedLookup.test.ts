@@ -31,7 +31,7 @@ test('同源①：related-resources/related-configs 两 fetcher 复用连接端�
     const at = api.indexOf(`export function ${fn}(`);
     assert.ok(at > 0, `找不到 ${fn}`);
     const body = api.slice(at, at + 700);
-    const urlNeedle = '`/infrastructure/connections/${encodeURIComponent(connectionId)}/' + tail + '`';
+    const urlNeedle = '`/infrastructure/connections/${encodeURIComponent(connectionId)}/' + tail;
     assert.ok(
       body.includes(urlNeedle),
       `${fn} 必须落在 /infrastructure/connections/{id}/${tail}（connectionId 编码防注入/斜杠穿越）`,
@@ -43,8 +43,13 @@ test('同源①：related-resources/related-configs 两 fetcher 复用连接端�
 test('同源②：null 契约写进返回类型——null=反查不可得（不是「没有」）', () => {
   assert.match(
     api,
-    /request\.get<unknown, InfrastructureConnectionRelatedResource\[\] \| null>/,
-    'related-resources 返回类型必须是 数组|null（null=反查不可得，与空集分立）',
+    /request\.get<unknown, InfrastructureConnectionRelatedResourcesPage \| null>/,
+    'related-resources 返回类型必须是 {total,rows,truncated}|null（2026-12-01 有界化：null=反查不可得，与空集分立）',
+  );
+  assert.match(
+    api,
+    /related-resources\?limit=\$\{limit\}/,
+    'related-resources 必须带 limit 查询参数（默认 200，避免单连接数万行整包回传）',
   );
   assert.match(
     api,
@@ -72,10 +77,14 @@ test('抽屉①：「同源资源」「同源配置」两折叠区接进 folds�
   for (const kind of ['resources', 'configs']) {
     assert.match(
       drawer,
-      new RegExp(`<ConnectionRelatedSection key=\\{selected\\.connectionId\\} kind="${kind}" connectionId=\\{selected\\.connectionId\\} onCount=\\{reportRelatedCount\\} />`),
+      new RegExp(`<ConnectionRelatedSection key=\\{selected\\.connectionId\\} kind="${kind}" connectionId=\\{selected\\.connectionId\\} onCount=\\{reportRelatedCount\\}`),
       `${kind} 节必须以 key=connectionId 挂载（换连接整节重挂，拉取态/行集不串台）`,
     );
   }
+  // 2026-12-01 有界化：截断时给「在资源中心查看全部」出口（不再全量渲染数千行）
+  assert.ok(drawer.includes('onOpenAll={selected ? () => openConnectionInResourceLocator(selected) : undefined}'),
+    'resources 节必须带 onOpenAll 出口（截断后能到资源中心看全量）');
+  assert.ok(drawer.includes('在资源中心查看全部'), '截断提示必须提供「在资源中心查看全部」按钮');
 });
 
 test('抽屉②：三态诚实——null「反查不可得」先于空态「确实没有」，两者文案分立', () => {

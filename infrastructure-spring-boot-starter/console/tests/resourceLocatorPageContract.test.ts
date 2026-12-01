@@ -1231,16 +1231,14 @@ test('UAT 一个失败一条出口：同一次检索失败只顶一条横幅', (
   assert.match(source, /className="infra-resource-stale-hint"/);
 });
 
-test('第三十三轮：资源页列宽拖拽上量——onHeaderCell 接线+widths 持久化+页域 CSS', () => {
-  // 与连接中心同构：列装配 widthOf 覆写 + onHeaderCell 工厂 + widths 进载荷
-  assert.match(source, /const resourceColumnResize = useCallback\(/);
-  // 深拆：列装配在 resourceColumns.tsx（widthOf 覆写/onHeaderCell 接线），断言读该模块源。
-  // 默认列宽合计 1330 < 1440 内容宽 1360：桌面整表一屏放下（此前 1580 永远横向滚、
-  // 「最近发现」默认不可见）；用户拖拽覆写仍走 tablePrefs.widths。
+test('第三十三轮：资源页列宽拖拽上量——引擎接线+widths 持久化+页域 CSS', () => {
+  // 2026-12-01：表头手势统一由 ConsoleTableSurface 注入（用户实报「造轮子」），
+  // 页面只保留偏好单口（applyColumnWidth→tablePrefs.widths）。
+  assert.match(source, /<ConsoleTableSurface<InfrastructureResourceGroupVO>/);
+  assert.match(source, /onWidthsChange=\{\(widths\) => \{/, '引擎提交需并入页面偏好');
+  // 深拆：列装配在 resourceColumns.tsx；默认列宽合计仍须一屏放下。
   assert.match(cols, /width: widthFor\('resourceName', 220\)/);
-  assert.match(cols, /onHeaderCell: \(\) => resourceColumnResize\('resourceType'/);
   assert.match(source, /widths: next\.widths,/);
-  assert.match(source, /startColumnResize\(event, key, baseWidth\)/);
   // 68 轮（2026-09-08 卡顿根治）：rc-virtual-list 每滚轮事件全量重渲 Body
   // （6×CPU 实测 p95 180ms）——替换为窗口化渲染（原生滚动+窗口切片+占位行），
   // 拖拽与窗口化并存前提不变。

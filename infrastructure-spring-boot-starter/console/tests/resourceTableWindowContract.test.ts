@@ -73,9 +73,16 @@ test('窗口同步 effect 仍在，且由 records.length 驱动', () => {
   const resizeUtil = readFileSync(new URL('../src/utils/tableColumnResize.ts', import.meta.url), 'utf8');
   assert.match(resizeUtil, /event\.clientX < rect\.right - 8/,
     '右缘判定阈值必须是 8px（与手柄几何配套）');
-  for (const [name, page] of [['连接表', connectionsPage], ['资源表', locatorPage]]) {
-    assert.match(page, /beginTableColumnResize\(/, `${name} 未接统一列宽拖拽工具`);
+  // 2026-12-01：两页的表头手势收进 ConsoleTableSurface（页面不再各自 beginTableColumnResize）。
+  const surface = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  assert.match(surface, /beginTableColumnResize\(/, '统一引擎未接右侧让位拖拽');
+  const connectionsTable = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/features/connections/ConnectionsTable.tsx'), 'utf8');
+  for (const [name, page] of [['连接表', connectionsTable], ['资源表', locatorPage]]) {
+    assert.match(page, /<ConsoleTableSurface</, `${name} 未走统一表格表面`);
+    assert.match(page, /onWidthsChange=/, `${name} 未把列宽提交回偏好`);
   }
+  assert.match(connectionsPage, /onWidthsChange=\{applyColumnWidths\}/, '连接页未把引擎提交接回偏好');
 }
 
 /*

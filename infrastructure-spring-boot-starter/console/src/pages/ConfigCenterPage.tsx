@@ -178,7 +178,9 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
  * （useCallback 依赖数组不吃每次渲染重建的字面量）。
  */
 const CC_COL_COUNT = 4;
-const CC_COL_DEFAULT_WIDTHS = [160, 176, 150, 84];
+/* 2026-12-01：对比列 84→100（真机 1440 下「环境对比」被裁半个字）；format 轨 160→190
+   （PROPERTIES 胶囊 104 + public 签 56），分组 160→150、最近变更 150→132 抵平。 */
+const CC_COL_DEFAULT_WIDTHS = [150, 190, 132, 100];
 const CC_COL_MIN_WIDTH = 96;
 const CC_COL_MAX_WIDTH = 480;
 const clampCcColWidth = (width: number) =>

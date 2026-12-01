@@ -24,6 +24,7 @@ import {
   fetchConnectionRelatedResources,
   type InfrastructureConnectionRelatedConfig,
   type InfrastructureConnectionRelatedResource,
+  type InfrastructureConnectionRelatedResourcesPage,
 } from '../../api/infrastructure';
 // useNavigate 非 React hook（shell/reactRouterShim 的纯工厂，0 参调用返回导航闭包）；
 // 别名去 use* 前缀避开 hooks lint。
@@ -396,7 +397,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
                   // 同源资源=「N 处」/同源配置=「N 份」（量词随行语义），未展开过为 '-'
                   //（懒加载没跑，'-' 是诚实占位不是 0；KPI F1 同判例）。
                   { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源{foldHint(relatedCounts.resources == null ? EMPTY_VALUE : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
-                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount} />
+                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount}
+                      onOpenAll={selected ? () => openConnectionInResourceLocator(selected) : undefined} />
                   ) },
                   { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}</span>), children: (
                     <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} onCount={reportRelatedCount} />
@@ -440,13 +442,15 @@ export function DetailDrawer(props: DetailDrawerProps) {
  * 同构拼装 + from=连接中心 + postMessage 双轨）；配置行 → buildConfigCenterUrl
  * cc-ns/cc-group/cc-kw=dataId + from=连接中心（CONNECTION_TO_CONFIG_FROM 单源常量）。
  */
-function ConnectionRelatedSection({ kind, connectionId, onCount }: {
+function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
   kind: 'resources' | 'configs';
   connectionId: string;
   /** 波15 W-B4：加载成功后向折叠头上报计数（null=复位）；父层只存数字不发请求。 */
   onCount?: (kind: 'resources' | 'configs', count: number | null) => void;
+  /** 截断时的「查看全部」出口（资源中心按连接上下文检索）——只传 kind=resources。 */
+  onOpenAll?: () => void;
 }): React.JSX.Element {
-  const [resources, setResources] = useState<InfrastructureConnectionRelatedResource[] | null>(null);
+  const [resources, setResources] = useState<InfrastructureConnectionRelatedResourcesPage | null>(null);
   const [configs, setConfigs] = useState<InfrastructureConnectionRelatedConfig[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
@@ -461,7 +465,7 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
     setLoading(true);
     setFailed(false);
     setUnavailable(false);
-    let result: InfrastructureConnectionRelatedResource[] | InfrastructureConnectionRelatedConfig[] | null;
+    let result: InfrastructureConnectionRelatedResourcesPage | InfrastructureConnectionRelatedConfig[] | null;
     try {
       result = kind === 'resources'
         ? await fetchConnectionRelatedResources(connectionId, { signal: controller.signal })
@@ -482,11 +486,15 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
       return;
     }
     if (kind === 'resources') {
-      setResources(result as InfrastructureConnectionRelatedResource[]);
+      const page = result as InfrastructureConnectionRelatedResourcesPage;
+      setResources(page);
+      // 折叠头计数用聚合总数（不是本页行数）——截断后仍显示「N 处」真值
+      onCount?.(kind, page.total);
     } else {
-      setConfigs(result as InfrastructureConnectionRelatedConfig[]);
+      const list = result as InfrastructureConnectionRelatedConfig[];
+      setConfigs(list);
+      onCount?.(kind, list.length);
     }
-    onCount?.(kind, result.length);
   }, [kind, connectionId, onCount]);
 
   useEffect(() => {
@@ -584,7 +592,8 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
   });
   const gridCellStyle: React.CSSProperties = { minWidth: 0, maxWidth: '100%', overflow: 'hidden', display: 'flex', justifyContent: 'flex-end' };
   if (kind === 'resources') {
-    const rows = resources ?? [];
+    const page = resources;
+    const rows = page?.rows ?? [];
     if (!rows.length) {
       return (
         <Alert
@@ -595,12 +604,21 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
         />
       );
     }
+    const total = page ? page.total : rows.length;
     return (
       <div aria-label="同源资源列表">
-        {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值） */}
+        {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值）。
+            2026-12-01 用户实报「点关联资源加载太多非常卡顿」：接口按 limit=200 截断，
+            这里如实给聚合总数并说明只显示前 N 条，其余走资源中心（不再全量渲染）。 */}
         <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
-          同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {rows.length} 条。行可点，跳资源中心按名称检索。
+          同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {total.toLocaleString()} 条
+          {page?.truncated ? `，此处只显示前 ${rows.length} 条（避免一次性渲染卡顿）` : ''}。行可点，跳资源中心按名称检索。
         </Typography.Text>
+        {page?.truncated ? (
+          <div style={{ padding: '0 8px 6px' }}>
+            <Button size="small" onClick={onOpenAll}>在资源中心查看全部</Button>
+          </div>
+        ) : null}
         {rows.map((row) => (
           <div key={row.resourceKey} style={rowStyle}>
             <button

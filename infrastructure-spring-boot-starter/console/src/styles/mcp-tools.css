@@ -225,6 +225,20 @@
 .mcp-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .mcp-actions-end { margin-left: auto; }
 
+/* ===== 三接入面：记录卡（2026-12-01 重构） =====
+   此前是 5 列网格，在 ~430px 主栏里每列 61–107px 且 white-space:normal，
+   机器值被逐词换行（实测行高 79px）。列轨不是数据形状——改为「标题 + 定义行」：
+   label 定宽左起、值右占满，机器值等宽并在任意点断行（URL/token 无自然词界）。 */
+.mcp-surface-list { display: flex; flex-direction: column; border-top: 1px solid var(--qh-border-secondary); }
+.mcp-surface-item { padding: 10px 2px; border-bottom: 1px solid var(--qh-border-secondary); }
+.mcp-surface-item:last-child { border-bottom: 0; }
+.mcp-surface-name { margin: 0 0 6px; font-size: var(--infra-font-size-strong); font-weight: 600; color: var(--qh-text); }
+.mcp-surface-fields { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px var(--infra-space-3); margin: 0; font-size: var(--infra-font-size-tag); align-items: baseline; }
+@media (max-width: 760px) { .mcp-surface-fields { grid-template-columns: minmax(0, 1fr); gap: 2px; } .mcp-surface-fields dt { margin-top: var(--infra-space-1); } }
+.mcp-surface-fields dt { color: var(--qh-text-tertiary); }
+.mcp-surface-fields dd { margin: 0; min-width: 0; color: var(--qh-text-secondary); overflow-wrap: anywhere; }
+.mcp-surface-fields dd.mcp-cell-mono { color: var(--qh-text); }
+
 /* ===== 表格原语：行线归零 + 斑马底承担分隔（F3） ===== */
 .mcp-table { display: flex; flex-direction: column; min-width: 0; }
 .mcp-table-row > [role='cell'], .mcp-table-row > [role='columnheader'] { min-width: 0; overflow-wrap: anywhere; }
@@ -273,7 +287,6 @@
 .mcp-table-row.is-head { font-weight: 600; letter-spacing: 0.02em; color: var(--qh-text-secondary); padding-bottom: 6px; }
 /* 斑马：整表渲染（DOM 奇偶稳定），色带不会随滚动窗口漂移 */
 .mcp-table > .mcp-table-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
-.mcp-cell-strong { color: var(--qh-text); font-weight: 500; overflow-wrap: anywhere; }
 .mcp-cell-mono { font-family: var(--qh-mono); color: var(--qh-text); overflow-wrap: anywhere; }
 /* UI 添加型客户端（snippet: 'ui'）的「设置路径 + 操作步骤」小卡：与 mcp-code-block 同
    容器几何（同底、同圆角、同内距），但正文走正文字体——它是要被读懂的操作说明，
@@ -526,15 +539,30 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
    （纯 px 会把表钉死九段固定宽，宽屏右侧留白）。默认值声明在表容器而不是行类
    .mcp-audit-grid：行类上的自身声明会压过 JSX 从表容器下发的继承值，拖拽不生效。 */
 .mcp-table-audit {
-  --mcp-audit-col-1: 120px; --mcp-audit-col-2: 110px; --mcp-audit-col-3: 140px;
-  --mcp-audit-col-4: 64px; --mcp-audit-col-5: 64px; --mcp-audit-col-6: 110px;
-  --mcp-audit-col-7: 120px; --mcp-audit-col-8: 64px; --mcp-audit-col-9: 90px;
+  /* 2026-12-01 真实数据列宽校准：真机留档里的 tool 名（tools/call + infra_resources）
+     与 requestId（36 位带连字符）比合成数据长得多，旧 minmax 在 1100 宽下把词拆成
+     「infra_resour / ces」、requestId 竖排 8 行（截图实报）。这里给内容型列更大的
+     下限、状态/耗时这类短列固定窄档；单元格统一 nowrap+ellipsis，完整值进 title。
+     总计 980px + 8×10 gap = 1060，1100 内容宽下不横滚。 */
+  --mcp-audit-col-1: 140px; --mcp-audit-col-2: 150px; --mcp-audit-col-3: 170px;
+  --mcp-audit-col-4: 52px; --mcp-audit-col-5: 70px; --mcp-audit-col-6: 100px;
+  --mcp-audit-col-7: 130px; --mcp-audit-col-8: 52px; --mcp-audit-col-9: 140px;
   /* 九列审计表在 1024 宽下比 stage 宽约 94px。让**表格自己**横向滚，而不是让整个 stage 滚：
      stage 里还有吸附的表头（stage-head），stage 横向滚动会把标题一起推走。
      与 antd 的 scroll.x 同一思路：宽表在局部滚动，容器其余部分保持不动。 */
   overflow-x: auto;
 }
-.mcp-audit-grid { grid-template-columns: minmax(var(--mcp-audit-col-1), 1fr) minmax(var(--mcp-audit-col-2), 1fr) minmax(var(--mcp-audit-col-3), 1.2fr) minmax(var(--mcp-audit-col-4), auto) minmax(var(--mcp-audit-col-5), auto) minmax(var(--mcp-audit-col-6), 1fr) minmax(var(--mcp-audit-col-7), 1fr) minmax(var(--mcp-audit-col-8), auto) minmax(var(--mcp-audit-col-9), 0.9fr); }
+.mcp-audit-grid { grid-template-columns: minmax(var(--mcp-audit-col-1), 0.9fr) minmax(var(--mcp-audit-col-2), 1fr) minmax(var(--mcp-audit-col-3), 1.4fr) var(--mcp-audit-col-4) var(--mcp-audit-col-5) minmax(var(--mcp-audit-col-6), 1fr) minmax(var(--mcp-audit-col-7), 1.2fr) var(--mcp-audit-col-8) minmax(var(--mcp-audit-col-9), 1.2fr); }
+/* 真实数据防断词：一格一轨、单行省略；完整值放 title。此前 overflow-wrap:anywhere
+   会把 tool/requestId 在任意字符处切开（截图实报），行高撑成 3–8 行。 */
+.mcp-audit-grid > [role='cell'],
+.mcp-audit-grid > [role='columnheader'] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mcp-audit-grid > [role='cell'] > .mcp-link-button,
+.mcp-audit-grid > [role='cell'] > .mcp-cell-mono,
+.mcp-audit-grid > [role='cell'] .mcp-link-button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.mcp-audit-grid > [role='cell'] em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mcp-audit-row:hover { background: var(--qh-row-hover-bg); transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-audit-row.is-expanded:hover { background: var(--qh-primary-bg); transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 /* 刀2 表头右缘调宽柄：真 <span> 不是伪元素（键盘/读屏要能聚焦、能播报 aria 值域）。
    热区 14px 横跨列边界（gap 10px，right:-7px 让 2px 中线正落在边界上），与 rail/检查器
    手柄同一语言；绝对定位不占列宽，columnheader 补 relative 做定位锚。 */
@@ -542,14 +570,15 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-audit-col-handle { position: absolute; top: 0; right: -7px; bottom: 0; width: 14px; cursor: col-resize; z-index: 1; }
 /* 柄的三态（中线/hover/焦点环）与检查器手柄共用上方群组规则——同一语言只写一遍。 */
 /* 行首展开按钮：承载「这一行还能展开」的唯一键盘入口（行本身不可聚焦）。 */
-.mcp-audit-expander { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--qh-text); font: inherit; font-family: var(--qh-mono); cursor: pointer; border-radius: var(--infra-radius-sm); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-audit-expander { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--qh-text); font: inherit; font-family: var(--qh-mono); cursor: pointer; border-radius: var(--infra-radius-sm); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-audit-grid > [role='cell'] > span[title] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-audit-expander::before { content: ''; width: 0; height: 0; border-left: 4px solid var(--qh-text-tertiary); border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-audit-expander.is-open::before { transform: rotate(90deg); }
 .mcp-audit-expander:hover { color: var(--qh-primary); }
 .mcp-audit-expander:hover::before { border-left-color: var(--qh-primary); }
 .mcp-audit-row-wrap { display: flex; flex-direction: column; min-width: 0; }
 .mcp-table-audit > .mcp-audit-row-wrap:nth-child(even) { background: var(--qh-row-stripe-bg); }
-.mcp-audit-row { cursor: pointer; }
+.mcp-audit-row { cursor: pointer; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-audit-row.is-expanded { background: var(--qh-primary-bg); }
 .mcp-audit-row em { display: block; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-audit-detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; min-width: 0; }

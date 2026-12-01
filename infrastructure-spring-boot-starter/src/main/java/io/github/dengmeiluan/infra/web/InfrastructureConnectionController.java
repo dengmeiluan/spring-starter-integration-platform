@@ -21,6 +21,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureVerificationHistoryResultVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
@@ -366,9 +367,22 @@ public class InfrastructureConnectionController {
      */
     @GetMapping("/{connectionId}/related-resources")
     @PreAuthorize("hasAuthority('infra:connection:view')")
-    public ResponseEntity<Result<List<InfrastructureConnectionRelatedResourceVO>>>
-            relatedResources(@PathVariable String connectionId) {
-        return noStore(Result.ok(relationService.relatedResources(connectionId)));
+    public ResponseEntity<Result<InfrastructureConnectionRelatedResourcesVO>>
+            relatedResources(@PathVariable String connectionId,
+                             @RequestParam(name = "limit", defaultValue = "200") int limit) {
+        // 2026-12-01 用户实报「点关联资源非常卡顿」：生产实测单条连接反查可达 40,795 行 /
+        // 9.4MB / 7.3s，抽屉全量渲染必卡。回包改为「total + 前 limit 行 + truncated」，
+        // 默认 200、上限 500（与 MCP related 的既有有界口径一致）；总数如实给。
+        int bounded = Math.min(Math.max(limit, 1), 500);
+        List<InfrastructureConnectionRelatedResourceVO> all = relationService.relatedResources(connectionId);
+        if (all == null) {
+            return noStore(Result.ok(null));
+        }
+        boolean truncated = all.size() > bounded;
+        List<InfrastructureConnectionRelatedResourceVO> page = truncated
+                ? new ArrayList<InfrastructureConnectionRelatedResourceVO>(all.subList(0, bounded))
+                : all;
+        return noStore(Result.ok(new InfrastructureConnectionRelatedResourcesVO(all.size(), truncated, page)));
     }
 
     /**

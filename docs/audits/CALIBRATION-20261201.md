@@ -164,3 +164,36 @@
 - **390 窄档**：云位置 Select 存在且 16–276px 在 390 视口内（无溢出），状态「待选择云位置」。
 - **配置中心排序 aria-sort**：点「数据文件」后 `dataId` 列 `ascending`，其余列无 aria-sort（WAI-ARIA 合规）。
 - 结论：2.0.422/423 修复已在线上生效；用户截图中的不可选文本带与假空态均已消除。
+
+## 11. 追加（2026-12-01 15:10）：用户实报「点关联资源加载太多，非常卡顿」→ 2.0.424
+
+**先量后改（perf 分层：先数据量，再 CSS/GPU）**：自动化里抽屉打开 59–121ms（6× CPU 降速 538ms），
+blur 开关帧耗时无差——渲染层不是根因；被点接口才是：
+
+| 连接 | related-resources 回包 | 耗时 |
+|---|---|---|
+| mysql_archive_conn（TENCENT_MSE / uat） | **4,239 行 / 950KB** | 372ms |
+| mysql_third_conn（qa） | **40,795 行 / 9.4MB** | **7.3s** |
+
+前端 `ConnectionRelatedSection` 把返回行全量 `map` 渲染 → 上万 DOM 节点，必卡。
+
+**修复**
+- 后端 `/connections/{id}/related-resources` 增加 `limit`（默认 200、上限 500），回包改
+  `{total, truncated, rows}`；`null`（反查不可得）原样透传。MCP related 不受影响（直接调 service）。
+- 前端：折叠头计数用聚合 `total`（截断后仍显示真值「N 处」）；节内文案
+  「共 N 条，此处只显示前 200 条（避免一次性渲染卡顿）」+「在资源中心查看全部」出口。
+- 实时卡三张表：移除 `scroll.y` 内滚动（与外部分页=双滚动），统一 `ConsoleTable`
+  外部分页；主树收编后发现并修复 **ConsoleTable 键列整列空白**（只声明 key 无 dataIndex
+  → td 空）：`resolvedDataIndex = column.dataIndex ?? column.key` + 无 render 时的安全兜底渲染。
+
+**测试**：后端 5,226/0（新增 `ConnectionRelatedResourcesEndpointTest` 4 条：默认截断/上限钳制/
+小集不截断/null 透传）；console 2,700/0（新增键列兜底守卫；契约改为 `?limit=` 与 `{total,rows}`）。
+
+**线上 7791 实测（v2.0.424，stamp 20261201.150737，PID 30034）**
+- API：`related-resources?limit=200` → `{total:45314, truncated:true, rows:200}`，
+  **45,720 字节 / 639ms**（原 9.4MB / 7.3s 形态消失）。
+- 抽屉展开「同源资源」：**556ms，仅 1 个 67ms 长任务**；渲染 200 行 + 201 个按钮，
+  文案「共 45,314 条，此处只显示前 200 条（避免一次性渲染卡顿）」，折叠头「45,314 处」。
+- 实时卡消费组表：20 行、`innerScroll=false`、表头 36px、首行 top==表头 bottom、行高 46px；
+  Topic 点组成员表「消费者实例（IP）」1 行 / `10.68.6.158:42920`、无内滚、表头 36px、行高 38px。
+- 390 窄档：消费组表 20 行、无内滚、无水平溢出。

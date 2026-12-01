@@ -648,6 +648,58 @@ body .infra-console-shell .ant-col-resize-grip, body .infra-console-layer .ant-c
 /* 手柄键盘可达（与自定义表 cc/mcp/sources 手柄同判例）：焦点必须有可见描边。 */
 body .infra-console-shell .ant-col-resize-grip:focus-visible, body .infra-console-layer .ant-col-resize-grip:focus-visible, body .infrastructure-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible, body .infra-resource-drawer .ant-drawer-body .ant-col-resize-grip:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
 
+/* ── 2026-12-01 统一表头手势（用户截图：抽屉「订阅 Group」表头横拖变成选字） ──
+   1) 所有表格面的表头文字不可选中：拖动只可能是调列宽，不再出现橙色选区；
+   2) 手柄从「标题尾部」改挂 th 右缘（冻结列除外——它们的右缘会被相邻滚动表头盖住，
+      2026-11-27 实测，保持标题尾部锚点）；
+   3) 整格拖拽由 ConsoleTable/HeaderResizeCell 接管（越过阈值才升级），点击仍排序；
+   4) 排序三角默认隐去，悬停/聚焦才出现，当前方向常亮——六列表头不再挂十二个三角。 */
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th,
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th:not(.ant-table-cell-fix-left):not(.ant-table-cell-fix-right) .ant-table-column-title {
+  position: static;
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th[data-resizable] {
+  cursor: col-resize;
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column)::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 0;
+  width: 2px;
+  border-radius: var(--infra-radius-sm);
+  background: transparent;
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th.ant-table-cell:not(.ant-table-selection-column):hover::after {
+  background: var(--qh-border);
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .console-sort-caret .anticon {
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th:hover .console-sort-caret .anticon,
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead th:focus-within .console-sort-caret .anticon {
+  opacity: 0.45;
+}
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .console-sort-caret .anticon.is-active {
+  opacity: 1 !important;
+  color: var(--qh-primary);
+}
+/* 抽屉/浮层表头与主列表同一底色（此前主壳 muted、抽屉白底：同屏两种表头色）。 */
+:where(body .infra-console-shell, body .infra-console-layer, body .infrastructure-drawer .ant-drawer-body, body .infra-resource-drawer .ant-drawer-body) .ant-table-thead > tr > th.ant-table-cell {
+  background: var(--qh-muted-bg) !important;
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
 body .infra-console-shell .ant-btn-primary {
   background: var(--qh-primary);
   color: #ffffff;

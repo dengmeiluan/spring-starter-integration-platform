@@ -6,7 +6,7 @@
 import { CopyOutlined } from '@ant-design/icons';
 import { Button, Space, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import type { MouseEvent as ReactMouseEvent, TdHTMLAttributes } from 'react';
+import type { TdHTMLAttributes } from 'react';
 import SemanticTag from '../../components/SemanticTag';
 import type {
   InfrastructureResourceGroupVO,
@@ -14,8 +14,6 @@ import type {
   InfrastructureStructureStatus,
 } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
-import { HeaderResizeGrip } from '../../components/table/HeaderResizeGrip';
-import { handleResizeKeydown } from '../../utils/resizeKeydown';
 import EnvTag from '../../components/EnvTag';
 import HitSegments from '../../components/HitSegments';
 import { HighlightText } from '../../components/HighlightText';
@@ -42,13 +40,6 @@ import { shardBadge, truncateAroundKeyword } from './resourceNameView';
 import { widthOf } from './resourceTablePrefs';
 import { consoleSortIcon, sortCycleLabel } from '../../components/console/tableKit';
 
-/** onHeaderCell 工厂的返回值形状（页面 resourceColumnResize 同构）。 */
-export interface ResourceColumnHeaderCell {
-  'data-resizable': string;
-  onMouseDown: (event: ReactMouseEvent<HTMLTableCellElement>) => void;
-  onContextMenu: (event: ReactMouseEvent<Element>) => void;
-}
-
 export interface ResourceColumnDeps {
   /** 列宽记忆/显隐偏好（widths 是列宽的单一事实源）。 */
   tablePrefs: TablePrefs;
@@ -62,9 +53,6 @@ export interface ResourceColumnDeps {
   /** 表内容实测宽——宽屏列填充（资源名列吃差值）。 */
   tableContentWidth: number;
   /** 列头拖拽/右键菜单工厂。 */
-  resourceColumnResize: (key: string, baseWidth: number) => ResourceColumnHeaderCell;
-  /** 单列设定（键盘/双击复位）：页面 applyColumnWidth（右侧让位）。 */
-  applyColumnWidth: (key: string, px: number) => void;
   /** 打开详情抽屉（结构漂移 Tag 直达 structure tab）。 */
   openDetail: (
     record: Pick<InfrastructureResourceGroupVO, 'resourceKey'>,
@@ -88,8 +76,6 @@ export function buildResourceColumns(
     query,
     records,
     tablePrefs,
-    resourceColumnResize,
-    applyColumnWidth,
     tableContentWidth,
     searchActive,
     searchAppliedKw,
@@ -111,7 +97,6 @@ export function buildResourceColumns(
   const base: NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']> = [
     {
       title: '资源名称', dataIndex: 'resourceName', width: widthFor('resourceName', 220), fixed: 'left', ellipsis: true,
-      onHeaderCell: () => resourceColumnResize('resourceName', widthFor('resourceName', 220)),
       render: (_value: string, record) => {
         // 主显剥后缀逻辑名（合并分片组不再显示组内字典序最小的物理名），高亮/截断/复制仍用主显名
         const name = displayValue(resourceDisplayName(record));
@@ -172,12 +157,11 @@ export function buildResourceColumns(
     // 抓红；tag 自身字色/底色由 .infra-semantic-tag--* 规则（更高特异性）接管。
     { title: '资源类型', dataIndex: 'resourceType', width: widthFor('resourceType', 110),
       // R159-R1：胶囊在窄列被 CSS 截断时，title 供悬停看全名（连接页 connectionColumnRenderers 同判例）
-      onHeaderCell: () => resourceColumnResize('resourceType', widthFor('resourceType', 110)), render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)} title={resourceTypeLabel(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)} title={resourceTypeLabel(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     { title: '产品', dataIndex: 'productType', width: widthFor('productType', 120),
-      onHeaderCell: () => resourceColumnResize('productType', widthFor('productType', 120)), render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)} title={productTypeLabel(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)} title={productTypeLabel(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     {
       title: '环境', dataIndex: 'environments', width: widthFor('environments', 150),
-      onHeaderCell: () => resourceColumnResize('environments', widthFor('environments', 150)),
       // 213 批审计#2：环境徽标与连接中心同一口径（生产=琥珀、测试=蓝），
       // 此前资源表环境列无色 Tag，同一概念两页两套视觉
       render: (values: string[]) => <Space size={[4, 4]} wrap>{values.map((value) => <EnvTag key={value} environment={value} />)}</Space>,
@@ -193,7 +177,6 @@ export function buildResourceColumns(
       // 1.0.17：「库/Schema」独立列——同名表跨库多行必须可区分（v5 三行同名实测痛点），
       // 截断不再藏住区分信息；多库 tooltip 展示全量归属
       title: '库/Schema', dataIndex: 'parentPaths', width: widthFor('parentPaths', 150),
-      onHeaderCell: () => resourceColumnResize('parentPaths', widthFor('parentPaths', 150)),
       render: (_: unknown, record: InfrastructureResourceGroupVO) => {
         const text = databaseColumnText(record);
         if (!text) {
@@ -221,7 +204,7 @@ export function buildResourceColumns(
       sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
       sortOrder: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
       showSorterTooltip: { title: sortCycleLabel('实例数', 'number') },
-      onHeaderCell: () => resourceColumnResize('instanceCount', widthFor('instanceCount', 90)), render: (value: number) => value.toLocaleString() },
+      render: (value: number) => value.toLocaleString() },
     /* 2026-11-21 波8 B3（排序白名单扩 memberCount）：物理成员数列（physicalResourceCount
        = 投影表 member_count，与「实例数」不同维——成员数=活跃物理行，实例数=distinct
        instance_id）。服务端排序键是 memberCount（投影列名），applyResourceSort 做列键
@@ -234,7 +217,7 @@ export function buildResourceColumns(
       sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
       sortOrder: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
       showSorterTooltip: { title: sortCycleLabel('成员数', 'number') },
-      onHeaderCell: () => resourceColumnResize('physicalResourceCount', widthFor('physicalResourceCount', 90)), render: (value: number) => value.toLocaleString() },
+      render: (value: number) => value.toLocaleString() },
     // 2026-11-23 用户裁决：目录状态在数据面回的是未收录枚举（如 'OK'）时整列 15 行
     // 都是「未知状态（OK）」——与「负责人」同类的零信息列。仅当本页至少一行命中
     // 已收录生命周期（ACTIVE/PENDING/PENDING_DISCOVERY/RETIRED）时渲染；
@@ -242,7 +225,6 @@ export function buildResourceColumns(
     ...((records.some((r) => ['ACTIVE', 'PENDING_DISCOVERY', 'PENDING', 'RETIRED']
       .includes(String(r.catalogStatus)))) ? [{
       title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthFor('catalogStatus', 110),
-      onHeaderCell: () => resourceColumnResize('catalogStatus', widthFor('catalogStatus', 110)),
       render: (value: string | null) => {
         const presentation = catalogStatusPresentation(value);
         const tag = <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'} title={presentation.hint}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
@@ -250,7 +232,6 @@ export function buildResourceColumns(
       } }] : []),
     {
       title: <ColumnTitle title="结构状态" hint="物理表结构与已采集指纹的比对结果：无需比对（非表类）/一致/结构漂移（字段或索引发生变化）/未指纹" />, dataIndex: 'structureStatus', width: widthFor('structureStatus', 110),
-      onHeaderCell: () => resourceColumnResize('structureStatus', widthFor('structureStatus', 110)),
       render: (value: string | null, record) => {
         if (value === 'STRUCTURE_DRIFT') {
           return (
@@ -284,7 +265,6 @@ export function buildResourceColumns(
     },
     {
       title: <ColumnTitle title="最近发现" hint="最近一轮扫描确认到该资源的时间；超时未再见会按目录策略退场" />, dataIndex: 'lastSeenAt', width: widthFor('lastSeenAt', 160),
-      onHeaderCell: () => resourceColumnResize('lastSeenAt', widthFor('lastSeenAt', 160)),
       // 213 批审计#5：相对时间为主文案（多久没见了一眼即得），绝对时间进 Tooltip；
       // 二百四十四批 F：服务端跨页排序下推（窗口化切片上的客户端假排序已摘除）
       sorter: true,
@@ -373,38 +353,9 @@ export function buildResourceColumns(
         ?? (column as { key?: string }).key
         ?? '',
     );
-    const resizeFactory = key !== 'actions'
-      ? ((column as unknown as { onHeaderCell?: () => { onMouseDown?: (e: React.MouseEvent<HTMLElement>) => void } }).onHeaderCell)
-      : undefined;
     return {
       ...column,
-      // 2026-11-27 可见右缘手柄（冻结列右缘会被滚动表头覆盖，坐标热区不可达）；
-      // 手柄点击抑制列排序（拖完不触发 sort）。
-      title: resizeFactory ? (
-        <span className="ant-col-title-wrap">
-          {column.title as React.ReactNode}
-          <HeaderResizeGrip
-            label={MOBILE_LABELS[key] ?? key}
-            min={40}
-            max={1200}
-            defaultWidth={tablePrefs.columns.find((def) => def.key === key)?.width ?? 120}
-            onMouseDown={(event) => resizeFactory().onMouseDown?.(event)}
-            onNudge={(width) => applyColumnWidth(key, width)}
-            onKeyDown={(event) => handleResizeKeydown(event, {
-              currentWidth: widthOf(
-                tablePrefs.columns.find((def) => def.key === key) ?? { key, width: 120 },
-                tablePrefs.widths,
-              ),
-              defaultWidth: tablePrefs.columns.find((def) => def.key === key)?.width ?? 120,
-              step: 8,
-              shiftStep: 24,
-              minWidth: 40,
-              maxWidth: 1200,
-              onChange: (width) => applyColumnWidth(key, width),
-            })}
-          />
-        </span>
-      ) : column.title,
+      // 2026-12-01：表头手柄/列序锚/整格拖拽由统一引擎注入（与连接表同一套）。
       onCell: () => ({ 'data-label': MOBILE_LABELS[key] ?? key } as unknown as TdHTMLAttributes<HTMLTableCellElement>),
     };
   });

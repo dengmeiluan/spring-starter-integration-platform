@@ -309,7 +309,9 @@ test('组头两钮等高（2026-11-22 波15 W-B3）：折叠钮 8px 8px，组头
   const rule = /\.config-center-group-head \.config-center-row-diff \{[^}]*\}/.exec(css)?.[0] ?? '';
   assert.ok(rule, 'config-center.css 缺 .config-center-group-head .config-center-row-diff 等高规则');
   assert.match(rule, /align-self:\s*stretch/, '组头 row-diff 必须 stretch 拉齐行高（逃逸 center 是 6.3px 差的根因）');
-  assert.match(rule, /padding:\s*8px 0/, '组头 row-diff 垂直 padding 必须与折叠钮同值 8px');
+  // 2026-12-01：垂直 padding 仍是 8px（水平改吃 spacing 令牌，让「整组对比…/环境矩阵…」
+  // 两个钮按内容宽排开、不再被行内尾轨裁成省略号；垂直档与折叠钮同值不变）。
+  assert.match(rule, /padding:\s*8px var\(--infra-space-2\)/, '组头 row-diff 垂直 padding 必须与折叠钮同值 8px');
 });
 
 test('导出行集不变：组头行不进 CSV，reveal 截断也不进（entriesToCsv 仍吃未截断 visibleEntries）', () => {

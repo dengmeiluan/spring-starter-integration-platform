@@ -2051,31 +2051,57 @@ html[data-theme='dark'] .infra-saved-view-menu {
   padding: 12px;
   border: 1px dashed var(--qh-border);
 }
+/* 2026-12-01 实例聚合重构：从「一实例一张卡、产品/环境/数量散落两端」改为
+   一条连续的单据列表 + 共享列头（产品/实例/端点/环境/配置），行内动作不再
+   单独占第二行。表格语言与 ConsoleTable 一致：12/600 表头、44px 行、hover 反馈。 */
+.connection-instance-table-head {
+  display: grid;
+  grid-template-columns: 20px 96px minmax(150px, 1fr) minmax(200px, 1.4fr) 96px 110px;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 calc(var(--infra-space-7) * 2) 0 var(--infra-space-3);
+  border: 1px solid var(--qh-border);
+  border-bottom: 0;
+  border-radius: var(--infra-radius-lg) var(--infra-radius-lg) 0 0;
+  background: var(--qh-muted-bg);
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .connection-instance-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
+  border: 1px solid var(--qh-border);
+  border-radius: 0 0 var(--infra-radius-lg) var(--infra-radius-lg);
+  overflow: hidden;
+  background: var(--qh-card-bg);
 }
 .connection-instance-card {
-  border: 1px solid var(--qh-border);
-  border-radius: var(--infra-radius-lg);
-  background: var(--qh-card-bg);
+  position: relative;
+  border: 0;
+  border-bottom: 1px solid var(--qh-border-secondary);
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
 }
+.connection-instance-card:last-child { border-bottom: 0; }
 .connection-instance-card.is-unassigned {
   border-style: dashed;
 }
 .connection-instance-head {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 20px 96px minmax(150px, 1fr) minmax(200px, 1.4fr) 96px 110px;
   gap: 8px;
+  align-items: center;
   width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
+  min-height: 44px;
+  padding: 6px calc(var(--infra-space-7) * 2) 6px var(--infra-space-3);
   border: 0;
   background: transparent;
   color: inherit;
@@ -2085,6 +2111,7 @@ html[data-theme='dark'] .infra-saved-view-menu {
 .connection-instance-head:hover {
   background: var(--qh-fill-secondary);
 }
+.connection-instance-head > .ant-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline-end: 0; }
 .connection-instance-chevron {
   flex: 0 0 auto;
   font-size: var(--infra-font-size-tag);
@@ -2117,9 +2144,11 @@ html[data-theme='dark'] .infra-saved-view-menu {
   display: inline-flex;
   gap: 4px;
   flex: 0 0 auto;
+  overflow: hidden;
 }
 .connection-instance-count {
   flex: 0 0 auto;
+  text-align: right;
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -2128,10 +2157,15 @@ html[data-theme='dark'] .infra-saved-view-menu {
 /* 实例动作行：默认只占 22px（卡片主行已 40px），不把实例列表撑高。
    桌面悬停/聚焦才显；触屏（≤640）恒显——没有 hover 的设备不能藏动作。 */
 .connection-instance-actions {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   justify-content: flex-end;
-  margin: -4px 8px 2px 0;
-  min-height: 22px;
+  margin: 0;
+  min-height: 0;
+  z-index: 1;
 }
 .connection-instance-actions .ant-btn {
   height: 22px;
@@ -2201,6 +2235,20 @@ html[data-theme='dark'] .infra-saved-view-menu {
 }
 
 @media (max-width: 900px) {
+  .connection-instance-table-head { display: none; }
+  .connection-instance-list { border: 0; border-radius: 0; overflow: visible; gap: 6px; background: transparent; }
+  .connection-instance-card { border: 1px solid var(--qh-border); border-radius: var(--infra-radius-lg); background: var(--qh-card-bg); }
+  .connection-instance-head {
+    display: flex;
+    flex-wrap: nowrap;
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+  .connection-instance-actions {
+    position: static;
+    transform: none;
+    margin: -4px 8px 2px 0;
+  }
   .connection-instances-filters {
     margin-left: 0;
     width: 100%;

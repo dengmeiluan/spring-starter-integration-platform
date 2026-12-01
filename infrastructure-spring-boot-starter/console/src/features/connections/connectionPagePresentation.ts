@@ -220,7 +220,9 @@ export const productFamilyTone = (productType: string | null | undefined): Produ
 export const VERIFICATION_FAILED_CONNECTIVITY_STATUSES = ['AUTH_FAILED', 'UNREACHABLE'];
 
 // 213 批：antd 表格注入列宽（rowSelection columnWidth=44 + expandable 展开图标列 antd6 默认 48）。
-export const ANT_TABLE_INJECTED_COLUMN_WIDTH = 44 + 48;
+/* 2026-12-01：实测 rowSelection=44+8 内衬 =52、expand=44 → 96；旧值 92 少算 4px，
+   填充列（连接名）多吃 4px 导致整表恒溢出、操作列右缘被裁 4px（截图实报）。 */
+export const ANT_TABLE_INJECTED_COLUMN_WIDTH = 52 + 44;
 
 export const queryFingerprint = (query: InfrastructureConnectionQuery) => JSON.stringify(query);
 

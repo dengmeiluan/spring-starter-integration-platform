@@ -200,8 +200,13 @@
   min-width: 0;
 }
 
+/* 两列底部对齐：左列 stretch，折叠头贴列底（margin-top:auto 需要 stretch 才有空间）。
+   2026-12-01：目录只有 4 行而右栏很长时，贴底会在中间留一大片空白（截图实报「页面丑」）——
+   改为「内容自然跟随 + 上限留白」：指引紧接目录，空白只出现在列尾且由 max-height 收口。 */
 .sources-main > .sources-guide {
-  margin-top: auto;
+  margin-top: var(--infra-space-5);
+  max-height: 60vh;
+  overflow: auto;
 }
 
 /* R185 W-F1 刀3：列2（来源）/列3（匹配字段）minmax 下限吃容器变量（表头拖柄调它），
@@ -317,8 +322,9 @@
 }
 
 .sources-row-ident b {
-  display: inline-flex;
-  align-items: center;
+  /* 2026-12-01：inline-flex 下 text-overflow 不生效（截图实报来源名被硬切、没有省略号）。
+     block + nowrap + ellipsis 才会真正出「…」；行内图标随 inline 流排布不受影响。 */
+  display: block;
   font-size: var(--infra-font-size-strong);
   font-weight: 600;
   overflow: hidden;

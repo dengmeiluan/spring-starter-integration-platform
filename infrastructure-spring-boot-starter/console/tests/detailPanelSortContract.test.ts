@@ -21,20 +21,19 @@ const readCss = (file: string) => readFileSync(
 
 test('抽屉子表排序：caret/三态/文案/aria 与列表同一语言', () => {
   const source = readSrc('components/ResourceDetailPanels.tsx');
-  assert.match(source, /import \{ consoleSortIcon \} from '\.\/console\/tableKit'/, '排序指示器未走统一 caret');
-  assert.match(source, /import \{ sortCycleLabel, type SortKind \} from '\.\/console\/tableSort'/, '提示文案未走单源');
-  assert.match(source, /sortIcon: consoleSortIcon/, '列未接统一 sortIcon');
-  assert.match(source, /sortDirections/, '缺三态声明');
-  assert.match(source, /\['ascend', 'descend', null\]/, '文本列应为 升序→降序→默认序');
-  assert.match(source, /\['descend', 'ascend', null\]/, '数值列应首点降序（与列表数值列同律）');
-  assert.match(source, /sortOrder: currentOrder/, '缺受控 sortOrder（aria-sort/指示器点不亮）');
-  assert.match(source, /showSorterTooltip/, '缺排序提示');
-  assert.match(source, /sortCycleLabel\(/, '提示文案口径漂移');
-  assert.match(
-    source,
-    /onChange=\{\(_pagination, _filters, sorter\) => \{[\s\S]{0,320}setSortState/,
-    '排序状态未回写受控 sortState',
-  );
+  const kit = readSrc('components/table/ConsoleTable.tsx');
+  // 2026-12-01：排序整条链收进 ConsoleTable（单一实现），抽屉子表只声明 sortKind/sortValue。
+  assert.match(source, /sortKind: columnSortKind\(columnIndex\)/, '列未声明排序语义');
+  assert.match(source, /sortValue: \(row\) => String\(row\[`c\$\{columnIndex\}`\]/, '列未声明排序取值');
+  assert.match(kit, /import \{[^}]*consoleSortIcon[^}]*\} from '\.\/console\/tableKit'|from '..\/console\/tableKit'/, '排序指示器未走统一 caret');
+  assert.match(kit, /sortCycleLabel/, '提示文案未走单源');
+  assert.match(kit, /sortIcon: consoleSortIcon/, '列未接统一 sortIcon');
+  assert.match(kit, /\['ascend', 'descend', null\]/, '文本列应为 升序→降序→默认序');
+  assert.match(kit, /\['descend', 'ascend', null\]/, '数值列应首点降序（与列表数值列同律）');
+  assert.match(kit, /sortOrder: order/, '缺受控 sortOrder（aria-sort/指示器点不亮）');
+  assert.match(kit, /showSorterTooltip: \{ title: sortCycleLabel\(/, '缺排序提示');
+  assert.match(kit, /'aria-sort': order === 'ascend'/, 'aria-sort 未挂列头');
+  assert.match(kit, /setLocalSort\(next\)/, '排序状态未回写受控 sortState');
   assert.match(source, /columnSortKind/, '缺列 kind 派生（数值列首点降序的前提）');
 });
 

@@ -70,8 +70,14 @@ test('表格分页只允许 pagination={false}（分页统一 ConsolePager）', 
   for (const file of ALL) {
     const source = readSrc(file);
     for (const match of source.matchAll(/pagination=\{\s*([^}]+?)\s*\}/g)) {
-      if (match[1].trim() !== 'false') {
-        offenders.push(`${file}: pagination=${match[1].slice(0, 40).replace(/\s+/g, ' ')}`);
+      // 2026-12-01：ConsoleTable 的 pagination={...} 是「宿主把页码交给统一组件」，
+      // 由组件内渲染 ConsolePager——不是 ad-hoc 分页。只禁裸 antd Table 上的对象。
+      const value = match[1].trim();
+      if (value === 'false') continue;
+      const isConsoleTablePager = source.includes('<ConsoleTable')
+        && /^pagination=\{\{\s*page:/.test(match[0]);
+      if (!isConsoleTablePager) {
+        offenders.push(`${file}: pagination=${value.slice(0, 40).replace(/\s+/g, ' ')}`);
       }
     }
   }

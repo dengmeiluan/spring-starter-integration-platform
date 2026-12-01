@@ -102,7 +102,11 @@ test('同源反查两 fold 补摘要：「N 处 / N 份」，未展开过为 —
     detailDrawer.includes("同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}"),
     '同源配置折叠头缺「N 份」摘要',
   );
-  assert.match(detailDrawer, /onCount\?\.\(kind, result\.length\)/, '加载成功后未向折叠头上报计数');
+  // 2026-12-01 有界化：资源侧报聚合总数 page.total（截断后仍显示 N 处真值），配置侧报行数
+  assert.ok(
+    detailDrawer.includes('onCount?.(kind, page.total)') && detailDrawer.includes('onCount?.(kind, list.length)'),
+    '加载成功后未向折叠头上报计数（资源=聚合总数，配置=行数）',
+  );
   assert.match(detailDrawer, /onCount\?\.\(kind, null\)/, '换连接重挂时未复位计数（旧连接数字会串台）');
 });
 

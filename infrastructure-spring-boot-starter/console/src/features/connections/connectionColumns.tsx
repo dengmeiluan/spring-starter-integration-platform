@@ -7,8 +7,6 @@ import type { TableProps } from 'antd';
 import type { TdHTMLAttributes } from 'react';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
-import { HeaderResizeGrip } from '../../components/table/HeaderResizeGrip';
-import { handleResizeKeydown } from '../../utils/resizeKeydown';
 import { computeLastColumnFill } from '../windowedTable';
 import { applyColumnOrder } from '../tablePrefs';
 import { ANT_TABLE_INJECTED_COLUMN_WIDTH } from './connectionPagePresentation';
@@ -53,14 +51,8 @@ export interface ConnectionColumnDeps {
   tablePrefs: TablePrefs;
   /** 受控排序态：表头 sortOrder 点亮与 URL 恢复一致。 */
   tableSort: ConnectionColumnSortState | null;
-  /** 列头右缘拖拽启动（页面 startColumnResize，含 8px 热区判定）。 */
-  startColumnResize: (event: React.MouseEvent<HTMLElement>, key: string, baseWidth: number) => void;
-  /** 单列设定（键盘/双击复位）：偏好空间的右侧让位（不叠加宽屏填充）。 */
-  applyColumnWidth: (key: string, px: number) => void;
   /** 表内容实测宽——宽屏列填充（连接名列吃差值）。 */
   tableContentWidth: number;
-  /** 打开列头右键菜单（列管理组）。 */
-  setColMenu: (target: ConnectionColumnMenuTarget) => void;
   /** 窄档（≤600）：隐藏 Provider/产品列，身份列完整可见；两项信息并入名称行。 */
   compact?: boolean;
 }
@@ -82,10 +74,7 @@ export function buildConnectionColumns(
     columnRenderers,
     tablePrefs,
     tableSort,
-    startColumnResize,
-    applyColumnWidth,
     tableContentWidth,
-    setColMenu,
     compact = false,
   } = deps;
 
@@ -96,28 +85,9 @@ export function buildConnectionColumns(
     ...columnRenderers[def.key],
     // 2.0.30 列头字段含义：hint 按 key 挂在装配层（prefs 的 title 是列设置勾选框
     // 用的纯文案，真正渲染列头的是这里）；无 hint 的列零噪音。
-    title: (
-      <span className="ant-col-title-wrap">
-        <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />
-        <HeaderResizeGrip
-          label={def.title}
-          min={40}
-          max={1200}
-          defaultWidth={def.width}
-          onMouseDown={(event) => startColumnResize(event, def.key, widthOf(def, tablePrefs.widths))}
-          onNudge={(width) => applyColumnWidth(def.key, width)}
-          onKeyDown={(event) => handleResizeKeydown(event, {
-            currentWidth: widthOf(def, tablePrefs.widths),
-            defaultWidth: def.width,
-            step: 8,
-            shiftStep: 24,
-            minWidth: 40,
-            maxWidth: 1200,
-            onChange: (width) => applyColumnWidth(def.key, width),
-          })}
-        />
-      </span>
-    ),
+    // 2026-12-01：表头手柄/列序锚/整格拖拽由统一引擎（ConsoleTableSurface）注入，
+    // 列工厂只声明标题与列名提示（用户实报「各自造轮子、交互不一致」的根因）。
+    title: <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />,
     key: def.key,
     // 微信级扁平 v3（2026-11-23）：给每个单元格挂中文列名，≤640 时 CSS 把它
     // 变成卡片行的左侧标签。桌面端该属性无视觉影响，仅作为移动语义来源。
@@ -126,19 +96,7 @@ export function buildConnectionColumns(
     // 与注入的勾选/展开列（92px）合计不超 310 内容宽，身份列才完整可见。
     width: compact && def.key === 'name' ? Math.min(widthOf(def, tablePrefs.widths), 210) : widthOf(def, tablePrefs.widths),
     fixed: index < freezeCount ? 'left' as const : def.fixed,
-    // 拖拽接线：右缘 8px 热区 mousedown 启动（startColumnResize 内判定+拦截），
-    // data-resizable 供 CSS 手柄热区视觉（col-resize 光标+右缘竖条）；
-    // 二百四十四批（E 批）：同工厂挂列头右键菜单（列管理组）
-    onHeaderCell: () => ({
-      'data-resizable': def.key,
-      onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => {
-        startColumnResize(event, def.key, widthOf(def, tablePrefs.widths));
-      },
-      onContextMenu: (event: React.MouseEvent) => {
-        event.preventDefault();
-        setColMenu({ x: event.clientX, y: event.clientY, colKey: def.key });
-      },
-    }),
+    // 2026-12-01：拖拽/列序锚由统一引擎注入；本工厂不再持有手势。
     // 2.0.53 排序受控：URL 恢复排序（c-sort/c-order）时表头必须点亮——
     // 此前数据有序而表头灰态，排序状态只活在表上方一行 12px 灰字里。
     sortOrder: tableSort && CONNECTION_SORT_FIELD_BY_COLUMN_KEY[def.key] === tableSort.field ? tableSort.order : null,

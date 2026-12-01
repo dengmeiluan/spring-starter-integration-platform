@@ -489,7 +489,7 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
     // 吃不到主列表 inline 变量，缺回退整条 grid 声明失效（轨道塌成单列堆叠）。
     const rule = /\.config-center-row\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
     assert.ok(rule, '找不到 .config-center-row 主规则');
-    assert.match(rule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)/,
+    assert.match(rule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*190px\)/,
       '行三轨被改动——列头与行将不再逐列对齐（K12 变量形态，回退=定轨默认）');
     assert.doesNotMatch(rule, /space-between/, 'space-between 会让分组/格式列随内容漂移');
   });
@@ -648,15 +648,15 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     // 2026-11-21 写侧闭环：三轨→四轨演进（+「最近变更」轨 --cc-col-w-5，默认 150px；
     // 对比尾轨仍是 -4/84px，变量名不改——持久化载荷与 CSS 变量都无需迁移）。
     const headRule = /\.config-center-list-head\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
-    assert.match(headRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-5,\s*150px\)\s*var\(--cc-col-w-4,\s*84px\)/,
+    assert.match(headRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*190px\)\s*var\(--cc-col-w-5,\s*132px\)\s*var\(--cc-col-w-4,\s*100px\)/,
       '列头五轨没吃列宽变量（或丢了回退默认）');
     const rowRule = /\.config-center-row\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
-    assert.match(rowRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-5,\s*150px\)/,
+    assert.match(rowRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*190px\)\s*var\(--cc-col-w-5,\s*132px\)/,
       '行四轨没吃列宽变量（或丢了回退默认）');
     const diffRule = /\.config-center-row-diff\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
-    assert.match(diffRule, /flex:\s*0 0 var\(--cc-col-w-4,\s*84px\)/, '对比钮尾轨没吃第 4 轨变量');
+    assert.match(diffRule, /flex:\s*0 0 var\(--cc-col-w-4,\s*100px\)/, '对比钮尾轨没吃第 4 轨变量');
     // 默认值双源纪律：CSS 回退必须与 JSX 常量同值（漂移=复位后的轨与初始轨不一致）
-    assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS = \[160, 176, 150, 84\];/, 'JSX 默认值表被改动——CSS 回退 160/176/150/84 需同步');
+    assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS = \[150, 190, 132, 100\];/, 'JSX 默认值表被改动——CSS 回退 150/190/132/100 需同步');
   });
 
   test('K12：四柄 ARIA window-splitter 可达（separator+tabIndex+值域），轨 1 弹性轨无柄', () => {

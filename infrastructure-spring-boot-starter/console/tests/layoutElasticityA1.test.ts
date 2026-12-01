@@ -78,9 +78,16 @@ test('C5 本地调试动作列：死宽改弹性（可收缩 + 保底宽）', ()
 });
 
 test('C2 导出预检明细表：7 列接 useColumnWidths（列宽拖拽记忆 + scroll.x 联动）', () => {
+  // 2026-12-01：表格本体收编 ConsoleTableSurface——记忆/拖拽/列序锚由引擎注入，
+  // 本页保留注册表与受控宽度（同一意图，新载体）。
+  const surface = readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(surface, /'data-resizable': widthKey/, '引擎需给列头挂 data-resizable（全局手柄 CSS 消费）');
   assert.match(exportDrawer, /useColumnWidths\('infra\.connections\.exportPreflightColWidths\.v1'\)/);
   assert.match(exportDrawer, /scroll=\{\{ x: preScrollX, y: 240 \}\}/, '横向滚动宽应随列宽记忆联动');
-  assert.match(exportDrawer, /'data-panel-resizable': key/, '列头应有拖拽热区标记（全局手柄 CSS 消费）');
+  assert.match(exportDrawer, /<ConsoleTableSurface</, '明细表应走统一表格表面');
   // 7 个注册表键全部被消费（width + onHeaderCell 成对）
   const keys = ['connection', 'provider', 'product', 'refs', 'compat', 'preview', 'category'];
   for (const key of keys) {
@@ -92,21 +99,24 @@ test('C2 导出预检明细表：7 列接 useColumnWidths（列宽拖拽记忆 +
 });
 
 test('R168/R213 导出预检明细表拖拽并入统一手柄：可见手柄 + 右侧让位 + ←/→/Home', () => {
-  // 2026-11-27 收编：th 只带列序锚；ARIA/键盘/焦点语义由 HeaderResizeGrip 持有；
-  // 拖拽与 ←/→ 都按表头行实测列序做「右侧让位」（不再是只改本列）。
-  assert.match(exportDrawer, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
-  assert.match(exportDrawer, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
-  assert.match(exportDrawer, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
-  assert.match(exportDrawer, /setColumnWidths: setPreColumnWidths/, '需批量写入让位列');
-  assert.match(exportDrawer, /min: PANEL_COL_MIN_WIDTH,\s*max: PANEL_COL_MAX_WIDTH/, '值域 60..800 应传入手柄');
-  assert.match(exportDrawer, /event\.key === 'Home'[\s\S]{0,200}resetPreColWidth\(key\)/, 'Home 复位该列偏好');
-  assert.match(exportDrawer, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长 ←/→ ±8、Shift ±24');
-  assert.match(exportDrawer, /'data-resizable': key/, 'th 需要列序锚（让位按行收集）');
+  // 2026-12-01：手柄/让位/键盘全部下沉 ConsoleTableSurface，页面只受控注入宽度与复位。
+  const surface = readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(surface, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
+  assert.match(surface, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
+  assert.match(surface, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
+  assert.match(surface, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长 ←/→ ±8、Shift ±24');
+  assert.match(surface, /event\.key === 'Home'[\s\S]{0,120}resetWidth\(key\)/, 'Home 复位该列偏好');
+  assert.match(exportDrawer, /onWidthsChange=\{setPreColumnWidths\}/, '需批量写入让位列');
+  assert.match(exportDrawer, /onWidthReset=\{resetPreColWidth\}/, '复位应回写页面记忆');
   assert.doesNotMatch(exportDrawer, /role: 'separator'/, 'th 不再自带 separator（语义已在手柄）');
 });
 
 test('导出预检空态与全站同款：EmptyState compact', () => {
-  assert.match(exportDrawer, /locale=\{\{ emptyText: <EmptyState compact description="暂无数据" \/> \}\}/, '空明细应走共享 EmptyState');
+  // 2026-12-01：空态改由统一表面的 emptyText 注入（仍是同一 EmptyState compact）。
+  assert.match(exportDrawer, /emptyText=\{<EmptyState compact description="暂无数据" \/>\}/, '空明细应走共享 EmptyState');
 });
 
 test('ExportDrawer 裸 Tag 收编：antd Tag 退场，计数走 tabular-nums', () => {

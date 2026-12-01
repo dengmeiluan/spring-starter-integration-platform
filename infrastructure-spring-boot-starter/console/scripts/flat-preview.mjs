@@ -1274,7 +1274,10 @@ http.createServer(async (req, res) => {
   if (path === '/__preview/probe') {
     return json(res, { code: 200, data: { contentSearchStarted, contentSearchCanceled, verifyStarted, verifyCanceled } });
   }
-  if (path.startsWith('/quotehub/api/')) {
+  // 2026-12-01：控制台拆到 /quotehub/infra 后 API 前缀同步；预览站同时接受
+  // 旧前缀（/quotehub/api，历史门禁脚本）与新前缀（/quotehub/infra/api，当前构建）。
+  if (path.startsWith('/quotehub/api/') || path.startsWith('/quotehub/infra/api/')) {
+    const apiPath = path.replace(/^\/quotehub\/infra\/api\//, '/quotehub/api/');
     // 失败态预览（FLAT_PREVIEW_FAIL=1）：让四页的加载失败面能被截图评审，
     // 而不是只在生产事故里第一次看见它。
     if (process.env.FLAT_PREVIEW_FAIL === '1') {
@@ -1375,7 +1378,7 @@ http.createServer(async (req, res) => {
         },
       });
     }
-    const body = api(path, search, requestBody);
+    const body = api(apiPath, search, requestBody);
     // 2026-11-24：授权拒绝等需要真状态码（axios 只对 4xx 走 catch）——返回
     // { __status, __envelope } 即按该状态码发信封；与后端 Result 形状一致。
     if (body && body.__status) {

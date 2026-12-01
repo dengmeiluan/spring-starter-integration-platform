@@ -53,7 +53,10 @@ const STAGE_DOT_GLYPH: Record<StageStatus, string> = {
 
 /** 列表语言统一（2026-11-27）：列宽注册表 + 排序 kind + 语义色调映射。 */
 const PIPELINE_COL_DEFAULT_WIDTHS: Record<string, number> = {
-  name: 240, stages: 200, lifecycle: 96, triage: 110, parse: 110, connectivity: 120, scan: 130, resource: 90, verifiedAt: 150, actions: 120,
+  /* 2026-12-01：1440 内容宽实测 1184，旧默认合计 1366 → 末两列被推出视口（截图实报
+     「最近验证」整列不可见）。按内容密度重排到 1116：连接名 200（双行身份仍在），
+     五段链路 160（5×24 圆点 + 4×6 间距），其余列按 84–132 收敛。 */
+  name: 180, stages: 140, lifecycle: 84, triage: 96, parse: 84, connectivity: 120, scan: 96, resource: 72, verifiedAt: 132, actions: 112,
 };
 const PIPELINE_SORT_KIND: Record<string, SortKind> = {
   name: 'text', lifecycle: 'text', triage: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
@@ -127,6 +130,7 @@ const PipelinePage: React.FC = () => {
       maxWidth: PANEL_COL_MAX_WIDTH,
       onCommit: (widths) => setColumnWidths(widths),
     }),
+    onCommitWidths: (widths) => setColumnWidths(widths),
     onReset: (key) => resetColumnWidth(key),
     onKeyDown: (key, event) => {
       const cell = (event.currentTarget as HTMLElement).closest('th');
@@ -591,9 +595,11 @@ const PipelinePage: React.FC = () => {
             const order = single?.order;
             setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
           }}
-          /* x:'max-content'：表宽=列宽合计（1:1），避免 scroll.x 小于容器时浏览器等比压缩列宽，
-             否则偏好宽 ≠ 渲染宽，拖拽/键盘的 +8 会被缩放吞掉（2026-11-27 实测）。 */
-          scroll={{ x: 'max-content' }}
+          /* 2026-12-01：max-content 会让「链路状态/聚合解析/连通」按内容最小宽反推，
+             十列合计 1260 > 容器 1184，末两列被推出视口（截图实报）。改固定布局：
+             列宽按注册表 1:1 渲染，总宽不足处由容器补齐，内容单行省略。 */
+          tableLayout="fixed"
+          scroll={{ x: 1116 }}
           locale={{
             emptyText: (
               <EmptyState description="没有匹配当前筛选的接入链路">

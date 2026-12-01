@@ -237,6 +237,16 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
         </div>
       ) : null}
 
+      {instances.length > 0 ? (
+        <div className="connection-instance-table-head" role="row" aria-hidden="true">
+          <span />
+          <span>产品</span>
+          <span>实例</span>
+          <span>端点</span>
+          <span>环境</span>
+          <span>配置</span>
+        </div>
+      ) : null}
       <ul className="connection-instance-list">
         {instances.map((instance) => (
           <InstanceCard

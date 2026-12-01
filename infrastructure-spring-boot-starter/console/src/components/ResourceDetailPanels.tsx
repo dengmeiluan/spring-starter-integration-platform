@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Input, Table, Tooltip, Typography } from 'antd';
+import { Alert, Button, Descriptions, Input, Tooltip, Typography } from 'antd';
 import { DownOutlined, EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import { isRequestCancelled } from '../api/apiError';
 import EmptyState from './EmptyState';
 import { PanelSkeleton } from './console/PanelSkeleton';
-import { consoleSortIcon } from './console/tableKit';
-import { sortCycleLabel, type SortKind } from './console/tableSort';
+import { type SortKind } from './console/tableSort';
 import { InlineSearch } from './InlineSearch';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
@@ -24,20 +23,15 @@ import {
 } from '../features/resource-locator/panelSparkline';
 import {
   barValueOf,
-  compareCellValues,
-  PANEL_COL_MAX_WIDTH,
-  PANEL_COL_MIN_WIDTH,
   PANEL_COL_WIDTHS_STORAGE_KEY,
   panelWidthKey,
   storageSplitOf,
   StorageSplit,
 } from '../features/resource-locator/panelTableView';
-import { HeaderResizeGrip } from './table/HeaderResizeGrip';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
-import { yieldedPanelWidths } from '../utils/panelColumnYield';
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
 import { EMPTY_VALUE } from '../utils/emptyValue.ts';
 import { useColumnWidths } from '../hooks/useColumnWidths';
+import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
 
 /**
  * 2026-09-04 资源元信息面板通用渲染器：消费 ResourceDetailPanelProvider 的结构化
@@ -795,6 +789,20 @@ function TrendSparkline({ values, label }: { values: number[]; label: string }) 
 // 列条形与 KV sparkline 共用同一解码口径）。
 const BAR_COLUMN_KEYWORDS = ['堆积', '量', '大小', '体量'];
 
+interface PanelChildRow {
+  key: string;
+  cells: string[];
+  [column: string]: unknown;
+}
+
+/**
+ * 抽屉面板子表（2026-12-01 收编为 ConsoleTable）。
+ *
+ * 截图实报：订阅 Group 表头横向拖动 → 浏览器选中文字（橙色选区），列宽不变；
+ * 每列常显双三角且表头底色/焦点条各自为政。根因不是某一处 CSS，而是这张表
+ * 与列表/实时卡各自维护一套 resize + sort 接线。现在统一交给 ConsoleTable：
+ * 整格拖拽调宽、点击排序、三态 caret、列宽记忆与键盘手柄全部同源。
+ */
 function ChildTable({
   section,
   panelKind,
@@ -824,16 +832,14 @@ function ChildTable({
   const visibleRows = lowerNeedle
     ? rows.filter((row) => row.some((cell) => (cell || '').toLowerCase().includes(lowerNeedle)))
     : rows;
-  /**
-   * 抽屉子表排序并入全站统一语言（2026-11-27）：此前是 antd 默认双三角 + 两态，
-   * 与四张列表的三个状态/caret/文案不一致。受控 sortState + sortIcon=consoleSortIcon
-   * + 三态 sortDirections + sortHeaderLabel 文案，与列表同一套循环与读屏播报。
+  if (columns.length === 0 || rows.length === 0) {
+    // 空态只经共享 EmptyState（compact 档，抽屉 Tab 等嵌套位）——不直引 antd Empty。
+    return <EmptyState compact description="暂无数据" />;
+  }
+  /*
    * 列 kind 数据驱动：整列可解析为数值 → 首点降序（与列表数值列同律），否则文本升序。
+   * 排序三态 / caret / 文案 / aria 全部由 ConsoleTable 统一提供。
    */
-  const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
-  useEffect(() => {
-    setSortState(null);
-  }, [section.key, panelKind]);
   const columnSortKind = (columnIndex: number): SortKind => {
     const values = visibleRows
       .map((row) => row[columnIndex] ?? '')
@@ -856,10 +862,17 @@ function ChildTable({
       barMaxByColumn.set(columnIndex, max);
     }
   });
-  if (columns.length === 0 || rows.length === 0) {
-    // 空态只经共享 EmptyState（compact 档，抽屉 Tab 等嵌套位）——不直引 antd Empty。
-    return <EmptyState compact description="暂无数据" />;
-  }
+  const tableRows: PanelChildRow[] = visibleRows.map((row, rowIndex) => {
+    const record: PanelChildRow = { key: String(rowIndex), cells: row };
+    columns.forEach((_, columnIndex) => {
+      record[`c${columnIndex}`] = row[columnIndex] ?? EMPTY_VALUE;
+    });
+    return record;
+  });
+  const totalWidth = columns.reduce(
+    (sum, _title, index) => sum + (colWidths?.[panelWidthKey(panelKind, section.key, index)] ?? 120),
+    0,
+  );
   return (
     <>
       {rows.length >= 20 ? (
@@ -870,182 +883,74 @@ function ChildTable({
           placeholder={`在 ${rows.length} 行里搜字段 / 值（命中 ${visibleRows.length} 行）`}
         />
       ) : null}
-      <Table
-      size="small"
-      rowKey={(_, index) => String(index)}
-      pagination={false}
-      onChange={(_pagination, _filters, sorter) => {
-        const single = Array.isArray(sorter) ? sorter[0] : sorter;
-        const order = single?.order;
-        setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
-      }}
-      dataSource={visibleRows.map((row, rowIndex) => {
-        const record: Record<string, string> = {};
-        columns.forEach((_, columnIndex) => {
-          record[`c${columnIndex}`] = row[columnIndex] ?? EMPTY_VALUE;
-        });
-        return { ...record, __row: rowIndex };
-      })}
-      columns={columns.map((title, columnIndex) => {
-        /*
-         * 2026-11-27 遗留拖宽面收编：抽屉子表并入共享表头语言——可见手柄
-         * （HeaderResizeGrip）+「右侧让位」（yieldResizeWidths，经 yieldedPanelWidths）
-         * + ←/→ ±8/Shift ±24/Home 复位；旧的 8px 隐形热区与「只改本列」语义退场。
-         */
-        const widthKey = panelWidthKey(panelKind, section.key, columnIndex);
-        const columnKeys = columns.map((_, i) => panelWidthKey(panelKind, section.key, i));
-        const commitYielded = (index: number, px: number, from: HTMLElement | null) => {
-          const row = from?.parentElement;
-          const measured = row
-            ? [...row.children].map((cell) => Math.round((cell as HTMLElement).getBoundingClientRect().width))
-            : [];
-          const widths = columnKeys.map((key, i) => colWidths?.[key] ?? measured[i] ?? 120);
-          const { next, changed } = yieldedPanelWidths({
-            keys: columnKeys,
-            widths,
-            index,
-            px,
-            min: PANEL_COL_MIN_WIDTH,
-            max: PANEL_COL_MAX_WIDTH,
-          });
-          if (changed) {
-            setColumnWidths?.(next);
-          }
-        };
-        const titleWithGrip = (
-          <span className="ant-col-title-wrap">
-            {title}
-            <HeaderResizeGrip
-              label={title}
-              min={PANEL_COL_MIN_WIDTH}
-              max={PANEL_COL_MAX_WIDTH}
-              defaultWidth={colWidths?.[widthKey] ?? 120}
-              onMouseDown={(event) => beginTableColumnResize({
-                event,
-                key: widthKey,
-                baseWidth: colWidths?.[widthKey] ?? 120,
-                minWidth: PANEL_COL_MIN_WIDTH,
-                maxWidth: PANEL_COL_MAX_WIDTH,
-                onCommit: (widths) => setColumnWidths?.(widths),
-              })}
-              onNudge={() => resetPanelColumnWidth?.(widthKey)}
-              onKeyDown={(event) => {
-                const cell = (event.currentTarget as HTMLElement).closest('th');
-                if (event.key === 'Home') {
-                  event.preventDefault();
-                  resetPanelColumnWidth?.(widthKey);
-                  return;
-                }
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-                  return;
-                }
-                event.preventDefault();
-                const base = cell
-                  ? Math.round(cell.getBoundingClientRect().width)
-                  : colWidths?.[widthKey] ?? 120;
-                const step = event.shiftKey ? 24 : 8;
-                commitYielded(columnIndex, base + (event.key === 'ArrowRight' ? step : -step), cell);
-              }}
-            />
-          </span>
-        );
-        const resizeHeaderProps = {
-          'data-panel-resizable': widthKey,
-          // beginTableColumnResize 以 data-resizable 收集列序/量宽（与列表同一机制）。
-          'data-resizable': widthKey,
-        } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>;
-        const navTarget = onNavigate
-          ? PANEL_NAV_TARGETS[panelKind]?.[section.key]
-          : undefined;
-        const navigable = !!(navTarget && onNavigate && navTarget.columnIndex === columnIndex);
-        const sortKey = `c${columnIndex}`;
-        const kind = columnSortKind(columnIndex);
-        const currentOrder = sortState?.key === sortKey ? sortState.order : null;
-        const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
-          ? ['ascend', 'descend', null]
-          : ['descend', 'ascend', null];
-        const sortProps = {
-          sortIcon: consoleSortIcon,
-          sortDirections,
-          sortOrder: currentOrder,
-          // 文案与四张列表同一句法（sortCycleLabel 单源；状态由 sortOrder/aria-sort 表达）。
-          showSorterTooltip: { title: sortCycleLabel(title, kind) },
-        };
-        if (navigable && navTarget && onNavigate) {
+      <ConsoleTable<PanelChildRow>
+        tableId={`panel|${panelKind}|${section.key}`}
+        density="compact"
+        rowKey="key"
+        data={tableRows}
+        widths={colWidths}
+        onWidthsChange={setColumnWidths}
+        onWidthReset={resetPanelColumnWidth}
+        // 大表（字段表/订阅表）快速定位：Ctrl+F 命中行高亮，不过滤数据。
+        findTextOf={(row) => row.cells.join(' ')}
+        scroll={{ x: totalWidth }}
+        columns={columns.map((title, columnIndex): ConsoleTableColumn<PanelChildRow> => {
+          const widthKey = panelWidthKey(panelKind, section.key, columnIndex);
           // 跳转语义位优先于复制（点击即查该资源，复制仍有 toast 链可用其余列）；
           // 局部非可选量收窄，闭包内不含可空引用。
-          const go = onNavigate;
-          const target = navTarget;
+          const navTarget = onNavigate ? PANEL_NAV_TARGETS[panelKind]?.[section.key] : undefined;
+          const navigable = !!(navTarget && onNavigate && navTarget.columnIndex === columnIndex);
+          const barMax = barMaxByColumn.get(columnIndex);
           return {
-            title: titleWithGrip,
-            dataIndex: `c${columnIndex}`,
             key: `c${columnIndex}`,
+            widthKey,
+            dataIndex: `c${columnIndex}`,
+            title,
+            width: 120,
             ellipsis: true,
             className: 'infra-panel-cell',
-            width: colWidths?.[widthKey],
-            // 第四十七轮：列宽拖拽记忆（右缘 8px 热区在 hook 内判定，sorter 不受影响）
-            onHeaderCell: () => resizeHeaderProps,
-            ...sortProps,
-            // 第四十三轮：全列可排序（纯视图层，默认保持服务端展示序）
-            sorter: (a, b) => compareCellValues(
-              (a as Record<string, string>)[`c${columnIndex}`],
-              (b as Record<string, string>)[`c${columnIndex}`],
-            ),
-            render: (value: string) => (
-              <span
-                className="infra-panel-navigable"
-                title={`点击查看该${target.label}`}
-                onClick={() => go(value, target.resourceType)}
-              >
-                {value}
-              </span>
-            ),
-          };
-        }
-        const barMax = barMaxByColumn.get(columnIndex);
-        return {
-          title: titleWithGrip,
-          dataIndex: `c${columnIndex}`,
-          key: `c${columnIndex}`,
-          ellipsis: true,
-          className: 'infra-panel-cell',
-          width: colWidths?.[widthKey],
-          onHeaderCell: () => resizeHeaderProps,
-          ...sortProps,
-          // 第四十三轮：全列可排序（数值列数值序/'—'沉尾/文本中文序；纯视图层，
-          // 不设 sortOrder 默认保持服务端展示序——堆积降序等语义在未排序时不变）
-          sorter: (a, b) => compareCellValues(
-            (a as Record<string, string>)[`c${columnIndex}`],
-            (b as Record<string, string>)[`c${columnIndex}`],
-          ),
-          ...(barMax ? {
-            render: (value: string) => {
-              const numeric = barValueOf(value);
-              // 条最小 2% 保底可见（长尾小值仍有存在感），0/非数值不画
-              const ratio = numeric !== null && numeric > 0
-                ? Math.max(0.02, numeric / barMax) : 0;
-              return (
-                <span className="infra-panel-bar-cell">
-                  {ratio > 0 ? (
-                    <span
-                      className="infra-panel-bar"
-                      style={{ width: `${Math.round(ratio * 100)}%` }}
-                    />
-                  ) : null}
-                  <span className="infra-panel-bar-value">{value}</span>
-                </span>
-              );
-            },
-          } : {
-            /*
-             * 2026-11-18：单元格语义色调。结构表里「主键 / 数字量值 / 占位符」此前全部同权，
-             * 而这是信息最密集的位置——层次靠字重、次级色与等宽数字拉开，不加边框不加底色块。
-             * 判据在纯函数 `panelCellTone` 里（值形态优先、列名只用于主键补充），有单测覆盖。
-             * 2026-11-19：补色彩档（numeric/strong 主色、muted 三级灰，token 走 --qh-*）——
-             * 用户实报「扁平化不代表没有区分」，光靠字重数字量值仍淹没在文本行里。
-             */
-            render: (value: string) => {
-              const tone = panelCellTone(title, value);
+            sortKind: columnSortKind(columnIndex),
+            sortValue: (row) => String(row[`c${columnIndex}`] ?? ''),
+            onCell: (record) => copyableSpanProps(
+              record[`c${columnIndex}`] as string | undefined, `${title}`, onCopy),
+            render: (value) => {
+              const text = String(value ?? '');
+              if (navigable && navTarget && onNavigate) {
+                const go = onNavigate;
+                const target = navTarget;
+                return (
+                  <span
+                    className="infra-panel-navigable"
+                    title={`点击查看该${target.label}`}
+                    onClick={() => go(text, target.resourceType)}
+                  >
+                    {text}
+                  </span>
+                );
+              }
+              if (barMax) {
+                const numeric = barValueOf(text);
+                // 条最小 2% 保底可见（长尾小值仍有存在感），0/非数值不画
+                const ratio = numeric !== null && numeric > 0
+                  ? Math.max(0.02, numeric / barMax) : 0;
+                return (
+                  <span className="infra-panel-bar-cell">
+                    {ratio > 0 ? (
+                      <span
+                        className="infra-panel-bar"
+                        style={{ width: `${Math.round(ratio * 100)}%` }}
+                      />
+                    ) : null}
+                    <span className="infra-panel-bar-value">{text}</span>
+                  </span>
+                );
+              }
+              /*
+               * 2026-11-18：单元格语义色调。结构表里「主键 / 数字量值 / 占位符」此前全部同权，
+               * 而这是信息最密集的位置——层次靠字重、次级色与等宽数字拉开，不加边框不加底色块。
+               * 判据在纯函数 `panelCellTone` 里（值形态优先、列名只用于主键补充），有单测覆盖。
+               */
+              const tone = panelCellTone(title, text);
               const toneStyle = panelCellStyle(tone);
               return (
                 <Typography.Text
@@ -1056,16 +961,13 @@ function ChildTable({
                     ...(toneStyle.color ? { color: toneStyle.color } : null),
                   }}
                 >
-                  {value}
+                  {text}
                 </Typography.Text>
               );
             },
-          }),
-          onCell: (record: Record<string, unknown>) => copyableSpanProps(
-            record[`c${columnIndex}`] as string | undefined, `${title}`, onCopy),
-        };
-      })}
-    />
+          };
+        })}
+      />
     </>
   );
 }

@@ -11,6 +11,11 @@ import { yieldResizeWidths, type YieldColumn } from './columnResizeYield';
  *
  * 本工具统一：拖拽期按 `yieldResizeWidths`（向右只压右侧邻列，左侧不动，总宽不变）
  * 计算**全部可拖列**的新宽并同步写 colgroup；松手清内联宽并一次性提交宽度 map。
+ *
+ * 2026-12-01 新增 `beginHeaderDragResize`：整格拖拽。此前只有「右缘 8px 热区 + 标题尾
+ * 10px 手柄」能拖，用户在表头文字上横向拖 → 浏览器进入选字（截图实报橙色选区），
+ * 被当成「表格拖不动」。整格拖拽在移动超过阈值后才升级为 resize，未移动的点击仍
+ * 归排序；拖动结束后吞掉一次 click，避免「拖完又触发排序」。
  */
 export interface TableColumnResizeOptions {
   event: ReactMouseEvent<HTMLElement>;
@@ -22,30 +27,15 @@ export interface TableColumnResizeOptions {
   onCommit: (widths: Record<string, number>) => void;
 }
 
-export function beginTableColumnResize({
-  event,
-  key,
-  // DOM 实测宽才是让位基准（宽屏填充会让偏好宽≠显示宽）；入参保留兼容调用方。
-  baseWidth: _baseWidth = 0,
-  minWidth = 40,
-  maxWidth = 1200,
-  onCommit,
-}: TableColumnResizeOptions): void {
-  const origin = event.currentTarget as HTMLElement;
-  // 2026-11-27：可见手柄（.ant-col-resize-grip）是首选入口——冻结列右缘会被邻列
-  // 滚动表头覆盖，坐标热区对它们不可达。手柄来源不做 8px 判定；裸 th 来源保留旧热区。
-  const fromGrip = origin.closest('.ant-col-resize-grip') !== null;
-  const th = (fromGrip ? origin.closest('th') : origin) as HTMLTableCellElement | null;
-  if (!th) {
-    return;
-  }
-  const rect = th.getBoundingClientRect();
-  if (!fromGrip && event.clientX < rect.right - 8) {
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-
+/** 手势起点：th + 指针按下时的 clientX（整格拖拽越过阈值后仍以按下点为基准）。 */
+function startColumnResize(
+  th: HTMLTableCellElement,
+  key: string,
+  startX: number,
+  minWidth: number,
+  maxWidth: number,
+  onCommit: (widths: Record<string, number>) => void,
+): void {
   const table = th.closest('.ant-table');
   const allThs = Array.from(
     (table ?? th.closest('table'))?.querySelectorAll<HTMLTableCellElement>('thead th[data-resizable]') ?? [],
@@ -73,7 +63,6 @@ export function beginTableColumnResize({
   if (index < 0) {
     return;
   }
-  const startX = event.clientX;
   // 基准必须是「DOM 实测宽」：连接名等在宽屏会被填充逻辑加宽，偏好宽≠显示宽，
   // 用偏好宽当基准会让 +Δ 恰好打平填充差（用户实报「拖了没反应」）。
   const baseStart = columns[index].width;
@@ -136,4 +125,118 @@ export function beginTableColumnResize({
   document.addEventListener('mouseup', onMouseUp);
   document.body.style.cursor = 'col-resize';
   document.body.style.userSelect = 'none';
+}
+
+export function beginTableColumnResize({
+  event,
+  key,
+  // DOM 实测宽才是让位基准（宽屏填充会让偏好宽≠显示宽）；入参保留兼容调用方。
+  baseWidth: _baseWidth = 0,
+  minWidth = 40,
+  maxWidth = 1200,
+  onCommit,
+}: TableColumnResizeOptions): void {
+  const origin = event.currentTarget as HTMLElement;
+  // 2026-11-27：可见手柄（.ant-col-resize-grip）是首选入口——冻结列右缘会被邻列
+  // 滚动表头覆盖，坐标热区对它们不可达。手柄来源不做 8px 判定；裸 th 来源保留旧热区。
+  const fromGrip = origin.closest('.ant-col-resize-grip') !== null;
+  const th = (fromGrip ? origin.closest('th') : origin) as HTMLTableCellElement | null;
+  if (!th) {
+    return;
+  }
+  const rect = th.getBoundingClientRect();
+  if (!fromGrip && event.clientX < rect.right - 8) {
+    // 2026-12-01：表头文字区按下不再「什么都不发生」——改走整格拖拽（越过阈值才升级，
+    // 点击照常排序）。此前这里直接 return，配合浏览器默认选字就是「拖表头只选中文字」。
+    beginHeaderDragResize({ event, key, minWidth, maxWidth, onCommit });
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  startColumnResize(th, key, event.clientX, minWidth, maxWidth, onCommit);
+}
+
+export interface HeaderDragResizeOptions extends Omit<TableColumnResizeOptions, 'baseWidth'> {
+  /** 升级为 resize 的水平位移阈值（px）。 */
+  threshold?: number;
+  /** 额外排除的选择器（表头内的菜单/漏斗钮等）。 */
+  ignoreSelector?: string;
+}
+
+const INTERACTIVE_HEADER_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'textarea',
+  'select',
+  '[role="button"]',
+  '[role="separator"]',
+  '.ant-col-resize-grip',
+  '.ant-table-filter-trigger',
+  '.ant-dropdown-trigger',
+  '.ant-table-column-sorter',
+].join(', ');
+
+/**
+ * 整格拖拽（2026-12-01 统一表头手势）。
+ *
+ * 表头文字本身可排序（点击），横向拖动则调宽——与用户对「表头」的两种直觉一致；
+ * 阈值后升级，未越过阈值不拦点击。拖动完成会吞掉一次 click，防止 resize 又触发排序。
+ */
+export function beginHeaderDragResize({
+  event,
+  key,
+  minWidth = 40,
+  maxWidth = 1200,
+  onCommit,
+  threshold = 4,
+  ignoreSelector,
+}: HeaderDragResizeOptions): void {
+  if (event.button !== 0 || event.defaultPrevented) {
+    return;
+  }
+  const th = (event.currentTarget as HTMLElement).closest('th') as HTMLTableCellElement | null;
+  if (!th) {
+    return;
+  }
+  // 第二次进入（beginTableColumnResize 已判定非右缘后转来）时 currentTarget 就是 th：
+  // 此时事件目标可能是标题文字，仍按整格处理，但按钮/手柄等交互元素继续放行。
+  // 手柄内部已由 beginTableColumnResize 接管（右缘判定），这里只拒绝真正的表头交互件。
+  const target = event.target as HTMLElement;
+  if (target.closest(INTERACTIVE_HEADER_SELECTOR.replace(', .ant-col-resize-grip', ''))
+    || (ignoreSelector && target.closest(ignoreSelector))) {
+    return;
+  }
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let started = false;
+  const cleanupPending = () => {
+    document.removeEventListener('mousemove', onPendingMove);
+    document.removeEventListener('mouseup', onPendingUp);
+  };
+  const swallowClick = (click: MouseEvent) => {
+    click.preventDefault();
+    click.stopPropagation();
+  };
+  const onPendingMove = (move: MouseEvent) => {
+    if (started) {
+      return;
+    }
+    const dx = move.clientX - startX;
+    const dy = move.clientY - startY;
+    if (Math.abs(dx) < threshold || Math.abs(dx) <= Math.abs(dy)) {
+      return;
+    }
+    started = true;
+    cleanupPending();
+    // 拖动后 mouseup 仍会合成 click（排序按钮在 th 内）——一次性吞掉。
+    document.addEventListener('click', swallowClick, true);
+    window.setTimeout(() => document.removeEventListener('click', swallowClick, true), 240);
+    startColumnResize(th, key, startX, minWidth, maxWidth, onCommit);
+  };
+  const onPendingUp = () => {
+    cleanupPending();
+  };
+  document.addEventListener('mousemove', onPendingMove);
+  document.addEventListener('mouseup', onPendingUp);
 }

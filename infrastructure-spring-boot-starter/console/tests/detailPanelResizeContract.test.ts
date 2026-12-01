@@ -18,14 +18,20 @@ const readCss = (file: string) => readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
-test('抽屉子表使用共享手柄与让位提交', () => {
+test('抽屉子表使用共享表格组件与让位提交', () => {
   const source = readSrc('components/ResourceDetailPanels.tsx');
-  assert.match(source, /import \{ HeaderResizeGrip \} from '\.\/table\/HeaderResizeGrip'/, '未接共享可见手柄');
-  assert.match(source, /beginTableColumnResize\(/, '鼠标拖拽未走统一右侧让位机制');
-  assert.match(source, /yieldedPanelWidths\(/, '键盘调宽未走按列序让位');
-  assert.match(source, /setColumnWidths\?\.\(/, '让位结果未批量提交');
-  assert.match(source, /event\.key === 'Home'[\s\S]{0,200}resetPanelColumnWidth/, 'Home 未复位（清该列偏好）');
-  assert.match(source, /'data-resizable': widthKey/, 'th 未挂 data-resizable（beginTableColumnResize 的列序锚）');
+  // 2026-12-01：resize/sort/键盘全部收进 ConsoleTable（唯一表格组件），宿主只注入受控宽度。
+  assert.match(source, /import \{ ConsoleTable, type ConsoleTableColumn \} from '\.\/table\/ConsoleTable'/, '未接统一表格组件');
+  assert.match(source, /widths=\{colWidths\}/, '受控宽度未注入');
+  assert.match(source, /onWidthsChange=\{setColumnWidths\}/, '批量写入未接');
+  assert.match(source, /onWidthReset=\{resetPanelColumnWidth\}/, '复位未接');
+  assert.match(source, /widthKey,/, '列未声明宽度记忆键');
+  const kit = readSrc('components/table/ConsoleTable.tsx');
+  assert.match(kit, /beginTableColumnResize\(/, '鼠标拖拽未走统一右侧让位机制');
+  assert.match(kit, /beginHeaderDragResize\(/, '整格拖拽未接（截图实报「表头拖拽变选字」）');
+  assert.match(kit, /yieldedRowWidths\(/, '键盘调宽未走按列序让位');
+  assert.match(kit, /event\.key === 'Home'[\s\S]{0,200}resetWidth\(key\)/, 'Home 未复位（清该列偏好）');
+  assert.match(kit, /'data-resizable': widthKey/, 'th 未挂 data-resizable（beginTableColumnResize 的列序锚）');
   assert.doesNotMatch(source, /startPanelColumnResize/, '旧 8px 隐形热区入口未退场');
 });
 

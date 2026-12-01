@@ -21,6 +21,7 @@ import type { InputRef } from 'antd';
 // useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
 import { useNavigate } from 'react-router';
 import { CodeBlock } from '../components/console/CodeBlock';
+import { ConsoleTableSurface } from '../components/table/ConsoleTable';
 import {
   ConsolePager,
   nextSortDirection,
@@ -159,6 +160,11 @@ import { typeTagProps } from '../features/shared/typeTone';
  * ——这条纪律来自服务配置中心那一轮的事故，这里照搬。
  */
 
+/** 密钥台账表格列默认宽（统一引擎按 key 取；与旧 keyColWidths 默认值同源）。 */
+const KEY_COL_BASE_WIDTHS: Record<string, number> = {
+  name: 260, status: 120, role: 110, write: 80, tools: 76, lastUsedAt: 160, actions: 230,
+};
+
 const VIEW_PERMISSION = 'infra:mcp:overview';
 const ISSUE_PERMISSION = 'infra:mcp:key:issue';
 const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
@@ -236,7 +242,9 @@ const WORKBENCHES: Workbench[] = [
     label: '接入总览',
     // rail 在窄档用正式短名：让浏览器省略会得到「01 接…」——那不是信息，是噪声
     railLabel: '接入',
-    eyebrow: '接入',
+    // 2026-12-01：eyebrow 与标题同词（接入 / 连接 MCP）是纯重复，标题自承其重；
+    // 其余页签保留一句定位（与标题不同词），空值时舞台头不渲染 eyebrow。
+    eyebrow: '',
     title: '连接 MCP',
     // 2026-11-24 v3.16：768 实测这句枚举四种形态时折成 2 行（37px）——而下面「4 种接入面」
     // 表格已逐行列出每种形态的入口/身份/边界，描述里再枚举一遍纯属重复占高。
@@ -3669,28 +3677,33 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         >
           <section className="mcp-card" aria-label="三接入面矩阵">
             <div className="mcp-card-head">
-              <span className="mcp-eyebrow">接入面</span>
-              <span className="mcp-card-title">{surfaces.length} 种接入面，一套权限</span>
+              <span className="mcp-card-title">{surfaces.length} 种接入面</span>
+              <span className="mcp-card-note">同一套工具与权限</span>
               <span className="mcp-card-note">
                 协议基线 {overview?.protocolVersion ?? '—'}
               </span>
             </div>
-            <div className="mcp-table" role="table" aria-label="三接入面矩阵">
-              <div className="mcp-table-row is-head" role="row">
-                <span role="columnheader">接入面</span>
-                <span role="columnheader">入口</span>
-                <span role="columnheader">身份</span>
-                <span role="columnheader">调用留档</span>
-                <span role="columnheader">适用与边界</span>
-              </div>
+            {/*
+              2026-12-01 重构：这张表在 970px 主栏里被右栏挤到 ~430px，五列各 61–107px、
+              单元格 white-space:normal → 每个词单独换行（实测行高 79px，入口列把
+              「POST http://…」拆成 4 行）。列轨不是数据形状，改成**记录卡**：
+              接入面是标题，其余四项是 label:value 行（机器值走等宽 + 任意点断行）。
+            */}
+            <div className="mcp-surface-list" role="list" aria-label="三接入面矩阵">
               {surfaces.map((surface) => (
-                <div className="mcp-table-row" role="row" key={surface.name}>
-                  <span className="mcp-cell-strong" role="cell">{surface.name}</span>
-                  <span className="mcp-cell-mono" role="cell">{withBreakHints(surface.entry)}</span>
-                  <span role="cell">{withBreakHints(surface.identity)}</span>
-                  <span role="cell">{surface.ledger}</span>
-                  <span role="cell">{surface.fit}</span>
-                </div>
+                <article className="mcp-surface-item" role="listitem" key={surface.name}>
+                  <h3 className="mcp-surface-name">{surface.name}</h3>
+                  <dl className="mcp-surface-fields">
+                    <dt>入口</dt>
+                    <dd className="mcp-cell-mono">{withBreakHints(surface.entry)}</dd>
+                    <dt>身份</dt>
+                    <dd>{withBreakHints(surface.identity)}</dd>
+                    <dt>调用留档</dt>
+                    <dd>{surface.ledger}</dd>
+                    <dt>适用与边界</dt>
+                    <dd>{surface.fit}</dd>
+                  </dl>
+                </article>
               ))}
             </div>
             {/*
@@ -3758,7 +3771,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ) : (
           <aside className="mcp-card" aria-label="连接体检">
             <div className="mcp-card-head">
-              <span className="mcp-eyebrow">连接体检</span>
               <span className="mcp-card-title">连接体检</span>
               {/* 「3/4」单独摆着没人知道是谁的 3/4——补单位与口径。 */}
               <span
@@ -5843,28 +5855,33 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
              是既有纪律。紧凑行一列一事实：名称·前缀 / 状态 / 角色 / 可写 / 工具数 / 最近使用 /
              行尾操作。配额条、权限串 chips、白名单明细留在卡片视图与右侧检查器（行点击即选中
              进检查器，与卡片点名称同一链路）——表格视图的职责是「扫」，不是「全」。 */
-          <div className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格" style={keyColStyle}>
-            <div className="mcp-table-row is-head mcp-key-grid" role="row">
-              <span role="columnheader">名称 · 前缀{keyColHandle(0, '名称 · 前缀')}</span>
-              <span role="columnheader">状态{keyColHandle(1, '状态')}</span>
-              <span role="columnheader">角色{keyColHandle(2, '角色')}</span>
-              <span role="columnheader">可写</span>
-              <span role="columnheader" title="白名单为空 = 全部工具">工具</span>
-              <span role="columnheader">最近使用{keyColHandle(3, '最近使用')}</span>
-              <span role="columnheader">操作</span>
-            </div>
-            {filteredKeys.slice(0, keyReveal).map((key) => {
-              const status = keyStatus(key);
-              return (
-                <div
-                  key={key.id}
-                  className={`mcp-table-row mcp-key-grid mcp-key-row${selectedKeyId === key.id ? ' is-picked' : ''}`}
-                  role="row"
-                  // 行点击=选中进检查器（与卡片整卡点击同链路）；键盘/读屏路径是行内
-                  // 「名称」按钮（同卡片的既定裁决：行不可聚焦，避免与行内按钮抢 Tab）。
-                  onClick={() => setSelectedKeyId(key.id)}
-                >
-                  <span role="cell" data-label="名称" className="mcp-key-cell-name">
+          /* 2026-12-01 收编：密钥台账从自绘 grid 迁到统一表格引擎（表头手势/列宽记忆/
+             排序/caret/空态/行高与连接、资源、抽屉子表同一套）；本页不再自持 grid CSS。
+             配额条、权限串 chips、白名单明细仍留在卡片视图与右侧检查器（表格视图职责是「扫」）。 */
+          <ConsoleTableSurface<McpKeyRecord>
+            tableId="mcp|keys"
+            density="compact"
+            rowKey="id"
+            data={filteredKeys.slice(0, keyReveal)}
+            storageKey="infra.mcp.keyColWidths.v2"
+            widthKeyOf={(key) => `mcp|keys|${key}`}
+            defaultWidthOf={(key) => KEY_COL_BASE_WIDTHS[key] ?? 140}
+            findTextOf={(key) => [
+              key.name, key.prefix, key.role, key.owner,
+              key.allowWrite ? '可写' : '', ...key.allowedTools,
+            ].map((v) => String(v ?? '')).join(' ')}
+            onRow={(record) => ({
+              onClick: () => setSelectedKeyId(record.id),
+              className: selectedKeyId === record.id ? 'mcp-key-row-picked' : undefined,
+            })}
+            columns={[
+              {
+                key: 'name',
+                title: '名称 · 前缀',
+                width: 260,
+                ellipsis: true,
+                render: (_, key) => (
+                  <span className="mcp-key-cell-name">
                     <button
                       type="button"
                       className="mcp-key-name-button"
@@ -5874,25 +5891,62 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     >
                       {key.name || '（未命名）'}
                     </button>
-                    {/* 2026-11-21 D1：卡片侧 prefix 挂 infra-code-chip（等宽+code 底），这里同字段
-                        只挂 mcp-cell-mono（等宽、正文色）不叠 chip 底——本表是密度刀紧凑行
-                        （2026-11-19），名称按钮旁再压一块底色会把次要信息抬到与名称同级；
-                        mono 档与同表「最近使用」列同款，指纹的等宽锚点不丢。 */}
                     <span className="mcp-cell-mono">{key.prefix || '—'}</span>
                   </span>
-                  <span role="cell" data-label="状态"><SemanticTag tone={status.tone}>{status.label}</SemanticTag>{credentialScopeFlag(key.credentialScope)}</span>
-                  {/* 2026-11-20：角色列是裸 token（OPERATOR 等），表格视图一列扫过去全是黑话；
-                      title 说清它是「执行期权限裁决按谁走」，与卡片视图 key-sub 的 owner·prefix 提示同性质。 */}
-                  <span role="cell" data-label="角色"><span className="mcp-flag" title={`签发时指定的宿主角色 ${key.role}：工具执行期的权限裁决按这个角色走`}>{key.role}</span></span>
-                  <span role="cell" data-label="可写">
-                    {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : <span className="mcp-muted">—</span>}
+                ),
+              },
+              {
+                key: 'status',
+                title: '状态',
+                width: 120,
+                render: (_, key) => {
+                  const status = keyStatus(key);
+                  return (
+                    <span>
+                      <SemanticTag tone={status.tone}>{status.label}</SemanticTag>
+                      {credentialScopeFlag(key.credentialScope)}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: 'role',
+                title: '角色',
+                width: 110,
+                render: (_, key) => (
+                  <span className="mcp-flag" title={`签发时指定的宿主角色 ${key.role}：工具执行期的权限裁决按这个角色走`}>
+                    {key.role}
                   </span>
-                  <span role="cell" data-label="工具">{key.allowedTools.length || tools.length}</span>
-                  <span role="cell" data-label="最近使用" className="mcp-cell-mono">{formatEpoch(key.lastUsedAt)}</span>
-                  {/* 行尾操作：明文路径（复制 key）/编辑/轮换保主要按钮，撤销（不可逆）
-                      收在行尾最末并保留 is-danger；前缀复制/接入配置/审计跳转仍在卡片视图
-                      与检查器里——表格行放不下七个按钮，取舍依据是「扫台账时最常用的动作」。 */}
-                  <span role="cell" data-label="操作" className="mcp-key-row-actions">
+                ),
+              },
+              {
+                key: 'write',
+                title: '可写',
+                width: 80,
+                render: (_, key) => (key.allowWrite
+                  ? <span className="mcp-flag is-write">可写</span>
+                  : <span className="mcp-muted">—</span>),
+              },
+              {
+                key: 'tools',
+                title: '工具',
+                width: 76,
+                align: 'right',
+                render: (_, key) => key.allowedTools.length || tools.length,
+              },
+              {
+                key: 'lastUsedAt',
+                title: '最近使用',
+                width: 160,
+                render: (_, key) => <span className="mcp-cell-mono">{formatEpoch(key.lastUsedAt)}</span>,
+              },
+              {
+                key: 'actions',
+                title: '操作',
+                width: 230,
+                resizable: false,
+                render: (_, key) => (
+                  <span className="mcp-key-row-actions">
                     <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyKeySecret(key); }}>
                       复制 key
                     </button>
@@ -5900,7 +5954,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); openEditForm(key); }}>
                         编辑
                       </button>
-                    ) : null}
+        )}
                     {canIssue ? (
                       <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); runRotate(key); }}>
                         轮换
@@ -5912,11 +5966,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       </button>
                     ) : null}
                   </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                ),
+              },
+            ]}
+          />
+          ) : null}
         {filteredKeys.length > keyReveal ? (
           /* 台账分批尾部（同工具清单范式）：默认 30 把，长台账按需展开 */
           <button
@@ -6965,7 +7019,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     // 整行点击保留为鼠标便利，键盘/读屏路径是那个 aria-expanded 按钮。
                     onClick={() => setExpandedCall(expanded ? null : rowKey)}
                   >
-                    <span className="mcp-cell-mono" role="cell" data-label="时间">
+                    <span className="mcp-cell-mono" role="cell" data-label="时间" title={formatEpoch(call.at)}>
                       <button
                         type="button"
                         className={`mcp-audit-expander${expanded ? ' is-open' : ''}`}
@@ -7006,7 +7060,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         </button>
                       ) : null}
                     </span>
-                    <span role="cell" data-label="方法">
+                    <span role="cell" data-label="方法" title={[call.method, call.tool].filter(Boolean).join(' ')}>
                       {call.method || '—'}
                       {/* 2026-11-19 R19 五台打通：工具名从纯文本变可点——「这条调用是谁家工具」
                           的下一个问题是「它的动作策略/生产写禁令」，点 tool 直达 02 选中该工具。
@@ -7034,7 +7088,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     </span>
                     {/* 窄档收起：值已进排障包（data-narrow="hide" 只在 ≤760 生效） */}
                     <span role="cell" data-narrow="hide">{callSource(call)}</span>
-                    <span role="cell" data-narrow="hide">
+                    <span role="cell" data-narrow="hide" title={[call.ip, call.remoteIp && call.remoteIp !== call.ip ? `remoteIp ${call.remoteIp}` : ''].filter(Boolean).join(' · ')}>
                       {call.ip || call.remoteIp || '—'}
                       {/* 只有两个地址**不同**时才画第二行：实测多数请求 ip === remoteIp，
                           同一地址画两遍只会让人以为「有两条来源」。不同的时候补上标签，
@@ -7043,7 +7097,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         ? <em className="mcp-muted">remoteIp {call.remoteIp}</em>
                         : null}
                     </span>
-                    <span role="cell" data-narrow="hide">{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
+                    <span role="cell" data-narrow="hide" title={[call.ua, call.http].filter(Boolean).join(' · ')}>{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
                     <span className="mcp-cell-mono" role="cell" data-label="耗时">{formatDuration(call.ms)}</span>
                     <span className="mcp-cell-mono" role="cell" data-narrow="hide">
                       {/* 没有 requestId 就不给复制按钮：点下去复制空串是死控件。 */}
@@ -7052,7 +7106,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                           type="button"
                           className="mcp-link-button"
                           onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
-                          title="点击复制 requestId"
+                          title={`${call.requestId}（点击复制）`}
                         >
                           {call.requestId}
                         </button>
@@ -7428,7 +7482,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ref={stageRef}
         >
           <div className="mcp-stage-head">
-            <span className="mcp-eyebrow">{current.eyebrow}</span>
+            {current.eyebrow && current.eyebrow !== current.title ? (
+              <span className="mcp-eyebrow">{current.eyebrow}</span>
+            ) : null}
             <Typography.Title level={2} className="mcp-stage-title">{current.title}</Typography.Title>
             <span className="mcp-stage-desc">{current.desc}</span>
           </div>

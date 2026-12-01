@@ -45,9 +45,9 @@ test('ResourceDetailPanels：卸载与换资源/换环境都要 abort', () => {
 
 test('连接详情子面板：关联资源/配置请求也挂 signal 且关抽屉即断', () => {
   const api = stripComments(read('src', 'api', 'infrastructure.ts'));
-  assert.match(api, /fetchConnectionRelatedResources\([\s\S]{0,300}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+  assert.match(api, /fetchConnectionRelatedResources\([\s\S]{0,600}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
     'related-resources 缺 signal');
-  assert.match(api, /fetchConnectionRelatedConfigs\([\s\S]{0,300}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
+  assert.match(api, /fetchConnectionRelatedConfigs\([\s\S]{0,600}?signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
     'related-configs 缺 signal');
   const drawer = stripComments(read('src', 'features', 'connections', 'DetailDrawer.tsx'));
   assert.match(drawer, /return \(\)\s*=>\s*abortRef\.current\?\.abort\(\);/,

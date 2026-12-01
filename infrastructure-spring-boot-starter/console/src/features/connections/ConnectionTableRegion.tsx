@@ -104,6 +104,10 @@ export interface ConnectionTableRegionProps {
   onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
+  /* 2026-12-01 统一表格引擎：列宽提交/复位 + 列头右键菜单（列管理组）。 */
+  onWidthsChange: (widths: Record<string, number>) => void;
+  onWidthReset: (key: string) => void;
+  onHeaderContextMenu: (target: { x: number; y: number; colKey: string }) => void;
 
   // ── 分页器 ──────────────────────────────────────────────────────────────
   total: number;
@@ -361,6 +365,9 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           onCopyRowJson={table.onCopyRowJson}
           onClearSelection={table.onClearSelection}
           selectionCount={table.selectionCount}
+          onWidthsChange={props.onWidthsChange}
+          onWidthReset={props.onWidthReset}
+          onHeaderContextMenu={props.onHeaderContextMenu}
         />
       </ConfigProvider>
       {/* 2.0.19 交互：表体深滚超一屏时右下角出现"回到顶部"（表体内滚架构，锚定表区） */}

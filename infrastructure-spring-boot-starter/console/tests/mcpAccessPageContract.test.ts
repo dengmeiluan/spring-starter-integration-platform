@@ -2069,14 +2069,14 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
 
 test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在场 + 整组持久化（2026-11-19）', () => {
   // 全列实现（不降档三组）：九列逐列变量，默认值 = 原 minmax 最小宽（col1=120/col9=90 钉口径）
-  assert.match(css, /--mcp-audit-col-1: 120px;/, 'col1 默认宽不是 120（与原 minmax 最小宽漂移）');
-  assert.match(css, /--mcp-audit-col-9: 90px;/, 'col9 默认宽不是 90');
+  assert.match(css, /--mcp-audit-col-1: 140px;/, 'col1 默认宽不是 140（2026-12-01 时间戳单行校准）');
+  assert.match(css, /--mcp-audit-col-9: 140px;/, 'col9 默认宽不是 140（requestId 单行校准）');
   // 列模板吃变量且保住弹性上限：纯 px 会把表钉死九段固定宽，宽屏时右侧留白
-  assert.match(css, /minmax\(var\(--mcp-audit-col-1\), 1fr\)/, '列模板没有吃 col1 变量（或丢了 1fr 弹性上限）');
-  assert.match(css, /minmax\(var\(--mcp-audit-col-9\), 0\.9fr\)/, '列模板没有吃 col9 变量');
+  assert.match(css, /minmax\(var\(--mcp-audit-col-1\), [\d.]+fr\)/, '列模板没有吃 col1 变量（或丢了 fr 弹性上限）');
+  assert.match(css, /minmax\(var\(--mcp-audit-col-9\), [\d.]+fr\)/, '列模板没有吃 col9 变量');
   // 默认值必须声明在表容器 .mcp-table-audit 上：写在行类 .mcp-audit-grid 上会压过
   // JSX 从表容器下发的继承值（同元素自身声明 > 父继承），拖拽就「看着动了、松手弹回去」。
-  assert.match(css, /\.mcp-table-audit \{[^}]*--mcp-audit-col-1: 120px;/, '九列默认值没有声明在表容器上（写错位置拖拽不生效）');
+  assert.match(css, /\.mcp-table-audit \{[^}]*--mcp-audit-col-1: 140px;/, '九列默认值没有声明在表容器上（写错位置拖拽不生效）');
   assert.match(page, /'--mcp-audit-col-1': `\$\{auditColWidths\[0\]\}px`/, 'JSX 没有下发 col1 宽度变量');
   // 表头每格右缘柄：真 span（可聚焦、进无障碍树），九处使用 + 一处定义
   const handleUses = (page.match(/auditColHandle\(\d, '/g) ?? []).length;

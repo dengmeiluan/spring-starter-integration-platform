@@ -1135,16 +1135,20 @@ test('接入四步：已有来源时折叠（背景知识不占屏），单源�
   assert.match(css, /\.sources-guide-fold > summary\.sources-guide-title:focus-visible/);
 });
 
-test('两列底部对齐：左列必须 stretch，否则 margin-top:auto 无处可推', () => {
-  // 实测：grid item 默认 align-self:start → 列高=内容高 → auto 被解析成 0px（踩过两次）。
-  // 断言按「规则块」而不是跨注释的贪婪匹配：块内含注释时 `[\s\S]{n}` 的窗口很容易不够。
+test('两列底部对齐：左列必须 stretch，指引不再贴列底造空洞', () => {
+  // 实测：grid item 默认 align-self:start → 列高=内容高（踩过两次）。
+  // 2026-12-01 用户截图实报「页面丑」：来源只有 4 行、右栏很长时，margin-top:auto
+  // 把指引推到列底，中间留一大片空白。改为「自然跟随 + 限高内滚」：指引紧接目录，
+  // 折叠内容超高时自己滚，不再在列中段留下无法解释的空场。
   const mainBlock = /\.sources-main \{([^}]*)\}/.exec(css);
   assert.ok(mainBlock, 'sources.css 缺少 .sources-main 规则');
   assert.match(mainBlock[1], /align-self: stretch/, '.sources-main 必须 align-self: stretch，否则列高=内容高');
   assert.match(mainBlock[1], /flex-direction: column/);
   const guidePush = /\.sources-main > \.sources-guide \{([^}]*)\}/.exec(css);
-  assert.ok(guidePush, '缺少「折叠头下沉」规则');
-  assert.match(guidePush[1], /margin-top: auto/);
+  assert.ok(guidePush, '缺少「指引跟随时距」规则');
+  assert.match(guidePush[1], /margin-top: var\(--infra-space-\d+\)/, '指引间距应走间距令牌');
+  assert.doesNotMatch(guidePush[1], /margin-top: auto/, '指引不得再贴列底（会造中段空洞）');
+  assert.match(guidePush[1], /max-height:/, '折叠区须限高，超长自己滚');
   // 间距意图只留一处：**独立的** `.sources-guide { ... }` 块里不得再写 margin-top
   // （会覆盖上面的 auto）。注意不能用 /\.sources-guide \{([^}]*)\}/ 直接抓第一处——
   // 那会命中 `.sources-main > .sources-guide {`（它本来就该有 auto）。

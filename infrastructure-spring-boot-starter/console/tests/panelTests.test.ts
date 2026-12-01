@@ -45,7 +45,7 @@ test('bar encoding is keyword-driven and column-relative', () => {
     "const text = raw.replace(/,/g, '').trim();"));
   // 条形值解析=千分位 ∪ 字节文本（barValueOf），列内最大值归一化；max<=0 不画条
   assert.ok(normalized(rendererSource).includes('const value = barValueOf(row[columnIndex]);'));
-  assert.ok(normalized(rendererSource).includes('const numeric = barValueOf(value);'));
+  assert.ok(normalized(rendererSource).includes('const numeric = barValueOf(text);'));
   assert.ok(normalized(rendererSource).includes(
     'if (max > 0) { barMaxByColumn.set(columnIndex, max); }'));
   assert.ok(normalized(rendererSource).includes('Math.max(0.02, numeric / barMax)'));
@@ -53,16 +53,10 @@ test('bar encoding is keyword-driven and column-relative', () => {
 
 test('bar render composes with copy affordance (not replacing it)', () => {
   const src = normalized(rendererSource);
-  // 有条列仍保留 onCell 复制（条是视觉层，复制语义不动）
-  assert.ok(src.includes('...(barMax ? {'));
+  // 2026-12-01：列装配收编到 ConsoleTable 的声明式列对象——渲染分支与复制 onCell 仍在同一列上。
   assert.ok(src.includes('className="infra-panel-bar"'));
   assert.ok(src.includes('className="infra-panel-bar-value"'));
-  // 展开分支后 onCell 仍在同一列对象上（顺序锚定）
-  // 2026-11-18：窗口 700 → 2000。加「单元格语义色调」后，条形分支之后多了一个 else 渲染分支，
-  // 700 字符窗口够不到 onCell 了。判据本身不变（条形分支之后、同一列对象上仍有 onCell 复制），
-  // 只是把"固定字符数"这种脆弱位置换成足够覆盖一个列定义的窗口。
-  const branch = src.slice(src.indexOf('...(barMax ? {'), src.indexOf('...(barMax ? {') + 2000);
-  assert.ok(branch.includes('onCell: (record: Record<string, unknown>) => copyableSpanProps'));
+  assert.ok(src.includes('onCell: (record) => copyableSpanProps('));
 });
 
 test('bar css layers without occluding text', () => {
@@ -113,27 +107,20 @@ test('child table wires resize handles on both branches with controlled width', 
   // 48 轮起 hook 泛化到 hooks/useColumnWidths.ts（storageKey 参数化），面板传专用 key
   assert.ok(src.includes("useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY)"));
   assert.ok(src.includes('PANEL_COL_WIDTHS_STORAGE_KEY'));
-  // 热区判定在泛化 hook 内（右缘 8px，其余放行 sorter）
-  const hookSource = readFileSync(
-    new URL('../src/hooks/useColumnWidths.ts', import.meta.url),
-    'utf8',
-  );
-  const normalizedHook = normalized(hookSource);
-  assert.ok(normalizedHook.includes('if (event.clientX < rect.right - 8) { return; }'));
-  // 拖拽中直改 th 宽（子表无 colgroup，ellipsis→fixed 布局下 th 宽=列宽），松手 setColWidths+storage（受控闭环）
-  assert.ok(normalizedHook.includes("th.style.width = `${clampPanelColWidth(startWidth + (move.clientX - startX))}px`;"));
-  assert.ok(normalizedHook.includes('setColWidths(next);'));
-  // 2026-11-27 收编：双击/Home 复位挂在可见手柄上（旧 th 热区的 onDoubleClick 退场）
-  assert.ok(src.includes('onNudge={() => resetPanelColumnWidth?.(widthKey)}'));
-  assert.ok(src.includes("event.key === 'Home'"));
-  // 两分支（跳转列+普通列）都带 width 受控 + data-resizable 锚（让位机制按列序收集）
-  assert.equal(src.split('width: colWidths?.[widthKey],').length - 1, 2);
-  assert.equal(src.split("'data-resizable': widthKey,").length - 1, 1);
-  assert.equal(src.split('onHeaderCell: () => resizeHeaderProps,').length - 1, 2);
-  // 可见手柄 + 让位提交（与列表同一语言）
-  assert.ok(src.includes('<HeaderResizeGrip'));
-  assert.ok(src.includes('beginTableColumnResize({'));
-  assert.ok(src.includes('yieldedPanelWidths({'));
+  // 2026-12-01 架构收编：子表不再自己拼 resize/sort，统一交给 ConsoleTable；
+  // 列宽仍是页面级受控（宽度记忆跨 section 共享），经 widths/onWidthsChange 注入。
+  assert.ok(src.includes('ConsoleTable<PanelChildRow>'));
+  assert.ok(src.includes('widths={colWidths}'));
+  assert.ok(src.includes('onWidthsChange={setColumnWidths}'));
+  assert.ok(src.includes('onWidthReset={resetPanelColumnWidth}'));
+  assert.ok(src.includes('widthKey,'));
+  // 统一组件内：data-resizable 列序锚 + 右侧让位 + 可见手柄 + 键盘调宽
+  const tableKit = normalized(readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
+  for (const needle of ["'data-resizable': widthKey", 'beginTableColumnResize(', 'beginHeaderDragResize(', 'yieldedRowWidths(', 'createHeaderResizeCell(']) {
+    assert.ok(tableKit.includes(needle), `ConsoleTable 缺 ${needle}`);
+  }
+  assert.ok(tableKit.includes('onReset: (key) => resetWidth(key)'));
 });
 
 test('子表空态走共享 EmptyState（compact）', () => {
@@ -297,7 +284,7 @@ test('navigable column renders link-like span and yields the copy slot', () => {
   // 跳转分支：可导航 span + 语义提示，回调走收窄后的非可选局部量
   assert.ok(src.includes('className="infra-panel-navigable"'));
   assert.ok(src.includes('title={`点击查看该${target.label}`}') || src.includes('点击查看该'));
-  assert.ok(src.includes('onClick={() => go(value, target.resourceType)}'));
+  assert.ok(src.includes('onClick={() => go(text, target.resourceType)}'));
   // 复制分支保持不变（其余列仍有复制热区）
   assert.ok(src.includes('copyableSpanProps('));
 });
@@ -500,16 +487,20 @@ test('empty check covers placeholder and whitespace forms', () => {
 
 test('child table wires full-column sorter without touching copy/bar/nav branches', () => {
   const src = normalized(rendererSource);
-  // 两个列装配分支（跳转列+普通列）都挂 sorter
-  assert.equal(src.split('sorter: (a, b) => compareCellValues(').length - 1, 2);
+  // 2026-12-01：全列排序由 ConsoleTable 统一承载——面板只声明 sortKind/sortValue。
+  assert.ok(src.includes('sortKind: columnSortKind(columnIndex)'));
+  assert.ok(src.includes("sortValue: (row) => String(row[`c${columnIndex}`] ?? '')"));
   // 共享比较器来自 panelTableView（与条形/sparkline/存储占比的解析口径同源）
   assert.ok(src.includes("from '../features/resource-locator/panelTableView'"));
-  assert.ok(src.includes('(a as Record<string, string>)[`c${columnIndex}`]'));
   // 不设 defaultSortOrder——未排序时保持服务端展示序（堆积降序等语义）
   assert.ok(!src.includes('defaultSortOrder'));
+  const tableKit = normalized(readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
+  assert.ok(tableKit.includes('sorter: (a: Row, b: Row) => compareCellValues('));
+  assert.ok(tableKit.includes('sortIcon: consoleSortIcon'));
+  assert.ok(tableKit.includes('sortDirections'));
   // 41 轮条形渲染与复制 onCell 仍在（排序不得挤掉既有交互）
-  assert.ok(src.includes('...(barMax ? {'));
-  assert.ok(src.includes('onCell: (record: Record<string, unknown>) => copyableSpanProps'));
+  assert.ok(src.includes('onCell: (record) => copyableSpanProps('));
 });
 
 test('drawer default width is 1080 (bigger canvas, memory still wins)', () => {

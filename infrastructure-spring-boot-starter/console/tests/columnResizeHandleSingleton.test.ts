@@ -48,11 +48,17 @@ test('六个可调表面全部走同一组件，antd 表只测量不复制语义
   assert.match(grip, /className="ant-col-resize-grip"/, 'antd 几何类丢失');
   assert.match(grip, /getBoundingClientRect\(\)/, 'antd 手柄需要测量 th 实物宽（宽屏填充下与偏好宽不同）');
   assert.doesNotMatch(grip, /role="separator"|aria-valuenow|tabIndex/, 'antd 手柄复制了 ARIA 语义（应只在 ColumnResizeHandle）');
+  // 2026-12-01：两张主表的列工厂**不再各自挂手柄**（用户实报「造轮子、交互不一致」）；
+  // 手柄/列序锚/整格拖拽由 ConsoleTableSurface 单点注入，列工厂只声明标题与内容。
   for (const file of ['features/connections/connectionColumns.tsx', 'features/resource-locator/resourceColumns.tsx']) {
     const source = read(file);
-    assert.match(source, /<HeaderResizeGrip/, `${file}：表头未挂统一手柄`);
-    assert.match(source, /handleResizeKeydown\(/, `${file}：手柄键盘未走统一工具`);
+    assert.doesNotMatch(source, /<HeaderResizeGrip/, `${file}：列工厂又手挂了手柄（应只由统一引擎注入）`);
+    assert.doesNotMatch(source, /handleResizeKeydown\(/, `${file}：列工厂又接了一份手柄键盘`);
   }
+  const surface = read('components/table/ConsoleTable.tsx');
+  assert.match(surface, /<HeaderResizeGrip/, '统一引擎必须提供手柄');
+  assert.match(surface, /beginTableColumnResize\(/, '统一引擎必须接右侧让位');
+  assert.match(surface, /yieldedRowWidths\(/, '统一引擎必须接键盘让位');
 });
 
 test('表头键盘只有一套步长：8/24 + Home 复位（含 th 自身方向键）', () => {

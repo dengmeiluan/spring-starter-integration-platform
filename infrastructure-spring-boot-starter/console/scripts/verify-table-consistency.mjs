@@ -82,6 +82,35 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
     await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
     await page.waitForTimeout(1500);
   }
+  // 2026-12-01 审计表是自定义网格（tables=0 会 continue），密度检查必须在其前。
+  if (route === 'mcp') {
+    // 2026-12-01 审计表真实数据密度（截图实报：tool/requestId 被任意断词，行高 3–8 行）。
+    // 判据：单元格 nowrap（完整值进 title），行高 ≤64（允许 IP/UA 两行的合法形态）。
+    // 注意：上面的页签遍历以「工具」收尾，这里必须回到 05 调用审计再量。
+    await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
+    await page.waitForTimeout(1200);
+    const audit = await page.evaluate(() => {
+      const table = document.querySelector('.mcp-table-audit');
+      if (!table) return { ready: false };
+      const rows = [...table.querySelectorAll('.mcp-audit-row')];
+      const cells = rows[0] ? [...rows[0].querySelectorAll('[role=cell]')] : [];
+      return {
+        ready: rows.length > 0,
+        maxRowHeight: rows.length ? Math.max(...rows.map((r) => Math.round(r.getBoundingClientRect().height))) : 0,
+        nowrap: cells.length > 0 && cells.every((c) => getComputedStyle(c).whiteSpace === 'nowrap'),
+        // 横向超宽允许「省略号 + title」的合法截断；只把「溢出且无省略出口」算缺陷。
+        overflowCells: cells.filter((c) => {
+          if (c.scrollWidth <= c.clientWidth + 1) return false;
+          const inner = c.querySelector('.mcp-link-button, .mcp-audit-expander, .mcp-cell-mono') || c;
+          return getComputedStyle(inner).textOverflow !== 'ellipsis'
+            && !c.querySelector('[title]') && !c.getAttribute('title');
+        }).length,
+      };
+    });
+    record('mcp.audit.rowDensity', audit.ready && audit.maxRowHeight <= 64, `maxRowH=${audit.maxRowHeight}`);
+    record('mcp.audit.noMidWordBreak', audit.ready && audit.nowrap === true, `nowrap=${audit.nowrap}`);
+    record('mcp.audit.horizontalOverflow', audit.ready && audit.overflowCells === 0, `overflowCells=${audit.overflowCells}`);
+  }
   const extraTabs = route === 'mcp' ? ['密钥', '工具'] : [];
   for (const tabName of extraTabs) {
     await page.getByRole('tab', { name: new RegExp(tabName) }).first().click().catch(() => {});
@@ -183,6 +212,63 @@ const drawerHeaderOk = drawer.ready
 record('drawer.childTable.head', drawerHeaderOk, JSON.stringify(drawer.header ?? null));
 record('drawer.childTable.grip', drawer.ready && drawer.gripHit === true, `hit=${drawer.gripHit}`);
 record('drawer.childTable.sortCaret', drawer.ready && drawer.caret === true, `caret=${drawer.caret}`);
+
+// ── 2026-12-01 表头手势（用户截图：订阅 Group 表头横拖变成选中文字）──
+// 1) 表头文字禁选；2) 手柄是整列高度、贴列右缘（不再挂在标题尾部的 19px 碎片）；
+// 3) 从表头中部横拖真的改列宽，且不产生文本选区；4) 未排序时三角隐去。
+const headerGesture = await page.evaluate(() => {
+  const th = [...document.querySelectorAll('.infra-resource-drawer .ant-drawer-body thead th')]
+    .find((cell) => cell.querySelector('.ant-col-resize-grip') && cell.getBoundingClientRect().width > 0);
+  if (!th) return { ready: false };
+  const grip = th.querySelector('.ant-col-resize-grip');
+  const thRect = th.getBoundingClientRect();
+  const gripRect = grip?.getBoundingClientRect();
+  const idleCaret = th.querySelector('.console-sort-caret .anticon');
+  return {
+    ready: true,
+    userSelect: getComputedStyle(th).userSelect,
+    thRect: { left: Math.round(thRect.left), right: Math.round(thRect.right), width: Math.round(thRect.width), height: Math.round(thRect.height) },
+    gripRect: gripRect ? { right: Math.round(gripRect.right), width: Math.round(gripRect.width), height: Math.round(gripRect.height) } : null,
+    idleCaretOpacity: idleCaret ? getComputedStyle(idleCaret).opacity : null,
+  };
+});
+record('drawer.childTable.headerSelectGuard', headerGesture.ready && headerGesture.userSelect === 'none', `userSelect=${headerGesture.userSelect}`);
+record(
+  'drawer.childTable.gripFullHeight',
+  headerGesture.ready && headerGesture.gripRect
+    && headerGesture.gripRect.height >= headerGesture.thRect.height - 2
+    && Math.abs(headerGesture.gripRect.right - headerGesture.thRect.right) <= 1,
+  `grip=${JSON.stringify(headerGesture.gripRect)} th=${JSON.stringify(headerGesture.thRect)}`,
+);
+record('drawer.childTable.idleCaretQuiet', headerGesture.ready && headerGesture.idleCaretOpacity === '0', `opacity=${headerGesture.idleCaretOpacity}`);
+if (headerGesture.ready) {
+  const bx = headerGesture.thRect.left + Math.round(headerGesture.thRect.width * 0.4);
+  const by = headerGesture.thRect.height > 0 ? headerGesture.thRect.left : 0;
+  const cy = await page.evaluate(() => {
+    const th = [...document.querySelectorAll('.infra-resource-drawer .ant-drawer-body thead th')]
+      .find((cell) => cell.querySelector('.ant-col-resize-grip') && cell.getBoundingClientRect().width > 0);
+    const rect = th.getBoundingClientRect();
+    return Math.round(rect.top + rect.height / 2);
+  });
+  await page.mouse.move(bx, cy);
+  await page.mouse.down();
+  await page.mouse.move(bx + 60, cy, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const dragResult = await page.evaluate(() => {
+    const th = [...document.querySelectorAll('.infra-resource-drawer .ant-drawer-body thead th')]
+      .find((cell) => cell.querySelector('.ant-col-resize-grip') && cell.getBoundingClientRect().width > 0);
+    const width = th ? Math.round(th.getBoundingClientRect().width) : 0;
+    return { width, selection: String(window.getSelection()?.toString() || '') };
+  });
+  record(
+    'drawer.childTable.headerDragResizes',
+    dragResult.width >= headerGesture.thRect.width + 40 && dragResult.selection === '',
+    `before=${headerGesture.thRect.width} after=${dragResult.width} selection=${JSON.stringify(dragResult.selection.slice(0, 24))}`,
+  );
+} else {
+  record('drawer.childTable.headerDragResizes', false, 'no th');
+}
 
 // ── 2026-11-30 覆盖扩充：抽屉「扫描状态」子表 + 「配置定义」页 + 导出抽屉预检表 ──
 // 判据与抽屉子表同档（紧凑 36±2；排印/预设色/行内动作与主表一字不差）。

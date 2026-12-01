@@ -46,6 +46,8 @@ import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
 import LoadingTopline from '../components/LoadingTopline';
 import { ResourceDetailPanels } from '../components/ResourceDetailPanels';
+import { ConsoleTableSurface } from '../components/table/ConsoleTable';
+import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { ResourceCloudLiveSection } from '../components/ResourceCloudLiveSection';
 import { RESOURCE_DEFAULT_COLUMNS, RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs } from '../features/resource-locator/resourceTablePrefs';
 import { buildResourceColumns } from '../features/resource-locator/resourceColumns';
@@ -68,7 +70,6 @@ import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../featur
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { widthOf } from '../features/resource-locator/resourceTablePrefs';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { useColumnWidths } from '../hooks/useColumnWidths';
@@ -1745,6 +1746,7 @@ export default function ResourceLocatorPage() {
       maxWidth: PANEL_COL_MAX_WIDTH,
       onCommit: (widths) => setDefColumnWidths(widths),
     }),
+    onCommitWidths: (widths) => setDefColumnWidths(widths),
     onReset: (key) => resetDefColWidth(key),
     onKeyDown: (key, event) => {
       const cell = (event.currentTarget as HTMLElement).closest('th');
@@ -1887,38 +1889,7 @@ export default function ResourceLocatorPage() {
     applyTablePrefs({ ...tablePrefs, widths: merged });
   }, [applyTablePrefs, tablePrefs]);
 
-  const startColumnResize = useCallback((
-    event: React.MouseEvent<HTMLTableCellElement>,
-    key: string,
-    baseWidth: number,
-  ) => {
-    // 2026-11-27 统一「右侧让位」拖拽（连接表同款）：拖右缘向右只压右侧邻列。
-    beginTableColumnResize({
-      event,
-      key,
-      baseWidth,
-      onCommit: (widths) => {
-        const next = { ...tablePrefs.widths };
-        Object.entries(widths).forEach(([target, px]) => {
-          next[target] = Math.min(1200, Math.max(40, Math.round(px)));
-        });
-        applyTablePrefs({ ...tablePrefs, widths: next });
-      },
-    });
-  }, [applyTablePrefs, tablePrefs]);
 
-  /** onHeaderCell 工厂：th 上标记可拖拽列并接 mousedown（右缘热区在 startColumnResize 判定）。
-   *  二百四十四批（E 批）：同工厂挂列头右键菜单（列管理组）。 */
-  const resourceColumnResize = useCallback((key: string, baseWidth: number) => ({
-    'data-resizable': key,
-    onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => {
-      startColumnResize(event, key, baseWidth);
-    },
-    onContextMenu: (event: React.MouseEvent) => {
-      event.preventDefault();
-      setColMenu({ x: event.clientX, y: event.clientY, colKey: key });
-    },
-  }), [startColumnResize]);
 
   /* 二百四十四批（E 批）：列头右键菜单——列管理组（复制列名/隐藏/置首/移位/冻结）。
      列序走 prefs.order（reorderArr 消费），冻结走 freezeN（名称列恒冻结=行身份）。 */
@@ -1978,14 +1949,12 @@ export default function ResourceLocatorPage() {
       searchActive,
       searchAppliedKw,
       tableContentWidth,
-      resourceColumnResize,
-      applyColumnWidth: applyColumnPreference,
-      openDetail,
+        openDetail,
       copySafeIdentifier,
       // 窄档只留身份与状态四列（见 resourceColumns 注释）
       compact: typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
     }),
-  [copySafeIdentifier, openDetail, query, records, tablePrefs, resourceColumnResize, applyColumnPreference, tableContentWidth, searchActive, searchAppliedKw],
+  [copySafeIdentifier, openDetail, query, records, tablePrefs, tableContentWidth, searchActive, searchAppliedKw],
   );
 
   /* ═══ 列漏斗（2026-11-21 W-FACET，标杆 ES 控制台 BrowserView QRT 列漏斗法则）═══
@@ -2208,7 +2177,9 @@ export default function ResourceLocatorPage() {
     rowKey: (row) => row.resourceKey,
     cellText: findCellText,
     containerRef: findContainerRef,
-    enabled: visibleSource.length > 0,
+    // 2026-12-01：抽屉打开时让出 Ctrl+F——抽屉里的表格（统一引擎内置查找）自己接管，
+    // 否则用户想查子表却在主表上开了一条查找条。
+    enabled: visibleSource.length > 0 && !drawerOpen,
     // R29（2026-11-19）：窗口化兜底下沉——命中行在渲染窗外（DOM 无该行）时 hook 回调，
     // 按行高直推 scrollTop，滚动监听滑窗把该行渲染出来（navRowFocus 同款机制）；
     // 落点按 clientHeight/2 预居中，滑窗渲染完成后行已在视口中央附近。
@@ -5396,7 +5367,24 @@ const readoutHints = {
             </Button>
           </div>
         ) : null}
-        <Table<InfrastructureResourceGroupVO>
+        <ConsoleTableSurface<InfrastructureResourceGroupVO>
+          tableId="resources"
+          widthsFromColumns
+          hostRendersTitle
+          minColumnWidth={40}
+          maxColumnWidth={1200}
+          widths={{}}
+          onWidthsChange={(widths) => {
+            Object.entries(widths).forEach(([key, px]) => applyColumnWidth(key, px));
+          }}
+          onWidthReset={(key) => {
+            const def = RESOURCE_DEFAULT_COLUMNS.find((c) => c.key === key);
+            if (def) applyColumnPreference(key, def.width);
+          }}
+          onHeaderContextMenu={(key, event) => {
+            event.preventDefault();
+            setColMenu({ x: event.clientX, y: event.clientY, colKey: key });
+          }}
           className={`infrastructure-table infra-resource-table connection-density-${tablePrefs.density}${records.length ? '' : ' infra-resource-table-empty'}${loading && records.length ? ' is-refetching' : ''}`}
           rowKey="resourceKey"
           columns={columnsKeyboard}
@@ -5558,7 +5546,7 @@ const readoutHints = {
             }
           },
         })}
-        />
+                />
         </div>
         {/* 2.0.19 交互：表体深滚超一屏时右下角出现"回到顶部"（antd scroll.y 内滚，锚定表区） */}
         {/* 2.0.53：虚拟模式滚动容器是 .ant-table-tbody-virtual，双选择器兜底 */}

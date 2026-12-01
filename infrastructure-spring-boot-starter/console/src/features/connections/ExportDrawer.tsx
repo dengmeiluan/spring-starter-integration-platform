@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ConsolePager } from '../../components/console/tableKit';
 import EmptyState from '../../components/EmptyState';
-import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
+import { Alert, Button, Drawer, Space, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
 import { useColumnWidths } from '../../hooks/useColumnWidths';
-import { createHeaderResizeCell } from '../../components/table/HeaderResizeCell';
-import { beginTableColumnResize } from '../../utils/tableColumnResize';
-import { yieldedRowWidths, yieldedPanelWidths } from '../../utils/panelColumnYield';
 import { widthOf } from '../tablePrefs';
-import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../resource-locator/panelTableView.ts';
 import {
   connectionEnvironmentLabel,
   connectionProviderLabel,
@@ -18,13 +13,14 @@ import {
   connectionGenericReasonText,
 } from './connectionCapabilities.ts';
 import { previewConnectionTemplate } from '../../api/infrastructure';
-import type { InfrastructureExportPreflightCategory, InfrastructureExportPreflightVO, InfrastructureTemplateKey, InfrastructureExportTemplatePreviewVO } from '../../api/infrastructure';
+import type { InfrastructureExportPreflightCategory, InfrastructureExportPreflightItemVO, InfrastructureExportPreflightVO, InfrastructureTemplateKey, InfrastructureExportTemplatePreviewVO } from '../../api/infrastructure';
 import { jsonHighlightTokens } from '../resource-locator/resourceLocatorView.ts';
 import { connectionTemplateLabel } from './connectionTemplateView.ts';
 import { connectionProductLabel } from './connectionsView.ts';
 import { connectionSourceCoordinate } from './connectionsView.ts';
 import { localDebugProviderStrategyDescription } from './connectionLocalDebugPlan.ts';
 import SemanticTag from '../../components/SemanticTag';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
 // 2026-11-22 波14 W-A5：DDL 预览 420px 固定高的「展开」偏好 hook
 import { useExpandedPreference } from './expandedPreference.ts';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
@@ -123,53 +119,8 @@ export function ExportDrawer(props: ExportDrawerProps) {
   /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
    * 分组手柄范式给 th 挂 ←/→ ±8、Shift ±24、Home 复位（与双击同语义）；钳制与
    * 鼠标拖拽同界（PANEL_COL_MIN/MAX_WIDTH 60..800，nudgeColumnWidth 内收敛）。 */
-  /* 2026-11-27 收编：th 只带列序锚（data-resizable），可见手柄/键盘/ARIA 走统一组件；
-   * 拖拽与 ←/→ 均按表头行实测列序做「右侧让位」（不再是只改本列）。 */
-  const preResizeProps = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) => ({
-    'data-panel-resizable': key,
-    'data-resizable': key,
-  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
-  const preResizeCell = useMemo(() => createHeaderResizeCell({
-    min: PANEL_COL_MIN_WIDTH,
-    max: PANEL_COL_MAX_WIDTH,
-    widthOf: (key) => preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE),
-    onDragStart: (key, event) => beginTableColumnResize({
-      event,
-      key,
-      baseWidth: preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE),
-      minWidth: PANEL_COL_MIN_WIDTH,
-      maxWidth: PANEL_COL_MAX_WIDTH,
-      onCommit: (widths) => setPreColumnWidths(widths),
-    }),
-    onReset: (key) => resetPreColWidth(key),
-    onKeyDown: (key, event) => {
-      const cell = (event.currentTarget as HTMLElement).closest('th');
-      if (event.key === 'Home') {
-        event.preventDefault();
-        resetPreColWidth(key);
-        return;
-      }
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return;
-      }
-      event.preventDefault();
-      const base = cell
-        ? Math.round(cell.getBoundingClientRect().width)
-        : preColWidth(key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE);
-      const step = event.shiftKey ? 24 : 8;
-      const { next, changed } = yieldedRowWidths({
-        row: cell?.parentElement ?? null,
-        key,
-        px: base + (event.key === 'ArrowRight' ? step : -step),
-        min: PANEL_COL_MIN_WIDTH,
-        max: PANEL_COL_MAX_WIDTH,
-      });
-      if (changed) {
-        setPreColumnWidths(next);
-      }
-    },
-  }), [preColWidth, resetPreColWidth, setPreColumnWidths]);
-  void yieldedPanelWidths;
+  /* 2026-12-01 收编：列序锚/可见手柄/整格拖拽/键盘让位全部由 ConsoleTableSurface 注入，
+   * 本页只保留列宽注册表与记忆（preColWidths）。 */
   const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
     .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
@@ -341,20 +292,27 @@ export function ExportDrawer(props: ExportDrawerProps) {
               每行只代表一个最终连接；来源引用显示它被多少个 Nacos 配置复用
             </Typography.Text>
           </div>
-          <Table
-            size="small"
+          <ConsoleTableSurface<InfrastructureExportPreflightItemVO>
+            tableId="connections|export-preflight"
+            density="compact"
             rowKey="connectionId"
-            components={{ header: { cell: preResizeCell } }}
-            dataSource={pagedPreItems}
+            data={pagedPreItems}
+            widths={preColWidths}
+            onWidthsChange={setPreColumnWidths}
+            onWidthReset={resetPreColWidth}
+            findTextOf={(row) => [
+              row.displayName, row.connectionId, row.providerType, row.productType,
+              row.environment, row.category,
+            ].map((v) => String(v ?? '')).join(' ')}
+            widthKeyOf={(key) => key}
+            defaultWidthOf={(key) => PREFLIGHT_ITEM_COLUMN_BASE[key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE]}
             scroll={{ x: preScrollX, y: 240 }}
-            pagination={false}
-            locale={{ emptyText: <EmptyState compact description="暂无数据" /> }}
+            emptyText={<EmptyState compact description="暂无数据" />}
             columns={[
               {
                 title: '连接',
                 dataIndex: 'displayName',
                 width: preColWidth('pre|connection'),
-                onHeaderCell: () => preResizeProps('pre|connection'),
                 render: (value: string | null, item) => {
                   // 这张表没有 Data ID / Namespace 列，又是确认导出凭据的最后一道关口：
                   // 只写“配置名 + 环境”会把同一环境下不同实例的同名配置渲染成一模一样的几行。
@@ -378,28 +336,24 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 title: 'Provider',
                 dataIndex: 'providerType',
                 width: preColWidth('pre|provider'),
-                onHeaderCell: () => preResizeProps('pre|provider'),
                 render: (value: string | null) => connectionProviderLabel(value),
               },
               {
                 title: '产品',
                 dataIndex: 'productType',
                 width: preColWidth('pre|product'),
-                onHeaderCell: () => preResizeProps('pre|product'),
                 render: (value: string | null) => connectionProductLabel(value || ''),
               },
               {
                 title: '来源引用',
                 dataIndex: 'sourceReferenceCount',
                 width: preColWidth('pre|refs'),
-                onHeaderCell: () => preResizeProps('pre|refs'),
                 render: (value: number) => <SemanticTag tone={value > 1 ? 'info' : 'neutral'}>{value}</SemanticTag>,
               },
               {
                 title: '适配工具',
                 key: 'templateCompatibility',
                 width: preColWidth('pre|compat'),
-                onHeaderCell: () => preResizeProps('pre|compat'),
                 render: (_, item) => (
                   <Typography.Text>
                     {item.compatibleTemplateCount.toLocaleString()} 可用
@@ -411,7 +365,6 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 title: '内容',
                 key: 'templatePreview',
                 width: preColWidth('pre|preview'),
-                onHeaderCell: () => preResizeProps('pre|preview'),
                 render: (_, item) => (
                   <Button
                     size="small"
@@ -427,25 +380,21 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 title: '预检结果',
                 dataIndex: 'category',
                 width: preColWidth('pre|category'),
-                onHeaderCell: () => preResizeProps('pre|category'),
                 render: (value: InfrastructureExportPreflightCategory) => (
                   <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[value]}</SemanticTag>
                 ),
               },
             ]}
-          />
-          {preItems.length > 8 ? (
-            <ConsolePager
-              size="small"
-              total={preItems.length}
-              page={prePage}
-              pageSize={prePageSize}
-              onChange={(nextPage, nextSize) => {
+            pagination={{
+              page: prePage,
+              pageSize: prePageSize,
+              total: preItems.length,
+              onChange: (nextPage, nextSize) => {
                 setPrePage(nextPage);
                 setPrePageSize(nextSize);
-              }}
-            />
-          ) : null}
+              },
+            }}
+          />
         </section>
         {previewState.open && (
           <section className="connection-preflight-reasons" aria-label="模板内容预览">

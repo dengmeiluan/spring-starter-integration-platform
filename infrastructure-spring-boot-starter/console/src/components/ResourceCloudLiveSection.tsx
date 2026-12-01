@@ -6,16 +6,12 @@
  * 同一条服务链；无云坐标时结构化提示，不伪造空表。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Segmented, Select, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Descriptions, Segmented, Select, Skeleton, Space, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, getInfrastructureResourcePanels, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
-import { ConsolePager } from './console/tableKit';
+import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
 import { useColumnWidths } from '../hooks/useColumnWidths';
-import { createHeaderResizeCell } from './table/HeaderResizeCell';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
-import { yieldedRowWidths } from '../utils/panelColumnYield';
-import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../features/resource-locator/panelTableView.ts';
 
 interface ResourceCloudLiveSectionProps {
   resourceKey: string;
@@ -223,49 +219,6 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     resetColumnWidth: resetLiveColWidth,
     setColumnWidths: setLiveColWidths,
   } = useColumnWidths(LIVE_COL_WIDTHS_KEY);
-  const liveWidthOf = (key: string, fallback: number) => liveColWidths[key] ?? fallback;
-  const liveResizeProps = (key: string) => ({
-    'data-resizable': key,
-  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
-  const liveResizeCell = useMemo(() => createHeaderResizeCell({
-    min: PANEL_COL_MIN_WIDTH,
-    max: PANEL_COL_MAX_WIDTH,
-    widthOf: (key) => liveColWidths[key] ?? 120,
-    onDragStart: (key, event) => beginTableColumnResize({
-      event,
-      key,
-      baseWidth: liveColWidths[key] ?? 120,
-      minWidth: PANEL_COL_MIN_WIDTH,
-      maxWidth: PANEL_COL_MAX_WIDTH,
-      onCommit: (widths) => setLiveColWidths(widths),
-    }),
-    onReset: (key) => resetLiveColWidth(key),
-    onKeyDown: (key, event) => {
-      const cell = (event.currentTarget as HTMLElement).closest('th');
-      if (event.key === 'Home') {
-        event.preventDefault();
-        resetLiveColWidth(key);
-        return;
-      }
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return;
-      }
-      event.preventDefault();
-      const base = cell
-        ? Math.round(cell.getBoundingClientRect().width)
-        : liveColWidths[key] ?? 120;
-      const step = event.shiftKey ? 24 : 8;
-      const { next, changed } = yieldedRowWidths({
-        row: cell?.parentElement ?? null,
-        key,
-        px: base + (event.key === 'ArrowRight' ? step : -step),
-        min: PANEL_COL_MIN_WIDTH,
-        max: PANEL_COL_MAX_WIDTH,
-      });
-      if (changed) setLiveColWidths(next);
-    },
-  }), [liveColWidths, resetLiveColWidth, setLiveColWidths]);
-
   const run = useCallback(async (params: ResourceCloudDetailParams) => {
     const seq = ++requestSeq.current;
     setLoading(true);
@@ -559,6 +512,45 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       return merged;
   }, [chosenLocation, environment, resourceKey]);
 
+  /**
+   * Topic 的自建集群回落（2026-11-30）：云实例上无承载时，用同一 Nacos 命名空间的
+   * 只读 admin 面板（topic 元信息 + 路由 + 关联消费组）填卡片，不再只报「未定位到」。
+   */
+  const loadSelfHostedTopic = useCallback(async (): Promise<Record<string, unknown> | null> => {
+    try {
+      const panels = await getInfrastructureResourcePanels(resourceKey, environment);
+      const sections = (panels?.sections || []).filter(Boolean);
+      const sectionOf = (key: string) => sections.find((s) => s.key === key);
+      const topicInfo: Record<string, unknown> = {};
+      (sectionOf('topic')?.entries || []).forEach((entry) => {
+        if (entry?.label) topicInfo[entry.label] = entry.value;
+      });
+      const groups = sectionOf('groups');
+      const columns = (groups?.columns || []) as string[];
+      const columnIndex = (name: string) => columns.findIndex((c) => String(c).includes(name));
+      const subscriptions = (groups?.rows || []).map((row) => ({
+        ConsumerGroup: row?.[columnIndex('消费组')] ?? row?.[0] ?? '',
+        ConsumerLag: row?.[columnIndex('堆积')] ?? row?.[3] ?? '',
+        LastUpdateTime: row?.[columnIndex('时间')] ?? row?.[4] ?? '',
+        Tps: row?.[columnIndex('TPS')] ?? row?.[5] ?? '',
+      })).filter((row) => row.ConsumerGroup);
+      if (!Object.keys(topicInfo).length && !subscriptions.length) return null;
+      return {
+        available: true,
+        product: 'SELF_HOSTED',
+        location: { providerType: 'NACOS', resolvedBy: 'self-hosted-admin' },
+        view: {
+          ...(Object.keys(topicInfo).length ? { topicInfo } : {}),
+          subscriptions,
+          subscriptionsNote: '云实例上无此 Topic 的承载位置：已按 Nacos 命名空间从自建 RocketMQ 集群读取元信息与订阅组',
+          membersSource: 'self-hosted-admin',
+        },
+      };
+    } catch {
+      return null;
+    }
+  }, [resourceKey, environment]);
+
   const loadGroups = useCallback(async () => {
     setDetail(null);
     setDetailName(null);
@@ -625,46 +617,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, chosenLocation, environment, resourceKey]);
-
-  /**
-   * Topic 的自建集群回落（2026-11-30）：云实例上无承载时，用同一 Nacos 命名空间的
-   * 只读 admin 面板（topic 元信息 + 路由 + 关联消费组）填卡片，不再只报「未定位到」。
-   */
-  const loadSelfHostedTopic = useCallback(async (): Promise<Record<string, unknown> | null> => {
-    try {
-      const panels = await getInfrastructureResourcePanels(resourceKey, environment);
-      const sections = (panels?.sections || []).filter(Boolean);
-      const sectionOf = (key: string) => sections.find((s) => s.key === key);
-      const topicInfo: Record<string, unknown> = {};
-      (sectionOf('topic')?.entries || []).forEach((entry) => {
-        if (entry?.label) topicInfo[entry.label] = entry.value;
-      });
-      const groups = sectionOf('groups');
-      const columns = (groups?.columns || []) as string[];
-      const columnIndex = (name: string) => columns.findIndex((c) => String(c).includes(name));
-      const subscriptions = (groups?.rows || []).map((row) => ({
-        ConsumerGroup: row?.[columnIndex('消费组')] ?? row?.[0] ?? '',
-        ConsumerLag: row?.[columnIndex('堆积')] ?? row?.[3] ?? '',
-        LastUpdateTime: row?.[columnIndex('时间')] ?? row?.[4] ?? '',
-        Tps: row?.[columnIndex('TPS')] ?? row?.[5] ?? '',
-      })).filter((row) => row.ConsumerGroup);
-      if (!Object.keys(topicInfo).length && !subscriptions.length) return null;
-      return {
-        available: true,
-        product: 'SELF_HOSTED',
-        location: { providerType: 'NACOS', resolvedBy: 'self-hosted-admin' },
-        view: {
-          ...(Object.keys(topicInfo).length ? { topicInfo } : {}),
-          subscriptions,
-          subscriptionsNote: '云实例上无此 Topic 的承载位置：已按 Nacos 命名空间从自建 RocketMQ 集群读取元信息与订阅组',
-          membersSource: 'self-hosted-admin',
-        },
-      };
-    } catch {
-      return null;
-    }
-  }, [resourceKey, environment]);
+  }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, loadSelfHostedTopic, enrichGroupView, resourceType]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
@@ -702,7 +655,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     } finally {
       setDetailLoading(false);
     }
-  }, [run]);
+  }, [run, enrichGroupView]);
 
   // 选中云位置后按「环境+厂商」重取：必须在状态提交后的渲染里调用 loadGroups——
   // 在 onChange 里 setState 后立刻调 loadGroups 会闭包到旧 chosenLocation（实测仍不带参数）。
@@ -759,63 +712,61 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     sectionKey: string,
   ) => {
     if (rows.length === 0) return null;
+    const tableColumns: ConsoleTableColumn<ViewMap>[] = columns.map((c, index) => ({
+      key: c.key,
+      widthKey: `live|${sectionKey}|${c.key}`,
+      title: c.title,
+      align: c.align,
+      ellipsis: true,
+      width: index === 0 ? 200 : c.align === 'right' ? 100 : 120,
+      // 2026-12-01：实时卡三族表此前没有排序；与全站同语言，数值列首点降序、其余升序。
+      sortKind: c.align === 'right' ? 'number' : 'text',
+      sortValue: (row) => String(row[c.key] ?? ''),
+      render: (_: unknown, row: ViewMap) => {
+        const raw = row[c.key];
+        if (c.key === 'IsOnline') {
+          const online = String(raw) === 'true';
+          return (
+            <span>
+              <i className={`infra-dot infra-dot-${online ? 'ok' : 'warn'}`} aria-hidden="true" />
+              {online ? '在线' : '离线'}
+            </span>
+          );
+        }
+        if (c.key === 'ConsumeEnable') {
+          const enabled = String(raw) === 'true';
+          return (
+            <span>
+              <i className={`infra-dot infra-dot-${enabled ? 'ok' : 'err'}`} aria-hidden="true" />
+              {enabled ? '已开启' : '已关闭'}
+            </span>
+          );
+        }
+        return fieldValue(c.key, raw);
+      },
+      onCell: (row) => ({ title: String(fieldValue(c.key, row[c.key]) ?? '') } as React.TdHTMLAttributes<HTMLTableCellElement>),
+    }));
     return (
       <div style={{ marginTop: 12 }}>
         <div className="infra-muted" style={{ marginBottom: 6 }}>{title}（{rows.length}）</div>
-        <Table
-          size="small"
+        <ConsoleTable<ViewMap>
+          tableId={`live|${sectionKey}`}
+          density="compact"
           rowKey={(row, i) => `${String(row.TopicName ?? row.ConsumerGroup ?? row.QueueName ?? '')}-${i ?? 0}`}
-          pagination={false}
-          dataSource={rows.slice((childPage - 1) * CHILD_PAGE_SIZE, childPage * CHILD_PAGE_SIZE)}
-          scroll={{ y: 240 }}
-          components={{ header: { cell: liveResizeCell } }}
-          columns={columns.map((c, index) => {
-            const widthKey = `live|${sectionKey}|${c.key}`;
-            const fallbackWidth = index === 0 ? 200 : c.align === 'right' ? 100 : 120;
-            return {
-              title: c.title,
-              key: c.key,
-              align: c.align,
-              ellipsis: true,
-              width: liveWidthOf(widthKey, fallbackWidth),
-              onHeaderCell: () => liveResizeProps(widthKey),
-              render: (_: unknown, row: ViewMap) => {
-              const raw = row[c.key];
-              if (c.key === 'IsOnline') {
-                const online = String(raw) === 'true';
-                return (
-                  <span>
-                    <i className={`infra-dot infra-dot-${online ? 'ok' : 'warn'}`} aria-hidden="true" />
-                    {online ? '在线' : '离线'}
-                  </span>
-                );
-              }
-              if (c.key === 'ConsumeEnable') {
-                const enabled = String(raw) === 'true';
-                return (
-                  <span>
-                    <i className={`infra-dot infra-dot-${enabled ? 'ok' : 'err'}`} aria-hidden="true" />
-                    {enabled ? '已开启' : '已关闭'}
-                  </span>
-                );
-              }
-              return fieldValue(c.key, raw);
-              },
-            };
-          })}
+          data={rows}
+          widths={liveColWidths}
+          onWidthsChange={setLiveColWidths}
+          onWidthReset={resetLiveColWidth}
+          findTextOf={(row) => (Object.values(row) as unknown[]).map((v) => String(v ?? '')).join(' ')}
+          pagination={{
+            page: childPage,
+            pageSize: CHILD_PAGE_SIZE,
+            total: rows.length,
+            summary: `共 ${rows.length} 条`,
+            onChange: (next) => setChildPage(next),
+          }}
+          columns={tableColumns}
         />
-        {rows.length > CHILD_PAGE_SIZE ? (
-          <ConsolePager
-            size="small"
-            total={rows.length}
-            page={childPage}
-            pageSize={CHILD_PAGE_SIZE}
-            showSizeChanger={false}
-            showQuickJumper={false}
-            summary={`共 ${rows.length} 条`}
-            onChange={(next) => setChildPage(next)}
-          />
-        ) : null}
       </div>
     );
   };
@@ -893,20 +844,25 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
       {isQueue ? (
         loading && queueRows.length === 0 ? <Skeleton active paragraph={{ rows: 3 }} /> : (
-          <Table
-            size="small"
+          <ConsoleTable<QueueRow>
+            tableId="live|queues"
+            density="compact"
             rowKey="key"
-            pagination={false}
-            dataSource={queueRows}
-            scroll={{ y: 220 }}
-            components={{ header: { cell: liveResizeCell } }}
+            data={queueRows}
+            widths={liveColWidths}
+            onWidthsChange={setLiveColWidths}
+            onWidthReset={resetLiveColWidth}
             columns={[
               {
-                title: '队列', dataIndex: 'name', key: 'name', ellipsis: true,
-                width: liveWidthOf('live|queues|name', 220),
-                onHeaderCell: () => liveResizeProps('live|queues|name'),
+                key: 'name',
+                widthKey: 'live|queues|name',
+                title: '队列',
+                width: 220,
+                ellipsis: true,
+                sortKind: 'text',
+                sortValue: (row) => row.name,
                 render: (_: unknown, row: QueueRow) => (
-                  <span>
+                  <span title={row.name}>
                     {row.name}
                     {row.placeholder ? (
                       <Tooltip title="名称含未解析模板变量（broker 上真实存在；请到来源端修正建队列配置）">
@@ -919,12 +875,12 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
                   </span>
                 ),
               },
-              { title: '消息数', dataIndex: 'messages', key: 'messages', width: liveWidthOf('live|queues|messages', 96), align: 'right' as const,
-                onHeaderCell: () => liveResizeProps('live|queues|messages') },
-              { title: '消费者', dataIndex: 'consumers', key: 'consumers', width: liveWidthOf('live|queues|consumers', 88), align: 'right' as const,
-                onHeaderCell: () => liveResizeProps('live|queues|consumers') },
+              { key: 'messages', widthKey: 'live|queues|messages', title: '消息数', align: 'right', width: 96,
+                sortKind: 'number', sortValue: (row) => row.messages },
+              { key: 'consumers', widthKey: 'live|queues|consumers', title: '消费者', align: 'right', width: 88,
+                sortKind: 'number', sortValue: (row) => row.consumers },
             ]}
-            locale={{ emptyText: <EmptyState compact hint="该实例未返回队列（不是加载失败）">暂无队列</EmptyState> }}
+            emptyText={<EmptyState compact hint="该实例未返回队列（不是加载失败）">暂无队列</EmptyState>}
           />
         )
       ) : null}
@@ -944,25 +900,25 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
       {!isGroup && !isQueue && view === 'groups' ? (
         loading && rows.length === 0 ? <Skeleton active paragraph={{ rows: 3 }} /> : (
-          <Table
-            size="small"
+          <ConsoleTable<LiveRow>
+            tableId="live|groups"
+            density="compact"
             rowKey="key"
-            pagination={false}
-            dataSource={rows}
-            scroll={{ y: 220 }}
-            components={{ header: { cell: liveResizeCell } }}
+            data={rows}
+            widths={liveColWidths}
+            onWidthsChange={setLiveColWidths}
+            onWidthReset={resetLiveColWidth}
             columns={[
-              { title: '消费组', dataIndex: 'name', key: 'name', ellipsis: true,
-                width: liveWidthOf('live|groups|name', 220),
-                onHeaderCell: () => liveResizeProps('live|groups|name') },
+              { key: 'name', widthKey: 'live|groups|name', title: '消费组', width: 220, ellipsis: true,
+                sortKind: 'text', sortValue: (row) => row.name },
               {
-                title: '', key: 'action', width: 72, align: 'right' as const,
+                key: 'action', title: '', width: 72, align: 'right', resizable: false,
                 render: (_: unknown, row: LiveRow) => (
                   <Button type="link" size="small" onClick={() => void loadGroupDetail(row.name)}>位点</Button>
                 ),
               },
             ]}
-            locale={{ emptyText: <EmptyState compact hint="该实例未返回消费组（不是加载失败）">暂无消费组</EmptyState> }}
+            emptyText={<EmptyState compact hint="该实例未返回消费组（不是加载失败）">暂无消费组</EmptyState>}
           />
         )
       ) : null}
