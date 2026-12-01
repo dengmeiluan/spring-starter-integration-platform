@@ -285,11 +285,11 @@ public class InfrastructureModuleProperties {
          * HTTP 线程随后全部分配失败——「Infra 卡死」的真实根因。表清单本身很轻，
          * 但每张表的列/索引指纹是数量级更重的对象图。</p>
          *
-         * <p>超过本上限的源只收录数据库/表清单与轻量元信息（注释/引擎/行数估算），
-         * 跳过列/索引枚举，不构建结构指纹；资源仍全部可见可定位，只是不提供列级
-         * 结构详情。小于上限的源行为不变。</p>
+         * <p>超过本上限的源最多收录前 N 张表（N = 本值），跳过列/索引枚举并标记
+         * SOURCE_PARTIAL；PARTIAL 语义下已收录的旧表行不会被 missing→失活，资源
+         * 不会消失，只是本轮不再枚举新增的尾部表。小于上限的源行为不变。</p>
          */
-        private int scanStructureMaxTables = 5_000;
+        private int scanStructureMaxTables = 2_000;
         /**
          * 2026-12-01：单轮扫描最多派发的来源数（0 = 不限制，默认 0 保持旧行为）。
          *

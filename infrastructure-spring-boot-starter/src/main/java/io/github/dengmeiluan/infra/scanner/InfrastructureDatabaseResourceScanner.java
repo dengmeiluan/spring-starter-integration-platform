@@ -507,7 +507,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         ? 1800 : properties.getResourceCatalog().getScanStructureSkipTtlSeconds(),
                 structureSignatureStore,
                 properties.getResourceCatalog() == null
-                        ? 5_000
+                        ? 2_000
                         : properties.getResourceCatalog().getScanStructureMaxTables());
     }
 
@@ -3104,14 +3104,20 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         // 2026-12-01：大表源结构枚举熔断（与 MySQL 同口径）。表清单/轻量元信息完整收录，
         // 跳过列/索引指纹，避免并发扫描把堆打爆拖死 HTTP。
         if (tables.size() > structureEnumerationMaxTables) {
-            log.info("[DEEP-SCAN] structure enumeration skipped, tableCount exceeds limit "
-                            + "sourceKey={} tables={} limit={}",
-                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables);
+            Map<String, String> retained = cached == null
+                    ? Collections.<String, String>emptyMap()
+                    : cached.fingerprintShaByKey;
+            log.info("[DEEP-SCAN] oversize source capped for memory safety "
+                            + "sourceKey={} tables={} limit={} retainedFingerprints={}",
+                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables,
+                    retained.size());
             report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
-                    tables.size(), tables.size());
-            addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
-                    Collections.emptyMap(), Collections.emptyMap(), false, progressObserver);
-            return;
+                    structureEnumerationMaxTables, tables.size());
+            List<TableIdentity> capped = new ArrayList<>(tables.values())
+                    .subList(0, structureEnumerationMaxTables);
+            addProjectedTables(source, capturedAt, resources, new ArrayList<>(capped),
+                    Collections.emptyMap(), retained, false, progressObserver);
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
 
         Map<String, DatabaseTableStructureFingerprint> fingerprints =
@@ -3252,14 +3258,21 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         // 2026-12-01：大表源结构枚举熔断。表清单/注释/行数估算仍完整收录，但列/索引
         // 指纹不再构建——这是并发扫描把堆打爆、拖死 HTTP 的主因（实测 12k/17k 表源）。
         if (tables.size() > structureEnumerationMaxTables) {
-            log.info("[DEEP-SCAN] structure enumeration skipped, tableCount exceeds limit "
-                            + "sourceKey={} tables={} limit={}",
-                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables);
+            Map<String, String> retained = cached == null
+                    ? Collections.<String, String>emptyMap()
+                    : cached.fingerprintShaByKey;
+            log.info("[DEEP-SCAN] oversize source capped for memory safety "
+                            + "sourceKey={} tables={} limit={} retainedFingerprints={}",
+                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables,
+                    retained.size());
             report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
-                    tables.size(), tables.size());
-            addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
-                    Collections.emptyMap(), Collections.emptyMap(), false, progressObserver);
-            return;
+                    structureEnumerationMaxTables, tables.size());
+            List<TableIdentity> capped = new ArrayList<>(tables.values())
+                    .subList(0, structureEnumerationMaxTables);
+            addProjectedTables(source, capturedAt, resources, new ArrayList<>(capped),
+                    Collections.emptyMap(), retained, false, progressObserver);
+            // PARTIAL 语义：已收录的旧表行不会被 missing→失活，只刷新本批前 N 张表。
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
         // 表级增量（2026-09-15）：签名变化但只有少数表的行级信号变化时，
         // 仅对变化表逐表取列/索引，其余复用缓存指纹——巨源持续 DDL 不再整源重枚举

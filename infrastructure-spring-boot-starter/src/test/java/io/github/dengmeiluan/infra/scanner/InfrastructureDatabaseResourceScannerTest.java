@@ -209,9 +209,11 @@ class InfrastructureDatabaseResourceScannerTest {
                 mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE),
                 progress::add);
 
-        assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus());
-        assertEquals(3, batch.getResources().size() - 1, "instance + three tables");
+        assertEquals(InfrastructureScanStatus.PARTIAL, batch.getStatus(),
+                "超限大源必须标记 PARTIAL，且不得触发存量表失活");
+        assertEquals(3, batch.getResources().size(), "instance + 前两张表");
         assertNull(resource(batch, "orders_00").getStructureFingerprint());
+        assertNull(resource(batch, "orders_01").getStructureFingerprint());
         assertTrue(progress.stream().anyMatch(event ->
                         "READ_STRUCTURE".equals(event.getStage())
                                 && "SKIPPED_OVERSIZE".equals(event.getStatus())),
