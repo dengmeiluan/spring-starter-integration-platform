@@ -89,3 +89,15 @@
   的格容器上（button 不挂），三列 `data-cc-sort` 作为探针锚点。
 - 守卫：更新 `configCenterTests` / `headerSortUniform` 契约（禁止 button 挂 aria-sort，
   要求 columnheader 接线）；控制台 2696（2695 pass/1 skip）、typecheck 0。
+
+## 7. 追加（2026-12-01 09:32）：2.0.421 发版与拆分宿主产物
+
+- **starter 2.0.421 已发 nexus**：后端全量 **5222/0**（8 skipped）。产物核对：
+  - `ConfigCenterPage-*.js` 含 `aria-sort` 与 `data-cc-sort`（排序无障碍接线生效）；
+  - `ResourceLocatorPage-*.js` 含「自建 RocketMQ」（TOPIC 回落文案在包内）。
+- **独立宿主 pin 升到 2.0.421**（`infrastructure-quotehub-host/pom.xml`）；从 HEAD 归档构建
+  `infrastructure-quotehub-host-1.0.0.RELEASE.jar`：H2 冒烟 **18/18**（含 `/console/index.html`
+  与首个 asset 别名可达）；fat jar 内嵌 `infrastructure-spring-boot-starter-2.0.421.RELEASE.jar`
+  且含控制台 index（核对 1 处）。
+- **发布边界**：7791 线上服务仍运行修复前包；按约定由运维在下次拆分发布时部署本产物。
+  部署后可用：控制台版本徽标 + ConfigCenter 排序按钮 `aria-sort` 真浏览器断言。
