@@ -51,7 +51,11 @@ test('文案与 aria：四表面同一句法，aria-sort 只落当前排序列',
   assert.match(sort, /点击循环：/, 'sortHeaderLabel 缺循环语义');
   const cfg = read('pages/ConfigCenterPage.tsx');
   assert.match(cfg, /aria-label=\{listSortLabel\(/, '配置列头缺统一无障碍名');
-  assert.doesNotMatch(cfg, /aria-sort=\{ariaSortOf/, '配置按钮又挂回 aria-sort（WAI-ARIA 位置不符）');
+  // 2026-12-01：aria-sort 属 columnheader（WAI-ARIA），不得挂回 button；
+  // 三列都由 role=columnheader 的格容器承接（此前纯函数从未接线）。
+  assert.doesNotMatch(cfg, /<button[^>]*aria-sort=/, '配置按钮又挂回 aria-sort（WAI-ARIA 位置不符）');
+  assert.ok(cfg.includes('role="columnheader" aria-sort={ariaSortOf(listSort, \'dataId\')}'),
+    '配置列头缺 columnheader>aria-sort 接线');
   const mcp = read('pages/McpAccessPage.tsx');
   assert.match(mcp, /: undefined\);/, 'MCP aria-sort 非当前列应为 undefined（省略）');
 });

@@ -267,10 +267,10 @@ await pressKey('.mcp-audit-col-handle', 'Home');
 const auditHomed = await auditRead();
 await pressKey('.mcp-audit-col-handle', 'ArrowRight');
 const auditWidened = await auditRead();
-record('mcp', '审计列柄键盘调宽(Home 120 → → +16,CSS 变量同步)',
+record('mcp', '审计列柄键盘调宽(Home 120 → → +8,CSS 变量同步)',
   !!auditHomed && !!auditWidened
     && JSON.parse(auditHomed).now === 120 && JSON.parse(auditHomed).css === '120px'
-    && JSON.parse(auditWidened).now === 136 && JSON.parse(auditWidened).css === '136px',
+    && JSON.parse(auditWidened).now === 128 && JSON.parse(auditWidened).css === '128px',
   `${auditHomed ?? 'NO_HANDLE'} → ${auditWidened ?? 'NO_HANDLE'}`);
 
 // 15. R59 分组下拉(服务配置):aria-label 命中的 Select 在场且真点可展开。
@@ -286,13 +286,53 @@ const groupDd = await evalJs(`(() => {
 record('config-center', '分组下拉在场且可展开',
   !!groupSel && groupOpened && !!groupDd && JSON.parse(groupDd).options > 0,
   `sel=${groupSel ?? 'NO'} → dropdown=${groupDd ?? 'NOT_OPEN'}`);
+// 收起下拉：antd Select 的浮层会吞掉后续表头点击（2026-12-01 实测排序一步滞后）。
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(300);
 
 // 16. R59 排序表头:数据文件/分组/格式三列可点排序,aria-sort 报三态
 //     (ascending/descending/none,默认序=none),对齐连接表 R9 模式。
-const sortHeads = await evalJs(`[...document.querySelectorAll('.config-center-list-head button[aria-sort]')].map(b => b.getAttribute('aria-sort'))`);
-record('config-center', '排序表头 aria-sort 三态在场',
-  Array.isArray(sortHeads) && sortHeads.length >= 3 && sortHeads.every(v => ['ascending', 'descending', 'none'].includes(v)),
-  JSON.stringify(sortHeads));
+// 2026-12-01 现代化：aria-sort 按 WAI-ARIA 只落在当前排序列（无排序=无属性），
+// 文档与实现同源；断言改为「点击循环升→降→默认 + 三列都能成为当前排序列」。
+const clickDom = (selector) => evalJs(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
+const ccSortState = () => evalJs(`JSON.stringify([...document.querySelectorAll('.config-center-list-head [data-cc-sort]')].map((b) => ({ f: b.getAttribute('data-cc-sort'), s: (b.closest('[role=columnheader]') || b).getAttribute('aria-sort') })))`);
+const cycleToNone = async (field) => {
+  for (let i = 0; i < 4; i += 1) {
+    const st = JSON.parse(await ccSortState());
+    const cur = st.find((x) => x.f === field)?.s;
+    if (cur === null || cur === undefined) return true;
+    await clickDom(`[data-cc-sort="${field}"]`);
+    await sleep(350);
+  }
+  return false;
+};
+const waitSort = async (field, want) => {
+  let last;
+  for (let i = 0; i < 12; i += 1) {
+    last = JSON.parse(await ccSortState()).find((x) => x.f === field)?.s;
+    if (want(last)) return last;
+    await sleep(150);
+  }
+  return last;
+};
+const noneOk = await cycleToNone('dataId');
+await clickDom('[data-cc-sort="dataId"]');
+const ccAsc = await waitSort('dataId', (v) => v === 'ascending');
+await clickDom('[data-cc-sort="dataId"]');
+const ccDesc = await waitSort('dataId', (v) => v === 'descending');
+await clickDom('[data-cc-sort="dataId"]');
+const ccCleared = (await waitSort('dataId', (v) => !v)) == null
+  && JSON.parse(await ccSortState()).every((x) => !x.s);
+const ccOthers = [];
+for (const field of ['group', 'format']) {
+  await clickDom(`[data-cc-sort="${field}"]`);
+  ccOthers.push(await waitSort(field, (v) => v === 'ascending' || v === 'descending'));
+}
+record('config-center', '排序表头 aria-sort 三态与列切换',
+  noneOk && ccAsc === 'ascending' && ccDesc === 'descending' && ccCleared
+    && ccOthers.every((v) => v === 'ascending' || v === 'descending'),
+  `asc=${ccAsc} desc=${ccDesc} cleared=${ccCleared} others=${JSON.stringify(ccOthers)}`);
 
 // 17. 2026-11-23 v3.2 手机配置行：390 实测曾被压成「dataId 0 宽、每行 495px 竖排」。
 //     真机态判据：行高 <100、dataId 宽 >120、左树退场（顶部三选择器接管过滤）。

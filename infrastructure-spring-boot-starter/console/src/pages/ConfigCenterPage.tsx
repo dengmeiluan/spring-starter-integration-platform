@@ -58,6 +58,7 @@ import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromC
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
+  ariaSortOf,
   nextListSort,
   type ConfigCenterListSort,
   type ConfigCenterSortField,
@@ -3323,22 +3324,26 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               button 的语义与键盘路径（列头格内按钮先读、柄后读，Tab 序不抢先）。
             */
             <div className="config-center-list-head">
-              <button
-                type="button"
-                style={SORT_HEAD_BUTTON_STYLE}
-                aria-label={listSortLabel('dataId', '数据文件')}
-                title={listSortLabel('dataId', '数据文件')}
-                onClick={() => toggleListSort('dataId')}
-              >
-                <span>数据文件</span>
-                {sortArrow('dataId')}
-              </button>
-              <span style={CC_COL_CELL_STYLE}>
+              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'dataId')} style={CC_COL_CELL_STYLE}>
+                <button
+                  type="button"
+                  style={SORT_HEAD_BUTTON_STYLE}
+                  aria-label={listSortLabel('dataId', '数据文件')}
+                  title={listSortLabel('dataId', '数据文件')}
+                  data-cc-sort="dataId"
+                  onClick={() => toggleListSort('dataId')}
+                >
+                  <span>数据文件</span>
+                  {sortArrow('dataId')}
+                </button>
+              </span>
+              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'group')} style={CC_COL_CELL_STYLE}>
                 <button
                   type="button"
                   style={SORT_HEAD_BUTTON_STYLE}
                   aria-label={listSortLabel('group', '分组')}
                   title={listSortLabel('group', '分组')}
+                  data-cc-sort="group"
                   onClick={() => toggleListSort('group')}
                 >
                   <span>分组</span>
@@ -3346,12 +3351,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 </button>
                 {ccColHandle(0, '分组')}
               </span>
-              <span style={CC_COL_CELL_STYLE}>
+              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'format')} style={CC_COL_CELL_STYLE}>
                 <button
                   type="button"
                   style={SORT_HEAD_BUTTON_STYLE}
                   aria-label={listSortLabel('format', '格式')}
                   title={listSortLabel('format', '格式')}
+                  data-cc-sort="format"
                   onClick={() => toggleListSort('format')}
                 >
                   <span>格式</span>

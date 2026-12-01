@@ -380,7 +380,13 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
       assert.match(page, new RegExp(`aria-label=\\{listSortLabel\\('${field}', '${name}'\\)\\}`), `${field} 列缺排序无障碍名`);
       assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleListSort\\('${field}'\\)\\}`), `${field} 列不可点排序`);
     }
-    assert.doesNotMatch(page, /aria-sort=\{ariaSortOf\(listSort/, '按钮上又挂回 aria-sort（位置不符合 WAI-ARIA）');
+    // 2026-12-01：aria-sort 属于 columnheader（WAI-ARIA），不挂在 button 上；
+    // 三列都必须有 role=columnheader 的格容器承接排序方向（此前纯函数从未接线）。
+    assert.doesNotMatch(page, /<button[^>]*aria-sort=/, '按钮上又挂回 aria-sort（位置不符合 WAI-ARIA）');
+    for (const field of ['dataId', 'group', 'format']) {
+      const needle = 'role="columnheader" aria-sort={ariaSortOf(listSort, \'' + field + '\')}';
+      assert.ok(page.includes(needle), `${field} 列头缺 columnheader>aria-sort 接线`);
+    }
     // 排序必须真的作用于行渲染（不是只亮表头），且与抽屉上/下一条同源
     assert.match(page, /const sortedEntries = useMemo\(\(\) => applyListSort\(entries, listSort\), \[entries, listSort\]\)/, '没有排序视图 memo');
     // 2026-11-19：行渲染改吃 visibleEntries（排序视图再过分组筛选；导出 CSV 与它同一份行集）。

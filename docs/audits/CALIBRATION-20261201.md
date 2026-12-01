@@ -73,3 +73,19 @@
   - 无 `未定位到`、无 pageerror；`cloud/resource-detail` 与 `detail-panels` 均 200；
   - 全链请求走 `/quotehub/infra/api/...`，证明拆分前缀与静态别名同时成立。
 - 修复待随下一次拆分宿主发布进入线上 bundle（当前 7791 包为修复前产物）。
+
+## 6. 追加（2026-12-01 09:28）：操作审计探针现代化 + aria-sort 真缺陷
+
+- **flat-preview 拆分前缀**：控制台基址已切 `/quotehub/infra`，预览站原先只 mock
+  `/quotehub/api/**` → 所有页面 404/无权限（探针 1/17 的假红主因）。已加前缀别名，
+  同一套 mock 同时服务 `/quotehub/infra/api/**`。
+- **probe-interactions 现代化**：
+  - 审计列宽手柄键盘步长按 2026-11-27 统一口径 8/24（原断言 16）；
+  - 排序表头断言改为 WAI-ARIA 语义（aria-sort 只落当前排序列，点击循环升→降→默认、
+    三列均可成为当前列），并修掉「分组下拉未收起吞掉后续点击」的探针顺序问题；
+  - 探针 19/19 通过（此前 1/17 系预览前缀+探针漂移叠加）。
+- **真实缺陷修复**：配置中心文档注释声称排序按钮 `aria-sort 报方向`，但页面从未引用
+  `ariaSortOf`——读屏/自动化拿不到排序方向。现按 WAI-ARIA 挂在 `role=columnheader`
+  的格容器上（button 不挂），三列 `data-cc-sort` 作为探针锚点。
+- 守卫：更新 `configCenterTests` / `headerSortUniform` 契约（禁止 button 挂 aria-sort，
+  要求 columnheader 接线）；控制台 2696（2695 pass/1 skip）、typecheck 0。
