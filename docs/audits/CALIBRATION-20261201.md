@@ -223,3 +223,29 @@ blur 开关帧耗时无差——渲染层不是根因；被点接口才是：
 
 **测试**：主干 console 2,700/0（tsc 通过）；后端 5,226/0；新增契约
 `ConsoleTable 键列取值兜底`、关联资源 `?limit=200` 与 `{total,rows}`、MCP 台账新引擎锚。
+
+## 13. master 类型修复与最终构建（2026-12-01 16:12）
+
+**发现**：并行表格重构在 master 留有 4 处 tsc 错误（`ConsoleTableSurface` 泛型引用了未导入的
+`StructureColumnLike` / 不存在的 `TableIndexMetadata`，索引列 map 参数隐式 any）。此前多次
+`npx tsc ... ; echo EXIT=$?` 报绿是**被 `; echo` 吞了退出码**（实测 EXIT 恒 0）——教训已记录，
+本次改用 `> log; echo EXIT=$?` 读取真实退出码。
+
+**修复**（提交 `c9e9d955`，干净 worktree 验证）：泛型改用 `InfrastructureTableColumnVO` /
+`InfrastructureTableIndexVO` 并补 type 导入；`indexColumns.map(column: string, index: number)`；
+4 条 `defResizeProps` 旧契约按统一引擎重钉（`tableId` + `widthKeyOf`，scan|/diff|/def|/idx| 命名空间）；
+deps 块断言先去掉 CR（源码工作区 CRLF，断言写 LF）。
+
+**最终构建与部署**：master 构建的 2.0.425 装入本地仓（nexus 同号 release-only 不可覆盖），
+宿主据此打包（内嵌 `starter-2.0.425`，`javap` 证实含 `{total,truncated,rows}` VO）；
+7791 部署 `20261201.161304`，健康 UP，徽标 **v2.0.425**。
+
+**线上复验（本构建）**
+| 面 | 证据 |
+|---|---|
+| 关联资源（mysql_archive_conn 4,239 条） | 展开 **159ms**，200 行，文案「共 4,239 条，此处只显示前 200 条」，折叠头「4,239 处」 |
+| 实时卡消费组表 | 20 行、`innerScroll=false`、表头 36px、首行 top==表头 bottom（631=631） |
+| Topic 点组「消费者实例（IP）」/「Topic 堆积」 | 各 1 行、无内滚、表头 36px、首行紧贴（1971 / 2084） |
+| MCP 密钥台账 | 7 列 / 30 行、7 个可拖列锚、表头 40px、首行紧贴（716=716）、首列有值 |
+
+**测试**：干净 worktree 上 tsc 0 错、console **2,700/0**；后端 **5,226/0**。
