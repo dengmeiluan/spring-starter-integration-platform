@@ -29,7 +29,9 @@ import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
 import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { INFRA_TERMS } from './infraTerms';
-import { fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
+import {
+  type InfrastructureTableIndexVO,
+  type InfrastructureTableColumnVO, fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
 import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
 import { createHeaderResizeCell } from '../components/table/HeaderResizeCell';
@@ -3569,7 +3571,7 @@ export default function ResourceLocatorPage() {
                 ))}
               </div>
             ) : (
-            <ConsoleTableSurface<StructureColumnLike>
+            <ConsoleTableSurface<InfrastructureTableColumnVO>
               tableId="resources|columns"
               size="small"
               rowKey="name"
@@ -3686,7 +3688,7 @@ export default function ResourceLocatorPage() {
         ) : null}
         {tableMetadata?.indexes && tableMetadata.indexes.length ? (
           /* 第六十三轮：x 随列宽记忆联动（拖宽后横向滚动范围同步，不再固定 500） */
-          <ConsoleTableSurface<TableIndexMetadata>
+          <ConsoleTableSurface<InfrastructureTableIndexVO>
             tableId="resources|indexes"
             size="small"
             rowKey="name"
@@ -3739,7 +3741,7 @@ export default function ResourceLocatorPage() {
                   }
                   return (
                     <>
-                      {indexColumns.map((column, index) => (
+                      {indexColumns.map((column: string, index: number) => (
                         <Fragment key={`${column}-${index}`}>
                           {index > 0 ? ', ' : ''}
                           <Typography.Text code {...panelCellStyle(panelCellTone('列', column))}>

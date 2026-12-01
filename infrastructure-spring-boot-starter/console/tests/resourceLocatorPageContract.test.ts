@@ -878,11 +878,12 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
   // 2026-11-18：依赖数组此前是**单行**，本守卫用整行文本匹配。该数组补齐 14 个漏项后
   // 变成多行，整行匹配随即失效。改为「取出依赖块 → 逐个断言」，既不受换行/排序影响，
   // 也比整行匹配更能表达本意（每一类渲染状态都必须被追踪）。
-  const blockStart = source.indexOf('  }, [\n    actionLoading,');
+  const sourceLf = source.split(String.fromCharCode(13)).join('');
+  const blockStart = sourceLf.indexOf('  }, [\n    actionLoading,');
   assert.ok(blockStart > 0, '找不到 detail tabs memo 的依赖块');
-  const blockEnd = source.indexOf('  ]);', blockStart);
+  const blockEnd = sourceLf.indexOf('  ]);', blockStart);
   assert.ok(blockEnd > blockStart, '依赖块未正确闭合');
-  const depsBlock = source.slice(blockStart, blockEnd);
+  const depsBlock = sourceLf.slice(blockStart, blockEnd);
   const required = [
     'actionLoading', 'columnKeyword', 'copySafeIdentifier',
     'databaseTables', 'databaseTablesError', 'databaseTablesLoading',

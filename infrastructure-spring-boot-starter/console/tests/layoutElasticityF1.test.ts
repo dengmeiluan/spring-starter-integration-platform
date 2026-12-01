@@ -20,37 +20,29 @@ const locatorCss = read('../src/styles/resource-locator.css');
 const sourcesCss = read('../src/styles/sources.css');
 const mcpCss = read('../src/styles/mcp-tools.css');
 
-test('刀1：扫描状态表五列接 defResizeProps（键 scan|* 与 width 成对，来源列默认 180）', () => {
-  const keys = ['scan|source', 'scan|status', 'scan|count', 'scan|duration', 'scan|failure'];
-  for (const key of keys) {
-    const uses = (locator.match(new RegExp(key.replace('|', '\\|'), 'g')) ?? []).length;
-    assert.ok(uses >= 2, `scan|${key.split('|')[1]} 应同时出现在 width 与 onHeaderCell（至少 2 处），实际 ${uses}`);
-  }
-  assert.match(locator, /width: defColWidths\['scan\|source'\] \?\? 180/, '来源列默认宽应提高到 180（名字看不全的用户直诉）');
-  // 最近成功列保持自适应（不挂拖拽键）——挂满六列会把自适应列挤没
-  assert.ok(!locator.includes("defResizeProps('scan|last"), '「最近成功」自适应列不应挂拖拽键');
+test('刀1：扫描状态表五列宽度键按 scan|* 命名空间隔离（2026-12-01 收编统一引擎）', () => {
+  // 意图不变：列宽可记忆且键前缀 scan| 独立命名空间；实现从 defResizeProps 改为
+  // widthKeyOf={(key) => `scan|${key}`}，列宽与记忆键由引擎合成。
+  assert.match(locator, /tableId="resources\|scan-states"/, '扫描状态表缺引擎锚');
+  assert.match(locator, /widthKeyOf=\{\(key\) => `scan\|\$\{key\}`\}/, '扫描状态表列宽键未走 scan| 命名空间');
+  assert.ok(!locator.includes("'scan|last'"), '「最近成功」自适应列不应挂拖拽键');
 });
 
-test('刀1/2：defResizeProps 并入统一手柄（可见手柄 + 右侧让位 + ←/→ ±8、Shift ±24、Home）', () => {
-  // 2026-11-27 收编：th 只带列序锚；ARIA/键盘/焦点语义在 HeaderResizeGrip。
-  const defAt = locator.indexOf('const defResizeProps');
-  assert.ok(defAt > 0, '找不到 defResizeProps 定义');
-  const slice = locator.slice(defAt, defAt + 2600);
-  assert.match(slice, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
-  assert.match(slice, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
-  assert.match(slice, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
-  assert.match(slice, /min: PANEL_COL_MIN_WIDTH,\s*max: PANEL_COL_MAX_WIDTH/, '值域 60..800 应传入手柄');
-  assert.match(slice, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长应为 ←/→ ±8、Shift ±24');
-  assert.match(slice, /event\.key === 'Home'[\s\S]{0,200}resetDefColWidth\(key\)/, 'Home 应复位该列偏好');
-  assert.match(slice, /'data-resizable': widthKey/, 'th 需要列序锚（让位按行收集）');
+test('刀1/2：抽屉子表列宽由统一引擎提供（右侧让位 + ←/→ ±8、Shift ±24、Home）', () => {
+  const kit = stripComments(readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
+  assert.ok(kit.includes('createHeaderResizeCell('), '统一表格缺表头手柄工厂');
+  assert.ok(kit.includes('beginTableColumnResize('), '鼠标拖拽未走统一右侧让位');
+  assert.ok(kit.includes('yieldedRowWidths('), '键盘调宽未按表头行让位');
+  assert.ok(kit.includes('min: minColumnWidth'), '值域未传入手柄');
+  assert.ok(kit.includes("event.key === 'Home'"), 'Home 未复位该列偏好');
+  assert.ok(kit.includes("event.shiftKey ? 24 : 8"), '键盘步长应为 ←/→ ±8、Shift ±24');
+  assert.ok(kit.includes("'data-resizable': widthKey"), 'th 需要列序锚（让位按行收集）');
 });
 
-test('刀2：结构对比 diff 表四列接 defResizeProps（键 diff|* 与 width 成对）', () => {
-  const keys = ['diff|field', 'diff|typeA', 'diff|typeB', 'diff|kind'];
-  for (const key of keys) {
-    const uses = (locator.match(new RegExp(key.replace('|', '\\|'), 'g')) ?? []).length;
-    assert.ok(uses >= 2, `${key} 应同时出现在 width 与 onHeaderCell（至少 2 处），实际 ${uses}`);
-  }
+test('刀2：结构对比 diff 表列宽键按 diff|* 命名空间（2026-12-01 收编统一引擎）', () => {
+  assert.match(locator, /tableId="resources\|structure-diff"/, '结构对比表缺引擎锚');
+  assert.match(locator, /widthKeyOf=\{\(key\) => `diff\|\$\{key\}`\}/, '结构对比表列宽键未走 diff| 命名空间');
 });
 
 test('刀3：来源目录死轨道变量化——容器默认值 + 表头柄 + 整组持久化 + 表头不藏柄', () => {

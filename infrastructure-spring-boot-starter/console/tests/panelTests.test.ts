@@ -142,20 +142,14 @@ test('round 48: definition/index tables reuse the same resize paradigm', () => {
     'utf8',
   );
   const normalizedPage = normalized(locatorPage);
-  // 泛化 hook 独立命名空间（字段表/索引表与面板子表互不串记忆）
-  assert.ok(normalizedPage.includes("useColumnWidths('infra.locator.defColWidths.v1')"));
-  // 字段表 6 列 + 索引表 3 列全部挂手柄（终审 P2：能算宽的列带 currentWidth 走键盘
-  // 语义；idx|columns 自适应列不带——defResizeProps 无参时连 tabIndex 一起卸，不留死焦点）
-  const defKeys = ['def|name', 'def|type', 'def|nullable', 'def|comment', 'def|defaultValue', 'def|actions'];
-  defKeys.forEach((key) => {
-    assert.ok(normalizedPage.includes(`defResizeProps('${key}', defColWidths['${key}'] ?? `), key);
-    assert.ok(normalizedPage.includes(`defColWidths['${key}'] ?? `), key);
-  });
-  assert.ok(normalizedPage.includes("defResizeProps('idx|name', defColWidths['idx|name'] ?? 200)"), 'idx|name');
-  assert.ok(normalizedPage.includes("defResizeProps('idx|type', defColWidths['idx|type'] ?? 80)"), 'idx|type');
-  assert.ok(normalizedPage.includes("defResizeProps('idx|columns')"), 'idx|columns（自适应列不带 currentWidth，也不留死焦点）');
-  // 记忆值优先，默认宽保留（width 覆盖形态）
-  assert.ok(normalizedPage.includes("width: defColWidths['def|name'] ?? 200"));
+  // 2026-12-01 收编 ConsoleTableSurface：4 张抽屉子表共用 infra.locator.defColWidths.v1，
+  // 键前缀 def|/idx| 命名空间不变；断言随引擎迁移、意图（同范式+独立命名空间）保持。
+  assert.ok(normalizedPage.includes('storageKey="infra.locator.defColWidths.v1"')
+    || normalizedPage.includes("useColumnWidths('infra.locator.defColWidths.v1')"));
+  for (const [tableId, prefix] of [['resources|columns', 'def'], ['resources|indexes', 'idx']]) {
+    assert.ok(normalizedPage.includes(`tableId="${tableId}"`), tableId);
+    assert.ok(normalizedPage.includes('widthKeyOf={(key) => `' + prefix + '|${key}`}'), prefix + '| 宽度键');
+  }
 });
 }
 

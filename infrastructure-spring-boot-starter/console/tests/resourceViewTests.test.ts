@@ -1072,12 +1072,11 @@ test('renders the table comment above the field structure tabs', () => {
 });
 
 test('exposes a comment column in the field structure table', () => {
-  // 第四十八轮：备注列挂列宽记忆（默认 220 保留，可拖拽覆盖）；
-  // 波10 终审 P2：柄带 currentWidth（width 就在旁边，键盘调宽语义随之生效）
-  assert.match(
-    resourceLocatorPage,
-    /dataIndex: 'comment',\s*\n\s*width: defColWidths\['def\|comment'\] \?\? 220, ellipsis: true,\s*\n\s*onHeaderCell: \(\) => defResizeProps\('def\|comment', defColWidths\['def\|comment'\] \?\? 220\),/,
-  );
+  // 2026-12-01 收编 ConsoleTableSurface：列宽记忆由 widthKeyOf（def|*）提供，
+  // 备注列默认宽 220 保留（可拖拽覆盖）；意图不变，实现形态随引擎迁移。
+  assert.match(resourceLocatorPage, /key: 'comment',/);
+  assert.match(resourceLocatorPage, /width: 220, ellipsis: true,/);
+  assert.match(resourceLocatorPage, /widthKeyOf=\{\(key\) => `def\|\$\{key\}`\}/, '字段表列宽键未走 def| 命名空间');
 });
 
 test('the field search also matches column comments', () => {
