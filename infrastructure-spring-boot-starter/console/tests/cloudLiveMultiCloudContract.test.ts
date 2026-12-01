@@ -85,6 +85,12 @@ test('多云候选用紧凑下拉且未选时不展示旧数据（2026-12-01 截
   assert.match(source, /data-note="cloud-live-not-loaded"/, '未取数时缺「尚未取数」说明');
 });
 
+test('Topic 点组（位点）也必须拉消费者实例（2026-12-01 用户实报）', () => {
+  assert.match(source, /const enrichGroupView = useCallback\(/, '缺位点+成员合并函数');
+  const detail = source.slice(source.indexOf('const loadGroupDetail'));
+  assert.match(detail.slice(0, 500), /enrichGroupView\(body\)/, 'Topic 点组后未拉消费者实例');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');

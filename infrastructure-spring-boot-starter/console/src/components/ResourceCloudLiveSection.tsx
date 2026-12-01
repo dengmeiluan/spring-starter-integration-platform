@@ -374,7 +374,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           env: trueEnv,
           provider,
           names: [instance],
-          conflict: candidate.environmentConflict === true || (hint && declared && hint !== declared),
+          conflict: candidate.environmentConflict === true || Boolean(hint && declared && hint !== declared),
         });
       }
     }
@@ -488,63 +488,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [resourceKey, environment]);
 
-  const loadGroups = useCallback(async () => {
-    setDetail(null);
-    setDetailName(null);
-    setQueueMetricState('idle');
-    if (isQueue) {
-      const body = await run({ operation: 'queues' });
-      if (!body) return;
-      const list = pluckArray(body.result ?? body);
-      setQueueRows(list.map((it, i) => {
-        const raw = pick(it, ['name', 'queueName', 'QueueName']);
-        const name = raw || '(未命名)';
-        return {
-          key: raw || `queue-${i}`,
-          name,
-          messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
-          consumers: pickConsumerCount(it),
-          placeholder: raw ? looksLikeTemplate(raw) : false,
-        };
-      }).filter((r) => r.name !== '(未命名)'));
-      void loadQueueMetrics(String(body.product || '').toUpperCase());
-      return;
-    }
-    const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
-    if (!body) return;
-    if (isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
-      // 2026-11-30 用户实报「怎么会没实例呢」：这类组的位置只记 Nacos（mse-*），
-      // 云 MQ 实例上确实没有承载（生产 50 样本 0 命中）——但自建 RocketMQ 集群里有，
-      // 元信息面板（DefaultMQAdminExt 只读）能列出在线客户端。按同一 Nacos 命名空间
-      // 回落自建集群，接到实时卡，不再只给一句「未定位到」。
-      const fallback = await loadSelfHostedGroup(String(body.groupId || ''));
-      if (fallback) {
-        setError(null);
-        setHint(null);
-        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
-        setLastAt(new Date().toLocaleTimeString());
-        setDetail(fallback);
-        setDetailName(String(fallback.groupId || '') || null);
-        return;
-      }
-    }
-    if (!isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
-      // 2026-12-01 交互缺陷：TOPIC 打开时默认停「消费组」视图，自建集群的 Topic
-      // 在云上无承载 → 首屏是一条红色「未定位到」，而同一卡片的「Topic 详情」
-      // 本可正常回落。这里自动切到 Topic 视图并回落，首屏不再报错。
-      const fallback = await loadSelfHostedTopic();
-      if (fallback) {
-        setError(null);
-        setHint(null);
-        setView('topic');
-        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
-        setLastAt(new Date().toLocaleTimeString());
-        setDetail(fallback);
-        setDetailName(resourceType === 'TOPIC' ? (body.topic as string) || null : null);
-        return;
-      }
-    }
-    if (isGroup) {
+  /** 位点 + 在线客户端（IP）+ 腾讯订阅 Topic 的合并视图：Topic 点组与 CONSUMER_GROUP 卡片共用。 */
+  const enrichGroupView = useCallback(async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
       // 位点（consumer-lag）与在线客户端（consumer-members）是两个官方接口，
       // 并行取并在前端合并 view，避免为「客户端连接」再造第二个卡片。
       // 只有 CKafka 有 DescribeGroupInfo；其余产品的消费者列表已在位点载荷里，
@@ -611,7 +556,67 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       if (memberView.groupInfo && baseView.groupInfo) {
         (merged.view as ViewMap).groupInfo = { ...(memberView.groupInfo as ViewMap), ...(baseView.groupInfo as ViewMap) };
       }
-      setDetail(merged);
+      return merged;
+  }, [chosenLocation, environment, resourceKey]);
+
+  const loadGroups = useCallback(async () => {
+    setDetail(null);
+    setDetailName(null);
+    setQueueMetricState('idle');
+    if (isQueue) {
+      const body = await run({ operation: 'queues' });
+      if (!body) return;
+      const list = pluckArray(body.result ?? body);
+      setQueueRows(list.map((it, i) => {
+        const raw = pick(it, ['name', 'queueName', 'QueueName']);
+        const name = raw || '(未命名)';
+        return {
+          key: raw || `queue-${i}`,
+          name,
+          messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
+          consumers: pickConsumerCount(it),
+          placeholder: raw ? looksLikeTemplate(raw) : false,
+        };
+      }).filter((r) => r.name !== '(未命名)'));
+      void loadQueueMetrics(String(body.product || '').toUpperCase());
+      return;
+    }
+    const body = await run({ operation: isGroup ? 'consumer-lag' : 'consumer-groups' });
+    if (!body) return;
+    if (isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+      // 2026-11-30 用户实报「怎么会没实例呢」：这类组的位置只记 Nacos（mse-*），
+      // 云 MQ 实例上确实没有承载（生产 50 样本 0 命中）——但自建 RocketMQ 集群里有，
+      // 元信息面板（DefaultMQAdminExt 只读）能列出在线客户端。按同一 Nacos 命名空间
+      // 回落自建集群，接到实时卡，不再只给一句「未定位到」。
+      const fallback = await loadSelfHostedGroup(String(body.groupId || ''));
+      if (fallback) {
+        setError(null);
+        setHint(null);
+        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+        setLastAt(new Date().toLocaleTimeString());
+        setDetail(fallback);
+        setDetailName(String(fallback.groupId || '') || null);
+        return;
+      }
+    }
+    if (!isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+      // 2026-12-01 交互缺陷：TOPIC 打开时默认停「消费组」视图，自建集群的 Topic
+      // 在云上无承载 → 首屏是一条红色「未定位到」，而同一卡片的「Topic 详情」
+      // 本可正常回落。这里自动切到 Topic 视图并回落，首屏不再报错。
+      const fallback = await loadSelfHostedTopic();
+      if (fallback) {
+        setError(null);
+        setHint(null);
+        setView('topic');
+        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+        setLastAt(new Date().toLocaleTimeString());
+        setDetail(fallback);
+        setDetailName(resourceType === 'TOPIC' ? (body.topic as string) || null : null);
+        return;
+      }
+    }
+    if (isGroup) {
+      setDetail(await enrichGroupView(body));
       setDetailName(String(body.groupId || body.topic || '') || null);
       return;
     }
@@ -693,7 +698,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     setDetailName(group);
     try {
       const body = await run({ operation: 'consumer-lag', groupId: group });
-      if (body) setDetail(body);
+      if (body) setDetail(await enrichGroupView(body));
     } finally {
       setDetailLoading(false);
     }
