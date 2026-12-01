@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>基础设施控制台</title>
+    <script>
+      (function () {
+        var KEY = 'quote-hub-admin-auth';
+        try {
+          var m = /^quotehub-auth:(.+)$/.exec(window.name || '');
+          if (m) {
+            localStorage.setItem(KEY, JSON.stringify({ state: { token: m[1] }, version: 0 }));
+            window.name = '';
+          }
+        } catch (e) {}
+        var token = '';
+        try {
+          var raw = localStorage.getItem(KEY);
+          token = raw ? (JSON.parse(raw).state || {}).token || '' : '';
+        } catch (e) {}
+        if (!token && window.top === window) {
+          location.replace('https://quotehub.innodealing.com/login?redirect=' + encodeURIComponent(location.href));
+        }
+      })();
+    </script>
+
   </head>
   <body>
     <div id="root"></div>
