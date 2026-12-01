@@ -2342,33 +2342,28 @@ test('04 台账双视图：segmented 切换对齐 02 先例，偏好记 infra.mc
   assert.match(prefsRaw, /'infra\.mcp\.keyView\.v1'/, 'prefsKeys.ts 缺 infra.mcp.keyView.v1 注册（Lead 已登记，不许删）');
 });
 
-test('04 表格视图：自绘 grid、行点击选中进检查器、键盘走名称按钮、撤销收行尾', () => {
-  // 与卡片同一链路：行 onClick → setSelectedKeyId（检查器换 key）；键盘/读屏路径是
-  // 行内「名称」按钮——行不可聚焦（role=table 的行不是 Tab 停靠点，与审计行同裁决）。
-  const tableStart = page.indexOf('mcp-key-table');
-  assert.ok(tableStart > 0, '找不到台账表格视图');
-  const tableSlice = page.slice(tableStart, tableStart + 4200);
-  // 自绘 grid（本页零 antd Table 是既有纪律）：role=table + columnheader
-  assert.match(tableSlice, /role="table" aria-label="密钥台账表格"/, '表格视图不是自绘 role=table');
-  assert.match(tableSlice, /role="columnheader">名称 · 前缀/, '表格缺列头');
-  // 行链路：点击选中 + is-picked 选中态；行本身不可聚焦（与行内按钮抢焦点是无效 ARIA）
-  assert.match(tableSlice, /className=\{`mcp-table-row mcp-key-grid mcp-key-row\$\{selectedKeyId === key\.id \? ' is-picked' : ''\}`\}/, '表格行没有选中态（is-picked）');
-  assert.match(tableSlice, /onClick=\{\(\) => setSelectedKeyId\(key\.id\)\}/, '行点击没有选中进检查器');
-  const rowStart = tableSlice.indexOf('mcp-key-row${selectedKeyId');
-  assert.ok(rowStart > 0, '找不到表格数据行');
-  const rowSlice = tableSlice.slice(rowStart, rowStart + 700);
-  assert.doesNotMatch(rowSlice, /tabIndex=\{0\}/, '表格行可 Tab 聚焦（与行内按钮抢焦点）');
-  assert.match(rowSlice, /className="mcp-key-name-button"[\s\S]{0,160}?aria-pressed=\{selectedKeyId === key\.id\}/, '名称按钮不是带 aria-pressed 的键盘入口');
-  // 行尾操作：明文路径（复制 key）/编辑/轮换保主要按钮，撤销（不可逆）收在行尾最末
-  // 且保留 is-danger；权限门禁与卡片同源（canIssue/canRevoke 分别裁决）。
+test('04 表格视图：行点击选中进检查器、键盘走名称按钮、撤销收行尾', () => {
+  // 2026-12-01 收编 ConsoleTableSurface（统一表格引擎）：行链路与操作门禁意图不变，
+  // 自绘 grid 的 role=table/列头改由引擎提供（antd Table + data-console-table 锚）。
+  const tableStart = page.indexOf('<ConsoleTableSurface<McpKeyRecord>');
+  assert.ok(tableStart > 0, '找不到台账表格视图（ConsoleTableSurface）');
+  const tableSlice = page.slice(tableStart, tableStart + 5200);
+  assert.match(tableSlice, /tableId="mcp\|keys"/, '表格视图缺引擎锚 tableId=mcp|keys');
+  assert.match(tableSlice, /title: '名称 · 前缀'/, '表格缺名称列');
+  // 行链路：点击选中 + 选中态类；行内名称按钮是键盘/读屏入口（aria-pressed 表达当前选中）
+  assert.match(tableSlice, /className: selectedKeyId === record\.id \? 'mcp-key-row-picked' : undefined/, '行点击没有选中态（mcp-key-row-picked）');
+  assert.match(tableSlice, /onClick: \(\) => setSelectedKeyId\(record\.id\)/, '行点击没有选中进检查器');
+  assert.match(tableSlice, /className="mcp-key-name-button"[\s\S]{0,200}?aria-pressed=\{selectedKeyId === key\.id\}/, '名称按钮不是带 aria-pressed 的键盘入口');
+  // 行尾操作：复制 key / 编辑 / 轮换（canIssue 门禁）/ 撤销（canRevoke + is-danger + 行尾最末）
   const actionsStart = tableSlice.indexOf('mcp-key-row-actions');
-  const actionsSlice = tableSlice.slice(actionsStart, actionsStart + 1600);
+  assert.ok(actionsStart > 0, '行尾操作区缺失');
+  const actionsSlice = tableSlice.slice(actionsStart, actionsStart + 1800);
   assert.match(actionsSlice, /copyKeySecret\(key\)/, '行尾缺「复制 key」（明文路径主要按钮）');
-  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,200}?openEditForm\(key\)/, '编辑按钮没有走 canIssue 门禁');
-  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,400}?runRotate\(key\)/, '轮换按钮没有走 canIssue 门禁');
-  assert.match(actionsSlice, /canRevoke \? \([\s\S]{0,300}?is-danger[\s\S]{0,200}?runRevoke\(key\)/, '撤销没收进行尾（或丢了 is-danger）');
-  // 表格视图同样吃分批（keyReveal）：不切片会一次铺开整列，长台账又回到扫不动
-  assert.match(tableSlice, /filteredKeys\.slice\(0, keyReveal\)\.map/, '表格视图没有按 keyReveal 分批切片');
+  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,240}?openEditForm\(key\)/, '编辑按钮没有走 canIssue 门禁');
+  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,440}?runRotate\(key\)/, '轮换按钮没有走 canIssue 门禁');
+  assert.match(actionsSlice, /canRevoke \? \([\s\S]{0,320}?is-danger[\s\S]{0,220}?runRevoke\(key\)/, '撤销没收进行尾（或丢了 is-danger）');
+  // 分批：引擎自身不切片，页面按 keyReveal 下发
+  assert.match(tableSlice, /data=\{filteredKeys\.slice\(0, keyReveal\)\}/, '表格视图没有按 keyReveal 分批切片');
 });
 
 test('04 双视图不改变默认：卡片流仍是默认渲染路径，分批与空态两种视图共用', () => {
@@ -2390,48 +2385,16 @@ test('04 双视图不改变默认：卡片流仍是默认渲染路径，分批�
  * infra.mcp.toolsSplitWidth.v1）由 Lead 登记 prefsKeys，本文件只钉页面侧用法。
  */
 
-test('W8：密钥表格视图可拖轨——变量下发 + 表头柄 + 整组持久化（2026-11-20；R185 刀6 扩四轨）', () => {
-  // 七轨里名称·前缀（轨1）/状态（轨2）/角色（轨3）/最近使用（轨6）四列可拖
-  // （R185 W-F1 刀6：状态叠「临时口径」第二行、角色是 OPERATOR 黑话 token，
-  // 72/88 死宽常截）；柄也只挂这四列——多挂是死柄，少挂是缺口。
-  const handleUses = (page.match(/keyColHandle\(\d, '/g) ?? []).length;
-  assert.strictEqual(handleUses, 4, `四条可拖轨应有四处列宽柄调用，实际 ${handleUses}`);
-  assert.match(page, /keyColHandle\(0, '名称 · 前缀'\)/, '轨1（名称·前缀）没有挂柄');
-  assert.match(page, /keyColHandle\(1, '状态'\)/, '轨2（状态）没有挂柄（R185 刀6）');
-  assert.match(page, /keyColHandle\(2, '角色'\)/, '轨3（角色）没有挂柄（R185 刀6）');
-  assert.match(page, /keyColHandle\(3, '最近使用'\)/, '轨6（最近使用）没有挂柄');
-  assert.match(page, /const KEY_COL_DEFAULT_WIDTHS = \[160, 72, 88, 120\];/, '默认列宽数组缺失（或与内容常见宽漂移）');
-  // 列模板吃变量且保住 1.5fr/1fr 弹性上限（对齐审计刀2 的 minmax(var, fr) 形态：
-  // 纯 px 会把表钉死七段固定宽，宽屏右侧留白）；状态/角色两轨是 var 直出
-  // （定宽内容列，minmax(var, fr) 的 fr 档会抢弹性轨的份额）。
-  assert.match(css, /minmax\(var\(--mcp-key-col-1\), 1\.5fr\)/, '轨1 没有吃变量（或丢了弹性上限）');
-  assert.match(css, /var\(--mcp-key-col-2\) var\(--mcp-key-col-3\)/, '轨2/轨3（状态/角色）没有吃变量（R185 刀6）');
-  assert.match(css, /minmax\(var\(--mcp-key-col-6\), 1fr\)/, '轨6 没有吃变量');
-  // 默认值必须声明在表容器 .mcp-key-table：写在行类 .mcp-key-grid 上会被自身声明
-  // 压过 JSX 下发的继承值（同审计刀2 的位置裁决，写错位置拖拽不生效）。
-  assert.match(css, /\.mcp-key-table \{[^}]*--mcp-key-col-1: 160px;/, '默认值没有声明在表容器上');
-  assert.match(css, /\.mcp-key-table \{[^}]*--mcp-key-col-2: 72px; --mcp-key-col-3: 88px;/, '轨2/轨3 默认值没有声明在表容器上');
-  assert.match(page, /'--mcp-key-col-1': `\$\{keyColWidths\[0\]\}px`/, 'JSX 没有下发轨1 宽度变量');
-  assert.match(page, /'--mcp-key-col-2': `\$\{keyColWidths\[1\]\}px`/, 'JSX 没有下发轨2 宽度变量（R185 刀6）');
-  assert.match(page, /'--mcp-key-col-3': `\$\{keyColWidths\[2\]\}px`/, 'JSX 没有下发轨3 宽度变量（R185 刀6）');
-  assert.match(page, /'--mcp-key-col-6': `\$\{keyColWidths\[3\]\}px`/, 'JSX 没有下发轨6 宽度变量');
-  assert.match(page, /className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格" style=\{keyColStyle\}/, '变量没有挂在表容器上');
-  // 柄全套 ARIA + 双击复位：切片钉在 keyColHandle 定义上（裸查会被审计柄误满足）
-  const handleDefAt = page.indexOf('const keyColHandle');
-  assert.ok(handleDefAt > 0, '找不到 keyColHandle 定义');
-  const handleSlice = page.slice(handleDefAt, handleDefAt + 900);
-  // 2026-11-27：role/tabIndex/aria 收进 <ColumnResizeHandle />（单例契约锁）；页面留绑定。
-  assert.match(handleSlice, /<ColumnResizeHandle/, '未使用统一列宽手柄组件');
-  assert.match(handleSlice, /className="mcp-audit-col-handle"/, '柄没有复用审计列柄几何（同一列宽柄语言）');
-  assert.match(handleSlice, /min=\{AUDIT_COL_MIN_WIDTH\}/, '柄没有复用审计列钳制下界（两套边界迟早漂移）');
-  assert.match(handleSlice, /max=\{AUDIT_COL_MAX_WIDTH\}/, '柄没有复用审计列钳制上界');
-  assert.match(handleSlice, /width=\{keyColWidths\[index\]\}/, '柄缺当前宽度绑定');
-  assert.match(handleSlice, /onDoubleClick=\{\(\) => setKeyColWidth\(index, KEY_COL_DEFAULT_WIDTHS\[index\]\)\}/, '柄没有双击复位该列默认');
-  // 整组 JSON 数组读写（读回逐项过钳制），键名与登记的 infra.mcp.keyColWidths.v1 一致
-  assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.keyColWidths\.v1'\)/, '列宽数组没有按 JSON 读回');
-  assert.match(page, /JSON\.stringify\(keyColWidths\)/, '列宽没有整组写 localStorage');
-  // 表头格必须有 relative 锚：柄绝对定位在列边界（right:-7px），没有锚就锚到最近的定位祖先
-  assert.match(css, /\.mcp-key-grid\.mcp-table-row\.is-head > \[role='columnheader'\] \{ position: relative; \}/, '表头格缺 relative 定位锚');
+test('W8：密钥表格视图可拖轨——统一引擎列宽 + 整组持久化（2026-11-20；2026-12-01 收编）', () => {
+  // 七列默认宽由 KEY_COL_BASE_WIDTHS 声明（原四轨变量下发退役——引擎按 widthKeyOf 记忆）
+  assert.match(page, /const KEY_COL_BASE_WIDTHS: Record<string, number> = \{/, '缺列默认宽映射');
+  for (const col of ['name', 'status', 'role', 'lastUsedAt']) {
+    assert.ok(page.includes(`${col}: `), `列 ${col} 缺默认宽（R185 刀6 的可拖轨）`);
+  }
+  assert.match(page, /defaultWidthOf=\{\(key\) => KEY_COL_BASE_WIDTHS\[key\] \?\? 140\}/, '引擎没吃列默认宽');
+  assert.match(page, /widthKeyOf=\{\(key\) => `mcp\|keys\|\$\{key\}`\}/, '列宽记忆键没有按 mcp|keys| 命名空间隔离');
+  // 整组持久化走引擎 storageKey（键名升级 v2：旧自绘 grid 的 v1 布局已不兼容）
+  assert.match(page, /storageKey="infra\.mcp\.keyColWidths\.v2"/, '列宽没有走引擎持久化（v2 键）');
 });
 
 test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下发 + 窄档藏柄（2026-11-20）', () => {
@@ -2496,9 +2459,11 @@ test('凭据口径四档：控件/文案/徽标/透传/预填五处齐备（2026
   const cardHeadAt = page.indexOf('mcp-key-head');
   assert.ok(cardHeadAt > 0, '找不到密钥卡头部');
   assert.match(page.slice(cardHeadAt, cardHeadAt + 900), /credentialScopeFlag\(key\.credentialScope\)/, '密钥卡缺口径徽标');
-  const tableCellAt = page.indexOf('data-label="状态"');
+  // 2026-12-01 收编 ConsoleTableSurface：状态列不再带 data-label（antd td），
+  // 以「状态列 render 内同时挂 SemanticTag + 口径徽标」为切片锚。
+  const tableCellAt = page.indexOf("key: 'status'");
   assert.ok(tableCellAt > 0, '找不到表格视图状态列');
-  assert.match(page.slice(tableCellAt, tableCellAt + 400), /credentialScopeFlag\(key\.credentialScope\)/, '表格视图缺口径徽标');
+  assert.match(page.slice(tableCellAt, tableCellAt + 500), /credentialScopeFlag\(key\.credentialScope\)/, '表格视图缺口径徽标');
   // ④ 请求透传：spec 里带 credentialScope——漏了它，表单选择静默失效（后端缺省=不改）
   assert.match(page, /credentialScope: draft\.credentialScope,/, '提交的 spec 没有透传凭据口径');
   // ⑤ 编辑预填：打开编辑表单回填现口径，缺省按 full（与后端解析口径一致）

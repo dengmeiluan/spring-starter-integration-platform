@@ -476,29 +476,14 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
    到期 ≤7 天 / 失败计数非零时 JSX 挂 is-warn，这里只上色——范式对齐 .mcp-kpi.is-warn
    （warning 色 + 600 字重），元数据行平时保持安静，真警报才有分量。 */
 .mcp-key-foot > .is-warn, .mcp-lifecycle > .is-warn { color: var(--qh-warning); font-weight: 600; }
-/* 2026-11-19 密度刀：04 台账表格视图——卡片一把七行元素，长台账扫不动。自绘 grid 对齐
-   05 审计表模式（本页零 antd Table 是纪律）；行高原语走 .mcp-table-row（8px 内距紧凑档），
-   选中态复用 is-picked 柔底、斑马由 .mcp-table 原语承担，这里只补七列模板与行内布局。 */
-/* 2026-11-20 W8：表格视图两条 fr 轨可拖（轨1 名称·前缀 / 轨6 最近使用）——列宽经
-   CSS 变量下发，形态对齐审计表刀2：minmax(var(--col), 原fr) 保留弹性上限（纯 px 会把
-   表钉死七段固定宽，宽屏右侧留白）；默认值声明在表容器 .mcp-key-table（行类上的自身
-   声明会压过 JSX 下发的继承值，拖拽「看着动了、松手弹回去」）。窄档 ≤760 表头整体
-   隐藏（.mcp-table-row.is-head 通用规则），列宽柄随表头一起消失，无需另写藏柄规则。
-   2026-11-21 R185 W-F1 刀6：2→4 轨——状态（-2）/角色（-3）从死宽 72/88px 并入变量
-   下发；固定值轨仍是 var 直出（该两列内容定宽无需弹性上限，minmax(var, fr) 的 fr 档
-   会让它们抢名称/最近使用两轨的弹性，违背「操作定宽列」的密度刀原意）。 */
-.mcp-key-table { --mcp-key-col-1: 160px; --mcp-key-col-2: 72px; --mcp-key-col-3: 88px; --mcp-key-col-6: 120px; overflow-x: auto; }
-.mcp-key-grid { grid-template-columns: minmax(var(--mcp-key-col-1), 1.5fr) var(--mcp-key-col-2) var(--mcp-key-col-3) 44px 52px minmax(var(--mcp-key-col-6), 1fr) auto; align-items: center; }
-/* 列宽柄几何复用 .mcp-audit-col-handle（绝对定位不占列宽），表头格补 relative 锚——
-   审计表的同款锚规则钉在 .mcp-audit-grid 上，此处作用域不同必须另写（不并组：
-   契约测试钉着审计侧完整规则文本）。 */
-.mcp-key-grid.mcp-table-row.is-head > [role='columnheader'] { position: relative; }
-.mcp-key-row { cursor: pointer; }
+/* 2026-12-01：04 台账表格视图已收编 ConsoleTableSurface（列宽/表头手势/排序/空态
+   由统一引擎提供），自绘 grid 的七列模板、拖轨变量与 relative 锚随之退役；
+   这里只保留仍被表格视图使用的行内布局类。 */
 .mcp-key-cell-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .mcp-key-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
 /* 时间戳列不折行（折成两行的 2026/11/19↵21:39 比省 30px 更难读）；窄档 ≤760 自动退
    单列堆叠 + data-label 列名（.mcp-table-row 通用规则），此 nowrap 在堆叠态无害。 */
-.mcp-key-grid > .mcp-cell-mono { white-space: nowrap; }
+.mcp-key-row-picked > td .mcp-cell-mono { white-space: nowrap; }
 /* 2026-11-19 刀1：检查器拖宽手柄，全套照抄 .mcp-rail-handle（独立 grid 列、2px 常显中线、
    hover 显意图、焦点环）。一处不同：.mcp-split 是 align-items:start，height:100% 拿不到
    行高——补 align-self:stretch。不与 rail-handle 合并成群组选择器（契约测试钉着各自完整

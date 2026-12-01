@@ -862,19 +862,6 @@ const clampAuditColWidth = (width: number) =>
   Math.min(AUDIT_COL_MAX_WIDTH, Math.max(AUDIT_COL_MIN_WIDTH, Math.round(width)));
 
 /*
- * 2026-11-20 W8：密钥表格视图两条 fr 轨可拖（同页第三处吃审计列宽语言）。
- * 2026-11-21 R185 W-F1 刀6：2→4 轨——状态（72）与角色（88）两列从死宽改可拖
- * （状态列还叠「临时口径」第二行 flag，72 常截；角色是 OPERATOR 等黑话 token，
- * 拖宽看全）。数组顺序 = 拖柄挂轨顺序：名称·前缀/状态/角色/最近使用；长度从 2
- * 变 4，旧 2 元载荷整组判废回默认（raw.length 校验兜底，无迁移必要——列宽记忆
- * 丢失一次无感）。钳制界**复用**审计列的 60~420（列宽尺度同档，另写一套迟早
- * 漂移——键盘路径同守卫注释的裁决）；默认值 = 内容常见宽（名称列带前缀 160、
- * 时间戳列 120）。常量在模块层的原因同 AUDIT_COL_*（useCallback 依赖数组不吃
- * 每次重建的字面量）。
- */
-const KEY_COL_DEFAULT_WIDTHS = [160, 72, 88, 120];
-
-/*
  * 2026-11-21 波8 M1：02 工具详情的两张三列表（动作策略/参数定义）列宽可拖——
  * 同页第四、五处吃审计列宽语言（刀2/W8 范式）。两张表都是 mcp-table-row-3 的
  * 三轨模板，各配 --mcp-actions-col-1..3 / --mcp-params-col-1..3（容器类分别
@@ -1343,54 +1330,6 @@ export default function McpAccessPage() {
       onChange: (width) => setAuditColWidth(index, width),
     });
   }, [auditColWidths, setAuditColWidth]);
-
-  /*
-   * 2026-11-20 W8：密钥表格视图两列列宽（轨1 名称·前缀 / 轨6 最近使用）。
-   * 状态形状与持久化对齐审计列：JSON 数组整组读写、读回逐项过钳制（老载荷越界
-   * 就地拉回）。钳制与键盘步长直接复用审计列的常量（60~420、±16/Shift ±48）——
-   * 列宽柄是同一语言，另写一套边界迟早漂移。card 视图不消费这组状态。
-   */
-  const [keyColWidths, setKeyColWidths] = useState<number[]>(() => {
-    try {
-      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.mcp.keyColWidths.v1') ?? 'null');
-      if (Array.isArray(raw) && raw.length === KEY_COL_DEFAULT_WIDTHS.length && raw.every((item) => Number.isFinite(item))) {
-        return (raw as number[]).map(clampAuditColWidth);
-      }
-    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
-    return [...KEY_COL_DEFAULT_WIDTHS];
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.mcp.keyColWidths.v1', JSON.stringify(keyColWidths));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [keyColWidths]);
-  const setKeyColWidth = useCallback((index: number, width: number) => {
-    // 2026-11-27 右侧让位（同审计列）。
-    setKeyColWidths((current) => yieldResizeWidths(
-      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
-      index,
-      width,
-    ).map((column) => Math.round(column.width)));
-  }, []);
-  const startKeyColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setKeyColWidth。
-    beginDragResize(event, {
-      startWidth: keyColWidths[index],
-      onChange: (width) => setKeyColWidth(index, width),
-    });
-  }, [keyColWidths, setKeyColWidth]);
-  const onKeyColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档（与审计列同步）。
-    handleResizeKeydown(event, {
-      currentWidth: keyColWidths[index],
-      defaultWidth: KEY_COL_DEFAULT_WIDTHS[index],
-      step: 8,
-      shiftStep: 24,
-      minWidth: AUDIT_COL_MIN_WIDTH,
-      maxWidth: AUDIT_COL_MAX_WIDTH,
-      onChange: (width) => setKeyColWidth(index, width),
-    });
-  }, [keyColWidths, setKeyColWidth]);
 
   /*
    * 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）的列宽组。
@@ -5541,34 +5480,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     </section>
   ) : null;
 
-  /*
-   * W8 列宽渲染件（同审计列刀2 的裁决）：可拖轨宽度 → CSS 变量挂表容器上，
-   * 行（.mcp-key-grid）继承取值；默认值声明在 CSS 的 .mcp-key-table（同元素 inline
-   * style 盖过类规则，拖拽值才能生效——写在行类上会「看着动了、松手弹回去」）。
-   * 变量名按轨位编号（-1/-2/-3/-6）与审计列 col-1..9 同构；R185 刀6 起 2→4 轨
-   * （-2 状态 / -3 角色 从 CSS 死宽并入变量）。
-   */
-  const keyColStyle = {
-    '--mcp-key-col-1': `${keyColWidths[0]}px`,
-    '--mcp-key-col-2': `${keyColWidths[1]}px`,
-    '--mcp-key-col-3': `${keyColWidths[2]}px`,
-    '--mcp-key-col-6': `${keyColWidths[3]}px`,
-  } as React.CSSProperties;
-  /** 表头右缘调宽柄：几何/三态复用 .mcp-audit-col-handle（同一列宽柄语言只写一遍）。 */
-  const keyColHandle = (index: number, label: string) => (
-    <ColumnResizeHandle
-      className="mcp-audit-col-handle"
-      label={label}
-      width={keyColWidths[index]}
-      min={AUDIT_COL_MIN_WIDTH}
-      max={AUDIT_COL_MAX_WIDTH}
-      defaultWidth={KEY_COL_DEFAULT_WIDTHS[index]}
-      onMouseDown={(event) => startKeyColResize(event, index)}
-      onDoubleClick={() => setKeyColWidth(index, KEY_COL_DEFAULT_WIDTHS[index])}
-      onKeyDown={(event) => onKeyColHandleKeyDown(event, index)}
-    />
-  );
-
   const ledger = (
     <section className="mcp-card mcp-ledger" aria-label="密钥台账">
       <div className="mcp-card-head">
@@ -5944,7 +5855,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 key: 'actions',
                 title: '操作',
                 width: 230,
-                resizable: false,
                 render: (_, key) => (
                   <span className="mcp-key-row-actions">
                     <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyKeySecret(key); }}>
@@ -5954,7 +5864,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); openEditForm(key); }}>
                         编辑
                       </button>
-        )}
+                    ) : null}
                     {canIssue ? (
                       <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); runRotate(key); }}>
                         轮换
@@ -5970,7 +5880,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               },
             ]}
           />
-          ) : null}
+        )}
         {filteredKeys.length > keyReveal ? (
           /* 台账分批尾部（同工具清单范式）：默认 30 把，长台账按需展开 */
           <button

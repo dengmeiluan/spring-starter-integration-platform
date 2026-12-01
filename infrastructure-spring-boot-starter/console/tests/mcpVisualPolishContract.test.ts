@@ -101,8 +101,9 @@ test('inputSchema 前端半：类型字段可选，字段未到时参数定义�
 });
 
 test('密钥表格视图角色列有 title（裸角色 token 是黑话，悬停要能解释）', () => {
-  const roleCell = page.indexOf(`data-label="角色"`);
+  // 2026-12-01 收编 ConsoleTableSurface：td 不再带 data-label，改以列声明锚切片。
+  const roleCell = page.indexOf("key: 'role'");
   assert.ok(roleCell > 0, '找不到表格视图角色列');
-  const roleSlice = page.slice(roleCell, roleCell + 400);
+  const roleSlice = page.slice(roleCell, roleCell + 500);
   assert.match(roleSlice, /<span className="mcp-flag" title=\{/, '角色 chip 没有挂 title');
 });

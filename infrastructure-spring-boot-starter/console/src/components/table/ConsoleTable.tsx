@@ -491,19 +491,21 @@ export function ConsoleTableSurface<Row extends object>({
     (columnKey: string) => (widthKeyOf ? widthKeyOf(columnKey) : columnKey),
     [widthKeyOf],
   );
+  /* 默认宽只来自「列显式 width」或宿主给的自适应兜底——两者都没有的列
+     （如索引表的「列」）保持自适应：不写宽、不挂手柄，交给布局吃剩余空间。 */
   const defaults = useMemo(() => {
     const map: Record<string, number> = {};
     (columns ?? []).forEach((column) => {
       const columnKey = columnKeyOf(column);
       if (columnKey === undefined) return;
       const fallback = defaultWidthOf?.(String(columnKey))
-        ?? (typeof column.width === 'number' ? column.width : 120);
-      map[keyOf(String(columnKey))] = fallback;
+        ?? (typeof column.width === 'number' ? column.width : undefined);
+      if (fallback !== undefined) map[keyOf(String(columnKey))] = fallback;
     });
     return map;
   }, [columns, defaultWidthOf, keyOf]);
   const widthOf = useCallback(
-    (key: string) => effectiveWidths[key] ?? defaults[key] ?? 120,
+    (key: string): number | undefined => effectiveWidths[key] ?? defaults[key],
     [defaults, effectiveWidths],
   );
   const commitWidths = useCallback((next: Record<string, number>) => {
@@ -516,11 +518,11 @@ export function ConsoleTableSurface<Row extends object>({
   const resizeCell = useMemo(() => createHeaderResizeCell({
     min: minColumnWidth,
     max: maxColumnWidth,
-    widthOf,
+    widthOf: (key: string) => widthOf(key) ?? minColumnWidth,
     onDragStart: (key, event) => beginTableColumnResize({
       event,
       key,
-      baseWidth: widthOf(key),
+      baseWidth: widthOf(key) ?? minColumnWidth,
       minWidth: minColumnWidth,
       maxWidth: maxColumnWidth,
       onCommit: commitWidths,
@@ -545,7 +547,7 @@ export function ConsoleTableSurface<Row extends object>({
         return;
       }
       event.preventDefault();
-      const base = cell ? Math.round(cell.getBoundingClientRect().width) : widthOf(key);
+      const base = cell ? Math.round(cell.getBoundingClientRect().width) : (widthOf(key) ?? minColumnWidth);
       const step = event.shiftKey ? 24 : 8;
       const { next, changed } = yieldedRowWidths({
         row: cell?.parentElement ?? null,
@@ -565,12 +567,12 @@ export function ConsoleTableSurface<Row extends object>({
     if (columnKey === undefined) {
       return column;
     }
-    const resizable = resizableOf ? resizableOf(columnKey) : true;
-    if (!resizable) {
-      return column;
-    }
     const widthKey = keyOf(columnKey);
     const width = widthOf(widthKey);
+    const resizable = resizableOf ? resizableOf(columnKey) : width !== undefined;
+    if (!resizable || width === undefined) {
+      return column;
+    }
     const baseOnHeaderCell = column.onHeaderCell as
       | ((record: unknown, rowIndex?: number) => React.TdHTMLAttributes<HTMLTableCellElement>)
       | undefined;

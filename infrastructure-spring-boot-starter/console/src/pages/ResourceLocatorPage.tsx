@@ -24,7 +24,7 @@ import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
 import { isRequestCancelled } from '../api/apiError';
-import type { InfrastructureConnectionJobVO } from '../api/infrastructure';
+import type { InfrastructureConnectionJobVO, InfrastructureResourceScanStateVO } from '../api/infrastructure';
 import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent } from '../socket/infraSocket';
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
 import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
@@ -92,6 +92,7 @@ import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleN
  *    对账三元组 + provider 维计数；
  * ③ 类型色卡（typeTone）：字段类型着色的单源档位映射（A2 移交，消费方式见其头注释）。 */
 import { diffStructureColumns, structureDiffSummary } from '../features/resource-locator/structureDiff';
+import type { StructureDiffRow } from '../features/resource-locator/structureDiff';
 import { normalizeShardPatternCounts, normalizeSourceReconcile, providerCountViews } from '../features/resource-locator/resourceDistributionView';
 import { typeTagProps } from '../features/shared/typeTone';
 // 刀4（2026-11-20 资源→配置打通）：复用连接中心 W3 的 cc-* 深链构造——同一 URL 契约
@@ -3067,12 +3068,18 @@ export default function ResourceLocatorPage() {
       )
     );
     const scanStates = detail.scanStates.length ? (
-      <Table
+      <ConsoleTableSurface<InfrastructureResourceScanStateVO>
+        tableId="resources|scan-states"
         size="small"
         rowKey="sourceKey"
-        components={{ header: { cell: defResizeCell } }}
-        pagination={false}
-        dataSource={detail.scanStates}
+        storageKey="infra.locator.defColWidths.v1"
+        widthKeyOf={(key) => `scan|${key}`}
+        defaultWidthOf={(key) => ({ source: 180, status: 76, count: 90, duration: 88, failure: 150 } as Record<string, number>)[key]}
+        findTextOf={(state) => [
+          state.sourceDisplayName, state.sourceKey, state.status, state.errorCode,
+          state.resourceCount, state.lastSuccessAt,
+        ].map((value) => String(value ?? '')).join(' ')}
+        data={detail.scanStates}
         /* 波9 S5#4：title 区挂「重扫此源」——不加操作列（2.0.53 抽屉 720 宽列预算
            顶格判例：固定列 150/76/90/88/150 已把「最近成功」压到自适应极限，
            再加操作列会重蹈 3px 竖排不可读）；单源时按钮即该行语义。 */
@@ -3097,8 +3104,7 @@ export default function ResourceLocatorPage() {
             // R185 W-F1 刀1：来源列默认宽 150→180（用户实报「名字看不全」——来源显示名
             // 普遍 15+ 字，150 下 Tooltip 成主读取路径）；列宽交用户拖（def/idx 子表同款
             // defResizeProps 键前缀分命名空间，记忆共用 infra.locator.defColWidths.v1）。
-            width: defColWidths['scan|source'] ?? 180,
-            onHeaderCell: () => defResizeProps('scan|source', defColWidths['scan|source'] ?? 180),
+            width: 180,
             ellipsis: true,
             render: (_, state) => (
               // 213 批审计#6：两页唯一漏网的长文本截断无 tooltip 点——全文可达+可复制
@@ -3112,8 +3118,7 @@ export default function ResourceLocatorPage() {
           {
             title: '状态',
             dataIndex: 'status',
-            width: defColWidths['scan|status'] ?? 76,
-            onHeaderCell: () => defResizeProps('scan|status', defColWidths['scan|status'] ?? 76),
+            width: 76,
             render: (value, state) => {
               // 2026-09-01 红色语义收口：SOURCE_BUSY（来源正忙）是调度跳过不是真失败，
               // 后端落库 status=FAILED——渲染层按 errorCode 降为中性「本轮跳过」，
@@ -3125,14 +3130,12 @@ export default function ResourceLocatorPage() {
                 : <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}>{presentation.label}</SemanticTag>;
             },
           },
-          { title: '资源数', dataIndex: 'resourceCount', width: defColWidths['scan|count'] ?? 90,
-            onHeaderCell: () => defResizeProps('scan|count', defColWidths['scan|count'] ?? 90),
+          { title: '资源数', dataIndex: 'resourceCount', width: 90,
             // 审计#8：同表耗时列已格式化，资源数裸值直出与全站格式脱节；214 批加列内条形
             render: (value: number | null) => scanBarCell(value, scanResourceMax,
               value === null || value === undefined ? '-' : value.toLocaleString()) },
           // 列头不再背单位；耗时值进位格式（213 批审计#11：12,340 ms→12.34 s）
-          { title: '耗时', dataIndex: 'durationMillis', width: defColWidths['scan|duration'] ?? 88,
-            onHeaderCell: () => defResizeProps('scan|duration', defColWidths['scan|duration'] ?? 88),
+          { title: '耗时', dataIndex: 'durationMillis', width: 88,
             render: (value: number | null) => scanBarCell(value, scanDurationMax, formatDuration(value)) },
           // 「最近成功」不设宽自适应吃满剩余宽度；2.0.53 抽屉 920→720 后固定列
           // 全线收窄（150/76/70/88/150），否则自适应列被压到 3px 竖排不可读（实测）
@@ -3145,8 +3148,7 @@ export default function ResourceLocatorPage() {
           {
             title: '失败原因 / 下次尝试',
             key: 'failureReason',
-            width: defColWidths['scan|failure'] ?? 150,
-            onHeaderCell: () => defResizeProps('scan|failure', defColWidths['scan|failure'] ?? 150),
+            width: 150,
             render: (_, state) => {
               const failure = scanFailurePresentation(state.errorCode);
               const backoffText = scanNextAttemptText(state.nextAttemptAt);
@@ -3432,44 +3434,42 @@ export default function ResourceLocatorPage() {
                 );
               })() : null}
               {!compareLoading && !compareErrorCode ? (
-                <Table
+                <ConsoleTableSurface<StructureDiffRow>
+                  tableId="resources|structure-diff"
                   size="small"
                   rowKey="name"
-                  components={{ header: { cell: defResizeCell } }}
-                  pagination={false}
-                  locale={{ emptyText: <EmptyState compact description="暂无数据" /> }}
-                  dataSource={diffRows}
+                  storageKey="infra.locator.defColWidths.v1"
+                  widthKeyOf={(key) => `diff|${key}`}
+                  defaultWidthOf={(key) => ({ name: 200, typeA: 140, typeB: 140, kind: 120 } as Record<string, number>)[key]}
+                  findTextOf={(row) => [row.name, row.typeA, row.typeB, row.kind].map((v) => String(v ?? '')).join(' ')}
+                  data={diffRows}
                   columns={[
                     {
                       // R185 W-F1 刀2：结构对比 diff 表四列固定宽照同抽屉字段表（def|*）
                       // 挂 defResizeProps 列宽拖拽+记忆（键前缀 diff| 独立命名空间）。
                       title: '字段', dataIndex: 'name',
-                      width: defColWidths['diff|field'] ?? 200, ellipsis: true,
-                      onHeaderCell: () => defResizeProps('diff|field', defColWidths['diff|field'] ?? 200),
+                      width: 200, ellipsis: true,
                       render: (value: string) => (
                         <Typography.Text code>{value}</Typography.Text>
                       ),
                     },
                     {
                       title: `A·结构 #${variantIndexOf(effectiveVariantId)}`, dataIndex: 'typeA',
-                      width: defColWidths['diff|typeA'] ?? 140, ellipsis: true,
-                      onHeaderCell: () => defResizeProps('diff|typeA', defColWidths['diff|typeA'] ?? 140),
+                      width: 140, ellipsis: true,
                       render: (value: string | null) => (value
                         ? <span {...typeTagProps(value)}>{value}</span>
                         : <Typography.Text type="secondary">（无此字段）</Typography.Text>),
                     },
                     {
                       title: `B·结构 #${variantIndexOf(diffVariantB)}`, dataIndex: 'typeB',
-                      width: defColWidths['diff|typeB'] ?? 140, ellipsis: true,
-                      onHeaderCell: () => defResizeProps('diff|typeB', defColWidths['diff|typeB'] ?? 140),
+                      width: 140, ellipsis: true,
                       render: (value: string | null) => (value
                         ? <span {...typeTagProps(value)}>{value}</span>
                         : <Typography.Text type="secondary">（无此字段）</Typography.Text>),
                     },
                     {
                       key: 'kind',
-                      width: defColWidths['diff|kind'] ?? 120,
-                      onHeaderCell: () => defResizeProps('diff|kind', defColWidths['diff|kind'] ?? 120),
+                      width: 120,
                       render: (_, row) => (
                         <Tooltip title={[
                           row.typeChanged ? '类型变更' : null,
@@ -3569,12 +3569,15 @@ export default function ResourceLocatorPage() {
                 ))}
               </div>
             ) : (
-            <Table
+            <ConsoleTableSurface<StructureColumnLike>
+              tableId="resources|columns"
               size="small"
               rowKey="name"
-              components={{ header: { cell: defResizeCell } }}
-              pagination={false}
-              dataSource={filteredColumns}
+              storageKey="infra.locator.defColWidths.v1"
+              widthKeyOf={(key) => `def|${key}`}
+              defaultWidthOf={(key) => ({ name: 200, type: 140, nullable: 60, comment: 220, defaultValue: 140, actions: 60 } as Record<string, number>)[key]}
+              findTextOf={(row) => [row.name, row.type, row.comment, row.defaultValue].map((v) => String(v ?? '')).join(' ')}
+              data={filteredColumns}
               onChange={(_pagination, _filters, sorter) => {
                 const single = Array.isArray(sorter) ? sorter[0] : sorter;
                 const order = single?.order;
@@ -3582,9 +3585,9 @@ export default function ResourceLocatorPage() {
               }}
               columns={[
                 {
+                  key: 'name',
                   title: '字段', dataIndex: 'name',
-                  width: defColWidths['def|name'] ?? 200, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|name', defColWidths['def|name'] ?? 200),
+                  width: 200, ellipsis: true,
                   ...defSortProps('name', '字段', 'text'),
                   sorter: (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')),
                   // 波7 K5 分层：主键字段 strong（主色）对齐预览 infra-tag-key 强调；其余 plain
@@ -3598,9 +3601,9 @@ export default function ResourceLocatorPage() {
                   ),
                 },
                 {
+                  key: 'type',
                   title: '类型', dataIndex: 'type',
-                  width: defColWidths['def|type'] ?? 140, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|type', defColWidths['def|type'] ?? 140),
+                  width: 140, ellipsis: true,
                   ...defSortProps('type', '类型', 'text'),
                   sorter: (a, b) => String(a.type ?? '').localeCompare(String(b.type ?? '')),
                   // 波7 K5 分层：类型本体 muted（次级），长度 (n) 是数值读数 numeric（主色等宽）
@@ -3619,9 +3622,9 @@ export default function ResourceLocatorPage() {
                 },
                 {
                     // React 对裸布尔渲染为空——必须显式映射文案（此前可空列恒空白）
+                    key: 'nullable',
                     title: '可空', dataIndex: 'nullable',
-                    width: defColWidths['def|nullable'] ?? 60,
-                    onHeaderCell: () => defResizeProps('def|nullable', defColWidths['def|nullable'] ?? 60),
+                    width: 60,
                     ...defSortProps('nullable', '可空', 'text'),
                     sorter: (a, b) => Number(b.nullable ?? 0) - Number(a.nullable ?? 0),
                     render: (value: boolean | null) => {
@@ -3631,9 +3634,9 @@ export default function ResourceLocatorPage() {
                     },
                 },
                 {
+                  key: 'comment',
                   title: '备注', dataIndex: 'comment',
-                  width: defColWidths['def|comment'] ?? 220, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|comment', defColWidths['def|comment'] ?? 220),
+                  width: 220, ellipsis: true,
                   ...defSortProps('comment', '备注', 'text'),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
                   render: (value: string | null) => {
@@ -3642,9 +3645,9 @@ export default function ResourceLocatorPage() {
                   },
                 },
                 {
+                  key: 'defaultValue',
                   title: '默认值', dataIndex: 'defaultValue',
-                  width: defColWidths['def|defaultValue'] ?? 140, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|defaultValue', defColWidths['def|defaultValue'] ?? 140),
+                  width: 140, ellipsis: true,
                   ...defSortProps('defaultValue', '默认值', 'text'),
                   // 2026-11-27 修正：此前误比 a.comment（复制粘贴缺陷），「默认值」实际按备注排。
                   sorter: (a, b) => String(a.defaultValue ?? '').localeCompare(String(b.defaultValue ?? '')),
@@ -3655,8 +3658,7 @@ export default function ResourceLocatorPage() {
                 },
                 {
                   title: '操作', key: 'actions',
-                  width: defColWidths['def|actions'] ?? 60,
-                  onHeaderCell: () => defResizeProps('def|actions', defColWidths['def|actions'] ?? 60),
+                  width: 60,
                   render: (_, column) => (
                     // 1.0.15：唯一动作直出为一键复制（单菜单项 Dropdown 要多点一次且零选择感）
                     <Tooltip title="复制字段名">
@@ -3684,18 +3686,21 @@ export default function ResourceLocatorPage() {
         ) : null}
         {tableMetadata?.indexes && tableMetadata.indexes.length ? (
           /* 第六十三轮：x 随列宽记忆联动（拖宽后横向滚动范围同步，不再固定 500） */
-          <Table
+          <ConsoleTableSurface<TableIndexMetadata>
+            tableId="resources|indexes"
             size="small"
             rowKey="name"
-            components={{ header: { cell: defResizeCell } }}
-            pagination={false}
+            storageKey="infra.locator.defColWidths.v1"
+            widthKeyOf={(key) => `idx|${key}`}
+            defaultWidthOf={(key) => ({ name: 200, type: 80 } as Record<string, number>)[key]}
+            findTextOf={(row) => [row.name, row.columns?.join(' ')].map((v) => String(v ?? '')).join(' ')}
             title={() => <Typography.Text strong>索引</Typography.Text>}
-            dataSource={tableMetadata.indexes}
+            data={tableMetadata.indexes}
             columns={[
               {
+                key: 'name',
                 title: '名称', dataIndex: 'name',
-                width: defColWidths['idx|name'] ?? 200,
-                onHeaderCell: () => defResizeProps('idx|name', defColWidths['idx|name'] ?? 200),
+                width: 200,
                 // 波7 K5 分层：索引名 plain（panelCellTone 兜底占位符/数值形态）
                 render: (value: string | null) => (
                   <Typography.Text {...panelCellStyle(panelCellTone('名称', String(value ?? '')))}>
@@ -3704,9 +3709,9 @@ export default function ResourceLocatorPage() {
                 ),
               },
               {
+                key: 'type',
                 title: '类型', dataIndex: 'type',
-                width: defColWidths['idx|type'] ?? 80,
-                onHeaderCell: () => defResizeProps('idx|type', defColWidths['idx|type'] ?? 80),
+                width: 80,
                 /* 波7 K5 分层：主键索引 strong（与字段表主键/预览 infra-tag-key 同一强调语言）
                    波9 A2 三档语义收口：唯一索引用 SemanticTag info 档（唯一性是删改前必查的
                    约束事实，与主键同为一眼要抓的身份信息），普通索引 plain 不抢焦点。 */
@@ -3723,9 +3728,8 @@ export default function ResourceLocatorPage() {
                 },
               },
               {
+                key: 'columns',
                 title: '列', dataIndex: 'columns',
-                width: defColWidths['idx|columns'] ?? undefined,
-                onHeaderCell: () => defResizeProps('idx|columns'),
                 /* 波9 A1：索引列名与字段名列同性质（可复制标识符）——逐个 code 等宽
                    （对齐字段表判例），逗号分隔保留；无列时如实 muted 占位。 */
                 render: (_, record) => {
