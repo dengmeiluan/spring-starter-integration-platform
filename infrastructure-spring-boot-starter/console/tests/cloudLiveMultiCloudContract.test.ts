@@ -66,6 +66,14 @@ test('回落 hook 必须先声明后引用（TDZ 回归）', () => {
     'loadSelfHostedTopic 必须在 loadTopicDetail 之前声明（否则切元信息页签 TDZ 崩溃）');
 });
 
+test('TOPIC 默认视图不先报错：定位失败自动切 Topic 详情并回落', () => {
+  assert.match(source, /!isGroup && body\.code === 'CLOUD_TOPIC_LOCATE_FAILED'/,
+    'TOPIC 默认消费组视图未接回落');
+  const block = source.slice(source.indexOf("!isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED'"));
+  assert.match(block.slice(0, 700), /setView\('topic'\)/, '回落时未自动切到 Topic 详情');
+  assert.match(block.slice(0, 900), /loadSelfHostedTopic\(\)/, '未复用自建集群 Topic 回落');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');

@@ -58,3 +58,18 @@
 - 当前 HEAD 在产品面上**未发现门禁级回归**；全部门禁（含暗色面/对比度/2s 预算）绿。
 - 工作区仍有并行会话未提交的 3 个文件（控制台基址 `/quotehub/infra` 等）；
   本校准基于 HEAD 归档，未受其影响，也不改动它们。
+
+## 5. 追加（2026-12-01 09:06）：拆分服务上线与交互缺陷修复验证
+
+- 线上 7791 已由并行会话部署：`/quotehub/infra/internal/sync/health` 三项 UP、
+  `/quotehub/infra/console/index.html` 200；主站 7788 不再承载 infra API（404）。
+- **修复的交互缺陷**：TOPIC 打开实时卡时默认停「消费组」视图，自建集群 Topic 在云上无承载
+  → 首屏红色 `CLOUD_TOPIC_LOCATE_FAILED`，而「Topic 详情」本可正常回落。
+  现在 `!isGroup && CLOUD_TOPIC_LOCATE_FAILED` 自动 `setView('topic')` 并复用自建回落。
+- **验证方式（不发版）**：工作区新 bundle（含 `/quotehub/infra` 基址 + 修复）由本地静态代理
+  `/quotehub/infra/console/**` 提供，API 反向代理到线上 7791（仅读）；浏览器 1440：
+  - 默认分段自动选中「Topic 详情」；
+  - 「自建 RocketMQ · 按 Nacos 命名空间读取」、读/写队列 4、订阅 Group×2；
+  - 无 `未定位到`、无 pageerror；`cloud/resource-detail` 与 `detail-panels` 均 200；
+  - 全链请求走 `/quotehub/infra/api/...`，证明拆分前缀与静态别名同时成立。
+- 修复待随下一次拆分宿主发布进入线上 bundle（当前 7791 包为修复前产物）。

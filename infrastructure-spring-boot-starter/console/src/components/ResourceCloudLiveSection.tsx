@@ -487,6 +487,22 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         return;
       }
     }
+    if (!isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED') {
+      // 2026-12-01 交互缺陷：TOPIC 打开时默认停「消费组」视图，自建集群的 Topic
+      // 在云上无承载 → 首屏是一条红色「未定位到」，而同一卡片的「Topic 详情」
+      // 本可正常回落。这里自动切到 Topic 视图并回落，首屏不再报错。
+      const fallback = await loadSelfHostedTopic();
+      if (fallback) {
+        setError(null);
+        setHint(null);
+        setView('topic');
+        setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
+        setLastAt(new Date().toLocaleTimeString());
+        setDetail(fallback);
+        setDetailName(resourceType === 'TOPIC' ? (body.topic as string) || null : null);
+        return;
+      }
+    }
     if (isGroup) {
       // 位点（consumer-lag）与在线客户端（consumer-members）是两个官方接口，
       // 并行取并在前端合并 view，避免为「客户端连接」再造第二个卡片。
