@@ -474,6 +474,13 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
      * 列/索引枚举——防止 12k/17k 表共享库在并发扫描时把列指纹对象图堆爆。
      */
     private final int structureEnumerationMaxTables;
+    /**
+     * 2026-12-01：超大源分片游标（sourceKey → 下一片起点）。每个扫描轮次只投影
+     * 一片（上限 2000 表），下一轮从上一片末尾继续，多轮覆盖全部表；避免每次
+     * 都只刷新前 2000 张、尾部表永远不更新。进程重启后退回 0 重新轮转。
+     */
+    private final ConcurrentHashMap<String, Integer> oversizeCursors =
+            new ConcurrentHashMap<>();
     /** 源级结构签名缓存：key=sourceKey\u0000productType，value=最近一次全量扫描的签名+表级指纹 sha。 */
     private final ConcurrentHashMap<String, CachedStructureScan> structureScanCache =
             new ConcurrentHashMap<>();
@@ -3086,9 +3093,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     retained.size());
             report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
                     structureEnumerationMaxTables, tables.size());
-            List<TableIdentity> capped = new ArrayList<>(tables.values())
-                    .subList(0, structureEnumerationMaxTables);
-            addProjectedTables(source, capturedAt, resources, new ArrayList<>(capped),
+            List<TableIdentity> capped = oversizeSlice(source, tables);
+            addProjectedTables(source, capturedAt, resources, capped,
                     Collections.emptyMap(), retained, false, progressObserver);
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
@@ -3253,11 +3259,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     retained.size());
             report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
                     structureEnumerationMaxTables, tables.size());
-            List<TableIdentity> capped = new ArrayList<>(tables.values())
-                    .subList(0, structureEnumerationMaxTables);
-            addProjectedTables(source, capturedAt, resources, new ArrayList<>(capped),
+            List<TableIdentity> capped = oversizeSlice(source, tables);
+            addProjectedTables(source, capturedAt, resources, capped,
                     Collections.emptyMap(), retained, false, progressObserver);
-            // PARTIAL 语义：已收录的旧表行不会被 missing→失活，只刷新本批前 N 张表。
+            // PARTIAL 语义：已收录的旧表行不会被 missing→失活，只刷新本片表。
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
         if (cached != null && withinSkipTtl(source, cached)
@@ -3422,6 +3427,32 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
                     Collections.emptyMap(), fingerprintShaByKey, false, progressObserver);
         }
+    }
+
+    /**
+     * 超大源分片：按 sourceKey 维护游标，每轮取上限内的一段并在末尾续接；
+     * 表数小于上限时整表返回（正常源不进入此路径）。
+     */
+    private List<TableIdentity> oversizeSlice(
+            InfrastructureSource source, Map<String, TableIdentity> tables) {
+        List<TableIdentity> all = new ArrayList<>(tables.values());
+        int size = all.size();
+        if (size <= structureEnumerationMaxTables) {
+            return all;
+        }
+        String cursorKey = String.valueOf(source.getSourceKey());
+        int start = Math.floorMod(
+                oversizeCursors.getOrDefault(cursorKey, 0), size);
+        int count = Math.min(structureEnumerationMaxTables, size);
+        List<TableIdentity> slice = new ArrayList<>(count);
+        for (int index = 0; index < count; index++) {
+            slice.add(all.get((start + index) % size));
+        }
+        oversizeCursors.put(cursorKey, (start + count) % size);
+        if (oversizeCursors.size() > 512) {
+            oversizeCursors.clear();
+        }
+        return slice;
     }
 
     private void addProjectedTables(
