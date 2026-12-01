@@ -3,6 +3,22 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.423 Topic 点组拉不到消费者实例 IP · 2026-12-01）
+
+用户追问「消费者都拉不到」：Topic 实时卡的组列表能出，但点「位点」只调 `consumer-lag`，
+**从不调 `consumer-connections`**——消费者实例表只对 CONSUMER_GROUP 资源存在。
+
+- 抽出 `enrichGroupView`（位点 + 在线客户端 + 腾讯订阅 Topic 聚合），`loadGroupDetail`
+  与 CONSUMER_GROUP 卡片共用；Topic 点组后同样拉成员。
+- 成员列统一 `ClientId/ClientAddr/Language/Version/MessageModel`（此前 Topic 走旧
+  `ClientHost/MemberId` 键，真实 `ClientAddr` 被裁列）；标题统一「消费者实例（IP）」。
+- 空态说明对 Topic 点组也生效：该组确实无在线客户端时显示
+  「TROCKET 的消费者实例接口未返回明细（consumer-connections：EMPTY）；在线客户端数仍以位点接口为准」。
+- 验证（线上 7791 真实数据）：`onshore-excel-service_dynamic-function-cache`（ConsumerNum=1）
+  → 消费者实例（IP）（1），`10.68.6.158:42920 / JAVA / V4_7_1`；
+  `onshore-ws-gateway_group-message-request`（ConsumerNum=0）→ 诚实空态说明。
+- 控制台 2698（2697 pass/1 skip）、typecheck 0（并行 WIP 的 ConsoleTable 类型红不在本改动内）。
+
 ### 修复（2.0.422 实时卡云位置不可选/假空态 · 2026-12-01）
 
 用户截图实报：Topic 实时卡的「云位置」是一条约 600px 的超长文本带，中间还夹着

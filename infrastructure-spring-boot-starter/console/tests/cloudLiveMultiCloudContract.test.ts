@@ -91,6 +91,11 @@ test('Topic 点组（位点）也必须拉消费者实例（2026-12-01 用户实
   assert.match(detail.slice(0, 500), /enrichGroupView\(body\)/, 'Topic 点组后未拉消费者实例');
 });
 
+test('消费者实例列统一（Topic 点组不再丢客户端地址）且空态说明覆盖点组', () => {
+  assert.match(source, /renderChildTable\('消费者实例（IP）'[\s\S]{0,300}'ClientAddr'/, '成员列缺 ClientAddr');
+  assert.match(source, /\(isGroup \|\| detailName\) && liveView\.membersNote/, '空态说明只对 CONSUMER_GROUP 显示');
+});
+
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');

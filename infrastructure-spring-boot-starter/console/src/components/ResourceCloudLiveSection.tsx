@@ -984,19 +984,15 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             { title: '过滤类型', key: 'ExpressionType' },
             { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
           ], 'subscriptions')}
-          {renderChildTable(isGroup ? '消费者实例（IP）' : '在线客户端', objectRows(liveView.members),
-            presentColumns(objectRows(liveView.members), isGroup ? [
+          {renderChildTable('消费者实例（IP）', objectRows(liveView.members),
+            presentColumns(objectRows(liveView.members), [
               { title: 'Client ID', key: 'ClientId' },
               { title: '客户端地址', key: 'ClientAddr' },
               { title: '语言', key: 'Language' },
               { title: '版本', key: 'Version' },
               { title: '消费模式', key: 'MessageModel' },
-            ] : [
-              { title: 'Client ID', key: 'ClientId' },
-              { title: '客户端地址', key: 'ClientHost' },
-              { title: 'Member ID', key: 'MemberId' },
-            ]), isGroup ? 'consumerInstances' : 'members')}
-          {isGroup && liveView.membersNote && objectRows(liveView.members).length === 0 ? (
+            ]), 'consumerInstances')}
+          {(isGroup || detailName) && liveView.membersNote && objectRows(liveView.members).length === 0 ? (
             <div className="infra-muted" data-note="consumer-members-unavailable" style={{ marginTop: 6 }}>
               {String(liveView.membersNote)}
             </div>
