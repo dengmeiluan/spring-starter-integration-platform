@@ -55,6 +55,12 @@ public class InfrastructureResourceScanCoordinator {
     private final ConcurrentHashMap<String, CachedScanBatch> batchReuseCache =
             new ConcurrentHashMap<>();
     private final long batchReuseTtlSeconds;
+    /**
+     * 2026-12-01：批次复用缓存单条资源数上限（0 = 不限制）。大源整批资源对象
+     * （数万表 × 安全属性）在 20 分钟 TTL 内被缓存会持续抬高堆占用，是扫描期
+     * OOM 的放大项；超过上限只跳过复用缓存，digest 跳过落库仍然生效。
+     */
+    private final int batchReuseMaxResources;
     private static final int BATCH_REUSE_CACHE_MAX = 256;
     /**
      * 2026-11-25：reconcile 写库全局闸门（读可并行、写有上限）。扫描器执行在协调器池里，
@@ -88,7 +94,10 @@ public class InfrastructureResourceScanCoordinator {
                 properties.getResourceCatalog() == null
                         ? 1800 : effectiveBatchReuseTtlSeconds(
                                 properties.getResourceCatalog()),
-                reconcileConcurrency(properties));
+                reconcileConcurrency(properties),
+                properties.getResourceCatalog() == null
+                        ? 2_000
+                        : properties.getResourceCatalog().getScanBatchReuseMaxResources());
     }
 
     /** 历史 8 参构造（测试/宿主直建）：reconcile 闸门取默认 2。 */
@@ -115,6 +124,21 @@ public class InfrastructureResourceScanCoordinator {
             InfraConnectionResourceCountMaintainer resourceCountMaintainer,
             long batchReuseTtlSeconds,
             int reconcileConcurrency) {
+        this(scannerRegistry, catalogService, executor, clock, timeoutMillis, runtime,
+                resourceCountMaintainer, batchReuseTtlSeconds, reconcileConcurrency, 0);
+    }
+
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer,
+            long batchReuseTtlSeconds,
+            int reconcileConcurrency,
+            int batchReuseMaxResources) {
         if (scannerRegistry == null || catalogService == null || executor == null || clock == null) {
             throw new IllegalArgumentException("Infrastructure scan dependencies are required");
         }
@@ -129,6 +153,7 @@ public class InfrastructureResourceScanCoordinator {
         this.runtime = runtime;
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = batchReuseTtlSeconds;
+        this.batchReuseMaxResources = Math.max(0, batchReuseMaxResources);
         this.reconcilePermits = new java.util.concurrent.Semaphore(
                 Math.max(1, reconcileConcurrency));
     }
@@ -176,6 +201,7 @@ public class InfrastructureResourceScanCoordinator {
         this.runtime = runtime;
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = 0;
+        this.batchReuseMaxResources = 0;
         this.reconcilePermits = new java.util.concurrent.Semaphore(2);
     }
 
@@ -385,6 +411,12 @@ public class InfrastructureResourceScanCoordinator {
         // 坏源直到重启都不再重试、数据永久陈旧；失败源的重试节奏由 T14 退避在
         // 调度器侧压制，协调器必须放行下一轮真实扫描。
         if (batch.getStatus() != InfrastructureScanStatus.SUCCESS) {
+            return;
+        }
+        if (batchReuseMaxResources > 0
+                && batch.getResources().size() > batchReuseMaxResources) {
+            log.info("[SCAN-REUSE] skip cache for large batch sourceKey={} resources={} limit={}",
+                    source.getSourceKey(), batch.getResources().size(), batchReuseMaxResources);
             return;
         }
         if (batchReuseCache.size() >= BATCH_REUSE_CACHE_MAX) {

@@ -27,21 +27,18 @@ declare module 'axios' {
 }
 
 /**
- * 推导部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下，
- * 从 location.pathname 去掉 `/infrastructure-console` 起后缀即后端 contextPath；
- * vite dev（资源挂在根路径）回退 `/quotehub`，与 vite.config 的 dev proxy 约定一致。
+ * 推导部署上下文路径：console 静态资源挂在 `{ctx}/console/` 下，
+ * 从 location.pathname 去掉 `/console` 起后缀即后端上下文（部署为 `/quotehub/infra`）。
  */
 export function resolveContextPath(): string {
   if (typeof window === 'undefined') {
-    return '/quotehub';
+    return '/quotehub/infra';
   }
-  // 路径段边界匹配（marker 后必须紧跟 `/` 或路径结尾），防止
-  // `/foo/infrastructure-consoleBar` 这类同前缀路径被误切。
-  const match = /\/infrastructure-console(?=\/|$)/.exec(window.location.pathname);
+  const match = /\/console(?=\/|$)/.exec(window.location.pathname);
   if (match) {
     return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
   }
-  return '/quotehub';
+  return '/quotehub/infra';
 }
 
 export function resolveApiBaseUrl(): string {

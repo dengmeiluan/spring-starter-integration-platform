@@ -45,7 +45,7 @@ export const MCP_ACCESS_PATH = '/mcp';
 /**
  * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
  * 真实的完整 URL（当前 console 页面路径 + 目标 search + hash 路由）。
- * window.open 直接用根相对路径在真实部署（{ctx}/infrastructure-console/index.html）
+ * window.open 直接用根相对路径在真实部署（{ctx}/console/index.html）
  * 下落在宿主 404，dev 里被 vite fallback 掩盖——实测事故；search 只带目标页参数，
  * 当前页 URL 上的同名参数（c-* / page / size 等）不随行。
  */

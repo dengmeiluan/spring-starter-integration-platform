@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.420 Infra 全量扫描 OOM/卡死：大源结构枚举熔断 + 轮次边界 · 2026-12-01）
+
+- 生产 00:38 实测：4 路并发扫描 12k/17k 表共享 PolarDB 时，列/索引指纹对象图（单次堆转储
+  52.8 万个 `ColumnSignature`）把 384MB 堆打爆，HTTP 线程 `OutOfMemoryError`，Infra 卡死。
+- 新增 `scan-structure-max-tables`（默认 5000）：超过上限的源只收录库/表清单与轻量元信息，
+  跳过列/索引枚举；表仍可检索、可定位，只是不提供列级结构详情。
+- 批次复用缓存新增 `scan-batch-reuse-max-resources`（默认 2000），大源批次不再滞留 20 分钟。
+- 调度新增 `scan-max-sources-per-round` / `scan-round-budget-seconds`：限量 + 墙钟预算 +
+  游标轮转，避免一轮跑数小时、尾部来源饥饿；`roundRunning` 防止手动刷新与定时轮次叠加。
+- Host 默认单路扫描（`max-concurrent-sources=1`），并暴露上述配置键。
+- 测试：starter 5220/0；host 17/0。
+
 ### 修复（2.0.419 元信息页签 TDZ 崩溃：回落 hook 声明顺序 · 2026-11-30）
 
 - 2.0.417/418 切到「元信息」页签时整块 React 子树崩溃：

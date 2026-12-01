@@ -14,7 +14,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -92,6 +94,56 @@ public final class ScanPolicyTests {
             assertEquals(
                     "${infrastructure.resource-catalog.scan-initial-delay-millis:0}",
                     scheduled.initialDelayString());
+        }
+
+        @Test
+        void capsSourcesPerRoundAndRotatesCursorWithoutStarvingTail() {
+            // 2026-12-01：全量来源一轮跑数小时会拖死宿主。限量后必须轮转起点，
+            // 否则第 N+1 个来源永远轮不到——三轮各 2 个应覆盖 5 个来源中的 5 个。
+            properties.getResourceCatalog().setScanMaxSourcesPerRound(2);
+            when(nacosProvider.discoverSources(any())).thenAnswer(invocation -> {
+                InfrastructureScanScope scope = invocation.getArgument(0);
+                if ("qa".equals(scope.getEnvironment())
+                        && scope.getProductTypes().contains(InfrastructureProductType.MYSQL)) {
+                    List<InfrastructureSource> sources = new ArrayList<>();
+                    for (int index = 0; index < 5; index++) {
+                        sources.add(schedulerSource(scope, "rotate-" + index));
+                    }
+                    return InfrastructureSourceDiscovery.success(
+                            sources, Instant.parse("2026-07-31T00:00:00Z"));
+                }
+                return InfrastructureSourceDiscovery.success(
+                        Collections.emptyList(), Instant.parse("2026-07-31T00:00:00Z"));
+            });
+
+            List<String> firstRound = scanRoundSourceKeys();
+            List<String> secondRound = scanRoundSourceKeys();
+            List<String> thirdRound = scanRoundSourceKeys();
+
+            assertEquals(2, firstRound.size());
+            assertEquals(2, secondRound.size());
+            assertEquals(2, thirdRound.size());
+            assertEquals(2, firstRound.stream().distinct().count());
+            assertEquals(0, firstRound.stream().filter(secondRound::contains).count(),
+                    "第二轮必须从游标处继续，不能重复扫第一轮来源");
+            Set<String> covered = new LinkedHashSet<>(firstRound);
+            covered.addAll(secondRound);
+            covered.addAll(thirdRound);
+            assertEquals(5, covered.size(), "轮转必须覆盖全部来源，尾部不能被饿死");
+        }
+
+        private List<String> scanRoundSourceKeys() {
+            org.mockito.Mockito.clearInvocations(coordinator);
+            scheduler.scanConfiguredSources();
+            ArgumentCaptor<InfrastructureSource> captor =
+                    ArgumentCaptor.forClass(InfrastructureSource.class);
+            verify(coordinator, org.mockito.Mockito.atLeastOnce())
+                    .scanAndReconcile(captor.capture(), any());
+            List<String> keys = new ArrayList<>();
+            for (InfrastructureSource source : captor.getAllValues()) {
+                keys.add(source.getSourceKey());
+            }
+            return keys;
         }
 
         @Test

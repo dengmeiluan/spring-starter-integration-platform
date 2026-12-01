@@ -48,6 +48,15 @@ public class InfrastructureResourceScanScheduler {
      */
     private final java.util.concurrent.ExecutorService scanDispatcher;
     /**
+     * 2026-12-01：轮次护栏。全量来源一轮可跑数小时，fixedDelay 只能保证「上一轮结束后
+     * 再等 5 分钟」，无法阻止手动刷新与定时轮次叠加。roundRunning 保证同一时刻只有
+     * 一个扫描轮次；roundCursor 让「每轮限量 + 轮转起点」覆盖全部来源而不饿死尾部。
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean roundRunning =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicInteger roundCursor =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /**
      * 2026-11-26（2.0.229 登记对账）：孤儿登记/状态行退役需要目录 mapper。
      * 与 {@link InfrastructureResourceScanCoordinator#setScanStateMapper} 同款可选注入——
      * 未注入（单测只覆盖派发路径）时退役整体跳过，不影响扫描主链路。
@@ -305,49 +314,80 @@ public class InfrastructureResourceScanScheduler {
         if (catalog == null || !catalog.isEnabled()) {
             return;
         }
-        // 2026-11-25：生产排最前——用户要求生产元数据 30 分钟内刷新；每轮先派发生产来源，
-        // 再跑测试域。生产仍是只读观测（写底线不变）。
-        List<String> environments = new ArrayList<>();
-        if (catalog.isProductionEnabled() || catalog.isProductionObservationEnabled()) {
-            environments.add("prod");
+        if (!roundRunning.compareAndSet(false, true)) {
+            PENDING_LOG.warn("[SCAN-PENDING] skipped round: previous scan round still running");
+            return;
         }
-        environments.addAll(NON_PRODUCTION_ENVIRONMENTS);
-        // T14：退避中来源一次查出，全轮共享跳过（避免每源一次点查）
-        List<String> blockedKeys = scanStateMapper.selectBackoffBlockedSourceKeys(
-                runtime.origin(), java.time.LocalDateTime.now());
-        Set<String> backoffBlocked = blockedKeys == null
-                ? Collections.emptySet() : new HashSet<>(blockedKeys);
-        java.util.List<PendingScan> pending = new ArrayList<>();
-        RegistryRound round = new RegistryRound();
-        for (String environment : environments) {
-            for (InfrastructureProductType productType : InfrastructureProductType.values()) {
-                if (productionProductDisabled(catalog, environment, productType)) {
-                    continue;
-                }
-                Set<InfrastructureResourceType> requested =
-                        scheduledResourceTypes(catalog, productType, environment);
-                InfrastructureScanScope scope = InfrastructureScanScope.builder()
-                        .environment(environment)
-                        .providerTypes(Collections.emptySet())
-                        .productTypes(Collections.singleton(productType))
-                        .requestedResourceTypes(requested)
-                        .regionIds(configuredRegions(catalog))
-                        .registrationAliases(Collections.emptySet())
-                        .build();
-                collectProviders(catalog, scope, productType, requested, backoffBlocked,
-                        pending, round);
+        try {
+            // 2026-11-25：生产排最前——用户要求生产元数据 30 分钟内刷新；每轮先派发生产来源，
+            // 再跑测试域。生产仍是只读观测（写底线不变）。
+            List<String> environments = new ArrayList<>();
+            if (catalog.isProductionEnabled() || catalog.isProductionObservationEnabled()) {
+                environments.add("prod");
             }
+            environments.addAll(NON_PRODUCTION_ENVIRONMENTS);
+            // T14：退避中来源一次查出，全轮共享跳过（避免每源一次点查）
+            List<String> blockedKeys = scanStateMapper.selectBackoffBlockedSourceKeys(
+                    runtime.origin(), java.time.LocalDateTime.now());
+            Set<String> backoffBlocked = blockedKeys == null
+                    ? Collections.emptySet() : new HashSet<>(blockedKeys);
+            java.util.List<PendingScan> pending = new ArrayList<>();
+            RegistryRound round = new RegistryRound();
+            for (String environment : environments) {
+                for (InfrastructureProductType productType : InfrastructureProductType.values()) {
+                    if (productionProductDisabled(catalog, environment, productType)) {
+                        continue;
+                    }
+                    Set<InfrastructureResourceType> requested =
+                            scheduledResourceTypes(catalog, productType, environment);
+                    InfrastructureScanScope scope = InfrastructureScanScope.builder()
+                            .environment(environment)
+                            .providerTypes(Collections.emptySet())
+                            .productTypes(Collections.singleton(productType))
+                            .requestedResourceTypes(requested)
+                            .regionIds(configuredRegions(catalog))
+                            .registrationAliases(Collections.emptySet())
+                            .build();
+                    collectProviders(catalog, scope, productType, requested, backoffBlocked,
+                            pending, round);
+                }
+            }
+            pending = rotateForRound(pending, catalog);
+            // 2026-11-28：本轮待扫清单按 provider 汇总。本类既有纪律是「正常轮次只发 WARN」
+            // （既有用例按本 logger 抓全部级别并断言 allMatch(WARN)），故走独立 logger，
+            // 不污染调度器自身的日志口径。
+            java.util.Map<String, Integer> pendingByProvider = new java.util.LinkedHashMap<>();
+            for (PendingScan task : pending) {
+                pendingByProvider.merge(String.valueOf(task.providerType), 1, Integer::sum);
+            }
+            PENDING_LOG.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
+            int submitted = dispatchScans(pending, bypassReuseCaches);
+            roundCursor.addAndGet(Math.max(0, submitted));
+            retireOrphanRegistrations(round);
+        } finally {
+            roundRunning.set(false);
         }
-        // 2026-11-28：本轮待扫清单按 provider 汇总。本类既有纪律是「正常轮次只发 WARN」
-        // （既有用例按本 logger 抓全部级别并断言 allMatch(WARN)），故走独立 logger，
-        // 不污染调度器自身的日志口径。
-        java.util.Map<String, Integer> pendingByProvider = new java.util.LinkedHashMap<>();
-        for (PendingScan task : pending) {
-            pendingByProvider.merge(String.valueOf(task.providerType), 1, Integer::sum);
+    }
+
+    /**
+     * 轮次限量 + 轮转起点：每次从 roundCursor 开始取最多 {@code scan-max-sources-per-round}
+     * 个来源，保证「限量」不会让尾部来源永远轮不到；预算在中途结束时按实际派发数推进游标。
+     */
+    private java.util.List<PendingScan> rotateForRound(
+            java.util.List<PendingScan> pending,
+            InfrastructureModuleProperties.ResourceCatalog catalog) {
+        int maxSources = catalog.getScanMaxSourcesPerRound();
+        boolean budgetLimited = catalog.getScanRoundBudgetSeconds() > 0;
+        if (pending.isEmpty() || (maxSources <= 0 && !budgetLimited)) {
+            return pending;
         }
-        PENDING_LOG.info("[SCAN-PENDING] total={} byProvider={}", pending.size(), pendingByProvider);
-        dispatchScans(pending, bypassReuseCaches);
-        retireOrphanRegistrations(round);
+        int limit = maxSources <= 0 ? pending.size() : Math.min(maxSources, pending.size());
+        int start = Math.floorMod(roundCursor.get(), pending.size());
+        java.util.List<PendingScan> rotated = new ArrayList<>(limit);
+        for (int index = 0; index < limit; index++) {
+            rotated.add(pending.get((start + index) % pending.size()));
+        }
+        return rotated;
     }
 
     /** 一轮待扫来源（发现阶段已过滤退避/非法源）。 */
@@ -373,42 +413,69 @@ public class InfrastructureResourceScanScheduler {
      * 有界并行执行本轮待扫来源：峰值并发 = max-concurrent-sources（默认 4），
      * 与协调器工作池同大——并行不放大对中间件的压力，只消除「生产排在测试域后面」的串行等待。
      */
-    private void dispatchScans(java.util.List<PendingScan> pending, boolean bypassReuseCaches) {
+    private int dispatchScans(java.util.List<PendingScan> pending, boolean bypassReuseCaches) {
         if (pending.isEmpty()) {
-            return;
+            return 0;
         }
-        java.util.List<java.util.concurrent.Future<?>> futures = new ArrayList<>(pending.size());
-        for (final PendingScan task : pending) {
-            futures.add(scanDispatcher.submit(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        if (bypassReuseCaches) {
-                            coordinator.markManualRefresh(task.source);
-                        }
-                        coordinator.scanAndReconcile(task.source, task.requested);
-                        pauseAfterReconcile();
-                    } catch (RuntimeException exception) {
-                        logScanFailure(task.scope, task.providerType, task.productType,
-                                errorCode(exception));
+        InfrastructureModuleProperties.ResourceCatalog catalog = properties.getResourceCatalog();
+        int parallelism = Math.max(1, catalog == null ? 4 : catalog.getMaxConcurrentSources());
+        int budgetSeconds = catalog == null ? 0 : Math.max(0, catalog.getScanRoundBudgetSeconds());
+        long deadline = budgetSeconds <= 0 ? Long.MAX_VALUE
+                : System.currentTimeMillis() + budgetSeconds * 1_000L;
+        java.util.concurrent.CompletionService<Void> completion =
+                new java.util.concurrent.ExecutorCompletionService<Void>(scanDispatcher);
+        int submitted = 0;
+        int inFlight = 0;
+        int next = 0;
+        try {
+            while (next < pending.size() || inFlight > 0) {
+                while (inFlight < parallelism && next < pending.size()) {
+                    // 2026-12-01：至少派发一个来源，避免预算极小时整轮空转；之后到点即停。
+                    if (submitted > 0 && System.currentTimeMillis() >= deadline) {
+                        break;
                     }
+                    final PendingScan task = pending.get(next++);
+                    completion.submit(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (bypassReuseCaches) {
+                                    coordinator.markManualRefresh(task.source);
+                                }
+                                coordinator.scanAndReconcile(task.source, task.requested);
+                                pauseAfterReconcile();
+                            } catch (RuntimeException exception) {
+                                logScanFailure(task.scope, task.providerType, task.productType,
+                                        errorCode(exception));
+                            }
+                        }
+                    }, null);
+                    submitted++;
+                    inFlight++;
                 }
-            }));
-        }
-        for (java.util.concurrent.Future<?> future : futures) {
-            try {
-                future.get();
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (java.util.concurrent.ExecutionException execution) {
-                Throwable cause = execution.getCause() == null
-                        ? new RuntimeException(execution) : execution.getCause();
-                log.warn("Infrastructure scan dispatcher failure errorCode={}",
-                        errorCode(cause instanceof RuntimeException
-                                ? (RuntimeException) cause : new RuntimeException(cause)));
+                if (inFlight == 0) {
+                    break;
+                }
+                java.util.concurrent.Future<Void> done = completion.take();
+                inFlight--;
+                try {
+                    done.get();
+                } catch (java.util.concurrent.ExecutionException execution) {
+                    Throwable cause = execution.getCause() == null
+                            ? new RuntimeException(execution) : execution.getCause();
+                    log.warn("Infrastructure scan dispatcher failure errorCode={}",
+                            errorCode(cause instanceof RuntimeException
+                                    ? (RuntimeException) cause : new RuntimeException(cause)));
+                }
             }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
+        if (submitted < pending.size()) {
+            PENDING_LOG.info("[SCAN-PENDING] round budget reached, deferred sources={}",
+                    pending.size() - submitted);
+        }
+        return submitted;
     }
 
     private void collectProviders(

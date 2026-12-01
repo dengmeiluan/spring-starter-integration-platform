@@ -469,6 +469,11 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
      * 不更新 create_time 的极端 staleness。
      */
     private final int structureSkipTtlSeconds;
+    /**
+     * 2026-12-01：单源结构枚举表数上限。超过则只收录表清单与轻量元信息，跳过
+     * 列/索引枚举——防止 12k/17k 表共享库在并发扫描时把列指纹对象图堆爆。
+     */
+    private final int structureEnumerationMaxTables;
     /** 源级结构签名缓存：key=sourceKey\u0000productType，value=最近一次全量扫描的签名+表级指纹 sha。 */
     private final ConcurrentHashMap<String, CachedStructureScan> structureScanCache =
             new ConcurrentHashMap<>();
@@ -500,7 +505,10 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         ? 600 : properties.getResourceCatalog().getScanSourceBudgetSeconds(),
                 properties.getResourceCatalog() == null
                         ? 1800 : properties.getResourceCatalog().getScanStructureSkipTtlSeconds(),
-                structureSignatureStore);
+                structureSignatureStore,
+                properties.getResourceCatalog() == null
+                        ? 5_000
+                        : properties.getResourceCatalog().getScanStructureMaxTables());
     }
 
     /** 扫描连接的读超时（秒）：大库 catalog 查询需要 >5s；未配置/非法时退 120。 */
@@ -600,6 +608,24 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             int scanSourceBudgetSeconds,
             int structureSkipTtlSeconds,
             StructureSignatureStore structureSignatureStore) {
+        this(resolver, cloudGateway, policy, verifiers, connectionFactory, clock,
+                permissionProofService, structureSnapshotSink, scanSourceBudgetSeconds,
+                structureSkipTtlSeconds, structureSignatureStore, 5_000);
+    }
+
+    InfrastructureDatabaseResourceScanner(
+            InfrastructureConnectionResolver resolver,
+            AliyunCloudInventoryGateway cloudGateway,
+            InfrastructureResourcePolicy policy,
+            Collection<ReadOnlyCredentialVerifier> verifiers,
+            ConnectionFactory connectionFactory,
+            Clock clock,
+            InfrastructurePermissionProofService permissionProofService,
+            StructureSnapshotSink structureSnapshotSink,
+            int scanSourceBudgetSeconds,
+            int structureSkipTtlSeconds,
+            StructureSignatureStore structureSignatureStore,
+            int structureEnumerationMaxTables) {
         this.resolver = resolver;
         this.cloudGateway = cloudGateway;
         this.policy = policy;
@@ -611,6 +637,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         this.scanSourceBudgetSeconds = Math.max(60, scanSourceBudgetSeconds);
         this.structureSkipTtlSeconds = structureSkipTtlSeconds;
         this.structureSignatureStore = structureSignatureStore;
+        this.structureEnumerationMaxTables = structureEnumerationMaxTables <= 0
+                ? Integer.MAX_VALUE : structureEnumerationMaxTables;
     }
 
     InfrastructureDatabaseResourceScanner(
@@ -3073,6 +3101,19 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                             structureCacheKey(source).length())), structureSig.substring(0, 8));
         }
 
+        // 2026-12-01：大表源结构枚举熔断（与 MySQL 同口径）。表清单/轻量元信息完整收录，
+        // 跳过列/索引指纹，避免并发扫描把堆打爆拖死 HTTP。
+        if (tables.size() > structureEnumerationMaxTables) {
+            log.info("[DEEP-SCAN] structure enumeration skipped, tableCount exceeds limit "
+                            + "sourceKey={} tables={} limit={}",
+                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables);
+            report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
+                    tables.size(), tables.size());
+            addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
+                    Collections.emptyMap(), Collections.emptyMap(), false, progressObserver);
+            return;
+        }
+
         Map<String, DatabaseTableStructureFingerprint> fingerprints =
                 new LinkedHashMap<>();
         Set<String> withColumns = new LinkedHashSet<>();
@@ -3206,6 +3247,18 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             report(progressObserver, "READ_STRUCTURE", "SKIPPED", tables.size(), tables.size());
             addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
                     Collections.emptyMap(), cached.fingerprintShaByKey, false, progressObserver);
+            return;
+        }
+        // 2026-12-01：大表源结构枚举熔断。表清单/注释/行数估算仍完整收录，但列/索引
+        // 指纹不再构建——这是并发扫描把堆打爆、拖死 HTTP 的主因（实测 12k/17k 表源）。
+        if (tables.size() > structureEnumerationMaxTables) {
+            log.info("[DEEP-SCAN] structure enumeration skipped, tableCount exceeds limit "
+                            + "sourceKey={} tables={} limit={}",
+                    source.getSourceKey(), tables.size(), structureEnumerationMaxTables);
+            report(progressObserver, "READ_STRUCTURE", "SKIPPED_OVERSIZE",
+                    tables.size(), tables.size());
+            addProjectedTables(source, capturedAt, resources, new ArrayList<>(tables.values()),
+                    Collections.emptyMap(), Collections.emptyMap(), false, progressObserver);
             return;
         }
         // 表级增量（2026-09-15）：签名变化但只有少数表的行级信号变化时，

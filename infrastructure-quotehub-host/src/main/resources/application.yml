@@ -243,6 +243,13 @@ infrastructure:
     reconcile-pause-millis: ${QUOTEHUB_INFRA_RECONCILE_PAUSE_MILLIS:2000}
     scan-max-concurrent-reconciles: ${QUOTEHUB_INFRA_SCAN_MAX_CONCURRENT_RECONCILES:2}
     scan-initial-delay-millis: ${QUOTEHUB_INFRA_SCAN_INITIAL_DELAY_MILLIS:300000}
+    # 2026-12-01：扫描内存/轮次护栏（生产 12k/17k 表源并发扫描 OOM 事故后的硬边界）
+    max-concurrent-sources: ${QUOTEHUB_INFRA_SCAN_MAX_CONCURRENT_SOURCES:1}
+    scan-max-sources-per-round: ${QUOTEHUB_INFRA_SCAN_MAX_SOURCES_PER_ROUND:64}
+    scan-round-budget-seconds: ${QUOTEHUB_INFRA_SCAN_ROUND_BUDGET_SECONDS:1800}
+    scan-structure-max-tables: ${QUOTEHUB_INFRA_SCAN_STRUCTURE_MAX_TABLES:5000}
+    scan-batch-reuse-max-resources: ${QUOTEHUB_INFRA_SCAN_BATCH_REUSE_MAX_RESOURCES:2000}
+    scan-source-budget-seconds: ${QUOTEHUB_INFRA_SCAN_SOURCE_BUDGET_SECONDS:600}
     stale-refresh-enabled: ${QUOTEHUB_INFRA_STALE_REFRESH_ENABLED:false}
     stale-refresh-fixed-delay-millis: ${QUOTEHUB_INFRA_STALE_REFRESH_FIXED_DELAY_MILLIS:300000}
     stale-refresh-initial-delay-millis: ${QUOTEHUB_INFRA_STALE_REFRESH_INITIAL_DELAY_MILLIS:120000}

@@ -181,6 +181,46 @@ class InfrastructureDatabaseResourceScannerTest {
     }
 
     @Test
+    void mysqlStructureEnumerationIsSkippedWhenTableCountExceedsLimit() throws Exception {
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        Statement tables = mock(Statement.class);
+        Statement meta = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(tables, meta);
+        ResultSet tableRows = rows(new String[][]{
+                {"app", "orders_00"},
+                {"app", "orders_01"},
+                {"app", "orders_02"}
+        });
+        ResultSet metaRows = rows(new String[][]{});
+        when(tables.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_SQL))
+                .thenReturn(tableRows);
+        when(meta.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_META_SQL))
+                .thenReturn(metaRows);
+        resolver.resolved = resolved(
+                mysqlSource(), "jdbc:mysql://db.test/app", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(
+                resolver, mock(AliyunCloudInventoryGateway.class),
+                new NoopVerifier(), connection, null,
+                new InMemoryStructureSignatureStore(), Clock.fixed(NOW, ZoneOffset.UTC), 1800, 2);
+        List<InfrastructureScanProgress> progress = new ArrayList<>();
+
+        InfrastructureScanBatch batch = scanner.scan(
+                mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE),
+                progress::add);
+
+        assertEquals(InfrastructureScanStatus.SUCCESS, batch.getStatus());
+        assertEquals(3, batch.getResources().size() - 1, "instance + three tables");
+        assertNull(resource(batch, "orders_00").getStructureFingerprint());
+        assertTrue(progress.stream().anyMatch(event ->
+                        "READ_STRUCTURE".equals(event.getStage())
+                                && "SKIPPED_OVERSIZE".equals(event.getStatus())),
+                "超限大源必须显式报告结构枚举跳过");
+        // 只允许表清单 + meta 两条 Statement；列/索引枚举不得再向大源发起。
+        verify(connection, times(2)).createStatement();
+    }
+
+    @Test
     void mysqlTableMetadataUsesBoundExactTableQueriesAndReturnsOrderedSafeFields()
             throws Exception {
         RecordingResolver resolver = new RecordingResolver();
@@ -2857,12 +2897,21 @@ class InfrastructureDatabaseResourceScannerTest {
             ReadOnlyCredentialVerifier verifier, Connection connection,
             StructureSnapshotSink sink, StructureSignatureStore store, Clock clock,
             int skipTtlSeconds) {
+        return scanner(resolver, gateway, verifier, connection, sink, store, clock,
+                skipTtlSeconds, 5000);
+    }
+
+    private static InfrastructureDatabaseResourceScanner scanner(
+            RecordingResolver resolver, AliyunCloudInventoryGateway gateway,
+            ReadOnlyCredentialVerifier verifier, Connection connection,
+            StructureSnapshotSink sink, StructureSignatureStore store, Clock clock,
+            int skipTtlSeconds, int structureMaxTables) {
         stubGenerationExpressionProbe(connection);
         return new InfrastructureDatabaseResourceScanner(resolver, gateway, null,
                 Collections.singleton(verifier),
                 (endpoint, username, password) -> connection == null
                         ? mock(Connection.class) : connection,
-                clock, null, sink, 600, skipTtlSeconds, store);
+                clock, null, sink, 600, skipTtlSeconds, store, structureMaxTables);
     }
 
     private static InfrastructureDatabaseResourceScanner scanner(

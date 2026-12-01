@@ -1419,15 +1419,15 @@ export default function McpAccessPage() {
   const [tempScopeApplied, setTempScopeApplied] = useState(false);
 
   /**
-   * 部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下。
+   * 部署上下文路径：console 静态资源挂在 `/quotehub/infra/console/` 下。
    * MCP 路径则读 overview 的真实配置值；quotehub 同时接入多个 MCP starter 时，路径是
-   * `/infra-mcp`，不能从 context path 猜成 `/mcp`。
+   * `/quotehub/infra/mcp`，不能从 context path 猜成 `/mcp`。
    */
   const contextPath = useMemo(() => {
     if (typeof window === 'undefined') {
       return '';
     }
-    const match = /\/infrastructure-console(?=\/|$)/.exec(window.location.pathname);
+    const match = /\/console(?=\/|$)/.exec(window.location.pathname);
     if (match) {
       return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
     }

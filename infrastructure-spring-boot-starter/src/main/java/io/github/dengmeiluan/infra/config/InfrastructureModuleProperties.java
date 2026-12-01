@@ -277,6 +277,42 @@ public class InfrastructureModuleProperties {
         private int maxLiveSearchSources = 20;
         private int maxSearchGroups = 1_000_000;
         private int maxResourcesPerSource = 10_000;
+        /**
+         * 2026-12-01：单源结构枚举表数上限（默认 5000）。
+         *
+         * <p>生产实测：12,394 / 17,297 表的共享 PolarDB 在 4 路并发扫描时，列/索引指纹
+         * （52.8 万个 ColumnSignature + 字符串/Map 节点）直接把 384MB 堆打到 OOM，
+         * HTTP 线程随后全部分配失败——「Infra 卡死」的真实根因。表清单本身很轻，
+         * 但每张表的列/索引指纹是数量级更重的对象图。</p>
+         *
+         * <p>超过本上限的源只收录数据库/表清单与轻量元信息（注释/引擎/行数估算），
+         * 跳过列/索引枚举，不构建结构指纹；资源仍全部可见可定位，只是不提供列级
+         * 结构详情。小于上限的源行为不变。</p>
+         */
+        private int scanStructureMaxTables = 5_000;
+        /**
+         * 2026-12-01：单轮扫描最多派发的来源数（0 = 不限制，默认 0 保持旧行为）。
+         *
+         * <p>全量 358 个来源串行扫描单轮可跑数小时，长期占用扫描线程和宿主连接。
+         * 宿主可设 32–128，把全量拆成多轮；调度器按轮转游标推进，避免总是扫前 N 个。</p>
+         */
+        private int scanMaxSourcesPerRound = 0;
+        /**
+         * 2026-12-01：单轮扫描墙钟预算秒数（默认 0 = 不限制）。
+         *
+         * <p>到预算后不再派发新来源，已在途来源跑完即结束本轮；未派发来源留给下一轮。
+         * 与 {@code scanMaxSourcesPerRound} 配合，保证扫描永远是可中断的后台轮次，
+         * 不会出现「一跑几小时、期间服务不可用」的形态。</p>
+         */
+        private int scanRoundBudgetSeconds = 0;
+        /**
+         * 2026-12-01：批次复用缓存单条最多资源数（默认 2000，0 = 不限制）。
+         *
+         * <p>批次复用缓存会持有整批 {@code ScannedInfrastructureResource} 20 分钟；
+         * 12k/17k 表的大源单条就占数十 MB，多条叠加会持续抬高堆占用。超过上限的
+         * 大源不进入批次复用缓存，但扫描状态摘要（digest）仍会跳过无变化的落库。</p>
+         */
+        private int scanBatchReuseMaxResources = 2_000;
         /** V4 内存快照行数上限：超出拒载（防逻辑组暴涨压堆）。
          *  2.0.0：memory-search-enabled 开关已移除——投影维护链无条件装配，
          *  本上限仅剩快照加载的堆保护语义（维护链 diff 与批量选择缓存仍在用快照）。 */
