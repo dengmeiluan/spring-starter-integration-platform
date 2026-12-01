@@ -149,3 +149,18 @@
 - **发布**：starter **2.0.423**（5222/0，产物含「消费者实例（IP）」与 consumer-connections 标记）；
   宿主 pin 2.0.423；HEAD 归档构建 fat jar：H2 **18/18**，内嵌 starter-2.0.423。
   线上 7791 待运维部署本产物后生效。
+
+## 10. 线上部署与最终验收（2026-12-01 14:10，7791 v2.0.423）
+
+- `release_infra.py` 以 **HEAD 归档构建的宿主 jar**（内嵌 starter 2.0.423）发布，版本
+  `20261201.140434`，健康检查通过，PID 19248；控制台徽标 **v2.0.423**。
+- **消费者实例（IP）真实验收（Topic `broker_best_price_v2_cloud`）**：
+  - 选「腾讯云 · qa2-rmq-5-tx · qa ⚠」→ 点组
+    `onshore-excel-service_dynamic-function-cache`（ConsumerNum=1）→
+    「消费者实例（IP）（1）」：`10.68.6.158@rkadmin|…` / `10.68.6.158:42920` / JAVA / V4_7_1；
+    请求链 `consumer-lag → consumer-connections → consumer-client-topics` 均 200，无 pageerror。
+  - 点组 `onshore-ws-gateway_group-message-request`（ConsumerNum=0）→ 诚实空态
+    「TROCKET 的消费者实例接口未返回明细（consumer-connections：EMPTY）；在线客户端数仍以位点接口为准」。
+- **390 窄档**：云位置 Select 存在且 16–276px 在 390 视口内（无溢出），状态「待选择云位置」。
+- **配置中心排序 aria-sort**：点「数据文件」后 `dataId` 列 `ascending`，其余列无 aria-sort（WAI-ARIA 合规）。
+- 结论：2.0.422/423 修复已在线上生效；用户截图中的不可选文本带与假空态均已消除。
