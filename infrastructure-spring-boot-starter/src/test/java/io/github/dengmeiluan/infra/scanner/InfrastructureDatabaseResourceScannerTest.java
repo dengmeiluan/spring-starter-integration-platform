@@ -223,6 +223,59 @@ class InfrastructureDatabaseResourceScannerTest {
     }
 
     @Test
+    void mysqlOversizeCapWinsOverMatchingStructureCache() throws Exception {
+        // 2026-12-01 生产复现：结构签名命中缓存时，旧实现直接物化全部 7918 张表，
+        // 绕过单源限额再次 OOM。这里先正常扫一遍建立缓存，再用限额 2 的扫描器验证
+        // 「缓存命中」也不能绕过截断。
+        InMemoryStructureSignatureStore store = new InMemoryStructureSignatureStore();
+        Connection warm = mock(Connection.class);
+        Statement warmTables = mock(Statement.class);
+        Statement warmMeta = mock(Statement.class);
+        Statement warmColumns = mock(Statement.class);
+        Statement warmIndexes = mock(Statement.class);
+        when(warm.createStatement()).thenReturn(warmTables, warmMeta, warmColumns, warmIndexes);
+        ResultSet warmTableRows = rows(new String[][]{
+                {"app", "orders_00"}, {"app", "orders_01"}, {"app", "orders_02"}});
+        ResultSet warmMetaRows = rows(new String[][]{});
+        ResultSet warmColumnRows = rows(new String[][]{});
+        ResultSet warmIndexRows = rows(new String[][]{});
+        when(warmTables.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_SQL))
+                .thenReturn(warmTableRows);
+        when(warmMeta.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_META_SQL))
+                .thenReturn(warmMetaRows);
+        when(warmColumns.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_COLUMNS_SQL))
+                .thenReturn(warmColumnRows);
+        when(warmIndexes.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_INDEXES_SQL))
+                .thenReturn(warmIndexRows);
+        RecordingResolver resolver = new RecordingResolver();
+        resolver.resolved = resolved(
+                mysqlSource(), "jdbc:mysql://db.test/app", "reader", "secret");
+        scanner(resolver, mock(AliyunCloudInventoryGateway.class), new NoopVerifier(),
+                warm, null, store, Clock.fixed(NOW, ZoneOffset.UTC), 1800, 10)
+                .scan(mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE));
+
+        Connection capped = mock(Connection.class);
+        Statement cappedTables = mock(Statement.class);
+        Statement cappedMeta = mock(Statement.class);
+        when(capped.createStatement()).thenReturn(cappedTables, cappedMeta);
+        ResultSet cappedTableRows = rows(new String[][]{
+                {"app", "orders_00"}, {"app", "orders_01"}, {"app", "orders_02"}});
+        ResultSet cappedMetaRows = rows(new String[][]{});
+        when(cappedTables.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_SQL))
+                .thenReturn(cappedTableRows);
+        when(cappedMeta.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_META_SQL))
+                .thenReturn(cappedMetaRows);
+
+        InfrastructureScanBatch batch = scanner(resolver, mock(AliyunCloudInventoryGateway.class),
+                new NoopVerifier(), capped, null, store, Clock.fixed(NOW, ZoneOffset.UTC), 1800, 2)
+                .scan(mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE));
+
+        assertEquals(InfrastructureScanStatus.PARTIAL, batch.getStatus());
+        assertEquals(3, batch.getResources().size(), "instance + 前两张表（缓存命中也不得全量物化）");
+        verify(capped, times(2)).createStatement();
+    }
+
+    @Test
     void mysqlTableMetadataUsesBoundExactTableQueriesAndReturnsOrderedSafeFields()
             throws Exception {
         RecordingResolver resolver = new RecordingResolver();
