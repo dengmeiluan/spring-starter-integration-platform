@@ -360,7 +360,7 @@ if (selectOpened) {
   await checkSurface('MCP-审计状态下拉');
   await dismiss();
 }
-await clickText('^05');
+await clickText('^调用审计');
 await sleep(900);
 await clickText('^导出');
 await sleep(700);
@@ -452,7 +452,7 @@ await checkSurface('平台链接-复制出口（浮层提示）');
 await dismiss();
 
 await openRoute('mcp', '[role=tab]');
-await clickText('^04');
+await clickText('^密钥');
 await sleep(900);
 await clickText('^cursor-readonly');
 await sleep(800);
@@ -470,7 +470,7 @@ await sleep(900);
 await checkSurface('MCP-签发表单展开');
 await clickText('^收起表单$');
 await sleep(600);
-await clickText('^05');
+await clickText('^调用审计');
 await sleep(900);
 const auditRowClicked = await evalJs(`(() => {
   const row = [...document.querySelectorAll('.mcp-table-audit .mcp-table-row:not(.is-head)')]

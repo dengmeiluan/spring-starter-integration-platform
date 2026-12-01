@@ -1,0 +1,60 @@
+# 校准报告（2026-12-01，HEAD d94854b8 / starter 2.0.419）
+
+> 目标：对当前 HEAD 做一次完整门禁校准，区分「产品回归」与「工具链假红」。
+> 方法：`git archive HEAD` 干净构建控制台（不读工作区，避免并行 WIP），
+> flat-preview 显式端口 8911，独立无头 Chrome（CDP 9444），逐门禁复跑。
+
+## 1. 校准矩阵（全部通过）
+
+| 门禁 | 结果 | 备注 |
+|---|---|---|
+| pages-render | **42/42** | 7 路由 × 6 断言 |
+| table-consistency | **40/40** | 含抽屉子表/定义页/导出预检 |
+| col-resize | **27/27** | 真拖 + 键盘 + aria |
+| table-scroll | **80/80** | 7 路由 × 两档视口 |
+| CLS | **全过** | 加载期六页×两档 + 交互五例×两档 |
+| jitter-stability | **全过** | 静态稳定/尺寸往返/交互不推挤 |
+| prefs-persist | **全过** | 密度/列显隐/列宽/折叠，均刷新在且可逆 |
+| theme-contrast | **66/66** | 亮/暗 × 页面/抽屉/弹层 |
+| reduce-motion | **9/9** | 含负控（旧规则越界 → 撤除恢复） |
+| all-elements | **40/40** | 含 390 几何对齐 |
+| keyboard-targets | **28/28** | Tab 可达 + 焦点视觉 |
+| reflow-zoom | **12/12** | 200% 缩放重排 |
+| click-census | **124/124** | 宽窄两档弹层不出视口 |
+| load-budget | **33/33** | 全部 ≤ 2000ms |
+| density | **6/6** | 164 样本 |
+| capability-visible | **23/23** | 工具名/生产写禁令可读 |
+| breakpoints | **192/192** | 24 档 |
+| dark-surfaces | **47/47** | 修门禁导航后（见 §2） |
+| typecheck | **0 错误** | 基线 0 |
+| console tests | **2696（2695 pass / 1 skip）** | 仓库工作区（含并行 WIP 的 3 个文件） |
+
+## 2. 门禁漂移修复
+
+- `verify-dark-surfaces.mjs` 仍在点旧版 MCP 编号导航 `04`/`05`——2026-11-26 的
+  MCP 面板重构已移除编号（改为「密钥 / 调用审计」）。结果：检查器 4 项 + 审计行 1 项
+  「入口未找到」，5 红。
+- 已改为 `^密钥` / `^调用审计`，复跑 **47/47**。提交见本次 commit。
+
+## 3. 工具链坑（本次实测）
+
+1. **端口环境变量各脚本不统一**：`PREVIEW_PORT`（contrast/breakpoints）、
+   `FLAT_PREVIEW_PORT`（all-elements/keyboard/reflow/clicks/density/capability/dark-surfaces）、
+   `APP_URL`（jitter/prefs/reduce-motion）、`LOAD_BUDGET_URL`（load-budget）。
+   用错变量会静默打到 8899/8898 的**陈旧预览**：
+   - 对比度曾出现「8 项入口未找到 + 3 项亮色抽屉测到 dark」（66 项里 11 红），
+     指向 8898 老构建；改 `FLAT_PREVIEW_PORT=8911` 后 **66/66**。
+   - load-budget 曾 **2/32**（全部未就绪），改 `LOAD_BUDGET_URL` 后 **33/33**。
+2. **默认端口易被占用**：8899 有残留服务；用显式端口（8911）可复现。
+3. **reduce-motion 自起预览**：它 `spawn flat-preview` 到 `PREVIEW_PORT`（默认 8885）；
+   不要再把该变量指到已占用端口，否则弹层全「未出现」（9 红假象），清空变量后 9/9。
+4. **归档树无 `.git`**：`styleBudgetAndGuardrailContracts` 会跑 `git ls-files`，
+   在 `git archive` 临时树里必然报错（非产品问题）；正式绿证以仓库工作区为准。
+5. **共享浏览器 profile 有状态残留**：主题/密度/折叠会串到下一门禁；每个门禁
+   应使用独立 profile 或独立 CDP（本次用 9444 独立进程）。
+
+## 4. 结论
+
+- 当前 HEAD 在产品面上**未发现门禁级回归**；全部门禁（含暗色面/对比度/2s 预算）绿。
+- 工作区仍有并行会话未提交的 3 个文件（控制台基址 `/quotehub/infra` 等）；
+  本校准基于 HEAD 归档，未受其影响，也不改动它们。
