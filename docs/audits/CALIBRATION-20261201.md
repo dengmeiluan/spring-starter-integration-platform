@@ -128,3 +128,24 @@
 
 **发布**：starter **2.0.422**（5222/0）；宿主 pin 2.0.422，HEAD 归档构建 fat jar：H2 18/18，
 内嵌 `starter-2.0.422` 且含控制台入口。线上 7791 待运维部署本产物。
+
+## 9. 追加（2026-12-01 11:26）：用户追问「消费者都拉不到」——Topic 点组根因
+
+**上一轮验证不完整**：只验证了「选位置后组列表出来」，没有验证点组后的消费者实例表。
+用户追问后实测确认：
+
+- **根因**：Topic 实时卡的组列表 → 点「位点」走 `loadGroupDetail`，只调 `consumer-lag`，
+  **从不调 `consumer-connections`**——成员表只存在于 CONSUMER_GROUP 资源分支；
+  且 Topic 详情的成员列用的是旧 `ClientHost/MemberId` 键，真实 `ClientAddr` 被裁掉。
+- **修复（2.0.423）**：抽 `enrichGroupView`（位点 + `consumer-connections` + 腾讯订阅 Topic），
+  `loadGroupDetail` 与 CONSUMER_GROUP 卡片共用；成员列统一
+  `ClientId/ClientAddr/Language/Version/MessageModel`；空态说明对 Topic 点组同样生效。
+- **线上 7791 真实数据验证（本地新 bundle + 只读代理）**：
+  - 有客户端组 `onshore-excel-service_dynamic-function-cache`（ConsumerNum=1）：
+    「消费者实例（IP）（1）」→ `10.68.6.158:42920 / JAVA / V4_7_1`；
+  - 无客户端组 `onshore-ws-gateway_group-message-request`（ConsumerNum=0）：
+    诚实空态「TROCKET 的消费者实例接口未返回明细（consumer-connections：EMPTY）；在线客户端数仍以位点接口为准」；
+  - 请求链 `consumer-lag → consumer-connections → consumer-client-topics` 均 200，无 pageerror。
+- **发布**：starter **2.0.423**（5222/0，产物含「消费者实例（IP）」与 consumer-connections 标记）；
+  宿主 pin 2.0.423；HEAD 归档构建 fat jar：H2 **18/18**，内嵌 starter-2.0.423。
+  线上 7791 待运维部署本产物后生效。
