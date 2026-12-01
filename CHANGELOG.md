@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.421 配置中心排序 aria-sort 接线 + TOPIC 默认视图 · 2026-12-01）
+
+- **配置中心主列表排序**：文档声称 `aria-sort 报方向`，但页面从未引用 `ariaSortOf`——
+  读屏/自动化拿不到排序方向。现按 WAI-ARIA 挂在 `role=columnheader` 格容器（button 不挂），
+  三列补 `data-cc-sort` 锚点；两处契约守卫同步。
+- **TOPIC 实时卡默认视图**：自建集群 TOPIC 打开时默认停「消费组」，云上无承载 → 首屏红色
+  `CLOUD_TOPIC_LOCATE_FAILED`；现在定位失败自动切「Topic 详情」并回落自建集群。
+- **独立宿主**：`infrastructure-quotehub-host` pin 升到 2.0.421（下次拆分发布即带上以上修复）。
+- 控制台 2696（2695 pass/1 skip）、typecheck 0；操作审计探针现代化后 19/19。
+
 ### 修复（2.0.420 Infra 全量扫描 OOM/卡死：大源结构枚举熔断 + 轮次边界 · 2026-12-01）
 
 - 生产 00:38 实测：4 路并发扫描 12k/17k 表共享 PolarDB 时，列/索引指纹对象图（单次堆转储
