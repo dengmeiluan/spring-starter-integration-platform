@@ -197,3 +197,29 @@ blur 开关帧耗时无差——渲染层不是根因；被点接口才是：
 - 实时卡消费组表：20 行、`innerScroll=false`、表头 36px、首行 top==表头 bottom、行高 46px；
   Topic 点组成员表「消费者实例（IP）」1 行 / `10.68.6.158:42920`、无内滚、表头 36px、行高 38px。
 - 390 窄档：消费组表 20 行、无内滚、无水平溢出。
+
+## 12. 合并进 master 与 2.0.425 正式上线（2026-12-01 15:50）
+
+**为什么再发 2.0.425**：2.0.424 的 jar 是在隔离 worktree（HEAD 源码）构建的，不含并行会话的
+表格统一重构；master 合并后同号不同源，会给下次发版埋「源码与已发 jar 不一致」的雷。
+按「同版本覆盖不算升级」纪律，master 全量源码发 **2.0.425** 作为正式线上版本。
+
+**master 提交**
+- `46cc5440` 表格统一 `ConsoleTable` + 关联资源有界化 + 实时卡去内滚（2.0.424 内容）；
+- `f58cc9d7` 修 MCP 密钥台账三元表达式语法（收编时残留 `) : null}` 导致无法构建）、
+  清理自绘 grid 死样式（`.mcp-key-table/.mcp-key-grid/.mcp-key-row`），旧契约按新引擎重钉
+  （tableId/widthKeyOf/storageKey v2/行选中类）；README/QUICKSTART 版本同步。
+- 推送：`cb77bbdd..f58cc9d7 master -> master`（GitHub origin）。
+
+**线上 7791（v2.0.425，stamp `20261201.154906`，PID 8418，health UP）实测**
+| 面 | 证据 |
+|---|---|
+| 控制台徽标 | **v2.0.425** |
+| 关联资源（45,314 条连接） | 请求仅 `?limit=200`；展开 894ms、1 个 66ms 长任务；文案「共 45,314 条，此处只显示前 200 条」；折叠头「45,314 处」 |
+| 实时卡消费组表 | 20 行、`innerScroll=false`、表头 36px、首行 top==表头 bottom（631=631） |
+| Topic 点组「消费者实例（IP）」 | 1 行、`Client ID/客户端地址/语言/版本` 四列、无内滚、行高 38px |
+| MCP 密钥台账（ConsoleTableSurface） | 7 列 / 30 行、7 个 `data-resizable` 列锚、表头 40px、首行紧贴、首列有值 |
+| 390 窄档 | 消费组表 20 行、无内滚、无水平溢出 |
+
+**测试**：主干 console 2,700/0（tsc 通过）；后端 5,226/0；新增契约
+`ConsoleTable 键列取值兜底`、关联资源 `?limit=200` 与 `{total,rows}`、MCP 台账新引擎锚。
