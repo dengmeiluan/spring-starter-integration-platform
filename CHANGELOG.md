@@ -17,8 +17,8 @@
 
 - 生产 00:38 实测：4 路并发扫描 12k/17k 表共享 PolarDB 时，列/索引指纹对象图（单次堆转储
   52.8 万个 `ColumnSignature`）把 384MB 堆打爆，HTTP 线程 `OutOfMemoryError`，Infra 卡死。
-- 新增 `scan-structure-max-tables`（默认 2000）：超过上限的源最多收录前 2000 张表，
-  跳过列/索引枚举并标记 SOURCE_PARTIAL；PARTIAL 不触发存量表失活，目录中的旧表不会消失。
+- 新增 `scan-structure-max-tables`（默认 2000）：超过上限的源每轮最多收录 2000 张表，
+  按游标轮转、多轮覆盖全部；跳过列/索引枚举并标记 SOURCE_PARTIAL，PARTIAL 不触发存量表失活。
 - 批次复用缓存新增 `scan-batch-reuse-max-resources`（默认 2000），大源批次不再滞留 20 分钟。
 - 调度新增 `scan-max-sources-per-round` / `scan-round-budget-seconds`：限量 + 墙钟预算 +
   游标轮转，避免一轮跑数小时、尾部来源饥饿；`roundRunning` 防止手动刷新与定时轮次叠加。
