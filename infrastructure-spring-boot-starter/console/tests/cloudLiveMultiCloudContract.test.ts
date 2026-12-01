@@ -18,7 +18,9 @@ const source = stripComments(
 test('多云同环境必须渲染 provider 选择器且不默认猜云', () => {
   assert.match(source, /CLOUD_LOCATION_AMBIGUOUS/, '未识别后端的多云歧义码');
   assert.match(source, /environment: chosenLocation\?\.environment \|\| environment/, '未把所选环境透传到实时请求');
-  assert.match(source, /distinctLocationKinds > 1/, '未按真实可选差异显示云位置选择器（同厂商重复 Nacos 行不算选项）');
+  assert.match(source, /locationOptions\.length > 1/, '未按去重后的云位置选项显示选择器');
+  assert.match(source, /data-note="cloud-location-select"/, '云位置选择器缺稳定锚点');
+  assert.match(source, /候选按「真实环境 \+ 厂商 \+ 实例」去重|const key = `\$\{trueEnv\}/, '未按真实环境+厂商+实例去重候选');
   assert.match(source, /setChosenLocation\(\{/, '选择云位置后未写入环境+厂商');
   assert.match(source, /if \(!chosenLocation\) return;[\s\S]{0,80}void loadGroups\(\);/, '切换云位置后未在状态提交后重取');
 });
@@ -72,6 +74,15 @@ test('TOPIC 默认视图不先报错：定位失败自动切 Topic 详情并回�
   const block = source.slice(source.indexOf("!isGroup && body.code === 'CLOUD_TOPIC_LOCATE_FAILED'"));
   assert.match(block.slice(0, 700), /setView\('topic'\)/, '回落时未自动切到 Topic 详情');
   assert.match(block.slice(0, 900), /loadSelfHostedTopic\(\)/, '未复用自建集群 Topic 回落');
+});
+
+test('多云候选用紧凑下拉且未选时不展示旧数据（2026-12-01 截图实报）', () => {
+  assert.match(source, /<Select[\s\S]{0,200}data-note="cloud-location-select"/, '云位置未用紧凑下拉');
+  assert.doesNotMatch(source, /<Segmented[\s\S]{0,400}locationOptions/, '云位置仍用 Segmented（长标签会挤成文本带）');
+  const ambiguous = source.slice(source.indexOf("body.code === 'CLOUD_LOCATION_AMBIGUOUS'"));
+  assert.match(ambiguous.slice(0, 600), /setDetail\(null\)/, '歧义时未清空旧详情');
+  assert.match(ambiguous.slice(0, 600), /setLastAt\(null\)/, '歧义时仍显示上一资源的最近刷新');
+  assert.match(source, /data-note="cloud-live-not-loaded"/, '未取数时缺「尚未取数」说明');
 });
 
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {

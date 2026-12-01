@@ -6,7 +6,7 @@
  * 同一条服务链；无云坐标时结构化提示，不伪造空表。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Segmented, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Descriptions, Segmented, Select, Skeleton, Space, Table, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, getInfrastructureResourcePanels, type ResourceCloudDetailParams } from '../api/infrastructure';
 import EmptyState from './EmptyState';
@@ -282,16 +282,23 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       if (seq !== requestSeq.current) return null;
       const body = payload as Record<string, unknown>;
       if (Array.isArray(body.locationCandidates)) {
+        // 候选必须来自当前资源：换资源时先清空，避免旧资源的候选串到新资源的选择器。
         setLocationCandidates(body.locationCandidates as Array<Record<string, unknown>>);
       }
       if (body.code === 'CLOUD_LOCATION_AMBIGUOUS') {
         setHint(String(body.hint || '同一环境存在多个云位置，请先选择 provider'));
         setRows([]);
+        // 未取数前不得保留上一资源的旧详情（否则会显示「该实例未返回消费组」的假空态），
+        // 也不能沿用上一资源的「最近刷新」——此时并没有任何实时数据。
+        setDetail(null);
+        setLastAt(null);
+        setResolvedBy(null);
         return null;
       }
       if (body.available === false) {
         setHint(String(body.hint || body.code || '暂无云坐标'));
         setRows([]);
+        setDetail(null);
         return null;
       }
       if (body.code) {
@@ -344,10 +351,44 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
       : provider === 'NACOS' ? 'Nacos' : (provider || '未知')
   );
-  // 候选的真实可选差异（2026-11-30）：同环境同 provider 的重复 Nacos 行不是选择项。
-  const distinctLocationKinds = new Set(locationCandidates.map((candidate) => (
-    `${String(candidate.environment || '')}|${String(candidate.providerType || '')}`
-  ))).size;
+  // 云位置选项（2026-12-01）：按「真实环境 + 厂商 + 实例」去重；真实环境取实例名判定，
+  // 无判定才回登记环境。同环境同 provider 的重复 Nacos 行合并，选项标签保持紧凑
+  //（详细冲突解释在下方警示段，不再塞进选项文本撑爆控件）。
+  const locationOptions = useMemo(() => {
+    // 选择态只承载 (environment, provider)（后端按这两维定位）；同一组合下的多个实例
+    // 合并为一个选项并标出数量，避免选项互不可区分却给出不同结果。
+    const grouped = new Map<string, { env: string; provider: string; names: string[]; conflict: boolean }>();
+    for (const candidate of locationCandidates) {
+      const declared = String(candidate.environment || '');
+      const hint = String(candidate.environmentHint || '');
+      const trueEnv = hint || declared;
+      const provider = String(candidate.providerType || '');
+      const instance = String(candidate.instanceName || candidate.instanceId || candidate.regionId || '');
+      const key = `${trueEnv}|${provider}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.names.push(instance);
+        existing.conflict = existing.conflict || candidate.environmentConflict === true;
+      } else {
+        grouped.set(key, {
+          env: trueEnv,
+          provider,
+          names: [instance],
+          conflict: candidate.environmentConflict === true || (hint && declared && hint !== declared),
+        });
+      }
+    }
+    return [...grouped.entries()].map(([value, group]) => ({
+      value,
+      label: `${providerLabelOf(group.provider)} · ${group.names[0]}${group.names.length > 1 ? ` 等 ${group.names.length} 个` : ''}${group.env ? ` · ${group.env}` : ''}${group.conflict ? ' ⚠' : ''}`,
+      environment: group.env,
+      providerType: group.provider,
+    }));
+  }, [locationCandidates]);
+  const selectedLocationKey = locationOptions.find((option) => (
+    option.environment === (chosenLocation?.environment || '')
+    && option.providerType === (chosenLocation?.providerType || '')
+  ))?.value;
 
   /** AMQP 队列的消息数/消费者数：ListQueues 不返回，改走云监控 queue-metrics（静默失败不改红卡）。 */
   const loadQueueMetrics = useCallback(async (product: string) => {
@@ -780,7 +821,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         <Space size={8} wrap>
           <span className="infra-card-title">实时（云 OpenAPI）</span>
           {resolvedBy ? <Tag>{resolvedBy}</Tag> : null}
-          <span className="infra-muted">{lastAt ? `最近刷新 ${lastAt}` : '正在解析云坐标…'}</span>
+          <span className="infra-muted">{lastAt ? `最近刷新 ${lastAt}` : (hint ? '待选择云位置' : '正在解析云坐标…')}</span>
         </Space>
         <Space size={8}>
           {!isGroup && !isQueue ? (
@@ -804,37 +845,23 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         </Space>
       </div>
 
-      {distinctLocationKinds > 1 ? (
+      {locationOptions.length > 1 ? (
         <Space size={8} wrap style={{ marginBottom: 8 }}>
-          <span className="infra-muted">云位置（同环境多云，选择后取该厂商数据）：</span>
-          <Segmented
+          <span className="infra-muted">云位置（选择后取该实例数据）：</span>
+          <Select
             size="small"
-            value={String(locationCandidates.findIndex((candidate) => (
-              candidate.environment === chosenLocation?.environment
-              && candidate.providerType === chosenLocation?.providerType
-            )))}
-            options={locationCandidates.map((candidate, index) => {
-              const provider = String(candidate.providerType || '');
-              const declared = candidate.environment ? String(candidate.environment) : '';
-              const hint = candidate.environmentHint ? String(candidate.environmentHint) : '';
-              const conflict = candidate.environmentConflict === true && hint;
-              const env = conflict
-                ? `${hint}（实例名判定；来源登记 ${declared}） · `
-                : (declared ? `${declared} · ` : '');
-              const suspect = conflict || envNameMismatch(candidate) ? ' ⚠' : '';
-              return {
-                label: `${env}${providerLabelOf(provider)}${candidate.regionId ? ` · ${String(candidate.regionId)}` : ''}${suspect}`,
-                value: String(index),
-              };
-            })}
-            onChange={(value) => {
-              const candidate = locationCandidates[Number(value)];
-              if (candidate) {
-                setChosenLocation({
-                  environment: candidate.environment ? String(candidate.environment) : undefined,
-                  providerType: candidate.providerType ? String(candidate.providerType) : undefined,
-                });
-              }
+            data-note="cloud-location-select"
+            style={{ minWidth: 260, maxWidth: 460, width: '100%' }}
+            placeholder="选择云实例"
+            value={selectedLocationKey}
+            options={locationOptions}
+            onChange={(value: string) => {
+              const option = locationOptions.find((item) => item.value === value);
+              if (!option) return;
+              setChosenLocation({
+                environment: option.environment || undefined,
+                providerType: option.providerType || undefined,
+              });
             }}
           />
         </Space>
@@ -852,6 +879,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       ) : null}
 
       {hint ? <Alert type="info" showIcon message={hint} /> : null}
+      {!lastAt && hint ? (
+        <div className="infra-muted" data-note="cloud-live-not-loaded" style={{ marginTop: 6 }}>
+          尚未取数：选择云位置后显示该实例的实时数据
+        </div>
+      ) : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
 
       {isQueue ? (
