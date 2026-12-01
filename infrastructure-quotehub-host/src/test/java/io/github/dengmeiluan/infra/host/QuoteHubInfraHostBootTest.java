@@ -90,6 +90,25 @@ class QuoteHubInfraHostBootTest {
     }
 
     @Test
+    void consoleEntryAndAssetsAreServedUnderAlias() {
+        // 2026-12-01：独立宿主对外唯一入口是 /quotehub/infra/console/index.html。
+        // 资源 handler 的 pattern 拼错一层会变成 static/console/console/index.html → 入口 404，
+        // 这条用真实 HTTP 请求把入口与首个 assets 都点一遍。
+        ResponseEntity<String> index = restTemplate.getForEntity("/console/index.html", String.class);
+        assertEquals(HttpStatus.OK, index.getStatusCode(),
+                "console 入口必须 200，实际 body=" + index.getBody());
+        String html = index.getBody();
+        assertNotNull(html);
+        assertTrue(html.contains("id=\"root\""), "入口必须是控制台 HTML");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?:\\./)?assets/[^\"']+\\.js").matcher(html);
+        assertTrue(matcher.find(), "index 必须引用 assets（相对路径）");
+        ResponseEntity<String> asset = restTemplate.getForEntity(
+                "/console/" + matcher.group().replace("./", ""), String.class);
+        assertEquals(HttpStatus.OK, asset.getStatusCode(), "入口引用的首个 assets 必须可达");
+    }
+
+    @Test
     void healthEndpointIsPublicAndReportsDependencies() throws Exception {
         ResponseEntity<String> response =
                 restTemplate.getForEntity("/internal/sync/health", String.class);
