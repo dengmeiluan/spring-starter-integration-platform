@@ -932,9 +932,14 @@ export default function SourcesPage() {
                   ariaLabel="筛选来源目录"
                 />
                 {normalizedSourceQuery ? (
-                  <span className="sources-dir-find-count" role="status">
-                    {ordered.length} / {allOrdered.length} 命中
-                  </span>
+                  <>
+                    <span className="sources-dir-find-count" role="status">
+                      {ordered.length} / {allOrdered.length} 命中
+                    </span>
+                    {/* 筛选态常驻恢复路径：此前只有清空输入框的 × 和「空态」里的清除钮，
+                        有命中时没有显式出口（UX：恢复路径不能只在失败态出现）。 */}
+                    <ResetFiltersButton variant="quiet" onClick={() => setSourceQuery('')} />
+                  </>
                 ) : null}
               </div>
             </div>

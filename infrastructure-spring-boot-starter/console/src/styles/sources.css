@@ -361,7 +361,7 @@
    数据一多就没有可发现的定位入口；筛选只缩目录，读数带仍是全量口径。 */
 .sources-dir-toolbar { display:flex; align-items:center; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; margin-bottom:6px; }
 .sources-dir-toolbar .sources-legend { margin:0; }
-.sources-dir-find { display:flex; align-items:center; gap:8px; margin-left:auto; min-width:0; }
+.sources-dir-find { display:flex; align-items:center; gap:8px; margin-left:auto; min-width:0; flex-wrap:wrap; }
 .sources-dir-find-count { font-size:var(--infra-font-size-tag); color:var(--qh-text-tertiary); font-variant-numeric:tabular-nums; white-space:nowrap; }
 @media (max-width:640px) { .sources-dir-find { width:100%; margin-left:0; } .sources-dir-find .ant-input { width:100% !important; } }
 

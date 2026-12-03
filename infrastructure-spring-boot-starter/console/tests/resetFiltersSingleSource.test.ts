@@ -61,3 +61,10 @@ test('守卫带牙：手写 <Button>清空筛选</Button> 必须被抓到（负�
   const legacy = '<Button size="small" onClick={go}>清空筛选</Button>';
   assert.equal(handwrittenResets(legacy).length, 1);
 });
+
+test('Sources 筛选态工具栏常驻清除入口（恢复路径不能只在空态）', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/SourcesPage.tsx'), 'utf8'));
+  const block = /normalizedSourceQuery \? \([\s\S]{0,700}?\) : null/.exec(src)?.[0] ?? '';
+  assert.match(block, /sources-dir-find-count/, '筛选态缺命中计数');
+  assert.match(block, /<ResetFiltersButton variant="quiet"/, '筛选态工具栏缺清除全部筛选（有命中时没有显式恢复路径）');
+});

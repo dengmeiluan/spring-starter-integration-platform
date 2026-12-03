@@ -78,11 +78,23 @@ try {
     const countText = await page.locator('.sources-dir-find-count').textContent().catch(() => null);
     record('桌面：命中计数可见', /^\s*\d+\s*\/\s*\d+\s*命中\s*$/.test(countText ?? ''), countText ?? 'none');
 
-    // 空态出口：无命中时才给「清除全部筛选」，点击恢复全量并清空输入
+    // 筛选态常驻恢复路径：有命中时工具栏就要给「清除全部筛选」（不能只在空态给）
+    const toolbarReset = page.getByRole('button', { name: '清除全部筛选' }).first();
+    const toolbarResetVisible = await toolbarReset.isVisible().catch(() => false);
+    record('桌面：筛选态工具栏有清除入口', toolbarResetVisible);
+    if (toolbarResetVisible) {
+      await toolbarReset.click();
+      await page.waitForTimeout(400);
+      const restoredByToolbar = await page.locator('tr.sources-row').count();
+      const clearedByToolbar = await input.inputValue();
+      record('桌面：工具栏清除恢复全量并清空输入', restoredByToolbar === before && clearedByToolbar === '', `rows=${restoredByToolbar}/${before} input=${clearedByToolbar}`);
+    }
+
+    // 空态出口：无命中时仍保留「清除全部筛选」，点击恢复全量并清空输入
     await input.fill('__no_such_source__');
     await page.waitForTimeout(500);
     const emptyRows = await page.locator('tr.sources-row').count();
-    const reset = page.getByRole('button', { name: '清除全部筛选' });
+    const reset = page.getByRole('button', { name: '清除全部筛选' }).first();
     const resetVisible = await reset.isVisible().catch(() => false);
     record('桌面：无命中空态出现清除出口', emptyRows === 0 && resetVisible, `rows=${emptyRows} reset=${resetVisible}`);
     if (resetVisible) {
@@ -111,6 +123,13 @@ try {
     await page.waitForTimeout(400);
     const after = await page.locator('tr.sources-row').count();
     record('窄档：筛选真实收窄结果', after > 0 && after <= before, `token=${token} before=${before} after=${after}`);
+    const narrowFit = await page.evaluate(() => {
+      const box = document.querySelector('.sources-dir-find');
+      if (!box) return null;
+      const r = box.getBoundingClientRect();
+      return { right: Math.round(r.right), vw: window.innerWidth, scrollWidth: box.scrollWidth, clientWidth: box.clientWidth };
+    });
+    record('窄档：筛选态计数与清除入口不溢出', Boolean(narrowFit) && narrowFit.right <= narrowFit.vw + 1 && narrowFit.scrollWidth <= narrowFit.clientWidth + 1, JSON.stringify(narrowFit));
     await context.close();
   }
 
