@@ -164,8 +164,15 @@ test('健康即沉默：silent 行直接返回 null，不渲染任何状态元�
 });
 
 test('行内动作必须阻断冒泡（否则点一下就跳抽屉）', () => {
+  // 2026-12-02：复制钮外壳收敛到 <CopyButton stopPropagation>（组件内 event.stopPropagation()），
+  // 源文件里的行内 onClick={(event)=>…} 变少属预期。判据改为：CopyButton 仍显式阻断冒泡，
+  // 且剩余的内联行内处理器（若有）仍各自阻断——两边都不允许出现「未阻断」。
+  const copyButtons = [...source.matchAll(/<CopyButton\b[\s\S]*?\/>/g)];
+  assert.ok(copyButtons.length >= 3, `CopyButton 只有 ${copyButtons.length} 处，行内复制动作可能被删/未统一`);
+  for (const btn of copyButtons) {
+    assert.match(btn[0], /stopPropagation/, 'CopyButton 行内复制钮必须 stopPropagation（防点一下跳抽屉）');
+  }
   const handlers = [...source.matchAll(/onClick=\{\(event\) => \{([\s\S]{0,200}?)\}\}/g)];
-  assert.ok(handlers.length >= 3, `行内点击处理器只有 ${handlers.length} 处，可能被改写成无冒泡阻断`);
   for (const handler of handlers) {
     assert.match(handler[1], /event\.stopPropagation\(\)/, '存在未阻断冒泡的行内动作');
   }
@@ -958,8 +965,9 @@ test('来源目录渲染优先级/匹配字段/关键字模式/命中项/规则�
 });
 
 test('契约骨架可复制，规则以 KV 展开（约定是可读原文，不是形容词）', () => {
-  // 复制一律走 copyWithManualFallback（剪贴板被拒时落手动复制抽屉），与另三页同一条纪律
-  assert.match(page, /copyWithManualFallback\(value, label\)/);
+  // 2026-12-02 复制反馈统一走 copyWithToast 单源（空值守卫 + 内容摘要 + unverified 自救），
+  // 与连接/资源/MCP/平台链接同一条回执；不再自写「xx 已复制」。
+  assert.match(page, /copyWithToast\(value, label\)/);
   assert.match(page, /void copy\(selected\.contract/);
   // 2026-11-19：pre 上加了折行开关的内联 style（默认不折，走 infra.sources.wrapLines.v1 记忆），
   // 断言从「整标签字面」放宽为「类名 + 内容仍成对出现」。
@@ -1000,9 +1008,9 @@ test('来源行带扫描状态点：颜色只表达「要不要人管」，状�
   assert.match(page, /status === 'PARTIAL'\) return 'warn'/);
   assert.match(page, /status === 'FAILED'\) return 'error'/);
   // 2026-11-19 R65 批接：行内点并入通用件 .infra-dot（polish.css），类名拼法从页内私有
-  // .sources-row-dot 族换成 scanDotClass——同源守护不变（scanDotClass 内部复用 scanTone，
-  // error→err / unknown→基础灰 的字面差异在映射函数里吸收）。
-  assert.match(page, /scanDotClass\(item\.scanStatus\)/);
+  // .sources-row-dot 族换成 scanDotTone——同源守护不变（内部复用 scanTone，
+  // error→err / unknown→基础灰 的字面差异在映射函数里吸收；渲染走共享 StatusDot）。
+  assert.match(page, /<StatusDot tone=\{scanDotTone\(item\.scanStatus\)\} \/>/);
   assert.match(page, /tone === 'error' \? 'err' : tone === 'unknown' \? '' : tone/);
 });
 
@@ -1012,9 +1020,11 @@ test('权限四态各有落点：未登录 / 加载中 / 加载失败 / 明确�
   assert.match(page, /const token = useAuthStore\(\(state\) => state\.token\)/);
   // 2026-11-27：门禁块收进 ConsoleSessionGate（三页同一份，文案在组件内）
   assert.match(page, /if \(!token\) \{[\s\S]{0,200}?<ConsoleSessionGate \/>/);
-  assert.match(page, /if \(!permissionsLoaded && !sessionExpired\) \{[\s\S]{0,200}?infra-state-loading/);
+  // 2026-12-02：加载占位统一走 PanelSkeleton（原 .infra-state-loading 包裹退役）。
+  assert.match(page, /if \(!permissionsLoaded && !sessionExpired\) \{[\s\S]{0,200}?<PanelSkeleton/);
   assert.match(page, /permissionsFailed \|\| sessionExpired \?/);
-  assert.match(page, /会话或权限状态不可用/);
+  // 2026-12-03：会话/权限状态不可用区块收编到 PermissionStateResult（三页同一份）。
+  assert.match(page, /<PermissionStateResult sessionExpired=\{sessionExpired\} \/>/);
   assert.match(page, /无来源目录查看权限/);
 });
 
@@ -1039,11 +1049,12 @@ test('样式：目录行/选中左缘/契约块/窄视口降级都在', () => {
   // 2026-11-17 扁平语言 v2：选中信号条从 `inset 2px 0 0` 阴影改成 ::before 2×16px 短竖条。
   // 原写法的问题：inset 阴影会把「一条 2px 竖线」表达成「四面等宽内描边」，行高一变就
   // 拉伸成通栏色带；且与别处三种选中语言并存，读作散乱。
-  assert.match(css, /\.sources-row\.is-active::before \{[\s\S]{0,160}?width: 2px;/, '选中态缺少 2px 信号条');
-  assert.match(css, /\.sources-row\.is-active::before \{[\s\S]{0,240}?height: 16px/, '信号条高度不是 16px（短竖线被拉成通栏）');
+  // 2026-12-03：信号条挂首格 td——tr 上的伪元素会生成匿名单元格，整行右移一列。
+  assert.match(css, /\.sources-row\.is-active > td:first-child::before \{[\s\S]{0,160}?width: 2px;/, '选中态缺少 2px 信号条');
+  assert.match(css, /\.sources-row\.is-active > td:first-child::before \{[\s\S]{0,240}?height: 16px/, '信号条高度不是 16px（短竖线被拉成通栏）');
   assert.match(css, /\.sources-row:focus-visible \{/, '行不可键盘聚焦');
   assert.match(css, /\.sources-contract-code \{/);
-  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]{0,200}?\.sources-row \{[\s\S]{0,80}?display: flex/, '窄视口未改两行制');
+  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]{0,600}?\.ant-table-tbody > tr\.sources-row \{[\s\S]{0,200}?display: grid/, '窄视口未改两行制（表格行必须用 grid，不能 flex）');
   // 样式零硬编码色
   assert.doesNotMatch(css, /#[0-9a-fA-F]{6}/, 'sources.css 出现硬编码色，请走语义令牌');
 });
@@ -1127,12 +1138,19 @@ test('≤1180 读序修正：目录与侧栏相邻，四步指引排在最后', 
 
 test('接入四步：已有来源时折叠（背景知识不占屏），单源降级态展开', () => {
   // 四步是「接新来源才用得上」的背景知识；此前它常驻页面下半屏，把规则挤到首屏之外
-  assert.match(page, /<details className="sources-guide-fold"/);
-  assert.match(page, /ordered\.length \? \([\s\S]{0,160}?<details/, '有来源时必须走折叠分支');
+  // 2026-12-02 折叠块单源：<details> 收进 components/FoldSection（原生 details 的
+  // 键盘可达性不变）；页面只声明 className 与开合档。
+  assert.match(page, /<FoldSection[\s\S]{0,160}?className="sources-guide-fold"/);
+  // 2026-12-02：目录新增「快速筛选」后，全量集合改名为 allOrdered（ordered 是筛选后的目录）。
+  // 折叠判据必须看**全量**：筛选无命中时不能把四步指引误展开成整页内容。
+  assert.match(page, /allOrdered\.length \? \([\s\S]{0,200}?<FoldSection/, '有来源时必须走折叠分支');
   // 没有来源时（单源降级）它就是整页内容，不能折叠
   assert.match(page, /\) : \(\s*<>[\s\S]{0,120}?新增一个来源，四步/, '降级态四步必须展开');
-  // 折叠用原生 details：键盘可达、无 JS 状态
-  assert.match(css, /\.sources-guide-fold > summary\.sources-guide-title:focus-visible/);
+  // 折叠仍走原生 details（FoldSection 组件内部渲染），focus 环由单源样式承担
+  // 折叠头（含 focus 环）2026-12-02 收进单源样式 polish.css（sources.css 只留四步副句字阶）。
+  const polish = stripComments(readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8'));
+  assert.match(polish, /\.infra-fold > summary\.infra-fold-summary::before/);
+  assert.ok(polish.includes('summary.infra-fold-summary') && polish.includes(':focus-visible'));
 });
 
 test('两列底部对齐：左列必须 stretch，指引不再贴列底造空洞', () => {
@@ -1621,9 +1639,12 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   const page = stripComments(readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8'));
 
   test('服务配置页有 403 → 权限态判定，且两个加载器都用它', () => {
-    assert.match(page, /const isPermissionDenied = \(error: unknown\): boolean =>/, '缺少 403 判定函数');
-    assert.match(page, /access is denied/i, '必须兼容宿主把 AccessDenied 包成 HTTP 200 + code 500 的情形（quotehub 实测）');
-    assert.match(page, /httpStatus === 403/, '403 判定必须基于 httpStatus');
+    // 2026-12-02：403/404 判定收进 features/apiError（与接入治理同源），页面必须消费单源；
+    // 判定语义（403 状态码 + 200 包装报文）由 sharedFeatureSingletons 契约另测。
+    assert.match(page, /import \{ isFeatureDisabled, isPermissionDenied \} from '\.\.\/features\/apiError'/, '未消费共享 403/404 判定');
+    const apiError = stripComments(readFileSync(join(here, '..', 'src', 'features', 'apiError.ts'), 'utf8'));
+    assert.match(apiError, /httpStatus === 403/, '403 判定必须基于 httpStatus');
+    assert.match(apiError, /access is denied/i, '必须兼容宿主把 AccessDenied 包成 HTTP 200 + code 500 的情形（quotehub 实测）');
     const uses = page.match(/setNamespacesDenied\(isPermissionDenied\(error\)\)/g) || [];
     const entryUses = page.match(/setEntriesDenied\(isPermissionDenied\(error\)\)/g) || [];
     assert.equal(uses.length, 1, '命名空间加载器必须把 403 落到独立状态');
@@ -1656,8 +1677,10 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   const page = stripComments(readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8'));
 
   test('服务配置页把 404 识别为「宿主未启用」并给出开关名', () => {
-    assert.match(page, /const isFeatureDisabled = \(error: unknown\): boolean =>/, '缺少 404 判定');
-    assert.match(page, /httpStatus === 404/, '404 判定必须基于 httpStatus');
+    // 2026-12-02：404 判定同源收进 features/apiError（页面只 import + 给文案）。
+    assert.match(page, /import \{ isFeatureDisabled, isPermissionDenied \} from '\.\.\/features\/apiError'/, '未消费共享 404 判定');
+    const apiError = stripComments(readFileSync(join(here, '..', 'src', 'features', 'apiError.ts'), 'utf8'));
+    assert.match(apiError, /httpStatus === 404/, '404 判定必须基于 httpStatus');
     assert.equal((page.match(/setNamespacesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,
       '命名空间加载器必须把 404 落到独立状态');
     assert.equal((page.match(/setEntriesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,

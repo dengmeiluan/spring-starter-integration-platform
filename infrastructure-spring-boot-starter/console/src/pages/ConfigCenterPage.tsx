@@ -1,9 +1,15 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
-import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { InlineSearch } from '../components/InlineSearch';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
+import { PaletteExpandButton, PALETTE_LIST_MAX_COLLAPSED, PALETTE_LIST_MAX_EXPANDED } from '../components/console/PaletteExpandButton';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
+import { Alert, Button, Dropdown, Input, Menu, Select, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
+import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
+import { exportDateStamp, formatEpochMillis } from '../utils/datetime.ts';
+import { isFeatureDisabled, isPermissionDenied } from '../features/apiError';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
 // 2026-11-21 K2F：写路径编辑抽屉（草稿→对比→校验门→受控发布）。读路径查看器
@@ -34,14 +40,15 @@ import { ConnectionPageMasthead } from '../features/connections/ConnectionPageCh
 // 2026-11-22 xns/⌘K 行 ns 环境语义色：判据与 EnvTag 同源（白名单之外一律生产）
 import { isProductionEnvironment } from '../features/connections/connectionCapabilities';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
+import { useTableViewportHeight } from '../hooks/useTableViewportHeight';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
-import { SortCaret } from '../components/console/tableKit';
-import { yieldResizeWidths } from '../utils/columnResizeYield';
-import { sortHeaderLabel } from '../components/console/tableSort';
-import { beginDragResize } from '../utils/beginDragResize';
-import { handleResizeKeydown } from '../utils/resizeKeydown';
+import { EmptyState } from '../components/EmptyState';
+import { consoleSortColumnProps } from '../components/console/tableKit';
+import { usePanelSplitWidth } from '../features/usePanelSplitWidth';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { copyWithManualFallback, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
@@ -58,7 +65,7 @@ import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromC
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
-  ariaSortOf,
+  isConfigCenterSortField,
   nextListSort,
   type ConfigCenterListSort,
   type ConfigCenterSortField,
@@ -78,7 +85,7 @@ import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { paletteScore } from '../utils/paletteScore';
 // 长标识软断行（2026-11-19 对标 ES DotKey #12）：dataId 按 [._-] 分段插 <wbr>，
 // 断点落在自然分隔符后——不再 anywhere 词中撕裂（onsho/re-user，用户实报）。
-import { softBreakPoints } from '../features/config-center/softBreak';
+import { SoftBreakText } from '../components/SoftBreakText';
 // 列表导出 CSV（2026-11-19，斥候B缺口「导出缺位」第一刀）：CSV 文本组装在纯函数里（有单测），
 // 下载与 BOM 复用 tableExport.downloadText，通知走 NoticeHost 的 notify（单源 toast）。
 import { entriesToCsv, xnsGroupsToCsv } from '../features/config-center/listExport';
@@ -90,9 +97,11 @@ import { notify } from '../components/NoticeHost';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { SplitterHandle } from '../components/SplitterHandle';
-import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
+import { ConsoleTableSurface, type ConsoleTableColumn } from '../components/table/ConsoleTable';
+import { ReadoutCell } from '../components/ReadoutCell';
 // 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
 import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
+import { rowInteractionProps } from '../features/table-align/rowInteraction';
 // 2026-11-21 波9 W-F2b：单文件对比的右侧环境默认值统一走 suggestRightNamespace
 //（相邻环境推断，纯函数有单测）——此前本页自写一份「第一个其它命名空间」，
 // 与 GroupDiffDrawer 两套推断各猜各的（openDiff 早期版本就是这么错的，见该函数注释）。
@@ -115,30 +124,6 @@ import {
  * 加载中给骨架；失败给「未加载 + 重试」；真空给引导。**「没拿到」绝不能显示成「没有」。**
  */
 /**
- * 失败原因三分：403=没权限、404=宿主没开这个功能、其余=网络/服务异常。
- *
- * 三者处置完全不同，混成一句「请求失败（网络或服务异常）」就会把人带偏：
- * - 403：找管理员授权 `infra:config:view`；
- * - 404：宿主配置没开 `infrastructure.config-center.enabled=true`（该键缺省 false，
- *   控制器根本不会注册）——重试与授权都无用，得改宿主配置；
- * - 其余：真网络/服务问题，重试有意义。
- */
-const isPermissionDenied = (error: unknown): boolean => {
-  const e = error as { httpStatus?: number; message?: string; domainCode?: unknown } | null;
-  if (e?.httpStatus === 403) {
-    return true;
-  }
-  // 宿主包装差异（2026-11-17 生产实测 quotehub）：Spring Security 的 AccessDenied
-  // 被全局异常处理包成 **HTTP 200 + {"code":500,"message":"Access is denied"}**，
-  // 于是 httpStatus 是 200、拿不到 403。只按状态码分流会把「没权限」又显示成网络异常，
-  // 所以再认一层报文：Access is denied / 无权限 / 禁止 / forbidden。
-  return /access is denied|无权限|没有权限|禁止访问|forbidden/i.test(String(e?.message ?? ''));
-};
-
-const isFeatureDisabled = (error: unknown): boolean =>
-  (error as { httpStatus?: number } | null)?.httpStatus === 404;
-
-/**
  * 分组下拉的「全部分组」哨兵值：真实 Nacos group 名不含空格与括号，
  * 用带空格的中文串做值天然不撞名（选它 = setActiveGroup(null)，清空分组过滤）。
  */
@@ -147,26 +132,6 @@ const GROUP_ALL_VALUE = '全部分组';
 /* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = readConfigCenterUrlState
    认的 cc-* 六键（ns/group/kw/mode/sort/order），键集漂移由 usePageUrlParamSync.test.ts 契约钉住。 */
 const CONFIG_CENTER_URL_KEYS = ['cc-ns', 'cc-group', 'cc-kw', 'cc-mode', 'cc-sort', 'cc-order'];
-
-/**
- * 排序列头按钮的基样式：列头的排版写在 .config-center-list-head 容器上（span 直接继承），
- * button 自带 UA 底色/边框/字体，必须归零才能融进列头（样式文件不在本次改动范围，
- * 对齐本页 chips 用内联样式的既有先例）。
- */
-const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'baseline',
-  gap: 4,
-  background: 'transparent',
-  border: 0,
-  padding: 0,
-  color: 'inherit',
-  font: 'inherit',
-  letterSpacing: 'inherit',
-  textTransform: 'inherit',
-  whiteSpace: 'nowrap',
-  cursor: 'pointer',
-};
 
 /*
  * 2026-11-21 K12（用户令「列表无法拉伸布局调整」主列表收尾）：右侧主列表列宽拖拽。
@@ -177,58 +142,44 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
  * 三条定轨变宽时它吸收余量，不设柄。常量在模块层的原因同 AUDIT_COL_*
  * （useCallback 依赖数组不吃每次渲染重建的字面量）。
  */
-const CC_COL_COUNT = 4;
-/* 2026-12-01：对比列 84→100（真机 1440 下「环境对比」被裁半个字）；format 轨 160→190
-   （PROPERTIES 胶囊 104 + public 签 56），分组 160→150、最近变更 150→132 抵平。 */
-const CC_COL_DEFAULT_WIDTHS = [150, 190, 132, 100];
-const CC_COL_MIN_WIDTH = 96;
-const CC_COL_MAX_WIDTH = 480;
-const clampCcColWidth = (width: number) =>
-  Math.min(CC_COL_MAX_WIDTH, Math.max(CC_COL_MIN_WIDTH, Math.round(width)));
-
-/*
- * 2026-11-26 用户实报「表格往右拉、内容往左压」：持久化的拖拽列宽只按 96–480 钳制，
- * 不看容器实宽——三条定轨一旦超过列表容器，首轨（数据文件，minmax(0,1fr)）被压到
- * 0px、列表出现横向滚动条，右缘「与环境对比」被拖出视野。修法：定轨总宽按容器
- * 实测预算再钳一次（首轨保底 CC_FIRST_TRACK_MIN），拖拽/键盘也只能拖到预算内。
- */
-const CC_FIRST_TRACK_MIN = 200;
-const CC_ROW_GAPS = 12 * 4;
-const CC_ROW_PADDING_X = 10 * 2;
-const ccTracksBudget = (listWidth: number) =>
-  Math.max(
-    CC_COL_MIN_WIDTH * CC_COL_COUNT,
-    Math.floor(listWidth) - CC_ROW_GAPS - CC_ROW_PADDING_X - CC_FIRST_TRACK_MIN,
-  );
-/** 按相对余量等比削到预算内（保留各轨相对宽窄，最低 96）。 */
-const fitCcColWidths = (widths: number[], budget: number): number[] => {
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  if (total <= budget) {
-    return widths;
-  }
-  const capacity = widths.reduce((sum, width) => sum + (width - CC_COL_MIN_WIDTH), 0);
-  if (capacity <= 0) {
-    return widths.map(() => CC_COL_MIN_WIDTH);
-  }
-  const shrink = Math.min(1, (total - budget) / capacity);
-  return widths.map((width) => Math.max(
-    CC_COL_MIN_WIDTH,
-    Math.round(width - (width - CC_COL_MIN_WIDTH) * shrink),
-  ));
+/* 2026-12-01 收编统一引擎：主列表列宽/预算/让位全部由 ConsoleTableSurface 接管
+   （storageKey infra.configCenter.listColWidths.v2）。这里只留默认宽与行模型——
+   同一能力不再在页面里保留第二套实现。 */
+/* 收编引擎后按列 key 记默认宽：格式列吃不下「PROPERTIES」胶囊（实测截断为
+   PROPER…），给 200；最近变更常为空列（列表端点不返 mtime），收窄到 120；
+   多出的宽度由数据文件列吸收。 */
+const CC_COL_DEFAULT_WIDTHS_V2: Record<string, number> = {
+  dataId: 220,
+  group: 170,
+  format: 200,
+  lastModified: 120,
+  diff: 100,
 };
+/** 主列表行（引擎行模型）：组头行与配置行同一张表，组头用 colSpan 独占整行。 */
+type ConfigCenterListRow =
+  | { kind: 'head'; group: string; count: number; collapsed: boolean }
+  | { kind: 'entry'; entry: ConfigEntry };
 
 /**
- * 列头格包裹层（K12）：轨 2/3/4 格包一层 relative 锚，手柄（.cc-col-handle）
- * 绝对定位在格右缘（mcp-audit-col-handle 同款几何，CSS 只占一行预算）。
- * 手柄不能进排序 button（交互元素嵌套是无效 ARIA），必须与 button 平级放格内
- * ——与 McpAccessPage 审计表 columnheader>button+handle 同构。布局走内联：
- * 本页列头既有先例（SORT_HEAD_BUTTON_STYLE 头注释「样式预算，内联成形」）。
+ * 跨命名空间面板行（2026-12-02 收编引擎）：此前是一段自绘 `config-center-list`
+ * （无排序/无列宽/无表内查找），与主列表并存成第二套列表渲染。现与主列表同一张
+ * `ConsoleTableSurface`——命名空间头行 colSpan 独占，组行三轨（组名/条数/对比）。
  */
-const CC_COL_CELL_STYLE: React.CSSProperties = {
-  position: 'relative',
-  display: 'flex',
-  alignItems: 'center',
-};
+type XnsListRow =
+  | {
+      kind: 'xns-head';
+      namespaceId: string;
+      groupCount: number;
+      configCount: number;
+      collapsed: boolean;
+    }
+  | {
+      kind: 'xns-prefix';
+      namespaceId: string;
+      groupCount: number;
+      clusters: Array<{ prefix: string; rows: ConfigGroupRef[]; totalConfigs: number }>;
+    }
+  | { kind: 'xns-row'; row: ConfigGroupRef };
 
 /**
  * 主列表组头行容器（2026-11-20 组聚拢）：与 .config-center-row-wrap 同构
@@ -269,21 +220,10 @@ const GROUP_HEAD_TOGGLE_STYLE: React.CSSProperties = {
 };
 
 /**
- * 软断行文本（2026-11-19 用户热修）：分组名/命名空间值与 dataId **同一断行语言**——
- * softBreakPoints 按 [._-] 分段插 <wbr>，断点只落在自然分隔符后。
- *
- * 为什么现在补：真实环境 uat 406 文件/227 组，长组名（ta-hermes-data-coordinator-svc
- * 这类 20-30 字符）在 160px 分组轨内被浏览器按任意字符点撕裂折行，行高参差不齐
- * （用户截图红框「连对齐都没做到」）。mock 只有 3 组从未暴露。
- * 主列表 dataId 那处保持既有内联写法不动（契约测试钉住 softBreakPoints(entry.dataId) 字样）。
+ * 软断行渲染统一走 features/config-center/SoftBreakText（单一实现）：
+ * 分组名/命名空间值与 dataId 同一断行语言，断点只落在 [._-] 后。
+ * 背景：真实环境 uat 406 文件/227 组，长组名在 160px 分组轨内被按字符撕裂折行。
  */
-const SoftBreakText = ({ text }: { text: string }) => (
-  <>
-    {softBreakPoints(text).map((part, partIndex) => (
-      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-    ))}
-  </>
-);
 
 export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
@@ -304,6 +244,14 @@ export default function ConfigCenterPage() {
   const [fromBannerDismissed, setFromBannerDismissed] = useState(false);
   // 2026-11-21 K2F：写路径入口权限（行右键「编辑内容」的菜单项门）。
   const canWriteConfig = useAuthStore((state) => state.permissions.includes('infra:config:write'));
+  /*
+   * 2026-12-02 窄档减列（对齐旧自绘网格的 390 设计）：收编引擎后行是单行 tr，
+   * 旧「行内两行堆叠 + group 隐藏」的窄档语言已失效，390 实测 dataId 被压到 84px。
+   * 窄档让「分组 / 最近变更」两列退场（信息仍在抽屉与组头），dataId 拿到可读宽度；
+   * 对比列保留（行级动作可达）。组头 colSpan 随列数收窄。
+   */
+  const narrowConfigList = useMediaQuery('(max-width: 1024px)');
+  const listColSpan = narrowConfigList ? 3 : 5;
   const sessionToken = useAuthStore((state) => state.token);
   /*
    * 2026-11-21 K2F：编辑抽屉态。target 每次打开都是新对象（编辑抽屉的 open effect
@@ -323,13 +271,8 @@ export default function ConfigCenterPage() {
   //   · 拖右缘调宽（双击恢复 240），宽度记忆进 localStorage
   //   · 一键收起/展开，状态同样记忆（与「收起概览」同一套偏好键纪律）
   const RAIL_DEFAULT_WIDTH = 240;
-  const [railWidth, setRailWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.config.railWidth.v1'));
-      return Number.isFinite(raw) && raw >= 160 && raw <= 520 ? Math.round(raw) : RAIL_DEFAULT_WIDTH;
-    } catch {
-      return RAIL_DEFAULT_WIDTH;
-    }
+  const { width: railWidth, setWidth: setRailWidth, startResize: startRailResize, onHandleKeyDown: onRailHandleKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.config.railWidth.v1', defaultWidth: RAIL_DEFAULT_WIDTH, minWidth: 160, maxWidth: 520, step: 8, shiftStep: 24,
   });
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
     try {
@@ -340,105 +283,12 @@ export default function ConfigCenterPage() {
   });
   useEffect(() => {
     try {
-      window.localStorage.setItem('infra.config.railWidth.v1', String(railWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [railWidth]);
-  useEffect(() => {
-    try {
       window.localStorage.setItem('infra.config.railCollapsed.v1', railCollapsed ? '1' : '0');
     } catch { /* 隐私模式：忽略 */ }
   }, [railCollapsed]);
-  const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: railWidth,
-      minWidth: 160,
-      maxWidth: 520,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setRailWidth(width),
-    });
-  }, [railWidth]);
-  /*
-   * K12 主列表列宽（轨 2/3/4）：整组存 infra.config.colWidths.v1（数组 [分组轨, 格式轨, 对比钮]）。
-   * 读回逐项过钳制——老载荷越界（钳制范围改过）就地拉回界内而不是丢弃整组
-   * （与 infra.mcp.auditColWidths.v1 同裁决）；缺列 / 非有限数 / 解析失败回落默认整组。
-   */
-  const [ccColWidths, setCcColWidths] = useState<number[]>(() => {
-    try {
-      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.config.colWidths.v1') ?? 'null');
-      if (Array.isArray(raw) && raw.length === CC_COL_COUNT && raw.every((item) => Number.isFinite(item))) {
-        return (raw as number[]).map(clampCcColWidth);
-      }
-    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
-    return [...CC_COL_DEFAULT_WIDTHS];
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.config.colWidths.v1', JSON.stringify(ccColWidths));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [ccColWidths]);
-  const setCcColWidth = useCallback((index: number, width: number) => {
-    // 2026-11-27 右侧让位（yieldResizeWidths）：向右拖只压右侧邻列，左侧「数据文件」弹性轨
-    // 不再被预算 fit 压扁（用户实报「拖分组，左边被挤」）。函数式更新保持 mousemove 闭包安全。
-    setCcColWidths((current) => yieldResizeWidths(
-      current.map((value, i) => ({ key: String(i), width: value, min: CC_COL_MIN_WIDTH, max: CC_COL_MAX_WIDTH })),
-      index,
-      width,
-    ).map((column) => Math.round(column.width)));
-  }, []);
-  /*
-   * 列表容器实测宽度 → 定轨预算（显示期钳制，不改写用户偏好）。
-   * 首帧 layout 前量一次；之后随容器 resize（左树收展/窗口缩放/iframe 宽度变化）
-   * 重新计算：渲染宽度 = fit(偏好, 预算)，保证定轨总宽 + 首轨保底 + gap/padding
-   * 永不超过列表面宽 → 无横向滚动，首轨不被压成 0。放宽窗口后偏好原样恢复。
-   */
-  const ccListRef = useRef<HTMLElement | null>(null);
-  const [ccBudget, setCcBudget] = useState<number>(Number.POSITIVE_INFINITY);
-  useLayoutEffect(() => {
-    const el = ccListRef.current;
-    if (!el) {
-      return undefined;
-    }
-    const applyBudget = () => setCcBudget(ccTracksBudget(el.clientWidth));
-    applyBudget();
-    if (typeof ResizeObserver === 'undefined') {
-      return undefined;
-    }
-    const observer = new ResizeObserver(applyBudget);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const ccRenderedWidths = useMemo(
-    () => fitCcColWidths(ccColWidths, ccBudget), [ccColWidths, ccBudget]);
-  /** 单轨动态上限：预算减去其余定轨（且不越过 480 的全局上限）。 */
-  const ccColMaxFor = useCallback((index: number) => {
-    const others = ccRenderedWidths.reduce(
-      (sum, width, i) => (i === index ? sum : sum + width), 0);
-    const budget = Number.isFinite(ccBudget) ? ccBudget : Number.POSITIVE_INFINITY;
-    return Math.max(CC_COL_MIN_WIDTH, Math.min(
-      CC_COL_MAX_WIDTH, Math.floor(budget - others)));
-  }, [ccRenderedWidths, ccBudget]);
-  const startCcColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 统一拖拽机制（beginColumnDrag）：向右拖 = 加宽（同向惯例），
-    // 拖拽期 col-resize 光标 + 禁选与 antd 表族一致；精确钳制仍在 setCcColWidth。
-    beginDragResize(event, {
-      startWidth: ccRenderedWidths[index],
-      maxWidth: ccColMaxFor(index),
-      onChange: (width) => setCcColWidth(index, width),
-    });
-  }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
-  const onCcColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）；上限仍按当前列预算。
-    handleResizeKeydown(event, {
-      currentWidth: ccRenderedWidths[index],
-      defaultWidth: CC_COL_DEFAULT_WIDTHS[index],
-      step: 8,
-      shiftStep: 24,
-      maxWidth: ccColMaxFor(index),
-      onChange: (width) => setCcColWidth(index, width),
-    });
-  }, [ccRenderedWidths, ccColMaxFor, setCcColWidth]);
+  /* 2026-12-01 收编统一引擎：主列表列宽/列宽拖拽/键盘调宽全部由 ConsoleTableSurface
+     接管（storageKey infra.configCenter.listColWidths.v2，右侧让位与键盘 ←/→ 同一实现）。
+     页面不再持有 ccColWidths / ccBudget / 手柄——同一能力只留一套代码。 */
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
@@ -488,6 +338,13 @@ export default function ConfigCenterPage() {
     const environment = namespaces.find((item) => item.namespaceId === namespaceId)?.environment;
     return isProductionEnvironment(environment) ? { color: 'var(--qh-warning)', fontWeight: 600 } : {};
   }, [namespaces]);
+  /**
+   * chips 选中态（2026-12-02 xns 面板收编）：`.config-center-kw-group-chip` 自身是
+   * 「柔底小签」常态样式，没有 aria-pressed 的视觉差异——选中只加字重+主色，零新 CSS。
+   */
+  const chipStateStyle = (selected: boolean): React.CSSProperties => (
+    selected ? { fontWeight: 600, color: 'var(--qh-primary)' } : {}
+  );
   const activeNamespaceIsPublic = useMemo(
     () => activeNamespace !== null
       && isPublicNamespaceShape(activeNamespace.namespaceId, activeNamespace.namespaceName),
@@ -919,7 +776,11 @@ export default function ConfigCenterPage() {
     setNamespacesDenied(false);
     setNamespacesDisabled(false);
     listConfigNamespaces()
-      .then((list) => {
+      .then((payload) => {
+        /* 2026-12-01 容错：服务端/代理层不返回数组（data 为 null 或对象）时，
+           下游 `namespaces.find(...)` 会整片崩到根。归一后再走正常渲染路径——
+           空数组 → 「暂无命名空间」空态，比 Suspense 白屏诚实。 */
+        const list = Array.isArray(payload) ? payload : [];
         setNamespaces(list);
         setActiveNamespaceId((current) => (
           // 记住的位置优先，但必须**仍在可见列表里**（权限被回收/登记被移除时旧值失效，
@@ -1414,6 +1275,59 @@ export default function ConfigCenterPage() {
    * <p>挂在**容器**上而不是每个按钮上：两棵树共用一个处理器，新增树项不必记得接线；
    * 索引计算在纯函数 `nextTreeIndex` 里，边界（单项/空表/无关按键/越界）都有单测。
    */
+  /**
+   * 组头单元格内容（2026-12-01 收编引擎）：组头行用 colSpan=5 独占整行，
+   * 组头自身的 ▸/▾ 折叠、整组对比、环境矩阵、右键分组菜单都收敛在这一处。
+   */
+  const renderGroupHeadCell = (row: { group: string; count: number; collapsed: boolean }) => (
+    <Dropdown trigger={['contextMenu']} menu={groupContextMenu(row.group)}>
+      <div className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
+        <button
+          type="button"
+          className="config-center-group-head-toggle"
+          aria-expanded={!row.collapsed}
+          onClick={(event) => { event.stopPropagation(); toggleGroupCollapse(row.group); }}
+          title={`${row.group}：${row.count} 条配置，点击${row.collapsed ? '展开' : '收起'}该组`}
+          style={GROUP_HEAD_TOGGLE_STYLE}
+        >
+          <span aria-hidden="true">{row.collapsed ? '▸' : '▾'}</span>
+          <span title={row.group}><SoftBreakText text={row.group} /></span>
+          <span style={{ fontWeight: 400, opacity: 0.7 }}>{row.count} 条</span>
+        </button>
+        <button
+          type="button"
+          className="config-center-row-diff"
+          disabled={namespaces.length < 2}
+          onClick={(event) => {
+            event.stopPropagation();
+            setGroupDiffGroup(row.group);
+            setGroupDiffOpen(true);
+          }}
+          title={namespaces.length < 2
+            ? '命名空间不足 2 个，没有可对比的对端'
+            : `整组对比 ${row.group} 与另一命名空间`}
+        >
+          整组对比…
+        </button>
+        <button
+          type="button"
+          className="config-center-row-diff"
+          disabled={namespaces.length < 2}
+          onClick={(event) => {
+            event.stopPropagation();
+            setEnvMatrixGroup(row.group);
+            setEnvMatrixOpen(true);
+          }}
+          title={namespaces.length < 2
+            ? '命名空间不足 2 个，没有可矩阵化的对端'
+            : `组 × 环境矩阵 ${row.group}（当前命名空间为基准列）`}
+        >
+          环境矩阵…
+        </button>
+      </div>
+    </Dropdown>
+  );
+
   const handleRovingKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     /*
      * 泛化为「容器 + 选择器」：树与列表共用一个处理器。
@@ -1523,6 +1437,168 @@ export default function ConfigCenterPage() {
       }
     },
   }), [copyToClipboard, groupShareLink, namespaces.length, canWriteConfig, openCloneGroup]);
+  /**
+   * 配置行右键菜单（2026-12-01 随主列表收编统一引擎）：原内联在行内 Dropdown 里，
+   * 迁到表格引擎后行渲染由 column.render 产出，菜单构造收敛成这一个工厂——两条
+   * 渲染路径（组头/配置行）共用，不许再复制第二份。
+   */
+  const configRowMenu = (entry: ConfigEntry): MenuProps => ({
+                        items: [
+                          /*
+                           * 2026-11-21 K2F 五→八项：「编辑内容」（写路径入口，权限门
+                           * infra:config:write——无权限不渲染该项，与 PermissionButton
+                           * 「无权限返回 null」同语义）+「用 MCP 查询」（连接中心右键
+                           * open-mcp 项同款跳转形态）+「全环境查此 Data ID」（写侧闭环：
+                           * 单条多环境总览——逐环境 get 汇总「有无/是否一致/md5」）。
+                           * 红线（2026-11-21 用户令）：当前命名空间是 public 时
+                           * 「编辑内容」置灰 + tooltip 说明——服务端无条件拒写
+                           * （PUBLIC_WRITE_FORBIDDEN），入口先亮后拒只会让人白改一稿。
+                           * 2026-11-21 R168：生产档同判——与页头「新建配置」按钮（本页
+                           * ~1750 行）同一判据两处互指，红线不该一个入口置灰、另一个
+                           * 入口亮着靠抽屉内 precheck+403 兜底。开关真值前端取不到，
+                           * 文案走「默认禁止 + 联系管理员开启」诚实口径（writePrecheckNotice
+                           * 同口径），置灰只是预判，非终审。
+                           */
+                          ...(canWriteConfig ? [{
+                            key: 'edit-content',
+                            label: <span title={activeNamespaceIsPublic
+                              ? 'public 命名空间严格禁止写入（服务端无条件拒绝发布，无任何开关可放行）'
+                              : activeNamespaceIsProduction
+                                ? '生产命名空间默认禁止写入，如需发布请联系管理员开启 allow-publish-production 开关（开关状态前端不可见，以实际为准）'
+                                : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
+                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
+                          }] : []),
+                          /*
+                           * 2026-11-21 波10 W-F3·受控删除入口（后端 POST /delete，契约 W-J1）。
+                           * 红线置灰判据与「编辑内容」同款两处互指（R168 同裁决：同一条红线
+                           * 不允许两种入口强度）——差异只在人话里的动作与开关名：删除的独立
+                           * 开关是 allow-delete-production（与 allow-publish-production 分立，
+                           * 后端两道独立配置）。danger 红档（不可逆动作的既有档位语言）。
+                           * 点开先过确认弹窗（坐标+md5 短码+可恢复提示+expectedMd5 防误删），
+                           * 不是点了就删。
+                           */
+                          ...(canWriteConfig ? [{
+                            key: 'delete-config',
+                            danger: true,
+                            label: <span title={activeNamespaceIsPublic
+                              ? 'public 命名空间严格禁止写入——删除同样被服务端无条件拒绝，无任何开关可放行'
+                              : activeNamespaceIsProduction
+                                ? '生产命名空间默认禁止删除，如需删除请联系管理员开启 allow-delete-production 开关（开关状态前端不可见，以实际为准）'
+                                : '删除该配置（先过确认弹窗；携带当前 md5 乐观锁，被他人变更会拒绝）'}>删除配置</span>,
+                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
+                          }] : []),
+                          /*
+                           * 2026-11-21 波9 W-F2b·蓝本新建（P1）：以当前配置原文为草稿，
+                           * 在**目标环境**走既有「新建配置」通道（CREATE 哨兵）。目标在
+                           * 子菜单里选（其它 ns 列表，排除当前）；红线两档置灰与页头
+                           * 「新建配置」同一判据（红线不容两种入口强度）：public 目标
+                           * 无条件拒写、生产目标默认禁（开关真值前端取不到，以实际为准）。
+                           * 没有可选目标（命名空间不足 2）时整项不渲染——灰壳子菜单
+                           * 只会误导。seed 的重新 fetch 红线见 openBlueprintCreate
+                           * 头注释——菜单只发坐标，绝不经手显示层内容。
+                           */
+                          ...(canWriteConfig && namespaces.length > 1 ? [{
+                            key: 'blueprint',
+                            label: '以此为蓝本 → 其它环境新建',
+                            children: namespaces
+                              .filter((item) => item.namespaceId !== activeNamespaceId)
+                              .map((item) => ({
+                                key: `blueprint:${item.namespaceId}`,
+                                label: <span title={isPublicNamespaceShape(item.namespaceId, item.namespaceName)
+                                  ? 'public 环境禁止写入（服务端无条件拒绝）'
+                                  : (item.environment ?? '').trim().toLowerCase() === 'prod'
+                                    ? '生产环境默认禁写（allow-publish-production 宿主决策，以实际为准）'
+                                    : `以当前原文为草稿在 ${item.namespaceId} 新建同坐标配置`}>
+                                  {item.namespaceId}{item.environment ? `（${item.environment}）` : ''}
+                                </span>,
+                                disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
+                                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
+                              })),
+                          }] : []),
+                          { key: 'copy-dataid', label: '复制 Data ID' },
+                          { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
+                          { key: 'copy-link', label: '复制该配置链接' },
+                          { key: 'find-connections', label: '在连接中心查此 Data ID' },
+                          { key: 'find-resources', label: '在资源中心检索此 Data ID' },
+                          // 2026-11-22 配置→资源反查（结构化）：与「在资源中心检索」
+                          // （q=dataId 子串的近似路）不同，本项打开查看抽屉并直接激活
+                          // 「引用资源」面板——服务端按 dataId 精确匹配反查资源目录
+                          // 位置行（GET /referencing-resources），命中即真实引用事实。
+                          { key: 'find-referencing-resources', label: '查引用资源（哪些资源位置在用）' },
+                          { key: 'env-overview', label: '全环境查此 Data ID', disabled: namespaces.length < 2 },
+                          { key: 'query-mcp', label: '用 MCP 查询' },
+                        ],
+                        onClick: ({ key, domEvent }) => {
+                          domEvent.stopPropagation();
+                          if (key.startsWith('blueprint:')) {
+                            // 蓝本新建：子菜单 key 携带目标 ns（blueprint:<nsId>）——
+                            // 原文重新 fetch 的红线与失败不打开的裁决在 openBlueprintCreate。
+                            void openBlueprintCreate(entry, key.slice('blueprint:'.length));
+                          } else if (key === 'edit-content') {
+                            openEditConfig(entry);
+                          } else if (key === 'delete-config') {
+                            // 删除确认弹窗：entry 快照进 deleteTarget（expectedMd5 取
+                            // 打开那一刻的列表 md5），执行与文案在 doDeleteEntry。
+                            setDeleteTarget(entry);
+                            setDeleteOpen(true);
+                          } else if (key === 'env-overview') {
+                            setEnvOverviewTarget({ group: entry.group, dataId: entry.dataId });
+                            setEnvOverviewOpen(true);
+                          } else if (key === 'copy-dataid') {
+                            copyToClipboard(entry.dataId, `已复制 Data ID：${entry.dataId}`);
+                          } else if (key === 'copy-coord') {
+                            copyToClipboard(
+                              configHitPath({
+                                namespaceId: activeNamespaceId ?? '',
+                                group: entry.group,
+                                dataId: entry.dataId,
+                              }),
+                              '已复制三段坐标（命名空间/分组/Data ID）',
+                            );
+                          } else if (key === 'copy-link') {
+                            copyToClipboard(entryShareLink(entry), '已复制该配置的链接');
+                          } else if (key === 'find-connections') {
+                            goConnectionsFromConfigCenter(entry.dataId, navigateConsoleRoute);
+                          } else if (key === 'find-resources') {
+                            goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
+                          } else if (key === 'find-referencing-resources') {
+                            // 查引用资源：打开查看抽屉并直达「引用资源」面板（openConfig
+                            // 内部清空请求后这里再置位——同一批处理里后写覆盖先写）。
+                            openConfig(entry);
+                            setDrawerPanelRequest('referencing-resources');
+                          } else if (key === 'query-mcp') {
+                            /*
+                             * 2026-11-21 R161 收口·R164 移交件：此前裸拼
+                             * '/mcp?mcp-tool=infra_config_center' 只选工具不带参——用户
+                             * 到落点还得手抄 dataId。升级 buildMcpQueryUrl 预填
+                             * {dataId}（接收端 consumeMcpDeepLink 落进 02 重放框，
+                             * get 动作按 dataId 单查，参数名与工具 schema 一致）；
+                             * 跳转走 postMessage 双轨 + navigate 兜底（IAB 嵌入下
+                             * iframe shim 跳转 query 会丢，只走 navigate 预填就白带）。
+                             */
+                            const mcpUrl = buildMcpQueryUrl('infra_config_center', { dataId: entry.dataId });
+                            postCrossModuleNavToHost(mcpUrl);
+                            navigateConsoleRoute(mcpUrl);
+                          }
+                        },
+  });
+
+  /**
+   * 配置行右键菜单的受控定位态（2026-12-01 收编引擎）：表格行不再是 Dropdown 的
+   * 包裹元素（一行横跨五个 td），改为 onRow 记坐标后在这里渲染一份 Menu——
+   * 菜单内容仍是同一个 configRowMenu 工厂，不新开第二套。
+   */
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; entry: ConfigEntry } | null>(null);
+  useEffect(() => {
+    if (!rowMenu) return undefined;
+    const close = () => setRowMenu(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [rowMenu]);
   /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（initialView/keyword/
      listSort/xnsMode 四处 useState 初值里的 readConfigCenterUrlState）只消费首挂载那一次，
      切 tab 后页面常驻不重挂——连接中心行内「查看配置」跳 cc-* 三键进来时定位全丢。这里
@@ -1674,8 +1750,7 @@ export default function ConfigCenterPage() {
       : nsGroup.rows;
   }), [xnsGroups, xnsPrefixFilter]);
   /** 折叠的命名空间集合（默认全展开）。 */
-  const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);
-  /*
+  const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);  /*
    * 2026-11-19：Ctrl/⌘+K 快速跳转到分组。连接中心与资源中心都有命令面板，配置中心没有——
    * 而这里恰恰最容易"在 741 个分组里找不到"。这里用轻量实现：打开时拉一次服务端 group 索引
    * （已有 60s TTL 缓存），本地过滤，回车直达该命名空间+分组。
@@ -1684,24 +1759,10 @@ export default function ConfigCenterPage() {
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteRows, setPaletteRows] = useState<ConfigGroupRef[]>([]);
   const [paletteLoading, setPaletteLoading] = useState(false);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
-        /*
-         * R49 终审 P1-2:KeepAlive 双开守卫(连接/资源页四态判例同款)——
-         * 本页隐藏时 ⌘K 让给当前可见页(它可能挂着 PageQuickPalette)。
-         */
-        const root = document.querySelector('.infrastructure-config-center-page');
-        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  /* 2026-12-03 收编：⌘K 接线与 KeepAlive 隐藏页让出统一走 usePageHotkeys */
+  usePageHotkeys('.infrastructure-config-center-page', [
+    { key: 'k', onTrigger: () => setPaletteOpen((prev) => !prev) },
+  ]);
   useEffect(() => {
     if (!paletteOpen || paletteRows.length > 0) {
       return;
@@ -1769,9 +1830,7 @@ export default function ConfigCenterPage() {
   /* paletteRowCount 与动作段（paletteActions）一起声明在 exportListCsv 之后——
      动作依赖页面动作函数（新建/导入/导出），在那之前声明会踩 TDZ（本文件
      useCallback 渲染期立即求值的既有纪律，openContentMatch 同注记）。 */
-  const PALETTE_LIST_MAX_COLLAPSED = 320;
-  const PALETTE_LIST_MAX_EXPANDED = 960;
-  const PALETTE_EXPAND_THRESHOLD = 9;
+  /* 2026-12-03：版面常量收编到 console/PaletteExpandButton（与 PageQuickPalette 同一份）。 */
   const jumpToGroup = useCallback((row: ConfigGroupRef) => {
     setActiveNamespaceId(row.namespaceId);
     setActiveGroup(row.group);
@@ -1808,6 +1867,44 @@ export default function ConfigCenterPage() {
   const revealMore = useCallback((namespaceId: string, current: number) => {
     setXnsReveal((prev) => ({ ...prev, [namespaceId]: current + XNS_REVEAL_STEP }));
   }, []);
+  /**
+   * xns 行模型（2026-12-02 收编引擎）：命名空间头行 + 组行拍平成一张表的数据源，
+   * 折叠/前缀族/分批仍是屏幕分页（数据判定吃全量 xnsGroups，导出一致）。
+   */
+  const xnsRows = useMemo<XnsListRow[]>(() => {
+    const rows: XnsListRow[] = [];
+    for (const nsGroup of xnsGroups) {
+      const collapsed = collapsedNamespaces.includes(nsGroup.namespaceId);
+      const prefixClusters = clusterByPrefix(nsGroup.rows);
+      const activePrefix = xnsPrefixFilter[nsGroup.namespaceId] ?? null;
+      const rowsOfNamespace = activePrefix
+        ? nsGroup.rows.filter((row) => groupPrefix(row.group) === activePrefix)
+        : nsGroup.rows;
+      rows.push({
+        kind: 'xns-head',
+        namespaceId: nsGroup.namespaceId,
+        groupCount: nsGroup.rows.length,
+        configCount: nsGroup.totalConfigs,
+        collapsed,
+      });
+      if (collapsed) continue;
+      // 前缀族 chips 独立成整行（colSpan 3）：塞进组头行会把单元格高度压成单行、
+      // 内容溢出叠字（2026-12-02 实拍）。无第二族时不渲染（不给一行空 chips）。
+      if (prefixClusters.length >= 2) {
+        rows.push({
+          kind: 'xns-prefix',
+          namespaceId: nsGroup.namespaceId,
+          groupCount: nsGroup.rows.length,
+          clusters: prefixClusters,
+        });
+      }
+      const revealed = xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP;
+      for (const row of rowsOfNamespace.slice(0, revealed)) {
+        rows.push({ kind: 'xns-row', row });
+      }
+    }
+    return rows;
+  }, [xnsGroups, collapsedNamespaces, xnsPrefixFilter, xnsReveal]);
   /*
    * 2026-11-20 A2：左栏分组目录分批渲染（复用 xns 面板 XNS_REVEAL_STEP=30 范式）。
    * 生产单命名空间 239 组此前全量平铺——首屏 DOM 与滚动都是浪费，「找一组先翻过
@@ -1983,6 +2080,34 @@ export default function ConfigCenterPage() {
     () => revealListRows(visibleEntries, groupClusters, listReveal, collapsedGroups),
     [visibleEntries, groupClusters, listReveal, collapsedGroups],
   );
+  /**
+   * 主列表行模型（2026-12-01 收编统一表格引擎）：
+   * 组头行与配置行合并成一个 union 交给 ConsoleTableSurface——分组行用 onCell 的
+   * colSpan=5 独占整行，不另开一张表（另开表会让列宽记忆/排序/表内查找分成两套，
+   * 正是本次要消灭的重复）。
+   * 表内查找交引擎（findTextOf）：页面不再持有第二份 useTableFind。
+   */
+  const ccRows = useMemo<Array<
+    | { kind: 'head'; group: string; count: number; collapsed: boolean }
+    | { kind: 'entry'; entry: ConfigEntry }
+  >>(() => {
+    const out: Array<
+      | { kind: 'head'; group: string; count: number; collapsed: boolean }
+      | { kind: 'entry'; entry: ConfigEntry }
+    > = [];
+    for (const entry of revealPlan.rows) {
+      const head = revealPlan.headOfRow.get(entry) ?? null;
+      if (head) {
+        out.push({ kind: 'head', group: head.group, count: head.count, collapsed: isGroupCollapsed(head.group, collapsedGroups) });
+        if (isGroupCollapsed(head.group, collapsedGroups)) {
+          continue;
+        }
+      }
+      out.push({ kind: 'entry', entry });
+    }
+    return out;
+  }, [revealPlan, collapsedGroups]);
+
   /*
    * 无限滚动哨兵（2026-11-20 W21，用户令）：「显示更多」按钮保留（键盘/触摸与
    * 无 IntersectionObserver 环境的唯一出口），列表尾再挂哨兵自动放行下一批。
@@ -1996,6 +2121,10 @@ export default function ConfigCenterPage() {
    * 零常驻监听。
    */
   const listSentinelRef = useRef<HTMLDivElement | null>(null);
+  /* 2026-12-02（用户令「数据多要有快速定位」）：主列表表体内滚。此前表高 1677px、
+     overflow:visible，表头随整页滚走——数据一多就没有「列头常驻」的定位感。
+     量测收在共享 hook（连接/资源同源），页面只消费 scroll.y。 */
+  const listTable = useTableViewportHeight({ enabled: entries.length > 0 });
   const listSentinelArmedRef = useRef(true);
   useEffect(() => {
     listSentinelArmedRef.current = true;
@@ -2025,7 +2154,7 @@ export default function ConfigCenterPage() {
    * 列表能看就能导，无单独门。
    */
   const exportListCsv = useCallback(() => {
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = exportDateStamp();
     if (xnsMode) {
       downloadText(`config-center-xns-${stamp}.csv`, xnsGroupsToCsv(xnsExportRows), 'text/csv', { bom: true });
       notify(`已导出 ${xnsExportRows.length} 条`);
@@ -2106,46 +2235,16 @@ export default function ConfigCenterPage() {
   }, [paletteActions, paletteQuery]);
   /** 结果区总行数（展开阈值判据）：含动作段（空查询才渲染标签，行恒计入）。 */
   const paletteRowCount = (paletteQuery.trim() ? 0 : paletteRecent.length) + paletteActionMatches.length + paletteMatchRows.length;
-  /** 列头点击：无序→升→降→回默认序（循环逻辑在纯函数 nextListSort，有单测）。 */
-  const toggleListSort = useCallback((field: ConfigCenterSortField) => {
-    setListSort((current) => nextListSort(current, field));
-  }, []);
-  /** 方向箭头：当前排序列实心方向，其余列淡显 ⇅（无 CSS 预算时的可点性暗示）。 */
-  const sortArrow = (field: ConfigCenterSortField) => (
-    <SortCaret direction={listSort?.field === field ? (listSort.order === 'asc' ? 'asc' : 'desc') : null} />
-  );
-  /** 表头排序的无障碍名/title：四类表格共用 tableSort 同句法（含当前态与循环语义）。 */
-  const listSortLabel = (field: ConfigCenterSortField, name: string) => (
-    sortHeaderLabel(name, LIST_SORT_KIND[field], listSort?.field === field ? listSort.order : null)
-      + (field === 'lastModified' ? '；数据面没给时间的行恒排最后' : '')
-  );
-  /*
-   * K12：三轨宽度 → CSS 变量挂主列表滚动容器（列头/行/组头/对比钮全在其内，
-   * 行四轨与 wrap 尾轨的 flex-basis 都从这里取值）。inline 优先级高于轨道声明里
-   * var() 的回退默认，拖拽值才能盖过默认（mcp auditColStyle 同款）；挂主列表而
-   * 不挂更外层，是让 xns/⌘K 面板的行保持 CSS 回退默认，不吃主列表的拖拽值。
-   */
-  const ccColStyle = {
-    /* 下发渲染宽度（偏好按容器预算 fit 后的值），偏好本身仍在 ccColWidths 里持久化。 */
-    '--cc-col-w-2': `${ccRenderedWidths[0]}px`,
-    '--cc-col-w-3': `${ccRenderedWidths[1]}px`,
-    '--cc-col-w-5': `${ccRenderedWidths[2]}px`,
-    '--cc-col-w-4': `${ccRenderedWidths[3]}px`,
-  } as React.CSSProperties;
-  /** 列头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
-  const ccColHandle = (index: number, label: string) => (
-    <ColumnResizeHandle
-      className="cc-col-handle"
-      label={label}
-      width={ccColWidths[index]}
-      min={CC_COL_MIN_WIDTH}
-      max={CC_COL_MAX_WIDTH}
-      defaultWidth={CC_COL_DEFAULT_WIDTHS[index]}
-      onMouseDown={(event) => startCcColResize(event, index)}
-      onDoubleClick={() => setCcColWidth(index, CC_COL_DEFAULT_WIDTHS[index])}
-      onKeyDown={(event) => onCcColHandleKeyDown(event, index)}
-    />
-  );
+  /** 排序列表头属性：caret/三态/tooltip 全部由 tableKit 单源产出（宿主不再各写一份）。 */
+  const sortProps = (field: ConfigCenterSortField, label: string) => ({
+    title: label,
+    ...consoleSortColumnProps({
+      kind: LIST_SORT_KIND[field],
+      current: listSort?.field === field ? listSort.order : null,
+      label,
+      note: field === 'lastModified' ? '数据面没给时间的行恒排最后' : undefined,
+    }),
+  });
 
     /*
    * 2026-11-19：抽屉内上一条/下一条。位置按「当前列表顺序」计算，
@@ -2387,22 +2486,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         {/* 收起时只藏数字格，**保留右侧筛选/刷新**——把搜索框一起藏掉等于让人没法检索。 */}
         {overviewCollapsed ? null : (
           <>
-            <div className="config-center-readout-cell">
-              <span className="config-center-readout-value">{namespaces.length}</span>
-              <span className="config-center-readout-label">命名空间</span>
-            </div>
-            <div className="config-center-readout-cell">
-              <span className="config-center-readout-value">{entries.length}</span>
-              <span className="config-center-readout-label">配置文件</span>
-            </div>
-            <div className="config-center-readout-cell">
-              <span className="config-center-readout-value">{groups.length}</span>
-              <span className="config-center-readout-label">分组</span>
-            </div>
-            <div className="config-center-readout-cell config-center-readout-scope">
-              <span className="config-center-readout-value">{scopeIsAll ? '全部' : '登记'}</span>
-              <span className="config-center-readout-label">当前范围</span>
-            </div>
+            {/* 2026-12-02 收编：读数格走 components/ReadoutCell（与连接/MCP 同一原语）。
+                「当前范围」是词语型读数（全部/登记），textual 降一档——此前它在本页单独
+                压字号，另两页没有这条能力，正是「同类读数各页不同」的漂移源。 */}
+            <ReadoutCell value={namespaces.length} label="命名空间" />
+            <ReadoutCell value={entries.length} label="配置文件" />
+            <ReadoutCell value={groups.length} label="分组" />
+            <ReadoutCell value={scopeIsAll ? '全部' : '登记'} label="当前范围" textual />
           </>
         )}
         <div className="config-center-readout-actions">
@@ -2496,17 +2586,19 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           />
           {searchMode === 'content' ? (
             <>
-            <Input
-              allowClear
-              prefix={<SearchOutlined />}
-              aria-label="按内容检索配置（当前命名空间，逐份扫描）"
-              placeholder="输入关键词，检索配置内容原文"
+            <InlineSearch
               value={contentKeyword}
-              onChange={(event) => setContentKeyword(event.target.value)}
+              onChange={setContentKeyword}
+              ariaLabel="按内容检索配置（当前命名空间，逐份扫描）"
+              placeholder="输入关键词，检索配置内容原文"
+              size="middle"
+              prefix={<SearchOutlined />}
+              width="100%"
+              wrapperStyle={{ display: 'contents' }}
               /* 防抖 300ms（与坐标模式同节奏）——逐份扫描是重请求，不许逐键发起。
                  宽度弹性（波9 W-F2b）：actions 容器已有 flex-wrap（W-F1），220 保底 /
                  420 封顶——窄视口自动收缩换行，不再挤死并排的复制/刷新钮 */
-              style={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
+              inputStyle={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
             />
             {/*
               内容检索分组下拉（2026-11-22 波14 W-A6·任务3）：REST 已收 group（精确
@@ -2533,10 +2625,14 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             />
             </>
           ) : (
-          <Input
-            allowClear
+          <InlineSearch
+            value={keyword}
+            onChange={setKeyword}
+            ariaLabel="搜索 Data ID（跨页检索，不含配置内容）"
+            size="middle"
             prefix={<SearchOutlined />}
-            aria-label="搜索 Data ID（跨页检索，不含配置内容）"
+            width="100%"
+            wrapperStyle={{ display: 'contents' }}
             /*
              * 2026-11-19：文案改准。实测这个框是**服务端跨页检索**（不是"过滤已加载的"），
              * 且只匹配 dataId、**不匹配配置内容**：
@@ -2545,8 +2641,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
              * 原文案"按 Data ID 过滤"会让用户以为能在内容里搜，找不到时就以为功能坏了。
              */
             placeholder="搜索 Data ID（跨页检索，不含内容）"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
             /*
              * 2026-11-19 实拍：240px 放不下整句 placeholder，「搜索 Data ID（跨页检索，…」
              * 被截成省略号——提示语本身就是这页最容易用错的能力（不含内容检索），截断等于没说。
@@ -2555,7 +2649,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
              * 容器补 flex-wrap，弹性后窄视口自动换行收缩（placeholder 退回省略号是
              * Input 常态，宽视口 420 比原 300 更宽），桌面端仍稳定舒展。
              */
-            style={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
+            inputStyle={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
           />
           )}
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
@@ -2574,7 +2668,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               : activeNamespaceIsProduction
                 ? '生产命名空间默认禁写（allow-publish-production 由宿主运维决策），新建入口默认关闭'
                 : '在当前命名空间新建一份配置（Data ID / 分组 / 格式在抽屉内填写）'}>
-              <Button disabled={activeNamespaceIsPublic || activeNamespaceIsProduction} onClick={openCreateConfig}>
+              <Button type="primary" disabled={activeNamespaceIsPublic || activeNamespaceIsProduction} onClick={openCreateConfig}>
                 新建配置
               </Button>
             </Tooltip>
@@ -2596,6 +2690,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               </Button>
             </Tooltip>
           ) : null}
+          {/* 2026-12-02：次级动作收成一组右对齐——此前换行后三个钮贴左，第二行右侧
+              大片留白；分组后随 margin-left:auto 落到行尾，与主操作区分层。 */}
+          <div className="config-center-secondary-actions">
           {/* 2026-11-21 波9 W-F2b：页面级「发布流水」入口（跨配置全库按时间倒序的
               最近发布，与单配置抽屉内嵌的发布审计互补）——次级按钮对齐「导出 CSV」
               档位；抽屉复用 W-F2a 组件（全库参数面/md5 只摘要/分页范式见其头注释）。 */}
@@ -2604,6 +2701,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               图标 + 文案对齐资源中心导出按钮（DownloadOutlined + 导出 CSV）。 */}
           <Button icon={<DownloadOutlined />} onClick={exportListCsv}>导出 CSV</Button>
           <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
+          </div>
         </div>
       </div>
 
@@ -2633,46 +2731,43 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               收起 ‹
             </Button>
           </div>
-          {namespacesLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
+          {namespacesLoading ? <PanelSkeleton rows={6} /> : null}
           {!namespacesLoading && namespacesDenied ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>无服务配置查看权限</Typography.Text>
-              <Typography.Text type="secondary">
-                服务配置属于接入配置面，需要 infra:config:view 权限。
-                请联系管理员授权；授权后刷新本页即可，无需重新部署。
-              </Typography.Text>
-            </div>
+            <EmptyState
+              compact
+              description="无服务配置查看权限"
+              hint="服务配置属于接入配置面，需要 infra:config:view 权限。请联系管理员授权；授权后刷新本页即可，无需重新部署。"
+            />
           ) : null}
           {!namespacesLoading && namespacesDisabled ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>服务配置中心未启用</Typography.Text>
-              <Typography.Text type="secondary">
-                宿主未开启该功能：接口未注册（404）。需在宿主置
-                infrastructure.config-center.enabled=true 后重启——该键缺省 false。
-                与权限无关，授权与重试都不会生效。
-              </Typography.Text>
-            </div>
+            <EmptyState
+              compact
+              description="服务配置中心未启用"
+              hint="宿主未开启该功能：接口未注册（404）。需在宿主置 infrastructure.config-center.enabled=true 后重启——该键缺省 false。与权限无关，授权与重试都不会生效。"
+            />
           ) : null}
           {!namespacesLoading && namespacesFailed && !namespacesDenied && !namespacesDisabled ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>命名空间未加载</Typography.Text>
-              <Typography.Text type="secondary">请求失败（网络或服务异常），可重新加载。</Typography.Text>
+            <EmptyState
+              compact
+              description="命名空间未加载"
+              hint="请求失败（网络或服务异常），可重新加载。"
+            >
               <Button icon={<ReloadOutlined />} onClick={loadNamespaces}>重新加载</Button>
-            </div>
+            </EmptyState>
           ) : null}
           {!namespacesLoading && !namespacesFailed && namespaces.length === 0 ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>没有可见命名空间</Typography.Text>
-              <Typography.Text type="secondary">
-                配置中心未登记任何命名空间；请管理员在 infrastructure.config-center.namespaces 登记，
-                或将 scope 置为 ALL。
-              </Typography.Text>
-            </div>
+            <EmptyState
+              compact
+              description="没有可见命名空间"
+              hint="配置中心未登记任何命名空间；请管理员在 infrastructure.config-center.namespaces 登记，或将 scope 置为 ALL。"
+            />
           ) : null}
           {namespaces.map((namespace) => {
             const known = namespace.configCount >= 0
               ? namespace.configCount
               : namespaceCounts[namespace.namespaceId];
+            const displayName = namespace.namespaceName || namespace.namespaceId;
+            const envLabel = namespace.environment || '';
             return (
               <button
                 key={namespace.namespaceId}
@@ -2688,10 +2783,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   switchNamespace(namespace.namespaceId);
                 }}
               >
-                <span className="config-center-tree-name" title={namespace.namespaceName || namespace.namespaceId}>{namespace.namespaceName || namespace.namespaceId}</span>
+                <span className="config-center-tree-name" title={displayName}>{displayName}</span>
                 <span className="config-center-tree-meta">
-                  {namespace.environment || '—'}
-                  {' · '}
+                  {/* 2026-12-02：环境标签常与命名空间名同值（qa / qa · 23 条 读两遍同一个词），
+                      只在确有区分度时才前置，纯条数收尾。 */}
+                  {envLabel && envLabel !== displayName ? `${envLabel} · ` : ''}
                   {known === undefined ? '条数统计中' : `${known} 条`}
                 </span>
               </button>
@@ -2722,13 +2818,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 全命名空间
               </Button>
               {groups.length > 1 ? (
-                <Input
-                  allowClear
-                  size="small"
+                <InlineSearch
                   value={groupFilter}
-                  onChange={(event) => setGroupFilter(event.target.value)}
+                  onChange={setGroupFilter}
+                  ariaLabel="按 group 检索分组"
                   placeholder={`按 group 检索（${visibleGroups.length}/${groups.length}）`}
-                  aria-label="按 group 检索分组"
+                  width="100%"
+                  wrapperStyle={{ display: 'contents' }}
                   // 2026-11-18：此前分组筛选框只在 groups.length > 12 时出现，
                   // 12 个以内的命名空间**根本没有按 group 检索的入口**——用户只能一格格翻。
                   // 后端 keyword 是下推给 Nacos 的数据面检索（按 dataId/content），不匹配 group，
@@ -2749,7 +2845,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     className="config-center-rail-prefix"
                     aria-pressed={railPrefix === null}
                     onClick={() => setRailPrefix(null)}
-                    style={{ fontSize: 12, padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
                   >
                     全部 {visibleGroups.length}
                   </button>
@@ -2761,7 +2856,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       aria-pressed={railPrefix === cluster.prefix}
                       title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
                       onClick={() => setRailPrefix(railPrefix === cluster.prefix ? null : cluster.prefix)}
-                      style={{ fontSize: 12, padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
                     >
                       {cluster.prefix} {cluster.rows.length}
                     </button>
@@ -2772,7 +2866,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       className="config-center-rail-prefix"
                       onClick={() => setRailPrefixExpanded(true)}
                       title={`展开其余 ${railPrefixClusters.length - 6} 个前缀族`}
-                      style={{ fontSize: 12, padding: '0 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
                     >
                       …另有 {railPrefixClusters.length - 6} 族
                     </button>
@@ -2783,7 +2876,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       className="config-center-rail-prefix"
                       onClick={() => setRailPrefixExpanded(false)}
                       title="收起前缀族，回到前 6 族"
-                      style={{ fontSize: 12, padding: '0 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
                     >
                       收起 ‹
                     </button>
@@ -2857,15 +2949,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             max={520}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
-            onKeyDown={(event) => handleResizeKeydown(event, {
-              currentWidth: railWidth,
-              defaultWidth: RAIL_DEFAULT_WIDTH,
-              step: 8,
-              shiftStep: 24,
-              minWidth: 160,
-              maxWidth: 520,
-              onChange: (width) => setRailWidth(width),
-            })}
+            onKeyDown={onRailHandleKeyDown}
           />
         )}
         {railCollapsed ? (
@@ -2877,220 +2961,246 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           跨命名空间结果面板：开启时替代原列表（否则两个列表并排会让人分不清在看哪一份）。
           行内展示「命名空间 · 分组」+ dataId，点击直接打开该配置（命名空间由行决定）。
         */}
+        {/*
+          跨命名空间结果面板（2026-12-02 收编引擎）：开启时替代原列表（否则两个列表
+          并排会让人分不清在看哪一份）。此前面板是一段自绘 config-center-list 行列表，
+          无排序/无列宽/无表内查找——与主列表并存成第二套表格渲染。现与主列表同一张
+          ConsoleTableSurface：命名空间头行 colSpan 独占，组行三轨（组名/条数/对比），
+          列宽记忆/表内查找/空态与连接/资源/接入链路同源。
+        */}
         {xnsMode ? (
-          <section className="config-center-list" aria-label="跨命名空间检索结果" data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
-            <Typography.Text type="secondary">
-              {xnsLoading
-                ? '正在读取服务端分组索引…'
-                : xnsFailed
-                  ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
-                  : `命中 ${xnsGroups.reduce((sum, g) => sum + g.rows.length, 0)} 个分组${xnsNamespaceFilter.length ? `（已筛选命名空间 ${xnsNamespaceFilter.join(' + ')}）` : ''}，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
-            </Typography.Text>
-            {/* 2026-11-18：命名空间快捷筛选 chips（全部 + 每个命名空间的分组数），点击即只看该命名空间 */}
-            {xnsNamespaceStats.length > 1 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0' }}>
-                <button
-                  type="button"
-                  className="config-center-xns-filter"
-                  aria-pressed={xnsNamespaceFilter.length === 0}
-                  onClick={() => setXnsNamespaceFilter([])}
-                  style={{
-                    fontSize: 12,
-                    padding: '1px 8px',
-                    borderRadius: 999,
-                    border: '1px solid transparent',
-                    cursor: 'pointer',
-                    fontWeight: xnsNamespaceFilter.length === 0 ? 600 : 400,
-                    background: xnsNamespaceFilter.length === 0 ? 'var(--qh-primary-bg)' : 'transparent',
-                  }}
-                >
-                  全部 {xnsBaseMatches.length}
-                </button>
-                {xnsNamespaceStats.map((stat) => (
+          <div className="config-center-table-panel">
+            <div className="config-center-xns-summary">
+              <Typography.Text type="secondary">
+                {xnsLoading
+                  ? '正在读取服务端分组索引…'
+                  : xnsFailed
+                    ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
+                    : `命中 ${xnsGroups.reduce((sum, g) => sum + g.rows.length, 0)} 个分组${xnsNamespaceFilter.length ? `（已筛选命名空间 ${xnsNamespaceFilter.join(' + ')}）` : ''}，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
+              </Typography.Text>
+              {xnsNamespaceStats.length > 1 ? (
+                <div role="group" aria-label="按命名空间筛选" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0' }}>
                   <button
-                    key={stat.namespaceId}
                     type="button"
-                    className="config-center-xns-filter"
-                    aria-pressed={xnsNamespaceFilter.includes(stat.namespaceId)}
-                    onClick={() => setXnsNamespaceFilter((prev) => (
-                      prev.includes(stat.namespaceId)
-                        ? prev.filter((id) => id !== stat.namespaceId)
-                        : prev.concat(stat.namespaceId)
-                    ))}
-                    title={`点击${xnsNamespaceFilter.includes(stat.namespaceId) ? '取消' : '加入'}筛选（可多选）`}
-                    style={{
-                      fontSize: 12,
-                      padding: '1px 8px',
-                      borderRadius: 999,
-                      border: '1px solid transparent',
-                      cursor: 'pointer',
-                      fontWeight: xnsNamespaceFilter.includes(stat.namespaceId) ? 600 : 400,
-                      background: xnsNamespaceFilter.includes(stat.namespaceId) ? 'var(--qh-primary-bg)' : 'transparent',
-                    }}
+                    className="config-center-kw-group-chip"
+                    aria-pressed={xnsNamespaceFilter.length === 0}
+                    style={chipStateStyle(xnsNamespaceFilter.length === 0)}
+                    onClick={() => setXnsNamespaceFilter([])}
                   >
-                    {stat.namespaceId} {stat.count}
+                    全部 {xnsBaseMatches.length}
                   </button>
-                ))}
-              </div>
-            ) : null}
-            {/* 2026-11-18：按命名空间分组 + 可折叠；表头用内联样式（样式预算已贴上限），类名与行区分避免被 roving 选中 */}
+                  {xnsNamespaceStats.map((stat) => (
+                    <button
+                      key={stat.namespaceId}
+                      type="button"
+                      className="config-center-kw-group-chip"
+                      aria-pressed={xnsNamespaceFilter.includes(stat.namespaceId)}
+                      style={chipStateStyle(xnsNamespaceFilter.includes(stat.namespaceId))}
+                      onClick={() => setXnsNamespaceFilter((prev) => (
+                        prev.includes(stat.namespaceId)
+                          ? prev.filter((id) => id !== stat.namespaceId)
+                          : prev.concat(stat.namespaceId)
+                      ))}
+                      title={`点击${xnsNamespaceFilter.includes(stat.namespaceId) ? '取消' : '加入'}筛选（可多选）`}
+                    >
+                      {stat.namespaceId} {stat.count}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <ConsoleTableSurface<XnsListRow>
+              tableId="config|xns"
+              density="list"
+              rowKey={(row) => (row.kind === 'xns-head'
+                ? `head/${row.namespaceId}`
+                : row.kind === 'xns-prefix' ? `prefix/${row.namespaceId}` : `${row.row.namespaceId}/${row.row.group}`)}
+              storageKey="infra.configCenter.xnsColWidths.v1"
+              widthKeyOf={(key) => `config|xns|${key}`}
+              defaultWidthOf={(key) => (key === 'group' ? 260 : key === 'count' ? 120 : 150)}
+              fitToContainer
+              findTextOf={(row) => {
+                if (row.kind === 'xns-head') return row.namespaceId;
+                if (row.kind === 'xns-prefix') return `${row.namespaceId} ${row.clusters.map((c) => c.prefix).join(' ')}`;
+                return `${row.row.group} ${row.row.namespaceId} ${row.row.configCount}`;
+              }}
+              onChange={undefined}
+              onRow={(row) => {
+                if (row.kind !== 'xns-row') {
+                  return { className: row.kind === 'xns-head' ? 'config-center-group-row' : 'config-center-group-row config-center-prefix-row' };
+                }
+                const activateXnsRow = () => {
+                  setActiveNamespaceId(row.row.namespaceId);
+                  setActiveGroup(row.row.group);
+                  setKeyword('');
+                  // 2026-11-20 W16：必须退出 xns 模式。病根：行点击只改了 ns/group/keyword，
+                  // 而主列表 hidden={xnsMode}——三个状态都设了，屏幕却纹丝不动，
+                  // 「点了像没反应」。
+                  setXnsMode(false);
+                };
+                return {
+                  className: 'config-center-data-row',
+                  /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
+                  ...rowInteractionProps(activateXnsRow),
+                };
+              }}
+              data={xnsRows}
+              columns={[
+                {
+                  key: 'group',
+                  title: '分组',
+                  width: 260,
+                  onCell: (row) => (row.kind === 'xns-head' || row.kind === 'xns-prefix' ? { colSpan: 3 } : {}),
+                  render: (_value: unknown, row) => {
+                    if (row.kind === 'xns-head') {
+                      return (
+                        <div className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
+                          <button
+                            type="button"
+                            className="config-center-group-head-toggle"
+                            aria-expanded={!row.collapsed}
+                            onClick={(event) => { event.stopPropagation(); toggleNamespace(row.namespaceId); }}
+                            title={`${row.namespaceId}：${row.groupCount} 个分组 / ${row.configCount} 条配置，点击${row.collapsed ? '展开' : '收起'}`}
+                            style={GROUP_HEAD_TOGGLE_STYLE}
+                          >
+                            <span aria-hidden="true">{row.collapsed ? '▸' : '▾'}</span>
+                            <span style={nsEnvTone(row.namespaceId)}>{row.namespaceId}</span>
+                            <span style={{ fontWeight: 400, opacity: 0.7 }}>
+                              {row.groupCount} 个分组 / {row.configCount} 条
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    }
+                    if (row.kind === 'xns-prefix') {
+                      const activePrefix = xnsPrefixFilter[row.namespaceId] ?? null;
+                      const clusters: Array<{ prefix: string; rows: ConfigGroupRef[]; totalConfigs: number }> = row.clusters;
+                      return (
+                        <div role="group" aria-label={`${row.namespaceId} 前缀族筛选`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, padding: '2px 8px 6px' }}>
+                          <button
+                            type="button"
+                            className="config-center-kw-group-chip"
+                            aria-pressed={activePrefix === null}
+                            style={chipStateStyle(activePrefix === null)}
+                            onClick={() => setXnsPrefixFilter((prev) => {
+                              const next = { ...prev };
+                              delete next[row.namespaceId];
+                              return next;
+                            })}
+                          >
+                            全部 {row.groupCount}
+                          </button>
+                          {clusters.slice(0, xnsPrefixExpanded ? clusters.length : 8).map((cluster) => (
+                            <button
+                              key={cluster.prefix}
+                              type="button"
+                              className="config-center-kw-group-chip"
+                              aria-pressed={activePrefix === cluster.prefix}
+                              style={chipStateStyle(activePrefix === cluster.prefix)}
+                              onClick={() => setXnsPrefixFilter((prev) => {
+                                const next = { ...prev };
+                                if (prev[row.namespaceId] === cluster.prefix) {
+                                  delete next[row.namespaceId];
+                                } else {
+                                  next[row.namespaceId] = cluster.prefix;
+                                }
+                                return next;
+                              })}
+                              title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
+                            >
+                              {cluster.prefix} {cluster.rows.length}
+                            </button>
+                          ))}
+                          {!xnsPrefixExpanded && clusters.length > 8 ? (
+                            <button
+                              type="button"
+                              className="config-center-kw-group-chip"
+                              onClick={() => setXnsPrefixExpanded(true)}
+                              title={`展开其余 ${clusters.length - 8} 个前缀族`}
+                            >
+                              …另有 {clusters.length - 8} 族
+                            </button>
+                          ) : null}
+                          {xnsPrefixExpanded && clusters.length > 8 ? (
+                            <button
+                              type="button"
+                              className="config-center-kw-group-chip"
+                              onClick={() => setXnsPrefixExpanded(false)}
+                              title="收起前缀族，回到前 8 族"
+                            >
+                              收起 ‹
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    }
+                    return (
+                      <span className="config-center-row-dataid" title={`${row.row.namespaceId} / ${row.row.group}`}>
+                        <SoftBreakText text={row.row.group} />
+                      </span>
+                    );
+                  },
+                },
+                {
+                  key: 'count',
+                  title: '条数',
+                  width: 120,
+                  align: 'right',
+                  onCell: (row) => (row.kind === 'xns-head' || row.kind === 'xns-prefix' ? { colSpan: 0 } : {}),
+                  render: (_value: unknown, row) => (row.kind === 'xns-row' ? (
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{row.row.configCount} 条</span>
+                  ) : null),
+                },
+                {
+                  key: 'diff',
+                  title: '对比',
+                  width: 120,
+                  onCell: (row) => (row.kind === 'xns-head' || row.kind === 'xns-prefix' ? { colSpan: 0 } : {}),
+                  render: (_value: unknown, row) => {
+                    if (row.kind !== 'xns-row') return null;
+                    if (namespaces.length < 2) {
+                      return <span className="infra-muted" title="命名空间不足 2 个，没有可对比的对端">—</span>;
+                    }
+                    return (
+                      <button
+                        type="button"
+                        className="config-center-row-diff"
+                        title={`整组对比 ${row.row.group}：${row.row.namespaceId} 为左栏，右侧按相邻环境预填`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          // 左栏预填 = 该行所在 ns（drawer 的 leftNamespaceId 接 activeNamespaceId）；
+                          // 不动 activeGroup/xnsMode——对比是弹层动作，浏览位置不该被它改写。
+                          setActiveNamespaceId(row.row.namespaceId);
+                          setGroupDiffGroup(row.row.group);
+                          setGroupDiffOpen(true);
+                        }}
+                      >
+                        对比
+                      </button>
+                    );
+                  },
+                },
+              ]}
+            />
             {xnsGroups.map((nsGroup) => {
               const collapsed = collapsedNamespaces.includes(nsGroup.namespaceId);
-              /*
-               * 2026-11-18：命名空间内再按 group 前缀聚族（onshore-* / kafka_* / dws-* …）。
-               * 268 个分组按配置数排开仍是一堵墙：同族名字散在各处，人眼无法按业务族扫读。
-               * 前缀规则在纯函数 groupPrefix 里（有单测），这里只负责把簇渲染成 chips。
-               */
-              const prefixClusters = clusterByPrefix(nsGroup.rows);
+              if (collapsed) return null;
               const activePrefix = xnsPrefixFilter[nsGroup.namespaceId] ?? null;
               const rowsOfNamespace = activePrefix
                 ? nsGroup.rows.filter((row) => groupPrefix(row.group) === activePrefix)
                 : nsGroup.rows;
+              const revealed = xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP;
+              const rest = rowsOfNamespace.length - revealed;
+              if (rest <= 0) return null;
               return (
-                <div key={nsGroup.namespaceId}>
-                  <button
-                    type="button"
-                    className="config-center-xns-head"
-                    aria-expanded={!collapsed}
-                    onClick={() => toggleNamespace(nsGroup.namespaceId)}
-                    title={`${nsGroup.namespaceId}：${nsGroup.rows.length} 个分组 / ${nsGroup.totalConfigs} 条配置，点击${collapsed ? '展开' : '收起'}`}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 8, padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', fontWeight: 600, textAlign: 'left' }}
-                  >
-                    <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-                    {/* 2026-11-22 信息分层：组头 ns 名套环境语义色（生产=琥珀+600，EnvTag
-                        production 同源；行内 palette/xns 行同款 nsEnvTone，字重色微分层不控行高） */}
-                    <span style={nsEnvTone(nsGroup.namespaceId)}>{nsGroup.namespaceId}</span>
-                    <span style={{ fontWeight: 400, opacity: 0.7 }}>
-                      {nsGroup.rows.length} 个分组 / {nsGroup.totalConfigs} 条
-                    </span>
-                  </button>
-                  {collapsed || prefixClusters.length < 2 ? null : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '2px 0 6px' }}>
-                      <button
-                        type="button"
-                        className="config-center-xns-prefix"
-                        aria-pressed={activePrefix === null}
-                        onClick={() => setXnsPrefixFilter((prev) => {
-                          const next = { ...prev };
-                          delete next[nsGroup.namespaceId];
-                          return next;
-                        })}
-                        style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === null ? 600 : 400, background: activePrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
-                      >
-                        全部 {nsGroup.rows.length}
-                      </button>
-                      {prefixClusters.slice(0, xnsPrefixExpanded ? prefixClusters.length : 8).map((cluster) => (
-                        <button
-                          key={cluster.prefix}
-                          type="button"
-                          className="config-center-xns-prefix"
-                          aria-pressed={activePrefix === cluster.prefix}
-                          onClick={() => setXnsPrefixFilter((prev) => {
-                            const next = { ...prev };
-                            if (prev[nsGroup.namespaceId] === cluster.prefix) {
-                              delete next[nsGroup.namespaceId];
-                            } else {
-                              next[nsGroup.namespaceId] = cluster.prefix;
-                            }
-                            return next;
-                          })}
-                          title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
-                          style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === cluster.prefix ? 600 : 400, background: activePrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
-                        >
-                          {cluster.prefix} {cluster.rows.length}
-                        </button>
-                      ))}
-                      {!xnsPrefixExpanded && prefixClusters.length > 8 ? (
-                        <button
-                          type="button"
-                          onClick={() => setXnsPrefixExpanded(true)}
-                          title={`展开其余 ${prefixClusters.length - 8} 个前缀族`}
-                          style={{ padding: '1px 8px', borderRadius: 999, border: 0, cursor: 'pointer', fontSize: 12, background: 'transparent', color: 'var(--qh-text-secondary)' }}
-                        >
-                          …另有 {prefixClusters.length - 8} 族
-                        </button>
-                      ) : null}
-                      {xnsPrefixExpanded && prefixClusters.length > 8 ? (
-                        <button
-                          type="button"
-                          onClick={() => setXnsPrefixExpanded(false)}
-                          title="收起前缀族，回到前 8 族"
-                          style={{ padding: '1px 8px', borderRadius: 999, border: 0, cursor: 'pointer', fontSize: 12, background: 'transparent', color: 'var(--qh-text-secondary)' }}
-                        >
-                          收起 ‹
-                        </button>
-                      ) : null}
-                    </div>
-                  )}
-                  {collapsed ? null : rowsOfNamespace.slice(0, xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP).map((row) => (
-                    /*
-                     * 2026-11-20 W8：组行对比直达。xns 面板本来就是「同一 group 撒在几个
-                     * 命名空间」的视图，看到一行想「这组在隔壁环境长什么样」却要先退出
-                     * xns、切 ns、再找右键菜单。行尾补「对比」小钮：把该行 ns 预填为左栏
-                     * （setActiveNamespaceId——GroupDiffDrawer 的 leftNamespaceId 吃的就是
-                     * 它，右侧相邻环境由 drawer 内 suggestRightNamespace 推断，不在此重复
-                     * 推断逻辑），走既有 setGroupDiffGroup/setGroupDiffOpen 链。结构照主列
-                     * 表 config-center-row-wrap + row-diff 先例（行按钮嵌套按钮是无效 ARIA，
-                     * 必须平铺）。namespaces<2 不渲染（没有可对比的对端，渲染即死钮）。
-                     */
-                    <div className="config-center-row-wrap" key={`${row.namespaceId}/${row.group}`}>
-                      <button
-                        type="button"
-                        className="config-center-row"
-                        onClick={() => {
-                          setActiveNamespaceId(row.namespaceId);
-                          setActiveGroup(row.group);
-                          setKeyword('');
-                          // 2026-11-20 W16：必须退出 xns 模式。病根：行点击只改了 ns/group/keyword，
-                          // 而主列表 hidden={xnsMode}——三个状态都设了，屏幕却纹丝不动，
-                          // 「点了像没反应」。setXnsMode 此前只有 632/678/1347 三处（开关钮/
-                          // 深链/URL 重读），行点击链漏了。「对比」钮不动 xns 态（弹层动作
-                          // 不改浏览位置，W8 已定语义）——只有「跳去看列表」才退出。
-                          setXnsMode(false);
-                        }}
-                      >
-                        <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
-                        {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源）。
-                            2026-11-22 信息分层：条数走 tabular-nums（机器读数档，与 palette 行/主列表 md5 chip 同语言）。 */}
-                        <span className="config-center-row-group" title={`${row.configCount} 条配置`} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {row.configCount} 条
-                        </span>
-                      </button>
-                      {namespaces.length > 1 ? (
-                        <button
-                          type="button"
-                          className="config-center-row-diff"
-                          title={`整组对比 ${row.group}：${row.namespaceId} 为左栏，右侧按相邻环境预填`}
-                          onClick={() => {
-                            // 左栏预填 = 该行所在 ns（drawer 的 leftNamespaceId 接 activeNamespaceId）；
-                            // 不动 activeGroup/xnsMode——对比是弹层动作，浏览位置不该被它改写。
-                            setActiveNamespaceId(row.namespaceId);
-                            setGroupDiffGroup(row.group);
-                            setGroupDiffOpen(true);
-                          }}
-                        >
-                          对比
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                  {(() => {
-                    const revealed = xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP;
-                    const rest = nsGroup.rows.length - revealed;
-                    if (collapsed || rest <= 0) {
-                      return null;
-                    }
-                    return (
-                      <ShowMoreRow
-                        onClick={() => revealMore(nsGroup.namespaceId, revealed)}
-                        label={`显示更多（还有 ${rest} 个）`}
-                      />
-                    );
-                  })()}
-                </div>
+                <ShowMoreRow
+                  key={nsGroup.namespaceId}
+                  onClick={() => revealMore(nsGroup.namespaceId, revealed)}
+                  label={`显示更多（还有 ${rest} 个）`}
+                />
               );
             })}
-          </section>
+          </div>
         ) : null}
 
         {/*
@@ -3141,7 +3251,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             style={{ marginTop: 8, maxHeight: paletteExpanded ? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED, overflowY: 'auto' }}
             data-testid="cc-palette-results"
           >
-            {paletteLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
+            {paletteLoading ? <PanelSkeleton rows={4} /> : null}
             {!paletteLoading && paletteMatches.length === 0 && paletteRecent.length === 0 && paletteActionMatches.length === 0 ? (
               /* CMP R4:空态必带下一步 hint(ES 法则 23),不是一句干巴巴的"没有" */
               <Typography.Text type="secondary">没有匹配的分组——换个更短的关键词试试</Typography.Text>
@@ -3253,17 +3363,14 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               (上方 maxHeight+overflowY 容器)**外**、列表之下,常驻视野——放进滚动区得先
               滚到底才看得见(McpAccessPage 资源清单同判例)。padding 两档(4px 6px vs
               4px 0)归一 4px 0。 */}
-          {!paletteLoading && paletteRowCount > PALETTE_EXPAND_THRESHOLD ? (
-            <button
-              type="button"
-              data-testid="cc-palette-expand"
-              aria-expanded={paletteExpanded}
-              onClick={() => setPaletteExpanded((prev) => !prev)}
-              title={paletteExpanded ? '收起结果区，回到前几条' : `展开全部 ${paletteRowCount} 条（当前区高度受限于弹窗内滚动）`}
-              style={{ display: 'block', width: '100%', marginTop: 8, padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
-            >
-              {paletteExpanded ? '收起 ‹' : `展开全部 ${paletteRowCount} 条 ›`}
-            </button>
+          {!paletteLoading ? (
+            <PaletteExpandButton
+              expanded={paletteExpanded}
+              count={paletteRowCount}
+              onToggle={() => setPaletteExpanded((prev) => !prev)}
+              testId="cc-palette-expand"
+              style={{ marginTop: 8, padding: '4px 0' }}
+            />
           ) : null}
         </Modal>
 
@@ -3297,129 +3404,34 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             ))}
           </div>
         ) : null}
-        <section
-          className="config-center-list"
-          data-roving-selector="button.config-center-row"
-          onKeyDown={handleRovingKeyDown}
-          ref={ccListRef}
-          /* K12：列宽三轨变量在此下发（列头四轨/行三轨/对比钮尾轨全吃这份值，见 ccColStyle 注释） */
-          style={ccColStyle}
-        >
-          {/*
-            列头（2026-11-19 实拍修复）：此前右侧五行信息（文件名/分组/public/格式/—）全裸排、
-            无表头，读者只能靠猜「—那一列是什么」。列宽与行网格共用同一套轨道（见 CSS），
-            「对比」列对齐行尾常显的环境对比钮。
-            兵蚁审查修正：列头必须在滚动容器**内**且 sticky——放外面时 Windows 经典滚动条
-            （约 15px）只占行区不占列头，四轨整体比行右偏一个滚动条宽，对齐落空；
-            sticky + 不透明底让表头钉顶且天然同宽同偏移（mcp-stage-head 同款判例）。
-          */}
-          {!entriesLoading && !entriesFailed && entries.length ? (
-            /*
-              2026-11-19：dataId/group/format 三列可点排序——页面本就分页全量拉取，
-              客户端排序即时；点击循环 升→降→默认序（默认序=服务端返回序，分组聚集态），
-              排序态写 cc-sort/cc-order 深链（刷新/分享不丢）。
-              列头容器不再 aria-hidden：排序列是 button（键盘可达、aria-sort 报方向），
-              对齐连接表 R9 模式；「对比」列非数据列，保持纯标签。
-              K12 列宽拖拽：轨 2/3/4 格包 cell（relative 锚，CC_COL_CELL_STYLE），
-              每格右缘一枚手柄（ccColHandle，mcp-audit-col-handle 同款绝对定位）。
-              轨 1（数据文件）是 1fr 弹性轨吸收余量，不设柄；柄只做调宽，不碰排序
-              button 的语义与键盘路径（列头格内按钮先读、柄后读，Tab 序不抢先）。
-            */
-            <div className="config-center-list-head">
-              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'dataId')} style={CC_COL_CELL_STYLE}>
-                <button
-                  type="button"
-                  style={SORT_HEAD_BUTTON_STYLE}
-                  aria-label={listSortLabel('dataId', '数据文件')}
-                  title={listSortLabel('dataId', '数据文件')}
-                  data-cc-sort="dataId"
-                  onClick={() => toggleListSort('dataId')}
-                >
-                  <span>数据文件</span>
-                  {sortArrow('dataId')}
-                </button>
-              </span>
-              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'group')} style={CC_COL_CELL_STYLE}>
-                <button
-                  type="button"
-                  style={SORT_HEAD_BUTTON_STYLE}
-                  aria-label={listSortLabel('group', '分组')}
-                  title={listSortLabel('group', '分组')}
-                  data-cc-sort="group"
-                  onClick={() => toggleListSort('group')}
-                >
-                  <span>分组</span>
-                  {sortArrow('group')}
-                </button>
-                {ccColHandle(0, '分组')}
-              </span>
-              <span role="columnheader" aria-sort={ariaSortOf(listSort, 'format')} style={CC_COL_CELL_STYLE}>
-                <button
-                  type="button"
-                  style={SORT_HEAD_BUTTON_STYLE}
-                  aria-label={listSortLabel('format', '格式')}
-                  title={listSortLabel('format', '格式')}
-                  data-cc-sort="format"
-                  onClick={() => toggleListSort('format')}
-                >
-                  <span>格式</span>
-                  {sortArrow('format')}
-                </button>
-                {ccColHandle(1, '格式')}
-              </span>
-              <span style={CC_COL_CELL_STYLE}>
-                {/*
-                  2026-11-21 写侧闭环·最近变更列（数据面 list 回 mtime/md5 才有值；
-                  null 不显示、恒排最后——「不知道什么时候改的」不冒充新/旧）。
-                */}
-                <button
-                  type="button"
-                  style={SORT_HEAD_BUTTON_STYLE}
-                  aria-label={listSortLabel('lastModified', '最近变更')}
-                  title={listSortLabel('lastModified', '最近变更')}
-                  onClick={() => toggleListSort('lastModified')}
-                >
-                  <span>最近变更</span>
-                  {sortArrow('lastModified')}
-                </button>
-                {ccColHandle(2, '最近变更')}
-              </span>
-              <span style={CC_COL_CELL_STYLE}>
-                <span aria-hidden="true">对比</span>
-                {ccColHandle(3, '对比')}
-              </span>
-            </div>
-          ) : null}
-          {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
+          {entriesLoading ? <PanelSkeleton rows={8} /> : null}
           {!entriesLoading && entriesDenied ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>无服务配置查看权限</Typography.Text>
-              <Typography.Text type="secondary">
-                服务配置属于接入配置面，需要 infra:config:view 权限。请联系管理员授权。
-              </Typography.Text>
-            </div>
+            <EmptyState
+              compact
+              description="无服务配置查看权限"
+              hint="服务配置属于接入配置面，需要 infra:config:view 权限。请联系管理员授权。"
+            />
           ) : null}
           {!entriesLoading && entriesDisabled ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>服务配置中心未启用</Typography.Text>
-              <Typography.Text type="secondary">
-                宿主未开启该功能（接口 404）：需置 infrastructure.config-center.enabled=true 后重启。
-              </Typography.Text>
-            </div>
+            <EmptyState
+              compact
+              description="服务配置中心未启用"
+              hint="宿主未开启该功能（接口 404）：需置 infrastructure.config-center.enabled=true 后重启。"
+            />
           ) : null}
           {!entriesLoading && entriesFailed && !entriesDenied && !entriesDisabled ? (
-            <div className="connection-empty-state">
-              <Typography.Text strong>配置文件未加载</Typography.Text>
-              <Typography.Text type="secondary">
-                数据面请求失败{entriesErrorReason ? `（${entriesErrorReason}）` : ''}——这不代表该命名空间没有配置，请重试。
-              </Typography.Text>
+            <EmptyState
+              compact
+              description="配置文件未加载"
+              hint={`数据面请求失败${entriesErrorReason ? `（${entriesErrorReason}）` : ''}——这不代表该命名空间没有配置，请重试。`}
+            >
               <Button
                 icon={<ReloadOutlined />}
                 onClick={() => activeNamespaceId && loadEntries(activeNamespaceId, activeGroup, keyword)}
               >
                 重新加载
               </Button>
-            </div>
+            </EmptyState>
           ) : null}
           {!entriesLoading && !entriesFailed && entries.length === 0 ? (
             /*
@@ -3427,369 +3439,198 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
              * （命名空间 / 分组 / Data ID 关键字 / 前缀族），手动逐个清很烦。
              * 连接中心的空状态早就有「清除全部筛选」，这里对齐。
              */
-            <div className="connection-empty-state">
-              <Typography.Text strong>没有匹配的配置文件</Typography.Text>
-              <Typography.Text type="secondary">
-                当前命名空间/分组下没有 Data ID，或关键字未命中。
-              </Typography.Text>
-              <Space size={8} wrap>
-                <Button
-                  icon={<ClearOutlined />}
-                  onClick={() => {
-                    setKeyword('');
-                    setGroupFilter('');
-                    setXnsNamespaceFilter([]);
-                    setXnsPrefixFilter({});
-                  }}
-                >
-                  清除筛选
-                </Button>
-                <Button type="text" onClick={() => setPaletteOpen(true)}>
-                  按 ⌘K 跳转到其它分组
-                </Button>
-              </Space>
-            </div>
+            <EmptyState
+              compact
+              description="没有匹配的配置文件"
+              hint="当前命名空间/分组下没有 Data ID，或关键字未命中。"
+            >
+              <ResetFiltersButton
+                onClick={() => {
+                  setKeyword('');
+                  setGroupFilter('');
+                  setXnsNamespaceFilter([]);
+                  setXnsPrefixFilter({});
+                }}
+              />
+              <Button type="text" onClick={() => setPaletteOpen(true)}>
+                按 ⌘K 跳转到其它分组
+              </Button>
+            </EmptyState>
           ) : null}
-          {revealPlan.rows
-            // 2026-11-19：吃「排序 + 分组筛选」后的视图（visibleEntries，与导出 CSV 同一份
-            // 行集；排序是"所见序"，与抽屉上/下一条同源）。
-            // 2026-11-20 W16：渲染再叠 reveal 截断 + 组折叠过滤（revealPlan，纯函数有单测）——
-            // 屏幕分页不改变数据集：导出 CSV 仍吃未截断的 visibleEntries（诚实导出）。
-            // 组聚拢（2026-11-20）不另立行集：组头行插在**组首行前**（headOfRow 索引），
-            // 折叠组只渲染组头携带行（组头行不进导出）。
-            // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
-            // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
-            .map((entry) => {
-              /*
-               * 组头行（2026-11-20 组聚拢）：只在默认序且未选组时出现（groupClusters 为 null
-               * 即平铺，见其 memo 注释的裁决）。样式对齐 xns 面板组头范式（▸/▾ + 组名 +
-               * 次级条数）；右缘「整组对比」钮复用 .config-center-row-diff（84px 尾列对齐），
-               * 入口逻辑与左栏分组右键菜单（group-diff 项）同一条 setGroupDiffGroup 链。
-               */
-              const head = revealPlan.headOfRow.get(entry) ?? null;
-              /*
-               * 折叠=**整组行不渲染，组头仍在**。判定必须按**行自己的 group**查
-               * （isGroupCollapsed(entry.group, …)）——首版挂在组首行才有的 head 上
-               * （head ? includes(head.group) : false），非首行 collapsed 恒 false，
-               * 折叠 5 条的组只藏了组首行、其余 4 条照常渲染（2026-11-20 Lead CDP 实测）。
-               * 判定在纯函数里，行为级单测钉死：折叠组每一条都藏，与是否首行无关。
-               */
-              const collapsed = isGroupCollapsed(entry.group, collapsedGroups);
-              const groupHead = head ? (
-                /*
-                 * 2026-11-20 W16：组头右键接左栏**同一份**分组菜单（groupContextMenu 共享工厂）——
-                 * 复制组名/复制组链接/只看该组/整组对比零新逻辑；组聚拢后组头就在主列表里，
-                 * 在这边看到组名不必再回左栏找右键。
-                 */
-                <Dropdown key={`group-head/${head.group}`} trigger={['contextMenu']} menu={groupContextMenu(head.group)}>
-                <div className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
-                  <button
-                    type="button"
-                    className="config-center-group-head-toggle"
-                    aria-expanded={!collapsed}
-                    onClick={() => toggleGroupCollapse(head.group)}
-                    title={`${head.group}：${head.count} 条配置，点击${collapsed ? '展开' : '收起'}该组`}
-                    style={GROUP_HEAD_TOGGLE_STYLE}
-                  >
-                    <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-                    {/* 长组名与行内分组列同一断行语言（SoftBreakText 软断行，wbr 契约） */}
-                    <span title={head.group}><SoftBreakText text={head.group} /></span>
-                    <span style={{ fontWeight: 400, opacity: 0.7 }}>{head.count} 条</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="config-center-row-diff"
-                    disabled={namespaces.length < 2}
-                    onClick={() => {
-                      setGroupDiffGroup(head.group);
-                      setGroupDiffOpen(true);
-                    }}
-                    title={namespaces.length < 2
-                      ? '命名空间不足 2 个，没有可对比的对端'
-                      : `整组对比 ${head.group} 与另一命名空间`}
-                  >
-                    整组对比…
-                  </button>
-                  {/*
-                    2026-11-21 波9 W-F2b：组×环境矩阵入口（W-F2a 组件接线）——整组
-                    对比回答「这组与**某一个**环境差多少」，矩阵回答「这组在**每个**
-                    环境各有没有 / md5 一不一致」（行=组内文件，列=全部命名空间）。
-                    样式复用 .config-center-row-diff（零新 CSS）；禁用判据对齐整组
-                    对比（命名空间不足 2 个无对端可矩阵化）；基准 ns = 打开时的
-                    activeNamespaceId（浏览位置即比对锚）。
-                  */}
-                  <button
-                    type="button"
-                    className="config-center-row-diff"
-                    disabled={namespaces.length < 2}
-                    onClick={() => {
-                      setEnvMatrixGroup(head.group);
-                      setEnvMatrixOpen(true);
-                    }}
-                    title={namespaces.length < 2
-                      ? '命名空间不足 2 个，没有可矩阵化的对端'
-                      : `组 × 环境矩阵 ${head.group}（当前命名空间为基准列）`}
-                  >
-                    环境矩阵…
-                  </button>
-                </div>
-                </Dropdown>
-              ) : null;
-              // 折叠组的组首行：只渲染组头（条数仍在组头上可读）
-              if (head && collapsed) {
-                return groupHead;
+          {/* 2026-12-01 收编统一表格引擎：主列表从自绘 grid（config-center-row 五轨 +
+              config-center-list-head + 自家列宽拖拽/表内查找）迁到 ConsoleTableSurface。
+              组头行用 onCell 的 colSpan=5 独占整行——不另开第二张表，列宽记忆/排序/表内
+              查找与连接/资源/接入链路同源。行内容仍是一颗 button（roving 焦点与
+              「点行打开抽屉」的手感不变），只是外层结构交给引擎。 */}
+          {!entriesLoading && !entriesFailed && entries.length > 0 ? (
+          <div className="config-center-table-panel" ref={listTable.panelRef}>
+          <ConsoleTableSurface<ConfigCenterListRow>
+            tableId="config|list"
+            density="list"
+            scroll={{ y: listTable.scrollY }}
+            rowKey={(row) => (row.kind === 'head' ? `head/${row.group}` : `${row.entry.group}/${row.entry.dataId}`)}
+            storageKey="infra.configCenter.listColWidths.v2"
+            widthKeyOf={(key) => `config|list|${key}`}
+            defaultWidthOf={(key) => CC_COL_DEFAULT_WIDTHS_V2[key] ?? 150}
+            // 1024 档容器放不下 810px 声明宽（旧自绘网格有 fitCcColWidths，收编后丢失）：
+            // 交给引擎按容器等收缩；用户手动调过列宽则让位偏好、允许横滚。
+            fitToContainer
+            // 2026-12-02：格式列是短枚举标识（PROPERTIES/YAML/XML/JSON…），等比收缩时
+            // 1024/768 档曾把它裁成「PROPE…」。首轨要容下 11px 等宽 PROPERTIES(~94px)
+            // + public 签 + gap ≈ 190px；给该列 192 下限，其余列仍按全局 minWidth 收缩。
+            // 2026-12-02：窄档（≤1024）dataId 列保 120 下限——390 实测被压到 119（标识列贴着
+            // 阈值逐字折行）；下限撑住时允许表内横滚，整页不溢出。
+            minWidthOf={(key) => (key === 'format' ? 192 : key === 'dataId' ? 128 : undefined)}
+            findTextOf={(row) => (row.kind === 'head'
+              ? row.group
+              : [row.entry.dataId, row.entry.group, row.entry.format, row.entry.md5 ?? ''].join(' '))}
+            /* 三态循环与连接/资源/MCP 审计同一语义：antd 只给「下一档」，
+               真实状态仍写回 listSort（纯函数 nextListSort 是唯一循环实现）。
+               第三态（取消排序）antd 回的 sorter 不带 columnKey，必须显式清回默认序。 */
+            onChange={(_pagination, _filters, sorter) => {
+              const single = Array.isArray(sorter) ? sorter[0] : sorter;
+              const key = String(single?.columnKey ?? '');
+              if (!single?.order || !isConfigCenterSortField(key)) {
+                setListSort(null);
+                return;
               }
-              // 折叠组的**非首行**：同样不渲染——折叠语义是整组行消失，
-              // 组头由该组首行携带（上一分支），这里只剩把行本身藏掉
-              if (collapsed) {
-                return null;
+              setListSort(nextListSort(listSort?.field === key ? listSort : null, key));
+            }}
+            onRow={(row) => {
+              if (row.kind === 'head') {
+                return { className: 'config-center-group-row' };
               }
-              return (
-                <React.Fragment key={`${entry.group}/${entry.dataId}`}>
-                  {groupHead}
-                  <div className="config-center-row-wrap">
-                    {/*
-                      2026-11-20 W16：配置行右键菜单（复用左栏分组右键的 Dropdown contextMenu 范式）。
-                      行内按钮只有「打开」——想在群里报一条配置（dataId / 三段坐标 / 深链）或
-                      顺藤去连接中心查谁在用它，此前只能手抄。五项都是「带走/追查」类动作，
-                      不占行内空间（84px 尾轨已有「与环境对比」）；坐标拼装走 configHitPath
-                      （与内容抽屉「复制路径」同一语言）。2026-11-21 板块信息打通：两个跳转项
-                      收口到 crossModuleNav 统一出口——「查此 Data ID」此前拼裸
-                      /connections?c-q=（不经 CONNECTIONS_PATH 约定、无 from 返回条、无
-                      postMessage 双轨），并新增反向动线「在资源中心检索」（资源位置行→
-                      配置中心深链的对称刀，q=dataId 子串 + from）。
-                    */}
-                    <Dropdown
-                      trigger={['contextMenu']}
-                      menu={{
-                        items: [
-                          /*
-                           * 2026-11-21 K2F 五→八项：「编辑内容」（写路径入口，权限门
-                           * infra:config:write——无权限不渲染该项，与 PermissionButton
-                           * 「无权限返回 null」同语义）+「用 MCP 查询」（连接中心右键
-                           * open-mcp 项同款跳转形态）+「全环境查此 Data ID」（写侧闭环：
-                           * 单条多环境总览——逐环境 get 汇总「有无/是否一致/md5」）。
-                           * 红线（2026-11-21 用户令）：当前命名空间是 public 时
-                           * 「编辑内容」置灰 + tooltip 说明——服务端无条件拒写
-                           * （PUBLIC_WRITE_FORBIDDEN），入口先亮后拒只会让人白改一稿。
-                           * 2026-11-21 R168：生产档同判——与页头「新建配置」按钮（本页
-                           * ~1750 行）同一判据两处互指，红线不该一个入口置灰、另一个
-                           * 入口亮着靠抽屉内 precheck+403 兜底。开关真值前端取不到，
-                           * 文案走「默认禁止 + 联系管理员开启」诚实口径（writePrecheckNotice
-                           * 同口径），置灰只是预判，非终审。
-                           */
-                          ...(canWriteConfig ? [{
-                            key: 'edit-content',
-                            label: <span title={activeNamespaceIsPublic
-                              ? 'public 命名空间严格禁止写入（服务端无条件拒绝发布，无任何开关可放行）'
-                              : activeNamespaceIsProduction
-                                ? '生产命名空间默认禁止写入，如需发布请联系管理员开启 allow-publish-production 开关（开关状态前端不可见，以实际为准）'
-                                : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
-                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
-                          }] : []),
-                          /*
-                           * 2026-11-21 波10 W-F3·受控删除入口（后端 POST /delete，契约 W-J1）。
-                           * 红线置灰判据与「编辑内容」同款两处互指（R168 同裁决：同一条红线
-                           * 不允许两种入口强度）——差异只在人话里的动作与开关名：删除的独立
-                           * 开关是 allow-delete-production（与 allow-publish-production 分立，
-                           * 后端两道独立配置）。danger 红档（不可逆动作的既有档位语言）。
-                           * 点开先过确认弹窗（坐标+md5 短码+可恢复提示+expectedMd5 防误删），
-                           * 不是点了就删。
-                           */
-                          ...(canWriteConfig ? [{
-                            key: 'delete-config',
-                            danger: true,
-                            label: <span title={activeNamespaceIsPublic
-                              ? 'public 命名空间严格禁止写入——删除同样被服务端无条件拒绝，无任何开关可放行'
-                              : activeNamespaceIsProduction
-                                ? '生产命名空间默认禁止删除，如需删除请联系管理员开启 allow-delete-production 开关（开关状态前端不可见，以实际为准）'
-                                : '删除该配置（先过确认弹窗；携带当前 md5 乐观锁，被他人变更会拒绝）'}>删除配置</span>,
-                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
-                          }] : []),
-                          /*
-                           * 2026-11-21 波9 W-F2b·蓝本新建（P1）：以当前配置原文为草稿，
-                           * 在**目标环境**走既有「新建配置」通道（CREATE 哨兵）。目标在
-                           * 子菜单里选（其它 ns 列表，排除当前）；红线两档置灰与页头
-                           * 「新建配置」同一判据（红线不容两种入口强度）：public 目标
-                           * 无条件拒写、生产目标默认禁（开关真值前端取不到，以实际为准）。
-                           * 没有可选目标（命名空间不足 2）时整项不渲染——灰壳子菜单
-                           * 只会误导。seed 的重新 fetch 红线见 openBlueprintCreate
-                           * 头注释——菜单只发坐标，绝不经手显示层内容。
-                           */
-                          ...(canWriteConfig && namespaces.length > 1 ? [{
-                            key: 'blueprint',
-                            label: '以此为蓝本 → 其它环境新建',
-                            children: namespaces
-                              .filter((item) => item.namespaceId !== activeNamespaceId)
-                              .map((item) => ({
-                                key: `blueprint:${item.namespaceId}`,
-                                label: <span title={isPublicNamespaceShape(item.namespaceId, item.namespaceName)
-                                  ? 'public 环境禁止写入（服务端无条件拒绝）'
-                                  : (item.environment ?? '').trim().toLowerCase() === 'prod'
-                                    ? '生产环境默认禁写（allow-publish-production 宿主决策，以实际为准）'
-                                    : `以当前原文为草稿在 ${item.namespaceId} 新建同坐标配置`}>
-                                  {item.namespaceId}{item.environment ? `（${item.environment}）` : ''}
-                                </span>,
-                                disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
-                                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
-                              })),
-                          }] : []),
-                          { key: 'copy-dataid', label: '复制 Data ID' },
-                          { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
-                          { key: 'copy-link', label: '复制该配置链接' },
-                          { key: 'find-connections', label: '在连接中心查此 Data ID' },
-                          { key: 'find-resources', label: '在资源中心检索此 Data ID' },
-                          // 2026-11-22 配置→资源反查（结构化）：与「在资源中心检索」
-                          // （q=dataId 子串的近似路）不同，本项打开查看抽屉并直接激活
-                          // 「引用资源」面板——服务端按 dataId 精确匹配反查资源目录
-                          // 位置行（GET /referencing-resources），命中即真实引用事实。
-                          { key: 'find-referencing-resources', label: '查引用资源（哪些资源位置在用）' },
-                          { key: 'env-overview', label: '全环境查此 Data ID', disabled: namespaces.length < 2 },
-                          { key: 'query-mcp', label: '用 MCP 查询' },
-                        ],
-                        onClick: ({ key, domEvent }) => {
-                          domEvent.stopPropagation();
-                          if (key.startsWith('blueprint:')) {
-                            // 蓝本新建：子菜单 key 携带目标 ns（blueprint:<nsId>）——
-                            // 原文重新 fetch 的红线与失败不打开的裁决在 openBlueprintCreate。
-                            void openBlueprintCreate(entry, key.slice('blueprint:'.length));
-                          } else if (key === 'edit-content') {
-                            openEditConfig(entry);
-                          } else if (key === 'delete-config') {
-                            // 删除确认弹窗：entry 快照进 deleteTarget（expectedMd5 取
-                            // 打开那一刻的列表 md5），执行与文案在 doDeleteEntry。
-                            setDeleteTarget(entry);
-                            setDeleteOpen(true);
-                          } else if (key === 'env-overview') {
-                            setEnvOverviewTarget({ group: entry.group, dataId: entry.dataId });
-                            setEnvOverviewOpen(true);
-                          } else if (key === 'copy-dataid') {
-                            copyToClipboard(entry.dataId, `已复制 Data ID：${entry.dataId}`);
-                          } else if (key === 'copy-coord') {
-                            copyToClipboard(
-                              configHitPath({
-                                namespaceId: activeNamespaceId ?? '',
-                                group: entry.group,
-                                dataId: entry.dataId,
-                              }),
-                              '已复制三段坐标（命名空间/分组/Data ID）',
-                            );
-                          } else if (key === 'copy-link') {
-                            copyToClipboard(entryShareLink(entry), '已复制该配置的链接');
-                          } else if (key === 'find-connections') {
-                            goConnectionsFromConfigCenter(entry.dataId, navigateConsoleRoute);
-                          } else if (key === 'find-resources') {
-                            goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
-                          } else if (key === 'find-referencing-resources') {
-                            // 查引用资源：打开查看抽屉并直达「引用资源」面板（openConfig
-                            // 内部清空请求后这里再置位——同一批处理里后写覆盖先写）。
-                            openConfig(entry);
-                            setDrawerPanelRequest('referencing-resources');
-                          } else if (key === 'query-mcp') {
-                            /*
-                             * 2026-11-21 R161 收口·R164 移交件：此前裸拼
-                             * '/mcp?mcp-tool=infra_config_center' 只选工具不带参——用户
-                             * 到落点还得手抄 dataId。升级 buildMcpQueryUrl 预填
-                             * {dataId}（接收端 consumeMcpDeepLink 落进 02 重放框，
-                             * get 动作按 dataId 单查，参数名与工具 schema 一致）；
-                             * 跳转走 postMessage 双轨 + navigate 兜底（IAB 嵌入下
-                             * iframe shim 跳转 query 会丢，只走 navigate 预填就白带）。
-                             */
-                            const mcpUrl = buildMcpQueryUrl('infra_config_center', { dataId: entry.dataId });
-                            postCrossModuleNavToHost(mcpUrl);
-                            navigateConsoleRoute(mcpUrl);
-                          }
-                        },
-                      }}
-                    >
+              const entry = row.entry;
+              /* 2026-12-01 收编引擎：行点击/右键提升到 onRow（tr 级）——
+                 单元格只负责显示，五列因此能与表头逐列对齐；
+                 键盘可达走 tabIndex=0 + Enter/Space（表格行的标准做法）。 */
+              return {
+                className: 'config-center-data-row',
+                /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
+                ...rowInteractionProps(() => openConfig(entry)),
+                onContextMenu: (event: React.MouseEvent<HTMLTableRowElement>) => {
+                  event.preventDefault();
+                  setRowMenu({ x: event.clientX, y: event.clientY, entry });
+                },
+              };
+            }}
+            data={ccRows}
+            columns={([
+              {
+                key: 'dataId',
+                ...sortProps('dataId', '数据文件'),
+                // 2026-12-02：声明宽曾写死 150，与 CC_COL_DEFAULT_WIDTHS_V2.dataId（220）
+                // 及 fitToContainer 的收缩基数不一致，列宽分配失真（对比钮被挤换行）。
+                width: CC_COL_DEFAULT_WIDTHS_V2.dataId,
+                onCell: (row) => (row.kind === 'head' ? { colSpan: listColSpan } : {}),
+                render: (_value: unknown, row) => {
+                  if (row.kind !== 'entry') {
+                    return renderGroupHeadCell(row);
+                  }
+                  return (
+                    <span className="config-center-row-dataid" title={row.entry.dataId}>
+                      <SoftBreakText text={row.entry.dataId} />
+                    </span>
+                  );
+                },
+              },
+              {
+                key: 'group',
+                ...sortProps('group', '分组'),
+                width: CC_COL_DEFAULT_WIDTHS_V2.group,
+                onCell: (row) => (row.kind === 'head' ? { colSpan: 0 } : {}),
+                render: (_value: unknown, row) => (row.kind === 'head' ? null
+                  : <span className="config-center-row-group" title={row.entry.group}><SoftBreakText text={row.entry.group} /></span>),
+              },
+              {
+                key: 'format',
+                ...sortProps('format', '格式'),
+                width: CC_COL_DEFAULT_WIDTHS_V2.format,
+                onCell: (row) => (row.kind === 'head' ? { colSpan: 0 } : {}),
+                render: (_value: unknown, row) => {
+                  if (row.kind === 'head') return null;
+                  const entry = row.entry;
+                  return (
+                    <span className="config-center-row-format">
+                      <span className="infra-code-chip" title={entry.format}>{entry.format}</span>
+                      <span style={{ opacity: 0.75 }}>
+                        {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+                      </span>
+                      {entry.sizeBytes != null ? (
+                        <Typography.Text type="secondary" className="config-center-row-size">
+                          {entry.sizeBytes} 字符
+                        </Typography.Text>
+                      ) : null}
+                    </span>
+                  );
+                },
+              },
+              {
+                key: 'lastModified',
+                ...sortProps('lastModified', '最近变更'),
+                width: CC_COL_DEFAULT_WIDTHS_V2.lastModified,
+                onCell: (row) => (row.kind === 'head' ? { colSpan: 0 } : {}),
+                render: (_value: unknown, row) => {
+                  if (row.kind === 'head') return null;
+                  const entry = row.entry;
+                  return entry.lastModifiedMillis != null ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, minWidth: 0, whiteSpace: 'nowrap' }}>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }} title={formatEpochMillis(entry.lastModifiedMillis)}>
+                        {formatRelativeTime(entry.lastModifiedMillis)}
+                      </Typography.Text>
+                      {entry.md5 ? (
+                        <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }} title="数据面列表接口未返回该配置的变更时间">—</Typography.Text>
+                  );
+                },
+              },
+              {
+                key: 'diff',
+                title: <span>对比</span>,
+                width: CC_COL_DEFAULT_WIDTHS_V2.diff,
+                onCell: (row) => (row.kind === 'head' ? { colSpan: 0 } : {}),
+                render: (_value: unknown, row) => {
+                  if (row.kind === 'head') return null;
+                  if (namespaces.length < 2) {
+                    return <span className="infra-muted" title="命名空间不足 2 个，没有可对比的对端">—</span>;
+                  }
+                  return (
                     <button
                       type="button"
-                      className="config-center-row"
-                      onClick={() => openConfig(entry)}
+                      className="config-center-row-diff"
+                      onClick={(event) => { event.stopPropagation(); openDiff(row.entry); }}
                     >
-                      <span className="config-center-row-dataid" title={entry.dataId}>
-                        {softBreakPoints(entry.dataId).map((part, partIndex) => (
-                          <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                        ))}
-                      </span>
-                      <span className="config-center-row-group" title={entry.group}><SoftBreakText text={entry.group} /></span>
-                      {/*
-                        2026-11-21 K2F 徽标分层小刀（用户令「扁平化不是没有高亮区分」）：
-                        此前 format 与 publicGroup 徽标同为 SemanticTag neutral 同灰，扫读无差。
-                        现在两档差：format = 等宽小码胶囊（.infra-code-chip 跨页原语，零新 CSS，
-                        「格式是机器读法」的既有语言）；publicGroup = 保持中性灰签但整组右对齐
-                        + 轻降透明（它是背景属性不是重点）。两态布尔语义不动——刀4 契约
-                        （configCenterTests.test.ts）锁 public/非 public 逐字同款，这里只调
-                        位置与权重，css 里 .config-center-row 几何（列轨）一行未动。
-                      */}
-                      <span className="config-center-row-format">
-                        {/* 2026-11-21 R164 移交件：format 胶囊补 title——行徽标区
-                            .config-center-row .ant-space 是 overflow:hidden + nowrap
-                            （config-center.css），窄列下胶囊可被截断；且与右侧 md5
-                            短码 chip 的 title 同范式（悬停给完整值）。 */}
-                        <span className="infra-code-chip" title={entry.format}>{entry.format}</span>
-                        <span style={{ opacity: 0.75 }}>
-                          {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-                        </span>
-                        {/* 2026-11-19：size 列只在真有值时渲染。列表端点恒返 null
-                            （DefaultInfrastructureConfigCenterService 组装列表时就不填 sizeBytes，
-                            只有读单份原文才有长度），实拍整列「—」是死列白占宽度；
-                            原文长度在内容抽屉里已有展示，这里不伪造数据。 */}
-                        {entry.sizeBytes != null ? (
-                          <Typography.Text type="secondary" className="config-center-row-size">
-                            {entry.sizeBytes} 字符
-                          </Typography.Text>
-                        ) : null}
-                      </span>
-                      {/*
-                        2026-11-21 写侧闭环·最近变更列（第四轨）：相对时间 + md5 短码 chip。
-                        数据面没回 mtime/md5 时显示「—」并说明（null 是「没给」，不是 0）。
-                      */}
-                      {entry.lastModifiedMillis != null ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, minWidth: 0, whiteSpace: 'nowrap' }}>
-                          <Typography.Text type="secondary" style={{ fontSize: 12 }} title={new Date(entry.lastModifiedMillis).toLocaleString()}>
-                            {formatRelativeTime(entry.lastModifiedMillis)}
-                          </Typography.Text>
-                          {entry.md5 ? (
-                            <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
-                          ) : null}
-                        </span>
-                      ) : (
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }} title="数据面列表接口未返回该配置的变更时间">—</Typography.Text>
-                      )}
+                      与环境对比
                     </button>
-                    </Dropdown>
-                    {namespaces.length > 1 ? (
-                      <button
-                        type="button"
-                        className="config-center-row-diff"
-                        onClick={() => openDiff(entry)}
-                      >
-                        与环境对比
-                      </button>
-                    ) : null}
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          {/*
-            显示更多（2026-11-20 W16，对齐 xns 面板「显示更多」按钮范式）：剩余计数只数
-            被 reveal 截断的数据行（不含折叠组的行——那些的出口是组头展开，不是这里，
-            混了数字会骗人）。样式沿用 xns 同款按钮（config-center-xns-more，内联成形）。
-          */}
+                  );
+                },
+              },
+            ] satisfies ConsoleTableColumn<ConfigCenterListRow>[]).filter((column) => !(narrowConfigList && (column.key === 'group' || column.key === 'lastModified')))}
+          />
           {revealPlan.hiddenCount > 0 ? (
             <ShowMoreRow
               onClick={() => setListReveal((current) => current + LIST_REVEAL_STEP)}
               label={`显示更多（还有 ${revealPlan.hiddenCount} 条）`}
             />
           ) : null}
-          {/*
-            无限滚动哨兵（观察逻辑见上方 effect）：挂列表尾=滚动容器（.config-center-list）
-            最底；aria-hidden 不进无障碍树（纯观察点，无内容无交互）；零高度零样式，
-            样式预算零增量。与按钮同一卸载条件——到底即摘。
-          */}
           {revealPlan.hiddenCount > 0 ? <div ref={listSentinelRef} aria-hidden="true" /> : null}
-        </section>
+          </div>
+          ) : null}
+          {/* 行右键菜单（受控定位）：内容仍是 configRowMenu 工厂；点任意项后关闭。 */}
+          {rowMenu ? (
+            <div
+              className="config-center-row-ctx"
+              style={{ position: 'fixed', left: rowMenu.x, top: rowMenu.y, zIndex: 1050 }}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={() => setRowMenu(null)}
+              onContextMenu={(event) => { event.preventDefault(); setRowMenu(null); }}
+            >
+              <Menu {...configRowMenu(rowMenu.entry)} />
+            </div>
+          ) : null}
         </div>
       </div>
 

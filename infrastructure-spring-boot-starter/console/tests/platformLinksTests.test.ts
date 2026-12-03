@@ -211,7 +211,8 @@ test('copy goes through the dedicated copy endpoint so audit records reveal and 
   // 抽屉（全选待 Ctrl+C），不再把「复制失败」混进 API 错误文案。
   const copyHandler = page.slice(page.indexOf('handleCopySecret'));
   assert.match(copyHandler, /copyPlatformLinkSecret\(link\.id\)/);
-  assert.match(copyHandler, /copyWithManualFallback\(secret\.value, '密码'\)/);
+  // 2026-12-02 复制回执单源 + 口令纪律：copyWithToast 且 preview:false（密文不入 toast）。
+  assert.match(copyHandler, /copyWithToast\(secret\.value, '密码', \{ preview: false \}\)/);
 });
 
 test('reveal follows the TTL discipline: mask, countdown, auto-hide and manual hide', () => {

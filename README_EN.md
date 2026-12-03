@@ -30,7 +30,7 @@ the same build output plus an in-browser synthetic data layer; **no backend**, a
 | **Custom sources** | One declarative match rule per source (fields / keyword mode / conditions), **convention over configuration** | A new source needs one Provider and one Scanner; a bad rule **fails fast at startup** and lists the valid values instead of silently doing nothing |
 | **MCP surface** | `POST /mcp` (streamable-HTTP JSON-RPC) + `GET /mcp` discovery; Bearer API-key (fail-closed) + per-tool/action permissions + audit | **The production-write ban is a hard invariant**: environment classification uses a fail-closed allow-list (unknown counts as production), with real-HTTP end-to-end evidence |
 | **Host-first** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` SPIs with `@ConditionalOnMissingBean`; missing SPI without explicit opt-out fails fast | Not a logo swap: the console shares the host's login, routing, and permissions |
-| **Verifiable delivery** | 3600+ backend tests / 2600+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
+| **Verifiable delivery** | 3600+ backend tests / 2800+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
 
 ## 🧭 Console design: WeChat-grade flat v3
 
@@ -48,7 +48,7 @@ rounded cards + list cells, not a dashboard template.
 | Lists | White surface + hairline row separators + 40px header + 52/40px rows; at ≤640 each row becomes a card list (name as header, label/value rows) |
 | Dark mode | Same tokens flipped (`data-theme`); overlays, forms, and headers all use semantic tokens, zero hard-coded colours |
 
-Design is **verified, not eyeballed**: 6 surfaces × 3 viewports × light/dark = 36 shots; any horizontal
+Design is **verified, not eyeballed**: 7 surfaces × 3 viewports × light/dark = 42 shots; any horizontal
 overflow exits non-zero. Contrast 15/15, reachability 240/240, alignment 0 outliers, interactions 18/18,
 and resize jitter is stable.
 
@@ -65,7 +65,7 @@ npm run design-review:sheet           # one contact sheet + per-shot geometry as
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.425.RELEASE</version>
+    <version>2.0.426.RELEASE</version>
 </dependency>
 ```
 
@@ -95,7 +95,7 @@ strings to your roles.
 
 | Directory | Coordinates | State |
 |---|---|---|
-| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.425.RELEASE` | Active |
+| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.426.RELEASE` | Active |
 
 **Layout convention: sibling directories, no cross-references.** There is no aggregating Maven pom at the
 repository root; each starter is a top-level directory whose pom inherits `spring-boot-starter-parent`

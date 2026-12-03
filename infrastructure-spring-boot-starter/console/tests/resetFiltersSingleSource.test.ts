@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { stripComments } from './helpers/sourceText.ts';
+
+/**
+ * 「清除全部筛选」动作单源守卫（2026-12-03）。
+ *
+ * <p>事故现场：同一动作在 12 处有四种文案（清除筛选 / 清空筛选 / 清除全部筛选 /
+ * 重置筛选）与三种形态（默认钮+清除图标 / 默认小钮 / text·link 文字钮）。
+ * 用户无法确认「清除」是否连关键词一起清（实际都清）。资源中心早已定口径
+ * 「全站同一动作同一词——清除全部筛选」，但其余页仍是各写一份。</p>
+ *
+ * <p>判据：产品代码里除 components/console/ResetFiltersButton.tsx 外，任何
+ * `<Button>` 元素体内不得出现 `清除筛选` / `清空筛选` / `清除全部筛选` / `重置筛选`。
+ * 单维度清空（「清除来源筛选」）不在此列。</p>
+ */
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.resolve(here, '../src');
+
+const RESET_LABEL = /(清除筛选|清空筛选|清除全部筛选|重置筛选)/;
+const BUTTON_ELEMENT = /<Button\b[\s\S]{0,600}?<\/Button>/g;
+
+const listSources = (): string[] => fs.readdirSync(SRC, { recursive: true })
+  .map((p) => String(p).replace(/\\/g, '/'))
+  .filter((p) => p.endsWith('.tsx'));
+
+const handwrittenResets = (source: string): string[] => {
+  const found: string[] = [];
+  for (const match of source.matchAll(BUTTON_ELEMENT)) {
+    if (RESET_LABEL.test(match[0])) {
+      found.push(match[0].replace(/\s+/g, ' ').slice(0, 120));
+    }
+  }
+  return found;
+};
+
+test('「清除全部筛选」只允许 ResetFiltersButton 渲染', () => {
+  const offenders: string[] = [];
+  for (const rel of listSources()) {
+    if (rel === 'components/console/ResetFiltersButton.tsx') continue;
+    const src = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
+    for (const block of handwrittenResets(src)) {
+      offenders.push(`${rel} :: ${block}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `手写重置筛选钮回潮（改用 components/console/ResetFiltersButton）：\n${offenders.join('\n')}`);
+});
+
+test('ResetFiltersButton 契约：唯一文案 + 两档形态 + 图标只在一处', () => {
+  const src = fs.readFileSync(path.join(SRC, 'components/console/ResetFiltersButton.tsx'), 'utf8');
+  assert.match(src, /清除全部筛选/, '缺统一文案');
+  assert.match(src, /variant\?: 'action' \| 'quiet';/, '缺两档形态');
+  assert.match(src, /icon=\{<ClearOutlined \/>\}/, 'action 档缺清除图标');
+  assert.match(src, /type="text"/, 'quiet 档不是 text 钮');
+});
+
+test('守卫带牙：手写 <Button>清空筛选</Button> 必须被抓到（负向对照）', () => {
+  const legacy = '<Button size="small" onClick={go}>清空筛选</Button>';
+  assert.equal(handwrittenResets(legacy).length, 1);
+});

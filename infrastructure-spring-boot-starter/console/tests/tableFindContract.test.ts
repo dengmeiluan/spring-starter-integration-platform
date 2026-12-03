@@ -114,18 +114,20 @@ test('接线②：ConnectionsTable 吃 findRowState 映射行高亮类，查找�
   assert.match(tableSource, /marginLeft: 'auto'/);
 });
 
-test('接线③：ConnectionTableRegion 调 useTableFind 并渲染查找条（input+N/M 计数+↑↓+✕）', () => {
+test('接线③：ConnectionTableRegion 调 useTableFind 并渲染共用查找条（单一实现）', () => {
   assert.match(regionSource, /useTableFind<InfrastructureConnectionVO>\(\{/);
   assert.match(regionSource, /rows: table\.dataSource/);
   assert.match(regionSource, /containerRef: findContainerRef/);
-  // 查找条四件套在场（按钮组以字面量数组驱动，aria-label={label}）
-  assert.match(regionSource, /ref=\{tableFind\.findInputRef\}/);
-  assert.match(regionSource, /aria-label="表内查找"/);
-  assert.match(regionSource, /\['上一个命中', '↑', tableFind\.prev\]/);
-  assert.match(regionSource, /\['下一个命中', '↓', tableFind\.next\]/);
-  assert.match(regionSource, /\['关闭查找', '✕', tableFind\.close\]/);
-  // N/M 计数 + 行高亮接线
-  assert.match(regionSource, /\{tableFind\.hitIndex\}\/\{tableFind\.hitCount\}/);
+  /* 2026-12-02 用户令「代码只用保留一套」：此表曾自绘一条内联样式查找条
+     （手写 input + 手写 ↑↓✕ 按钮），与共用 TableSearchBar 是两个实现。
+     现在查找界面必须来自共用组件；手写 input[findInputRef] 归零。 */
+  assert.match(regionSource, /<TableSearchBar/);
+  assert.doesNotMatch(regionSource, /aria-label="表内查找"/, '不得再有自绘查找条（共用条自带 aria）');
+  // 共用条能力接线：计数 / 上一处 / 下一处 / 关闭
+  assert.match(regionSource, /count=\{tableFind\.hitCount\}/);
+  assert.match(regionSource, /onPrev=\{tableFind\.prev\}/);
+  assert.match(regionSource, /onNext=\{tableFind\.next\}/);
+  assert.match(regionSource, /onClose=\{tableFind\.close\}/);
   assert.match(regionSource, /findRowState=\{tableFind\.rowState\}/);
 });
 
@@ -142,6 +144,86 @@ test('接线④（R7/R9）：排序列 th 键盘可达 + 列宽柄键盘挂在�
   assert.match(pageSource, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
 });
 
+// ── 2026-12-01：表内查找覆盖面（用户令「数据多要能筛选快速定位」） ────────────
+
+test('全站数据表都具备表内查找（Ctrl/⌘+F 快速定位）', () => {
+  /* 三种合法接线，都算「表内有查找」：
+     A. 引擎默认（2026-12-02 起）：只要经 <ConsoleTable>/<ConsoleTableSurface> 渲染，
+        引擎按列取值出查找条与高亮——宿主**不需要**再写取值器（这正是本次合并掉
+        17 份重复实现后的口径）；
+     B. 引擎定制：<ConsoleTableSurface findTextOf={...}>（行的形态与列不一一对应时）；
+     C. 页面接管：useTableFind(...) + findRowState 传给表（连接/资源两表要按窗口切片
+        还原全量序、还要把命中滚出窗外的行补进来，页面级才能表达）。 */
+  // 先证引擎默认口径成立：两处引擎装配都把列传进 findColumns，且 enabled 覆盖
+  // 「没传 findTextOf 但有列」的情况——否则下面 A 档判据会是空转。
+  const engine = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  /* 2026-12-02 收编后声明式不再自己装配引擎，而是把 surfaceColumns 交给 Surface、
+     由 Surface 统一送入 findColumns。断言验「委托链完整」——比要求两个入口各写一份
+     findColumns 更严（后者正是被合并掉的重复实现）。 */
+  assert.match(engine, /columns=\{surfaceColumns\}/, '声明式必须把列交给 ConsoleTableSurface（查找口径的唯一入口）');
+  assert.match(engine, /findColumns: \(columns \?\? \[\]\)/, 'ConsoleTableSurface 必须把列传入引擎查找口径');
+  assert.match(engine, /enabled: !opts\.disableFind && \(opts\.findTextOf != null/,
+    '引擎查找必须默认启用（不能只认宿主的 findTextOf），且可被页面级接管显式关闭');
+  assert.match(engine, /function findTextByColumns<Row>/, '默认取值器必须存在于引擎');
+  assert.match(engine, /cellText: \(row\) => \(opts\.findTextOf[\s\S]{0,160}?findTextByColumns\(opts\.findColumns \?\? \[\], row\)\)/,
+    '默认取值器必须真的接进 useTableFind');
+
+  const surfaces: Array<{ name: string; file: string; re: RegExp }> = [
+    { name: 'connections|instances', file: 'features/connections/ConnectionInstancesPanel.tsx',
+      re: /tableId="connections\|instances"[\s\S]{0,900}?Columns|tableId="connections\|instances"[\s\S]{0,900}?findTextOf=/ },
+    { name: 'sources|directory', file: 'pages/SourcesPage.tsx',
+      re: /tableId="sources\|directory"[\s\S]{0,2600}?findTextOf=/ },
+    { name: 'mcp|audit', file: 'pages/McpAccessPage.tsx',
+      re: /tableId="mcp\|audit"[\s\S]{0,3000}?findTextOf=/ },
+    { name: 'pipeline', file: 'pages/PipelinePage.tsx',
+      // A 档：引擎默认口径（列由 columns 声明，查找自动可用）
+      re: /<ConsoleTableSurface<PipelineRow>[\s\S]{0,1200}?columns=\{columns\}/ },
+    { name: 'resources', file: 'pages/ResourceLocatorPage.tsx',
+      re: /useTableFind<InfrastructureResourceGroupVO>\([\s\S]{0,900}?cellText: findCellText/ },
+    { name: 'connections', file: 'features/connections/ConnectionTableRegion.tsx',
+      re: /useTableFind<InfrastructureConnectionVO>\([\s\S]{0,900}?cellText: findCellText/ },
+  ];
+  for (const { name, file, re } of surfaces) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    assert.match(src, re, `${name}：数据表必须具备表内查找（引擎 findTextOf 或页面级 useTableFind）`);
+  }
+});
+
+test('页面级接管的窗口化表必须关闭引擎默认查找（否则同表两套查找条）', () => {
+  const owners = [
+    { file: 'pages/ResourceLocatorPage.tsx', anchor: '<ConsoleTableSurface<InfrastructureResourceGroupVO>' },
+    { file: 'features/connections/ConnectionsTable.tsx', anchor: '<ConsoleTableSurface<InfrastructureConnectionVO>' },
+  ];
+  for (const { file, anchor } of owners) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const at = src.indexOf(anchor);
+    assert.ok(at >= 0, `${file}：找不到窗口化主表锚点（契约需跟着改动更新）`);
+    const window = src.slice(at, at + 500);
+    assert.match(window, /disableFind/, `${file}：页面级 useTableFind 接管时必须 disableFind`);
+  }
+});
+
+// ── 2026-12-01：环境身份只能走 EnvTag（跨表统一） ────────────────────────
+
+test('环境徽标单源：表格里的环境必须走 EnvTag，不得裸 Tag', () => {
+  // EnvTag 是环境身份的唯一口径（production 用警示色，避免与 qa/uat 视觉等价）。
+  // 2026-12-01 实例聚合表还留着裸 <Tag bordered={false}>{env}</Tag>，同一字段两种视觉。
+  const files = [
+    'features/connections/ConnectionInstancesPanel.tsx',
+    'features/connections/connectionColumnRenderers.tsx',
+    'features/config-center/ConfigEnvOverviewDrawer.tsx',
+  ];
+  for (const file of files) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    assert.match(src, /import EnvTag from '.*EnvTag'/, `${file}：环境徽标必须复用 EnvTag`);
+    assert.doesNotMatch(
+      src,
+      /<Tag[^>]*>\{?\s*(?:env|record\.environment|row\.environment)\s*\}?<\/Tag>/,
+      `${file}：环境必须走 EnvTag，不得裸 <Tag>（同字段两种视觉）`,
+    );
+  }
+});
+
 // ── R29（2026-11-19）：窗口化兜底下沉——命中行不在 DOM 时回调页面按行高滑窗 ────
 
 test('R29 ①：opts 新增可选 onCursorOutOfView，命中行不在 DOM 时带 rows 序回调', () => {
@@ -149,7 +231,8 @@ test('R29 ①：opts 新增可选 onCursorOutOfView，命中行不在 DOM 时带
   assert.match(hookSource, /onCursorOutOfView\?: \(rowIndex: number\) => void/);
   // 直滚前双路定位：antd data-row-key 优先，窗口化协议 data-find-row 次之
   assert.match(hookSource, /tr\[data-row-key="/);
-  assert.match(hookSource, /tr\[data-find-row="\$\{hitRowIdx\}"\]/);
+  // 非 antd 行（配置中心 button 行）没有 tr 标签，协议查询不能钉死 tr 前缀
+  assert.match(hookSource, /querySelector<HTMLElement>\(`\[data-find-row="\$\{hitRowIdx\}"\]`\)/);
   // 行定位成功仍走旧路径（block:center），定位失败才进回调分支
   assert.match(hookSource, /rowEl\.scrollIntoView\(\{ block: 'center' \}\)/);
   assert.match(hookSource, /onCursorOutOfView\(hitRowIdx\)/);

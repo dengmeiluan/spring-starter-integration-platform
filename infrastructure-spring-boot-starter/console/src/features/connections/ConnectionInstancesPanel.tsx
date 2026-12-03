@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {Alert, Button, Select, Tag, Tooltip, Typography} from 'antd';
-import { CopyOutlined, DownOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import SearchBox from '../../components/SearchBox';
 import {
@@ -11,11 +11,13 @@ import {
   type InfrastructureConnectionVO,
 } from '../../api/infrastructure';
 import { isRequestCancelled } from '../../api/apiError';
-import { notify } from '../../components/NoticeHost';
-import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
+import { copyWithToast } from '../../utils/manualCopy';
 import { buildConfigCenterUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { CONNECTION_TO_CONFIG_FROM } from './connectionColumnRenderers';
-import { ConsolePager } from '../../components/console/tableKit';
+import EnvTag from '../../components/EnvTag';
+import { CopyButton } from '../../components/CopyButton';
+import { ResetFiltersButton } from '../../components/console/ResetFiltersButton';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
 
 /**
  * 连接中心「实例视图」（2026-11-25）：按 (productType, instanceId) 去重后的实例列表，
@@ -105,14 +107,8 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
       .map((v) => (v ?? '').trim())
       .filter(Boolean);
     const value = parts.join(' · ');
-    if (!value) {
-      notify('该实例暂无可复制的坐标', { tone: 'warning' });
-      return;
-    }
-    const outcome = await copyWithManualFallback(value, '实例坐标');
-    if (outcome !== 'manual') {
-      notify(copiedToastText('实例坐标', value, outcome), { tone: 'success' });
-    }
+    // 2026-12-02 复制回执单源：空值守卫在 copyWithToast（提示「实例坐标暂无可复制的值」）。
+    await copyWithToast(value, '实例坐标');
   }, []);
 
   const openConfigCenter = useCallback((record: InfrastructureConnectionVO) => {
@@ -222,148 +218,169 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
       {!failed && !loading && instances.length === 0 ? (
         <div className="connection-instances-empty" role="status">
           <Typography.Text>没有匹配当前条件的实例。</Typography.Text>
-          <Button
-            size="small"
-            type="link"
+          <ResetFiltersButton
+            variant="quiet"
             onClick={() => {
               setKeyword('');
               setProductTypes([]);
               setEnvironments([]);
               setPageNum(1);
             }}
-          >
-            清除全部筛选
-          </Button>
-        </div>
-      ) : null}
-
-      {instances.length > 0 ? (
-        <div className="connection-instance-table-head" role="row" aria-hidden="true">
-          <span />
-          <span>产品</span>
-          <span>实例</span>
-          <span>端点</span>
-          <span>环境</span>
-          <span>配置</span>
-        </div>
-      ) : null}
-      <ul className="connection-instance-list">
-        {instances.map((instance) => (
-          <InstanceCard
-            key={instance.instanceKey}
-            instance={instance}
-            expanded={expanded.has(instance.instanceKey)}
-            onToggle={() => toggleGroup(instance.instanceKey)}
-            onOpenConnection={onOpenConnection}
-            onOpenConfigCenter={openConfigCenter}
-            onCopyCoordinate={copyInstanceCoordinate}
           />
-        ))}
-      </ul>
+        </div>
+      ) : null}
 
-      {total > pageSize ? (
-        <ConsolePager
-          className="connection-instances-pager"
-          size="small"
-          summary={`共 ${total.toLocaleString()} 个实例 · 第 ${pageNum}/${Math.max(1, Math.ceil(total / pageSize))} 页 · 每页 ${pageSize} 个`}
-          page={pageNum}
-          pageSize={pageSize}
-          total={total}
-          pageSizeOptions={PAGE_SIZE_OPTIONS}
-          onChange={(page, size) => {
+      {/*
+        2026-12-01：实例聚合从自绘 grid（ul + 六轨 grid）迁入统一表格引擎。
+        旧实现有两个结构缺陷：①「未标注实例」标签与端点都是条件渲染，缺格时
+        grid 少一轨，整行左移（截图里 环境/配置 两列错轨正是此因）；
+        ② 表头是手写字面量，与行内容无宽度契约。引擎版一列一格恒存在（空值显
+        「—」），表头/行宽/键盘调宽/列宽记忆全部共享，与全站表格同一语言。
+      */}
+      <ConsoleTableSurface<InfrastructureConnectionInstanceVO>
+        tableId="connections|instances"
+        className="connection-instances-table"
+        dataSource={instances}
+        /* 2026-12-01：补表内 Ctrl/⌘+F 快速定位（用户要求「数据多要能筛选定位」）。
+           取值器与列渲染对齐：产品 / 实例名 / 端点 / 环境 / 计数。 */
+        findTextOf={(instance) => [
+          instance.productType ?? '',
+          instance.instanceName,
+          instance.instanceId ?? '',
+          instance.endpointSummary ?? '',
+          instance.environments.join(' '),
+          `${instance.connectionCount} 条配置`,
+          instance.healthyCount > 0 ? `${instance.healthyCount} 健康` : '',
+        ].join(' ')}
+        data-console-table="connections|instances"
+        rowKey={(instance) => instance.instanceKey}
+        /* 2026-12-02 收编：分页条并入引擎（此前是表外自渲染 ConsolePager）。
+           粘底/间距仍由 .connection-instances-pager 承担；overflow 等价旧 total > pageSize。 */
+        pagination={{
+          total,
+          page: pageNum,
+          pageSize,
+          size: 'small',
+          visibility: 'overflow',
+          className: 'connection-instances-pager',
+          summary: `共 ${total.toLocaleString()} 个实例 · 第 ${pageNum}/${Math.max(1, Math.ceil(total / pageSize))} 页 · 每页 ${pageSize} 个`,
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
+          onChange: (page, size) => {
             setPageNum(size === pageSize ? page : 1);
             setPageSize(size);
-          }}
-        />
-      ) : null}
+          },
+        }}
+        storageKey="infra.connections.instancesColWidths.v1"
+        widthKeyOf={(key) => `conn-instances|${key}`}
+        scroll={{ x: 936 }}
+        size="small"
+        columns={[
+          {
+            key: 'product',
+            title: '产品',
+            width: 120,
+            render: (_: unknown, instance) =>
+              instance.productType ? <Tag bordered={false}>{instance.productType}</Tag> : <span className="connection-instances-empty-cell">—</span>,
+          },
+          {
+            key: 'instance',
+            title: '实例',
+            width: 220,
+            render: (_: unknown, instance) => (
+              <span className="connection-instance-name-cell">
+                <span className="connection-instance-name" title={instance.instanceName}>{instance.instanceName}</span>
+                {instance.unassigned ? <Tag bordered={false} className="connection-instance-flag">未标注实例</Tag> : null}
+              </span>
+            ),
+          },
+          {
+            key: 'endpoint',
+            title: '端点',
+            render: (_: unknown, instance) =>
+              instance.endpointSummary
+                ? <span className="connection-instance-endpoint" title={instance.endpointSummary}>{instance.endpointSummary}</span>
+                : <span className="connection-instances-empty-cell">—</span>,
+          },
+          {
+            key: 'environment',
+            title: '环境',
+            width: 132,
+            render: (_: unknown, instance) => (
+              <span className="connection-instance-envs">
+                {instance.environments.length
+                  ? instance.environments.map((env) => <EnvTag key={env} environment={env} />)
+                  : <span className="connection-instances-empty-cell">—</span>}
+              </span>
+            ),
+          },
+          {
+            key: 'count',
+            title: '配置',
+            width: 168,
+            render: (_: unknown, instance) => (
+              <span className="connection-instance-count">
+                {instance.connectionCount} 条配置
+                {instance.healthyCount > 0 ? ` · ${instance.healthyCount} 健康` : ''}
+              </span>
+            ),
+          },
+          {
+            key: 'actions',
+            title: '动作',
+            width: 112,
+            render: (_: unknown, instance) => (
+              <CopyButton
+                label="复制实例坐标（名称 · 实例 ID · 端点）"
+                text="复制坐标"
+                type="link"
+                tooltip="复制实例坐标（名称 · 实例 ID · 端点）"
+                onCopy={() => void copyInstanceCoordinate(instance)}
+              />
+            ),
+          },
+        ]}
+        expandable={{
+          expandedRowKeys: [...expanded],
+          onExpand: (isOpen, instance) => {
+            if (isOpen !== expanded.has(instance.instanceKey)) toggleGroup(instance.instanceKey);
+          },
+          expandedRowRender: (instance) => (
+            <ul className="connection-instance-children">
+              {instance.records.map((record) => (
+                <li key={record.connectionId} className="connection-instance-child">
+                  <div className="connection-instance-child-main">
+                    <span className="connection-instance-child-name" title={record.displayName}>
+                      {record.displayName || record.dataId || record.connectionId}
+                    </span>
+                    <span className="connection-instance-child-meta">
+                      {[record.dataId, record.group, record.namespaceId || record.namespace]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                    <span className="connection-instance-child-tags">
+                      {record.environment ? <EnvTag environment={record.environment} /> : null}
+                      {record.healthState && record.healthState !== 'HEALTHY' ? (
+                        <Tag bordered={false} className="connection-instance-flag">{record.healthState}</Tag>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className="connection-instance-child-actions">
+                    <Button size="small" onClick={() => onOpenConnection(record)}>
+                      详情
+                    </Button>
+                    {record.dataId ? (
+                      <Button size="small" type="link" onClick={() => openConfigCenter(record)}>
+                        配置中心
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ),
+        }}
+      />
     </section>
-  );
-}
-
-function InstanceCard({
-  instance,
-  expanded,
-  onToggle,
-  onOpenConnection,
-  onOpenConfigCenter,
-  onCopyCoordinate,
-}: {
-  instance: InfrastructureConnectionInstanceVO;
-  expanded: boolean;
-  onToggle: () => void;
-  onOpenConnection: (record: InfrastructureConnectionVO) => void;
-  onOpenConfigCenter: (record: InfrastructureConnectionVO) => void;
-  onCopyCoordinate: (instance: InfrastructureConnectionInstanceVO) => void;
-}) {
-  return (
-    <li className={`connection-instance-card${instance.unassigned ? ' is-unassigned' : ''}`}>
-      <button
-        type="button"
-        className="connection-instance-head"
-        aria-expanded={expanded}
-        onClick={onToggle}
-      >
-        <DownOutlined className={`connection-instance-chevron${expanded ? ' is-open' : ''}`} />
-        {instance.productType ? <Tag bordered={false}>{instance.productType}</Tag> : null}
-        <span className="connection-instance-name">{instance.instanceName}</span>
-        {instance.unassigned ? <Tag bordered={false} className="connection-instance-flag">未标注实例</Tag> : null}
-        {instance.endpointSummary ? (
-          <span className="connection-instance-endpoint" title={instance.endpointSummary}>
-            {instance.endpointSummary}
-          </span>
-        ) : null}
-        <span className="connection-instance-envs">
-          {instance.environments.map((env) => (
-            <Tag key={env} bordered={false}>{env}</Tag>
-          ))}
-        </span>
-        <span className="connection-instance-count">
-          {instance.connectionCount} 条配置
-          {instance.healthyCount > 0 ? ` · ${instance.healthyCount} 健康` : ''}
-        </span>
-      </button>
-      <div className="connection-instance-actions">
-        <Tooltip title="复制实例坐标（名称 · 实例 ID · 端点）">
-          <Button type="link" size="small" icon={<CopyOutlined />} onClick={() => onCopyCoordinate(instance)}>
-            复制坐标
-          </Button>
-        </Tooltip>
-      </div>
-      {expanded ? (
-        <ul className="connection-instance-children">
-          {instance.records.map((record) => (
-            <li key={record.connectionId} className="connection-instance-child">
-              <div className="connection-instance-child-main">
-                <span className="connection-instance-child-name" title={record.displayName}>
-                  {record.displayName || record.dataId || record.connectionId}
-                </span>
-                <span className="connection-instance-child-meta">
-                  {[record.dataId, record.group, record.namespaceId || record.namespace]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-                <span className="connection-instance-child-tags">
-                  {record.environment ? <Tag bordered={false}>{record.environment}</Tag> : null}
-                  {record.healthState && record.healthState !== 'HEALTHY' ? (
-                    <Tag bordered={false} className="connection-instance-flag">{record.healthState}</Tag>
-                  ) : null}
-                </span>
-              </div>
-              <div className="connection-instance-child-actions">
-                <Button size="small" onClick={() => onOpenConnection(record)}>
-                  详情
-                </Button>
-                {record.dataId ? (
-                  <Button size="small" type="link" onClick={() => onOpenConfigCenter(record)}>
-                    配置中心
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </li>
   );
 }
 

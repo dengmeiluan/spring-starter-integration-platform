@@ -1,7 +1,6 @@
 import { LinkOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
-import { notify } from './NoticeHost';
-import { copiedToastText, copyWithManualFallback } from '../utils/manualCopy';
+import { copyWithToast } from '../utils/manualCopy';
 
 /**
  * 「复制视图链接」按钮（2026-11-19）。
@@ -36,12 +35,8 @@ export function CopyViewLinkButton({ label = '复制视图链接', url }: CopyVi
     const target = url
       ? url()
       : `${window.location.origin}${window.location.pathname}${window.location.search}${window.location.hash}`;
-    const outcome = await copyWithManualFallback(target, '视图链接');
-    if (outcome !== 'manual') {
-      notify(copiedToastText('视图链接', target, outcome), {
-        tone: outcome === 'copied-unverified' ? 'warning' : 'success',
-      });
-    }
+    // 2026-12-02 复制回执单源：手写「底层+摘要+notify」即 copyWithToast 的逐字副本，收敛。
+    await copyWithToast(target, '视图链接');
   };
 
   return (

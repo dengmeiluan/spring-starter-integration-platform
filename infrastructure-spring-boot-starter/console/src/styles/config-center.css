@@ -27,43 +27,8 @@
   padding: 12px 0 var(--infra-space-3);
 }
 
-.config-center-readout-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-/* 读数格（2026-11-15 一致性修正）：
-   本仓另有五个页面（连接/资源/平台链接/接入与规则/MCP）的读数都是
-   `--infra-font-size-hero`（40px）+ 字重 300，唯独这一页用 `display`（24px）——
-   同类页面的视觉锚点强度差了 40:24，是遗漏而非设计。
-   实测锚点占屏高：其他页 4.0%，本页 2.4%。统一到 hero/300。 */
-.config-center-readout-value {
-  font-size: var(--infra-font-size-hero);
-  font-weight: 300;
-  line-height: 1;
-  letter-spacing: -0.025em;
-  font-variant-numeric: tabular-nums;
-  color: var(--qh-text);
-}
-
-.config-center-readout-label {
-  font-size: var(--infra-font-size-group);
-  color: var(--qh-text-secondary);
-}
-
-.config-center-readout-scope .config-center-readout-value {
-  font-size: var(--infra-font-size-strong);
-  color: var(--qh-primary);
-  /* 2026-11-20 R113（用户令「全链路对齐」+几何审计实证）：「全部/登记」是词语不是
-     数字，刻意小一档；但不给行高时它悬在数字带顶部，值基线比三个 40px 数字高
-     25px、标签也跟着漂——对齐审计器 .config-center-readout-value 基线差 25px
-     超差即此。借数字行的行高（hero 档 line-height:1 即 40px）把词立在数字带
-     中线，下方标签随之与其它格标签同底。 */
-  line-height: var(--infra-font-size-hero);
-}
-
+/* 2026-12-02：读数格三套私有实现（值/标签/词语型基线）收编到 components/ReadoutCell +
+   polish.css 的 .infra-readout-* 跨页原语。此处只留读数带里的动作区。 */
 .config-center-readout-actions {
   margin-left: auto;
   display: flex;
@@ -72,6 +37,8 @@
   /* 2026-11-21 W-F1：行内控件窄视口可换行防溢出（gap 两轴同管，行距仍在 8px 标尺；≤720px 的 width:100% 规则无需随迁——wrap 挂基础规则，宽窄两态同享）。 */
   flex-wrap: wrap;
 }
+/* 2026-12-02：次级动作组（发布流水/导出/刷新）在换行时整组右对齐，第二行不再贴左留白。 */
+.config-center-secondary-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
 
 .config-center-scope-banner {
   margin: 10px 0 0;
@@ -94,7 +61,13 @@
   overflow-y: auto;
   border-right: 1px solid var(--qh-fill);
   padding-right: 12px;
+  /* 2026-12-02：滚动条走主题令牌——Chrome 默认亮条在暗色里是一条刺眼白杠。 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--qh-border) transparent;
 }
+body .infra-console-shell .config-center-tree::-webkit-scrollbar { width: 8px; }
+body .infra-console-shell .config-center-tree::-webkit-scrollbar-thumb { background: var(--qh-border); border-radius: var(--infra-radius-md); }
+body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { background: transparent; }
 
 /* 左树条目：目录导航项，圆角走控件档 lg（徽标才用 md）。
    扁平语言 v2（2026-11-17）：上一版是 md(4px)——同一个视觉族在壳层左轨用 lg、
@@ -186,9 +159,12 @@
    这是目录列表语言（名字左对齐、元数据列右锚），不是容器未撑满。**不要**为此把轨道改
    auto / space-between：那会让列头四轨与行错位，推翻上面的定轨判例。 */
 .config-center-row {
+  /* 2026-12-01 收编统一引擎：列宽由 ConsoleTableSurface 托管（th 定宽），
+     行是 td 内的一颗 button——必须撑满整格（width:100%），内部轨道改为
+     「1fr + 自适应尾列」，与表头 th 的右缘逐列对齐（实测 th/td 右缘完全相同）。 */
   display: grid;
-  /* 2026-11-21 写侧闭环：第四轨=最近变更（RelativeTime + md5 短码，数据面没给时空缺） */
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 190px) var(--cc-col-w-5, 132px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 150px) minmax(0, 190px) minmax(0, 132px) auto;
+  width: 100%;
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
@@ -200,6 +176,33 @@
   color: var(--qh-text);
 }
 .config-center-row .ant-space { overflow: hidden; white-space: nowrap; }
+/* 2026-12-01 收编引擎：行内容自己带 8px/10px 内衬（.config-center-row），
+   单元格只做容器——不再叠一层 td padding，否则右缘与表头错位、行高虚胖。 */
+[data-console-table="config|list"] .ant-table-tbody > tr > td { padding: 0; }
+[data-console-table="config|list"] .ant-table-tbody > tr > td > .ant-dropdown-trigger { display: block; }
+/* 组头行：colSpan 独占整行，同样零内衬（组头自带 padding）。 */
+[data-console-table="config|list"] tr.config-center-group-row > td { padding: 0; }
+/* 2026-12-01 收编引擎后表头/行动作高度归标（跨页表格一致性门禁）：
+   表头 40±1（排序按钮是单元格内 inline-flex，行高会把它撑到 42）；
+   行内动作 ≤30（对比钮是轻钮，不是主控件）。 */
+/* 特异性要与 polish.css 的 `.ant-table-wrapper .ant-table .ant-table-thead > tr > th`
+   （三类 + 结构，8px×2 padding）对齐或更高，否则被压回 42px。 */
+.console-table[data-console-table="config|list"] .ant-table-thead > tr > th {
+  height: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 24px;
+}
+.console-table[data-console-table="config|list"] .ant-table-thead > tr > th button {
+  height: 24px;
+  padding: 0;
+  line-height: 24px;
+}
+.console-table[data-console-table="config|list"] .config-center-row-diff {
+  height: 28px;
+  padding: 0;
+  line-height: 1;
+}
 /* 2026-11-24 用户实报「类列表格式不对齐 / 状态按钮位置漂移」：格式轨此前用
    Space justifySelf:end + 可变宽度子项（size 出现与否），整组右对齐导致每行
    胶囊起始 x 漂移（实测 1060/1118/1067 三值）。改为固定子轨左对齐：
@@ -213,15 +216,20 @@
   /* 2026-12-01：格式列的总宽受外层轨（--cc-col-w-3=160）约束，112+60 反把它挤爆
      （「PROPERT…」再现）。按实测内容宽分配：PROPERTIES 11px 等宽 ~66px + 胶囊内衬 12
      → 88px 足够；签档 52px；余下给字符数。 */
-  grid-template-columns: minmax(0, 104px) minmax(0, 56px) minmax(0, 1fr);
+  /* 2026-12-02：短枚举标识（PROPERTIES 实测 94px）在窄容器下被首轨 minmax(0,104px)
+     压到 68px → 硬裁成「PROPE…」。首轨改 max-content 优先取胶囊内容宽（标识不可裁），
+     public 签与字符数让位；.infra-code-chip 单独豁免省略号，保证整串读出。 */
+  grid-template-columns: max-content minmax(0, 56px) minmax(0, 1fr);
   align-items: center;
   gap: 4px;
   min-width: 0;
   padding-left: 8px;
 }
 .config-center-row-format > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 胶囊按内容宽（grid 项默认 stretch 会把 YML 也撑成 96px 大长条）。 */
-.config-center-row-format > .infra-code-chip { justify-self: start; width: max-content; max-width: 100%; }
+/* 胶囊按内容宽（grid 项默认 stretch 会把 YML 也撑成 96px 大长条）。
+   2026-12-02：胶囊是固定短枚举，不参与省略（靠格式列 minWidthOf=192 保证首轨容得下
+   PROPERTIES 94px），此处放开省略号但不逸出格子。 */
+.config-center-row-format > .infra-code-chip { justify-self: start; width: max-content; max-width: 100%; overflow: hidden; text-overflow: clip; }
 /* 2026-11-19 刀4 核实注明（AI 视觉审记「public 徽标两形态并存」的结论）：同屏的
    「绿徽标」与「灰徽标」不是同一语义的两种渲染，而是 publicGroup 布尔**正反两态**——
    true → SemanticTag neutral「public」（灰）、false → SemanticTag info「非 public」
@@ -238,24 +246,6 @@
    sticky + 不透明底（兵蚁审查修正）：在滚动容器内钉顶，且与行同宽同偏移——
    放容器外会被经典滚动条（~15px）顶出轨道错位；透明底会让滚过的行透出来
    （connections 表头同判例）。背景用 --qh-panel-bg（mcp-stage-head 同款）。2026-11-21 K12：四轨变量化，拖拽值由主列表容器 inline 下发，回退=行轨同款默认。 */
-.config-center-list-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--qh-panel-bg);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 190px) var(--cc-col-w-5, 132px) var(--cc-col-w-4, 100px);
-  gap: 12px;
-  padding: 2px 10px 6px;
-  /* 视觉审计（2026-11-19 实拍）：无下缘时列头与首行之间只有空白，"列头感"弱。
-     沿用 .config-center-diff-head 同款判例——扁平语言里行线归零，但表头保留下缘线。 */
-  border-bottom: 1px solid var(--qh-border-secondary);
-  color: var(--qh-text-tertiary);
-  font-size: var(--infra-font-size-tag);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
 /* 2026-11-27 表头操作列对齐统一：对比列表头原居中、单元格内容却左对齐（自相矛盾）。
    连接/资源两表的操作列均「表头与单元格同左对齐」，此处对齐同一规则。 */
 /* 主搜框的分组命中 chips：柔底小签（扁平语言 v2 通道一），点选即改分组过滤并清关键字 */
@@ -264,19 +254,6 @@
 /* 圆角 999 走 JSX 内联（本页 chips 统一先例），CSS 层不写裸字面量（F4 令牌纪律） */
 .config-center-kw-group-chip { padding: 1px 8px; border: 0; background: var(--qh-primary-bg); color: var(--qh-text); font-size: var(--infra-font-size-group); cursor: pointer; transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .config-center-kw-group-chip:hover { color: var(--qh-primary); }
-
-/* 斑马底挂在行容器（.config-center-row-wrap）上而不是行按钮上：行按钮只占
-   容器的一部分，剩下那段属于「与环境对比」入口——挂在按钮上会让色带右端被截断。
-   `:not(:hover)` 让悬停色不被同族规则压掉：斑马是分组信号，悬停是交互信号。
-   2026-11-19 列头移入滚动容器后行容器从第 2 个子元素起（第 1 个是 sticky 列头），
-   奇偶翻转：odd 是含列头偏移后的第 2/4/… 行容器（原 even 语义不变）。 */
-.config-center-list > .config-center-row-wrap:nth-child(odd):not(:hover):not(:first-child) {
-  background: var(--qh-row-stripe-bg);
-}
-
-.config-center-list > .config-center-row-wrap:hover {
-  background: var(--qh-row-hover-bg);
-}
 
 /* 2026-11-19 删 .config-center-row:hover：行按钮是 wrap 的子元素，hover 行必然
    hover wrap，上面那条已把同一底色刷到同一区域——这条是重复规则（样式预算守卫
@@ -340,6 +317,12 @@
 }
 
 @media (max-width: 1024px) {
+  /* 2026-12-02：主列表列头已由统一引擎渲染（旧 .config-center-list-head 退役）。
+     ≤1024 行结构不再是四轨网格，列头失去对应关系——整行隐藏（沿旧判例）。 */
+  [data-console-table="config|list"] .ant-table-thead {
+    display: none;
+  }
+
   .config-center-body {
     grid-template-columns: 180px minmax(0, 1fr);
   }
@@ -382,9 +365,6 @@
   }
 
   /* 窄视口行结构降轨（分组列隐藏），四轨列头不再对应行结构，整行隐藏 */
-  .config-center-list-head {
-    display: none;
-  }
 }
 
 /* ── 平板档（641–1100）：读数带动作区从 3 行压回 2 行 ────────────────────────
@@ -456,13 +436,6 @@
     display: none;
   }
 
-  /* 行容器 218 宽时「格式簇 206 + 最近变更 12 + gap」挤不下，最近变更被顶到
-     第三行（每行白多 19px）。尾轨 84→72、gap 12→8 后三件同排，行高 89→70。 */
-  .config-center-row-wrap {
-    --cc-col-w-4: 72px;
-    gap: 8px;
-    padding-right: 0;
-  }
 }
 
 /* ── 与环境对比 ────────────────────────────────────────────────── */
@@ -471,23 +444,6 @@
    悬浮在行内容上像浮层遮挡；且未悬停时它仍占着布局位（opacity 不脱流），
    每行右侧永远有一段"看不见的空"。改成**常显静默钮**：无框、次级色、定宽 84px
    与列头第四列对齐；悬停只变色不加框，扁平语言 v2 通道内表达。2026-11-21 K12：定宽改 var(--cc-col-w-4)——wrap/组头不是 grid，尾轨用 flex-basis 吃同一变量。 */
-.config-center-row-wrap {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
-  padding-right: 10px;
-}
-
-.config-center-row-wrap .config-center-row {
-  flex: 1 1 auto;
-  /* 右内边距必须为 0（2026-11-19 列头对齐推演）：行右侧隔着 12px gap 就是常显的
-     84px 对比钮 + wrap 的 10px 右内边距；行自身再留 10px 右内边距会让前三列内容
-     比列头轨道整体左漂 10px。左 10 与列头左 10 对齐起点。xns 面板/⌘K 弹窗等无
-     对比钮的行不在此作用域，保持对称内边距。 */
-  padding-right: 0;
-}
-
 .config-center-row-diff {
   flex: 0 0 var(--cc-col-w-4, 100px);
   align-self: center;
@@ -498,6 +454,9 @@
   font-size: var(--infra-font-size-group);
   cursor: pointer;
   text-align: center;
+  /* 2026-12-02：「与环境对比」5 字在 100–108px 尾轨里换行被裁成「与环境对」
+     （截图实报）；轻钮不换行，超出按 title 兜底。 */
+  white-space: nowrap;
 }
 
 .config-center-row-diff:hover,
@@ -508,7 +467,7 @@
 /* 2026-11-22 波15 W-B3（组头混档实测 6.3px）：组头行内折叠钮（JSX 侧 GROUP_HEAD_TOGGLE_STYLE
    '8px 8px'）与右缘 row-diff 两钮此前高度差 6.3px——row-diff 的 align-self:center + 2px 垂直
    padding 使其逃逸容器 stretch。组头语境覆盖为 stretch + 垂直 padding 8px（与折叠钮同值）拉齐
-   行高；行内（row-wrap）的 row-diff 不在作用域，保持行内轻钮档。row-wrap 内 dropdown vs
+   行高；引擎数据行内的 row-diff 不在作用域，保持行内轻钮档。数据行内 dropdown vs
    row-diff 的 18.2px 差是主控件 vs 行内轻钮的层级语言，保留不动（豁免记档）。 */
 /* 2026-12-01：组头两个降组入口此前共用行内那条 100px 尾轨 → 「整组对比…」「环境矩阵…」
    都被裁成省略号（截图实报）。组头语境改为各自吃内容宽，不再受行轨约束。 */
@@ -743,4 +702,17 @@
 }
 .config-content-drawer .ant-drawer-extra > .ant-space {
   width: 100%;
+}
+/* 2026-12-01 收编引擎：组头两枚操作钮（整组对比/环境矩阵）是行内轻钮，
+   高度归标 ≤28（跨页表格一致性门禁：行内动作 ≤30）。 */
+.console-table[data-console-table="config|list"] .config-center-group-head-toggle {
+  height: 28px;
+  padding: 0 4px;
+  line-height: 28px;
+}
+.console-table[data-console-table="config|list"] .config-center-group-head .config-center-row-diff {
+  align-self: center;
+  height: 28px;
+  padding: 0 var(--infra-space-2);
+  line-height: 28px;
 }

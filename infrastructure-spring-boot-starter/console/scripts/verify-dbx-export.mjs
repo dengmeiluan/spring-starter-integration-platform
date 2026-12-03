@@ -22,7 +22,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8874);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort(8874);
 const APP_URL = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 
 const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', String(PREVIEW_PORT)], { stdio: 'ignore' });

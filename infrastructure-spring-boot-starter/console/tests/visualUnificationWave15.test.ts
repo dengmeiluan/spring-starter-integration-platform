@@ -83,9 +83,9 @@ test('读数带格间距实效 32：无 margin 叠加（64 实效回潮守卫）
 // ── 4. ScanTimeline 时戳 mono + 左距档 ────────────────────────────────────
 
 test('ScanTimeline 时戳挂 infra-relative-time（mono+tabular-nums 判例），左距统一 8', () => {
-  // 锚渲染处（formatCoverageClock 的函数定义在文件头，不是时戳 span）
-  const at = scanTimeline.indexOf('formatCoverageClock(coverageUpdatedAt)');
-  assert.ok(at >= 0, '缺时戳渲染');
+  // 2026-12-02 时间单源：墙钟组装改走 utils/datetime 的 formatClock（仍 HH:mm:ss）。
+  const at = scanTimeline.indexOf('formatClock(coverageUpdatedAt)');
+  assert.ok(at >= 0, '缺时戳渲染（formatClock 单源）');
   const block = scanTimeline.slice(Math.max(0, at - 400), at + 100);
   assert.match(block, /className="infra-relative-time"/, '时戳未挂 infra-relative-time（等宽+表格数字）');
   assert.ok(!scanTimeline.includes('marginLeft: 10'), '仍有 marginLeft: 10（本节左距应统一 8）');

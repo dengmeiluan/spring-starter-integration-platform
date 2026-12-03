@@ -3,7 +3,7 @@ import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import SemanticTag from '../../components/SemanticTag';
 import { panelCellStyle, panelCellTone } from '../resource-locator/panelCellTone';
-import { formatDuration } from '../../utils/datetime';
+import { formatDuration } from '../../utils/datetime.ts';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Plan2-E1 壳瘦身：Redis Key 探活抽屉（仅测试环境开放），自 ConnectionsPage 拆出。

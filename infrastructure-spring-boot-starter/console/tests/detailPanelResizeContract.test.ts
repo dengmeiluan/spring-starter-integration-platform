@@ -29,7 +29,7 @@ test('抽屉子表使用共享表格组件与让位提交', () => {
   const kit = readSrc('components/table/ConsoleTable.tsx');
   assert.match(kit, /beginTableColumnResize\(/, '鼠标拖拽未走统一右侧让位机制');
   assert.match(kit, /beginHeaderDragResize\(/, '整格拖拽未接（截图实报「表头拖拽变选字」）');
-  assert.match(kit, /yieldedRowWidths\(/, '键盘调宽未走按列序让位');
+  assert.match(kit, /yieldedPanelWidths\(/, '键盘调宽未走按列序让位');
   assert.match(kit, /event\.key === 'Home'[\s\S]{0,200}resetWidth\(key\)/, 'Home 未复位（清该列偏好）');
   assert.match(kit, /'data-resizable': widthKey/, 'th 未挂 data-resizable（beginTableColumnResize 的列序锚）');
   assert.doesNotMatch(source, /startPanelColumnResize/, '旧 8px 隐形热区入口未退场');

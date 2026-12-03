@@ -237,14 +237,18 @@ body .infra-console-shell .infra-readout-cell {
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
 }
-body .infra-console-shell .infra-readout-value {
+/* 2026-12-02 收编修正：.infra-readout-* 从「扫描页局部中号读数」升格为**全站读数原语**
+   （连接/配置/MCP/扫描四面共用 components/ReadoutCell）。这条裸覆盖原先把整个原语压到
+   display/600，迁移后连接页五卡从 hero/300 掉到 20px/600（实测视觉回退）——现只作用于
+   扫描态势带（语义是「一行文字 + 计数」，不是大数字锚点），原语本身回 hero/300。 */
+body .infra-console-shell .scan-coverage-band .infra-readout-value {
   font-size: var(--infra-font-size-display);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: 0;
   color: var(--qh-text);
 }
-body .infra-console-shell .infra-readout-label {
+body .infra-console-shell .scan-coverage-band .infra-readout-label {
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-secondary);
 }
@@ -765,14 +769,8 @@ body .infra-console-shell .platform-links-groups {
   border-radius: var(--infra-radius-lg);
   overflow: hidden;
 }
-body .infra-console-shell .config-center-rail-prefix {
-  background: transparent;
-  border: 0;
-  color: var(--qh-text-secondary);
-}
-body .infra-console-shell .config-center-rail-prefix[aria-pressed='true'] {
-  color: var(--qh-primary);
-}
+body .infra-console-shell .config-center-rail-prefix { background: transparent; border: 1px solid transparent; border-radius: var(--infra-radius-pill); color: var(--qh-text-secondary); font-size: var(--infra-font-size-group); font-weight: 400; padding: 1px 8px; cursor: pointer; }
+body .infra-console-shell .config-center-rail-prefix[aria-pressed='true'] { background: var(--qh-primary-bg); color: var(--qh-primary); font-weight: 600; }
 body .infra-console-shell .connection-table-region .ant-table-content > table {
   min-width: 0 !important;
   width: 100% !important;

@@ -74,9 +74,20 @@ test('表格分页只允许 pagination={false}（分页统一 ConsolePager）', 
       // 由组件内渲染 ConsolePager——不是 ad-hoc 分页。只禁裸 antd Table 上的对象。
       const value = match[1].trim();
       if (value === 'false') continue;
-      const isConsoleTablePager = source.includes('<ConsoleTable')
-        && /^pagination=\{\{\s*page:/.test(match[0]);
-      if (!isConsoleTablePager) {
+      /* 引擎本体：宿主交来的页码原样转交 ConsoleTableShell → ConsolePager（唯一渲染点），
+         这是「把页码交给统一组件」的通路本身，不是 ad-hoc 分页对象。
+         2026-12-02 放宽到引擎契约：宿主经 ConsoleTable/ConsoleTableSurface 传
+         { total, page, pageSize, onChange } 与传 { page: ... } 是同一通路；
+         裸 antd Table 的 pagination 对象仍被 tableSingleton 守卫整体禁掉。 */
+      if (file === 'components/table/ConsoleTable.tsx') continue;
+      /* 引擎宿主还包括把分页原样透传给 Surface 的包装组件（ConnectionsTable）。 */
+      const usesEngineTable = /<(ConsoleTable(Surface)?|ConnectionsTable)[\s><]/.test(source);
+      /* 引擎分页契约的两种合法形态：宿主内联 { total, page, pageSize, onChange }
+         （对象简写或长写均可），或把分页对象原样透传给引擎的 props.pagination。 */
+      const isEnginePager = usesEngineTable
+        && (/props\.pagination/.test(value)
+          || (/\bpageSize\b/.test(value) && /\btotal\b/.test(value)));
+      if (!isEnginePager) {
         offenders.push(`${file}: pagination=${value.slice(0, 40).replace(/\s+/g, ' ')}`);
       }
     }
@@ -84,7 +95,14 @@ test('表格分页只允许 pagination={false}（分页统一 ConsolePager）', 
   assert.deepEqual(offenders, [], '出现了 ad-hoc 分页对象——改用 ConsolePager');
 });
 
-test('列表页分页条全部来自 ConsolePager（至少现有六个消费点在场）', () => {
+test('分页条只有一个渲染点（统一表格引擎外壳）', () => {
+  // 2026-12-02：四个宿主（连接区域 / 资源 / MCP 审计 / 链路）已从「表外自渲染
+  // ConsolePager」改为引擎 pagination 通路。此后 ConsolePager 只许在引擎外壳
+  // 出现——宿主再自渲染就是又长出第二套接入方式。
   const consumers = ALL.filter((file) => /<ConsolePager/.test(readSrc(file)));
-  assert.ok(consumers.length >= 5, `ConsolePager 消费点过少（${consumers.length}）——分页语言正在分叉`);
+  assert.deepEqual(
+    consumers,
+    ['components/table/ConsoleTable.tsx'],
+    `ConsolePager 只允许在统一引擎外壳渲染，宿主一律走 pagination 通路：${consumers.join(', ')}`,
+  );
 });

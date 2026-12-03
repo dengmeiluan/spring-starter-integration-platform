@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Alert, Button, Popover, Progress, Space, Tooltip, Typography } from 'antd';
 import { InfoCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import SessionExpiredNotice from '../../components/SessionExpiredNotice';
+import { PageMasthead } from '../../components/PageMasthead';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructureConnectionProgressState } from './connectionProgress';
 import SemanticTag from '../../components/SemanticTag';
@@ -445,13 +446,11 @@ export function ConnectionPageMasthead({
   onToggleChrome?: () => void;
 }): ReactNode {
   return (
-    <header className="page-masthead">
-      <div className="page-masthead-main">
-        <div className="page-masthead-title-row">
-          {/* 2026-11-19：原来 level={4} → 渲染成 h4，于是整站**没有 h1**，
-              读屏按标题导航时第一级就是「四级标题」。字号由 CSS 显式声明
-              （`.page-masthead-title` 带 !important），改级别不动视觉。 */}
-          <Typography.Title level={1} className="page-masthead-title">{title}</Typography.Title>
+    <PageMasthead
+      title={title}
+      subtitle={subtitle}
+      titleExtras={(
+        <>
           <Tooltip trigger={['hover', 'focus']} title={policyTooltip}>
             <span className="infra-heading-info" tabIndex={0} role="note" aria-label={policyAriaLabel}>
               <InfoCircleOutlined /> {policyLabel}
@@ -478,11 +477,8 @@ export function ConnectionPageMasthead({
               {chromeCollapsed ? '展开概览' : '收起概览'}
             </Button>
           ) : null}
-        </div>
-        <Typography.Text type="secondary" className="page-masthead-subtitle">
-          {subtitle}
-        </Typography.Text>
-      </div>
-    </header>
+        </>
+      )}
+    />
   );
 }

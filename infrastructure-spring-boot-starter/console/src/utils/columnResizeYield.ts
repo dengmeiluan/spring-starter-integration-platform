@@ -40,29 +40,35 @@ export function yieldResizeWidths(
   }
   next[index].width = desired;
   if (delta > 0) {
-    // 向右拖：从右邻依次扣减
-    let need = delta;
-    for (let j = index + 1; j < next.length && need > 0.5; j += 1) {
-      const spare = next[j].width - next[j].min;
-      const take = Math.min(Math.max(spare, 0), need);
-      next[j].width -= take;
-      need -= take;
+    // 向右拖：只压紧邻的右邻一列；它触底就停（本列只吃到让出的量）。
+    // 2026-12-01 收敛（用户实报「拖首列，右邻两列被改」）：此前「依次扣减」会把
+    // 增量继续摊给第 3/4…列，一次拖动改动 3+ 列，用户看不出规律。只压右邻一列，
+    // 触底即停——本列增长上限 = delta 或右邻可让量，二者取小。
+    const rightIndex = index + 1;
+    const right = next[rightIndex];
+    if (!right) {
+      next[index].width = desired - delta; // 末列无右邻：不允许增长
+      return next;
     }
-    if (need > 0.5) {
-      // 右侧无可让空间：本列只增长已让出的部分（不回借左侧）
-      next[index].width = desired - need;
+    const spare = Math.max(0, right.width - right.min);
+    const take = Math.min(spare, delta);
+    right.width -= take;
+    if (take < delta) {
+      next[index].width = desired - (delta - take);
     }
   } else {
-    // 向左拖：把减量还给右邻（保持总宽不变）
-    let give = -delta;
-    for (let j = index + 1; j < next.length && give > 0.5; j += 1) {
-      const room = (next[j].max ?? Number.POSITIVE_INFINITY) - next[j].width;
-      const put = Math.min(Math.max(room, 0), give);
-      next[j].width += put;
-      give -= put;
+    // 向左拖：减量还给紧邻右邻一列（对称：只动一格）。
+    const right = next[index + 1];
+    if (!right) {
+      next[index].width = desired + (-delta);
+      return next;
     }
-    if (give > 0.5) {
-      next[index].width = desired + give;
+    const give = -delta;
+    const room = Math.max(0, (right.max ?? Number.POSITIVE_INFINITY) - right.width);
+    const put = Math.min(room, give);
+    right.width += put;
+    if (put < give) {
+      next[index].width = desired + (give - put);
     }
   }
   return next;

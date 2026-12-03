@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Button, Popconfirm, Space, Tag, Typography } from 'antd';
 import {
   ApiOutlined,
-  CopyOutlined,
   DatabaseOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
   LinkOutlined,
 } from '@ant-design/icons';
 import { InfoCard } from '../../components/InfoCard';
+import { CopyButton } from '../../components/CopyButton';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructurePlatformLinkVO } from '../../api/infrastructure';
 import { connectionEnvironmentLabel } from '../connections/connectionCapabilities';
@@ -115,10 +115,10 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
         {link.account && (
           <span className="platform-link-account">
             账号：<Typography.Text code>{link.account}</Typography.Text>
-            <Button
-              size="small" type="text" icon={<CopyOutlined />}
-              aria-label="复制账号"
-              onClick={() => props.onCopyText(link.account || '', '账号')}
+            <CopyButton
+              label="复制账号"
+              bare
+              onCopy={() => props.onCopyText(link.account || '', '账号')}
             />
           </span>
         )}
@@ -136,9 +136,13 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
                 <Button size="small" icon={<EyeInvisibleOutlined />} onClick={props.onHide}>
                   立即隐藏
                 </Button>
-                <Button size="small" icon={<CopyOutlined />} loading={props.copying} onClick={props.onCopySecret}>
-                  复制
-                </Button>
+                <CopyButton
+                  label="复制密钥"
+                  size="small"
+                  loading={props.copying}
+                  onCopy={props.onCopySecret}
+                  text="复制"
+                />
               </Space>
             ) : (
               <Space size={8}>
@@ -150,9 +154,13 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
                 >
                   显示
                 </Button>
-                <Button size="small" icon={<CopyOutlined />} loading={props.copying} onClick={props.onCopySecret}>
-                  复制
-                </Button>
+                <CopyButton
+                  label="复制密钥"
+                  size="small"
+                  loading={props.copying}
+                  onCopy={props.onCopySecret}
+                  text="复制"
+                />
               </Space>
             )}
           </span>
@@ -265,11 +273,11 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
                 onClick={() => goResourceLocatorFromPlatformLinks(link.environment, navigateInConsole)}
               />
             ) : null}
-            <Button
-              size="small" type="text" icon={<CopyOutlined />}
-              aria-label="复制链接"
-              title="复制链接地址"
-              onClick={() => props.onCopyText(link.url, '链接')}
+            <CopyButton
+              label="复制链接"
+              tooltip="复制链接地址"
+              bare
+              onCopy={() => props.onCopyText(link.url, '链接')}
             />
           </span>
         </div>

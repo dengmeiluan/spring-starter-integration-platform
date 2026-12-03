@@ -138,7 +138,8 @@ test('resource table keeps one clear row action instead of copy-button clutter',
 
 test('field rows copy field name with a single click (1.0.15)', () => {
   // 一键复制直出：单菜单项 Dropdown（多点一次、零选择感）已退役
-  assert.match(source, /aria-label=\{`复制字段名 \$\{column\.name\}`\}/);
+  // 2026-12-02：按钮外壳收敛到 CopyButton（label 仍带具体字段名），复制仍走 copySafeIdentifier
+  assert.match(source, /label=\{`复制字段名 \$\{column\.name\}`\}/);
   assert.match(source, /copySafeIdentifier\(column\.name, '字段名'\)/);
   assert.doesNotMatch(source, /字段更多操作/);
 });
@@ -148,7 +149,7 @@ test('resource detail drawer merges overview into locations with decision-ordere
   assert.match(source, /type ResourceDetailTabKey = 'locations' \| 'structure' \| 'definition' \| 'panels' \| 'sources'/);
   assert.doesNotMatch(source, /定位概览/);
   assert.match(cols, /openDetail\(record, 'structure'\)/);
-  assert.match(cols, /aria-label="查看结构变体"/);
+  assert.match(cols, /ariaLabel="查看结构变体"/);
   assert.match(source, /activeKey=\{detailTabKey\}/);
 });
 
@@ -176,8 +177,9 @@ test('locationHealth filter rides the server search (波9 W-F6：四态服务端
     /updateFilter\(\s*'locationHealth',\s*values\.length\s*\?\s*values\s*:\s*undefined,?\s*\)/,
   );
   assert.doesNotMatch(source, /records\.filter\([\s\S]{0,160}locationHealth/);
-  // 健康四态圆点走通用件 infra-dot 既有色档（ok/warn/err/灰），不新造色
-  assert.match(source, /aria-label="位置健康"[\s\S]{0,900}?infra-dot/);
+  // 健康四态圆点走通用件 infra-dot 既有色档（ok/warn/err/灰），不新造色；
+  // 2026-12-02 单源后渲染走共享 StatusDot（tone 为空=基础灰档）
+  assert.match(source, /aria-label="位置健康"[\s\S]{0,900}?<StatusDot tone=\{dot \|\| undefined\} \/>/);
   // 弹层一键清空与摘要链路收录第五维
   assert.match(source, /updateFilter\('locationHealth', undefined\)/);
 });
@@ -314,8 +316,14 @@ test('locator table height is measured so pagination stays reachable', () => {
 test('二百四十六批：测量行按列宽签名重挂——表头 colgroup 随宽度变更收敛（横滚割裂根治）', () => {
   // antd 6 MeasureCell 只在挂载时上报列宽；列填充/列宽拖拽是挂载后变更，
   // 表头 colgroup 停在挂载宽导致表头/表体逐列错位（用户实报横滚割裂）。
+  // 2026-12-02：装配下沉 features/windowedTableTbody（与连接中心共用）。
   assert.match(source, /const declaredWidthSignature = useMemo\(/);
-  assert.match(source, /mapMeasureRowKey\(children, declaredWidthSignature\)/);
+  assert.match(source, /useWindowedTbodyComponents<InfrastructureResourceGroupVO>\(/);
+  assert.ok(
+    stripComments(fs.readFileSync(new URL('../src/features/windowedTableTbody.tsx', import.meta.url), 'utf8'))
+      .includes('mapMeasureRowKey(children, signatureRef.current)'),
+    '共享装配丢了测量行重挂',
+  );
   // 拖拽手柄样式不得覆盖冻结列的 sticky 定位（resource-locator.css）
   const cssSource = stripComments(fs.readFileSync(
     new URL('../src/styles/resource-locator.css', import.meta.url),
@@ -533,7 +541,9 @@ test('results render a compact summary line instead of metric cards and bucket c
   // 坐标台（2026-11-13）：统计搬进读数带（与连接中心同一条带、同一套量级），
   // 标题行只留身份 + 目录口径。
   assert.match(source, /infra-readout-band/);
-  assert.match(source, /\{total\.toLocaleString\(\)\}/);
+  // 2026-12-02：读数带数值统一经 readoutValue（未知态显示 —，已知态千分位），
+  // 旧断言找的是散落的内联 {total.toLocaleString()}，已随读数带收编失效。
+  assert.match(source, /readoutUnknown \? '—' : value\.toLocaleString\(\)/);
   assert.match(source, /逻辑资源/);
   assert.match(source, /本页物理成员/);
   assert.match(source, /catalogUpdatedAtShort/);
@@ -601,7 +611,8 @@ test('database column distinguishes same-named tables across databases (1.0.17)'
 
 test('empty result with active filters offers next-step actions', () => {
   assert.match(source, /切换为前缀匹配/);
-  assert.match(source, /清除全部筛选/);
+  // 2026-12-03 收编 ResetFiltersButton：清除动作接线保留，文案进组件单源。
+  assert.match(source, /<ResetFiltersButton/);
   // 空结果解释文案由 emptyResultGuidance 按目录构成动态生成，不再硬编码
   assert.match(source, /emptyResultGuidance\(/);
 });
@@ -632,8 +643,10 @@ test('窄档列折叠：≤640 只留身份与状态四列，操作列不再右�
   // 操作列不再 fixed:right——固定 110px 在 390 下吃掉近三分之一视口
   assert.doesNotMatch(cols, /title: '操作', key: 'actions', width: \d+, fixed: 'right'/);
   assert.match(cols, /title: '操作', key: 'actions', width: 96,/);
-  // 页面侧按 640 断点下发
-  assert.match(source, /matchMedia\('\(max-width: 640px\)'\)\.matches/);
+  // 页面侧按 640 断点下发（2026-12-02 单源：订阅机制在 hooks/useMediaQuery，
+  // 页面只声明查询串；compact 值随断点变化重算——见 mediaQuerySingleton 契约）
+  assert.match(source, /const compactViewport = useMediaQuery\('\(max-width: 640px\)'\);/);
+  assert.match(source, /compact: compactViewport,/);
 });
 
 test('catalog refresh hint explains the disabled reason to every user', () => {
@@ -799,16 +812,15 @@ test('locator search box wires slash-focus binding and mount autofocus', () => {
   assert.doesNotMatch(source, /searchInputRef/);
 });
 
-test('standalone pagination below the table syncs the page param via pageToParams (Task 14)', () => {
-  // Task 10 根因的架构级规避（连接中心先例）：分页器不再作为 Table 内嵌属性，
-  // 翻页/换页长只改 page 参数不动筛选；页码写回 URL 统一走 pageToParams（对偶契约）。
-  assert.match(source, /pagination=\{false\}/);
-  // 2026-11-26：分页控件收敛到共享 ConsolePager（快速跳页/页长档位能力由
-  // tests/tableKitContract.test.ts 统一钉住，不再逐页断言实现细节）。
-  assert.match(source, /<ConsolePager/);
-  assert.match(source, /className="infra-resource-table-pager"/);
+test('table pager is rendered by the unified engine but still syncs page via pageToParams (Task 14)', () => {
+  // Task 10 根因的架构级规避（连接中心先例）：分页不碰筛选参数，翻页/换页长只改 page；
+  // 页码写回 URL 统一走 pageToParams（对偶契约）。
+  // 2026-12-02 二次收编：分页条由统一表格引擎的 pagination 通路渲染（不再表外
+  // 自渲染 ConsolePager）；页面位置性样式经 className 透传，行为断言不变。
+  assert.match(source, /pagination=\{\{/);
+  assert.match(source, /className: 'infra-resource-table-pager'/);
   // 2.0.18 产品化：档位 100/200/500/1000（默认 DEFAULT_PAGE_SIZE=100）
-  assert.match(source, /pageSizeOptions=\{\[100, 200, 500, 1000\]\}/);
+  assert.match(source, /pageSizeOptions: \[100, 200, 500, 1000\]/);
   // 换页长回第 1 页（页长变大后原页码大概率越界）
   assert.match(source, /nextPageSize !== current\.pageSize \? 1 : page/);
   // URL 同步唯一入口：pageToParams 写回（>1 落参 / <=1 删参），replaceState 不产生历史条目
@@ -849,7 +861,7 @@ test('structure status column renders backend enum via structureStatusPresentati
   assert.doesNotMatch(source, /UNVERIFIED/);
   assert.doesNotMatch(source, /value === 'UNVERIFIED'/);
   // STRUCTURE_DRIFT 保留可点击直达结构 tab 的入口
-  assert.match(cols, /aria-label="查看结构变体"/);
+  assert.match(cols, /ariaLabel="查看结构变体"/);
   assert.match(cols, /openDetail\(record, 'structure'\)/);
   // 过滤器选项必须来自 view 层权威数据源，禁止内联平行枚举
   assert.match(source, /options=\{STRUCTURE_FILTER_OPTIONS\}/);
@@ -891,8 +903,9 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
     'detailTabKey', 'structureView',
     'tableMetadata', 'tableMetadataErrorCode', 'tableMetadataLoading',
     // 2026-11-18 补齐：这些漏项会让元信息/扫描状态 tab 显示旧值
-    'defColWidths', 'defResizeProps', 'definitionLoadedKey', 'goConnections',
-    'idxScrollX', 'loadTableMetadata', 'navigatePanelTarget', 'openDetail',
+    // 2026-12-01：四张抽屉子表已迁到统一引擎，def/idx 列宽 plumbing 已删，依赖表随之收敛。
+    'definitionLoadedKey', 'goConnections',
+    'loadTableMetadata', 'navigatePanelTarget', 'openDetail',
     'refreshAffordance.disabled', 'refreshAffordance.hint',
     'refreshSingleLoading', 'refreshStarting', 'runRefreshSingle', 'selectedResourceKey',
   ];
@@ -1068,11 +1081,12 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
   // 列表产品列同译（与详情一致）；第三十三轮 width 字面量升级 widthOf 覆写
   // 深拆：列表列在 resourceColumns.tsx，列断言读该模块源。
   assert.match(cols, /title: '产品', dataIndex: 'productType', width: widthFor\('productType', 120\)/);
-  // 二百四十四批：产品列接 HitSegments（结果内查找逐格 <mark>），标签仍走 label 函数。
+  // 二百四十四批 → 2026-12-03 收编：产品列接 HighlightText 字面模式（结果内查找逐格 <mark>），
+  // 标签仍走 label 函数。
   // 坐标台（2026-11-13）曾改纯文字（.infra-resource-kind）；2026-11-19 刀1立法
   // 「分类档=身份可上色」后产品升为 SemanticTag（productFamilyTone，与连接中心
-  // 同 hash 口径）。span 外壳保留（字号/截断兜底 + 死样式守卫），HitSegments 链不动。
-  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}[^>]*><HitSegments text=\{productTypeLabel\(value\)\}/);
+  // 同 hash 口径）。span 外壳保留（字号/截断兜底 + 死样式守卫），HighlightText 链不动。
+  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}[^>]*><HighlightText text=\{productTypeLabel\(value\)\} keyword=\{searchAppliedKw\} literal active=\{searchActive\} \/>/);
   // 动作禁用提示同因合并（同 blockReason 只念一遍）
   assert.match(source, /disabledActionSummary\(actionAffordances\)/);
   // 1.0.19：位置按真实物理位置归并（同位置多配置重复声明的聚合错误修复），prod 组排最前+生产徽标；
@@ -1132,11 +1146,14 @@ test('database detail exposes contained tables and parent-database chip navigate
 test('table row keyboard opens detail only from the row itself (2.0.53)', () => {
   // 行 onKeyDown 必须带 target 守卫：行内可聚焦子元素（复制资源名/查看定位/结构漂移 Tag）
   // 的 Enter/Space 冒泡上来不能被劫持成开抽屉——此前 Tab 到复制钮回车，复制没执行
-  // 反而打开了详情抽屉
-  const rowHandler = source.match(/onKeyDown: \(event\) => \{[\s\S]{0,400}?openDetail\(record\)/);
+  // 反而打开了详情抽屉。
+  // 2026-12-02 行键盘分派单源：Enter/Space 判定收进 rowKeyAction（纯函数有单测），
+  // 本表只保留 target 让位 + activate 分支的动作接线。
+  const rowHandler = source.match(/onKeyDown: \(event\) => \{[\s\S]{0,600}?openDetail\(record\)/);
   assert.ok(rowHandler, '行 onKeyDown 处理器缺失');
   assert.match(rowHandler[0], /event\.target !== event\.currentTarget/);
-  assert.match(rowHandler[0], /event\.key === 'Enter' \|\| event\.key === ' '/);
+  assert.match(rowHandler[0], /rowKeyAction\(event\)/);
+  assert.match(rowHandler[0], /action === 'activate'/);
 });
 
 test('table detail offers sibling-tables chip and per-location connection lookup (1.0.14)', () => {
@@ -1190,7 +1207,9 @@ test('search box surfaces a connection-config intent and links to the connection
 test('resource name row exposes an inline copy action for the full name (6.6 #4)', () => {
   // 长资源名截断后 tooltip 有全名但不可复制——hover 出现内联复制钮，阻断行冒泡避免误开抽屉。
   // 深拆：名称列在 resourceColumns.tsx，列内联复制断言读该模块源。
-  assert.match(cols, /aria-label=\{`复制资源名/);
+  // 2026-12-02：外壳收敛到 CopyButton（label 仍带全名、stopPropagation 仍阻断冒泡）。
+  assert.match(cols, /label=\{`复制资源名/);
+  assert.match(cols, /stopPropagation/);
   assert.match(cols, /infra-resource-name-copy/);
   assert.match(cols, /copySafeIdentifier\(name, '资源名'\)/);
   assert.match(styles, /\.infra-resource-name-copy\s*\{/);
@@ -1250,9 +1269,10 @@ test('第三十三轮：资源页列宽拖拽上量——引擎接线+widths 持
   assert.ok(styles.includes('.infrastructure-resource-locator .ant-table-thead th[data-resizable]'));
 });
 
-test('第三十四轮：资源页恢复默认列宽入口（连接中心同款）', () => {
-  assert.match(source, /const resetColumnWidths = useCallback\(\(\) => \{/);
-  assert.match(source, /applyTablePrefs\(\{ \.\.\.tablePrefs, widths: undefined \}\)/);
+test('第三十四轮：资源页恢复默认列宽入口（连接中心同款，实现收进 useColumnPrefs）', () => {
+  // 2026-12-02 合并重复实现：两页同一钩子，语义单源。
+  assert.match(source, /resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs \} = useColumnPrefs/);
+  assert.doesNotMatch(source, /const resetColumnWidths = useCallback/);
   assert.match(source, /tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length \? \(/);
   assert.match(source, /恢复默认列宽/);
 });
@@ -1326,14 +1346,14 @@ test('R5 表内查找：useTableFind 接线吃 rowState，rows=所见集、cellT
   assert.match(source, /onCursorOutOfView: \(rowIndex\) =>/);
 });
 
-test('R5 表内查找：查找条四件套在场并挂表头行右端，Ctrl+F 捕获接管由 hook 承担（2026-11-19）', () => {
-  // 四件套（input + N/M 计数 + ↑↓ + ✕）与连接中心逐字同款，保持两表交互一致
-  assert.match(source, /ref=\{tableFind\.findInputRef\}/);
-  assert.match(source, /aria-label="表内查找"/);
-  assert.match(source, /\{tableFind\.hitIndex\}\/\{tableFind\.hitCount\}/);
-  assert.match(source, /\['上一个命中', '↑', tableFind\.prev\]/);
-  assert.match(source, /\['下一个命中', '↓', tableFind\.next\]/);
-  assert.match(source, /\['关闭查找', '✕', tableFind\.close\]/);
+test('R5 表内查找：查找条走共用 TableSearchBar 挂表头行右端，Ctrl+F 捕获接管由 hook 承担', () => {
+  /* 2026-12-02 用户令「代码只用保留一套」：此处曾是连接中心查找条的第二份拷贝
+     （手写 input + 手写 ↑↓✕），与共用 TableSearchBar 两个实现。现在必须复用共用条。 */
+  assert.match(source, /<TableSearchBar/);
+  assert.doesNotMatch(source, /aria-label="表内查找"/, '不得再有自绘查找条（共用条自带 aria）');
+  assert.match(source, /onPrev=\{tableFind\.prev\}/);
+  assert.match(source, /onNext=\{tableFind\.next\}/);
+  assert.match(source, /onClose=\{tableFind\.close\}/);
   // 挂 Table title 槽右端（连接中心 headerExtra 同款落位，marginLeft:auto 右靠）
   assert.match(source, /title=\{findBar \? \(\) => \(/);
   assert.match(source, /marginLeft: 'auto'/);
@@ -1420,7 +1440,7 @@ test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTyp
   // hash 口径保证「同产品在连接中心与资源中心恒同色」，两处各写一份映射就会漂移。
   assert.match(
     cols,
-    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}[^>]*><HitSegments text=\{resourceTypeLabel\(record\.resourceType\)\}/,
+    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}[^>]*><HighlightText text=\{resourceTypeLabel\(record\.resourceType\)\} keyword=\{searchAppliedKw\} literal active=\{searchActive\} \/>/,
     '资源类型列必须以 resourceTypeTone(record.resourceType) 为 tone——字面量锚点',
   );
   assert.match(
@@ -1428,10 +1448,10 @@ test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTyp
     /import \{ productFamilyTone \} from '\.\.\/connections\/connectionPagePresentation';/,
     '产品列色必须从连接侧单源导入 productFamilyTone（跨页同色的口径保证）',
   );
-  // 旧形态（裸 span 直包 HitSegments 的纯文字身份字段）不得回潮
+  // 旧形态（裸 span 直包高亮组件的纯文字身份字段）不得回潮
   assert.doesNotMatch(
     cols,
-    /<span className="infra-resource-kind"><HitSegments/,
+    /<span className="infra-resource-kind"><HighlightText/,
     '资源类型/产品列退回纯文字——分类色接线被拆除',
   );
   // 环境列是语义档（生产红线琥珀），与分类档正交：EnvTag 口径零触碰

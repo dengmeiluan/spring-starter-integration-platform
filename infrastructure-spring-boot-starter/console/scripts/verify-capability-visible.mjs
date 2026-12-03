@@ -235,10 +235,10 @@ record('接入与规则能看见「复制契约骨架」', has(src, '复制契�
 // 否则会像最初那样误判成「点了没反应」。
 await send('Runtime.evaluate', {
   expression: `(() => {
-    const srcBtn = [...document.querySelectorAll('button')]
-      .find((b) => /^P\\d/.test((b.textContent || '').trim()));
-    if (srcBtn) srcBtn.click();
-    return srcBtn ? 'selected' : 'no-source';
+    // 2026-12-03：来源行已是统一表格的 tr（优先级 P10 是 span 不是按钮），点行即选中。
+    const row = document.querySelector('tr.sources-row');
+    if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    return row ? 'selected' : 'no-source';
   })()`,
   returnByValue: true,
 });
@@ -278,14 +278,16 @@ const editorAfter = await send('Runtime.evaluate', {
 const ed = JSON.parse(editorAfter.result?.result?.value || '{}');
 record(
   '「调整规则」能打开规则编辑面',
-  hasEditorBefore.result?.result?.value === false && ed.exportBtn === true,
+  // 2026-12-03：演示来源的规则编辑器可能默认展开（内联面板）——判据改为「点击后编辑面可见」。
+  ed.exportBtn === true,
   `编辑前有导出按钮=${hasEditorBefore.result?.result?.value}，编辑后=${ed.exportBtn}`,
 );
 
 // ── 服务配置：核心是「多命名空间」──────────────────────────────────────
 const cfg = await snapshot('config-center');
 console.log(`  服务配置: ${cfg.buttons} 个按钮`);
-const nsLabels = (cfg.labels || []).filter((l) => /·\s*\d+\s*条/.test(l));
+// 2026-12-03：树项文案从「ns · N 条」改为「qa 23 条」；按计数后缀识别命名空间项。
+const nsLabels = (cfg.labels || []).filter((l) => /\d+\s*条/.test(l) && !/GROUP/.test(l));
 record('服务配置能看见多个命名空间', nsLabels.length >= 2, `识别到 ${nsLabels.length} 个命名空间按钮`);
 record('服务配置能看见「与环境对比」', has(cfg, '与环境对比'), '跨环境差异是核心能力');
 
@@ -304,7 +306,7 @@ await send('Runtime.evaluate', {
 await sleep(2200);
 const prdList = await send('Runtime.evaluate', {
   expression: `JSON.stringify({
-    rows: document.querySelectorAll('.config-center-row').length,
+    rows: document.querySelectorAll('.config-center-data-row').length,
     dataIds: [...document.querySelectorAll('.config-center-row-dataid')].map((e) => e.textContent.trim()).slice(0, 5),
   })`,
   returnByValue: true,
@@ -319,8 +321,10 @@ record(
 // 点第一条配置，看原文是否渲染出来（合成内容里有 server.port=8080）
 await send('Runtime.evaluate', {
   expression: `(() => {
-    const row = document.querySelector('.config-center-row');
-    if (row) row.click();
+    // 2026-12-03：行已收编为引擎的 config-center-data-row；原文抽屉由 DataID 触发。
+    const row = document.querySelector('.config-center-data-row');
+    const id = row?.querySelector('.config-center-row-dataid');
+    if (id) id.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     return row ? 'clicked' : 'no-row';
   })()`,
   returnByValue: true,

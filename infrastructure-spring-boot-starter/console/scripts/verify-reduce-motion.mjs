@@ -24,7 +24,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8885);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort(8885);
 const BASE = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 const TRIGGER = '[aria-label="按读写性质筛选工具"]';
 
@@ -80,7 +82,20 @@ const esc = async () => {
   await sleep(450);
 };
 const openPopup = async () => {
-  await click(TRIGGER);
+  /* 2026-12-03：TRIGGER 命中的是 antd Select 的内部 input（0 尺寸/不可点），
+     真实点击面是外层 .ant-select。改点容器中心。 */
+  const point = await evalJs(`(() => {
+    const t = document.querySelector('${TRIGGER}');
+    const el = t?.closest('.ant-select') || t;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  if (point) {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: 1 });
+    }
+  }
   await sleep(750);
   return evalJs(`(() => {
     const el = document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');

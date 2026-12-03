@@ -55,11 +55,15 @@ test('表头排印六表面同契约：12/600 · secondary · 40px · 0.02em', (
   assert.ok(srcBlock, '找不到来源目录表头块');
   assert.match(srcBlock[0], /min-height: 40px/, '来源目录表头高度应为 40px');
   assert.match(srcBlock[0], /color: var\(--qh-text-secondary\)/, '来源目录表头字色应为 secondary');
-  // MCP 表头：补上全站统一字距
-  const mcpBlock = /\.mcp-table-row\.is-head \{[^}]*\}/.exec(mcp);
-  assert.ok(mcpBlock, '找不到 MCP 表头块');
-  assert.match(mcpBlock[0], /letter-spacing: 0\.02em/, 'MCP 表头缺统一字距');
-  assert.match(mcpBlock[0], /color: var\(--qh-text-secondary\)/, 'MCP 表头字色应为 secondary');
+  // MCP 表头：自绘 grid 收编统一引擎（2026-12-02）后，字距/字色由引擎表头统一规则承担
+  // （.ant-table-thead > tr > th.ant-table-cell），不再有独立的 .mcp-table-row.is-head 块。
+  // 这里改守那条共享规则，它是 MCP 在内的所有引擎表的表头契约。
+  const engineHead = /:where\(body \.infra-console-shell[\s\S]{0,200}?\.ant-table-thead > tr > th\.ant-table-cell \{[^}]*\}/.exec(wechat);
+  assert.ok(engineHead, '找不到引擎表头共享排印块');
+  assert.match(engineHead[0], /letter-spacing: 0\.02em/, '引擎表头缺统一字距');
+  assert.match(engineHead[0], /color: var\(--qh-text-secondary\)/, '引擎表头字色应为 secondary');
+  // 旧自绘表头类名不得回流（否则这条契约会被「看着还在、其实从不命中」的块骗过）
+  assert.doesNotMatch(mcp, /\.mcp-table-row\.is-head \{/, '旧 .mcp-table-row.is-head 表头块已退役，不应回流');
   // 资源表头：47px 的根因是表头漏斗按钮 30px——降到 24px（与排序按钮同档），表头回 40/41px
   assert.match(resource, /\.infra-column-funnel-head button \{ min-height: 24px; height: 24px;/, '表头漏斗按钮应为 24px 档');
   assert.match(resource, /\.ant-table-thead > tr > th \{\s*padding-top: 8px;/, '资源表头内衬应回到 8px 档');

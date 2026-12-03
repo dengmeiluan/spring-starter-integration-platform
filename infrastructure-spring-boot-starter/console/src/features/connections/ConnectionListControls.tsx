@@ -1,14 +1,15 @@
 import { Button, Checkbox, Dropdown, Input, Modal, Popover, Space, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { ClearOutlined, ClockCircleOutlined, ColumnHeightOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
+import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { DENSITIES, deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
-import type { Density } from './connectionTablePrefs';
+import { deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
+import { DensitySwitch } from '../tableDensitySwitch.tsx';
 // 2026-11-19 R37：删除布局的反馈走 notify 单源。为什么直接 import 而不经页面注入：
 // notify 是模块级函数（window 事件派发），不依赖 React 上下文——哑组件可用且这是
 // 最小接线（CopyViewLinkButton 先例）；「应用」的反馈因走页面 applyColumnPreset
 // 回调，留在页面侧发（两处反馈同一载体，不会劈成两条链路）。
 import { notify } from '../../components/NoticeHost';
+import { ResetFiltersButton } from '../../components/console/ResetFiltersButton';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
@@ -108,12 +109,7 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
             {/* 无筛选时不渲染（云控制台惯例）——非常驻置灰占位。
                 2.0.53：全站同一动作同一词——与资源中心 chips 行、空态引导统一为「清除全部筛选」 */}
             {hasActiveFilters ? (
-              <Button
-                icon={<ClearOutlined />}
-                onClick={resetFilters}
-              >
-                清除全部筛选
-              </Button>
+              <ResetFiltersButton onClick={resetFilters} />
             ) : null}
             {selectionCount ? (
               <Button
@@ -132,19 +128,8 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                 2026-11-23 密度收口：五个文字钮占 ~500px，把查询行挤成第二行。
                 密度/列/布局/导出/自动刷新改图标钮 + Tooltip（动作不变），
                 控件组宽度降到 ~200px，1440/1280 查询与动作回到同一行。 */}
-            <Tooltip title={`表格密度：${DENSITIES.find((item) => item.key === tablePrefs.density)?.label ?? '标准'}`}>
-              <Dropdown
-                trigger={['click']}
-                menu={{
-                  items: DENSITIES.map((density) => ({ key: density.key, label: density.label })),
-                  selectable: true,
-                  selectedKeys: [tablePrefs.density],
-                  onClick: (info) => applyTableDensity(info.key as Density),
-                }}
-              >
-                <Button icon={<ColumnHeightOutlined />} aria-label="表格密度" />
-              </Dropdown>
-            </Tooltip>
+            {/* 2026-12-02 密度切换单源：选项映射/Tooltip/aria 收进 DensitySwitch（icon 形态） */}
+            <DensitySwitch variant="icon" value={tablePrefs.density} onChange={applyTableDensity} />
             <Popover
               trigger="click"
               placement="bottomRight"

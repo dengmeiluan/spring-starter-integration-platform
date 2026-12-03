@@ -19,7 +19,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9541);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const FAIL_ON_MISMATCH = process.argv.includes('--fail-on-mismatch');
 const START_PREVIEW = process.argv.includes('--start-preview');
 

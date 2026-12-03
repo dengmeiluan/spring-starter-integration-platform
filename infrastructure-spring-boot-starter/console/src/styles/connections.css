@@ -69,6 +69,10 @@
 
 .infrastructure-connections-page .connection-table-region .infrastructure-table.ant-table-wrapper,
 .infrastructure-connections-page .connection-table-region .ant-spin,
+/* 2026-12-02：统一表格引擎在 region 与 .ant-table 之间加了一层 div.console-table
+   （data-console-table 锚 + 表内查找条 + 分页器）。它与 antd 各层同样必须参与
+   flex 收缩链，否则表高 1558 撑破 611 的 region，分页器被挤出视口（实测 1831）。 */
+.infrastructure-connections-page .connection-table-region .console-table,
 .infrastructure-connections-page .connection-table-region .ant-spin-nested-loading,
 .infrastructure-connections-page .connection-table-region .ant-spin-container,
 .infrastructure-connections-page .connection-table-region .ant-table,
@@ -1002,9 +1006,10 @@
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.07); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy:hover { --row-bg: rgba(207, 143, 3, 0.12); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected.connection-row-unhealthy { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
-/* R5 表内查找（游标模式）：命中行原地染色，仍走 --row-bg 单一来源（当前命中优先于悬停/勾选） */
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, transparent); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: color-mix(in srgb, var(--qh-primary) 18%, transparent); }
+/* R5 表内查找（游标模式）：命中行原地染色，仍走 --row-bg 单一来源（当前命中优先于悬停/勾选）；
+   色值引用引擎令牌 --console-find-hit-*，全站只此一处定义（polish.css）。 */
+.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: var(--console-find-hit-bg); }
+.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: var(--console-find-hit-current-bg); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected:hover { --row-bg: var(--qh-primary-bg); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.16); }
@@ -2051,135 +2056,37 @@ html[data-theme='dark'] .infra-saved-view-menu {
   padding: 12px;
   border: 1px dashed var(--qh-border);
 }
-/* 2026-12-01 实例聚合重构：从「一实例一张卡、产品/环境/数量散落两端」改为
-   一条连续的单据列表 + 共享列头（产品/实例/端点/环境/配置），行内动作不再
-   单独占第二行。表格语言与 ConsoleTable 一致：12/600 表头、44px 行、hover 反馈。 */
-.connection-instance-table-head {
-  display: grid;
-  grid-template-columns: 20px 96px minmax(150px, 1fr) minmax(200px, 1.4fr) 96px 110px;
-  gap: 8px;
+/* 2026-12-01 实例聚合迁入统一表格引擎（[data-console-table='connections|instances']）：
+   旧自绘 grid 外壳（表头/卡片/chevron/action 悬停）已随组件删除——列宽、表头、
+   展开图标、键盘调宽全部由引擎提供。此块只保留单元格内的视觉件：
+   实例名、端点等宽文本、环境标签组、计数右对齐。 */
+.connection-instances-table .ant-table-tbody > tr > td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.connection-instance-name-cell {
+  display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0 calc(var(--infra-space-7) * 2) 0 var(--infra-space-3);
-  border: 1px solid var(--qh-border);
-  border-bottom: 0;
-  border-radius: var(--infra-radius-lg) var(--infra-radius-lg) 0 0;
-  background: var(--qh-muted-bg);
-  color: var(--qh-text-secondary);
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
-.connection-instance-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  border: 1px solid var(--qh-border);
-  border-radius: 0 0 var(--infra-radius-lg) var(--infra-radius-lg);
-  overflow: hidden;
-  background: var(--qh-card-bg);
-}
-.connection-instance-card {
-  position: relative;
-  border: 0;
-  border-bottom: 1px solid var(--qh-border-secondary);
-  border-radius: 0;
-  background: transparent;
-  overflow: hidden;
-}
-.connection-instance-card:last-child { border-bottom: 0; }
-.connection-instance-card.is-unassigned {
-  border-style: dashed;
-}
-.connection-instance-head {
-  display: grid;
-  grid-template-columns: 20px 96px minmax(150px, 1fr) minmax(200px, 1.4fr) 96px 110px;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px calc(var(--infra-space-7) * 2) 6px var(--infra-space-3);
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.connection-instance-head:hover {
-  background: var(--qh-fill-secondary);
-}
-.connection-instance-head > .ant-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline-end: 0; }
-.connection-instance-chevron {
-  flex: 0 0 auto;
-  font-size: var(--infra-font-size-tag);
+.connection-instances-empty-cell {
   color: var(--qh-text-tertiary);
-  transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-.connection-instance-chevron.is-open {
-  transform: rotate(180deg);
-}
-.connection-instance-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  color: var(--qh-text);
-}
-.connection-instance-endpoint {
-  flex: 1 1 120px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-secondary);
 }
 .connection-instance-envs {
   display: inline-flex;
   gap: 4px;
-  flex: 0 0 auto;
+  min-width: 0;
   overflow: hidden;
 }
 .connection-instance-count {
-  flex: 0 0 auto;
+  display: block;
   text-align: right;
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-/* 实例动作行：默认只占 22px（卡片主行已 40px），不把实例列表撑高。
-   桌面悬停/聚焦才显；触屏（≤640）恒显——没有 hover 的设备不能藏动作。 */
-.connection-instance-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  justify-content: flex-end;
-  margin: 0;
-  min-height: 0;
-  z-index: 1;
-}
-.connection-instance-actions .ant-btn {
-  height: 22px;
-  padding: 0 4px;
-  font-size: var(--infra-font-size-tag);
-  opacity: 0;
-  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-.connection-instance-card:hover .connection-instance-actions .ant-btn,
-.connection-instance-actions .ant-btn:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .connection-instance-actions .ant-btn { opacity: 1; }
 }
 .connection-instance-children {
   list-style: none;
@@ -2235,20 +2142,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
 }
 
 @media (max-width: 900px) {
-  .connection-instance-table-head { display: none; }
-  .connection-instance-list { border: 0; border-radius: 0; overflow: visible; gap: 6px; background: transparent; }
-  .connection-instance-card { border: 1px solid var(--qh-border); border-radius: var(--infra-radius-lg); background: var(--qh-card-bg); }
-  .connection-instance-head {
-    display: flex;
-    flex-wrap: nowrap;
-    min-height: 40px;
-    padding: 6px 10px;
-  }
-  .connection-instance-actions {
-    position: static;
-    transform: none;
-    margin: -4px 8px 2px 0;
-  }
   .connection-instances-filters {
     margin-left: 0;
     width: 100%;
@@ -2267,18 +2160,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
   .connection-view-switch-note {
     display: none;
   }
-  .connection-instance-head {
-    flex-wrap: wrap;
-    min-height: 44px;
-    gap: 4px 8px;
-  }
-  .connection-instance-endpoint {
-    flex: 1 1 100%;
-    order: 5;
-  }
-  .connection-instance-count {
-    order: 6;
-  }
   .connection-instance-children {
     padding-left: 10px;
   }
@@ -2291,4 +2172,23 @@ html[data-theme='dark'] .infra-saved-view-menu {
   .connection-instance-child-actions {
     margin-left: auto;
   }
+}
+
+/* 2026-12-01：流水线「连通」单元格单行截断（reasonCode 与 label 组合过长时
+   不允许软折行——实测把该行从 34px 拉到 56px，节奏被破坏）。悬停 tooltip 有全文。 */
+.pipeline-parse-tag.ant-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+.pipeline-connectivity-cell {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }

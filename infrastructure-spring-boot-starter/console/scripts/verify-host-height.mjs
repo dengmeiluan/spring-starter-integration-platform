@@ -24,11 +24,12 @@
  *   前置：`npm run build` + `npm run preview`（默认 8899）+ 带 `--remote-debugging-port=9333` 的 Chrome。
  * 环境变量：CDP_PORT / CDP_HOST / APP_URL / HOST_HEIGHT。
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import process from 'node:process';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
+const APP_URL = process.env.APP_URL || previewBase();
 
 /**
  * 四个必须过的视口档：
@@ -283,11 +284,10 @@ const KNOWN_SCROLLERS = new Set([
   // 审计表：实测（四档 × 六页）只有 1280 档需要横滚，+45px（925/970，requestId 那一列）；
   // 768 及以下已改用紧凑形态（≤900 生效：留五列 + 其余进排障包），不再横滚。
   // 45px 属于「表格列多的常规交互」，保留。
-  'mcp-table-audit',
-  // 参数定义表：CSS 明写「前两轨定宽 + 末轨弹性」并 overflow-x:auto（mcp-tools.css
-  // .mcp-table-params）——120+80+120 在 390 卡片列（304）必然超出 16px，纵向重排会把
-  // 三列表撑成一屏长卷。2026-11-25 在 HEAD（a7080651，antd 6.7.2）复现：与页头改动无关。
-  'mcp-table-params',
+  // 2026-12-02 收编：审计表/参数表/工具动作表都改为统一引擎，旧 .mcp-table-audit 等
+  // 已不存在。引擎容器真实类名就是 `console-table`（data-console-table 是属性，不是类名，
+  // 不能进本列表——白名单条目必须是源码里真能找到的类名，否则条目腐烂）。
+  'console-table',
   // 信号链：实测只有 390 档需要横滚，+412px（272/684）。语义就是「一条链」，
   // 窄屏下改纵向会把整屏撑满（见 mcp-tools.css 同处注释）。保留。
   'mcp-signal-chain',
@@ -319,11 +319,13 @@ const KNOWN_SCROLLERS = new Set([
   // MCP 工具列/客户端网格：左轨 + 内容在 1280 档仍按最小宽度排，横滚是兜底
   'mcp-tool-list',
   'mcp-client-grid',
-  'mcp-table-actions',
   // 代码/命令块：长命令行本来就该横滚——它是等宽文本，折行会破坏可复制性
   'code.mcp-command-code',
   'pre.mcp-code-block',
   'code.mcp-cell-mono',
+  // 2026-12-02：统一 CodeBlock 的根类。mcp 客户端配置片段（390 实测 304/336）
+  // 是等宽代码，横滚是语义本身；此前只登记了旧的 mcp 专属类名，收编后漏登。
+  'console-code-block',
   // （2026-11-19 这一天删掉两条、恢复一条，三次复核结论合起来是这一节的由来：
   //   ① mcp-key-list —— 我凭印象写成「列多的台账」，实为纵向卡片列表（390 实测 210/292，
   //      溢出的是一枚 chip 与配额行）。删掉、改成折行。白名单写错会**替真缺陷挡枪**。

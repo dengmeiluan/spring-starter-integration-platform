@@ -240,3 +240,30 @@ test('222 批源码锚点：抽屉宿主优选+选区落地验证+重试，禁 w
   assert.ok(!src.includes('2147483647'), '1px 可见 zIndex 形态已退役');
   assert.ok(src.includes("document.execCommand('copy')"), 'execCommand 乐观路径必须保留');
 });
+
+test('antd 自带 Typography copyable 禁入 src——它绕过 manualCopy 兜底链', async () => {
+  // 2026-12-03：导出抽屉的审计回执曾用 <Typography.Text code copyable>——antd 内部
+  // 直接走 navigator.clipboard；产线 HTTP iframe（非安全上下文）下该 API 不存在，
+  // 点击静默无操作。全站复制必须走 manualCopy 兜底链（CopyButton / copyWithToast）。
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const SRC = fileURLToPath(new URL('../src', import.meta.url));
+  const copyableIn = (source: string) => /<Typography\.[A-Za-z]+[^>]*\bcopyable\b/.test(stripComments(source));
+  // 负控：JSX 属性会被抓、注释里的说明不算
+  assert.equal(copyableIn('const A = () => <Typography.Text code copyable>x</Typography.Text>;'), true);
+  assert.equal(copyableIn('// 历史：<Typography.Text code copyable>\nconst A = 1;'), false);
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (/\.(ts|tsx)$/.test(entry.name) && copyableIn(readFileSync(full, 'utf8'))) {
+        offenders.push(full.slice(SRC.length + 1).replace(/\\/g, '/'));
+      }
+    }
+  };
+  walk(SRC);
+  assert.deepEqual(offenders, [], '出现 antd 自带 copyable——复制通道绕过 manualCopy 兜底（产线 iframe 下静默失败）');
+});

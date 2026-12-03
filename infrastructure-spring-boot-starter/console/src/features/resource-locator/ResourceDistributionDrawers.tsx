@@ -16,6 +16,7 @@
  * K4 子波3 未上线时不装数据，给空态或整区隐藏（沿列漏斗契约⑧口径）。
  */
 import React from 'react';
+import { formatEpochMillis } from '../../utils/datetime.ts';
 import { Button, Drawer, Tag, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import EmptyState from '../../components/EmptyState';
@@ -23,7 +24,8 @@ import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import EnvTag from '../../components/EnvTag';
 import SemanticTag from '../../components/SemanticTag';
-import { scanBadgeDotClass } from './ScanStatusBadge';
+import { scanBadgeDotTone } from './ScanStatusBadge';
+import { StatusDot } from '../../components/StatusDot';
 import { scanStatusPresentation } from './scanTimelineView';
 import { providerTypeLabel, resourceTypeLabel } from './resourceLocatorView';
 import { buildSourcesUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
@@ -185,7 +187,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
               {view.rows.length.toLocaleString()} 实例 × {view.types.length.toLocaleString()} 类型
             </span>
             <span className="infra-health-grid-legend">
-              <span className="infra-health-grid-legend-item"><i className="infra-dot" aria-hidden="true" />低</span>
+              <span className="infra-health-grid-legend-item"><StatusDot />低</span>
               <span className="infra-health-grid-legend-item">
                 <i className="infra-health-grid-dot" aria-hidden="true" style={{ background: 'var(--qh-primary-bg)', border: '1px solid var(--qh-primary)' }} />
                 中/高（按计数分档）
@@ -264,7 +266,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
           </div>
           {matrix?.generatedAtEpochMs ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              聚合生成于 {new Date(matrix.generatedAtEpochMs).toLocaleString()} · 点格即按该资源类型筛选主表
+              聚合生成于 {formatEpochMillis(matrix.generatedAtEpochMs)} · 点格即按该资源类型筛选主表
             </Typography.Text>
           ) : null}
         </div>
@@ -450,7 +452,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
                     }}
                     title={`来源 ${orphan.sourceKey}`}
                   >
-                    <i className={scanBadgeDotClass(presentation.tone)} aria-hidden="true" />
+                    <StatusDot tone={scanBadgeDotTone(presentation.tone)} />
                     <Typography.Text ellipsis style={{ maxWidth: 260 }}>{orphan.sourceKey}</Typography.Text>
                     <Typography.Text type="secondary">{providerTypeLabel(orphan.providerType)}</Typography.Text>
                     <span className="scan-status-badge">{presentation.label}</span>
@@ -462,7 +464,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
                     ) : null}
                     {orphan.lastScanAtEpochMs ? (
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        最近扫描 {new Date(orphan.lastScanAtEpochMs).toLocaleString()}
+                        最近扫描 {formatEpochMillis(orphan.lastScanAtEpochMs)}
                       </Typography.Text>
                     ) : null}
                     {/* 2026-11-21 波10 R187 板块打通·孤儿行→Sources：sourceKey/provider/env
@@ -519,7 +521,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           ) : null}
           {audit.generatedAtEpochMs ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              审计生成于 {new Date(audit.generatedAtEpochMs).toLocaleString()}
+              审计生成于 {formatEpochMillis(audit.generatedAtEpochMs)}
             </Typography.Text>
           ) : null}
         </div>

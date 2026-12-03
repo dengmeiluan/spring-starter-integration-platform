@@ -4,6 +4,7 @@
 // 判据：rAF 连续采样帧间几何变化（documentElement+工具栏控件+表格容器+顶部带叶子元素）。
 //   稳定页=零帧间变化；抖动页=列出变化元素清单（tag.class@x,y w×h delta）。
 // 判例（附章十二）：几何量测 > 截图 AI > 人眼印象；headless 无 --window-size 默认 764px=假红。
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const WIDTH = Number(process.argv[2] || 2560);
 const HEIGHT = Number(process.argv[3] || 1440);
@@ -49,7 +50,7 @@ const SAMPLER = `(() => {
   snap.doc = { sw: de.scrollWidth, cw: de.clientWidth, sh: de.scrollHeight, ch: de.clientHeight };
   // 关键容器：横滚/纵滚判定（页面级 + .ant-table-content / 主滚动容器）
   snap.boxes = [];
-  for (const sel of ['.ant-table-content', '.infra-table-scroll', '[class*="table"] .ant-table-body']) {
+  for (const sel of ['.ant-table-content', '[class*="table"] .ant-table-body']) {
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       snap.boxes.push({ sel, x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height),
@@ -75,7 +76,7 @@ const SAMPLER = `(() => {
 })()`;
 
 const runPage = async (name, hash) => {
-  await send('Page.navigate', { url: `http://127.0.0.1:8899/index.html${hash}` });
+  await send('Page.navigate', { url: `${previewBase()}${hash}` });
   await new Promise((r) => setTimeout(r, 3500)); // 等 mock 数据+首帧稳定
   const frames = [];
   for (let i = 0; i < FRAMES; i += 1) {

@@ -250,12 +250,11 @@
    表格语言）；上一版的 `box-shadow: inset 2px 0 0 transparent` 是「用阴影预留一条
    竖条槽位」——槽位是零宽度的伪元素职责，不是阴影。竖条改 ::before 独立短竖线，
    因此本行需要定位上下文。 */
+/* 2026-12-01 收编：行已由统一表格引擎渲染成 antd <tr>——旧的 display:grid 七轨模板会
+   覆盖表格布局（列宽被压成内容宽、二次截断），故整段网格规则删除，只保留视觉：
+   定位上下文（选中短竖条）、底色过渡、内衬。列宽/间距由引擎的 th width 与单元格 padding 决定。 */
 .sources-row {
   position: relative;
-  display: grid;
-  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px minmax(150px, 1.2fr);
-  gap: 12px;
-  align-items: center;
   width: 100%;
   padding: 12px 10px;
   border: 0;
@@ -266,6 +265,15 @@
   cursor: pointer;
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
+
+/* 行内衬：表格单元格默认 16px 内距对目录过宽（七列会撑出横滚），统一收窄到 8px；
+   行高由单元格上下内距决定（与连接/资源主表同一紧凑档）。 */
+/* 2026-12-02：单元格文本策略（单行省略）收归统一引擎（polish.css「统一表格引擎的
+   单元格文本策略」）。本页只保留密度内距这一页级差异。 */
+.sources-directory [data-console-table] .ant-table-tbody > tr > td { padding: 12px 8px; }
+.sources-directory .ant-table-thead > tr > th { padding: 8px; }
+/* 关键字模式是短词（包含匹配/全匹配/正则匹配），不允许被 antd 压成省略。 */
+.sources-directory .sources-row-mode { display: inline-block; white-space: nowrap; }
 
 /* 斑马底：写在 hover / is-active 之前——同特异性（0,2,0）下后者胜，
    否则选中行会被斑马条吞掉。 */
@@ -285,7 +293,11 @@
   box-shadow: none;
 }
 
-.sources-row.is-active::before {
+/* 竖条必须挂在首格 td 上：tr 上的 ::before 在表格布局里会生成一个匿名单元格，
+   把选中行整行挤右一列（2026-12-03 实拍：P10 落进「来源」轨、末格 0 宽）。 */
+.sources-row.is-active > td:first-child { position: relative; }
+
+.sources-row.is-active > td:first-child::before {
   content: '';
   position: absolute;
   left: 0;
@@ -319,7 +331,14 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  /* 2026-12-01 收编：列已由统一引擎给宽，但 antd 单元格自身继承 text-overflow:ellipsis——
+     内层 b/em 若按内容收缩就会被二次截断（列宽明明还有富余）。这里让块级盒撑满列宽。 */
+  width: 100%;
 }
+
+.sources-row-ident > b,
+.sources-row-ident > em { width: 100%; min-width: 0; box-sizing: border-box; }
+
 
 .sources-row-ident b {
   /* 2026-12-01：inline-flex 下 text-overflow 不生效（截图实报来源名被硬切、没有省略号）。
@@ -338,6 +357,13 @@
    子项 inline-flex 保持点与文字基线对齐。 */
 .sources-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; padding-left: 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
 .sources-legend span { display: inline-flex; align-items: center; }
+/* 2026-12-02 目录工具行：图例（左）+ 可见快速筛选（右）。此前只能 Ctrl+F，
+   数据一多就没有可发现的定位入口；筛选只缩目录，读数带仍是全量口径。 */
+.sources-dir-toolbar { display:flex; align-items:center; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; margin-bottom:6px; }
+.sources-dir-toolbar .sources-legend { margin:0; }
+.sources-dir-find { display:flex; align-items:center; gap:8px; margin-left:auto; min-width:0; }
+.sources-dir-find-count { font-size:var(--infra-font-size-tag); color:var(--qh-text-tertiary); font-variant-numeric:tabular-nums; white-space:nowrap; }
+@media (max-width:640px) { .sources-dir-find { width:100%; margin-left:0; } .sources-dir-find .ant-input { width:100% !important; } }
 
 /* 2026-11-20 板块打通：em 改 flex 以在行内承载「查连接」次级入口（hex id + 入口
    同一行）；省略号职责移交内部文本 span——flex 容器上的 text-overflow 对匿名
@@ -370,6 +396,10 @@
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-secondary);
+  /* 2026-12-01 收编：列已不做 antd 级 ellipsis（会二次截断内层），chip 自己撑满列宽单行省略。 */
+  display: block;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -433,11 +463,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
 }
+/* 2026-12-02：来源身份是栏里最重要的标签，此前被三个操作钮挤成「MySQL · qa · …」。
+   标题给 160px 起步、空间不足时动作换到第二行（右对齐），身份优先完整可读。 */
+.sources-contract-head > .ant-space { margin-left: auto; }
 
 .sources-contract-title {
+  flex: 1 1 160px;
   font-size: var(--infra-font-size-strong);
   font-weight: 600;
   min-width: 0;
@@ -508,11 +543,8 @@
 
 /* 2026-11-20 规则折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary 与接入
    指引折叠同范式：键盘可达、无 JS 状态）。指示三角/焦点环沿用 guide 折叠的语言。 */
-.sources-rule-fold>summary.sources-rule-fold-summary{display:flex;align-items:baseline;gap:8px;margin:12px 0 0;font-size:var(--infra-font-size-tag);color:var(--qh-text-secondary);cursor:pointer;list-style:none}
-.sources-rule-fold>summary.sources-rule-fold-summary::-webkit-details-marker{display:none}
-.sources-rule-fold>summary.sources-rule-fold-summary::before{content:'›';display:inline-block;width:10px;color:var(--qh-text-tertiary)}
-.sources-rule-fold[open]>summary.sources-rule-fold-summary::before{transform:rotate(90deg)}
-.sources-rule-fold>summary.sources-rule-fold-summary:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--qh-primary);border-radius:var(--infra-radius-sm)}
+/* 2026-12-02 折叠块单源：外观在 polish.css .infra-fold*；这里只留分节上距。 */
+.sources-rule-fold>summary.sources-rule-fold-summary{margin:12px 0 0}
 .sources-rule-fold>summary em{font-style:normal;font-weight:400;color:var(--qh-text-tertiary)}
 .sources-rule-fold>.sources-rule-list{margin-top:8px}
 
@@ -702,42 +734,8 @@
 
 /* 折叠态（已有来源时）：四步是「接新来源才用得上」的背景知识，默认收起。
    用原生 <details>：键盘可达、无 JS 状态、打印时也能展开——不需要为它再写一个 useState。 */
-.sources-guide-fold {
-  display: block;
-}
-
-.sources-guide-fold > summary.sources-guide-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  cursor: pointer;
-  list-style: none;
-}
-
-.sources-guide-fold > summary.sources-guide-title::-webkit-details-marker {
-  display: none;
-}
-
-/* 自绘展开指示：三角只表达「这里能展开」，不承担品牌 */
-.sources-guide-fold > summary.sources-guide-title::before {
-  content: '›';
-  display: inline-block;
-  width: 10px;
-  color: var(--qh-text-tertiary);
-  transform: rotate(0deg);
-}
-
-.sources-guide-fold[open] > summary.sources-guide-title::before {
-  transform: rotate(90deg);
-}
-
-.sources-guide-fold > summary.sources-guide-title:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--qh-primary);
-  border-radius: var(--infra-radius-sm);
-}
-
+/* 2026-12-02 折叠块单源：折叠头（flex/› 指示符/focus 环）收进 FoldSection（polish.css
+   .infra-fold*），此处只留「四步」副句的弱化字阶。 */
 .sources-guide-fold > summary.sources-guide-title em {
   font-size: var(--infra-font-size-tag);
   font-weight: 400;
@@ -901,29 +899,48 @@
   .sources-page {
     padding: 24px 16px 10px;
   }
-  .sources-directory-head {
+  .sources-directory-head,
+  .sources-directory .ant-table-thead {
     display: none;
   }
-  .sources-row {
-    display: flex;
-    flex-wrap: wrap;
+  /* 2026-12-03：行已收编为 antd <tr>，旧的 `tr{display:flex}` 会让 table-cell 塌成
+     竖排 ~40px 宽（390 实拍整列竖字）。表格整体转块级，行改用 grid 两行制：
+     ①优先级+身份 ②匹配字段 ③模式/命中/规则/扫描概况同一行。 */
+  /* 表格宽度是引擎下发的内联 style（width:880px; min-width:100%，来自 scroll.x），
+     窄屏卡片不需要横向轨道——只有 !important 能压过内联。 */
+  .sources-directory table,
+  .sources-directory .ant-table-tbody {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .sources-directory .ant-table-tbody > tr.sources-row {
+    display: grid;
+    /* 首列吃 max-content：优先级 P10 与模式词（包含匹配）共用第一轨，1fr 会被
+       ident 的 chip 最小内容挤到 20px（390 实拍 P20 只剩「P…」）。扫描概况给
+       弹性轨，4 段读数才放得下。 */
+    grid-template-columns: max-content minmax(0, 1fr) auto minmax(0, 1.2fr);
+    grid-template-areas:
+      'priority ident ident ident'
+      'fields fields fields fields'
+      'mode items rules scan';
     align-items: baseline;
     gap: 4px 10px;
     padding: 10px 8px;
   }
-  .sources-row-priority {
-    flex: 0 0 auto;
-  }
-  /* 一行一个字段：flex-basis 100% 让身份独占第一行，相关度（字段/模式/计数）
-     顺次排第二行。原先 flex-wrap 自由折行会把「包含匹配 11 2」这类读成
-     一长串无分隔的词，模式与计数还经常被挤到下一行单独成行。 */
-  .sources-row-ident {
-    flex: 1 1 calc(100% - 40px);
+  .sources-directory .ant-table-tbody > tr.sources-row > td {
+    display: block;
     min-width: 0;
+    padding: 0;
   }
+  .sources-row > td:nth-child(1) { grid-area: priority; }
+  .sources-row > td:nth-child(2) { grid-area: ident; }
+  .sources-row > td:nth-child(3) { grid-area: fields; }
+  .sources-row > td:nth-child(4) { grid-area: mode; }
+  .sources-row > td:nth-child(5) { grid-area: items; }
+  .sources-row > td:nth-child(6) { grid-area: rules; }
+  .sources-row > td:nth-child(7) { grid-area: scan; }
   .sources-row-fields {
-    flex: 1 1 100%;
-    order: 2;
     /* 窄视口字段名很长（resourceName · logicalResourceName · parentPath），原先 nowrap 直接撑出
        横向溢出，把父级的 overflow 语境改成了可滚动——正确的做法是让它换行，而不是整页横滚。 */
     white-space: normal;
@@ -931,13 +948,11 @@
   }
   .sources-row-mode,
   .sources-row-count {
-    flex: 0 0 auto;
-    order: 3;
     font-size: var(--infra-font-size-tag);
     color: var(--qh-text-tertiary);
   }
   /* 计数加分隔符语义：用「·」而不是裸空格（「11 2」会被读成一个数） */
-  .sources-row-count + .sources-row-count::before {
+  .sources-row > td:nth-child(6)::before {
     content: '· ';
     color: var(--qh-text-tertiary);
   }

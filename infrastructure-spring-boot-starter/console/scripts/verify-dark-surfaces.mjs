@@ -26,7 +26,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 let DP = Number(process.env.DARK_SURFACE_DEBUG_PORT || 9641);
 for (let i = 0; i < 20; i += 1) {
   try { await fetch(`http://127.0.0.1:${DP}/json/version`); DP += 1; } catch { break; }
@@ -472,11 +474,12 @@ await clickText('^收起表单$');
 await sleep(600);
 await clickText('^调用审计');
 await sleep(900);
+// 审计表收编统一引擎后，展开入口是行内 .mcp-audit-expander 按钮（2026-12-02）。
 const auditRowClicked = await evalJs(`(() => {
-  const row = [...document.querySelectorAll('.mcp-table-audit .mcp-table-row:not(.is-head)')]
+  const btn = [...document.querySelectorAll('[data-console-table="mcp|audit"] .mcp-audit-expander')]
     .find((n) => n.getClientRects().length);
-  if (!row) return false;
-  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  if (!btn) return false;
+  btn.click();
   return true;
 })()`);
 record('MCP-审计行可展开', auditRowClicked, '');

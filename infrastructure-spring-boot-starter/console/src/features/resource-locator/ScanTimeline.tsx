@@ -3,7 +3,9 @@ import { Button, Popconfirm, Popover, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import { notify } from '../../components/NoticeHost';
 import { RelativeTime } from '../../utils/RelativeTime';
-import { formatDateTime, formatDuration } from '../../utils/datetime';
+import { formatClock, formatDateTime, formatDuration } from '../../utils/datetime.ts';
+import { StatusDot } from '../../components/StatusDot';
+import { ReadoutCell } from '../../components/ReadoutCell';
 import {
   getInfrastructureResourceOptions,
   refreshStaleSources,
@@ -37,12 +39,7 @@ import {
 } from './scanTimelineView';
 import type { ScanRefreshSnapshot } from './scanTimelineView';
 
-/** 拉取时刻的墙上时钟（HH:mm:ss）——数据时刻标注，非扫描时刻（后端无该字段）。 */
-const formatCoverageClock = (epoch: number): string => {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const date = new Date(epoch);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
+
 
 /**
  * 扫描态势区（SourcesPage，2026-11-21 斥候D TOP1）：定时扫描（后端 Scheduler
@@ -213,23 +210,11 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
         </Typography.Text>
       ) : (
         <>
-          <div className="infra-readout-band" aria-label="扫描覆盖读数">
-            <div className="infra-readout-cell">
-              <span className="infra-readout-value">{summary.success.toLocaleString()}</span>
-              <span className="infra-readout-label">扫描成功</span>
-            </div>
-            <div className={`infra-readout-cell${summary.partial > 0 ? ' is-warn' : ''}`}>
-              <span className="infra-readout-value">{summary.partial.toLocaleString()}</span>
-              <span className="infra-readout-label">部分成功</span>
-            </div>
-            <div className={`infra-readout-cell${summary.failed > 0 ? ' is-warn' : ''}`}>
-              <span className="infra-readout-value">{summary.failed.toLocaleString()}</span>
-              <span className="infra-readout-label">扫描失败</span>
-            </div>
-            <div className="infra-readout-cell">
-              <span className="infra-readout-value">{summary.unscheduled.toLocaleString()}</span>
-              <span className="infra-readout-label">尚未扫描</span>
-            </div>
+          <div className="infra-readout-band scan-coverage-band" aria-label="扫描覆盖读数">
+            <ReadoutCell value={summary.success.toLocaleString()} label="扫描成功" />
+            <ReadoutCell value={summary.partial.toLocaleString()} label="部分成功" tone={summary.partial > 0 ? 'warn' : 'default'} />
+            <ReadoutCell value={summary.failed.toLocaleString()} label="扫描失败" tone={summary.failed > 0 ? 'warn' : 'default'} />
+            <ReadoutCell value={summary.unscheduled.toLocaleString()} label="尚未扫描" />
             <span className="infra-readout-note">
               共 {summary.total.toLocaleString()} 个来源
             </span>
@@ -313,11 +298,11 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
                   /* R160 P0 逐源状态色：此前「来源名·状态·原因」全灰，成功失败靠
                      逐字读词。与上方 ScanStatusBadge 同语言——infra-dot 圆点族
                      （polish.css）做冗余色标；COMPLETED=ok / FAILED=err，后端未来
-                     新枚举（如跳过）落基础灰档不猜色（scanBadgeDotClass 同口径）。
+                     新枚举（如跳过）落基础灰档不猜色（scanBadgeDotTone / components/StatusDot 同口径）。
                      失败原因的完整 hint 挂 title：行内只放短 label，排查细节悬停看。 */
-                  const dotClass = outcome.status === 'COMPLETED'
-                    ? 'infra-dot infra-dot-ok'
-                    : outcome.status === 'FAILED' ? 'infra-dot infra-dot-err' : 'infra-dot';
+                  const dotTone = outcome.status === 'COMPLETED'
+                    ? 'ok'
+                    : outcome.status === 'FAILED' ? 'err' : undefined;
                   const failure = outcome.status === 'FAILED' && outcome.reasonCode
                     ? scanFailurePresentation(outcome.reasonCode)
                     : null;
@@ -327,7 +312,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
                       className="sources-posture-outcome"
                       title={failure ? `${failure.label}——${failure.hint}` : undefined}
                     >
-                      <i className={dotClass} aria-hidden="true" />
+                      <StatusDot tone={dotTone} />
                       {outcome.sourceDisplayName || outcome.sourceKey}
                       {' · '}{sourceOutcomeStatusText(outcome.status)}
                       {failure ? ` · ${failure.label}` : ''}
@@ -357,7 +342,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
         ) : (
           <>
             <span className="sources-posture-counts">
-              <span className="is-ok"><i className="infra-dot infra-dot-ok" aria-hidden="true" />成功 {summary.success.toLocaleString()}</span>
+              <span className="is-ok"><StatusDot tone="ok" />成功 {summary.success.toLocaleString()}</span>
               <span className={summary.partial > 0 ? 'is-warn' : ''}>部分 {summary.partial.toLocaleString()}</span>
               <span className={summary.failed > 0 ? 'is-err' : ''}>失败 {summary.failed.toLocaleString()}</span>
               <span>未扫 {summary.unscheduled.toLocaleString()}</span>
@@ -382,7 +367,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
               className="infra-relative-time"
               title="本机最近一次向资源目录拉取扫描覆盖读数的时刻（每 60 秒自动刷新；刷新任务开始/完成时即时重拉）"
             >
-              最后更新 {formatCoverageClock(coverageUpdatedAt)}
+              最后更新 {formatClock(coverageUpdatedAt)}
             </span>
           </span>
         ) : null}

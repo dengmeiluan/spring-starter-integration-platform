@@ -8,9 +8,13 @@
 //   ③ hash 拼接小心双井号——##/xxx 是未知路由，SPA 会回退到连接页，假绿更隐蔽。
 //
 // 用法：npm run audit:interactions   （前置：Chrome --remote-debugging-port=9333，
-// 预览 8899 在跑；verify:pages-render 自起预览的机制这里不重复）
+// 预览站在跑；端口与探活统一由 scripts/previewPort.mjs 给出，本文件不再写端口字面量）
+import { previewBase, assertPreviewUp } from './previewPort.mjs';
+
 const CDP_PORT = 9333;
-const BASE = 'http://127.0.0.1:8899/index.html';
+/* 探不到预览就 exit 1。此前本脚本是整群门禁里唯一「连不上也照样 exit 0」的一个：
+   CDP 连不上会抛，但预览站连不上只会让所有选择器查空，于是「0 个缺陷」照样全绿。 */
+const BASE = await assertPreviewUp(previewBase(), '操作审计探针');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const results = [];
@@ -258,20 +262,27 @@ record('mcp', '检查器柄键盘调宽(Home 320 → ← +8)', insHomed === 320 
 //     表容器的 CSS 变量 --mcp-audit-col-1 必须同步变(变量没跟上 = 看着动了松手弹回)。
 await click('#mcp-tab-audit');
 await sleep(1500); // 调用留档拉取,表头渲染后才有力
+// 2026-12-02：审计表收编统一引擎，旧自绘的 .mcp-audit-col-handle 与 --mcp-audit-col-1
+// 都已不存在（选择器查不到 → 这条断言曾静默失败）。改查引擎表头手柄，断言「键盘调宽后
+// 列真宽同步变化」（真实渲染宽度，而不是 CSS 变量）。
+// 2026-12-02 修盲：审计表首列是 55px 的**展开占位列**（无手柄），此前测「第一个 th」
+// 恒量到它 → 键盘调宽明明生效却恒 55（假红）。判据改为量「手柄所在的那一列」。
 const auditRead = () => evalJs(`(() => {
-  const h = document.querySelector('.mcp-audit-col-handle');
-  const t = document.querySelector('.mcp-table-audit');
-  return h && t ? JSON.stringify({ now: Number(h.getAttribute('aria-valuenow')), css: getComputedStyle(t).getPropertyValue('--mcp-audit-col-1').trim() }) : null;
+  const t = document.querySelector('[data-console-table="mcp|audit"]');
+  if (!t) return null;
+  const grip = t.querySelector('thead .ant-col-resize-grip');
+  const th = grip?.closest('th');
+  if (!th) return null;
+  return JSON.stringify({ w: Math.round(th.getBoundingClientRect().width), hasGrip: true, head: (th.textContent || '').trim().slice(0, 8) });
 })()`);
-await pressKey('.mcp-audit-col-handle', 'Home');
+await pressKey('[data-console-table="mcp|audit"] .ant-col-resize-grip', 'Home');
 const auditHomed = await auditRead();
-await pressKey('.mcp-audit-col-handle', 'ArrowRight');
+await pressKey('[data-console-table="mcp|audit"] .ant-col-resize-grip', 'ArrowRight');
 const auditWidened = await auditRead();
-record('mcp', '审计列柄键盘调宽(Home 120 → → +8,CSS 变量同步)',
-  !!auditHomed && !!auditWidened
-    && JSON.parse(auditHomed).now === 120 && JSON.parse(auditHomed).css === '120px'
-    && JSON.parse(auditWidened).now === 128 && JSON.parse(auditWidened).css === '128px',
-  `${auditHomed ?? 'NO_HANDLE'} → ${auditWidened ?? 'NO_HANDLE'}`);
+record('mcp', '审计列柄键盘调宽（Home 复位 → → +8，列真宽同步）',
+  !!auditHomed && !!auditWidened && JSON.parse(auditHomed).hasGrip
+    && JSON.parse(auditWidened).w > JSON.parse(auditHomed).w,
+  `${auditHomed ?? 'NO_TABLE'} → ${auditWidened ?? 'NO_TABLE'}`);
 
 // 15. R59 分组下拉(服务配置):aria-label 命中的 Select 在场且真点可展开。
 //     antd Select 的 aria-label 落在内嵌 input[role=combobox] 上;展开后
@@ -296,13 +307,21 @@ await sleep(300);
 // 2026-12-01 现代化：aria-sort 按 WAI-ARIA 只落在当前排序列（无排序=无属性），
 // 文档与实现同源；断言改为「点击循环升→降→默认 + 三列都能成为当前排序列」。
 const clickDom = (selector) => evalJs(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
-const ccSortState = () => evalJs(`JSON.stringify([...document.querySelectorAll('.config-center-list-head [data-cc-sort]')].map((b) => ({ f: b.getAttribute('data-cc-sort'), s: (b.closest('[role=columnheader]') || b).getAttribute('aria-sort') })))`);
+// 2026-12-01 收编统一表格引擎后：排序表头是 antd th（data-console-table="config|list"），
+// 不再有自绘 data-cc-sort 按钮。列以列序定位（数据文件/分组/格式/最近变更 = 0..3），
+// aria-sort 直接读 th 本身（WAI-ARIA 位置未变）。
+const CC_COL_INDEX = { dataId: 0, group: 1, format: 2, lastModified: 3 };
+const ccSortTh = (field) => `[data-console-table="config|list"] .ant-table-thead th:nth-child(${CC_COL_INDEX[field] + 1})`;
+const ccSortState = () => evalJs(`JSON.stringify(${JSON.stringify(Object.keys(CC_COL_INDEX))}.map((f, i) => {
+  const th = document.querySelector('[data-console-table="config|list"] .ant-table-thead th:nth-child(' + (i + 1) + ')');
+  return { f, s: th ? th.getAttribute('aria-sort') : undefined };
+}))`);
 const cycleToNone = async (field) => {
   for (let i = 0; i < 4; i += 1) {
     const st = JSON.parse(await ccSortState());
     const cur = st.find((x) => x.f === field)?.s;
     if (cur === null || cur === undefined) return true;
-    await clickDom(`[data-cc-sort="${field}"]`);
+    await clickDom(ccSortTh(field));
     await sleep(350);
   }
   return false;
@@ -317,16 +336,16 @@ const waitSort = async (field, want) => {
   return last;
 };
 const noneOk = await cycleToNone('dataId');
-await clickDom('[data-cc-sort="dataId"]');
+await clickDom(ccSortTh('dataId'));
 const ccAsc = await waitSort('dataId', (v) => v === 'ascending');
-await clickDom('[data-cc-sort="dataId"]');
+await clickDom(ccSortTh('dataId'));
 const ccDesc = await waitSort('dataId', (v) => v === 'descending');
-await clickDom('[data-cc-sort="dataId"]');
+await clickDom(ccSortTh('dataId'));
 const ccCleared = (await waitSort('dataId', (v) => !v)) == null
   && JSON.parse(await ccSortState()).every((x) => !x.s);
 const ccOthers = [];
 for (const field of ['group', 'format']) {
-  await clickDom(`[data-cc-sort="${field}"]`);
+  await clickDom(ccSortTh(field));
   ccOthers.push(await waitSort(field, (v) => v === 'ascending' || v === 'descending'));
 }
 record('config-center', '排序表头 aria-sort 三态与列切换',
@@ -336,14 +355,18 @@ record('config-center', '排序表头 aria-sort 三态与列切换',
 
 // 17. 2026-11-23 v3.2 手机配置行：390 实测曾被压成「dataId 0 宽、每行 495px 竖排」。
 //     真机态判据：行高 <100、dataId 宽 >120、左树退场（顶部三选择器接管过滤）。
+//     2026-12-02：主列表收编 ConsoleTableSurface 后行元素是 tr.config-center-data-row
+//     （自绘 .config-center-row 已不在主列表）——行选择器随之更新，判据不变。
 await send('Emulation.setDeviceMetricsOverride', {
   width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
 });
 await goto('#/config-center');
 await sleep(1200);
 const mCfg = await evalJs(`(() => {
-  const row = document.querySelector('.config-center-row');
-  const id = document.querySelector('.config-center-row-dataid');
+  const row = document.querySelector('.config-center-data-row');
+  // 2026-12-02：引擎化后 dataId 是 td 内的行内 span，span 的盒宽=内容最长行宽（84），
+  // 不代表列宽；判据原意是「dataId 列不被压到竖排」——量首列 td 的宽。
+  const id = row ? row.querySelector('td') : null;
   const tree = document.querySelector('.config-center-tree');
   const body = document.querySelector('.config-center-body');
   return JSON.stringify({

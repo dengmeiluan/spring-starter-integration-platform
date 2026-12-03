@@ -18,6 +18,9 @@ const HOSTS = [
   'features/connections/ToolbarFilters.tsx',
   'pages/ConnectionsPage.tsx',
   'features/resource-locator/RefreshSourceDrawer.tsx',
+  /* 2026-12-02：资源页「保存视图」下拉是第四处同形实现（此前漏收编）——
+     同一 Spin + 次级文案手拼，现并入 InlineLoading 并纳入本守卫。 */
+  'pages/ResourceLocatorPage.tsx',
 ];
 
 test('三处行内加载全部走 InlineLoading，不再 Spin+文案手拼', () => {

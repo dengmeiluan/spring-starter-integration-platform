@@ -29,46 +29,51 @@ test('契约栏拖宽三要素：钳制 260~560 / 双击复位 380 / 记忆键 i
     assert.ok(packed.includes(anchor), `缺少常量 ${anchor}（拖宽边界/默认值必须是有名常量，键盘与鼠标共用）`);
   }
   // 钳制必须双向：主机把上下限同时传给统一拖拽工具（工具内 min(max) 双钳）
-  const dragAt = packed.indexOf('startContractResize');
-  assert.ok(dragAt > 0, '找不到 startContractResize');
+  // 2026-12-02：宽度机关收进 usePanelSplitWidth（与配置中心/接入治理同一份）。
+  const dragAt = packed.indexOf('startResize:startContractResize');
+  assert.ok(dragAt > 0, '找不到 startContractResize 的钩子接线');
   // packed 是「去空白的源码拼串」——区间里按紧凑形态匹配
-  const dragSlice = packed.slice(dragAt, dragAt + 700);
+  const dragSlice = packed.slice(dragAt, dragAt + 320);
   assert.match(dragSlice, /minWidth:CONTRACT_RAIL_MIN_WIDTH,/, '拖宽缺下限（单边钳制会拖到没有）');
   assert.match(dragSlice, /maxWidth:CONTRACT_RAIL_MAX_WIDTH,/, '拖宽缺上限（单边钳制会拖出屏）');
+  assert.match(dragSlice, /defaultWidth:CONTRACT_RAIL_DEFAULT_WIDTH,/, '缺默认宽度入参（双击/Home 同语义）');
   // 双击复位必须走默认常量（不是另写一个 380 魔数）
   assert.match(
     packed,
     /onDoubleClick=\{\(\)=>setContractWidth\(CONTRACT_RAIL_DEFAULT_WIDTH\)\}/,
     '双击复位丢了，或复位值不是默认常量',
   );
-  // 宽度记忆：读与写必须是同一个键，键名漂移会「一边写一边读不着」
-  assert.match(packed, /localStorage\.getItem\('infra\.sources\.contractWidth\.v1'\)/, '缺宽度记忆读取');
-  assert.match(packed, /localStorage\.setItem\('infra\.sources\.contractWidth\.v1'/, '缺宽度记忆写回');
+  // 宽度记忆：读与写必须是同一个键（键字面量在钩子调用里，读写逻辑在共享钩子本体）。
+  assert.ok(packed.includes("storageKey:'infra.sources.contractWidth.v1'"), '缺宽度记忆键');
+  const splitHook = stripComments(readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8'));
+  assert.match(splitHook, /localStorage\.getItem\(storageKey\)/, '共享钩子缺宽度记忆读取');
+  assert.match(splitHook, /localStorage\.setItem\(storageKey, String\(width\)\)/, '共享钩子缺宽度记忆写回');
 });
 
 test('契约栏手柄键盘可调宽（ARIA window-splitter 规范，与 ConfigCenter 分组栏手柄同款）', () => {
   // role=separator 没有 tabIndex 就是键盘不可达的装饰；valuemin/max/now 让读屏知道界与当前值
   // 2026-11-27 语义壳统一 SplitterHandle：tabIndex/值域在组件内；页面留绑定与几何类。
   assert.match(packed, /<SplitterHandle[\s\S]{0,200}?className="sources-rail-handle"/, '手柄未使用统一分栏手柄');
+  const dragAt = packed.indexOf('startResize:startContractResize');
+  assert.ok(dragAt > 0, '找不到 startContractResize 的钩子接线');
+  const dragSlice = packed.slice(dragAt, dragAt + 320);
+  const splitHook = stripComments(readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8'));
   assert.match(packed, /min:CONTRACT_RAIL_MIN_WIDTH,|min=\{CONTRACT_RAIL_MIN_WIDTH\}/, '缺钳制下界绑定');
   assert.match(packed, /max=\{CONTRACT_RAIL_MAX_WIDTH\}/, '缺钳制上界绑定');
   assert.match(packed, /value=\{contractWidth\}/, '缺当前值绑定');
   // 2026-11-27 键盘统一 handleResizeKeydown：←/→ ±8、Shift ±24、方向（leftDelta +1 =
   // ← 加宽，与「向左拖变宽」的鼠标语义同向）与钳制常量都经 options 传入。
-  assert.match(packed, /handleResizeKeydown\(event,\{|handleResizeKeydown\(event, \{/, '缺 ←/→ 方向键调宽');
-  assert.match(packed, /step:8,shiftStep:24,|step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档（24/8）');
-  assert.match(packed, /leftDelta:1,|leftDelta: 1,/, '← 必须加宽——与「向左拖变宽」的鼠标语义同向');
+  // 2026-12-02：键盘机关在共享钩子本体（handleResizeKeydown），入参经钩子调用传入。
+  assert.match(dragSlice, /step:8,shiftStep:24,|step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档（24/8）');
+  assert.match(dragSlice, /leftDelta:1,|leftDelta: 1,/, '← 必须加宽——与「向左拖变宽」的鼠标语义同向');
+  assert.match(splitHook, /handleResizeKeydown\(event, \{/, '共享钩子丢了键盘调宽');
   // 键盘钳制必须复用鼠标那对常量（另写一组数字，两边界迟早漂开）
   assert.match(
-    packed,
+    dragSlice,
     /minWidth:CONTRACT_RAIL_MIN_WIDTH,maxWidth:CONTRACT_RAIL_MAX_WIDTH,|minWidth: CONTRACT_RAIL_MIN_WIDTH,\s*maxWidth: CONTRACT_RAIL_MAX_WIDTH,/,
     '键盘调宽没有钳制，或钳制用了独立数字',
   );
-  assert.match(
-    packed,
-    /defaultWidth:CONTRACT_RAIL_DEFAULT_WIDTH,|defaultWidth: CONTRACT_RAIL_DEFAULT_WIDTH,/,
-    'Home 缺复位默认（应与双击同语义）',
-  );
+  assert.match(dragSlice, /defaultWidth:CONTRACT_RAIL_DEFAULT_WIDTH,/, 'Home 缺复位默认（应与双击同语义）');
   // ≤1180 单列时手柄不渲染：单列没有可调的第二列，留着只会是一条幽灵间隔
   assert.match(packed, /\{wideLayout\?\(/, '手柄不在 wideLayout 门内');
 });
@@ -107,9 +112,9 @@ test('状态点图例：四态齐全，且与行内点同源渲染（scanTone/sc
     assert.ok(packed.includes(pair), `图例四态缺 ${pair}——少一态就回到「只能猜」`);
   }
   // 渲染路径必须复用语义函数：色点走 scanTone（与行内点同色同径），词面走 scanLabel
-  // 2026-11-19 R65 批接：色点并入通用件 .infra-dot，同源守护改为钉 scanDotClass
-  // （其内部复用 scanTone，另见「扫描状态点并入 .infra-dot 通用件」test）
-  assert.match(packed, /scanDotClass\(status\)/, '图例色点没有复用 scanTone——与行内点会漂成两种语义');
+  // 2026-11-19 R65 批接：色点并入通用件 .infra-dot；2026-12-02 单源后图例点走
+  // scanDotTone（复用 scanTone）+ 共享 StatusDot（类名拼装/渲染在 components/infraDot）
+  assert.match(packed, /scanDotTone\(status\)/, '图例色点没有复用 scanTone——与行内点会漂成两种语义');
   assert.match(packed, /\{scanLabel\(status\)\}/, '图例词面没有复用 scanLabel');
   assert.match(packed, /className="sources-legend"/, '缺图例容器');
   assert.match(css, /\.sources-legend \{/, '样式侧缺图例容器规则');
@@ -152,10 +157,12 @@ test('R39: 规则 yml 复制体带来源标注头（sourceId + ISO 时间；草�
     /function stampRuleYaml\(sourceId: string, body: string, isDraft: boolean\): string/,
     '缺标注头拼装函数——标注必须集中一处，两个复制出口共用',
   );
+  // 2026-12-02 时间单源：可见时间一律走 utils/datetime（此处 formatEpochMillis 本地口径，
+  // 与全局时间呈现同语言）；这里锁「标头含 sourceId + 单源时间」，不锁旧的内联 ISO 表达式。
   assert.match(
     page,
-    /# source: \$\{sourceId\} · 复制于 \$\{new Date\(\)\.toISOString\(\)\}/,
-    '标注头缺 sourceId 或 ISO 时间',
+    /# source: \$\{sourceId\} · 复制于 \$\{formatEpochMillis\(Date\.now\(\)\)\}/,
+    '标注头缺 sourceId 或单源时间（formatEpochMillis）',
   );
   // 草稿标注是条件拼装：生效值复制体不得带「未保存草稿」字样（带了反而误导）
   assert.match(page, /if \(isDraft\) \{\s*header\.push\('# 含未保存草稿'\);/, '草稿标注不是 isDraft 条件拼装');
@@ -178,16 +185,16 @@ test('扫描状态点并入 .infra-dot 通用件（R65 批接）：四态映射 
   // 逐页自造会漂成两种径两种色，并入通用件后红绿色盲的冗余色标（色块+文字双通道）
   // 与资源面板/连接页同径同色。色仍由 scanTone 判定（同源），字面差异在这里吸收：
   // 'error'→'err'、'unknown'→基础类（灰档）。
-  assert.match(packed, /functionscanDotClass\(status\?:string\|null\)\{/, '缺 scanDotClass 映射函数');
+  assert.match(packed, /functionscanDotTone\(status\?:string\|null\):string\{/, '缺 scanDotTone 档位映射函数');
   assert.match(
     packed,
-    /constmodifier=tone==='error'\?'err':tone==='unknown'\?'':tone;/,
+    /returntone==='error'\?'err':tone==='unknown'\?'':tone;/,
     '四态映射不完整——error 必须落 err 修饰类、unknown 必须走基础类灰档',
   );
-  assert.match(packed, /`infra-dot\$\{modifier\?`infra-dot-\$\{modifier\}`:''\}`/, '类名拼装不是通用件 infra-dot 族');
-  // 图例与行内两个消费点都必须走同一映射函数（谁绕开它谁就可能与另一处漂成两种语义）
-  assert.match(packed, /className=\{scanDotClass\(status\)\}/, '图例点没有走 scanDotClass');
-  assert.match(packed, /className=\{scanDotClass\(item\.scanStatus\)\}/, '行内点没有走 scanDotClass');
+  // 类名拼装/渲染统一在共享件（components/infraDot + components/StatusDot），本页只留档位映射。
+  // 注：packed 已压掉全部空白，标签名与属性之间不会再有空格（<StatusDottone=…/>）。
+  assert.match(packed, /<StatusDottone=\{scanDotTone\(status\)\}\/>/, '图例点没有走共享 StatusDot');
+  assert.match(packed, /<StatusDottone=\{scanDotTone\(item\.scanStatus\)\}\/>/, '行内点没有走共享 StatusDot');
   // 私有族退役必须干净：源码零残留（否则 deadStyleSelectors 会抓死样式，这里前置钉死）。
   // css 侧按「规则声明」形态断言（.sources-row-dot 后跟空白/花括号）——css 变量
   // 未去注释，退役说明注释里的类名字面量不算残留。
@@ -260,7 +267,7 @@ test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（d
   // 无变化不回写 DOM，不会被弹回）。仍是 details/summary 范式，无 JS 折叠状态。
   assert.match(
     packed,
-    /<detailsclassName="sources-rule-fold"open=\{deepLinkSourceId===selected\.sourceId\}>/,
+    /<FoldSectionclassName="sources-rule-fold"summaryClassName="sources-rule-fold-summary"open=\{deepLinkSourceId===selected\.sourceId\}/,
     '收起态不是 details/summary 范式（或 B1 深链初始展开的 open 属性被改掉）',
   );
   assert.match(packed, /\{selected\.rules\.length\}条规则/, '摘要行没报条数');
@@ -269,7 +276,7 @@ test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（d
   // SourcesRuleList 的 props 多了 sourceId/onLookupResources 两行，折叠分支整体变长。
   assert.match(
     packed,
-    /RULE_COLLAPSE_THRESHOLD\?\(<details[\s\S]{0,500}?\):\(<SourcesRuleList/,
+    /RULE_COLLAPSE_THRESHOLD\?\(<FoldSection[\s\S]{0,600}?\):\(<SourcesRuleList/,
     '阈值以下分支没走平铺列表',
   );
   // 展开态不持久化：折叠实现里不出现 localStorage（浏览便利不是用户偏好）
@@ -277,8 +284,10 @@ test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（d
   assert.ok(foldSlice.length > 0, '折叠切片定位失败（页面结构变了，请随迁本断言）');
   assert.doesNotMatch(foldSlice, /localStorage/, '展开态被持久化了——克制');
   // CSS：折叠头与 guide 折叠同语言（焦点环 + 展开三角）
-  assert.match(css, /\.sources-rule-fold>summary\.sources-rule-fold-summary:focus-visible\{[^}]*box-shadow/, '折叠头缺键盘焦点环');
-  assert.match(css, /\.sources-rule-fold\[open\]>summary\.sources-rule-fold-summary::before\{transform:rotate\(90deg\)\}/, '展开指示三角缺失');
+  // 2026-12-02 折叠块单源：焦点环与 › 指示符收进 polish.css .infra-fold*（sources.css 只留上距）。
+  const polishCss = stripComments(readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8'));
+  assert.match(polishCss, /\.infra-fold\[open\] > summary\.infra-fold-summary::before \{ transform: rotate\(90deg\); \}/, '展开指示符缺失');
+  assert.ok(polishCss.includes('summary.infra-fold-summary') && polishCss.includes(':focus-visible'), '折叠头缺键盘焦点环');
 });
 
 test('规则字段名补等宽：sources-rule-field 显式 mono（机器字段名，目录行同款）', () => {
@@ -380,24 +389,11 @@ test('W-F11 resourceCount 不进目录行：与「命中项」列（itemCount）
   assert.doesNotMatch(page, /item\.resourceCount/, '目录行渲染了 resourceCount——与命中项列同源重叠，按「只补缺的」裁决跳过');
 });
 
-test('W-F11 样式侧：扫描概况列轨道 + 格样式存在（grid 轨道加在第 7 轨）', () => {
-  // 表头与行同模板（两处同字面量）：56px … 56px 后追 minmax(150px,1.2fr)
-  const trackCount = (css.match(/grid-template-columns: 56px minmax\(var\(--sources-dir-col-2\), 1\.1fr\) minmax\(var\(--sources-dir-col-3\), 1\.5fr\) 88px 68px 56px minmax\(150px, 1\.2fr\);/g) || []).length;
-  assert.equal(trackCount, 2, '表头与行两处 grid 模板必须同加第 7 轨（少一处即错位）');
-  // 2026-11-22 波15 W-B1：中档媒体查询（≤1180，表格式排布区间；≤760 才两行制）的
-  // row/head 共用模板必须同补第 7 轨——波14 漏改致 761–1180 视口扫描概况格掉隐式轨、
-  // 表头/行错位（用户主诉「平铺后不对齐」）。裁决：收窄为 minmax(0, 1.2fr)（下限归零，
-  // 与列 2/3 在该档的收窄语义同构），不隐藏整列。
-  assert.doesNotMatch(
-    css,
-    /grid-template-columns: 56px minmax\(0, 1\.1fr\) minmax\(0, 1\.5fr\) 88px 68px 56px;/,
-    '中档（≤1180）共用模板仍是 6 轨——表格式区间第 7 格掉隐式轨，表头/行错位',
-  );
-  assert.match(
-    css,
-    /minmax\(0, 1\.5fr\) 88px 68px 56px minmax\(0, 1\.2fr\);/,
-    '中档第 7 轨未按窄档语义收窄为 minmax(0, 1.2fr)（防 761px 档溢出）',
-  );
+test('W-F11 样式侧：扫描概况列存在 + 格样式存在（2026-12-01 收编统一引擎）', () => {
+  // 2026-12-01：目录由自绘 grid（表头/行两处同模板）迁到统一表格引擎——
+  // 「扫描概况列与表头同轨」这件事由引擎的列定义承担（一条 columns 声明，天然同轨），
+  // 不再需要 CSS 双轨字面量对账。守卫改为：列定义在场 + 格样式在场 + 页面消费三个类。
+  assert.match(page, /key: 'scan', title: '扫描概况', width: \d+/, '扫描概况列未在引擎列定义里');
   assert.match(css, /\.sources-row-scan \{/, '缺扫描概况格样式');
   assert.match(css, /\.sources-scan-retry \{ color: var\(--qh-warning\); \}/, '重试段未用琥珀告警族（与常规读数区分）');
   // 波15 W-B1：字号档与同排姊妹格对齐（mode/count 均 group=12px，原 tag=11px 行内低一档非对称）
@@ -414,4 +410,25 @@ test('W-F11 样式侧：扫描概况列轨道 + 格样式存在（grid 轨道加
   assert.match(page, /className="sources-scan-retry"/, '重试段类未消费');
   // 2026-11-26 §6.19：退避时刻只是调度输入，不是「到点必重试」的承诺——hover 必须说明。
   assert.match(page, /title="退避时刻仅供参考/, '退避时刻缺「仅供参考」口径说明');
+});
+
+test('目录快速筛选：可见入口、只缩目录、空态可清除（2026-12-02）', () => {
+  // 此前目录只有 Ctrl+F 这个不可发现入口；数据一多就没有可用的定位手段。
+  // 契约：入口可见、口径归一、读数带不被筛选污染、无命中有清除出口。
+  assert.match(packed, /<InlineSearch[\s\S]{0,220}?ariaLabel="筛选来源目录"/, '目录没有可见的快速筛选入口');
+  assert.match(packed, /normalizedSourceQuery/, '筛选取值未归一（大小写/首尾空白会分叉）');
+  assert.match(packed, /allOrdered\.filter/, '筛选没有基于全量排序集（必须只缩目录，不改数据源）');
+  // 读数带是「全量登记」口径：筛选后 `已登记来源` 不得跟着缩水。
+  assert.match(packed, /sources:allOrdered\.length/, '读数带被筛选污染（已登记来源应保持全量）');
+  assert.match(packed, /没有匹配的来源/, '无命中时缺空态说明');
+  // 2026-12-03 收编 ResetFiltersButton：文案在组件内单源，页面保留清除接线。
+  assert.match(packed, /<ResetFiltersButton/, '无命中时没有一键清除');
+  assert.match(css, /\.sources-dir-toolbar\s*\{/, '缺目录工具行样式（图例与筛选同一行）');
+});
+
+test('选中竖条必须挂在首格 td，而不是表格行 tr（tr 伪元素会生成匿名单元格）', () => {
+  // 2026-12-03 实拍：`.sources-row.is-active::before` 在 Chrome 的表格修复里被当成
+  // 一个匿名单元格，选中行整行右移 56px（P10 落进「来源」轨、末格 0 宽）。
+  assert.match(css, /\.sources-row\.is-active > td:first-child::before \{/);
+  assert.doesNotMatch(css, /\.sources-row\.is-active::before/);
 });

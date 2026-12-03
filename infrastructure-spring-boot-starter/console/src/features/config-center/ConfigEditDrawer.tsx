@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Skeleton, Space, Typography } from 'antd';
+import { formatClock } from '../../utils/datetime.ts';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Space, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import {
   fetchConfigReferencingResources,
@@ -713,13 +716,11 @@ export default function ConfigEditDrawer({
     >
       <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
 
-      {remoteLoading ? <Skeleton active title={false} paragraph={{ rows: 10 }} /> : null}
+      {remoteLoading ? <PanelSkeleton rows={10} /> : null}
 
       {!remoteLoading && remoteFailed && !createMode ? (
-        <Alert
-          type="error"
-          showIcon
-          message="原文拉取失败"
+        <LoadFailureAlert
+          title="原文拉取失败"
           description={(
             <>
               <Typography.Text>没拿到远端原文就没有对比基准，编辑无从谈起。</Typography.Text>
@@ -783,7 +784,7 @@ export default function ConfigEditDrawer({
             {createMode
               ? ' 新建语义：发布携带 CREATE 哨兵（远端已存在同名配置会被拒绝）。'
               : remote.etag && remote.etag !== BASE_MD5_CREATE
-                ? ` 乐观锁基准：拉取于 ${new Date(remote.fetchedAtEpochMs).toLocaleTimeString()} 的版本。`
+                ? ` 乐观锁基准：拉取于 ${formatClock(remote.fetchedAtEpochMs)} 的版本。`
                 : ' 当前网关未返回 ETag，发布不带乐观锁。'}
           </Typography.Text>
 

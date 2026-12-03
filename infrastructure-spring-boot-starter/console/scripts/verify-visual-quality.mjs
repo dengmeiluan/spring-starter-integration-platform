@@ -12,12 +12,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { previewPort } from './previewPort.mjs';
 
 // 2026-11-23 全栈审计：视觉审计改用 flat-preview（真实控制台 + 合成数据 API），
 // 与 design-review 同一目标。不再用 dist/demo：静态演示站的合成后端安装时序
 // 一旦偏差，六页会停在空壳，审计会把「演示站坏了」误报成「设计坏了」。
 // 前置：`npm run build && npm run preview`（8899）。
-const PORT = Number(process.env.VISUAL_PORT || 8899);
+const PORT = Number(process.env.VISUAL_PORT || previewPort());
 try {
   const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
   if (!probe.ok) throw new Error(`HTTP ${probe.status}`);

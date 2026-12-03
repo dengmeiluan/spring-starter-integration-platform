@@ -110,17 +110,21 @@ test('结构性收敛守卫：renderWindow 状态不得回流页面（滑移只�
 test('占位 wrapper 身份恒定（deps 全空）+ 走共享测量行工具：防 tbody 重挂丢焦点', () => {
   // 2026-11-19 实测判例：wrapper 依赖含 spacers → 每次滑移新函数身份 →
   // antd 视作换组件 → 整表 tbody 重挂载 → activeElement 退化 <body>
+  // 2026-12-02：wrapper 装配收进 features/windowedTableTbody（两表共用），
+  // 「身份恒定」机制断言改读该文件；表组件必须消费共享 hook。
   const flat = tableSource.replace(/\s+/g, ' ');
-  const seg = /const windowTbodyComponents = useMemo[\s\S]{0,2400}?\}\), \[\]\);/.exec(flat);
-  assert.ok(seg, '找不到 windowTbodyComponents 的 useMemo([]) 声明——deps 必须为空数组');
+  assert.match(flat, /useWindowedTbodyComponents<InfrastructureConnectionVO>\(/, '表组件未接共享装配');
+  const tbody = stripComments(readFileSync(new URL('../src/features/windowedTableTbody.tsx', import.meta.url), 'utf8')).replace(/\s+/g, ' ');
+  const seg = /const windowTbodyComponents = useMemo|return useMemo<TableProps<Row>\['components'\]>\(\(\) => \(\{[\s\S]{0,2400}?\}\), \[\]\);/.exec(tbody);
+  assert.ok(seg, '找不到共享装配的 useMemo([]) 声明——deps 必须为空数组');
   assert.ok(
-    !/\}\), \[[^\]]+\]\);/.test(seg[0].slice(0, -1)),
+    !/\}\), \[[^\]]+\]\);/.test(tbody),
     'wrapper 的 useMemo deps 必须为空（依赖进 wrapper 会让 antd 重挂 tbody）',
   );
   // spacers/列宽签名经 ref 镜像进 wrapper（数值随重渲更新、身份不动）
-  assert.match(flat, /const windowSpacersRef = useRef\(windowSpacers\);/);
-  assert.match(flat, /const declaredWidthSignatureRef = useRef\(declaredWidthSignature\);/);
-  assert.match(flat, /mapMeasureRowKey\(children, declaredWidthSignatureRef\.current\)/);
+  assert.match(tbody, /const windowSpacersRef = useRef\(windowSpacers\);/);
+  assert.match(tbody, /const signatureRef = useRef\(declaredWidthSignature\);/);
+  assert.match(tbody, /mapMeasureRowKey\(children, signatureRef\.current\)/);
 });
 
 test('键盘行导航随窗口下沉：导航锚点保窗口必含焦点行（Home/End 不丢焦）', () => {
@@ -131,5 +135,7 @@ test('键盘行导航随窗口下沉：导航锚点保窗口必含焦点行（Ho
   // 窗外目标行：直推 scrollTop 滑窗 + pendingFocus 在重渲后落焦
   assert.match(flat, /pendingFocusKeyRef\.current = targetKey;/);
   assert.match(flat, /scroller\.scrollTop = Math\.max\(0, rowH \* target - scroller\.clientHeight \/ 2\);/);
-  assert.match(flat, /handleRowNavigate\(record, event\.key\)/);
+  // 2026-12-02 行键盘分派单源：方向键动作经 rowNavKeyOf 转算法键后仍走窗口化导航
+  // （handleRowNavigate + pendingFocus），不得改回本地 DOM 焦点移动。
+  assert.match(flat, /handleRowNavigate\(record, rowNavKeyOf\(action\) as RowNavKey\)/);
 });

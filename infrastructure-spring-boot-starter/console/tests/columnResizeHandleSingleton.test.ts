@@ -30,18 +30,15 @@ test('组件持有完整 ARIA window-splitter 语义与单档文案', () => {
 });
 
 test('六个可调表面全部走同一组件，antd 表只测量不复制语义', () => {
-  const hosts = [
-    ['pages/ConfigCenterPage.tsx', 'cc-col-handle'],
-    ['pages/McpAccessPage.tsx', 'mcp-audit-col-handle'],
-    ['pages/SourcesPage.tsx', 'sources-dir-col-handle'],
-  ];
-  for (const [file, cls] of hosts) {
+  // 2026-12-01：配置中心主列表也收编统一引擎（自绘 cc-col-handle 与
+  // infra.config.colWidths.v1 已删除）——所有可调表面都不再由宿主手写手柄。
+  const stillHandRolled: string[] = [];
+  for (const file of ['pages/ConfigCenterPage.tsx']) {
     const source = read(file);
-    assert.match(source, /import \{ ColumnResizeHandle \}/, `${file}：未 import ColumnResizeHandle`);
-    assert.match(source, new RegExp(`<ColumnResizeHandle[\\s\\S]{0,80}className="${cls}"`), `${file}：未使用统一组件或几何类丢失`);
-    assert.doesNotMatch(source, /role="separator"\s*\n\s*aria-orientation="vertical"\s*\n\s*aria-label=\{`拖拽调整/, `${file}：又手写了一份列宽手柄 ARIA 块`);
-    assert.doesNotMatch(source, /keyboardHint/, `${file}：仍在传已删除的 keyboardHint 分档`);
+    if (/<ColumnResizeHandle/.test(source)) stillHandRolled.push(file);
   }
+  assert.deepEqual(stillHandRolled, [], '仍有宿主手写列宽手柄（应交给统一引擎注入）');
+  assert.match(read('pages/ConfigCenterPage.tsx'), /storageKey="infra\.configCenter\.listColWidths\.v2"/, '配置中心主列表没有接入统一引擎的列宽记忆');
   // antd 两表：HeaderResizeGrip 是唯一的薄包装——测量 th 宽 + 委托组件，不复制 ARIA。
   const grip = read('components/table/HeaderResizeGrip.tsx');
   assert.match(grip, /import \{ ColumnResizeHandle \} from '\.\.\/ColumnResizeHandle'/, 'antd 手柄必须委托统一组件');
@@ -55,10 +52,22 @@ test('六个可调表面全部走同一组件，antd 表只测量不复制语义
     assert.doesNotMatch(source, /<HeaderResizeGrip/, `${file}：列工厂又手挂了手柄（应只由统一引擎注入）`);
     assert.doesNotMatch(source, /handleResizeKeydown\(/, `${file}：列工厂又接了一份手柄键盘`);
   }
+  // MCP 三张表 + 连接/资源主表 + 链路/抽屉子表都由统一引擎注入手柄，宿主零手写。
+  for (const page of ['pages/McpAccessPage.tsx', 'pages/ResourceLocatorPage.tsx', 'pages/PipelinePage.tsx', 'pages/SourcesPage.tsx', 'features/connections/ExportDrawer.tsx']) {
+    const src = read(page);
+    assert.doesNotMatch(src, /<ColumnResizeHandle/, `${page}：仍在手写列宽手柄（应交给统一引擎）`);
+    assert.doesNotMatch(src, /role="separator"/, `${page}：又手写了一份列宽手柄 ARIA 块`);
+  }
+  assert.match(read('pages/McpAccessPage.tsx'), /tableId="mcp\|(audit|keys|actions|params)"/, 'MCP 页面没有走统一表格引擎');
   const surface = read('components/table/ConsoleTable.tsx');
-  assert.match(surface, /<HeaderResizeGrip/, '统一引擎必须提供手柄');
+  // 2026-12-01：手柄只在 header.cell 工厂（HeaderResizeCell）挂一次；引擎引用工厂即可。
+  assert.match(surface, /createHeaderResizeCell/, '统一引擎必须提供手柄（经 header.cell 工厂）');
+  assert.doesNotMatch(surface, /<HeaderResizeGrip/, '引擎不得在列 title 里再注入第二个手柄（双源会重叠）');
   assert.match(surface, /beginTableColumnResize\(/, '统一引擎必须接右侧让位');
-  assert.match(surface, /yieldedRowWidths\(/, '统一引擎必须接键盘让位');
+  // 2026-12-01：键盘让位改用「声明列序 + 固定列隔离」（yieldedPanelWidths），
+  // 不再从 DOM 取列序——antd 冻结列的 thead 复制固定列 th，会算错让位目标。
+  assert.match(surface, /yieldedPanelWidths\(/, '统一引擎必须接键盘让位');
+  assert.match(surface, /ant-table-cell-fix-left/, '固定列必须被隔离在让位序列之外');
 });
 
 test('表头键盘只有一套步长：8/24 + Home 复位（含 th 自身方向键）', () => {
@@ -71,7 +80,21 @@ test('表头键盘只有一套步长：8/24 + Home 复位（含 th 自身方向�
       `${file}：表头 th 键盘未并入 8/24 与 Home`,
     );
   }
-  // MCP 三张表（审计/密钥/工具）同档；16/48 只允许留在面板分栏，不得出现在表头钩子。
+  // MCP 三张表（审计/密钥/工具）已由引擎接管，16/48 第二档不得出现在表头钩子。
   const mcp = read('pages/McpAccessPage.tsx');
   assert.doesNotMatch(mcp, /handleResizeKeydown\(event, \{\s*\n\s*currentWidth: (auditColWidths|keyColWidths|widths)\[index\][\s\S]{0,200}step: 16/, 'MCP 表头仍用 16/48 第二档');
+  // 存储键名里含 auditColWidths/keyColWidths 是引擎的 storageKey（不是页面自持状态）
+  assert.doesNotMatch(mcp, /const \[(auditColWidths|keyColWidths), set/, 'MCP 表头列宽仍由页面自持（应交给引擎）');
+});
+
+
+// ── 2026-12-01：手柄单源（用户实报「拖错列」的根因：同一 th 两个重叠手柄） ─────
+test('单手柄单源：引擎只在 header.cell 工厂挂一次手柄', () => {
+  const engine = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  // 列 title 不得注入手柄（历史双源之一，已删）；只有工厂挂。
+  assert.doesNotMatch(engine, /<HeaderResizeGrip/, '引擎不得在列 title 注入手柄');
+  assert.match(engine, /createHeaderResizeCell/, '手柄必须经 header.cell 工厂提供');
+  const cell = readFileSync(new URL('../src/components/table/HeaderResizeCell.tsx', import.meta.url), 'utf8');
+  assert.match(cell, /\{key \? \(/, '工厂必须无条件挂手柄（每个 th 恰好一个）');
+  assert.doesNotMatch(cell, /renderGrip/, '不得保留 renderGrip 开关（会重新引入第二条路径）');
 });

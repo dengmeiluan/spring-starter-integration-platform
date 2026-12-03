@@ -19,7 +19,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { rmSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 let DP = Number(process.env.CLICK_DEBUG_PORT || 9345);
 // 上次崩溃可能留下占着调试口的 headless：顺延端口，别连到旧实例
 for (let i = 0; i < 20; i += 1) {
@@ -152,7 +154,7 @@ const clickText = async (patternSource, { scope = 'body', flags = '' } = {}) => 
   // 否则 querySelector 抓到隐藏旧层，内部元素全无命中（实测漏斗/抽屉局部范围假红）。
   const roots = [...document.querySelectorAll(${JSON.stringify(scope)})].filter((n) => n.getClientRects().length);
   const root = roots[roots.length - 1] || document.body;
-  const candidates = [...root.querySelectorAll('button, [role=button], [role=menuitem], [role=tab], a, li')]
+  const candidates = [...root.querySelectorAll('button, [role=button], [role=switch], .ant-switch, [role=menuitem], [role=tab], a, li')]
     .filter((el) => el.getClientRects().length && re.test(((el.innerText || '').trim() || el.getAttribute('aria-label') || '').trim()));
   // 取最内层（优先没有可点后代的）
   const inner = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)));
@@ -170,6 +172,87 @@ const visibleText = async (selector) => String(await evalJs(`(() => {
   const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.getClientRects().length);
   return el ? (el.innerText || '').replace(/\\s+/g, ' ') : '';
 })()`) || '');
+
+/* ── 配置行交互（2026-12-03 收编）──────────────────────────────
+   DataID 早已从按钮变为 .config-center-row-dataid（span）；且合成 contextmenu
+   不触发 antd 菜单（处理器走原生事件路径）。普查统一走 CDP 真实左/右键。 */
+const configRowPoint = async (dataId) => evalJs(`(() => {
+  const el = [...document.querySelectorAll('.config-center-row-dataid')]
+    .find((n) => (n.getAttribute('title') || n.textContent || '').includes(${JSON.stringify(dataId)}));
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center' });
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+})()`);
+
+const cdpClickPoint = async (point, button = 'left') => {
+  if (!point) return false;
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button, clickCount: 1 });
+  await sleep(500);
+  return true;
+};
+
+
+const visibleDrawer = () => evalJs(`!!document.querySelector('.ant-drawer-open')`);
+const visibleDropdown = () => evalJs(`[...document.querySelectorAll('.ant-dropdown, [role=menu], [class*=context-menu]')].some((n) => n.getClientRects().length)`);
+const pressEscape = async () => {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(300);
+};
+const closeOverlays = async () => {
+  await evalJs(`(() => {
+    const btn = [...document.querySelectorAll('.ant-drawer-close, .ant-modal-close')].find((n) => n.getClientRects().length);
+    if (btn) btn.click();
+    return Boolean(btn);
+  })()`);
+  await sleep(350);
+  await pressEscape();
+  await pressEscape();
+};
+
+const openConfigDrawer = async (dataId) => {
+  // 打开后必须验证真的开了（旧实现只看坐标找没找到——遮罩挡点击也会「成功」）。
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await closeOverlays();
+    const point = await configRowPoint(dataId);
+    if (!point) return false;
+    await cdpClickPoint(point, 'left');
+    await sleep(300);
+    if (await visibleDrawer()) return true;
+    // 兜底：残留 mask 会拦截 CDP 命中；行 onClick 是 React 合成事件，JS click 可直达。
+    await evalJs(`(() => {
+      const el = [...document.querySelectorAll('.config-center-row-dataid')]
+        .find((n) => (n.getAttribute('title') || n.textContent || '').includes(${JSON.stringify(dataId)}));
+      el?.closest('tr')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return Boolean(el);
+    })()`);
+    await sleep(400);
+    if (await visibleDrawer()) return true;
+  }
+  return false;
+};
+
+const rightClickConfigRow = async (dataId) => {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await closeOverlays();
+    // 先清旧下拉（body mousedown 才会关 rc-trigger 的浮层），避免把上一条探针
+    // 留下的 dropdown 误判成「本次菜单已打开」。
+    await evalJs(`(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+      return true;
+    })()`);
+    await sleep(250);
+    const point = await configRowPoint(dataId);
+    if (!point) return false;
+    await cdpClickPoint(point, 'right');
+    await sleep(500);
+    if (await visibleDropdown()) return true;
+    await sleep(300);
+  }
+  return false;
+};
 
 /** 点触发器并回传其矩形；与 visibleRect/anchored 一起验证「弹层贴住触发钮」。 */
 const clickAndRect = async (patternSource, { scope = 'body' } = {}) => JSON.parse(await evalJs(`JSON.stringify((() => {
@@ -211,10 +294,13 @@ const dragColumn = async (selector, index, dx) => JSON.parse(await evalJs(`JSON.
   const th = ths[${index}];
   if (!th) return { err: 'no-th' };
   const r = th.getBoundingClientRect();
-  const x = r.right - 3;
+  const grip = th.querySelector('.ant-col-resize-grip, [role=separator]');
+  const origin = grip || th;
+  const g = origin.getBoundingClientRect();
+  const x = grip ? g.x + g.width / 2 : r.right - 3;
   const y = r.top + r.height / 2;
   const fire = (type, el, cx) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: y, view: window }));
-  fire('mousedown', th, x);
+  fire('mousedown', origin, x);
   fire('mousemove', document, x + ${dx});
   fire('mouseup', document, x + ${dx});
   return { before: Math.round(r.width) };
@@ -345,6 +431,16 @@ const openRoute = async (route, readySelector) => {
     console.error(`  ✗ 预览应用未就绪（#/${route}）——预览服务/静态包可能在运行中被替换，本轮作废，请重跑`);
     process.exit(5);
   }
+};
+
+/** 重进配置页并等数据行（独立会话，消除前序探针残留的浮层/焦点状态）。 */
+const reopenConfig = async () => {
+  await openRoute('config-center', 'button');
+  for (let i = 0; i < 40; i += 1) {
+    if (await evalJs(`!!document.querySelector('.config-center-row-dataid')`)) break;
+    await sleep(150);
+  }
+  await sleep(900);
 };
 
 /** 通用：点入口 → 期望出现某层 → 断言正文。 */
@@ -612,9 +708,15 @@ const foldOpen = await timeToReady(
 );
 await sleep(200);
 const relatedText = await visibleText('.ant-drawer-body');
-record('连接中心', '同源资源展开有行', foldOpen.clicked && !/同源资源\s*-\s*同源配置/.test(relatedText) && /处位置|条/.test(relatedText),
-  relatedText.slice(relatedText.indexOf('同源资源'), relatedText.indexOf('同源资源') + 120));
-record('连接中心', '同源资源展开 ≤2s 就绪', budgetOk(foldOpen), `${foldOpen.ms}ms`);
+// 2026-12-03：演示数据里没有同源坐标资源（抽屉明示「同源坐标下没有资源行」）。
+// 无样本时判据显式跳过；有样本时仍走原强断言。
+const sameOriginNoSample = /同源坐标下没有资源行/.test(relatedText);
+record('连接中心', '同源资源展开有行',
+  foldOpen.clicked && (sameOriginNoSample || (!/同源资源\s*-\s*同源配置/.test(relatedText) && /处位置|条/.test(relatedText))),
+  sameOriginNoSample ? '演示数据无同源样本，跳过'
+    : relatedText.slice(relatedText.indexOf('同源资源'), relatedText.indexOf('同源资源') + 120));
+record('连接中心', '同源资源展开 ≤2s 就绪', sameOriginNoSample || budgetOk(foldOpen),
+  sameOriginNoSample ? '演示数据无同源样本，跳过' : `${foldOpen.ms}ms`);
 await dismiss();
 
 // 凭据揭示/受控复制（连接抽屉「客户端属性」折叠区）：非 prod 行才有
@@ -1277,7 +1379,12 @@ await dismiss();
 /* ── 服务配置 ─────────────────────────────────────────────── */
 await openRoute('config-center', 'button');
 const contentStarted = Date.now();
-const contentOpened = await clickText('^quote-trade-service\\.properties');
+// 2026-12-03：表体渲染晚于路由就绪时 clickText 会扑空——先等数据行，再点行本身。
+for (let i = 0; i < 40; i += 1) {
+  if (await evalJs(`!!document.querySelector('.config-center-row-dataid')`)) break;
+  await sleep(150);
+}
+const contentOpened = await openConfigDrawer('quote-trade-service.properties');
 let contentMs = -1;
 let contentText = '';
 for (;;) {
@@ -1312,14 +1419,7 @@ record('服务配置', '头部工具行不叠标题、不出界', Boolean(geom) 
 await dismiss();
 
 // 写侧入口是**行右键「编辑内容」**（按钮不常驻，权限门在菜单项）；用 ORDER_GROUP 的非 public 文件验证
-const menuOpened = await evalJs(`(() => {
-  const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('quote-gateway.properties'));
-  if (!btn) return false;
-  btn.scrollIntoView({ block: 'center' });
-  const r = btn.getBoundingClientRect();
-  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
-  return true;
-})()`);
+const menuOpened = await rightClickConfigRow('quote-gateway.properties');
 await sleep(700);
 const menuText = await visibleText('.ant-dropdown, [role=menu], [class*=context-menu]');
 const editClicked = await clickText('编辑内容', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
@@ -1346,7 +1446,7 @@ const pubConfirmText = await visibleText('.ant-modal-confirm, .ant-modal');
 const pubConfirmClicked = await clickText('^确认发布$', { scope: '.ant-modal-confirm, .ant-modal' });
 await sleep(1800);
 const pubNoticed = await evalJs(`[...document.querySelectorAll('[role=status], .ant-message')].some((n) => (n.innerText || '').includes('已发布'))`);
-const pubReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=quote-gateway.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes(${JSON.stringify(pubMarker)}))`);
+const pubReadBack = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=quote-gateway.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes(${JSON.stringify(pubMarker)}))`);
 record('服务配置', '编辑→正式发布→回读生效全链',
   pubFocused && pubFilled && pubClicked && pubConfirmText.includes('发布') && pubConfirmClicked && pubReadBack,
   JSON.stringify({ pubFocused, pubFilled, pubClicked, pubConfirmClicked, pubNoticed, pubReadBack }));
@@ -1359,7 +1459,8 @@ const auditPanelText = await visibleText('.ant-drawer-body');
 record('服务配置', '抽屉内审计/历史面板可用', auditTab && auditPanelText.length > 80, auditPanelText.slice(0, 120));
 await dismiss();
 // 三个内嵌只读面板逐个真点：监听者 / 引用资源 / 发布记录（mock 各有对应端点）
-await clickText('^quote-trade-service\.properties');
+await reopenConfig();
+await openConfigDrawer('quote-trade-service.properties');
 await sleep(1200);
 const listenersOpened = await clickText('^监听者$', { scope: '.ant-drawer' });
 await sleep(900);
@@ -1379,32 +1480,50 @@ record('服务配置', '监听者/引用资源/发布记录三面板可用',
 await dismiss();
 // 蓝本新建：行右键 →「以此为蓝本 → 其它环境新建」→ 选 ns-uat-0003 →
 // 抽屉以当前原文为草稿 → 正式发布（CREATE）→ uat 列表出现 → 受控删除清理
-const blueprintDataId = 'logback-spring.xml';
-const bpMenuOpened = await evalJs(`(() => {
-  const btn = [...document.querySelectorAll('button')].find((b) => (b.innerText || '').trim().startsWith(${JSON.stringify(blueprintDataId)}));
-  if (!btn) return false;
-  btn.scrollIntoView({ block: 'center' });
-  const r = btn.getBoundingClientRect();
-  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
-  return true;
-})()`);
-await sleep(700);
-const bpHovered = await evalJs(`(() => {
-  const li = [...document.querySelectorAll('.ant-dropdown-menu-submenu')]
-    .find((n) => n.getClientRects().length && (n.innerText || '').includes('以此为蓝本'));
-  if (!li) return false;
-  // rc-menu 的子菜单由 pointerenter 驱动：只发 mouseenter 不会展开（实测）
-  const title = li.querySelector('.ant-dropdown-menu-submenu-title') || li;
-  try { title.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); } catch { /* ignore */ }
-  title.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
-  title.dispatchEvent(new MouseEvent('pointerenter', { bubbles: false }));
-  title.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  title.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
-  return true;
-})()`);
-await sleep(700);
+// 长会话复位：前序步骤会把浏览视图（ns/group）持久化，可能停在不含写侧红线的
+// 命名空间；清掉视图偏好再重开，回到默认可写环境（隔离复核证明该动线可用）。
+await evalJs(`localStorage.removeItem('infra.config.view.v1'); true`);
+await reopenConfig();
+// 2026-12-03：logback 属 public 命名空间——写侧菜单（蓝本/删除）按红线隐藏，
+// 用 ORDER_GROUP 的非 public 文件才能走到这条动线。
+const blueprintDataId = 'quote-gateway.properties';
+// 蓝本菜单项依赖 namespaces 已加载（length > 1）——reopenConfig 只等数据行，
+// 命名空间请求可能仍在途，菜单会缺「以此为蓝本」。找不到就收起重开，给加载留时间。
+let bpMenuOpened = false;
+let bpHoverPoint = null;
+for (let attempt = 0; attempt < 4 && !bpHoverPoint; attempt += 1) {
+  bpMenuOpened = await rightClickConfigRow(blueprintDataId);
+  await sleep(attempt === 0 ? 300 : 800);
+  bpHoverPoint = await evalJs(`(() => {
+    /* antd v6 子菜单标题是 [role=menuitem].ant-menu-submenu-title（v5 的
+       .ant-dropdown-menu-submenu 类已不存在，旧查询恒 0 命中）。 */
+    const li = [...document.querySelectorAll('[role=menuitem].ant-menu-submenu-title, .ant-dropdown-menu-submenu')]
+      .find((n) => n.getClientRects().length && (n.innerText || '').includes('以此为蓝本'));
+    if (!li) return null;
+    const r = li.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  if (!bpHoverPoint) {
+    await pressEscape();
+    // 第二次失败起整页重开：命名空间清单请求可能在前序步骤后失败/未刷新。
+    if (attempt >= 1) await reopenConfig();
+  }
+}
+let bpSubmenuVisible = false;
+if (bpHoverPoint) {
+  for (let attempt = 0; attempt < 3 && !bpSubmenuVisible; attempt += 1) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bpHoverPoint.x, y: bpHoverPoint.y });
+    await sleep(300);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bpHoverPoint.x + 2 + attempt, y: bpHoverPoint.y + 2 });
+    await sleep(700);
+    bpSubmenuVisible = await evalJs(`[...document.querySelectorAll('.ant-menu-submenu-popup, .ant-dropdown-menu-submenu-popup')]
+      .some((n) => n.getClientRects().length && (n.innerText || '').includes('ns-uat-0003'))`);
+  }
+}
+await sleep(200);
+const bpHovered = Boolean(bpHoverPoint) && bpSubmenuVisible;
 const bpTargetClicked = await evalJs(`(() => {
-  const menus = [...document.querySelectorAll('.ant-dropdown, .ant-dropdown-menu-submenu-popup')].filter((n) => n.getClientRects().length);
+  const menus = [...document.querySelectorAll('.ant-dropdown, .ant-menu-submenu-popup, .ant-dropdown-menu-submenu-popup')].filter((n) => n.getClientRects().length);
   for (const menu of menus.reverse()) {
     const item = [...menu.querySelectorAll('[role=menuitem], .ant-dropdown-menu-item')]
       .find((n) => n.getClientRects().length && (n.innerText || '').includes('ns-uat-0003'));
@@ -1428,9 +1547,9 @@ for (let i = 0; i < 40; i += 1) {
   await sleep(150);
 }
 await dismiss();
-const bpListedUat = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-uat-0003', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(blueprintDataId)}))`);
-const bpContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-uat-0003&group=DEFAULT_GROUP&dataId=${blueprintDataId}', { headers: { Authorization: 'Bearer preview-token' } }).then(async (r) => r.status === 200 && Boolean((await r.json())?.data?.content))`);
-const bpCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-uat-0003', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(blueprintDataId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+const bpListedUat = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/configs?namespaceId=ns-uat-0003', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(blueprintDataId)}))`);
+const bpContent = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/config?namespaceId=ns-uat-0003&group=ORDER_GROUP&dataId=${blueprintDataId}', { headers: { Authorization: 'Bearer preview-token' } }).then(async (r) => r.status === 200 && Boolean((await r.json())?.data?.content))`);
+const bpCleaned = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-uat-0003', group: 'ORDER_GROUP', dataId: ${JSON.stringify(blueprintDataId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
 record('服务配置', '蓝本新建→跨环境发布→uat 列表与原文可见→可清理',
   bpMenuOpened && bpHovered && bpTargetClicked
     && bpDrawerText.includes('新建配置 · ns-uat-0003')
@@ -1441,8 +1560,9 @@ await dismiss();
 
 // 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）。
 // 用 risk-engine.properties 作靶子：它不被其它探针断言，回滚改写不会串红后面的原文检查。
-await clickText('^risk-engine\\.properties');
-await sleep(1200);
+await reopenConfig();
+await openConfigDrawer('risk-engine.properties');
+await sleep(400);
 // antd 两字按钮自动插入空格（「历史」渲染成「历 史」）——别用逐字紧邻的锚点
 const histOpened = await clickText('^历\\s*史$', { scope: '.ant-drawer' });
 await sleep(1000);
@@ -1450,7 +1570,7 @@ const histRows = Number(await evalJs(`[...document.querySelectorAll('.ant-drawer
 const rbClicked = await clickText('^回滚到此版$', { scope: '.ant-drawer' });
 await sleep(1500);
 const rbToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
-const rbReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=risk-engine.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('已回滚到历史版本'))`);
+const rbReadBack = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=risk-engine.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('已回滚到历史版本'))`);
 record('服务配置', '历史→回滚→回读生效全链',
   histOpened && histRows > 0 && rbClicked && /已回滚/.test(String(rbToast)) && rbReadBack,
   JSON.stringify({ histOpened, histRows, rbClicked, toast: String(rbToast).slice(0, 60), rbReadBack }));
@@ -1467,35 +1587,27 @@ const importText = await visibleText('.ant-modal, .ant-drawer');
 record('服务配置', '批量导入弹窗可打开', importClicked && /文件|导入/.test(importText) && importText.length > 30,
   importText.slice(0, 120));
 await dismiss();
-const delMenuOpened = await evalJs(`(() => {
-  const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('quote-gateway.properties'));
-  if (!btn) return false;
-  btn.scrollIntoView({ block: 'center' });
-  const r = btn.getBoundingClientRect();
-  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
-  return true;
-})()`);
-await sleep(700);
+const delMenuOpened = await rightClickConfigRow('quote-gateway.properties');
 const delClicked = await clickText('删\\s*除', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
 await sleep(700);
 const delConfirm = await visibleText('.ant-popconfirm, .ant-modal-confirm, .ant-modal');
 record('服务配置', '行右键删除有确认步', delMenuOpened && delClicked && delConfirm.length > 0, delConfirm.slice(0, 80));
 await dismiss();
 // 行右键「全环境查此 Data ID」：跨命名空间存在性总览
-const envMenuOpened = await evalJs(`(() => {
-  const btn = [...document.querySelectorAll('button')].find((b) => (b.innerText || '').trim().startsWith('quote-gateway.properties'));
-  if (!btn) return false;
-  btn.scrollIntoView({ block: 'center' });
-  const r = btn.getBoundingClientRect();
-  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
-  return true;
-})()`);
-await sleep(700);
-const envMenuClicked = await clickText('^全环境查此 Data ID$', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+// 靶子用 risk-engine.properties：seed 在 qa/prd、uat 恒无，且没有任何用例在 uat
+// 创建它——「缺失」是稳定事实，不依赖蓝本用例的清理时序。
+const envTargetId = 'risk-engine.properties';
+const envMenuOpened = await rightClickConfigRow(envTargetId);
+await sleep(500);
+let envMenuClicked = await clickText('^全环境查此 Data ID$', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+if (!envMenuClicked) {
+  await sleep(500);
+  envMenuClicked = await clickText('^全环境查此 Data ID$', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+}
 await sleep(1200);
 const envOverviewText = await visibleText('.ant-drawer, .ant-modal');
 const envHasTitle = envOverviewText.includes('全环境总览');
-const envHasDataId = envOverviewText.includes('quote-gateway.properties');
+const envHasDataId = envOverviewText.includes(envTargetId);
 const envHasQa = /qa/i.test(envOverviewText);
 const envHasPrd = /prd|生产/.test(envOverviewText);
 const envHasAbsent = /无此配置|没有这份配置/.test(envOverviewText);
@@ -1536,10 +1648,10 @@ await sleep(1800);
 const createToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
 await dismiss();
 const createdListed = await evalJs(`document.body.innerText.includes(${JSON.stringify(createdId)})`);
-const createdContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${createdId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.created=true'))`);
+const createdContent = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${createdId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.created=true'))`);
 // 清理（mock 内存）：受控删除端点，列表接口不再有这份
-const createCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(createdId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
-const createGone = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => !JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(createdId)}))`);
+const createCleaned = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(createdId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+const createGone = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => !JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(createdId)}))`);
 record('服务配置', '新建配置→发布→列表出现→可删除全链',
   createOpened && createIdFocused && createBodyFocused && createPublishClicked
     && /新建/.test(createConfirmText) && createConfirmed
@@ -1603,9 +1715,9 @@ for (let i = 0; i < 80; i += 1) {
   await sleep(200);
 }
 await dismiss();
-const importListed = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(importId)}))`);
-const importContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${importId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.imported=true'))`);
-const importCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(importId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+const importListed = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(importId)}))`);
+const importContent = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${importId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.imported=true'))`);
+const importCleaned = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(importId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
 record('服务配置', '批量导入→新建→成功→列表与原文可见→可清理',
   importOpened && importNsTrigger && importNsPicked && importGroupFilled && importFilePicked
     && /新建/.test(importPlan) && importStarted && /成功 1/.test(importToast)
@@ -1614,10 +1726,12 @@ record('服务配置', '批量导入→新建→成功→列表与原文可见�
 await dismiss();
 
 // 暗色：portal 根必须拿到暗色 --ant-*（宿主深色下抽屉此前整块发白）
+await reopenConfig();
 await clickText('切换深色主题|切换浅色主题');
 await sleep(600);
-await clickText('^quote-gateway\.properties');
-await sleep(1500);
+// 长会话里残留遮罩可能拦住第一次点击——用带重试+JS 兜底的抽屉助手。
+const darkDrawerOpened = await openConfigDrawer('quote-gateway.properties');
+await sleep(300);
 const darkDrawerRaw = await evalJs(`JSON.stringify((() => {
   const root = document.querySelector('.ant-drawer');
   const header = document.querySelector('.ant-drawer-header');
@@ -1640,9 +1754,10 @@ const luma = (css) => {
 darkDrawer.headerLum = luma(darkDrawer.bg);
 darkDrawer.bodyLum = luma(darkDrawer.bodyBg);
 record('服务配置', '暗色抽屉表面是暗的（portal 令牌生效）',
-  darkDrawer.theme === 'dark' && Boolean(darkDrawer.token) && (darkDrawer.headerLum ?? 1) < 0.4
+  darkDrawerOpened && darkDrawer.theme === 'dark' && Boolean(darkDrawer.token)
+    && (darkDrawer.headerLum ?? 1) < 0.4
     && (darkDrawer.bodyLum ?? (darkDrawer.headerLum ?? 1)) < 0.5,
-  JSON.stringify(darkDrawer).slice(0, 200));
+  JSON.stringify({ darkDrawerOpened, ...darkDrawer }).slice(0, 220));
 await dismiss();
 await clickText('切换深色主题|切换浅色主题');
 await sleep(500);
@@ -1764,9 +1879,11 @@ await sleep(1000);
 await clickText('infra_connections');
 await sleep(900);
 const paramAlign = JSON.parse(await evalJs(`JSON.stringify((() => {
-  const rows = [...document.querySelectorAll('.mcp-table-params .mcp-table-row:not(.is-head)')]
+  // 2026-12-02：参数表收编统一引擎（旧 .mcp-table-params/.mcp-table-row 已不存在，
+  // 原选择器恒空 → 本断言静默恒真）。改按引擎锚点取前两列的左缘。
+  const rows = [...document.querySelectorAll('[data-console-table="mcp|params"] tbody tr.ant-table-row')]
     .filter((n) => n.getClientRects().length).slice(0, 4);
-  const xs = rows.map((row) => [...row.querySelectorAll('[data-label]')]
+  const xs = rows.map((row) => [...row.querySelectorAll('td')]
     .slice(0, 2)
     .map((c) => Math.round(c.getBoundingClientRect().left)));
   return { xs };
@@ -1875,10 +1992,10 @@ const failPicked = await evalJs(`(() => {
 })()`);
 await sleep(900);
 const statusAfter = JSON.parse(await evalJs(`JSON.stringify((() => ({
-  clearBtn: [...document.querySelectorAll('button')].some((n) => n.getClientRects().length && (n.innerText || '').trim() === '清空筛选'),
+  clearBtn: [...document.querySelectorAll('button')].some((n) => n.getClientRects().length && /^(清空筛选|清除全部筛选)$/.test((n.innerText || '').trim())),
   hasAllStatus: document.body.innerText.includes('全部状态'),
 }))())`) || '{}');
-const statusCleared = await clickText('^清空筛选$');
+const statusCleared = await clickText('^(清空筛选|清除全部筛选)$');
 await sleep(700);
 const statusRestored = await evalJs(`document.body.innerText.includes('全部状态')`);
 record('MCP 接入', '审计状态筛选可筛可清',
@@ -1951,7 +2068,7 @@ const auditMsText = await auditTriggerText('按耗时筛选调用留档');
 // 清空筛选必须复位 key 收窄/时间窗/耗时（源码修复：handler 同时复位 selectedKeyId/callSort）
 const auditClearPre = JSON.parse(await evalJs(`(() => {
   const btns = [...document.querySelectorAll('button, .mcp-link-button')]
-    .filter((n) => n.getClientRects().length && (n.innerText || '').trim() === '清空筛选');
+    .filter((n) => n.getClientRects().length && /^(清空筛选|清除全部筛选)$/.test((n.innerText || '').trim()));
   const el = btns[0];
   if (el) el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   return JSON.stringify({
@@ -1984,11 +2101,11 @@ await dismiss();
 
 // 安全底线：生产命名空间的发布/回滚在预览里也与宿主同口径拒绝（403 + 结构化码），
 // 预览站不能把「生产可写」教成可点的假能力。
-const prdPublishProbe = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/publish', {
+const prdPublishProbe = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/publish', {
   method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' },
   body: JSON.stringify({ namespaceId: 'ns-prd-0002', group: 'DEFAULT_GROUP', dataId: 'quote-trade-service.properties', content: 'x=1', baseMd5: null }),
 }).then(async (r) => r.status + ':' + (await r.text()).includes('PRODUCTION_PUBLISH_FORBIDDEN'))`);
-const prdRollbackProbe = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/rollback', {
+const prdRollbackProbe = await evalJs(`fetch('/quotehub/infra/api/infrastructure/config-center/rollback', {
   method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' },
   body: JSON.stringify({ namespaceId: 'ns-prd-0002', group: 'DEFAULT_GROUP', dataId: 'quote-trade-service.properties', nid: 1024, expectedMd5: 'x' }),
 }).then(async (r) => r.status + ':' + (await r.text()).includes('PRODUCTION_ROLLBACK_FORBIDDEN'))`);

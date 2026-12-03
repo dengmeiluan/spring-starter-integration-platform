@@ -59,10 +59,12 @@ test('排序符号：双三角与 antd 表头一致（未排序双淡、当前�
 });
 
 test('列表页必须使用共享分页条/排序语义（不再各自实现）', () => {
+  // 2026-12-02 收编：分页条只在统一引擎外壳渲染；页面经 pagination 通路表达分页，
+  // 不再各自挂 <ConsolePager>。排序语义仍由 tableKit 单口提供。
   const files = [
-    ['pages/McpAccessPage.tsx', ['<ConsolePager', 'nextSortDirection', 'AUDIT_SORT_KIND']],
-    ['features/connections/ConnectionTableRegion.tsx', ['<ConsolePager']],
-    ['pages/ResourceLocatorPage.tsx', ['<ConsolePager', 'firstSortDirection']],
+    ['pages/McpAccessPage.tsx', ['pagination={{', 'nextSortDirection', 'AUDIT_SORT_KIND']],
+    ['features/connections/ConnectionTableRegion.tsx', ['pagination={{']],
+    ['pages/ResourceLocatorPage.tsx', ['pagination={{', 'firstSortDirection']],
     ['pages/ConnectionsPage.tsx', ['firstSortDirection']],
   ];
   for (const [file, needles] of files) {

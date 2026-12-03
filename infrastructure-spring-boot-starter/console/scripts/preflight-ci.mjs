@@ -17,6 +17,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { previewBase } from './previewPort.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // 用字符常量拼接换行（工具链会把反斜杠n折成真换行，已踩多次）
@@ -156,7 +157,7 @@ console.log('\n=== pages-render（需 Chrome --remote-debugging-port=9333）==='
 
     let previewReady = false;
     try {
-      const previewRes = await fetch('http://127.0.0.1:8899/index.html',
+      const previewRes = await fetch(previewBase(),
         { signal: AbortSignal.timeout(2000) });
       previewReady = previewRes.ok;
     } catch {

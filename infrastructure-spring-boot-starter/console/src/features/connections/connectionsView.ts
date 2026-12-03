@@ -12,6 +12,7 @@ import {
   connectionProviderLabel,
 } from './connectionCapabilities.ts';
 import { isProductionDomain } from './environmentDomains.ts';
+import { formatDateTime } from '../../utils/datetime.ts';
 
 export type ConnectionStatusMode = 'all' | 'ready' | 'attention';
 export type ConnectionWorkbenchMode = 'all' | 'usable' | 'metadata' | 'parseFailed'
@@ -1058,13 +1059,10 @@ const VERIFICATION_TONE_BY_CONNECTIVITY: Record<string, ConnectionVerificationSu
 
 const formatVerificationTimestamp = (value: string | null): string => {
   if (!value) return '尚未验证';
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return '尚未验证';
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    // 2.0.29 精度统一：与页面 formatDateTime 同秒级——同一"最近验证"值不再一处分钟一处秒
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).format(parsed);
+  // 2026-12-02 收编：格式与 utils/datetime.formatDateTime 完全同口径（秒级本地时间），
+  // 这里只保留本页特有的空值话术。
+  const text = formatDateTime(value);
+  return text === '-' ? '尚未验证' : text;
 };
 
 export const connectionVerificationSummary = (

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Result, Skeleton, Space, Tooltip, Typography } from 'antd';
-import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
+import { usePanelSplitWidth } from '../features/usePanelSplitWidth';
+import { Button, Result, Space, Tooltip, Typography } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import {
   KEYWORD_MODES,
@@ -11,27 +12,34 @@ import {
   setSourceMatchEnabled,
 } from '../api/infrastructure';
 import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructure';
+import { ConsoleTableSurface } from '../components/table/ConsoleTable';
+import { PageMasthead } from '../components/PageMasthead';
+import { ReadoutCell } from '../components/ReadoutCell';
+import EmptyState from '../components/EmptyState';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
+import { InlineSearch } from '../components/InlineSearch.tsx';
 import { ApiError } from '../api/request';
 import { useAuthStore } from '../store/auth';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import DraftBadge from '../components/DraftBadge';
+import { StatusDot } from '../components/StatusDot';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { PermissionStateResult } from '../components/PermissionStateResult';
 import { SplitterHandle } from '../components/SplitterHandle';
-import { beginDragResize } from '../utils/beginDragResize';
-import { handleResizeKeydown } from '../utils/resizeKeydown';
-import { yieldResizeWidths } from '../utils/columnResizeYield';
-import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
-import { copyWithManualFallback } from '../utils/manualCopy';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
+import { copyWithToast } from '../utils/manualCopy';
 // 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
 // （相对主文案 + title 绝对）；耗时 formatDuration（ms→人话，与扫描态势区同源）；
 // 失败退避重试文案复用 resourceLocatorView.scanNextAttemptText——退避时刻的人话
 // 只有这一份实现（近端「退避中，预计 N 分钟后」/远端「下次预计 HH:mm」），本页
 // 再拼一份就是两套词（SourcesPage import config-center 分词器同款跨域先例）。
 import { RelativeTime } from '../utils/RelativeTime';
-import { formatDuration } from '../utils/datetime';
+import { FoldSection } from '../components/FoldSection';
+import { formatDuration, formatEpochMillis } from '../utils/datetime.ts';
 import { scanNextAttemptText } from '../features/resource-locator/resourceLocatorView';
 // 2026-11-20 契约/草稿 yml 着色：复用 config-center 的行分类纯函数 classifyConfigLine
 // （其模块头注释已预留共享；跨 feature import 是刻意决策——为一个纯函数下沉共享层
@@ -55,6 +63,7 @@ import ScanTimeline from '../features/resource-locator/ScanTimeline';
 // 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
 // 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
+import { CopyButton } from '../components/CopyButton';
 import PageFamilyTabs from '../components/PageFamilyTabs';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
@@ -131,7 +140,7 @@ function draftToYaml(sourceId: string, draft: RuleDraft): string {
  * 不标就分不清贴出去的是哪版。注释行以 # 开头，粘进 application.yml 仍可直接运行。
  */
 function stampRuleYaml(sourceId: string, body: string, isDraft: boolean): string {
-  const header = [`# source: ${sourceId} · 复制于 ${new Date().toISOString()}`];
+  const header = [`# source: ${sourceId} · 复制于 ${formatEpochMillis(Date.now())}`];
   if (isDraft) {
     header.push('# 含未保存草稿');
   }
@@ -160,10 +169,9 @@ function scanLabel(status?: string | null) {
  * （'ok'/'warn'/'error'/'unknown'），与通用件修饰类（err、灰=基础类无修饰）的差异
  * 在这里吸收：unknown（尚未扫描）走基础类灰档，与语义判定同源。
  */
-function scanDotClass(status?: string | null) {
+function scanDotTone(status?: string | null): string {
   const tone = scanTone(status);
-  const modifier = tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
-  return `infra-dot${modifier ? ` infra-dot-${modifier}` : ''}`;
+  return tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
 }
 
 /**
@@ -438,45 +446,14 @@ export default function SourcesPage() {
   const CONTRACT_RAIL_DEFAULT_WIDTH = 380;
   const CONTRACT_RAIL_MIN_WIDTH = 260;
   const CONTRACT_RAIL_MAX_WIDTH = 560;
-  const [contractWidth, setContractWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.sources.contractWidth.v1'));
-      return Number.isFinite(raw) && raw >= CONTRACT_RAIL_MIN_WIDTH && raw <= CONTRACT_RAIL_MAX_WIDTH
-        ? Math.round(raw)
-        : CONTRACT_RAIL_DEFAULT_WIDTH;
-    } catch {
-      return CONTRACT_RAIL_DEFAULT_WIDTH;
-    }
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.sources.contractWidth.v1', String(contractWidth));
-    } catch { /* 隐私模式：只失去记忆，不影响本次会话 */ }
-  }, [contractWidth]);
   // 手柄在契约栏**左缘**：鼠标向左拖 = 变宽（与 ConfigCenter 左栏的向右拖变宽方向相反）。
-  const startContractResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：左缘面板向右收窄（direction -1）。
-    beginDragResize(event, {
-      startWidth: contractWidth,
-      minWidth: CONTRACT_RAIL_MIN_WIDTH,
-      maxWidth: CONTRACT_RAIL_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setContractWidth(width),
-    });
-  }, [contractWidth]);
+  /* 2026-12-02 合并重复实现：契约栏宽度机关并入 usePanelSplitWidth（与配置中心/接入治理同源）。 */
+  const { width: contractWidth, setWidth: setContractWidth, startResize: startContractResize, onHandleKeyDown: onContractHandleKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.sources.contractWidth.v1', defaultWidth: CONTRACT_RAIL_DEFAULT_WIDTH, minWidth: CONTRACT_RAIL_MIN_WIDTH, maxWidth: CONTRACT_RAIL_MAX_WIDTH, direction: -1, step: 8, shiftStep: 24, leftDelta: 1,
+  });
   // ≤1180 时两列收成单列（sources.css @media），手柄没有可调的第二列——不渲染，
-  // 也免去它在 flex 列里留出一截幽灵间隔。
-  const [wideLayout, setWideLayout] = useState(
-    () => window.matchMedia('(min-width: 1181px)').matches,
-  );
-  useEffect(() => {
-    const mql = window.matchMedia('(min-width: 1181px)');
-    const onChange = (event: MediaQueryListEvent) => setWideLayout(event.matches);
-    mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
-  }, []);
+  // 也免去它在 flex 列里留出一截幽灵间隔。断点订阅走共享 useMediaQuery。
+  const wideLayout = useMediaQuery('(min-width: 1181px)');
 
   /*
    * 2026-11-21 R185 W-F1 刀3：目录六列死轨道变量化——「来源」（列2：来源名+hex ID+
@@ -492,61 +469,19 @@ export default function SourcesPage() {
      底部灰条）。132 使轨道 786→ 与容器 759 仍差 27，故同时把 gap 收到 8px
      （-24）与表头/行内衬压到 6px（-8），三者合计落到容器内。用户拖宽列宽后
      仍由 .sources-directory 的 overflow-x:auto 兜底，拖拽契约不变。 */
-  const DIR_COL_DEFAULT_WIDTHS = [140, 132];
-  const DIR_COL_MIN_WIDTH = 96;
-  const DIR_COL_MAX_WIDTH = 420;
-  const [dirColWidths, setDirColWidths] = useState<number[]>(() => {
-    try {
-      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.sources.dirColWidths.v1') ?? 'null');
-      if (Array.isArray(raw) && raw.length === DIR_COL_DEFAULT_WIDTHS.length && raw.every((item) => Number.isFinite(item))) {
-        return (raw as number[]).map((px) => Math.min(DIR_COL_MAX_WIDTH, Math.max(DIR_COL_MIN_WIDTH, Math.round(px))));
-      }
-    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
-    return [...DIR_COL_DEFAULT_WIDTHS];
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.sources.dirColWidths.v1', JSON.stringify(dirColWidths));
-    } catch { /* 隐私模式：只失去记忆，不影响本次会话 */ }
-  }, [dirColWidths]);
-  const setDirColWidth = useCallback((index: number, width: number) => {
-    // 2026-11-27 右侧让位：来源列加宽只压匹配字段列，左侧优先级轨不动。
-    setDirColWidths((current) => yieldResizeWidths(
-      current.map((value, i) => ({ key: String(i), width: value, min: DIR_COL_MIN_WIDTH, max: DIR_COL_MAX_WIDTH })),
-      index,
-      width,
-    ).map((column) => Math.round(column.width)));
-  }, []);
-  const startDirColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setDirColWidth。
-    beginDragResize(event, {
-      startWidth: dirColWidths[index],
-      onChange: (width) => setDirColWidth(index, width),
-    });
-  }, [dirColWidths, setDirColWidth]);
-  /** 表头右缘调宽柄（几何复用 .sources-dir-col-handle，与 MCP 密钥表 keyColHandle 同构的局部包装）。 */
-  const dirColHandle = (index: number, label: string) => (
-    <ColumnResizeHandle
-      className="sources-dir-col-handle"
-      label={label}
-      width={dirColWidths[index]}
-      min={DIR_COL_MIN_WIDTH}
-      max={DIR_COL_MAX_WIDTH}
-      defaultWidth={DIR_COL_DEFAULT_WIDTHS[index]}
-      onMouseDown={(event) => startDirColResize(event, index)}
-      onDoubleClick={() => setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index])}
-      onKeyDown={(event) => handleResizeKeydown(event, {
-        currentWidth: dirColWidths[index],
-        defaultWidth: DIR_COL_DEFAULT_WIDTHS[index],
-        step: 8,
-        shiftStep: 24,
-        minWidth: DIR_COL_MIN_WIDTH,
-        maxWidth: DIR_COL_MAX_WIDTH,
-        onChange: (width) => setDirColWidth(index, width),
-      })}
-    />
-  );
-
+  /* 列宽注册表（引擎按列 key 取默认宽；storageKey 仍是 infra.sources.dirColWidths.v2）。 */
+  /* 2026-12-01：760px 容器下原 width 总 759 已被压到「resourceN…/包含匹配」不可读；
+     改为表内横向滚动——列宽保住可读性（260+180+160+120+64+56+180=1020），
+     溢出交给 .ant-table-content 自己横向滚，页面级不溢出。 */
+  const SOURCE_COL_WIDTHS: Record<string, number> = {
+    /* 2026-12-02：旧合计 916 在 1600 档比表区（904）多 12px——恒显一条只能滚
+       12px 的横条（幽灵溢出门禁实测）。只收窄工具列（模式/命中/规则/扫描），
+       source 260 / fields 180 / priority 56 的可读下限保持不变；合计 880。 */
+    priority: 56, source: 260, fields: 180, mode: 108, items: 56, rules: 48, scan: 172,
+  };
+  const SOURCE_TABLE_SCROLL = { x: 880 };
+  /* 2026-12-01 收编：来源目录迁到统一表格引擎（列宽记忆/让位/键盘/表内查找由引擎托管），
+     页面不再自持 dirColWidths / dirColHandle / DIR_COL_* 这一套 plumbing。 */
   // 折行开关：默认**不折**——yml 的层级靠缩进表达，折行会把层级读散（sources.css 里
   // 同一条结论的注释早于本开关存在）；需要逐字读长行时再打开，状态记忆。
   const [contractWrapped, setContractWrapped] = useState<boolean>(() => {
@@ -591,6 +526,13 @@ export default function SourcesPage() {
   // 一次滚到底。默认 12 条，「显示更多」按批展开（与平台链接页同一批次口径）。
   const DIRECTORY_BATCH_SIZE = 12;
   const [directoryLimit, setDirectoryLimit] = useState(DIRECTORY_BATCH_SIZE);
+  /* 2026-12-02 产品体验：目录补可见快速筛选（此前只有 Ctrl+F 这个不可发现入口）。
+     口径与表内 findTextOf 一致（名称/ID/匹配字段/模式/扫描状态/优先级），
+     只缩目录，不改读数带——读数永远是全量登记口径。 */
+  const [sourceQuery, setSourceQuery] = useState('');
+  useEffect(() => {
+    setDirectoryLimit(DIRECTORY_BATCH_SIZE);
+  }, [sourceQuery]);
 
   // 规则折叠阈值（2026-11-20）：每条规则是一行三元组，≥5 条会把契约栏首屏占满——
   // 默认收起为「N 条规则」摘要行，可展开（details/summary，与接入指引折叠同范式）。
@@ -678,21 +620,35 @@ export default function SourcesPage() {
     },
   });
 
-  const ordered = useMemo(
+  const allOrdered = useMemo(
     () => [...sources].sort((a, b) => a.priority - b.priority || a.sourceId.localeCompare(b.sourceId)),
     [sources],
   );
+  const normalizedSourceQuery = sourceQuery.trim().toLowerCase();
+  const ordered = useMemo(() => {
+    if (!normalizedSourceQuery) {
+      return allOrdered;
+    }
+    return allOrdered.filter((item) => [
+      item.sourceLabel,
+      item.sourceId,
+      ...item.keywordFields,
+      KEYWORD_MODE_LABEL[item.keywordMode],
+      scanLabel(item.scanStatus),
+      `P${item.priority}`,
+    ].join(' ').toLowerCase().includes(normalizedSourceQuery));
+  }, [allOrdered, normalizedSourceQuery]);
   const selected = useMemo(
-    () => ordered.find((item) => item.sourceId === selectedId) ?? ordered[0] ?? null,
-    [ordered, selectedId],
+    () => allOrdered.find((item) => item.sourceId === selectedId) ?? allOrdered[0] ?? null,
+    [allOrdered, selectedId],
   );
 
   const totals = useMemo(() => {
-    const ruleCount = ordered.reduce((sum, item) => sum + item.rules.length, 0);
-    const fieldCount = new Set(ordered.flatMap((item) => item.keywordFields)).size;
-    const priorities = ordered.map((item) => item.priority);
+    const ruleCount = allOrdered.reduce((sum, item) => sum + item.rules.length, 0);
+    const fieldCount = new Set(allOrdered.flatMap((item) => item.keywordFields)).size;
+    const priorities = allOrdered.map((item) => item.priority);
     return {
-      sources: ordered.length,
+      sources: allOrdered.length,
       rules: ruleCount,
       fields: fieldCount,
       priorityRange: priorities.length
@@ -701,18 +657,17 @@ export default function SourcesPage() {
           : `P${Math.min(...priorities)}–P${Math.max(...priorities)}`)
         : '—',
     };
-  }, [ordered]);
+  }, [allOrdered]);
 
   /*
    * R52 尾款（2026-11-19）：包 useCallback——quickActions 的 useMemo 引用本函数,
    * 裸 async 每渲染新引用使 memo 形同虚设(与平台链接页 openCreate 同款修法)。
    * 依赖为空:copyWithManualFallback/notify 均为模块级稳定引用。
    */
+  // 2026-12-02 收敛：复制反馈统一走 copyWithToast（空值守卫 + 内容摘要 + unverified 自救），
+  // 与连接/资源/MCP/平台链接同一回执；此前只弹「xx 已复制」无摘要。
   const copy = useCallback(async (value: string, label: string) => {
-    const outcome = await copyWithManualFallback(value, label);
-    if (outcome !== 'manual') {
-      notify(`${label} 已复制`, { tone: 'success' });
-    }
+    await copyWithToast(value, label);
   }, []);
 
   /*
@@ -763,16 +718,21 @@ export default function SourcesPage() {
 
   const guide = (
     <section className="sources-guide" aria-label="接入指引">
-      {ordered.length ? (
-        <details className="sources-guide-fold" open={false}>
-          <summary className="sources-guide-title">
-            新增一个来源，四步
-            <em>（接入新来源时才需要展开）</em>
-          </summary>
-          <div className="sources-guide-body">
-            <GuideBody />
-          </div>
-        </details>
+      {allOrdered.length ? (
+        <FoldSection
+          className="sources-guide-fold"
+          summaryClassName="sources-guide-title"
+          bodyClassName="sources-guide-body"
+          open={false}
+          summary={(
+            <>
+              新增一个来源，四步
+              <em>（接入新来源时才需要展开）</em>
+            </>
+          )}
+        >
+          <GuideBody />
+        </FoldSection>
       ) : (
         <>
           <h2 className="sources-guide-title">新增一个来源，四步</h2>
@@ -808,9 +768,7 @@ export default function SourcesPage() {
   if (!permissionsLoaded && !sessionExpired) {
     return (
       <div className="sources-page page-panel">
-        <div className="infra-state-loading" aria-busy="true">
-          <Skeleton active title={false} paragraph={{ rows: 6 }} />
-        </div>
+        <PanelSkeleton rows={6} ariaLabel="正在加载接入与规则" />
       </div>
     );
   }
@@ -819,28 +777,7 @@ export default function SourcesPage() {
     return (
       <div className="sources-page page-panel">
         {permissionsFailed || sessionExpired ? (
-          <Result
-            status="warning"
-            title="会话或权限状态不可用"
-            subTitle={sessionExpired
-              ? '门户会话已失效，请回到门户重新进入本控制台'
-              : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
-                        extra={sessionExpired ? (
-              // 会话过期时重载没用：按钮只承诺「再检测一次」，并说明怎么真正恢复
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={() => window.location.reload()}
-                title="重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台"
-              >
-                重新检测
-              </Button>
-            ) : (
-              // 网络/服务异常时重载是真办法
-              <Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>
-                重新加载
-              </Button>
-            )}
-          />
+          <PermissionStateResult sessionExpired={sessionExpired} />
         ) : (
           <Result
             status="403"
@@ -867,10 +804,11 @@ export default function SourcesPage() {
 
   return (
     <div className="sources-page page-panel">
-      <header className="page-masthead">
-        <div className="page-masthead-main">
-          <div className="page-masthead-title-row">
-            <Typography.Title level={1} className="page-masthead-title">接入与规则</Typography.Title>
+      <PageMasthead
+        title="接入与规则"
+        subtitle="来源声明匹配字段与命中条件，新增只写 Provider 与 Scanner"
+        titleExtras={(
+          <>
             <Tooltip
               trigger={['hover', 'focus']}
               title={(
@@ -895,14 +833,11 @@ export default function SourcesPage() {
             >
               {overviewCollapsed ? '展开概览' : '收起概览'}
             </Button>
-          </div>
-          <Typography.Text type="secondary" className="page-masthead-subtitle">
-            来源声明匹配字段与命中条件，新增只写 Provider 与 Scanner
-          </Typography.Text>
-        </div>
-        <div className="page-masthead-aside">
-          {/* W20 主操作 primary 补位（斥候G 双证审计 TOP5-2）：本页唯一的页级
-              动作位，对齐 links「+新增链接」/mcp「签发密钥」的每页一实心钮纪律。 */}
+          </>
+        )}
+        aside={(
+          /* W20 主操作 primary 补位（斥候G 双证审计 TOP5-2）：本页唯一的页级
+             动作位，对齐 links「+新增链接」/mcp「签发密钥」的每页一实心钮纪律。 */
           <Button
             size="small"
             type="primary"
@@ -912,28 +847,16 @@ export default function SourcesPage() {
           >
             重新读取
           </Button>
-        </div>
-      </header>
+        )}
+      />
       <PageFamilyTabs active="sources" />
 
       {overviewCollapsed ? null : (
       <section className="infra-readout-band" aria-label="来源与规则读数">
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{totals.sources.toLocaleString()}</span>
-          <span className="infra-readout-label">已登记来源</span>
-        </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{totals.rules.toLocaleString()}</span>
-          <span className="infra-readout-label">命中规则</span>
-        </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{totals.fields.toLocaleString()}</span>
-          <span className="infra-readout-label">匹配字段</span>
-        </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{totals.priorityRange}</span>
-          <span className="infra-readout-label">优先级跨度</span>
-        </div>
+        <ReadoutCell value={totals.sources.toLocaleString()} label="已登记来源" />
+        <ReadoutCell value={totals.rules.toLocaleString()} label="命中规则" />
+        <ReadoutCell value={totals.fields.toLocaleString()} label="匹配字段" />
+        <ReadoutCell value={totals.priorityRange} label="优先级跨度" />
         <span className="infra-readout-note">
           {sessionExpired ? '会话已失效，读数为只读缓存' : '声明式接入 · 只读'}
         </span>
@@ -943,18 +866,16 @@ export default function SourcesPage() {
       {/* 2026-11-21 扫描态势区：定时轮扫从黑箱到可见（逐源徽标/覆盖读数/手动刷新
           本地快照回看）。单源降级态（无来源目录）不渲染——那里整页是接入指引，
           态势没有可依附的来源面。 */}
-      {ordered.length ? (
+      {allOrdered.length ? (
         <ScanTimeline
-          sources={ordered}
+          sources={allOrdered}
           canRefresh={canRefresh}
           onSourcesChanged={() => { void load(); }}
         />
       ) : null}
 
-      {loading && !ordered.length ? (
-        <div className="sources-skeleton">
-          <Skeleton active title={false} paragraph={{ rows: 6 }} />
-        </div>
+      {loading && !allOrdered.length ? (
+        <PanelSkeleton rows={6} className="sources-skeleton" ariaLabel="正在加载来源目录" />
       ) : null}
 
       {loadFailed ? (
@@ -966,7 +887,7 @@ export default function SourcesPage() {
         />
       ) : null}
 
-      {!loading && !loadFailed && ordered.length === 0 ? (
+      {!loading && !loadFailed && allOrdered.length === 0 ? (
         <section className="sources-empty" aria-label="单源模式说明">
           <Typography.Text strong>当前部署未声明多源目录</Typography.Text>
           <Typography.Paragraph type="secondary">
@@ -977,7 +898,7 @@ export default function SourcesPage() {
         </section>
       ) : null}
 
-      {ordered.length ? (
+      {allOrdered.length ? (
         <div
           className="sources-body"
           style={{ gridTemplateColumns: `minmax(0, 1fr) 6px ${contractWidth}px`, columnGap: 12 }}
@@ -986,119 +907,156 @@ export default function SourcesPage() {
           <section
             className="sources-directory"
             aria-label="来源目录"
-            style={{ '--sources-dir-col-2': `${dirColWidths[0]}px`, '--sources-dir-col-3': `${dirColWidths[1]}px` } as React.CSSProperties}
           >
             {/* 2026-11-19 视觉审计 P2a：图例放在目录标题行上方——读者看到第一颗
                 状态点之前先拿到对照表；「部分成功/尚未扫描」单看词面不知是哪回事，
-                前缀「扫描」把语义钉回真实来源（scanStatus，见 SCAN_LEGEND 注释）。 */}
-            <p className="sources-legend">
-              <span>扫描状态:</span>
-              {SCAN_LEGEND.map(([status, key]) => (
-                <span key={key}>
-                  <i className={scanDotClass(status)} aria-hidden="true" />
-                  {scanLabel(status)}
-                </span>
-              ))}
-            </p>
+                前缀「扫描」把语义钉回真实来源（scanStatus，见 SCAN_LEGEND 注释）。
+                2026-12-02：目录补可见快速筛选（右侧），与图例同一行，不另占高度带。 */}
+            <div className="sources-dir-toolbar">
+              <p className="sources-legend">
+                <span>扫描状态:</span>
+                {SCAN_LEGEND.map(([status, key]) => (
+                  <span key={key}>
+                    <StatusDot tone={scanDotTone(status)} />
+                    {scanLabel(status)}
+                  </span>
+                ))}
+              </p>
+              <div className="sources-dir-find">
+                <InlineSearch
+                  width={220}
+                  marginBottom={0}
+                  value={sourceQuery}
+                  onChange={setSourceQuery}
+                  placeholder="筛选来源 / 字段 / 状态"
+                  ariaLabel="筛选来源目录"
+                />
+                {normalizedSourceQuery ? (
+                  <span className="sources-dir-find-count" role="status">
+                    {ordered.length} / {allOrdered.length} 命中
+                  </span>
+                ) : null}
+              </div>
+            </div>
             {/* R185 刀3：表头容器卸下 aria-hidden——列宽柄可聚焦（键盘调宽），藏在
                 aria-hidden 里的 focusable 是可达性禁区；纯文本格各自 aria-hidden 语义不变。 */}
-            <div className="sources-directory-head">
-              <span aria-hidden="true">优先级</span>
-              {/* 终审 P1：柄移出 aria-hidden 格子——可聚焦元素做 hidden 容器的子节点
-                  是可达性禁区（焦点能落、播报恒静默）；纯文本标签与柄分家成兄弟节点。 */}
-              <span className="sources-head-cell"><span aria-hidden="true">来源</span>{dirColHandle(0, '来源')}</span>
-              <span className="sources-head-cell"><span aria-hidden="true">匹配字段</span>{dirColHandle(1, '匹配字段')}</span>
-              <span aria-hidden="true">关键字模式</span>
-              <span className="is-num" aria-hidden="true">命中项</span>
-              <span className="is-num" aria-hidden="true">规则</span>
-              {/* 波14 W-F11 任务1：扫描概况（最近尝试/耗时/失败重试），行内容缺席即空格不占位 */}
-              <span aria-hidden="true">扫描概况</span>
-            </div>
-            {ordered.slice(0, directoryLimit).map((item) => {
-              const active = selected?.sourceId === item.sourceId;
-              return (
-                <button
-                  key={item.sourceId}
-                  type="button"
-                  className={`sources-row${active ? ' is-active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => selectSource(item.sourceId)}
-                >
-                  <span className={`sources-row-priority is-${priorityTone(item.priority)}`}>P{item.priority}</span>
-                  <span className="sources-row-ident">
-                    {/* 2026-11-20 截断修复：b 行内被 ellipsis 的是**来源名**，title
-                        此前却只写扫描状态——悬停看到的是另一字段的内容（错位）。
-                        title 先给全名，再拼扫描状态与最近成功时间。 */}
-                    <b title={`${item.sourceLabel} · ${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
-                      <i className={scanDotClass(item.scanStatus)} aria-hidden="true" />
-                      {item.sourceLabel}
-                    </b>
-                    {/* 2026-11-18：sourceId 是 24 位 hex，行内被 ellipsis 截掉约 155px，
-                        用户无法看到/核对完整 ID（相邻的 keywordFields 早有 title，这里漏了）。
-                        悬停即得全文，与同页其余截断字段一致。
-                        2026-11-20 板块打通：同一行补「查连接」次级入口——来源标识
-                        （sourceLabel，人读标识；sourceId 是 hex 命不中连接名）→ 连接检索。
-                        行本体是 <button>，HTML 不允许按钮嵌按钮：role=button 的 span +
-                        阻断冒泡/键盘激活（Enter/Space）是行内次级动作的通行做法。
-                        2026-11-21 补「查资源」：sourceId 恰是资源中心 source 筛选的
-                        值域（hex 命不中连接名，但正是来源过滤要的 id）——两个次级入口
-                        并排，em 的 flex gap 4px 自带间距，零新样式。 */}
-                    {/* W20 code-chip 套用：hex 标识与匹配字段列挂 .infra-code-chip
-                        （等宽坐标 chip 原语）；来源名 b 行是行卡标题，按克制原则不套。 */}
-                    <em className="infra-code-chip" title={item.sourceId}>
-                      <span className="sources-row-id">{item.sourceId}</span>
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="sources-lookup"
-                        title={`在连接中心检索「${item.sourceLabel}」`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          lookupConnections(item.sourceLabel);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            lookupConnections(item.sourceLabel);
-                          }
-                        }}
-                      >
-                        查连接
-                      </span>
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="sources-lookup"
-                        title={`在资源中心检索此来源的资源（按来源 ${item.sourceId} 过滤；要重扫该来源，落地后用工具栏「刷新来源」）`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          lookupResources(item.sourceId);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            lookupResources(item.sourceId);
-                          }
-                        }}
-                      >
-                        查资源
-                      </span>
-                    </em>
-                  </span>
-                  <span className="sources-row-fields infra-code-chip" title={item.keywordFields.join(' · ')}>
-                    {item.keywordFields.length
-                      ? item.keywordFields.join(' · ')
-                      : '未声明'}
-                  </span>
-                  <span className="sources-row-mode">{KEYWORD_MODE_LABEL[item.keywordMode]}</span>
-                  <span className="sources-row-count is-num">{item.itemCount.toLocaleString()}</span>
-                  <span className="sources-row-count is-num">{item.rules.length.toLocaleString()}</span>
-                  <SourceScanCell item={item} />
-                </button>
-              );
-            })}
+            {/* 2026-12-01 收编：来源目录迁到统一表格引擎（表头手势/列宽记忆/右侧让位/键盘/
+                表内 Ctrl+F 查找与连接、资源、抽屉子表同一套）。行整行可点选中、行内
+                「查连接 / 查资源」次级入口保留（stopPropagation 不触发选中）。 */}
+            <ConsoleTableSurface<ResourceSourceDescriptor>
+              tableId="sources|directory"
+              density="compact"
+              size="small"
+              rowKey="sourceId"
+              storageKey="infra.sources.dirColWidths.v2"
+              widthKeyOf={(key) => `sources|${key}`}
+              defaultWidthOf={(key) => SOURCE_COL_WIDTHS[key] ?? 120}
+              /* 2026-12-02：表宽 900 为 1600 档实测值（表区 904），不做过期注释。 */
+              tableLayout="fixed"
+              scroll={SOURCE_TABLE_SCROLL}
+              findTextOf={(item) => [
+                item.sourceLabel, item.sourceId, item.keywordFields.join(' '),
+                KEYWORD_MODE_LABEL[item.keywordMode], scanLabel(item.scanStatus),
+                String(item.itemCount), String(item.rules.length),
+              ].join(' ')}
+              rowClassName={(item) => `sources-row${selected?.sourceId === item.sourceId ? ' is-active' : ''}`}
+              emptyText={(
+                <EmptyState compact description="没有匹配的来源">
+                  <ResetFiltersButton size="small" onClick={() => setSourceQuery('')} />
+                </EmptyState>
+              )}
+              onRow={(item) => ({
+                onClick: () => selectSource(item.sourceId),
+                'aria-pressed': selected?.sourceId === item.sourceId,
+              })}
+              data={ordered.slice(0, directoryLimit)}
+              columns={[
+                {
+                  key: 'priority', title: '优先级', width: 56,
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className={`sources-row-priority is-${priorityTone(item.priority)}`}>P{item.priority}</span>
+                  ),
+                },
+                {
+                  // 不用列级 ellipsis：它把内层块压到内容宽、再被自身省略二次截断；
+                  // 省略交给 .sources-row-ident b（单行省略 + title 全文）。
+                  key: 'source', title: '来源', width: 210,
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className="sources-row-ident">
+                      <b title={`${item.sourceLabel} · ${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
+                        <StatusDot tone={scanDotTone(item.scanStatus)} />
+                        {item.sourceLabel}
+                      </b>
+                      <em className="infra-code-chip" title={item.sourceId}>
+                        <span className="sources-row-id">{item.sourceId}</span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="sources-lookup"
+                          title={`在连接中心检索「${item.sourceLabel}」`}
+                          onClick={(event) => { event.stopPropagation(); lookupConnections(item.sourceLabel); }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              lookupConnections(item.sourceLabel);
+                            }
+                          }}
+                        >
+                          查连接
+                        </span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="sources-lookup"
+                          title={`在资源中心检索此来源的资源（按来源 ${item.sourceId} 过滤；要重扫该来源，落地后用工具栏「刷新来源」）`}
+                          onClick={(event) => { event.stopPropagation(); lookupResources(item.sourceId); }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              lookupResources(item.sourceId);
+                            }
+                          }}
+                        >
+                          查资源
+                        </span>
+                      </em>
+                    </span>
+                  ),
+                },
+                {
+                  key: 'fields', title: '匹配字段', width: 180,
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className="sources-row-fields infra-code-chip" title={item.keywordFields.join(' · ')}>
+                      {item.keywordFields.length ? item.keywordFields.join(' · ') : '未声明'}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'mode', title: '关键字模式', width: 88, ellipsis: true,
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className="sources-row-mode">{KEYWORD_MODE_LABEL[item.keywordMode]}</span>
+                  ),
+                },
+                {
+                  key: 'items', title: '命中项', width: 68, align: 'right',
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className="sources-row-count is-num">{item.itemCount.toLocaleString()}</span>
+                  ),
+                },
+                {
+                  key: 'rules', title: '规则', width: 56, align: 'right',
+                  render: (_: unknown, item: ResourceSourceDescriptor) => (
+                    <span className="sources-row-count is-num">{item.rules.length.toLocaleString()}</span>
+                  ),
+                },
+                {
+                  key: 'scan', title: '扫描概况', width: 150,
+                  render: (_: unknown, item: ResourceSourceDescriptor) => <SourceScanCell item={item} />,
+                },
+              ]}
+            />
             {/* 2026-11-19：目录分批出口——只报「还有几个」；间距走内联（样式配额 0），
                 与行内边距同基线。
                 2026-11-20 注记：本页旧裁决「不做（跨模块）跳转」已被用户新令
@@ -1136,16 +1094,7 @@ export default function SourcesPage() {
               max={CONTRACT_RAIL_MAX_WIDTH}
               onMouseDown={startContractResize}
               onDoubleClick={() => setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH)}
-              onKeyDown={(event) => handleResizeKeydown(event, {
-                currentWidth: contractWidth,
-                defaultWidth: CONTRACT_RAIL_DEFAULT_WIDTH,
-                step: 8,
-                shiftStep: 24,
-                leftDelta: 1,
-                minWidth: CONTRACT_RAIL_MIN_WIDTH,
-                maxWidth: CONTRACT_RAIL_MAX_WIDTH,
-                onChange: (width) => setContractWidth(width),
-              })}
+              onKeyDown={onContractHandleKeyDown}
             />
           ) : null}
 
@@ -1187,15 +1136,12 @@ export default function SourcesPage() {
                     >
                       {contractWrapped ? '关闭折行' : '开启折行'}
                     </Button>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<CopyOutlined />}
-                      aria-label="复制契约骨架"
-                      onClick={() => void copy(selected.contract, `${selected.sourceLabel}契约`)}
-                    >
-                      复制契约
-                    </Button>
+                    <CopyButton
+                      label="复制契约骨架"
+                      bare
+                      text="复制契约"
+                      onCopy={() => void copy(selected.contract, `${selected.sourceLabel}契约`)}
+                    />
                   </Space>
                 </div>
                 <CodeBlock
@@ -1250,19 +1196,17 @@ export default function SourcesPage() {
                         >
                           重置
                         </Button>
-                        <Button
-                          size="small"
-                          type="text"
-                          icon={<CopyOutlined />}
+                        <CopyButton
+                          label="复制改后的规则 yml"
+                          bare
+                          text="复制改后的 yml"
                           disabled={!!draftError}
-                          onClick={() => void copy(
+                          onCopy={() => void copy(
                             // R39：草稿复制体必须带「含未保存草稿」标注——与生效值只差几个字段，不标分不清哪版
                             stampRuleYaml(selected.sourceId, draftToYaml(selected.sourceId, draft as RuleDraft), true),
                             '规则 yml',
                           )}
-                        >
-                          复制改后的 yml
-                        </Button>
+                        />
                       </>
                     ) : (
                       <Button size="small" type="text" onClick={() => beginEdit(selected)}>
@@ -1293,18 +1237,16 @@ export default function SourcesPage() {
                           </i>
                         </dd>
                       </dl>
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<CopyOutlined />}
+                      <CopyButton
+                        label="复制生效的规则 yml"
+                        bare
+                        text="复制生效的 yml"
                         disabled={!selected.matchRuleYaml}
-                        onClick={() => void copy(
+                        onCopy={() => void copy(
                           stampRuleYaml(selected.sourceId, selected.matchRuleYaml ?? '', false),
                           '规则 yml',
                         )}
-                      >
-                        复制生效的 yml
-                      </Button>
+                      />
                     </>
                   ) : (
                     <div className="sources-rule-form">
@@ -1404,21 +1346,24 @@ export default function SourcesPage() {
                        与接入指引折叠同范式，无 JS 状态）；展开态不持久化——刷新回到收起默认。
                        2026-11-21 B1 例外：深链命中的来源初始展开（open 是恒定布尔——用户
                        手动收起后 React 属性 diff 无变化不回写 DOM，不会被弹回，安全）。 */
-                    <details
+                    <FoldSection
                       className="sources-rule-fold"
+                      summaryClassName="sources-rule-fold-summary"
                       open={deepLinkSourceId === selected.sourceId}
+                      summary={(
+                        <>
+                          {selected.rules.length} 条规则
+                          <em>（默认收起，展开查看全部）</em>
+                        </>
+                      )}
                     >
-                      <summary className="sources-rule-fold-summary">
-                        {selected.rules.length} 条规则
-                        <em>（默认收起，展开查看全部）</em>
-                      </summary>
                       <SourcesRuleList
                         rules={selected.rules}
                         sourceId={selected.sourceId}
                         onLookup={lookupConnections}
                         onLookupResources={lookupResources}
                       />
-                    </details>
+                    </FoldSection>
                   ) : (
                     <SourcesRuleList
                       rules={selected.rules}

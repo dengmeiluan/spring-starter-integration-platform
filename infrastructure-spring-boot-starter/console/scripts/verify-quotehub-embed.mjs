@@ -17,12 +17,13 @@
  *      node scripts/verify-quotehub-embed.mjs
  * 环境变量：CDP_PORT（默认 9333）、APP_URL（默认 http://127.0.0.1:8899）
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899';
+const APP_URL = process.env.APP_URL || previewOrigin();
 const HARNESS_PATH = fileURLToPath(new URL('../../src/main/resources/static/infrastructure-console/embed-harness.html', import.meta.url));
 const HARNESS_URL = `${APP_URL}/embed-harness.html`;
 const BUDGET_MS = 2000;
@@ -204,7 +205,7 @@ const EMBED_ROUTES = [
   { route: 'resource-locator', ready: `d.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0`, first: `.infra-resource-table tbody tr.ant-table-row` },
   { route: 'platform-links', ready: `d.querySelectorAll('.platform-link-card').length > 0`, first: `.platform-link-card` },
   { route: 'sources', ready: `d.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0`, first: `.sources-row-ident, .sources-rule-list li, .sources-spi` },
-  { route: 'config-center', ready: `d.querySelectorAll('.config-center-row, .config-center-row-wrap').length > 0`, first: `.config-center-row, .config-center-row-wrap` },
+  { route: 'config-center', ready: `d.querySelectorAll('.config-center-data-row, .config-center-row-wrap').length > 0`, first: `.config-center-data-row, .config-center-row-wrap` },
   { route: 'mcp', ready: `d.querySelectorAll('.mcp-kpi-row, .mcp-card, .mcp-stage-body').length > 0`, first: `.mcp-kpi-row, .mcp-card, .mcp-stage-body` },
 ];
 for (const { route, ready, first } of EMBED_ROUTES) {
@@ -289,7 +290,7 @@ const switched = await evalJs(`(() => {
 const instReady = switched ? await waitFor(`(() => {
   try {
     const d = document.getElementById('frame').contentDocument;
-    const cards = d.querySelectorAll('.connection-instance-card');
+    const cards = d.querySelectorAll('[data-console-table="connections|instances"] tbody tr:not(.ant-table-measure-row)');
     if (cards.length === 0) return false;
     const body = (cards[0].innerText || '').trim();
     return body.length > 10 && !d.querySelector('.connection-instances-bar .ant-spin-spinning');
@@ -298,22 +299,22 @@ const instReady = switched ? await waitFor(`(() => {
 record('实例聚合视图切换（≤2s）', instReady !== null && instReady <= BUDGET_MS, instReady === null ? '未就绪' : `${instReady}ms`);
 const instGeo = JSON.parse(await evalJs(`(() => {
   const f = document.getElementById('frame'); const d = f.contentDocument;
-  const first = d.querySelector('.connection-instance-card');
+  const first = d.querySelector('[data-console-table="connections|instances"] tbody tr:not(.ant-table-measure-row)');
   const bar = d.querySelector('.connection-instances-bar');
   return JSON.stringify({
-    cards: d.querySelectorAll('.connection-instance-card').length,
+    cards: d.querySelectorAll('[data-console-table="connections|instances"] tbody tr:not(.ant-table-measure-row)').length,
     barTop: bar ? Math.round(bar.getBoundingClientRect().top) : null,
     cardTop: first ? Math.round(first.getBoundingClientRect().top) : null,
     scrollY: f.contentWindow.scrollY,
     sh: d.documentElement.scrollHeight, ch: d.documentElement.clientHeight,
   });
 })()`));
-record('实例首卡在 606 内可见', instGeo.cardTop !== null && instGeo.cardTop < HOST_H - 40, `barTop=${instGeo.barTop} cardTop=${instGeo.cardTop} cards=${instGeo.cards}`);
+record('实例首行在 606 内可见', instGeo.cardTop !== null && instGeo.cardTop < HOST_H - 40, `barTop=${instGeo.barTop} cardTop=${instGeo.cardTop} cards=${instGeo.cards}`);
 // 展开首个实例：子行必须出现且列表不被推走（展开是行内展开，不是换页）
 const expandStart = Date.now();
 const expanded = await evalJs(`(() => {
   const d = document.getElementById('frame').contentDocument;
-  const head = d.querySelector('.connection-instance-head');
+  const head = d.querySelector('[data-console-table="connections|instances"] .ant-table-row-expand-icon');
   if (!head) return false;
   head.click();
   return true;
@@ -324,11 +325,11 @@ const childReady = expanded ? await waitFor(`(() => {
 record('实例展开显示附属连接配置（≤2s）', childReady !== null && childReady <= BUDGET_MS, childReady === null ? '无子行' : `${childReady}ms`);
 const childGeo = JSON.parse(await evalJs(`(() => {
   const f = document.getElementById('frame'); const d = f.contentDocument;
-  const first = d.querySelector('.connection-instance-card');
+  const first = d.querySelector('[data-console-table="connections|instances"] tbody tr:not(.ant-table-measure-row)');
   const rows = [...d.querySelectorAll('.connection-instance-child')].map((r) => Math.round(r.getBoundingClientRect().top));
   return JSON.stringify({ cardTop: first ? Math.round(first.getBoundingClientRect().top) : null, firstChildTop: rows[0] ?? null, scrollY: f.contentWindow.scrollY });
 })()`));
-record('展开后实例卡位置稳定（不跳页）', childGeo.cardTop !== null && Math.abs(childGeo.cardTop - instGeo.cardTop) <= 2 && childGeo.scrollY === 0,
+record('展开后实例行位置稳定（不跳页）', childGeo.cardTop !== null && Math.abs(childGeo.cardTop - instGeo.cardTop) <= 2 && childGeo.scrollY === 0,
   `cardTop ${instGeo.cardTop}→${childGeo.cardTop} firstChildTop=${childGeo.firstChildTop}`);
 
 // 子行「详情」→ 抽屉：这是实例视图里最常见的下一步；按钮文本经 antd 处理后可能是「详 情」。

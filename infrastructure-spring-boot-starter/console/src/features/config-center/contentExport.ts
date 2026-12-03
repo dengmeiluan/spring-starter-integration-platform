@@ -6,13 +6,15 @@
  * 文件名错了（非法字符被浏览器静默改名/历史版覆盖当前版）是「带走」类动作里
  * 最隐蔽的事故，所以钉单测。
  */
+import { normalizeConfigFormat } from './configFormat.ts';
+
 
 /**
  * 按 format 定下载扩展名：properties→.properties、yaml/yml→.yaml、json→.json、
  * 其它（含空 format）→.txt。大小写不敏感；未知格式不硬猜（.txt 中性安全）。
  */
 export function contentDownloadExtension(format: string): string {
-  const normalized = format.trim().toLowerCase();
+  const normalized = normalizeConfigFormat(format);
   if (normalized === 'properties') {
     return '.properties';
   }

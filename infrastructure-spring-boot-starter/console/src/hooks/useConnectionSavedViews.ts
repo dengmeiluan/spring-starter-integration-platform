@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import type { SavedViewsFeedback } from '../features/savedViewsFeedback';
 import { deleteSavedView, listSavedViews, saveSavedView } from '../api/infrastructure';
 import {
   normalizeSavedViewName,
@@ -37,11 +38,6 @@ export interface ConnectionSavedViews {
   applySavedView: (view: SavedViewItem) => void;
   removeSavedView: (view: SavedViewItem) => void;
   confirmSaveView: () => void;
-}
-
-export interface SavedViewsFeedback {
-  success: (message: string) => void;
-  error: (message: string) => void;
 }
 
 export interface ConnectionSavedViewsParams {

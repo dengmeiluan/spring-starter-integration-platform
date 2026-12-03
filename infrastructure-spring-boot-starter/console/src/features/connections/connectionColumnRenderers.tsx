@@ -3,9 +3,9 @@ import { Button, Dropdown, Tag, Tooltip, Typography } from 'antd';
 import { CopyOutlined, FileTextOutlined, InfoCircleOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { HighlightText } from '../../components/HighlightText';
+import { CopyButton } from '../../components/CopyButton';
 import PermissionButton from '../../components/PermissionButton';
 import EnvTag from '../../components/EnvTag';
-import HitSegments from '../../components/HitSegments';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
 // 2026-11-22 from 返回条：CONNECTIONS_PATH 常量收口（ConnectionTableRegion 引
 // crossModuleNav 的同款分层先例——crossModuleNav 只 import api 类型，无环）。
@@ -18,7 +18,7 @@ import { connectionArchitectureLabel, connectionClientConfigBlockedReason, conne
 import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
 import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from './connectionPagePresentation';
 import SemanticTag from '../../components/SemanticTag';
-import { consoleSortIcon, sortCycleLabel } from '../../components/console/tableKit';
+import { consoleSortColumnProps } from '../../components/console/tableKit';
 
 const navigateInConsole = navigateConsoleRoute();
 
@@ -167,7 +167,7 @@ export function buildConnectionColumnRenderers(
       render: (value: string | null, record) => (
         <div className="connection-compact-cell connection-compact-cell-stacked">
           <Typography.Text title={connectionProviderLabel(value)} className="connection-cell-text">
-            <HitSegments text={connectionProviderLabel(value)} kw={searchAppliedKw} active={searchActive} />
+            <HighlightText text={connectionProviderLabel(value)} keyword={searchAppliedKw} literal active={searchActive} />
           </Typography.Text>
           <Typography.Text type="secondary" title={displayValue(record.regionId)} className="connection-cell-text">
             {displayValue(record.regionId)}
@@ -181,21 +181,19 @@ export function buildConnectionColumnRenderers(
       // title 兜底：列宽收紧后长品名（Elasticsearch）Tag 截断时仍有原生提示
       // 2026-11-19 刀1：产品是「身份」不是「状态」——从 antd 默认底 Tag 换分类档
       // SemanticTag（productFamilyTone 纯函数同值恒同色，与详情抽屉/资源中心产品列
-      // 同一 hash 口径：同产品跨页同色）。HitSegments 命中高亮链保持不动。
+      // 同一 hash 口径：同产品跨页同色）。命中高亮统一走 HighlightText（literal 模式），与页面关键词高亮同一渲染点。
       render: (value: string) => (
         <SemanticTag tone={productFamilyTone(value)} title={connectionProductLabel(value)}>
-          <HitSegments text={connectionProductLabel(value)} kw={searchAppliedKw} active={searchActive} />
+          <HighlightText text={connectionProductLabel(value)} keyword={searchAppliedKw} literal active={searchActive} />
         </SemanticTag>
       ),
     },
     name: {
       title: '连接名',
       dataIndex: 'displayName',
-      sorter: true,
-      sortIcon: consoleSortIcon,
-      // 2026-11-27 三态循环（首点→反向→默认序）+ 同句法 tooltip，与配置/MCP 表头一致。
-      sortDirections: ['ascend', 'descend', null],
-      showSorterTooltip: { title: sortCycleLabel('连接名', 'text') },
+      // 2026-12-01 合并重复实现：caret/方向/tooltip/sorter 标记由 consoleSortColumnProps
+      // 单源产出（此前五个宿主各抄一份方向序列、提示与可排序标记）。
+      ...consoleSortColumnProps({ kind: 'text', current: null, label: '连接名' }),
       render: (_: string, record) => {
         const identity = resolveRowIdentity(record);
         // Plan2-B3 槽 1 = 连接名+环境。2.0.53：改上下堆叠（水平 flex 里 tag 组与名称
@@ -207,9 +205,9 @@ export function buildConnectionColumnRenderers(
           <div className="connection-compact-cell connection-compact-cell-stacked connection-name-cell">
             {/* 质感轮：身份先行——名称是行的主角，环境/权限徽标与区域降为第二行 */}
             <Typography.Text strong title={identity.primary} className="connection-cell-text connection-name-primary">
-              {/* 二百四十四批：搜索态下命中段 <mark> 切分，非搜索态沿用页面关键词高亮 */}
+              {/* 二百四十四批：搜索态下命中段走 HighlightText 字面模式，非搜索态沿用页面关键词高亮 */}
               {searchActive
-                ? <HitSegments text={identity.primary} kw={searchAppliedKw} active />
+                ? <HighlightText text={identity.primary} keyword={searchAppliedKw} literal active />
                 : <HighlightText text={identity.primary} keyword={keyword} />}
             </Typography.Text>
             <div className="connection-name-meta">
@@ -240,22 +238,16 @@ export function buildConnectionColumnRenderers(
               {identity.secondary ? (
                 <Typography.Text type="secondary" title={identity.secondary} className="connection-cell-text connection-name-region">
                   {searchActive
-                    ? <HitSegments text={identity.secondary} kw={searchAppliedKw} active />
+                    ? <HighlightText text={identity.secondary} keyword={searchAppliedKw} literal active />
                     : <HighlightText text={identity.secondary} keyword={keyword} />}
                 </Typography.Text>
               ) : null}
             </div>
-            <Button
+            <CopyButton
+              label="复制连接名"
               className="connection-name-hover-actions"
-              size="small"
-              type="text"
-              aria-label="复制连接名"
-              title="复制连接名"
-              icon={<CopyOutlined />}
-              onClick={(event) => {
-                event.stopPropagation();
-                void copySafeDetailValue(identity.primary, '连接名');
-              }}
+              stopPropagation
+              onCopy={() => void copySafeDetailValue(identity.primary, '连接名')}
             />
           </div>
         );
@@ -266,10 +258,7 @@ export function buildConnectionColumnRenderers(
       dataIndex: 'healthState',
       // 审计#4：入口挂健康列——「按最近验证排」是健康排查最高频排序诉求，
       // 后端白名单早有 verifiedAt（服务端排序，与 name 列同机制）
-      sorter: true,
-      sortIcon: consoleSortIcon,
-      sortDirections: ['descend', 'ascend', null],
-      showSorterTooltip: { title: sortCycleLabel('健康', 'time') },
+      ...consoleSortColumnProps({ kind: 'time', current: null, label: '健康' }),
       render: (_: string | null, record) => {
         const row = connectionHealthRowPresentation(record);
         // 健康即沉默（机械守卫）：HEALTHY 行渲染 null——主行零状态元素。
@@ -311,7 +300,7 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-health-cell" data-tone={row.tone}>
             <Typography.Text type="secondary" title={row.text} className="connection-cell-text">
-              <HitSegments text={row.text || ''} kw={searchAppliedKw} active={searchActive} />
+              <HighlightText text={row.text || ''} keyword={searchAppliedKw} literal active={searchActive} />
             </Typography.Text>
             {row.action ? (
               <PermissionButton
@@ -345,7 +334,7 @@ export function buildConnectionColumnRenderers(
           <Tooltip title={presentation.description}>
             <span className="connection-credential-tag">
               <SemanticTag tone={credentialStatusTone(presentation.status)}>
-                <HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} />
+                <HighlightText text={presentation.label} keyword={searchAppliedKw} literal active={searchActive} />
               </SemanticTag>
             </span>
           </Tooltip>
@@ -385,19 +374,13 @@ export function buildConnectionColumnRenderers(
                 {addressSummary}
               </Typography.Text>
               {addressCopyable ? (
-                <Tooltip title="复制 Nacos 地址">
-                  <Button
-                    aria-label={`复制 Nacos 地址 ${addressSummary}`}
-                    className="connection-address-copy"
-                    type="text"
-                    icon={<CopyOutlined />}
-                    onClick={(event) => {
-                      // 行点击会打开抽屉，复制钮必须阻断冒泡。
-                      event.stopPropagation();
-                      void copySafeDetailValue(addressSummary, 'Nacos 地址');
-                    }}
-                  />
-                </Tooltip>
+                <CopyButton
+                  label={`复制 Nacos 地址 ${addressSummary}`}
+                  tooltip="复制 Nacos 地址"
+                  className="connection-address-copy"
+                  stopPropagation
+                  onCopy={() => void copySafeDetailValue(addressSummary, 'Nacos 地址')}
+                />
               ) : null}
             </div>
           </div>
@@ -420,18 +403,13 @@ export function buildConnectionColumnRenderers(
                 {namespaceIdentity.primary}
               </Typography.Text>
               {nsCopyable ? (
-                <Tooltip title="复制 Namespace">
-                  <Button
-                    aria-label={`复制 Namespace ${namespaceIdentity.primary}`}
-                    className="connection-address-copy"
-                    type="text"
-                    icon={<CopyOutlined />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void copySafeDetailValue(namespaceIdentity.primary, 'Namespace');
-                    }}
-                  />
-                </Tooltip>
+                <CopyButton
+                  label={`复制 Namespace ${namespaceIdentity.primary}`}
+                  tooltip="复制 Namespace"
+                  className="connection-address-copy"
+                  stopPropagation
+                  onCopy={() => void copySafeDetailValue(namespaceIdentity.primary, 'Namespace')}
+                />
               ) : null}
             </div>
             {namespaceIdentity.secondary ? (
@@ -463,18 +441,13 @@ export function buildConnectionColumnRenderers(
                 {rendered}
               </Typography.Text>
               {copyable ? (
-                <Tooltip title="复制 Data ID">
-                  <Button
-                    aria-label={`复制 Data ID ${rendered}`}
-                    className="connection-address-copy"
-                    type="text"
-                    icon={<CopyOutlined />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void copySafeDetailValue(rendered, 'Data ID');
-                    }}
-                  />
-                </Tooltip>
+                <CopyButton
+                  label={`复制 Data ID ${rendered}`}
+                  tooltip="复制 Data ID"
+                  className="connection-address-copy"
+                  stopPropagation
+                  onCopy={() => void copySafeDetailValue(rendered, 'Data ID')}
+                />
               ) : null}
             </div>
             <Typography.Text type="secondary" title={displayValue(record.configFormat)} className="connection-cell-text">
@@ -514,14 +487,15 @@ export function buildConnectionColumnRenderers(
                     })}`
                     : undefined}
                 >
-                  <PermissionButton
+                  <CopyButton
+                    label="复制首选客户端配置"
                     permission="infra:connection:config"
-                    aria-label="复制首选客户端配置"
+                    bare
                     type="text"
-                    icon={<CopyOutlined />}
+                    stopPropagation
                     loading={secretActionKeyRef.current === `copy:${record.connectionId}:${preferredFormat}`}
                     disabled={copyDisabled}
-                    onClick={() => void copySecret(record, preferredFormat)}
+                    onCopy={() => void copySecret(record, preferredFormat)}
                   />
                 </span>
               </Tooltip>
@@ -596,10 +570,11 @@ export function buildConnectionColumnRenderers(
 }
 
 /**
- * `safeEndpointSummary` 内联到此模块：它只服务「实例坐标」这一格，
- * 留在页面里会让新模块倒挂依赖页面（页面 → 模块 → 页面）。
+ * `safeEndpointSummary`：端点摘要脱敏（scheme 后 authority 带 @ 即判凭据内嵌，
+ * 整串打码）。原在页面与渲染器各一份（2026-12-02 合并）：模块侧为唯一实现并导出，
+ * 页面抽屉/检索文本同吃这一份，避免两处口径漂移。
  */
-function safeEndpointSummary(value: string | null): string {
+export function safeEndpointSummary(value: string | null): string {
   if (!value) {
     return '-';
   }

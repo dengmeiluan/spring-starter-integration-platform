@@ -17,7 +17,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const PORT = Number(process.env.PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 const BASE = `http://127.0.0.1:${PORT}/index.html`;
 const ROUTES = [
   ['connections', '.infrastructure-connections-page'],
@@ -25,7 +27,8 @@ const ROUTES = [
   // 自定义网格表头（无 ant-table）：与 antd 表同一排印/动作/预设色判据
   ['config-center', '.infrastructure-config-center-page, .config-center-page', '.config-center-list-head'],
   ['sources', '.infrastructure-sources-page, .sources-page', '.sources-directory-head'],
-  ['mcp', '.mcp-tools-page', '.mcp-table-audit .is-head'],
+  // 审计表已收编统一引擎（2026-12-02）：排序头锚点改 antd th，旧 .mcp-table-audit/.is-head 已不存在。
+  ['mcp', '.mcp-tools-page', '[data-console-table="mcp|audit"] thead th'],
   ['pipeline', '.pipeline-page'],
   // 2026-11-30：第 7 页补入（平台链接是卡片族，无表格——本项证明「7 路由全覆盖」
   // 且该页确实没有表格面，不是漏掉未测）。
@@ -90,10 +93,12 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
     await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
     await page.waitForTimeout(1200);
     const audit = await page.evaluate(() => {
-      const table = document.querySelector('.mcp-table-audit');
+      // 2026-12-01 收编：审计表走统一表格引擎（data-console-table="mcp|audit"），
+      // 行是 antd 的 tr，不再是 .mcp-table-audit/.mcp-audit-row。
+      const table = document.querySelector('[data-console-table="mcp|audit"]');
       if (!table) return { ready: false };
-      const rows = [...table.querySelectorAll('.mcp-audit-row')];
-      const cells = rows[0] ? [...rows[0].querySelectorAll('[role=cell]')] : [];
+      const rows = [...table.querySelectorAll('tbody tr:not(.ant-table-measure-row)')];
+      const cells = rows[0] ? [...rows[0].querySelectorAll('td')] : [];
       return {
         ready: rows.length > 0,
         maxRowHeight: rows.length ? Math.max(...rows.map((r) => Math.round(r.getBoundingClientRect().height))) : 0,
@@ -116,7 +121,10 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
     await page.getByRole('tab', { name: new RegExp(tabName) }).first().click().catch(() => {});
     await page.waitForTimeout(1200);
     const panel = await page.evaluate(() => {
-      const head = document.querySelector('.mcp-card .mcp-table-row.is-head, .mcp-key-grid.mcp-table-row.is-head');
+      // 2026-12-01 收编：密钥台账与工具表都走统一引擎，表头是 antd th
+      const head = document.querySelector('[data-console-table="mcp|keys"] thead th')
+        || document.querySelector('[data-console-table="mcp|actions"] thead th')
+        || null;
       if (!head) return { ready: false };
       const cs = getComputedStyle(head);
       const preset = [...document.querySelectorAll('.mcp-tools-page .ant-tag')]
@@ -148,7 +156,7 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
     const sorted = [...document.querySelectorAll('.ant-table-thead th[aria-sort="ascending"], .ant-table-thead th[aria-sort="descending"]')];
     const carets = document.querySelectorAll('.console-sort-caret').length;
     const sortable = document.querySelectorAll('.ant-table-thead .ant-table-column-has-sorters').length;
-    const tableButtons = [...document.querySelectorAll('tbody button, .mcp-table-row button, .config-center-list-row button')]
+    const tableButtons = [...document.querySelectorAll('tbody button')]
       .map((b) => Math.round(b.getBoundingClientRect().height))
       .filter((h) => h > 0);
     const presetTags = [...document.querySelectorAll('.ant-tag')]
@@ -177,6 +185,33 @@ for (const [route, readySel, customHeadSel] of ROUTES) {
   }
   record(`${route}.rowActionHeight`, state.maxButton <= 30, `max=${state.maxButton}`);
   record(`${route}.presetTags`, state.presetTags === 0, `preset=${state.presetTags}`);
+
+  if (route === 'config-center') {
+    // 2026-12-03：表内查找命中行必须真的染色。引擎对所有表注入 find-hit* 行类，
+    // 但底色曾只写在连接/资源两页，配置中心迁移后类在、样式不在（命中无反馈）。
+    // 色值现由 polish.css 的 --console-find-hit-* 单点提供，此处做真实浏览器证明。
+    const probe = await page.evaluate(() => {
+      const row = document.querySelector('[data-console-table="config|list"] .config-center-data-row');
+      const token = (row?.innerText || '').split(/[\s·/]+/).find((part) => /^[\w.-]{4,}$/.test(part)) || '';
+      return { ready: Boolean(row), token };
+    });
+    if (probe.ready && probe.token) {
+      await page.keyboard.press('Control+f');
+      await page.waitForTimeout(400);
+      await page.locator('input[placeholder*="在表内查找"]').first().fill(probe.token);
+      await page.waitForTimeout(800);
+      const tint = await page.evaluate(() => {
+        const hit = document.querySelector('[data-console-table="config|list"] .ant-table-row.find-hit, [data-console-table="config|list"] .ant-table-row.find-hit-current');
+        const td = hit?.querySelector('td:not(.ant-table-selection-column)');
+        return { hit: Boolean(hit), bg: td ? getComputedStyle(td).backgroundColor : '' };
+      });
+      record('config-center.findHitPaints', tint.hit && tint.bg !== '' && tint.bg !== 'rgba(0, 0, 0, 0)',
+        `hit=${tint.hit} bg=${tint.bg}`);
+      await page.keyboard.press('Escape');
+    } else {
+      record('config-center.findHitPaints', false, '无数据行可测');
+    }
+  }
 }
 
 // 抽屉场景：资源详情 → 元信息 → 子表（ChildTable）表头/手柄/排序 caret（契约之外的渲染证据）
@@ -306,6 +341,47 @@ record('drawer.scanStates.head', scan.ready && compactHeadVerdict(scan.header), 
 record('drawer.scanStates.grip', scan.ready && scan.grip === true, `grip=${scan.grip}`);
 record('drawer.scanStates.rowActionHeight', scan.ready && scan.maxButton <= 30, `max=${scan.maxButton}`);
 record('drawer.scanStates.presetTags', scan.ready && scan.preset === 0, `preset=${scan.preset}`);
+
+// 2026-12-01 补：扫描状态子表的**全量契约断言**（用户最初截图就在这里——表头可选中、
+// caret 常显、手柄点不中）。此前只断言了 head/grip 存在与两个高度，没有覆盖
+// 禁选/手柄整列/贴右缘/可点中/预设色/行内动作。这里补齐（与前段共用同一页签上下文）。
+const scanFull = await page.evaluate(() => {
+  const body = document.querySelector('.infra-resource-drawer .ant-drawer-body');
+  const el = body?.querySelector('[data-console-table="resources|scan-states"]');
+  if (!el) return null;
+  const ths = [...el.querySelectorAll('thead th')].filter((th) => th.getBoundingClientRect().width > 0);
+  const head = ths[0] ?? null;
+  const grip = head?.querySelector('.ant-col-resize-grip') ?? null;
+  const gr = grip ? grip.getBoundingClientRect() : null;
+  const tr = head ? head.getBoundingClientRect() : null;
+  const idle = el.querySelector('.console-sort-caret .anticon');
+  return {
+    headCount: ths.length,
+    userSelect: head ? getComputedStyle(head).userSelect : null,
+    gripFullHeight: gr && tr ? gr.height >= tr.height - 2 : false,
+    gripAtRight: gr && tr ? Math.abs(gr.right - tr.right) <= 1 : false,
+    // 手柄内部还有子 span（ant-col-resize-grip 下包一层视觉条），严格 === 会假红；
+    // 用 contains 判「点进去落在手柄里」，这才是「可拖」的语义。
+    gripHit: grip && gr ? (() => { const at = document.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2); return Boolean(at && (at === grip || grip.contains(at))); })() : false,
+    carets: el.querySelectorAll('.console-sort-caret').length,
+    idleCaretOpacity: idle ? getComputedStyle(idle).opacity : null,
+    gripRect: gr ? { x: Math.round(gr.x), y: Math.round(gr.y), w: Math.round(gr.width), h: Math.round(gr.height) } : null,
+    gripHitDetail: (() => {
+      if (!grip || !gr) return null;
+      const at = document.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2);
+      return at ? { tag: at.tagName, cls: String(at.className || '').slice(0, 60), inGrip: at === grip || grip.contains(at) } : null;
+    })(),
+  };
+});
+if (scanFull) {
+  record('drawer.scanStates2.headerSelectGuard', scanFull.userSelect === 'none', `userSelect=${scanFull.userSelect}`);
+  record('drawer.scanStates2.gripFullHeight', scanFull.gripFullHeight === true, 'grip 应整列高度');
+  record('drawer.scanStates2.gripAtRight', scanFull.gripAtRight === true, 'grip 应贴列右缘');
+  record('drawer.scanStates2.gripHit', scanFull.gripHit === true, `grip 应可点击 — hit=${JSON.stringify(scanFull.gripHitDetail)} rect=${JSON.stringify(scanFull.gripRect)}`);
+  record('drawer.scanStates2.idleCaretQuiet', scanFull.carets === 0 || scanFull.idleCaretOpacity === '0', `carets=${scanFull.carets} opacity=${scanFull.idleCaretOpacity}`);
+} else {
+  record('drawer.scanStates2.tables', false, '扫描状态页签下没有 resources|scan-states 子表');
+}
 
 // 「配置定义」Tab：深链 res-005（预览数据里的 KAFKA TOPIC，definitionKind=TOPIC_CONFIG）
 await page.goto(`${BASE}?resourceKey=res-005#/resource-locator`, { waitUntil: 'domcontentloaded' });

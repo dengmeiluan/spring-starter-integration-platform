@@ -25,6 +25,24 @@ export function formatDateTime(value: string | null | undefined): string {
 }
 
 /**
+ * 绝对时间（分钟精度，本地）：摘要/单元格里的紧凑时刻（无秒）。
+ * 2026-12-02 收编：resourceLocatorView 曾自持一份 Intl.DateTimeFormat 版本。
+ */
+export function formatDateTimeMinute(value: string | null | undefined): string {
+  if (!value) {
+    return '-';
+  }
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return '-';
+  }
+  const date = new Date(parsed);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
  * 相对时间：排障第一问是「这条多久没见了」，绝对时间降级为 Tooltip。
  * now 参数供测试注入；value 在未来（时钟偏移）时如实回退绝对日期，不猜「刚刚」。
  */
@@ -105,6 +123,51 @@ export function formatRelativeFromEpoch(epochMillis: number, now = Date.now()): 
   if (diffMs < day) return `${Math.floor(diffMs / hour)} 小时前`;
   if (diffMs < 30 * day) return `${Math.floor(diffMs / day)} 天前`;
   return formatEpochMillis(epochMillis);
+}
+
+/**
+ * 导出文件名的日期戳（`YYYY-MM-DD`）。四处导出（配置中心/连接/资源定位/分组对比）
+ * 各自手写 `toISOString().slice(0,10)`——UTC 口径，跨时区导出会把「今天」写成昨天。
+ * 这里统一成本地时区日期：导出动作发生在用户本地，「今天的导出」应按本地日历算。
+ */
+export function exportDateStamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** UTC 日（`YYYY-MM-DD`）：只给数据面**明确以 UTC 聚合**的日桶/小时桶用，别当通用日期。 */
+export function utcDay(epochMillis: number): string {
+  return new Date(epochMillis).toISOString().slice(0, 10);
+}
+
+/** UTC 时分（`HH:mm`）：同上，仅用于标注「该桶是 UTC 小时」的场景。 */
+export function utcHourMinute(epochMillis: number): string {
+  return new Date(epochMillis).toISOString().slice(11, 16);
+}
+
+/** UTC 完整时间（`YYYY-MM-DD HH:mm:ss`）：仅供**明确标注 UTC** 的头部注释/归档用。 */
+export function formatUtcDateTime(value: Date | number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return '-';
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '-';
+  }
+  return date.toISOString().replace('T', ' ').slice(0, 19);
+}
+
+/** 本地墙上时钟（`HH:mm:ss`）：给「抓取时刻/快照时刻」这类有时间无日期的标注用。 */
+export function formatClock(epochMillis: number | null | undefined): string {
+  if (epochMillis === null || epochMillis === undefined || !Number.isFinite(epochMillis)) {
+    return '-';
+  }
+  const date = new Date(epochMillis);
+  if (Number.isNaN(date.getTime())) {
+    return '-';
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 /** 短日期（当年省年份）：`MM-DD HH:mm` / `YYYY-MM-DD HH:mm`。 */

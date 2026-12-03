@@ -164,9 +164,11 @@ test('契约：非法 JSON 在树态下强制降级回文本态 + 明示提示',
 test('契约：值三态色与文本态同源令牌；复制仍是 displayed.content 原文', () => {
   assert.match(drawer, /'var\(--infra-code-type\)'/, '布尔色必须走 var(--infra-code-type)');
   assert.match(drawer, /'var\(--infra-code-string\)'/, '数字色必须走 var(--infra-code-string)');
+  // 2026-12-02 复制回执单源：通道从 copyWithManualFallback 升到 copyWithToast，
+  // 复制的仍是 displayed.content 原文（树态复制=原始文本，不因视图变化）。
   assert.match(
     drawer,
-    /copyWithManualFallback\(displayed\.content, displayed\.dataId\)/,
+    /copyWithToast\(displayed\.content, displayed\.dataId\)/,
     '复制全文必须仍是 displayed.content 原文——树态复制=原始文本，不因视图变化',
   );
 });

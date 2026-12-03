@@ -12,15 +12,13 @@
 // 自定义事件不引状态库依赖、天然跨代码分包。事件名 infra-notify 是公开契约，
 // 不得改动。Esc 不抢：本组件不监听任何键盘事件、不 preventDefault。
 import { useEffect, useReducer } from 'react';
+import { NOTICE_EVENT, type NoticeTone, type NotifyOptions } from './notice';
 
-export type NoticeTone = 'info' | 'success' | 'warning';
-
-/** notify 的可选项：语气色 / 附带动作按钮 / 停留时长。 */
-export interface NotifyOptions {
-  tone?: NoticeTone;
-  action?: { label: string; onAction: () => void };
-  durationMs?: number;
-}
+// 纯逻辑部分（类型 + 事件名 + notify）已于 2026-12-02 拆到 ./notice.ts，使 utils/*.ts
+// 也能引用同一入口（此前 .tsx 屏障导致复制文案在各页分叉）。此处 re-export 保持既有
+// `from '../components/NoticeHost'` 的 21 个 import 方不动。
+export { notify, NOTICE_EVENT } from './notice';
+export type { NoticeTone, NotifyOptions } from './notice';
 
 /** 一条已入队通知（id 由 NoticeHost 监听器分配，reducer 因此保持纯函数）。 */
 export interface NoticeItem {
@@ -33,7 +31,6 @@ export interface NoticeItem {
 /** 两类事件：入队 / 消失。动作点击与超时移除共用 dismiss——语义都是「这条走了」。 */
 export type NoticeEvent = { type: 'push'; item: NoticeItem } | { type: 'dismiss'; id: number };
 
-const NOTICE_EVENT = 'infra-notify';
 const NOTICE_CAP = 3;
 const DEFAULT_DURATION_MS = 2600;
 const ACTION_DURATION_MS = 5200;
@@ -54,13 +51,6 @@ export function noticeReducer(state: NoticeItem[], event: NoticeEvent): NoticeIt
     default:
       return state;
   }
-}
-
-/** 单源通知入口：任意模块调用，由 ConsoleApp 挂载的 <NoticeHost /> 渲染。 */
-export function notify(text: string, opts?: NotifyOptions): void {
-  window.dispatchEvent(new CustomEvent<NotifyOptions & { text: string }>(NOTICE_EVENT, {
-    detail: { text, tone: opts?.tone, action: opts?.action, durationMs: opts?.durationMs },
-  }));
 }
 
 /** 语气色只走语义令牌：亮暗主题靠 data-theme 翻转变量，内联样式同样生效。 */

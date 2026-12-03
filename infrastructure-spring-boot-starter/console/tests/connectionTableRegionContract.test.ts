@@ -34,10 +34,14 @@ test('componentSize="small" 只包 Table，不扩到区域容器', () => {
   assert.ok(regionAt < providerAt, 'ConfigProvider 域不得覆盖 region 容器——会联动筛选行 Select/Input');
 });
 
-test('分页器是 Table 的兄弟节点，且在区域 flex 末尾', () => {
-  const tableClose = source.indexOf('</ConfigProvider>');
-  const pagerAt = source.indexOf('className="connection-table-pager"');
-  assert.ok(pagerAt > tableClose, '分页器必须在 Table 之外（独立分页器契约）');
+test('分页条经统一引擎渲染，并保留区域样式类', () => {
+  // 2026-12-02 收编：分页条由统一表格引擎渲染（在 ConnectionsTable 内部），
+  // 区域壳只把分页对象作为属性传入；位置性样式经 className 透传，
+  // 仍受 .connection-table-pager 约束。旧的「表外独立分页器」契约随之退役。
+  const tableAt = source.indexOf('<ConnectionsTable');
+  const paginationAt = source.indexOf('pagination={{');
+  assert.ok(paginationAt > tableAt, '分页对象必须作为 ConnectionsTable 的属性传入');
+  assert.match(source, /className: 'connection-table-pager'/);
 });
 
 test('右键菜单由调用方 preventDefault 后传入坐标', () => {
@@ -58,9 +62,9 @@ test('换页长：显式传参重载 + 写 localStorage + 清 URL page 参数', 
 });
 
 test('换页长与换页是两个分支，不互相吞并', () => {
-  // 2026-11-26：分页控件收敛到共享 ConsolePager；onChange 的缩进随组件属性变化，
-  // 判据按「分支内容」而不按固定列数匹配。
-  const handler = /onChange=\{\(page, nextPageSize\) => \{([\s\S]*?)\n\s{8}\}\}/.exec(source);
+  // 2026-12-02：分页条由统一引擎的 pagination 通路渲染；onChange 由 JSX 属性
+  // 变为对象字段，判据按「分支内容」而不按语法形态匹配。
+  const handler = /onChange: \(page, nextPageSize\) => \{([\s\S]*?)\n\s{12}\},/.exec(source);
   assert.ok(handler, '找不到分页 onChange 处理器');
   assert.match(handler[1], /if \(nextPageSize !== table\.pageSize\)/);
   assert.match(handler[1], /table\.onPageChange\(page\)/);
@@ -75,9 +79,16 @@ test('R32 表内查找语料含人话标签（健康判定+产品标签），中
 });
 
 test('R54 换页长写回 URL size 参数(修「换页长后刷新丢页长」)', () => {
-  // 空转实现曾让 URL 永远不带 size——刷新/分享回落默认页长
-  assert.match(source, /params\.set\('size', String\(size\)\)/, '非默认页长必须写 size 进 URL');
-  assert.match(source, /if \(size === 20\)/, '默认页长保持 URL 干净(与页面版同语义)');
+  // 空转实现曾让 URL 永远不带 size——刷新/分享回落默认页长。
+  // 2026-12-02：实现与默认页长常量并入 features/connections/connectionPager（单一来源），
+  // 区域壳只 import；行为断言在 connectionPagerSingleton 契约里实测。
+  assert.match(source, /import \{ withPageSizeParam \} from '\.\/connectionPager'/, '区域壳未消费单源实现');
+  const pager = stripComments(readFileSync(
+    new URL('../src/features/connections/connectionPager.ts', import.meta.url),
+    'utf8',
+  ));
+  assert.match(pager, /params\.set\('size', String\(size\)\)/, '非默认页长必须写 size 进 URL');
+  assert.match(pager, /if \(size === CONNECTION_DEFAULT_PAGE_SIZE\)/, '默认页长保持 URL 干净');
 });
 
 test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-tool=infra_connections', () => {

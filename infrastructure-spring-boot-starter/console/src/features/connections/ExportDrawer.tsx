@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import EmptyState from '../../components/EmptyState';
-import { Alert, Button, Drawer, Space, Typography, Skeleton } from 'antd';
+import { Alert, Button, Drawer, Space, Typography } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
@@ -20,6 +22,8 @@ import { connectionProductLabel } from './connectionsView.ts';
 import { connectionSourceCoordinate } from './connectionsView.ts';
 import { localDebugProviderStrategyDescription } from './connectionLocalDebugPlan.ts';
 import SemanticTag from '../../components/SemanticTag';
+import { CopyButton } from '../../components/CopyButton';
+import { copyWithToast } from '../../utils/manualCopy';
 import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
 // 2026-11-22 波14 W-A5：DDL 预览 420px 固定高的「展开」偏好 hook
 import { useExpandedPreference } from './expandedPreference.ts';
@@ -472,23 +476,26 @@ export function ExportDrawer(props: ExportDrawerProps) {
             description="确认令牌短时有效且仅可使用一次；不会导出生产写权限或权限未知账号。"
           />
         ) : null}
-        <Typography.Text code copyable>
-          审计回执：{preflight.auditReceiptId}
-        </Typography.Text>
+        {/* 2026-12-03 复制通道收编：antd 自带 copyable 在产线 HTTP iframe（非安全上下文）
+            下 navigator.clipboard 不存在，点了静默无操作——改走全站 manualCopy 兜底链。 */}
+        <Space size={6} wrap>
+          <Typography.Text code>审计回执：{preflight.auditReceiptId}</Typography.Text>
+          <CopyButton
+            label={`复制审计回执 ${preflight.auditReceiptId}`}
+            tooltip="复制审计回执"
+            onCopy={() => void copyWithToast(preflight.auditReceiptId, '审计回执')}
+          />
+        </Space>
       </div>
     ) : preflightError ? (
-      <Alert
-        type="error"
-        showIcon
+      <LoadFailureAlert
         title="预检生成失败"
         description="实时通道往返失败（超时或连接断开）——不是选择有问题。可原地重试，或返回调整后再试。"
-        action={runPreflight ? (
-          <Button size="small" onClick={() => void runPreflight()}>重试</Button>
-        ) : undefined}
+        onRetry={runPreflight ? () => void runPreflight() : undefined}
       />
     ) : (
       <div className="connection-preflight-loading" aria-label="导出预检加载中">
-        <Skeleton active title={false} paragraph={{ rows: 6 }} />
+        <PanelSkeleton rows={6} />
         <Typography.Text type="secondary">正在按当前选择生成预检…</Typography.Text>
       </div>
     )}

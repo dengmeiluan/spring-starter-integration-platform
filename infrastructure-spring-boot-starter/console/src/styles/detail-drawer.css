@@ -668,13 +668,20 @@
   justify-content: space-between;
   gap: 8px;
 }
+/* 折叠头布局在 FoldSection（.infra-fold-summary）；这里只留分节身份装饰，
+   右端 note 由内层 .infra-panel-section-head-inner 两端分布（caret 是 summary::before，
+   不能再让 summary 自身 space-between，否则标题会被挤到中间）。 */
 .infra-panel-section-head {
+  padding-left: 8px;
+  border-left: 2px solid var(--qh-primary);
+}
+.infra-panel-section-head-inner {
+  flex: 1 1 auto;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding-left: 8px;
-  border-left: 2px solid var(--qh-primary);
+  min-width: 0;
 }
 .infra-panel-note { font-size: var(--infra-font-size-group); }
 .infra-panel-kv .ant-descriptions-item { padding-bottom: 4px; }

@@ -16,7 +16,9 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const CANDIDATES = [
   process.env.CHROME_PATH,

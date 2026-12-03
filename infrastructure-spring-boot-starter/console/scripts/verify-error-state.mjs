@@ -85,7 +85,7 @@ function installFailureLayer(theme) {
           const Base = window.XMLHttpRequest;
           class FailXhr extends Base {
             open(method, url, ...rest) {
-              this.__isApi = typeof url === 'string' && url.indexOf('/quotehub/api/') >= 0;
+              this.__isApi = typeof url === 'string' && (url.indexOf('/quotehub/api/') >= 0 || url.indexOf('/quotehub/infra/api/') >= 0);
               return super.open(method, url, ...rest);
             }
             send(body) {

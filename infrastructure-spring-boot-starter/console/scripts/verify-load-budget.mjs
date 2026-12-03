@@ -7,11 +7,12 @@
  * 前置：npm run build && npm run preview（8899）；Chrome --remote-debugging-port=9333。
  * 用法：node scripts/verify-load-budget.mjs
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { rowsConsistent } from './predicates.mjs';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const BASE = process.env.LOAD_BUDGET_URL || 'http://127.0.0.1:8899/index.html';
+const BASE = process.env.LOAD_BUDGET_URL || previewBase();
 const BUDGET_MS = Number(process.env.LOAD_BUDGET_MS || 2000);
 const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
 
@@ -32,7 +33,7 @@ const READY_SIGNALS = {
     || !!document.querySelector('.page-panel .ant-empty')`,
   sources: `document.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
-  'config-center': `document.querySelectorAll('.config-center-row, .config-center-row-wrap').length > 0
+  'config-center': `document.querySelectorAll('.config-center-data-row, .config-center-row-wrap').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
   mcp: `document.querySelectorAll('.mcp-kpi-row, .mcp-card, .mcp-stage-body').length > 0`,
 };
@@ -236,9 +237,9 @@ console.log('\n=== 关键交互 ===');
   record('资源行 → 详情抽屉内容', elapsed);
 
   await send('Page.navigate', { url: `${BASE}?budget=${Date.now()}#/config-center` });
-  await waitFor(`!!document.querySelector('.config-center-row')`);
+  await waitFor(`!!document.querySelector('.config-center-data-row')`);
   started = Date.now();
-  await evalJs(`document.querySelector('.config-center-row')?.click()`);
+  await evalJs(`document.querySelector('.config-center-data-row')?.click()`);
   elapsed = await waitFor(`(() => { const d=document.querySelector('.ant-drawer-open'); return !!d && (d.innerText||'').trim().length > 80 && !d.querySelector('.ant-spin-spinning'); })()`);
   record('配置行 → 原文抽屉内容', elapsed);
 
@@ -265,7 +266,7 @@ console.log('\n=== 关键交互 ===');
 
   // 配置：行内「与环境对比」是第二个真实数据面（diff 端点），不是纯前端拼装。
   await send('Page.navigate', { url: `${BASE}?budget=${Date.now()}#/config-center` });
-  await waitFor(`!!document.querySelector('.config-center-row')`);
+  await waitFor(`!!document.querySelector('.config-center-data-row')`);
   started = Date.now();
   const diffClicked = await clickText('与环境对比');
   elapsed = diffClicked ? await waitFor(waitDrawer) : null;
@@ -338,7 +339,7 @@ console.log('\n=== 关键交互 ===');
     return true;
   })()`);
   let elapsed = await waitFor(`(() => {
-    const cards = document.querySelectorAll('.connection-instance-card');
+    const cards = document.querySelectorAll('[data-console-table="connections|instances"] tbody tr:not(.ant-table-measure-row)');
     if (cards.length === 0) return false;
     const body = (cards[0].innerText || '').trim();
     return body.length > 10 && !document.querySelector('.connection-instances-bar .ant-spin-spinning');
@@ -346,9 +347,9 @@ console.log('\n=== 关键交互 ===');
   record('连接中心 → 实例聚合视图', elapsed);
 
   const expandStart = Date.now();
-  await evalJs(`document.querySelector('.connection-instance-head')?.click()`);
+  await evalJs(`document.querySelector('[data-console-table="connections|instances"] .ant-table-row-expand-icon')?.click()`);
   elapsed = await waitFor(`document.querySelectorAll('.connection-instance-child').length > 0`);
-  record('实例卡 → 展开附属配置', elapsed);
+  record('实例行 → 展开附属配置', elapsed);
 
   await evalJs(`(() => {
     const btn = [...document.querySelectorAll('.connection-instance-child-actions button')]

@@ -21,7 +21,9 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const HOST = process.env.CDP_HOST || '127.0.0.1';
-const PORT = Number(process.env.PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 const BASE = `http://${HOST}:${PORT}/index.html`;
 
 /* ── 判据（纯函数，--self-test 用坏样本证明它真的会红） ─────────────────── */
@@ -122,11 +124,12 @@ const PAGE_CONTRACT = {
     panel: '.pipeline-page',
     scroller: '.infra-list-region .ant-table-content',
     stickyTh: '.infra-list-region .ant-table-thead th',
-    pager: '.infra-list-pager .console-pager',
+    pager: '.pipeline-page .console-pager',
   },
   'config-center': {
     panel: '.infrastructure-config-center-page',
-    scroller: '.config-center-list',
+    // 2026-12-01 收编统一引擎后主列表是 antd 表（config|list），内滚容器为表体。
+    scroller: '[data-console-table="config|list"] .ant-table-body',
     stickyTh: null,
     pager: null,
   },

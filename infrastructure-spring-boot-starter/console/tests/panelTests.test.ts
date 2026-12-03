@@ -117,7 +117,7 @@ test('child table wires resize handles on both branches with controlled width', 
   // 统一组件内：data-resizable 列序锚 + 右侧让位 + 可见手柄 + 键盘调宽
   const tableKit = normalized(readFileSync(
     new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
-  for (const needle of ["'data-resizable': widthKey", 'beginTableColumnResize(', 'beginHeaderDragResize(', 'yieldedRowWidths(', 'createHeaderResizeCell(']) {
+  for (const needle of ["'data-resizable': widthKey", 'beginTableColumnResize(', 'beginHeaderDragResize(', 'yieldedPanelWidths(', 'createHeaderResizeCell(']) {
     assert.ok(tableKit.includes(needle), `ConsoleTable 缺 ${needle}`);
   }
   assert.ok(tableKit.includes('onReset: (key) => resetWidth(key)'));
@@ -187,8 +187,9 @@ test('panel renderer exposes onCopy and guards placeholder values', () => {
 
 test('resource page injects copySafeIdentifier into panels', () => {
   assert.ok(pageSource.includes('onCopy={copySafeIdentifier}'));
-  // 216 批：copiedPreview 直用改为 copiedToastText 统一出口（unverified 自救指引）
-  assert.ok(pageSource.includes("import { copyWithManualFallback, copiedToastText } from '../utils/manualCopy'"));
+  // 2026-12-02：回执统一出口再收敛——copySafeIdentifier 直接委托 copyWithToast
+  // （空值守卫 + 内容摘要 + unverified 自救），页面只 import 单源一个名字。
+  assert.ok(pageSource.includes("import { copyWithToast } from '../utils/manualCopy'"));
 });
 
 test('copyable hover affordance exists in panel css', () => {
@@ -579,16 +580,20 @@ test('2026-11-19 WARN/ERROR 状态圆点（色盲冗余）：两消费点值前�
   assert.ok(src.includes('function StateDot('));
   assert.equal(src.split('<StateDot state={entry.state} />').length - 1, 1, 'KV 值缺状态圆点');
   assert.equal(src.split('<StateDot state={metric.state} />').length - 1, 1, 'metric 值缺状态圆点');
-  // 类名动态拼接（四色族：基础=灰，ok/warn/err 修饰类——后续批其他页消费同族）
-  assert.ok(src.includes('`infra-dot infra-dot-${tone}`'));
+  // 类名拼装/渲染统一在共享件（components/infraDot + components/StatusDot），
+  // StateDot 只保留 state→tone 映射（2026-12-02 单源）。
+  assert.ok(src.includes('<StatusDot tone={tone} />'));
+  const dotModule = readFileSync(new URL('../src/components/infraDot.ts', import.meta.url), 'utf8');
+  assert.ok(dotModule.includes('return modifier ? `infra-dot infra-dot-${modifier}` : \'infra-dot\';'));
   // OK/NEUTRAL 不画（与 stateType 同口径：全绿一屏反而没有层级）
   assert.ok(src.includes("const tone = state ? STATE_DOT_TONE[state] : undefined;"));
   assert.ok(src.includes('if (!tone) {'));
   // CSS：通用状态圆点住共享切片 polish.css（266 架构裁决：跨页件不住单页切片），
   // 四色映射 ok=success / warn=warning / err=error / 基础=grey(tertiary)
   const polish = readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8');
+  // 2026-12-03 边界并入共享块（原 .infra-dot,.mcp-dot 合并规则随 mcp-dot 退役）。
   assert.ok(polish.includes(
-    '.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); }'));
+    '.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); border: 1px solid var(--qh-border-secondary); }'));
   assert.ok(polish.includes('.infra-dot-ok { background: var(--qh-success); }'));
   assert.ok(polish.includes('.infra-dot-warn { background: var(--qh-warning); }'));
   assert.ok(polish.includes('.infra-dot-err { background: var(--qh-error); }'));

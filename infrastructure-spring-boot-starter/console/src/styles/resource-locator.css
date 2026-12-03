@@ -486,22 +486,12 @@
   overflow-y: auto;
 }
 
-/* 2026-11-20 W3：资源面板分节折叠头（details/summary）——默认展开，收起记忆到
-   infra.locator.sectionsCollapsed.v1；原生 summary 键盘可达，箭头随开合转向。 */
-.infra-panel-section-fold > summary {
-  cursor: pointer;
-  list-style: none;
-}
-.infra-panel-section-fold > summary::-webkit-details-marker {
-  display: none;
-}
+/* 2026-12-02 折叠块单源：折叠头（光标/指示符/focus）收进 FoldSection（polish.css
+   .infra-fold*）；收起记忆仍在 infra.locator.sectionsCollapsed.v1。 */
 .infra-panel-fold-title {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.infra-panel-section-fold:not([open]) .infra-panel-fold-caret {
-  transform: rotate(-90deg);
 }
 
 /* 2026-11-22 V21：「负责人 / 备注」分节的 inline 编辑小形态——两字段纵排
@@ -633,9 +623,10 @@
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, var(--qh-card-bg)); }
 [data-theme='dark'] .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 12%, var(--qh-card-bg)); }
 /* R5 表内查找命中行（2026-11-19）：连接中心 find-hit 同款类名/同款 --row-bg 变量落点；
-   混色基用 card-bg（非 transparent）——本表固定列有「不透明约束」，选中态同款纪律。 */
-.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, var(--qh-card-bg)); }
-.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: color-mix(in srgb, var(--qh-primary) 18%, var(--qh-card-bg)); }
+   混色基用 card-bg（非 transparent）——本表固定列有「不透明约束」，选中态同款纪律。
+   色值引用引擎令牌 --console-find-hit-*，全站只此一处定义（polish.css）。 */
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: var(--console-find-hit-bg); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: var(--console-find-hit-current-bg); }
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row > td {
   background-color: var(--row-bg);
 }

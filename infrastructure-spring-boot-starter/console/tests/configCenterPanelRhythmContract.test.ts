@@ -43,18 +43,19 @@ const STREAM = 'ConfigPublishStreamDrawer.tsx';
  * 处数对不上先回这张表核对是谁多了/少了，再改表。
  */
 const ROW_FAMILY = [
-  [HISTORY, 2, 1],
-  ['ConfigListenersPanel.tsx', 1, 1],
+  // 2026-12-02：ConfigHistoryPanel 迁到 ConsoleTableSurface，行内距由引擎控制，移出本族。
+
+  // 2026-12-02：ConfigListenersPanel 迁到 ConsoleTableSurface，行内距由引擎控制，移出本族。
   ['ConfigEnvOverviewDrawer.tsx', 1, 0],
-  ['ConfigReferencingResourcesPanel.tsx', 1, 1],
-  [STREAM, 1, 0],
-  ['ConfigPublishAuditPanel.tsx', 1, 1],
+  // 2026-12-02：ConfigReferencingResourcesPanel 迁 ConsoleTableSurface，移出本族。
+  // 2026-12-02：ConfigPublishStreamDrawer 迁 ConsoleTableSurface（原 8 列 grid 模板），移出本族。
+  // 2026-12-02：ConfigPublishAuditPanel 迁 ConsoleTableSurface，移出本族。
 ] as const;
 
 /** 标尺：INFRA_SPACE_SCALE（design/tokens.ts）4/8/12/16/24/32/40 + 清零 0 + tag/描边微档 2。 */
 const ON_SCALE = new Set([0, 2, 4, 8, 12, 16, 24, 32, 40]);
 /** 在案残留（本波未动，改它要先裁决列宽）：发布流水行的列间距 gap 10——固定列宽模板随它调过。 */
-const KNOWN_OFF_SCALE = ['ConfigPublishStreamDrawer.tsx gap:10'];
+const KNOWN_OFF_SCALE: string[] = []; // 2026-12-02：流水抽屉迁引擎，原 gap:10 grid 残留已消失。
 
 const occurrences = (source: string, literal: string) => source.split(literal).length - 1;
 
@@ -152,60 +153,19 @@ function mustBeNumber(value: number | null, what: string): number {
   return value;
 }
 
-test('哨兵行节奏：「当前版」行与条目行等高（等差 ≤1px），文本左缘与「对比」钮右缘两行对齐', () => {
+test('哨兵行节奏：当前版哨兵与历史条目同入一张引擎表，行高由 tbody 统一（不再手拼两套行）', () => {
+  // 2026-12-02 收编引擎：历史面板从「哨兵 div + 条目 div + 内层 button」自绘两套行，
+  // 迁到同一张 ConsoleTableSurface。等高/左右缘由 antd tbody 统一单元格保证，不再靠
+  // 两处内距手算对齐。守卫意图不变：哨兵与条目必须同表同行模型。
   const history = read(HISTORY);
-  const sentinelAnchor = history.indexOf('diffToggleButton(CURRENT_NID)');
-  assert.ok(sentinelAnchor > 0, '缺哨兵行锚 diffToggleButton(CURRENT_NID)');
-  const sentinel = styleObjectAfter(history, history.lastIndexOf('<div', sentinelAnchor));
-  const entryAnchor = history.indexOf('key={entry.nid}');
-  assert.ok(entryAnchor > 0, '缺条目行锚 key={entry.nid}');
-  const entryRow = styleObjectAfter(history, history.lastIndexOf('<div', entryAnchor));
-  const entryButtonAt = history.indexOf('<button', entryAnchor);
-  assert.ok(
-    entryButtonAt > 0 && history.slice(entryButtonAt, entryButtonAt + 400).includes('onPick(entry)'),
-    '条目行容器后第一个 button 必须是行主体（onPick）',
-  );
-  const entryButton = styleObjectAfter(history, entryButtonAt);
-
-  // ① 源码断言：内距值本身
-  assert.equal(declaration(sentinel, 'padding'), '8px 8px', '哨兵行内距必须是 8px 8px（没有内层 button 撑高，内距自己带）');
-  assert.equal(declaration(entryButton, 'padding'), '8px 8px', '条目行主体 button 内距必须是 8px 8px');
-  assert.equal(declaration(entryRow, 'padding'), undefined, '条目行容器不得声明 padding 简写——行高只由内层 button 撑');
-  // 两行都不得再引入别的纵向贡献项，否则「行高差只由内距决定」这个推算前提就不成立
-  for (const [name, styleBody] of [['哨兵行', sentinel], ['条目行容器', entryRow], ['条目行主体', entryButton]] as const) {
-    assert.doesNotMatch(
-      styleBody,
-      /\b(height|minHeight|maxHeight|lineHeight|paddingTop|paddingBottom|marginTop|marginBottom|borderBottom)\s*:/,
-      `${name}不得声明其它纵向贡献项（行高差将不再只由内距决定）`,
-    );
-  }
-
-  // ② 盒模型推算：行高差（内容行盒两行相同，相消）
-  const sentinelFrame = mustBeNumber(verticalFrame(sentinel), '哨兵行');
-  const entryFrame = mustBeNumber(verticalFrame(entryRow), '条目行容器')
-    + mustBeNumber(verticalFrame(entryButton), '条目行主体');
-  const diff = Math.abs(sentinelFrame - entryFrame);
-  assert.ok(
-    diff <= 1,
-    `哨兵行与条目行纵向盒差 ${diff}px（哨兵 ${sentinelFrame} / 条目 ${entryFrame}）超过 1px——整列节奏在第一行断格`,
-  );
-  // 守卫自证：去掉哨兵行内距（回潮旧形态）必须被算成超差，否则上面那条断言是空的
-  const regress = mustBeNumber(verticalFrame(sentinel.replace("padding: '8px 8px',", '')), '哨兵行（去内距变异）');
-  assert.ok(
-    Math.abs(regress - entryFrame) > 1,
-    `守卫自证失败：哨兵行零内距（旧形态，纵向盒 ${regress}）没有被判超差`,
-  );
-
-  // ③ 左右缘：文本左缘看哨兵行左内距 = 条目行主体左内距；「对比」钮右缘看哨兵行右内距 = 条目行容器右内距
-  assert.equal(
-    mustBeNumber(horizontalInset(sentinel, 'left'), '哨兵行左内距'),
-    mustBeNumber(horizontalInset(entryButton, 'left'), '条目行主体左内距'),
-    '哨兵行文本左缘与条目行文本左缘不等',
-  );
-  assert.equal(
-    mustBeNumber(horizontalInset(sentinel, 'right'), '哨兵行右内距'),
-    mustBeNumber(horizontalInset(entryRow, 'right'), '条目行容器右内距'),
-    '哨兵行「对比」钮右缘与条目行「对比」钮右缘不等',
+  assert.match(history, /<ConsoleTableSurface</, '历史列表必须走统一表格引擎（第二套自绘行回潮）');
+  assert.match(history, /const historyRows:[\s\S]{0,160}?historyRows\.push\(\{ kind: 'current' \}\)/, '当前版哨兵必须并入行数据（与条目同表）');
+  assert.match(history, /for \(const entry of entries\) \{\s*historyRows\.push\(\{ kind: 'entry', entry \}\);/, '历史条目必须并入同一行数组');
+  // 唯一分派点：对比列对 current 取 CURRENT_NID、对条目取 entry.nid——两行同列同控件
+  assert.match(
+    history,
+    /diffToggleButton\(row\.kind === 'current' \? CURRENT_NID : row\.entry\.nid\)/,
+    '哨兵与条目的对比钮必须同列同控件（行高/右缘天然一致）',
   );
 });
 
@@ -260,4 +220,29 @@ test('族值契约②：间距值全落标尺（在案残留仅发布流水列�
   const stream = read(STREAM);
   assert.equal(occurrences(stream, 'marginLeft: 8'), 1, '灰度徽标 marginLeft 应为 8');
   assert.equal(occurrences(stream, "padding: '0 4px'"), 1, '灰度徽标内距应保持 0 4px');
+});
+
+/*
+ * 分节头口径句单源（2026-12-02 收敛，全源守卫）。
+ *
+ * 抽屉/面板顶部的「口径句」（次级灰、行内 8px 左缘、12px 字阶）此前 6 处
+ * 逐字重复内联样式（历史/监听者/引用资源/发布审计/连接详情的同源资源与
+ * 同源配置），另有一处属性顺序变体（fontSize 在前）。现收进
+ * components/SectionHint.tsx——排印应只有一处定义，附加样式用 style 覆盖。
+ */
+test('分节头口径句单源：display:block + padding 4px 8px 只许在 components/SectionHint.tsx', () => {
+  const SRC = new URL('../src/', import.meta.url);
+  const files = fs.readdirSync(SRC, { recursive: true })
+    .map((p) => String(p).replace(/\\/g, '/'))
+    .filter((p) => /\.tsx?$/.test(p) && !p.endsWith('.d.ts'));
+  const offenders = files.filter((rel) => {
+    const src = stripComments(fs.readFileSync(new URL(rel, SRC), 'utf8'));
+    // 同一处内联样式里同时出现 display:'block' 与 padding:'4px 8px'（属性顺序不限）
+    return /display:\s*'block'[\s\S]{0,160}?padding:\s*'4px 8px'/.test(src)
+      || /padding:\s*'4px 8px'[\s\S]{0,160}?display:\s*'block'/.test(src);
+  });
+  assert.deepEqual(
+    offenders, ['components/SectionHint.tsx'],
+    `分节头口径句出现多源（应改用 SectionHint）：${offenders.join(', ')}`,
+  );
 });

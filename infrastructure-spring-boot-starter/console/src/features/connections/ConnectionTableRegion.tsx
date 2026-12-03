@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
+import { withPageSizeParam } from './connectionPager';
 import { useCallback, useEffect, useRef } from 'react';
 import { ConfigProvider } from 'antd';
 import type { TableProps } from 'antd';
@@ -6,7 +7,6 @@ import { useNavigate } from 'react-router';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { ConnectionsTable } from './ConnectionsTable';
 import { BackToTop } from '../../components/BackToTop';
-import { ConsolePager } from '../../components/console/tableKit';
 import LoadingTopline from '../../components/LoadingTopline';
 import { TableContextMenu } from '../../components/TableContextMenu';
 import { TableSearchBar } from '../../components/TableSearchBar';
@@ -148,6 +148,12 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     onOpenFromMenu,
     ...table
   } = props;
+  /* 2026-12-01 容错：服务端/中间层任一版本不返回 pageNum/pageSize（旧宿主、代理层剥字段）
+     时，裸 toLocaleString() 会整片崩。数字先归一，摘要与分页器共用同一组值。 */
+  const pagedTotal = Number(table.total) || 0;
+  const pagedSize = Number(table.pageSize) || 20;
+  const pagedPage = Number(table.pageNum) || 1;
+  const pagedPageCount = Math.max(1, Math.ceil(pagedTotal / pagedSize));
   // B5：区域壳自持 navigate（DetailDrawer / PlatformLinkCard 同款先例）——带参深链的
   // URL 在本块构造（行上下文 connectionId 在 rowMenu.record 手里），不再绕页面侧无参回调。
   const navigate = useNavigate();
@@ -193,56 +199,24 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
       scroller.scrollTop = Math.max(0, rowH * rowIndex - scroller.clientHeight / 2);
     },
   });
-  // 查找条（全内联样式，样式预算零开销）：input + N/M 计数 + ↑↓ + ✕，Enter/Shift+Enter 游标
+  /* 2026-12-02 合并重复实现：此处曾自绘一条内联样式的查找条（input + 计数 +
+     ↑↓✕ 手写按钮），与共用 TableSearchBar 是同一职责的第二套实现——同一页面上
+     上方结果内查找是共用条、表头里这条是自绘条，两种视觉。改用共用条，
+     仅关闭它不支持的「只看命中行」（窗口化表只高亮、不改 dataSource）。 */
   const findBar = tableFind.findOpen ? (
-    <div
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <input
-        ref={tableFind.findInputRef}
-        value={tableFind.findQuery}
-        placeholder="表内查找…"
-        aria-label="表内查找"
-        onChange={(event) => tableFind.setFindQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            if (event.shiftKey) tableFind.prev();
-            else tableFind.next();
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            tableFind.close();
-          }
-        }}
-        style={{
-          width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
-          border: '1px solid var(--qh-border)', outline: 'none',
-        }}
-      />
-      <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>
-        {tableFind.hitIndex}/{tableFind.hitCount}
-      </span>
-      {([
-        ['上一个命中', '↑', tableFind.prev],
-        ['下一个命中', '↓', tableFind.next],
-        ['关闭查找', '✕', tableFind.close],
-      ] as const).map(([label, glyph, onClick]) => (
-        <button
-          key={label}
-          type="button"
-          aria-label={label}
-          onClick={onClick}
-          style={{
-            border: 'none', background: 'transparent', cursor: 'pointer',
-            fontSize: 12, lineHeight: '20px', padding: '0 4px', borderRadius: 4,
-          }}
-        >
-          {glyph}
-        </button>
-      ))}
-    </div>
+    <TableSearchBar
+      value={tableFind.findQuery}
+      onChange={tableFind.setFindQuery}
+      count={tableFind.hitCount}
+      onlyMatches={false}
+      onOnlyMatchesChange={() => undefined}
+      showOnlyMatches={false}
+      placeholder="表内查找…（Enter 下一处 / Esc 关闭）"
+      current={tableFind.hitIndex}
+      onPrev={tableFind.prev}
+      onNext={tableFind.next}
+      onClose={tableFind.close}
+    />
   ) : null;
 
 
@@ -368,72 +342,55 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           onWidthsChange={props.onWidthsChange}
           onWidthReset={props.onWidthReset}
           onHeaderContextMenu={props.onHeaderContextMenu}
+          /* 2026-12-02 收编：分页条并入统一引擎（此前是区域壳在表外自渲染
+             ConsolePager）。翻页/换页长只改 page 参数不动筛选；页码写回 URL 仍由
+             goPage/本回调承担；.connection-table-pager 保留分段线等位置性样式。 */
+          pagination={{
+            total: Number(table.total) || 0,
+            page: Number(table.pageNum) || 1,
+            pageSize: Number(table.pageSize) || 20,
+            pageSizeOptions: table.pageSizeOptions as unknown as number[],
+            visibility: 'always',
+            className: 'connection-table-pager',
+            summary: (
+              <>
+                共 {pagedTotal.toLocaleString()} 条
+                {pagedTotal > 0
+                  ? ` · 第 ${pagedPage}/${pagedPageCount} 页 · 每页 ${pagedSize.toLocaleString()} 条`
+                  : ''}
+              </>
+            ),
+            onChange: (page, nextPageSize) => {
+              if (nextPageSize !== table.pageSize) {
+                // 换页长：changePageSize 已回第 1 页，显式传参重载（setState 排队后 ref 未同步）。
+                table.onPageSizeChange(nextPageSize);
+                window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
+                // URL 同步：回第 1 页清 page 参数，size 非默认才写（保持 URL 干净）
+                const params = new URLSearchParams(window.location.search);
+                pageToParams(params, 1);
+                const search = withPageSizeParam(params.toString(), nextPageSize);
+                window.history.replaceState(
+                  null,
+                  '',
+                  search ? `${window.location.pathname}?${search}` : window.location.pathname,
+                );
+                return;
+              }
+              table.onPageChange(page);
+            },
+          }}
         />
       </ConfigProvider>
       {/* 2.0.19 交互：表体深滚超一屏时右下角出现"回到顶部"（表体内滚架构，锚定表区） */}
       <BackToTop resolveScrollContainer={() => document.querySelector(
         '.connection-table-region .ant-table-content',
       )} />
-
-      {/* W3（Task 10 根因的架构级规避）：独立分页器——不再作为 Table 内嵌属性，
-          翻页/换页长只改 page 参数不动筛选；页码写回 URL 由 goPage 承担。 */}
-      {/* 2026-11-26：分页条改用共享 ConsolePager（与资源/审计同一组件）——
-          行为（页长记忆、URL 同步、快速跳页）原样保留，只是结构与视觉归一。 */}
-      <ConsolePager
-        className="connection-table-pager"
-        total={table.total}
-        page={table.pageNum}
-        pageSize={table.pageSize}
-        pageSizeOptions={table.pageSizeOptions as unknown as number[]}
-        summary={
-          <>
-            共 {table.total.toLocaleString()} 条
-            {table.total > 0
-              ? ` · 第 ${table.pageNum}/${Math.max(1, Math.ceil(table.total / table.pageSize))} 页 · 每页 ${table.pageSize.toLocaleString()} 条`
-              : ''}
-          </>
-        }
-        onChange={(page, nextPageSize) => {
-          if (nextPageSize !== table.pageSize) {
-            // 换页长：changePageSize 已回第 1 页，显式传参重载（setState 排队后 ref 未同步）。
-            table.onPageSizeChange(nextPageSize);
-            window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
-            // URL 同步：回第 1 页清 page 参数，size 非默认才写（保持 URL 干净）
-            const params = new URLSearchParams(window.location.search);
-            pageToParams(params, 1);
-            const search = withPageSizeParam(params.toString(), nextPageSize);
-            window.history.replaceState(
-              null,
-              '',
-              search ? `${window.location.pathname}?${search}` : window.location.pathname,
-            );
-            return;
-          }
-          table.onPageChange(page);
-        }}
-      />
     </div>
   );
 }
 
 /** 与页面同名实现保持一致：size 等于默认值时不写进 URL。 */
 // R51a：_size 本版未消费（此简化实现暂不把页长写回 URL），保留是为与页面同名
-/*
- * R54（2026-11-19，债清战役记档 bug 裁决）：此前是空转实现——注释承诺「补齐写回
- * 逻辑时直接可用」但从未补，换页长后 URL 不带 size，刷新/分享回落默认页长。
- * 对齐页面版语义补齐：非默认页长写 size 进 search,默认值不写(保持 URL 干净)。
- */
-function withPageSizeParam(search: string, size: number): string {
-  if (size === 20) {
-    // 与页面版 CONNECTION_DEFAULT_PAGE_SIZE 同值;模块级导入页面常量会造成
-    // pages→features 反向耦合,字面量+注释锚定(改默认页长时两处同步)。
-    return search;
-  }
-  const params = new URLSearchParams(search);
-  params.set('size', String(size));
-  return params.toString();
-}
-
 /** 分页跳转（页面注入）：把「换页长之后重载」留在页面，区域壳只管交互。 */
 export type ConnectionTablePagerHandlers = Pick<
   ConnectionTableRegionProps,

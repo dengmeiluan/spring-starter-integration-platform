@@ -3,7 +3,9 @@
 import { writeFileSync } from 'node:fs';
 
 const CDP = 'http://127.0.0.1:9333';
-const APP = 'http://127.0.0.1:8899/index.html';
+import { previewBase } from './previewPort.mjs';
+
+const APP = previewBase();
 
 const list = await (await fetch(`${CDP}/json`)).json();
 const page = list.find((t) => t.type === 'page');

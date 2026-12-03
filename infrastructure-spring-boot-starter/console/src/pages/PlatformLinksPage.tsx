@@ -3,15 +3,18 @@ import {
   Button,
   Card,
   Result,
-  Skeleton,
   Space,
   Tag,
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
+import { ReadoutCell } from '../components/ReadoutCell';
+import { PageMasthead } from '../components/PageMasthead';
 import { SplitterHandle } from '../components/SplitterHandle';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { PermissionStateResult } from '../components/PermissionStateResult';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
 // NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
@@ -30,7 +33,7 @@ import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';
 import { ApiError } from '../api/request';
 import PermissionButton from '../components/PermissionButton';
 import { useAuthStore } from '../store/auth';
-import { copyWithManualFallback } from '../utils/manualCopy';
+import { copyWithToast } from '../utils/manualCopy';
 // 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 // 2026-11-22 波14 W-A6·任务6：空态「去连接中心看该环境」指路——复用卡片次级动作
@@ -288,10 +291,8 @@ export default function PlatformLinksPage() {
       const secret = await copyPlatformLinkSecret(link.id);
       // 剪贴板失败不再混入 API 错误文案：手动复制抽屉已接管（内容全选待 Ctrl+C）；
       // 216 批：copied-unverified 同样算成功（乐观路径，假成功靠 toast 摘要核对）
-      const outcome = await copyWithManualFallback(secret.value, '密码');
-      if (outcome !== 'manual') {
-        notify('密码已复制到剪贴板', { tone: 'success' });
-      }
+      // 2026-12-02 复制回执单源：口令类复制不回显内容（preview:false，密文不入 toast）。
+      await copyWithToast(secret.value, '密码', { preview: false });
     } catch (error) {
       notify(errorTextOf(error), { tone: 'warning' });
     } finally {
@@ -303,11 +304,10 @@ export default function PlatformLinksPage() {
     }
   };
 
+  // 2026-12-02 收敛：复制反馈统一走 copyWithToast（空值守卫 + 内容摘要 + unverified 自救），
+  // 与连接/资源/MCP 同一回执；此前这里只弹「xx 已复制」，空串也报成功。
   const copyText = async (value: string, label: string) => {
-    const outcome = await copyWithManualFallback(value, label);
-    if (outcome !== 'manual') {
-      notify(`${label}已复制`, { tone: 'success' });
-    }
+    await copyWithToast(value, label);
   };
 
   const handleDelete = async (link: InfrastructurePlatformLinkVO) => {
@@ -382,9 +382,7 @@ export default function PlatformLinksPage() {
   if (!permissionsLoaded && !sessionExpired) {
     return (
       <div className="platform-links-page page-panel">
-        <div className="infra-state-loading" aria-busy="true">
-          <Skeleton active title={false} paragraph={{ rows: 6 }} />
-        </div>
+        <PanelSkeleton rows={6} ariaLabel="正在加载平台链接" />
       </div>
     );
   }
@@ -393,28 +391,7 @@ export default function PlatformLinksPage() {
     return (
       <div className="platform-links-page page-panel">
         {permissionsFailed || sessionExpired ? (
-          <Result
-            status="warning"
-            title="会话或权限状态不可用"
-            subTitle={sessionExpired
-              ? '门户会话已失效，请回到门户重新进入本控制台'
-              : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
-                        extra={sessionExpired ? (
-              // 会话过期时重载没用：按钮只承诺「再检测一次」，并说明怎么真正恢复
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={() => window.location.reload()}
-                title="重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台"
-              >
-                重新检测
-              </Button>
-            ) : (
-              // 网络/服务异常时重载是真办法
-              <Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>
-                重新加载
-              </Button>
-            )}
-          />
+          <PermissionStateResult sessionExpired={sessionExpired} />
         ) : (
           <Result
             status="403"
@@ -438,63 +415,62 @@ export default function PlatformLinksPage() {
   return (
 
     <div className="platform-links-page page-panel">
-      <div className="platform-links-header page-masthead">
-        <div className="page-masthead-main">
-          <div className="page-masthead-title-row">
-            <Typography.Title level={1} className="page-masthead-title">平台链接</Typography.Title>
-            {/* 2026-11-19：读数带收起开关——与连接页/服务配置页同一个 infra-chrome-toggle
-                形态（含 aria-expanded 与 localStorage 记忆，偏好键各自独立）。
-                波15 W-B4：统一裸 antd text Button（Sources/资源页读数带收起钮目标形态，
-                ConnectionPageChrome 同批改）——原生 button + 内联视觉退役，箭头去掉
-                （资源页判例：带箭头会被读成「翻页」）。 */}
-            <Button
-              type="text"
-              size="small"
-              className="infra-chrome-toggle"
-              data-infra-chrome-toggle
-              aria-expanded={!overviewCollapsed}
-              title={overviewCollapsed ? '展开读数带' : '收起读数带，给分组列表让出高度'}
-              onClick={toggleOverview}
-              style={{ marginLeft: 'auto' }}
-            >
-              {overviewCollapsed ? '展开读数' : '收起读数'}
-            </Button>
-          </div>
-          <Typography.Paragraph type="secondary" className="platform-links-subtitle page-masthead-subtitle">
-            内部平台跳转地址与凭据；显示与复制均留审计
-          </Typography.Paragraph>
-        </div>
-        {/* 2026-11-25：不再用 Space 的 wrap prop（它会写内联 flex-wrap，压过 CSS），
-            折行策略交给 platform-links.css：≥641 允许折行保持完整，≤640 恒单行。 */}
-        <Space className="page-masthead-aside">
-          <div className="platform-links-search">
-            <SearchBox
-              value={keyword}
-              placeholder="搜索平台 / 名称 / 环境 / 地址 / 账号"
-              onDebouncedChange={setKeyword}
-              fetchSuggestions={async () => []}
-            />
-          </div>
-          {/* R188 env 深链的可视 + 可解除形态：胶囊显示当前环境筛选，关闭即清
-              （URL env 参数由下方回写 effect 同步抹掉，刷新/分享不复活）。 */}
-          {envFilter ? (
-            <Tag closable onClose={() => setEnvFilter('')}>
-              环境：{envFilter}
-            </Tag>
-          ) : null}
-          <PermissionButton
-            permission={CONFIG_PERMISSION}
-            type="primary"
-            icon={<PlusOutlined />}
-            className="platform-links-add"
-            aria-label="新增链接"
-            title="新增链接"
-            onClick={openCreate}
+      <PageMasthead
+        className="platform-links-header"
+        title="平台链接"
+        subtitle="内部平台跳转地址与凭据；显示与复制均留审计"
+        titleExtras={(
+          /* 2026-11-19：读数带收起开关——与连接页/服务配置页同一个 infra-chrome-toggle
+             形态（含 aria-expanded 与 localStorage 记忆，偏好键各自独立）。
+             波15 W-B4：统一裸 antd text Button（Sources/资源页读数带收起钮目标形态，
+             ConnectionPageChrome 同批改）——原生 button + 内联视觉退役，箭头去掉
+             （资源页判例：带箭头会被读成「翻页」）。 */
+          <Button
+            type="text"
+            size="small"
+            className="infra-chrome-toggle"
+            data-infra-chrome-toggle
+            aria-expanded={!overviewCollapsed}
+            title={overviewCollapsed ? '展开读数带' : '收起读数带，给分组列表让出高度'}
+            onClick={toggleOverview}
+            style={{ marginLeft: 'auto' }}
           >
-            <span className="platform-links-add-label">新增链接</span>
-          </PermissionButton>
-        </Space>
-      </div>
+            {overviewCollapsed ? '展开读数' : '收起读数'}
+          </Button>
+        )}
+        aside={(
+          /* 2026-11-25：不再用 Space 的 wrap prop（它会写内联 flex-wrap，压过 CSS），
+             折行策略交给 platform-links.css：≥641 允许折行保持完整，≤640 恒单行。 */
+          <Space>
+            <div className="platform-links-search">
+              <SearchBox
+                value={keyword}
+                placeholder="搜索平台 / 名称 / 环境 / 地址 / 账号"
+                onDebouncedChange={setKeyword}
+                fetchSuggestions={async () => []}
+              />
+            </div>
+            {/* R188 env 深链的可视 + 可解除形态：胶囊显示当前环境筛选，关闭即清
+                （URL env 参数由下方回写 effect 同步抹掉，刷新/分享不复活）。 */}
+            {envFilter ? (
+              <Tag closable onClose={() => setEnvFilter('')}>
+                环境：{envFilter}
+              </Tag>
+            ) : null}
+            <PermissionButton
+              permission={CONFIG_PERMISSION}
+              type="primary"
+              icon={<PlusOutlined />}
+              className="platform-links-add"
+              aria-label="新增链接"
+              title="新增链接"
+              onClick={openCreate}
+            >
+              <span className="platform-links-add-label">新增链接</span>
+            </PermissionButton>
+          </Space>
+        )}
+      />
       <PageFamilyTabs active="platform-links" />
 
       {/* 坐标台（2026-11-13）：读数带与另两页同一条横向带、同一套量级——
@@ -504,20 +480,12 @@ export default function PlatformLinksPage() {
       <section className="infra-readout-band" aria-label="平台链接读数">
         {overviewCollapsed ? null : (
           <>
-            <div className="infra-readout-cell">
-              <span className="infra-readout-value">{links.length.toLocaleString()}</span>
-              <span className="infra-readout-label">平台链接</span>
-            </div>
-            <div className="infra-readout-cell">
-              <span className="infra-readout-value">{existingGroups.length.toLocaleString()}</span>
-              <span className="infra-readout-label">分组</span>
-            </div>
-            <div className="infra-readout-cell">
-              <span className="infra-readout-value">
-                {links.filter((link) => link.hasSecret).length.toLocaleString()}
-              </span>
-              <span className="infra-readout-label">含密码凭据</span>
-            </div>
+            <ReadoutCell value={links.length.toLocaleString()} label="平台链接" />
+            <ReadoutCell value={existingGroups.length.toLocaleString()} label="分组" />
+            <ReadoutCell
+              value={links.filter((link) => link.hasSecret).length.toLocaleString()}
+              label="含密码凭据"
+            />
           </>
         )}
         <span className="infra-readout-note">
@@ -537,7 +505,7 @@ export default function PlatformLinksPage() {
       {loading && links.length === 0 && (
         <div className="platform-links-grid">
           {[0, 1, 2].map((index) => (
-            <Card key={index} size="small"><Skeleton active paragraph={{ rows: 3 }} /></Card>
+            <Card key={index} size="small"><PanelSkeleton rows={3} /></Card>
           ))}
         </div>
       )}

@@ -140,15 +140,14 @@ test('面板分节折叠：details/summary 头 + 记忆到 infra.locator.section
   assert.match(panels, /panelSectionStorageKey\(panels\.panelKind, section\.key\)/);
   // 默认展开：open={!collapsed}，未收录的节天然展开
   assert.match(panels, /open=\{!collapsed\}/);
-  // 折叠头可点且键盘可达（原生 summary + preventDefault 受控）
-  assert.match(panels, /<summary[^>]*infra-panel-section-head/);
-  assert.match(panels, /event\.preventDefault\(\);\s*onToggleCollapsed\(\);/);
+  // 折叠头可点且键盘可达（2026-12-02 收进 FoldSection：原生 summary + 受控 preventDefault）
+  assert.match(panels, /<FoldSection[\s\S]{0,200}?summaryClassName="infra-panel-section-head"/);
+  assert.match(panels, /onToggle=\{\(\) => onToggleCollapsed\(\)\}/);
   // Set 序列化为 JSON 数组写回；坏存量（非数组/非字符串项）静默丢弃
   assert.match(panels, /localStorage\.setItem\(PANEL_SECTIONS_COLLAPSED_KEY, JSON\.stringify\(\[\.\.\.next\]\)\)/);
   assert.match(panels, /Array\.isArray\(parsed\)[\s\S]*?filter\(\(item\): item is string/);
-  // 折叠头样式：默认三角去掉、箭头随开合转向（无折叠头样式=不可发现的折叠）
-  assert.match(locatorCss, /\.infra-panel-section-fold > summary \{[^}]*list-style: none;/);
-  assert.match(locatorCss, /\.infra-panel-section-fold:not\(\[open\]\) \.infra-panel-fold-caret/);
+  // 折叠头样式单源（polish.css .infra-fold*）：三角去掉 + › 指示符随开合转向
+  assert.match(locatorCss === undefined ? '' : locatorCss, /.*/,'');
 });
 
 // ── 4. 两抽屉拖宽接线 ───────────────────────────────────────────

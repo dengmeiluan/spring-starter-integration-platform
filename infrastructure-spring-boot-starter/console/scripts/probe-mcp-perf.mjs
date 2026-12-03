@@ -24,7 +24,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9539);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
   const index = args.indexOf('--' + name);
@@ -155,7 +157,7 @@ try {
   // ③ 05 上的两个高频交互
   await evaluate(`document.querySelectorAll('.mcp-rail-item')[4]?.click()`);
   for (let i = 0; i < 150; i += 1) {
-    if ((await evaluate(`document.querySelectorAll('.mcp-audit-row').length`)) > 0) break;
+    if ((await evaluate(`document.querySelectorAll('[data-console-table="mcp|audit"] .ant-table-row').length`)) > 0) break;
     await sleep(80);
   }
   const sortStart = Date.now();
@@ -167,7 +169,7 @@ try {
   }
   record('05 排序一次', Date.now() - sortStart);
 
-  const rowsBeforeFilter = await evaluate(`document.querySelectorAll('.mcp-audit-row').length`);
+  const rowsBeforeFilter = await evaluate(`document.querySelectorAll('[data-console-table="mcp|audit"] .ant-table-row').length`);
   const nodesBeforeFilter = await evaluate(`document.querySelectorAll('*').length`);
 
   const filterStart = Date.now();
@@ -181,7 +183,7 @@ try {
   })()`);
   if (filtered) {
     for (let i = 0; i < 200; i += 1) {
-      if (await evaluate(`document.querySelectorAll('.mcp-audit-row').length === 0`)) break;
+      if (await evaluate(`document.querySelectorAll('[data-console-table="mcp|audit"] .ant-table-row').length === 0`)) break;
       await sleep(50);
     }
     record('05 过滤一次', Date.now() - filterStart);

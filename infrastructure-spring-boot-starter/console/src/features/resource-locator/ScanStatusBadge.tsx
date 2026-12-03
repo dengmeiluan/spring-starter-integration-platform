@@ -4,19 +4,19 @@ import { scanStatusPresentation, type ScanStatusTone } from './scanTimelineView'
 // 2026-11-22 波14 W-F11 任务3：退避重试时刻的人话文案单一真相在 resourceLocatorView
 // （ResourceLocatorPage 扫描 tab 与本徽标同一函数，两套词迟早漂——同文件域内复用）。
 import { scanNextAttemptText } from './resourceLocatorView';
+import { StatusDot } from '../../components/StatusDot';
 
 /**
  * 扫描状态徽标（点 + 词面 + 失败细节悬停）——SourcesPage「扫描态势」区专用。
  *
  * 语义与 SourcesPage 行内点同源：scanStatusPresentation 的 tone 判定 + .infra-dot
  * 通用件（R65 批接后跨页状态点同径同色）。行内点只配色（title 藏语义），本徽标
- * 是态势区的「点 + 文字」双通道形态，故 tone→类名映射在这里再出一层
- * （'error'→'err'、'unknown'→基础灰档），与 SourcesPage.scanDotClass 同口径，
- * spec 钉两处一致。
+ * 是态势区的「点 + 文字」双通道形态。tone→档位映射（'error'→'err'、'unknown'→
+ * 基础灰档）与 SourcesPage.scanDotTone 同口径；类名拼装与 <i> 渲染统一走
+ * components/infraDot + components/StatusDot（2026-12-02 单源）。
  */
-export function scanBadgeDotClass(tone: ScanStatusTone): string {
-  const modifier = tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
-  return `infra-dot${modifier ? ` infra-dot-${modifier}` : ''}`;
+export function scanBadgeDotTone(tone: ScanStatusTone): string {
+  return tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
 }
 
 /** 失败细节的悬停正文：后端给多少说多少（无细节就不渲染 Tooltip——不编造）。 */
@@ -77,7 +77,7 @@ export default function ScanStatusBadge({
     : null;
   const body = (
     <>
-      <i className={scanBadgeDotClass(presentation.tone)} aria-hidden="true" />
+      <StatusDot tone={scanBadgeDotTone(presentation.tone)} />
       {withLabel ? <span>{presentation.label}</span> : null}
     </>
   );

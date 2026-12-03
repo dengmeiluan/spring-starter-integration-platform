@@ -57,7 +57,7 @@ test('双锁：silent 分支不得渲染 JSX（null 是契约本体）', () => {
   );
 });
 
-test('产品列走 productFamilyTone 分类档（2026-11-19 刀1），HitSegments 命中链保留', () => {
+test('产品列走 productFamilyTone 分类档（2026-11-19 刀1），HighlightText 命中链保留', () => {
   // 产品是「身份」字段：色相由 productFamilyTone 纯函数决定（同值恒同色、与详情
   // 抽屉/资源中心产品列同一 hash 口径），不允许再退回 antd 默认底 Tag——那会让
   // 同一产品在三个视图里三副面孔。
@@ -82,8 +82,8 @@ test('产品列走 productFamilyTone 分类档（2026-11-19 刀1），HitSegment
   assert.ok(productRender, '产品列 render 锚点失效（列定义结构变了），需同步本守卫');
   assert.match(
     productRender[0],
-    /<HitSegments text=\{connectionProductLabel\(value\)\} kw=\{searchAppliedKw\} active=\{searchActive\} \/>/,
-    '产品列 HitSegments 命中高亮丢失——查找态反馈闭环断裂',
+    /<HighlightText text=\{connectionProductLabel\(value\)\} keyword=\{searchAppliedKw\} literal active=\{searchActive\} \/>/,
+    '产品列字面命中高亮丢失——查找态反馈闭环断裂',
   );
 });
 

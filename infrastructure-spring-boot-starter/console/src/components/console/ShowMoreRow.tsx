@@ -27,6 +27,8 @@ export interface ShowMoreRowProps {
   /** 无分隔线、自适应宽的随文出口。 */
   inline?: boolean;
   ariaLabel?: string;
+  /** 展开/收起两态出口：语义随状态翻转（显示更多类步进出口不需要）。 */
+  ariaExpanded?: boolean;
   title?: string;
   style?: CSSProperties;
   className?: string;
@@ -40,6 +42,7 @@ export function ShowMoreRow({
   disabled = false,
   inline = false,
   ariaLabel,
+  ariaExpanded,
   title,
   style,
   className,
@@ -57,6 +60,7 @@ export function ShowMoreRow({
       className={classes.join(' ')}
       disabled={disabled || busy}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
       aria-busy={busy || undefined}
       title={title}
       style={style}

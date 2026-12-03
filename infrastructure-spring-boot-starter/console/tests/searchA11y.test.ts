@@ -38,5 +38,6 @@ test('服务配置的 Data ID 搜索框有 aria-label', () => {
   // 2026-11-19：窗口放宽到 14 行——同一 Input 里加了说明注释后，aria-label 会被推远，
   // 原来 ±6 行会漏判成"没有可访问名"（守卫本身误报过一次）。
   const block = lines.slice(Math.max(0, index - 14), index + 4).join('\n');
-  assert.ok(block.includes('aria-label='), 'Data ID 过滤框只有占位符，没有可访问名');
+  // 2026-12-03 收编 InlineSearch：可访问名改由组件 ariaLabel 属性落到输入框（DOM 仍是 aria-label）。
+  assert.ok(block.includes('aria-label=') || block.includes('ariaLabel='), 'Data ID 过滤框只有占位符，没有可访问名');
 });

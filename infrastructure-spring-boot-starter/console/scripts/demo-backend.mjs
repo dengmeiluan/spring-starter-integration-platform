@@ -134,8 +134,18 @@ export function installDemoBackend() {
   // 实测数据：真实 API 请求漏出 18 次，六页只渲染出 3 页。
   const respond = (rawUrl) => {
     const url = new URL(rawUrl, window.location.origin);
-    if (!url.pathname.startsWith('/quotehub/api/')) return undefined;
-    const body = resolveApi(url.pathname, url.searchParams);
+    /*
+     * 2026-12-02：控制台的 axios baseURL 是部署上下文 `/quotehub/infra` + `/api`，
+     * 实际请求是 `/quotehub/infra/api/infrastructure/…`；这里此前只认
+     * `/quotehub/api/…`，于是接在真实上下文下时所有请求落空 —— 权限引导 404，
+     * 平台链接/来源/MCP 三页停在「权限加载失败」，另三页因不依赖权限集看起来正常。
+     * 统一按「上下文前缀 + /api/」归一后再交给 resolveApi。
+     */
+    const prefixes = ['/quotehub/infra/api/', '/quotehub/api/'];
+    const prefix = prefixes.find((candidate) => url.pathname.startsWith(candidate));
+    if (!prefix) return undefined;
+    const canonical = `/quotehub/api/${url.pathname.slice(prefix.length)}`;
+    const body = resolveApi(canonical, url.searchParams);
     if (body === null) return undefined;
     // ⚠ 必须包一层 `{ code: 200, data }`（2026-11-14 实测踩到）：
     // 控制台的 axios 响应拦截器按后端统一信封解包，直接返回裸对象时

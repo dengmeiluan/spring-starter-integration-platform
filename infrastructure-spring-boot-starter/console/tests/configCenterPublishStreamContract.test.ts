@@ -25,8 +25,11 @@ test('契约①：跨配置全库流水——坐标三键全可选过滤（空�
   // 空值仍必须从 params 里整个消失（空串=限定空坐标的假筛选，与 ns/group 同纪律）。
   assert.match(call, /dataIdApplied\.trim\(\) \? \{ dataId: dataIdApplied\.trim\(\) \} : \{\}/,
     'dataId 过滤必须空值不发');
-  // dataId 输入存在且是 draft/applied 两段式（回车应用，不逐键一请求——group 同款）
-  assert.match(drawer, /aria-label="按数据文件筛选发布流水"/, '缺 dataId 服务端过滤输入');
+  // dataId 输入存在且是 draft/applied 两段式（回车应用，不逐键一请求——group 同款）。
+  // 2026-12-02 内联检索框收编：手写 <Input.Search> 全部迁到 InlineSearch（ariaLabel 属性），
+  // 回车提交口是 onPressEnter——断言随之锁组件接线而非旧字面。
+  assert.match(drawer, /<InlineSearch[\s\S]{0,600}?ariaLabel="按数据文件筛选发布流水"/, '缺 dataId 服务端过滤输入（InlineSearch）');
+  assert.match(drawer, /onPressEnter=\{\(\) => setDataIdApplied\(dataIdDraft\)\}/, 'dataId 过滤必须回车应用（两段式）');
 });
 
 test('契约②：md5 只摘要不渲染原文——shortMd5 接线 + mono 令牌', () => {
@@ -43,11 +46,12 @@ test('契约③：分页 append 范式——固定 20/页 + 「加载更多」+ 
 });
 
 test('契约④：四态齐备——首屏 Skeleton / failed+重试 / unavailable（无 DataSource）/ 空', () => {
-  assert.match(drawer, /<Skeleton /, '缺首屏骨架');
-  assert.match(drawer, /message="发布流水未加载"/, '缺失败态');
-  assert.match(drawer, /onClick=\{\(\) => void load\(1, false\)\}>重试/, '失败态必须可重试');
+  // 2026-12-02：首屏骨架统一走 PanelSkeleton（原裸 <Skeleton> 退役）。
+  assert.match(drawer, /<PanelSkeleton /, '缺首屏骨架');
+  assert.match(drawer, /<LoadFailureAlert[\s\S]{0,120}?title="发布流水未加载"/, '缺失败态（2026-12-02 收敛到 LoadFailureAlert）');
+  assert.match(drawer, /onRetry=\{\(\) => void load\(1, false\)\}/, '失败态必须可重试');
   assert.match(drawer, /message="该宿主未配置内置发布审计表"/, 'available=false 必须与空列表可区分');
-  assert.match(drawer, /message="暂无发布记录"/, '缺空态');
+  assert.match(drawer, /description="暂无发布记录"/, '缺空态（2026-12-02 起空态走 EmptyState）');
 });
 
 test('契约⑤：宽度记忆零新键——复用 infra.config.drawerWidth.v1 + 默认 min(1004px, 100vw)', () => {

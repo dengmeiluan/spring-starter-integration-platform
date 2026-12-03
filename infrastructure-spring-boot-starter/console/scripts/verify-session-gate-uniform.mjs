@@ -17,7 +17,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const PORT = Number(process.env.PREVIEW_PORT || 8897);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort(8897);
 const BASE = `http://127.0.0.1:${PORT}/index.html`;
 
 const ROUTES = [
@@ -33,20 +35,43 @@ const ROUTES = [
 const GATE_TEXT = '未建立控制台会话';
 
 const browser = await chromium.launch();
-const page = await browser.newPage();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const results = [];
 const record = (name, ok, detail) => {
   results.push({ name, ok, detail });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail ?? ''}`);
 };
 
-await page.goto(`${BASE}#/connections`, { waitUntil: 'networkidle' });
+/*
+ * 2026-12-02：改为**宿主 iframe 形态**取无会话态。两处架构事实让旧写法恒红：
+ *  ① 构建后的 index.html 在「顶层 + 无 token」时直接 location.replace 到宿主登录页
+ *     ——React 根本没挂载，当然没有 keepalive 宿主；
+ *  ② 2.0.53 起 markSessionExpired **不清 token**（persist key 与门户共享，清空会抹掉
+ *     门户凭据），过期会话的页面走各自横幅而不是整页门。
+ * 真正会出现「每页 ConsoleSessionGate」的场景只剩：宿主 iframe 内、尚无 token。
+ * 所以这里用 about:blank 包一层 iframe 打开控制台，再在 frame 内逐路由断言。
+ */
+await page.setContent(
+  `<!doctype html><html><body style="margin:0"><iframe id="app" src="${BASE}#/connections" `
+  + 'style="width:1440px;height:900px;border:0"></iframe></body></html>',
+);
+await page.waitForTimeout(1500);
+const waitFrame = async () => {
+  for (let i = 0; i < 40; i += 1) {
+    const frame = page.frames().find((f) => f.url().includes('/index.html'));
+    if (frame) return frame;
+    await page.waitForTimeout(250);
+  }
+  throw new Error('iframe 内控制台未加载');
+};
+const frame = await waitFrame();
+await frame.waitForSelector('#root', { timeout: 10000 });
 await page.waitForTimeout(1200);
 
 for (const route of ROUTES) {
-  await page.evaluate((h) => { window.location.hash = `#/${h}`; }, route);
+  await frame.evaluate((h) => { window.location.hash = `#/${h}`; }, route);
   await page.waitForTimeout(1400);
-  const state = await page.evaluate(() => {
+  const state = await frame.evaluate(() => {
     const visible = [...document.querySelectorAll('.infra-keepalive-page')]
       .filter((el) => !el.hasAttribute('hidden'));
     const root = visible[visible.length - 1];

@@ -3,10 +3,10 @@
  * 只读入参 deps（列偏好/结果集/查询排序/搜索态/页面回调），无 hook、无副作用。
  * 页面用 useMemo 包裹以保持原记忆语义——列定义与文案逐字沿用原内联实现。
  */
-import { CopyOutlined } from '@ant-design/icons';
 import { Button, Space, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import type { TdHTMLAttributes } from 'react';
+import { CopyButton } from '../../components/CopyButton';
 import SemanticTag from '../../components/SemanticTag';
 import type {
   InfrastructureResourceGroupVO,
@@ -15,7 +15,6 @@ import type {
 } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
 import EnvTag from '../../components/EnvTag';
-import HitSegments from '../../components/HitSegments';
 import { HighlightText } from '../../components/HighlightText';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { computeLastColumnFill } from '../windowedTable';
@@ -38,7 +37,7 @@ import {
 import { productFamilyTone } from '../connections/connectionPagePresentation';
 import { shardBadge, truncateAroundKeyword } from './resourceNameView';
 import { widthOf } from './resourceTablePrefs';
-import { consoleSortIcon, sortCycleLabel } from '../../components/console/tableKit';
+import { consoleSortColumnProps } from '../../components/console/tableKit';
 
 export interface ResourceColumnDeps {
   /** 列宽记忆/显隐偏好（widths 是列宽的单一事实源）。 */
@@ -101,15 +100,15 @@ export function buildResourceColumns(
         // 主显剥后缀逻辑名（合并分片组不再显示组内字典序最小的物理名），高亮/截断/复制仍用主显名
         const name = displayValue(resourceDisplayName(record));
         // Task 14：keyword-aware 截断保留（长名围绕关键词开窗口，Tooltip 给全名），
-        // 命中高亮交给共享 HighlightText（<mark>，与连接中心同款视觉）
+        // 命中高亮交给共享 HighlightText（与连接中心同款视觉）
         const truncatedName = truncateAroundKeyword(name, query.keyword, 32)
           .map((segment) => segment.text)
           .join('');
         const shard = shardBadge(record.shardPatterns ?? [], record.physicalResourceCount);
         const copyable = Boolean(name) && name !== EMPTY_VALUE && name.length > 0;
-        // 二百四十四批：搜索态下名称命中段 <mark> 切分（splitMark），非搜索态沿用页面关键词高亮
+        // 二百四十四批：搜索态下名称命中段走 HighlightText 字面模式，非搜索态沿用页面关键词高亮
         const nameText = searchActive
-          ? <HitSegments text={truncatedName} kw={searchAppliedKw} active />
+          ? <HighlightText text={truncatedName} keyword={searchAppliedKw} literal active />
           : <HighlightText text={truncatedName} keyword={query.keyword} />;
         return (
           <div className="infra-resource-name-cell">
@@ -120,19 +119,13 @@ export function buildResourceColumns(
                 </Typography.Text>
               </Tooltip>
               {copyable ? (
-                <Tooltip title="复制资源名">
-                  <Button
-                    aria-label={`复制资源名 ${name}`}
-                    className="infra-resource-name-copy"
-                    type="text"
-                    size="small"
-                    icon={<CopyOutlined />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void copySafeIdentifier(name, '资源名');
-                    }}
-                  />
-                </Tooltip>
+                <CopyButton
+                  label={`复制资源名 ${name}`}
+                  tooltip="复制资源名"
+                  className="infra-resource-name-copy"
+                  stopPropagation
+                  onCopy={() => void copySafeIdentifier(name, '资源名')}
+                />
               ) : null}
             </div>
             <span className="infra-resource-name-meta">
@@ -157,9 +150,9 @@ export function buildResourceColumns(
     // 抓红；tag 自身字色/底色由 .infra-semantic-tag--* 规则（更高特异性）接管。
     { title: '资源类型', dataIndex: 'resourceType', width: widthFor('resourceType', 110),
       // R159-R1：胶囊在窄列被 CSS 截断时，title 供悬停看全名（连接页 connectionColumnRenderers 同判例）
-      render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)} title={resourceTypeLabel(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)} title={resourceTypeLabel(record.resourceType)}><HighlightText text={resourceTypeLabel(record.resourceType)} keyword={searchAppliedKw} literal active={searchActive} /></SemanticTag></span> },
     { title: '产品', dataIndex: 'productType', width: widthFor('productType', 120),
-      render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)} title={productTypeLabel(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)} title={productTypeLabel(value)}><HighlightText text={productTypeLabel(value)} keyword={searchAppliedKw} literal active={searchActive} /></SemanticTag></span> },
     {
       title: '环境', dataIndex: 'environments', width: widthFor('environments', 150),
       // 213 批审计#2：环境徽标与连接中心同一口径（生产=琥珀、测试=蓝），
@@ -185,7 +178,7 @@ export function buildResourceColumns(
         // Task 14：父级路径命中同样高亮（parentPath 关键词检索的反馈闭环）
         const paths = (record.parentPaths || []).filter(Boolean);
         const pathText = searchActive
-          ? <HitSegments text={text} kw={searchAppliedKw} active />
+          ? <HighlightText text={text} keyword={searchAppliedKw} literal active />
           : <HighlightText text={text} keyword={query.keyword} />;
         return paths.length > 1 ? (
           <Tooltip title={paths.join(' / ')}>
@@ -199,11 +192,11 @@ export function buildResourceColumns(
     { title: <ColumnTitle title="实例数" hint="该逻辑资源跨环境/实例的物理成员总数；同名分片表并入合并组后按逻辑口径计数" />, dataIndex: 'instanceCount', width: widthFor('instanceCount', 90), align: 'right',
       // 二百四十四批 F：服务端跨页排序下推（客户端 sorter 在窗口化切片上是假排序，已摘除）；
       // sortOrder 受控由 query.sortBy/sortOrder 驱动，URL r-sort/dir 往返
-      sorter: true,
-      sortIcon: consoleSortIcon,
-      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
-      sortOrder: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
-      showSorterTooltip: { title: sortCycleLabel('实例数', 'number') },
+      ...consoleSortColumnProps({
+        kind: 'number',
+        current: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'desc' : 'asc') : null,
+        label: '实例数',
+      }),
       render: (value: number) => value.toLocaleString() },
     /* 2026-11-21 波8 B3（排序白名单扩 memberCount）：物理成员数列（physicalResourceCount
        = 投影表 member_count，与「实例数」不同维——成员数=活跃物理行，实例数=distinct
@@ -212,11 +205,11 @@ export function buildResourceColumns(
        RESOURCE_DEFAULT_COLUMNS 偏好集内=结构必显列（visibleColumns 的偏好过滤对
        未登记列原样放行，操作列同款先例）。 */
     { title: <ColumnTitle title="成员数" hint="该逻辑资源名下的活跃物理成员行数（分片表合并组的成员规模）；服务端跨页排序" />, dataIndex: 'physicalResourceCount', width: widthFor('physicalResourceCount', 90), align: 'right',
-      sorter: true,
-      sortIcon: consoleSortIcon,
-      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
-      sortOrder: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
-      showSorterTooltip: { title: sortCycleLabel('成员数', 'number') },
+      ...consoleSortColumnProps({
+        kind: 'number',
+        current: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'desc' : 'asc') : null,
+        label: '成员数',
+      }),
       render: (value: number) => value.toLocaleString() },
     // 2026-11-23 用户裁决：目录状态在数据面回的是未收录枚举（如 'OK'）时整列 15 行
     // 都是「未知状态（OK）」——与「负责人」同类的零信息列。仅当本页至少一行命中
@@ -227,7 +220,7 @@ export function buildResourceColumns(
       title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthFor('catalogStatus', 110),
       render: (value: string | null) => {
         const presentation = catalogStatusPresentation(value);
-        const tag = <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'} title={presentation.hint}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
+        const tag = <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'} title={presentation.hint}><HighlightText text={presentation.label} keyword={searchAppliedKw} literal active={searchActive} /></SemanticTag>;
         return presentation.hint ? <Tooltip title={presentation.hint}>{tag}</Tooltip> : tag;
       } }] : []),
     {
@@ -235,10 +228,10 @@ export function buildResourceColumns(
       render: (value: string | null, record) => {
         if (value === 'STRUCTURE_DRIFT') {
           return (
-            <Tag
-              bordered={false}
-              className="infra-structure-tag-action infra-semantic-tag infra-semantic-tag--warning"
-              aria-label="查看结构变体"
+            <SemanticTag
+              tone="warning"
+              className="infra-structure-tag-action"
+              ariaLabel="查看结构变体"
               role="button"
               tabIndex={0}
               onClick={() => openDetail(record, 'structure')}
@@ -253,25 +246,25 @@ export function buildResourceColumns(
               }}
             >
               结构漂移
-            </Tag>
+            </SemanticTag>
           );
         }
         if (!value) {
           return <SemanticTag tone="warning">状态未上报</SemanticTag>;
         }
         const presentation = structureStatusPresentation(value as InfrastructureStructureStatus);
-        return <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
+        return <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}><HighlightText text={presentation.label} keyword={searchAppliedKw} literal active={searchActive} /></SemanticTag>;
       },
     },
     {
       title: <ColumnTitle title="最近发现" hint="最近一轮扫描确认到该资源的时间；超时未再见会按目录策略退场" />, dataIndex: 'lastSeenAt', width: widthFor('lastSeenAt', 160),
       // 213 批审计#5：相对时间为主文案（多久没见了一眼即得），绝对时间进 Tooltip；
       // 二百四十四批 F：服务端跨页排序下推（窗口化切片上的客户端假排序已摘除）
-      sorter: true,
-      sortIcon: consoleSortIcon,
-      sortDirections: ['descend', 'ascend', null] as ('descend' | 'ascend' | null)[],
-      sortOrder: query.sortBy === 'lastSeenAt' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
-      showSorterTooltip: { title: sortCycleLabel('最近发现', 'time') },
+      ...consoleSortColumnProps({
+        kind: 'time',
+        current: query.sortBy === 'lastSeenAt' ? (query.sortOrder === 'desc' ? 'desc' : 'asc') : null,
+        label: '最近发现',
+      }),
       render: (value: string | null) => <RelativeTime value={value} />,
     },
     {

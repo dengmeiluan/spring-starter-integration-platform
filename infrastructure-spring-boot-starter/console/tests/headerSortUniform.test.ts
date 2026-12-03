@@ -15,27 +15,51 @@ const read = (file: string) => stripComments(
   readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-test('排序指示器单源：四表面全部 SortCaret（antd 列走 sortIcon 适配）', () => {
-  const conn = read('features/connections/connectionColumnRenderers.tsx');
-  const res = read('features/resource-locator/resourceColumns.tsx');
+test('排序指示器单源：所有可排序列都经 consoleSortColumnProps（不许各页自写）', () => {
+  // 2026-12-01 用户令「重复实现必须合并」：此前 5 个宿主各写一份
+  // 「sortIcon + sortDirections + sortOrder + showSorterTooltip」——改一处其余照旧。
+  // 现在只允许调用 tableKit 的 consoleSortColumnProps；字面写法出现即重复实现在回潮。
+  const kit = read('components/console/tableKit.tsx');
+  assert.match(kit, /export function consoleSortColumnProps/, '统一排序列属性工厂缺失');
+  assert.match(kit, /sortIcon: consoleSortIcon/, '工厂没有产出统一 caret');
+  const hosts = [
+    'features/connections/connectionColumnRenderers.tsx',
+    'features/resource-locator/resourceColumns.tsx',
+    'pages/PipelinePage.tsx',
+    'pages/ResourceLocatorPage.tsx',
+    'pages/McpAccessPage.tsx',
+    // 2026-12-01 全额收编：配置中心主列表最后一处手写表头也并入工厂
+    //（用户令「代码只用保留一套」；先前它是唯一绕过工厂的自绘 SortCaret）。
+    'pages/ConfigCenterPage.tsx',
+  ];
+  for (const file of hosts) {
+    const source = read(file);
+    assert.match(source, /consoleSortColumnProps\(/, `${file}：没有用统一排序列属性`);
+    assert.doesNotMatch(source, /sortIcon: consoleSortIcon/, `${file}：仍手写字面排序属性（重复实现回潮）`);
+  }
+  // 已收编：不再有任何宿主自绘 caret（SortCaret 只在 tableKit 内部被 consoleSortIcon 用）
   const cfg = read('pages/ConfigCenterPage.tsx');
-  const mcp = read('pages/McpAccessPage.tsx');
-  assert.match(conn, /sortIcon: consoleSortIcon/, '连接表列头未接 SortCaret 适配');
-  assert.match(res, /sortIcon: consoleSortIcon/, '资源表列头未接 SortCaret 适配');
-  assert.match(cfg, /<SortCaret direction=/, '配置列表头未用 SortCaret');
-  assert.match(mcp, /<SortCaret direction=/, 'MCP 审计表头未用 SortCaret');
-  // 文本箭头族彻底退役
+  assert.doesNotMatch(cfg, /<SortCaret direction=/, '配置列表头又手绘 SortCaret（应走统一工厂）');
   assert.doesNotMatch(cfg, /[↑↓↕]/, '配置列表头仍有文本箭头（↑/↓/↕）');
 });
 
-test('三态循环：五处 antd 可排序列都显式带「默认序」第三态', () => {
-  const conn = read('features/connections/connectionColumnRenderers.tsx');
-  const res = read('features/resource-locator/resourceColumns.tsx');
-  const nullStates = [
-    ...(conn.match(/sortDirections: \['(ascend|descend)', '(ascend|descend)', null\],/g) ?? []),
-    ...(res.match(/sortDirections: \['(ascend|descend)', '(ascend|descend)', null\]/g) ?? []),
-  ];
-  assert.equal(nullStates.length, 5, `antd 可排序列应有 5 处三态配置，实际 ${nullStates.length}`);
+test('三态循环单源：方向序列只在 consoleSortColumnProps 里生成一次', () => {
+  // 三态（升→降→默认）此前在 5 个宿主各写一份；合并后只有工厂产出。
+  const kit = read('components/console/tableKit.tsx');
+  assert.match(kit, /const first = firstSortDirection\(opts\.kind\)/, '工厂没有按列类型定首点方向');
+  const kitDirCount = (kit.match(/sortDirections:/g) ?? []).length;
+  assert.equal(kitDirCount, 1, `方向序列应只在工厂出现一次，实际 ${kitDirCount}`);
+  for (const file of [
+    'features/connections/connectionColumnRenderers.tsx',
+    'features/resource-locator/resourceColumns.tsx',
+    'pages/PipelinePage.tsx',
+    'pages/ResourceLocatorPage.tsx',
+    'pages/McpAccessPage.tsx',
+  ]) {
+    const source = read(file);
+    const count = (source.match(/sortDirections:/g) ?? []).length;
+    assert.equal(count, 0, `${file}：仍在手写方向序列（${count} 处）`);
+  }
 });
 
 test('受控 sortOrder 回读必须经列 key→服务端字段映射（health→verifiedAt 缺陷回归）', () => {
@@ -50,12 +74,16 @@ test('文案与 aria：四表面同一句法，aria-sort 只落当前排序列',
   assert.match(sort, /当前升序|当前降序|当前未按此列/, 'sortHeaderLabel 缺当前态');
   assert.match(sort, /点击循环：/, 'sortHeaderLabel 缺循环语义');
   const cfg = read('pages/ConfigCenterPage.tsx');
-  assert.match(cfg, /aria-label=\{listSortLabel\(/, '配置列头缺统一无障碍名');
-  // 2026-12-01：aria-sort 属 columnheader（WAI-ARIA），不得挂回 button；
-  // 三列都由 role=columnheader 的格容器承接（此前纯函数从未接线）。
+  // 2026-12-01 收编：可读名/title/aria-sort 全部由统一工厂产出，页面只剩一行接线。
+  assert.match(cfg, /const sortProps = \(field: ConfigCenterSortField, label: string\) => \(\{[\s\S]{0,400}?label,/, '配置列头没有把列名交给统一工厂');
   assert.doesNotMatch(cfg, /<button[^>]*aria-sort=/, '配置按钮又挂回 aria-sort（WAI-ARIA 位置不符）');
-  assert.ok(cfg.includes('role="columnheader" aria-sort={ariaSortOf(listSort, \'dataId\')}'),
-    '配置列头缺 columnheader>aria-sort 接线');
-  const mcp = read('pages/McpAccessPage.tsx');
-  assert.match(mcp, /: undefined\);/, 'MCP aria-sort 非当前列应为 undefined（省略）');
+  assert.doesNotMatch(cfg, /ariaSortOf\(listSort,/, '配置列头又手写 aria-sort（引擎按 sortOrder 出）');
+  // 2026-12-01 合并：提示句法只在 consoleSortColumnProps 里产出，宿主不再各写一份。
+  assert.match(read('components/console/tableKit.tsx'),
+    /showSorterTooltip: \{[\s\S]{0,80}?title: sortCycleLabel\(opts\.label, opts\.kind\)/, '统一提示句法缺失');
+  const engine = read('components/table/ConsoleTable.tsx');
+  // 2026-12-02：引擎的 aria-sort 为三态（ascending/descending/none），
+  // 缺省可排序态也写 'none'，读屏用户才知道「这列可排序、当前未排」。
+  assert.match(engine, /aria-sort': order === 'ascend' \? 'ascending'/, '引擎没有只给当前列写 aria-sort');
+  assert.match(engine, /'none'/, '引擎缺省排序态没有写 aria-sort=none');
 });

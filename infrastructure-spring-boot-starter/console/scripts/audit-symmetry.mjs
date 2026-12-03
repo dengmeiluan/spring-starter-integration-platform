@@ -27,15 +27,19 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const PORT = 8899;
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 const CDP = 9337;
 const BASE = `http://127.0.0.1:${PORT}/index.html`;
 const TOL = { gridTemplate: 0.5, cardWidth: 1, padSym: 1, ctlHeight: 2, rhythm: 2, edgeAlign: 1 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // —— 自起 preview ——
-const preview = spawn(process.execPath, ['scripts/flat-preview.mjs'], {
-  cwd: process.cwd(), stdio: 'ignore', env: { ...process.env, PORT: String(PORT) }, detached: false,
+/* 自起实例必须显式传端口：不带参会让它落到默认值上，与用户手开的预览站撞车。 */
+const preview = spawn(process.execPath, ["scripts/flat-preview.mjs", String(PORT)], {
+
+  cwd: process.cwd(), stdio: 'ignore', detached: false,
 });
 await sleep(2500);
 

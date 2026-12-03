@@ -41,6 +41,9 @@ export function scanStatusPresentation(status?: string | null): ScanStatusPresen
   if (status === 'SUCCESS') return { tone: 'ok', label: '扫描成功' };
   if (status === 'PARTIAL') return { tone: 'warn', label: '部分成功' };
   if (status === 'FAILED') return { tone: 'error', label: '扫描失败' };
+  // 2026-12-02 单源统一（原 resourceLocatorView 同名双口径合并于此）：null=尚未扫描；
+  // 未知非空枚举（后端新增值）灰档回显词面——吞词面会伪装成「没扫过」。
+  if (status) return { tone: 'unknown', label: status };
   return { tone: 'unknown', label: '尚未扫描' };
 }
 

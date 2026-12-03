@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import { Alert, Button, Drawer, Popconfirm, Progress, Space, Typography } from 'antd';
 import { ApiError } from '../../api/apiError';
 import { getConfigContent, listConfigEntries, type ConfigEntry } from '../../api/configCenter';
@@ -6,7 +7,7 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
 import { notify } from '../../components/NoticeHost';
 import { downloadText } from '../table-align/tableExport';
-import { softBreakPoints } from './softBreak';
+import { SoftBreakText } from '../../components/SoftBreakText';
 import { shortMd5 } from './history';
 import { buildGroupDiffPlan, GROUP_DIFF_MAX_FILES } from './groupDiff';
 import {
@@ -345,12 +346,10 @@ export default function GroupEnvMatrixDrawer({
       </Typography.Paragraph>
 
       {listFailed ? (
-        <Alert
-          type="error"
-          showIcon
-          message="分组文件清单读取失败"
+        <LoadFailureAlert
+          title="分组文件清单读取失败"
           description="基准环境的组内清单没拿到就没法构建矩阵（这不代表该分组没有文件）。可重试。"
-          action={<Button size="small" onClick={() => void start()}>重试</Button>}
+          onRetry={() => void start()}
         />
       ) : null}
 
@@ -411,9 +410,7 @@ export default function GroupEnvMatrixDrawer({
                 {/* R186 扁平高亮：dataId 是机器坐标——复用 .cc-groupdiff-dataid
                     （GroupDiffDrawer.tsx:548 同款，mono 定义在 config-center.css，此处零新 CSS） */}
                 <Typography.Text className="cc-groupdiff-dataid" title={row.dataId}>
-                  {softBreakPoints(row.dataId).map((part, partIndex) => (
-                    <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                  ))}
+                  <SoftBreakText text={row.dataId} />
                 </Typography.Text>
                 {columnNamespaceIds.map((namespaceId, columnIndex) => {
                   // cell 兜底（波9 兵蚁 P2）：矩阵打开期间 namespaces 数组变化（新增 ns）时

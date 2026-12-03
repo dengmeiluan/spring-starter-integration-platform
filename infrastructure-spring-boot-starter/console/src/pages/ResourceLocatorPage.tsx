@@ -1,17 +1,22 @@
 import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined, StopOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
-import type { CSSProperties, ReactNode } from 'react';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Select, Space, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
+import type { ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
+import { useWindowedTbodyComponents } from '../features/windowedTableTbody';
 
 import type { TableProps } from 'antd';
 import { requestFailureReason } from '../utils/requestFailure';
+import { StatusDot } from '../components/StatusDot';
+import { CopyButton } from '../components/CopyButton';
+import { LoadFailureAlert } from '../components/LoadFailureAlert';
 import { readoutHint } from '../features/resource-locator/readoutHint';
 import { SOURCE_REVEAL_STEP, sourcePickerView } from '../features/resource-locator/sourcePicker';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
-import { useResourceSavedViews, type SavedViewsFeedback } from '../hooks/useResourceSavedViews';
+import { useResourceSavedViews } from '../hooks/useResourceSavedViews';
+import { savedViewNotifier, type SavedViewsFeedback } from '../features/savedViewsFeedback';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
-import { mapMeasureRowKey } from '../utils/measureRowChildren';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/connections?env=...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
@@ -19,7 +24,10 @@ import { RefreshSourceDrawer } from '../features/resource-locator/RefreshSourceD
 import { SettingOutlined } from '@ant-design/icons';
 import { DrawerFooter } from '../components/DrawerFooter';
 import { EmptyState } from '../components/EmptyState';
+import { ReadoutCell } from '../components/ReadoutCell';
+import { PageMasthead } from '../components/PageMasthead';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
+import { InlineLoading } from '../components/console/InlineLoading';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
@@ -34,13 +42,9 @@ import {
   type InfrastructureTableColumnVO, fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
 import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
-import { createHeaderResizeCell } from '../components/table/HeaderResizeCell';
-import { yieldedRowWidths } from '../utils/panelColumnYield';
 import {
-  ConsolePager,
-  consoleSortIcon,
+  consoleSortColumnProps,
   firstSortDirection,
-  sortCycleLabel,
   type SortDirection,
   type SortKind,
 } from '../components/console/tableKit';
@@ -49,42 +53,43 @@ import { SearchBox } from '../components/SearchBox';
 import LoadingTopline from '../components/LoadingTopline';
 import { ResourceDetailPanels } from '../components/ResourceDetailPanels';
 import { ConsoleTableSurface } from '../components/table/ConsoleTable';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
 import { ResourceCloudLiveSection } from '../components/ResourceCloudLiveSection';
 import { RESOURCE_DEFAULT_COLUMNS, RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs } from '../features/resource-locator/resourceTablePrefs';
 import { buildResourceColumns } from '../features/resource-locator/resourceColumns';
-import { DENSITIES, applyColumnOrder, type Density, type TablePrefs } from '../features/tablePrefs';
-import { reorderArr } from '../utils/table-core/reorderArr';
+import { applyColumnOrder, type TablePrefs } from '../features/tablePrefs';
+import { DensitySwitch } from '../features/tableDensitySwitch.tsx';
 import type { SuggestionItem } from '../components/SearchBox';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、右键菜单、表数据导出 */
-import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
+import { computeMatchedRows, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
+import { useHitNavigation } from '../features/table-align/useHitNavigation';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
+import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import { hitRowDataAttr, useTableFind } from '../hooks/useTableFind';
-import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { aggCellText, rowCountText } from '../features/table-align/aggSummary';
-import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
+import { targetRowIndex, findRowElement, rowKeyAction, rowNavKeyOf, type RowNavKey } from '../features/table-align/rowNav';
+import { buildColumnMenuItems } from '../features/table-align/columnMenu';
+import { useColumnPrefs } from '../features/table-align/useColumnPrefs';
 import { envBadges, shardBadge, truncateAroundKeyword } from '../features/resource-locator/resourceNameView';
 import { TableSearchBar } from '../components/TableSearchBar';
 import { TableContextMenu } from '../components/TableContextMenu';
-import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
+import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx, saveBlob } from '../features/table-align/tableExport';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { widthOf } from '../features/resource-locator/resourceTablePrefs';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 import { yieldResizeWidths } from '../utils/columnResizeYield';
-import { useColumnWidths } from '../hooks/useColumnWidths';
-import { PANEL_COL_MIN_WIDTH, PANEL_COL_MAX_WIDTH } from '../features/resource-locator/panelTableView';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
-import { copyWithManualFallback, copiedToastText } from '../utils/manualCopy';
-import { formatDateTime, formatDuration } from '../utils/datetime';
+import { copyWithToast } from '../utils/manualCopy';
+import { exportDateStamp, formatDateTime, formatDuration, formatEpochMillis } from '../utils/datetime.ts';
 import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataValueKind, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, tableRowEstimateText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
+import { scanStatusPresentation } from '../features/resource-locator/scanTimelineView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataValueKind, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, tableRowEstimateText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom, RESOURCE_LOCATOR_PATH } from './crossModuleNav';
@@ -105,6 +110,8 @@ import HealthHeatGrid from './HealthHeatGrid';
 import { CommandPalette } from '../components/CommandPalette';
 import { resourcePaletteGroups } from '../features/resource-locator/resourcePaletteView';
 import SemanticTag from '../components/SemanticTag';
+import { HighlightText } from '../components/HighlightText';
+import { splitLiteralHits } from '../utils/highlightText';
 // 列漏斗（2026-11-21 W-FACET，ES 控制台 BrowserView QRT 列漏斗法则）：四列列头挂
 // 值分布面板，点选即回写主筛选；分布/过滤/回写纯函数在 columnFunnelView.ts
 import { attachColumnFunnels } from '../features/resource-locator/ColumnFunnel';
@@ -116,6 +123,8 @@ import {
   toggleFunnelValue,
 } from '../features/resource-locator/columnFunnelView';
 import { InlineSearch } from '../components/InlineSearch';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 // 波7 K5（2026-11-21 聚合识别三件套）：规模分布横条 + 实例×类型矩阵/跨源审计两抽屉
 import { AdoptionAuditDrawer, InstanceTypeMatrixDrawer, MemberHistogramStrip, useListExpandedPreference } from '../features/resource-locator/ResourceDistributionDrawers';
 import { normalizeMemberHistogram } from '../features/resource-locator/resourceDistributionView';
@@ -277,13 +286,8 @@ export default function ResourceLocatorPage() {
   // 手动复制兜底（manualCopy）：'manual' 时抽屉已弹出（内容全选待 Ctrl+C），
   // 不再叠加 error toast——两条反馈只会干扰，不会补救。
   const copySafeIdentifier = useCallback(async (value: string, label: string) => {
-    const outcome = await copyWithManualFallback(value, label);
-    if (outcome !== 'manual') {
-      // 第五十三批：toast 带内容摘要——execCommand 假成功（返回 true 但剪贴板为空）
-      // 当场可核对，不再「toast 成功、粘贴为空」两头骗；
-      // 216 批 copiedToastText 统一出口：unverified 追加自救指引
-      notify(copiedToastText(label, value, outcome), { tone: 'success' });
-    }
+    // 2026-12-02 复制回执单源：委托 copyWithToast（空值守卫 + 摘要 + unverified 自救）。
+    await copyWithToast(value, label);
   }, []);
 
   const hasConfigPermission = useAuthStore((state) => state.hasPermission(CONFIG_PERMISSION));
@@ -430,39 +434,15 @@ export default function ResourceLocatorPage() {
       };
     }
     let count = 0;
-    const nodes: ReactNode[] = [];
-    tokens.forEach((token, tokenIndex) => {
-      const lowerText = token.text.toLowerCase();
-      let from = 0;
-      let hit = lowerText.indexOf(needle);
-      let seq = 0;
-      if (hit < 0) {
-        nodes.push(
-          <span key={`t${tokenIndex}`} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>,
-        );
-        return;
-      }
-      while (hit >= 0) {
-        if (hit > from) {
-          nodes.push(
-            <span key={`t${tokenIndex}p${seq}`} className={`infra-ddl-token-${token.kind}`}>
-              {token.text.slice(from, hit)}
-            </span>,
-          );
-        }
-        nodes.push(<mark key={`t${tokenIndex}m${seq}`}>{token.text.slice(hit, hit + needle.length)}</mark>);
-        count += 1;
-        from = hit + needle.length;
-        seq += 1;
-        hit = lowerText.indexOf(needle, from);
-      }
-      if (from < token.text.length) {
-        nodes.push(
-          <span key={`t${tokenIndex}s`} className={`infra-ddl-token-${token.kind}`}>
-            {token.text.slice(from)}
-          </span>,
-        );
-      }
+    /* 命中高亮 2026-12-03 收编：切分走 utils/highlightText（字面），渲染走
+       HighlightText——页面不再自绘 <mark>；token 色由外层 span 继承，视觉不变。 */
+    const nodes: ReactNode[] = tokens.map((token, index) => {
+      count += splitLiteralHits(token.text, needle).filter((segment) => segment.hit).length;
+      return (
+        <span key={`t${index}`} className={`infra-ddl-token-${token.kind}`}>
+          <HighlightText text={token.text} keyword={needle} literal />
+        </span>
+      );
     });
     return { nodes, count };
   }, [definitionText, definitionNeedle]);
@@ -846,10 +826,9 @@ export default function ResourceLocatorPage() {
     setMatchMode(next.matchMode || 'CONTAINS');
     setQuery({ ...next, pageSize: query.pageSize || DEFAULT_PAGE_SIZE });
   }, [query.pageSize]);
-  const savedViewFeedback = useMemo<SavedViewsFeedback>(() => ({
-    success: (text) => notify(text, { tone: 'success' }),
-    error: (text) => notify(text, { tone: 'warning' }),
-  }), []);
+  const savedViewFeedback = useMemo<SavedViewsFeedback>(
+    () => savedViewNotifier(notify), [],
+  );
   const {
     savedViews,
     savedViewName,
@@ -866,30 +845,10 @@ export default function ResourceLocatorPage() {
   // Plan2-C3：命令面板。⌘K/Ctrl+K 原生监听（iframe 内门户若抢走快捷键，
   // 工具栏按钮是常备入口）；与连接页同名状态，便于两页对读。
   const [paletteOpen, setPaletteOpen] = useState(false);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
-        // 记忆性审计#1：KeepAlive 双页常驻，hidden 页让出 Ctrl+K（同连接页守卫）
-        const root = document.querySelector('.infrastructure-resource-locator');
-        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-      }
-      /* 二百三十八批 I3：Ctrl+F 唤起结果内查找（hidden 页让出，同 Ctrl+K 守卫） */
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'f' || event.key === 'F')) {
-        const root = document.querySelector('.infrastructure-resource-locator');
-        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  usePageHotkeys('.infrastructure-resource-locator', [
+    { key: 'k', onTrigger: () => setPaletteOpen((open) => !open) },
+    { key: 'f', onTrigger: () => setSearchOpen(true) },
+  ]);
 
   const applyMatchMode = useCallback((mode: InfrastructureMatchMode) => {
     setMatchMode(mode);
@@ -1715,15 +1674,9 @@ export default function ResourceLocatorPage() {
   // 纯函数模块禁访问 localStorage（node 测试环境崩），兜底放页面初始态 try/catch。
   // 记忆性 #12（2026-09-06）：抽屉宽度拖拽+记忆（undefined=回默认，43 轮起 1080）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.drawerWidth.v1');
-  // 第四十八轮：定义字段表/索引表列宽拖拽+记忆（与主表/面板子表同范式，独立命名空间）
-  // R185 W-F1：解构键盘调宽回调——扫描状态/结构对比两张新拖表照 ExportDrawer（R168）
-  // 范式给柄补 ←/→ ±8、Shift ±24、Home 复位（复制既有实现，钳制由 hook 内收敛）。
-  const { colWidths: defColWidths, resetColumnWidth: resetDefColWidth, setColumnWidths: setDefColumnWidths } = useColumnWidths('infra.locator.defColWidths.v1');
-  /** 定义字段表排序（受控）：caret/三态/文案/aria 与列表同一语言（2026-11-27）。 */
-  const [defSort, setDefSort] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
-  // 第六十三轮：索引表横向滚动宽随列宽记忆联动（拖宽后滚动范围同步）
-  const idxScrollX = (defColWidths['idx|name'] ?? 200)
-    + (defColWidths['idx|type'] ?? 80);
+  /* 2026-12-01 收编：定义表/对比表/扫描状态/索引四张抽屉子表已迁到统一表格引擎，
+     列宽记忆（infra.locator.defColWidths.v1，widthKeyOf 前缀 scan|/diff|/def|/idx| 不变）、
+     右侧让位、键盘调宽与表内查找均由引擎托管，本页不再自持 plumbing。 */
   // 2026-11-18：包成 useCallback——它是 tabs memo 的依赖之一，每次渲染新函数会让
   // 该 memo 永不命中；hook 返回的 start/reset 本身已是 useCallback，故此处稳定。
   // R185 W-F1：可选 currentWidth（当前渲染宽）——给了就走 ExportDrawer（R168 键盘
@@ -1731,67 +1684,6 @@ export default function ResourceLocatorPage() {
   // （idx|columns 等自适应列没有可算的当前宽，键盘路径无从起步，不硬造）。
   // 终审 P2 补刀：不给 currentWidth 时连 tabIndex 一起卸——可聚焦但按键无响应是
   // 死焦点（可达性禁区，SourcesPage R185 同判例）；鼠标/双击路径不受影响。
-  /* 2026-11-27 收编：th 只带列序锚（data-resizable），可见手柄/键盘/ARIA 走统一组件；
-   * 拖拽与 ←/→ 均按表头行实测列序做「右侧让位」（不再是只改本列）。 */
-  const defResizeProps = useCallback((widthKey: string, _currentWidth?: number) => ({
-    'data-panel-resizable': widthKey,
-    'data-resizable': widthKey,
-  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>), []);
-  const defResizeCell = useMemo(() => createHeaderResizeCell({
-    min: PANEL_COL_MIN_WIDTH,
-    max: PANEL_COL_MAX_WIDTH,
-    widthOf: (key) => defColWidths[key] ?? 120,
-    onDragStart: (key, event) => beginTableColumnResize({
-      event,
-      key,
-      baseWidth: defColWidths[key] ?? 120,
-      minWidth: PANEL_COL_MIN_WIDTH,
-      maxWidth: PANEL_COL_MAX_WIDTH,
-      onCommit: (widths) => setDefColumnWidths(widths),
-    }),
-    onCommitWidths: (widths) => setDefColumnWidths(widths),
-    onReset: (key) => resetDefColWidth(key),
-    onKeyDown: (key, event) => {
-      const cell = (event.currentTarget as HTMLElement).closest('th');
-      if (event.key === 'Home') {
-        event.preventDefault();
-        resetDefColWidth(key);
-        return;
-      }
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return;
-      }
-      event.preventDefault();
-      const base = cell
-        ? Math.round(cell.getBoundingClientRect().width)
-        : defColWidths[key] ?? 120;
-      const step = event.shiftKey ? 24 : 8;
-      const { next, changed } = yieldedRowWidths({
-        row: cell?.parentElement ?? null,
-        key,
-        px: base + (event.key === 'ArrowRight' ? step : -step),
-        min: PANEL_COL_MIN_WIDTH,
-        max: PANEL_COL_MAX_WIDTH,
-      });
-      if (changed) {
-        setDefColumnWidths(next);
-      }
-    },
-  }), [defColWidths, resetDefColWidth, setDefColumnWidths]);
-  /** 定义字段表排序并入全站统一语言（2026-11-27）：与抽屉子表同一套 caret/三态/文案。 */
-  const defSortProps = useCallback((key: string, title: string, kind: SortKind) => {
-    const current = defSort?.key === key ? defSort.order : null;
-    const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
-      ? ['ascend', 'descend', null]
-      : ['descend', 'ascend', null];
-    return {
-      sortIcon: consoleSortIcon,
-      sortDirections,
-      sortOrder: current,
-      // 与四张列表同一句法（sortCycleLabel 单源；状态由 sortOrder/aria-sort 表达）。
-      showSorterTooltip: { title: sortCycleLabel(title, kind) },
-    };
-  }, [defSort]);
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
     try {
       return mergeResourceTablePrefs(
@@ -1800,6 +1692,13 @@ export default function ResourceLocatorPage() {
       return mergeResourceTablePrefs(null);
     }
   });
+  /** 字段表排序沿用全站统一语言（同一 caret/三态；引擎负责表头手势与 aria-sort）。 */
+  const fieldSortProps = useCallback((title: string, kind: SortKind) => consoleSortColumnProps({
+    kind,
+    current: null,
+    label: title,
+  }), []);
+
   const applyTablePrefs = useCallback((next: TablePrefs) => {
     setTablePrefs(next);
     try {
@@ -1840,6 +1739,11 @@ export default function ResourceLocatorPage() {
     });
     applyTablePrefs({ ...tablePrefs, widths });
   }, [applyTablePrefs, tablePrefs]);
+  /* 2026-12-02 合并重复实现：三个列偏好动作收进 features/table-align/useColumnPrefs。 */
+  const { moveColumnOrder, toggleColumnVisibility, setFreezeN, resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs } = useColumnPrefs(
+    RESOURCE_DEFAULT_COLUMNS, tablePrefs, applyTablePrefs, () => mergeResourceTablePrefs(null),
+  );
+
 
   /* R9 排序下推单口（2026-11-19，CMP es 法则 8/19；连接中心 applyTableSort 对位）：
      资源表排序是服务端语义（sortBy/sortOrder 写回 query，跨页排序），此前只活在
@@ -1894,50 +1798,13 @@ export default function ResourceLocatorPage() {
 
 
 
+  // 窄档断点：列装配的 compact 判据必须随窗口变化重算（旧实现只在 memo 里读一次
+  // matches，跨断点后列集不刷新——2026-12-02 与 Connections/Sources 一并收编到钩子）。
+  const compactViewport = useMediaQuery('(max-width: 640px)');
+
   /* 二百四十四批（E 批）：列头右键菜单——列管理组（复制列名/隐藏/置首/移位/冻结）。
-     列序走 prefs.order（reorderArr 消费），冻结走 freezeN（名称列恒冻结=行身份）。 */
+     列序走 prefs.order（useColumnPrefs 消费），冻结走 freezeN（名称列恒冻结=行身份）。 */
   const [colMenu, setColMenu] = useState<{ x: number; y: number; colKey: string } | null>(null);
-  const moveColumnOrder = useCallback((key: string, mode: 'first' | 'prev' | 'next') => {
-    const ordered = applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key);
-    const idx = ordered.indexOf(key);
-    if (idx < 0) return;
-    const target = mode === 'first' ? ordered.find((k) => k !== key)
-      : mode === 'prev' ? ordered[idx - 1]
-        : ordered[idx + 1];
-    if (!target) return; // 已在边界
-    const place = mode === 'next' ? 'after' as const : 'before' as const;
-    const next = reorderArr(ordered, key, target, place);
-    if (next === ordered) return;
-    applyTablePrefs({ ...tablePrefs, order: next });
-  }, [applyTablePrefs, tablePrefs]);
-  const setFreezeN = useCallback((n: number) => {
-    applyTablePrefs({ ...tablePrefs, freezeN: n });
-  }, [applyTablePrefs, tablePrefs]);
-
-
-  const applyTableDensity = useCallback((density: Density) => {
-    applyTablePrefs({ ...tablePrefs, density });
-  }, [applyTablePrefs, tablePrefs]);
-  const toggleColumnVisibility = useCallback((visibleKeys: string[]) => {
-    const visible = new Set(visibleKeys);
-    applyTablePrefs({
-      density: tablePrefs.density,
-      columns: RESOURCE_DEFAULT_COLUMNS.map((column) => ({
-        ...column,
-        // 资源名称列不可隐藏：fixed sticky 依赖列存在，也是行身份的最小集。
-        visible: column.fixed === 'left' ? true : visible.has(column.key),
-      })),
-    });
-  }, [applyTablePrefs, tablePrefs.density]);
-  const resetTablePrefs = useCallback(() => {
-    applyTablePrefs(mergeResourceTablePrefs(null));
-  }, [applyTablePrefs]);
-
-  // 列宽恢复默认（2026-09-06 第三十三轮同款上量）：只清 widths 保留显隐/密度，
-  // widths 为空时按钮不渲染。
-  const resetColumnWidths = useCallback(() => {
-    applyTablePrefs({ ...tablePrefs, widths: undefined });
-  }, [applyTablePrefs, tablePrefs]);
 
   // 列装配下沉到 features/resource-locator/resourceColumns（纯工厂，便于单测/复用）；
   // 依赖数组与原内联 memo 等价：records 必须入依赖——「库/Schema」按当前结果集条件
@@ -1955,9 +1822,9 @@ export default function ResourceLocatorPage() {
         openDetail,
       copySafeIdentifier,
       // 窄档只留身份与状态四列（见 resourceColumns 注释）
-      compact: typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
+      compact: compactViewport,
     }),
-  [copySafeIdentifier, openDetail, query, records, tablePrefs, tableContentWidth, searchActive, searchAppliedKw],
+  [compactViewport, copySafeIdentifier, openDetail, query, records, tablePrefs, tableContentWidth, searchActive, searchAppliedKw],
   );
 
   /* ═══ 列漏斗（2026-11-21 W-FACET，标杆 ES 控制台 BrowserView QRT 列漏斗法则）═══
@@ -2114,46 +1981,23 @@ export default function ResourceLocatorPage() {
     () => computeMatchedRows(records, searchCols, searchGetText, searchAppliedKw),
     [records, searchCols, searchGetText, searchAppliedKw],
   );
-  const { rows: searchCappedRows, capped: searchCapped } = useMemo(
-    () => capMatched(searchHitRows, 300),
-    [searchHitRows],
-  );
-  const searchHitIds = useMemo(
-    () => new Set(searchCappedRows.map(r => (r as unknown as { resourceKey: string }).resourceKey)),
-    [searchCappedRows],
-  );
-  const visibleSource = searchActive && searchOnlyMatches ? searchCappedRows : records;
-  /* 二百四十四批（I3 尾巴）：命中游标（es HitNav 对位）——hitIdx 值态已上移；
-     收缩钳制：关键词变化使命中集缩小时钳到新 count（保住「还在看的那条」）。 */
-  const hitCount = searchActive ? searchCappedRows.length : 0;
-  useEffect(() => {
-    setHitIdx((current) => (current > hitCount ? hitCount : current));
-  }, [hitCount]);
-  const hitCurrentRow = searchActive && hitIdx >= 1 ? searchCappedRows[hitIdx - 1] : undefined;
-  // 窗口化定位：命中行可能不在当前渲染窗——直接设 scrollTop 让 onScroll 滑窗把
-  // 该行渲染出来（顺 windowedTable 路径，不与占位 tr 争夺 DOM）
-  const scrollHitRowIntoView = useCallback((idx: number) => {
-    const row = searchCappedRows[idx - 1];
-    if (!row) return;
-    const visibleIdx = searchOnlyMatches ? idx - 1 : visibleSource.indexOf(row);
-    if (visibleIdx < 0) return;
-    const body = document.querySelector<HTMLElement>('.infra-resource-table .ant-table-body');
-    if (!body) return;
-    const rowH = measuredRowHeight || 65;
-    body.scrollTop = Math.max(0, rowH * visibleIdx - body.clientHeight / 3);
-  }, [searchCappedRows, searchOnlyMatches, visibleSource, measuredRowHeight]);
-  const goToHit = useCallback((idx: number) => {
-    setHitIdx(idx);
-    scrollHitRowIntoView(idx);
-  }, [scrollHitRowIntoView]);
-  const onHitPrev = useCallback(
-    () => goToHit(prevCursor(Math.max(hitIdx, 1), hitCount)),
-    [goToHit, hitIdx, hitCount],
-  );
-  const onHitNext = useCallback(
-    () => goToHit(nextCursor(hitIdx, hitCount)),
-    [goToHit, hitIdx, hitCount],
-  );
+  /* 2026-12-02 合并重复实现：命中导航收进 features/table-align/useHitNavigation
+     （与连接中心同一份；封顶/id 集/收缩钳制/滚动定位/前后跳）。 */
+  const {
+    visibleRows: visibleSource,
+    capped: searchCapped, hitIds: searchHitIds,
+    hitCurrentRow, onHitPrev, onHitNext,
+  } = useHitNavigation({
+    hitRows: searchHitRows,
+    allRows: records,
+    searchActive,
+    onlyMatches: searchOnlyMatches,
+    rowKeyOf: (r) => r.resourceKey,
+    scrollSelector: '.infra-resource-table .ant-table-body',
+    rowHeight: measuredRowHeight || 65,
+    hitIdx,
+    setHitIdx,
+  });
 
   /* ═══ R5 表内查找（2026-11-19，游标模式；CMP es 法则 15/16，连接中心 A1 同款接线）═══
      与上面 238 批「结果内查找」（过滤模式，searchOpen 体系）互补：本条不过滤数据源，
@@ -2195,57 +2039,23 @@ export default function ResourceLocatorPage() {
       scroller.scrollTop = Math.max(0, rowH * rowIndex - scroller.clientHeight / 2);
     },
   });
-  // 查找条（连接中心同款四件套，全内联样式零 CSS 预算）：input + N/M 计数 + ↑↓ + ✕，
-  // Enter/Shift+Enter 游标、Esc 关条；经 title 槽挂表头行右端（marginLeft:auto 右靠）
+  /* 2026-12-02 合并重复实现：与连接中心同一份自绘查找条（input + 计数 + ↑↓✕ 手写
+     按钮）曾在此第三次拷贝。改用共用 TableSearchBar；「只看命中行」对窗口化主表
+     不适用（命中行不在渲染窗内也需可导航），故关闭该勾选。 */
   const findBar = tableFind.findOpen ? (
-    <div
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <input
-        ref={tableFind.findInputRef}
-        value={tableFind.findQuery}
-        placeholder="表内查找…"
-        aria-label="表内查找"
-        onChange={(event) => tableFind.setFindQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            if (event.shiftKey) tableFind.prev();
-            else tableFind.next();
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            tableFind.close();
-          }
-        }}
-        style={{
-          width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
-          border: '1px solid var(--qh-border)', outline: 'none',
-        }}
-      />
-      <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>
-        {tableFind.hitIndex}/{tableFind.hitCount}
-      </span>
-      {([
-        ['上一个命中', '↑', tableFind.prev],
-        ['下一个命中', '↓', tableFind.next],
-        ['关闭查找', '✕', tableFind.close],
-      ] as const).map(([label, glyph, onClick]) => (
-        <button
-          key={label}
-          type="button"
-          aria-label={label}
-          onClick={onClick}
-          style={{
-            border: 'none', background: 'transparent', cursor: 'pointer',
-            fontSize: 12, lineHeight: '20px', padding: '0 4px', borderRadius: 4,
-          }}
-        >
-          {glyph}
-        </button>
-      ))}
-    </div>
+    <TableSearchBar
+      value={tableFind.findQuery}
+      onChange={tableFind.setFindQuery}
+      count={tableFind.hitCount}
+      onlyMatches={false}
+      onOnlyMatchesChange={() => undefined}
+      showOnlyMatches={false}
+      placeholder="表内查找…（Enter 下一处 / Esc 关闭）"
+      current={tableFind.hitIndex}
+      onPrev={tableFind.prev}
+      onNext={tableFind.next}
+      onClose={tableFind.close}
+    />
   ) : null;
 
   /* ═══ R7+R9 列头键盘（2026-11-19，CMP es 法则 8/19；连接中心 columnsKeyboard 同款，
@@ -2392,46 +2202,11 @@ export default function ResourceLocatorPage() {
     () => (columns ?? []).map((column) => `${(column as { key?: string }).key ?? ''}:${column.width}`).join('|'),
     [columns],
   );
-  /*
-   * 2026-11-19：spacers 与列宽签名改走 ref 镜像，wrapper 的 useMemo 依赖清空。
-   * 与连接页同一根因：依赖含 `windowSpacers` → 每次窗口滑移产生新的 wrapper 函数身份 →
-   * antd 判定组件被替换 → 整表 tbody 重挂载 → 聚焦行被卸载、焦点落到 <body>。
-   * （连接页已实测修复：135 个采样点全部保持 TR。）
-   */
-  const windowSpacersRef = useRef(windowSpacers);
-  windowSpacersRef.current = windowSpacers;
-
-
-  const windowTbodyComponents = useMemo<TableProps<InfrastructureResourceGroupVO>['components']>(() => ({
-    body: {
-      wrapper: function ResourceWindowTbody({ children, className, style }: {
-        children?: ReactNode; className?: string; style?: CSSProperties;
-      }) {
-        return (
-          <tbody className={className} style={style}>
-            {windowSpacersRef.current.top > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-            {mapMeasureRowKey(children, declaredWidthSignature)}
-            {windowSpacersRef.current.bottom > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-          </tbody>
-        );
-      },
-    },
-  }),
-  /*
-   * 依赖只留 `declaredWidthSignature`（列宽变更时才变，罕见且由用户主动触发）。
-   * `windowSpacers` 已走 ref —— 它是**滚动驱动**的高频值，留在依赖里会让每次窗口滑移
-   * 都重建 wrapper 身份 → antd 判定组件被替换 → tbody 重挂载 → 键盘焦点丢失
-   * （连接页同款缺陷已实测修复：135 个采样点全部保持 TR）。
-   */
-  [declaredWidthSignature]);
+  /* 2026-12-02 合并重复实现：窗口化 tbody 装配收进 features/windowedTableTbody
+     （与连接中心同一份；spacers/签名走 ref，wrapper 身份恒定防整表重挂载丢焦点）。 */
+  const windowTbodyComponents = useWindowedTbodyComponents<InfrastructureResourceGroupVO>(
+    windowSpacers, declaredWidthSignature,
+  );
   /* 二百四十四批（I3 键盘语义对位，es useRowNav/RT onGridKeydown）：↑↓/Home/End
      行焦点移动+Ctrl+C 复制焦点行（可见列裁剪，与导出同口径）。窗口化滚动跟随：
      目标行在渲染窗外时先滑窗，pendingFocus effect 在重渲后落焦。 */
@@ -2473,43 +2248,27 @@ export default function ResourceLocatorPage() {
     scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
 
   }, [visibleRowKeys, measuredRowHeight]);
-  /* 二百四十四批（E 批）：列头菜单项（列管理组）——置首/移位消费 reorderArr（prefs.order），
-     冻结消费 freezeN（名称列恒冻结），隐藏复用列设置的单列负向 */
+  /* 2026-12-02 合并重复实现：菜单项构造收进 features/table-align/columnMenu（与连接中心同一份）。 */
   const columnMenuItems = useCallback((colKey: string) => {
     const def = RESOURCE_DEFAULT_COLUMNS.find((c) => c.key === colKey);
-    const ordered = applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key);
-    const idx = ordered.indexOf(colKey);
-    const renderedIdx = visibleColumns.findIndex((c) => String(
-      (c as { key?: string }).key ?? (c as { dataIndex?: string }).dataIndex ?? '',
-    ) === colKey);
-    const freezeCount = Math.max(tablePrefs.freezeN ?? 0, 1);
-    const items: { key: string; label: string; disabled?: boolean; onClick: () => void }[] = [
-      { key: 'copy-title', label: '复制列名', onClick: () => void copySafeIdentifier(def?.title ?? colKey, '列名') },
-    ];
-    const isVisible = renderedIdx >= 0;
-    if (isVisible && !def?.fixed) {
-      items.push({
-        key: 'hide',
-        label: '隐藏此列',
-        onClick: () => toggleColumnVisibility(
-          Array.from(visibleColumnKeys).filter((k) => k !== colKey),
-        ),
-      });
-    }
-    if (isVisible) {
-      items.push(
-        { key: 'first', label: '此列置首', disabled: idx <= 0, onClick: () => moveColumnOrder(colKey, 'first') },
-        { key: 'prev', label: '左移一列', disabled: idx <= 0, onClick: () => moveColumnOrder(colKey, 'prev') },
-        { key: 'next', label: '右移一列', disabled: idx >= ordered.length - 1, onClick: () => moveColumnOrder(colKey, 'next') },
-      );
-    }
-    if (isVisible && renderedIdx + 1 > freezeCount) {
-      items.push({ key: 'freeze', label: '冻结到此列', onClick: () => setFreezeN(renderedIdx + 1) });
-    }
-    if ((tablePrefs.freezeN ?? 0) > 0) {
-      items.push({ key: 'unfreeze', label: '取消冻结', onClick: () => setFreezeN(0) });
-    }
-    return items;
+    return buildColumnMenuItems(
+      colKey,
+      {
+        def,
+        orderedKeys: applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key),
+        renderedIndex: visibleColumns.findIndex((c) => String(
+          (c as { key?: string }).key ?? (c as { dataIndex?: string }).dataIndex ?? '',
+        ) === colKey),
+        freezeN: tablePrefs.freezeN ?? 0,
+      },
+      {
+        copyTitle: () => void copySafeIdentifier(def?.title ?? colKey, '列名'),
+        hide: () => toggleColumnVisibility(Array.from(visibleColumnKeys).filter((k) => k !== colKey)),
+        move: (dir) => moveColumnOrder(colKey, dir),
+        freeze: (n) => setFreezeN(n),
+        unfreeze: () => setFreezeN(0),
+      },
+    );
   }, [tablePrefs, visibleColumns, visibleColumnKeys, moveColumnOrder, setFreezeN, toggleColumnVisibility, copySafeIdentifier]);
 
   /* 二百三十八批 I4：表数据导出（所见即所导——可见列 × 当前排序/筛选后的行集；
@@ -2517,7 +2276,7 @@ export default function ResourceLocatorPage() {
   function exportTable(fmt: 'csv' | 'json' | 'md' | 'xlsx') {
     const head = ['resourceKey', ...searchCols];
     const rows = visibleSource.map(r => head.map((col) => searchGetText(r, col)));
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = exportDateStamp();
     if (fmt === 'csv') downloadText(`resource-locator-${stamp}.csv`, toCsv(head, rows), 'text/csv', { bom: true });
     else if (fmt === 'json') downloadText(`resource-locator-${stamp}.json`, toJson(head, rows), 'application/json');
     else if (fmt === 'md') downloadText(`resource-locator-${stamp}.md`, toMarkdown(head, rows), 'text/markdown');
@@ -2525,7 +2284,7 @@ export default function ResourceLocatorPage() {
       { name: 'resources', head, rows },
       // 二百四十四批（H 批）：meta 页对位 es ResultTable 双页口径——文件自述来源可审计
       { name: 'meta', head: ['key', 'value'], rows: [
-        ['导出时间', new Date().toISOString()],
+        ['导出时间', formatEpochMillis(Date.now())],
         ['页面', '资源中心'],
         ['关键词', query.keyword ?? ''],
         ['只看命中行', searchActive && searchOnlyMatches ? '是' : '否'],
@@ -2724,19 +2483,10 @@ export default function ResourceLocatorPage() {
             </div>
             {databaseTablesLoading ? <PanelSkeleton rows={5} ariaLabel="正在加载库表清单" /> : null}
             {!databaseTablesLoading && databaseTablesError ? (
-              <Alert
-                type="error"
-                showIcon
+              <LoadFailureAlert
                 title="该库的表清单加载失败"
                 description="来源服务暂不可达或请求失败——清单缺失不代表该库没有表。"
-                action={(
-                  <Button
-                    size="small"
-                    onClick={() => void loadDatabaseTables(detail.resource.resourceName)}
-                  >
-                    重试
-                  </Button>
-                )}
+                onRetry={() => void loadDatabaseTables(detail.resource.resourceName)}
               />
             ) : null}
             {!databaseTablesLoading && databaseTables && databaseTables.records.length === 0 ? (
@@ -2885,10 +2635,10 @@ export default function ResourceLocatorPage() {
                       {/* 第七轮缓行项落地：坐标值一键复制——把"实例+库+表"递给 DBA 不再手选 */}
                       {/* 局部常量接住守卫值：闭包内 TS 不保留属性访问收窄（1245/1257 类） */}
                       {location.instanceName ? (
-                        <Button
-                          size="small" type="text" icon={<CopyOutlined />}
-                          aria-label="复制实例名"
-                          onClick={() => void copySafeIdentifier(location.instanceName || '', '实例名')}
+                        <CopyButton
+                          label="复制实例名"
+                          bare
+                          onCopy={() => void copySafeIdentifier(location.instanceName || '', '实例名')}
                         />
                       ) : null}
                     </Space>
@@ -2898,10 +2648,10 @@ export default function ResourceLocatorPage() {
                       <Space size={4}>
                         <code>{displayValue(location.parentPath)}</code>
                         {location.parentPath ? (
-                          <Button
-                            size="small" type="text" icon={<CopyOutlined />}
-                            aria-label="复制父级路径"
-                            onClick={() => void copySafeIdentifier(location.parentPath || '', '父级路径')}
+                          <CopyButton
+                            label="复制父级路径"
+                            bare
+                            onCopy={() => void copySafeIdentifier(location.parentPath || '', '父级路径')}
                           />
                         ) : null}
                       </Space>
@@ -2930,10 +2680,10 @@ export default function ResourceLocatorPage() {
                             {machineCopy !== null ? (
                               <Space size={4}>
                                 <code>{row.value}</code>
-                                <Button
-                                  size="small" type="text" icon={<CopyOutlined />}
-                                  aria-label={`复制${row.label}`}
-                                  onClick={() => void copySafeIdentifier(machineCopy, row.label)}
+                                <CopyButton
+                                  label={`复制${row.label}`}
+                                  bare
+                                  onCopy={() => void copySafeIdentifier(machineCopy, row.label)}
                                 />
                               </Space>
                             ) : (
@@ -2962,10 +2712,10 @@ export default function ResourceLocatorPage() {
                         {/* 213 批审计#12：DBA 转「实例+库+表+dataId」场景 dataId 一键复制 */}
                         <span className="infra-location-source-slot">
                           {source.dataId ? (
-                            <Button
-                              size="small" type="text" icon={<CopyOutlined />}
-                              aria-label={`复制 dataId ${source.dataId}`}
-                              onClick={() => void copySafeIdentifier(source.dataId || '', 'dataId')}
+                            <CopyButton
+                              label={`复制 dataId ${source.dataId}`}
+                              bare
+                              onCopy={() => void copySafeIdentifier(source.dataId || '', 'dataId')}
                             />
                           ) : null}
                         </span>
@@ -3129,7 +2879,7 @@ export default function ResourceLocatorPage() {
               const presentation = scanStatusPresentation(value);
               return busy
                 ? <Tag title="该来源正被其他任务占用，本轮扫描跳过；最近成功时间见后列">本轮跳过</Tag>
-                : <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}>{presentation.label}</SemanticTag>;
+                : <SemanticTag tone={presentation.tone === 'unknown' ? 'neutral' : presentation.tone === 'ok' ? 'success' : presentation.tone === 'warn' ? 'warning' : 'error'}>{presentation.label}</SemanticTag>;
             },
           },
           { title: '资源数', dataIndex: 'resourceCount', width: 90,
@@ -3323,7 +3073,7 @@ export default function ResourceLocatorPage() {
               <Tooltip
                 title={`统计口径：${tableMetadata.estimatedRowsSource || '统计目录'}`
                   + (tableMetadata.statisticsUpdatedAt
-                    ? `（上次统计 ${new Date(tableMetadata.statisticsUpdatedAt).toLocaleString()}）`
+                    ? `（上次统计 ${formatDateTime(tableMetadata.statisticsUpdatedAt)}）`
                     : '')
                   + '。这是采样估算，不是 COUNT(*) 精确行数。'}
               >
@@ -3443,7 +3193,6 @@ export default function ResourceLocatorPage() {
                   storageKey="infra.locator.defColWidths.v1"
                   widthKeyOf={(key) => `diff|${key}`}
                   defaultWidthOf={(key) => ({ name: 200, typeA: 140, typeB: 140, kind: 120 } as Record<string, number>)[key]}
-                  findTextOf={(row) => [row.name, row.typeA, row.typeB, row.kind].map((v) => String(v ?? '')).join(' ')}
                   data={diffRows}
                   columns={[
                     {
@@ -3490,13 +3239,11 @@ export default function ResourceLocatorPage() {
         })() : null}
         {!structureDiffOpen && columns.length ? (
           <>
-            <Input.Search
-              allowClear
-              size="small"
-              aria-label="搜索字段名/类型/备注"
+            <InlineSearch
+              ariaLabel="搜索字段名/类型/备注"
               placeholder="搜索字段名/类型/备注"
               value={columnKeyword}
-              onChange={(event) => setColumnKeyword(event.target.value)}
+              onChange={setColumnKeyword}
             />
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Segmented
@@ -3552,15 +3299,11 @@ export default function ResourceLocatorPage() {
                       >
                         <span {...typeTagProps(item.typeText)}>{item.typeText || '-'}</span>
                       </Typography.Text>
-                      <Tooltip title="复制字段名">
-                        <Button
-                          size="small"
-                          type="text"
-                          icon={<CopyOutlined />}
-                          aria-label={`复制字段名 ${item.name}`}
-                          onClick={() => void copySafeIdentifier(item.name, '字段名')}
-                        />
-                      </Tooltip>
+                      <CopyButton
+                        label={`复制字段名 ${item.name}`}
+                        tooltip="复制字段名"
+                        onCopy={() => void copySafeIdentifier(item.name, '字段名')}
+                      />
                     </div>
                     {item.comment ? (
                       <Typography.Text type="secondary" className="infra-structure-preview-comment">
@@ -3578,19 +3321,13 @@ export default function ResourceLocatorPage() {
               storageKey="infra.locator.defColWidths.v1"
               widthKeyOf={(key) => `def|${key}`}
               defaultWidthOf={(key) => ({ name: 200, type: 140, nullable: 60, comment: 220, defaultValue: 140, actions: 60 } as Record<string, number>)[key]}
-              findTextOf={(row) => [row.name, row.type, row.comment, row.defaultValue].map((v) => String(v ?? '')).join(' ')}
               data={filteredColumns}
-              onChange={(_pagination, _filters, sorter) => {
-                const single = Array.isArray(sorter) ? sorter[0] : sorter;
-                const order = single?.order;
-                setDefSort(order ? { key: String(single.columnKey ?? ''), order } : null);
-              }}
               columns={[
                 {
                   key: 'name',
                   title: '字段', dataIndex: 'name',
                   width: 200, ellipsis: true,
-                  ...defSortProps('name', '字段', 'text'),
+                  ...fieldSortProps('字段', 'text'),
                   sorter: (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')),
                   // 波7 K5 分层：主键字段 strong（主色）对齐预览 infra-tag-key 强调；其余 plain
                   render: (value: string, record) => (
@@ -3606,7 +3343,7 @@ export default function ResourceLocatorPage() {
                   key: 'type',
                   title: '类型', dataIndex: 'type',
                   width: 140, ellipsis: true,
-                  ...defSortProps('type', '类型', 'text'),
+                  ...fieldSortProps('类型', 'text'),
                   sorter: (a, b) => String(a.type ?? '').localeCompare(String(b.type ?? '')),
                   // 波7 K5 分层：类型本体 muted（次级），长度 (n) 是数值读数 numeric（主色等宽）
                   // 波8 B3（任务8 类型色卡，A2 移交）：类型本体套 typeTagProps 单源档位
@@ -3627,7 +3364,7 @@ export default function ResourceLocatorPage() {
                     key: 'nullable',
                     title: '可空', dataIndex: 'nullable',
                     width: 60,
-                    ...defSortProps('nullable', '可空', 'text'),
+                    ...fieldSortProps('可空', 'text'),
                     sorter: (a, b) => Number(b.nullable ?? 0) - Number(a.nullable ?? 0),
                     render: (value: boolean | null) => {
                       // 波7 K5 分层：占位符 '-' 走 muted（panelCellTone 双判据），文案本体 plain
@@ -3639,7 +3376,7 @@ export default function ResourceLocatorPage() {
                   key: 'comment',
                   title: '备注', dataIndex: 'comment',
                   width: 220, ellipsis: true,
-                  ...defSortProps('comment', '备注', 'text'),
+                  ...fieldSortProps('备注', 'text'),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
                   render: (value: string | null) => {
                     const text = displayValue(value);
@@ -3650,7 +3387,7 @@ export default function ResourceLocatorPage() {
                   key: 'defaultValue',
                   title: '默认值', dataIndex: 'defaultValue',
                   width: 140, ellipsis: true,
-                  ...defSortProps('defaultValue', '默认值', 'text'),
+                  ...fieldSortProps('默认值', 'text'),
                   // 2026-11-27 修正：此前误比 a.comment（复制粘贴缺陷），「默认值」实际按备注排。
                   sorter: (a, b) => String(a.defaultValue ?? '').localeCompare(String(b.defaultValue ?? '')),
                   render: (value: string | null) => {
@@ -3663,15 +3400,11 @@ export default function ResourceLocatorPage() {
                   width: 60,
                   render: (_, column) => (
                     // 1.0.15：唯一动作直出为一键复制（单菜单项 Dropdown 要多点一次且零选择感）
-                    <Tooltip title="复制字段名">
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<CopyOutlined />}
-                        aria-label={`复制字段名 ${column.name}`}
-                        onClick={() => void copySafeIdentifier(column.name, '字段名')}
-                      />
-                    </Tooltip>
+                    <CopyButton
+                      label={`复制字段名 ${column.name}`}
+                      tooltip="复制字段名"
+                      onCopy={() => void copySafeIdentifier(column.name, '字段名')}
+                    />
                   ),
                 },
               ]}
@@ -3695,7 +3428,6 @@ export default function ResourceLocatorPage() {
             storageKey="infra.locator.defColWidths.v1"
             widthKeyOf={(key) => `idx|${key}`}
             defaultWidthOf={(key) => ({ name: 200, type: 80 } as Record<string, number>)[key]}
-            findTextOf={(row) => [row.name, row.columns?.join(' ')].map((v) => String(v ?? '')).join(' ')}
             title={() => <Typography.Text strong>索引</Typography.Text>}
             data={tableMetadata.indexes}
             columns={[
@@ -3754,7 +3486,6 @@ export default function ResourceLocatorPage() {
                 },
               },
             ]}
-            scroll={{ x: idxScrollX }}
           />
         ) : null}
         {tableMetadata?.ddl ? (
@@ -3780,15 +3511,10 @@ export default function ResourceLocatorPage() {
                   icon={<DownloadOutlined />}
                   title="将完整 DDL 保存为 .sql 文件（不受剪贴板限制）"
                   onClick={() => {
-                    const blob = new Blob([tableMetadata.ddl || ''], {
+                    // 2026-12-02 落盘单源：DDL 下载走 saveBlob（撤销延后纪律统一）。
+                    saveBlob(`${detail.resource.resourceName}.sql`, new Blob([tableMetadata.ddl || ''], {
                       type: 'text/plain;charset=utf-8',
-                    });
-                    const url = URL.createObjectURL(blob);
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = `${detail.resource.resourceName}.sql`;
-                    anchor.click();
-                    URL.revokeObjectURL(url);
+                    }));
                   }}
                 >
                   下载 .sql
@@ -3952,9 +3678,9 @@ export default function ResourceLocatorPage() {
   }, [
     actionLoading, columnKeyword, compareErrorCode, compareLoading, compareMetadata, copySafeIdentifier,
     databaseTables, databaseTablesError, databaseTablesLoading,
-    defColWidths, defResizeCell, defResizeProps, defSortProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
+    definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
     definitionNeedle, definitionView,
-    detail, detailTabKey, diffVariantB, goConnections, hasConfigPermission, idxScrollX,
+    detail, detailTabKey, diffVariantB, fieldSortProps, goConnections, hasConfigPermission,
     loadCompareMetadata, loadDatabaseTables, loadDetail,
     loadDefinition, loadTableMetadata,
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
@@ -4178,10 +3904,12 @@ const readoutHints = {
       {/* 2.0.28：标题行只留标题+一个信息图标——三个长期静态政策 tag（目录来源/测试环境
           口径/生产只读）与目录更新时间全部收进 Tooltip；数据出处（更新时间）同时并入
           摘要行前缀，数据与出处同行呈现。 */}
-      <header className="infra-page-heading page-masthead">
-        <div className="page-masthead-main">
-          <div className="page-masthead-title-row">
-            <Typography.Title level={1} className="page-masthead-title">资源中心</Typography.Title>
+      <PageMasthead
+        className="infra-page-heading"
+        title="资源中心"
+        subtitle="跨来源检索库表与索引，查看实时元信息"
+        titleExtras={(
+          <>
             <Tooltip
               trigger={['hover', 'focus']}
               title={(
@@ -4210,55 +3938,50 @@ const readoutHints = {
             >
               {readoutCollapsed ? '展开概览' : '收起概览'}
             </Button>
-          </div>
-          <Typography.Text type="secondary" className="page-masthead-subtitle">
-            跨来源检索库表与索引，查看实时元信息
-          </Typography.Text>
-          {/* 仅统计失败：给一条就地重试；若列表也失败（整段服务不可用），
-              这条不再复述同一根因——横幅已经说了整件事，页头只留身份。 */}
-          {catalogStatsFailed && !listError ? (
-            <Button
-              size="small"
-              type="text"
-              icon={<ReloadOutlined />}
-              onClick={loadCatalogStats}
+          </>
+        )}
+        underSubtitle={catalogStatsFailed && !listError ? (
+          /* 仅统计失败：给一条就地重试；若列表也失败（整段服务不可用），
+             这条不再复述同一根因——横幅已经说了整件事，页头只留身份。 */
+          <Button
+            size="small"
+            type="text"
+            icon={<ReloadOutlined />}
+            onClick={loadCatalogStats}
+          >
+            目录统计加载失败{catalogStatsErrorDetail ? `（${catalogStatsErrorDetail}）` : ''}，点击重试
+          </Button>
+        ) : null}
+        aside={coverageBadge ? (
+          /* 坐标台（2026-11-13）：统计搬进读数带（.infra-readout-band），masthead 只留
+             目录覆盖度微条——「大号数字」全页只有一处，页头不再和它抢量级。
+             215 批（#13d）：覆盖度微条——「已扫 X/Y」进度条+五档明细 Tooltip。
+             VO→视图形态适配同 emptyCatalogGuidance；不可考/零来源时函数返回
+             null 整条不渲染（T8/T9：不编造进度）。键盘 Tab 可达出明细。 */
+          <Tooltip
+            trigger={['hover', 'focus']}
+            title={(
+              <div className="infra-policy-tooltip">
+                {coverageBadge.summary.map((row) => (
+                  <div key={row.label}>{row.label}：{row.value}</div>
+                ))}
+              </div>
+            )}
+          >
+            <span
+              className={`infra-heading-coverage is-${coverageBadge.tone}`}
+              tabIndex={0}
+              role="img"
+              aria-label={`目录覆盖度 ${coverageBadge.label}，${coverageBadge.summary.map((r) => `${r.label} ${r.value}`).join('，')}`}
             >
-              目录统计加载失败{catalogStatsErrorDetail ? `（${catalogStatsErrorDetail}）` : ''}，点击重试
-            </Button>
-          ) : null}
-        </div>
-        <div className="page-masthead-aside">
-          {/* 坐标台（2026-11-13）：统计搬进读数带（.infra-readout-band），masthead 只留
-              目录覆盖度微条——「大号数字」全页只有一处，页头不再和它抢量级。
-              215 批（#13d）：覆盖度微条——「已扫 X/Y」进度条+五档明细 Tooltip。
-              VO→视图形态适配同 emptyCatalogGuidance；不可考/零来源时函数返回
-              null 整条不渲染（T8/T9：不编造进度）。键盘 Tab 可达出明细。 */}
-          {coverageBadge ? (
-            <Tooltip
-              trigger={['hover', 'focus']}
-              title={(
-                <div className="infra-policy-tooltip">
-                  {coverageBadge.summary.map((row) => (
-                    <div key={row.label}>{row.label}：{row.value}</div>
-                  ))}
-                </div>
-              )}
-            >
-              <span
-                className={`infra-heading-coverage is-${coverageBadge.tone}`}
-                tabIndex={0}
-                role="img"
-                aria-label={`目录覆盖度 ${coverageBadge.label}，${coverageBadge.summary.map((r) => `${r.label} ${r.value}`).join('，')}`}
-              >
-                <i className="infra-heading-coverage-track">
-                  <i className="infra-heading-coverage-fill" style={{ width: `${coverageBadge.fillPct}%` }} />
-                </i>
-                <span className="infra-heading-coverage-label">{coverageBadge.label}</span>
-              </span>
-            </Tooltip>
-          ) : null}
-        </div>
-      </header>
+              <i className="infra-heading-coverage-track">
+                <i className="infra-heading-coverage-fill" style={{ width: `${coverageBadge.fillPct}%` }} />
+              </i>
+              <span className="infra-heading-coverage-label">{coverageBadge.label}</span>
+            </span>
+          </Tooltip>
+        ) : null}
+      />
 
       {/* 坐标台（2026-11-13）：读数带——与连接中心同一条横向带、同一套量级。
           左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
@@ -4270,14 +3993,16 @@ const readoutHints = {
       {readoutCollapsed ? null : (
         <>
         <section className="infra-readout-band" aria-label="目录读数">
-        <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
-          <span className="infra-readout-value">{readoutValue(total)}</span>
-          <span className="infra-readout-label">逻辑资源</span>
-        </div>
-        <div className="infra-readout-cell" title={readoutHints.physical ?? undefined}>
-          <span className="infra-readout-value">{readoutValue(physicalTotal)}</span>
-          <span className="infra-readout-label">本页物理成员</span>
-        </div>
+        <ReadoutCell
+          value={readoutValue(total)}
+          label="逻辑资源"
+          title={readoutHints.logical ?? undefined}
+        />
+        <ReadoutCell
+          value={readoutValue(physicalTotal)}
+          label="本页物理成员"
+          title={readoutHints.physical ?? undefined}
+        />
         {/*
           2026-11-18：后端 `catalog-stats` 没有 sourceCounts 这一维，这里改用**已有的**来源声明接口
           （`/resource-locator/sources`，页面本来就加载到 `sourceDescriptors`），它带
@@ -4296,13 +4021,13 @@ const readoutHints = {
                * 现在：顶部可筛 + 默认只列 12 条 + 显示更多（分批 20）。
                */
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 320 }}>
-                <Input
-                  allowClear
-                  size="small"
-                  aria-label="按来源名 / 环境 / 区域搜索"
-                  placeholder="按来源名 / 环境 / 区域搜索"
+                <InlineSearch
                   value={sourceFilter}
-                  onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                  onChange={(next) => { setSourceFilter(next); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                  ariaLabel="按来源名 / 环境 / 区域搜索"
+                  placeholder="按来源名 / 环境 / 区域搜索"
+                  width="100%"
+                  wrapperStyle={{ display: 'contents' }}
                 />
                 <Space direction="vertical" size={2}>
                   {sourceListForPopover.visible.map((source) => (
@@ -4320,13 +4045,11 @@ const readoutHints = {
                   ))}
                 </Space>
                 {sourceListForPopover.remaining > 0 ? (
-                  <Button
-                    type="link"
-                    size="small"
+                  <ShowMoreRow
+                    inline
+                    label={`显示更多（还有 ${sourceListForPopover.remaining} 个）`}
                     onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
-                  >
-                    显示更多（还有 {sourceListForPopover.remaining} 个）
-                  </Button>
+                  />
                 ) : null}
                 {sourceListForPopover.total === 0 ? (
                   <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
@@ -4334,22 +4057,30 @@ const readoutHints = {
               </div>
             )}
           >
-            <div
-              className="infra-readout-cell infra-readout-cell--action"
-              role="button"
-              tabIndex={0}
-              aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
-              title="点击查看各来源的资源数，并可一键按来源筛选"
-            >
-              <span className="infra-readout-value">{sourceDescriptors.length.toLocaleString()}</span>
-              <span className="infra-readout-label">来源</span>
-            </div>
+            {/* Popover 触发器要求元素能挂 ref/事件，外壳交给 wrap；读数结构仍是唯一的 ReadoutCell。 */}
+            <ReadoutCell
+              value={sourceDescriptors.length.toLocaleString()}
+              label="来源"
+              className="infra-readout-cell--action"
+              wrap={({ body, classes }) => (
+                <div
+                  className={classes}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
+                  title="点击查看各来源的资源数，并可一键按来源筛选"
+                >
+                  {body}
+                </div>
+              )}
+            />
           </Popover>
         ) : (
-          <div className="infra-readout-cell" title={readoutHints.source ?? '来源不可用'}>
-            <span className="infra-readout-value">—</span>
-            <span className="infra-readout-label">来源</span>
-          </div>
+          <ReadoutCell
+            value="—"
+            label="来源"
+            title={readoutHints.source ?? '来源不可用'}
+          />
         )}
         {/*
           2026-11-18：「结构漂移 N」此前是纯数字——读得到、动不了（用户想看是哪 N 个必须自己去下方筛选器里选）。
@@ -4357,24 +4088,15 @@ const readoutHints = {
           并有 aria-pressed 与选中态样式，点了再点即取消。
           用 div+role=button 而非 <button>：沿用 .infra-readout-cell 既有样式，不加一条 CSS。
         */}
-        <div
-          className={`infra-readout-cell infra-readout-cell--action${hasDrift && !readoutUnknown ? ' is-warn' : ''}${driftChipActive ? ' is-active' : ''}`}
-          role="button"
-          tabIndex={0}
-          aria-pressed={driftChipActive}
-          aria-label={`只看结构漂移的资源（${driftCount} 个）`}
-          title={readoutUnknown ? (readoutHints.drift ?? "结构漂移不可用") : "点击只看结构漂移的资源；再点取消"}
+        <ReadoutCell
+          value={readoutValue(driftCount)}
+          label="结构漂移"
+          tone={hasDrift && !readoutUnknown ? 'warn' : 'default'}
+          pressed={driftChipActive}
+          className={`infra-readout-cell--action${driftChipActive ? ' is-active' : ''}`}
+          title={readoutUnknown ? (readoutHints.drift ?? '结构漂移不可用') : '点击只看结构漂移的资源；再点取消'}
           onClick={() => updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT'])}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT']);
-            }
-          }}
-        >
-          <span className="infra-readout-value">{readoutValue(driftCount)}</span>
-          <span className="infra-readout-label">结构漂移</span>
-        </div>
+        />
           {/* 2026-11-25：chips 从身份条移入读数带——身份条只留标题/覆盖度/动作；
               读数带本就是白名单内的可滚统计带，chips 是筛选动作，与读数同簇更合理。
               平板档不再出现「页头内层横滚」（reachability 判据：溢出应就地解决） */}
@@ -4387,13 +4109,14 @@ const readoutHints = {
                   <div className="infra-source-filter-list">
                     {/* 2026-11-20：与读数带「来源」弹层对齐——同一维度两个入口共用检索+分批，
                         此前全量铺开，来源多时弹层数屏长（读数带弹层 2026-11-18 已修，这里补齐） */}
-                    <Input
-                      allowClear
-                      size="small"
-                      style={{ marginBottom: 4 }}
-                      placeholder="按来源名搜索"
+                    <InlineSearch
                       value={sourceFilter}
-                      onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                      onChange={(next) => { setSourceFilter(next); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                      ariaLabel="按来源名搜索"
+                      placeholder="按来源名搜索"
+                      width="100%"
+                      wrapperStyle={{ display: 'contents' }}
+                      inputStyle={{ marginBottom: 4 }}
                     />
                     {sourceCountsForPicker.visible.map((source) => {
                       const active = (query.sourceIds || []).includes(source.sourceId);
@@ -4432,13 +4155,11 @@ const readoutHints = {
                       );
                     })}
                     {sourceCountsForPicker.remaining > 0 ? (
-                      <Button
-                        type="link"
-                        size="small"
+                      <ShowMoreRow
+                        inline
+                        label={`显示更多（还有 ${sourceCountsForPicker.remaining} 个）`}
                         onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
-                      >
-                        显示更多（还有 {sourceCountsForPicker.remaining} 个）
-                      </Button>
+                      />
                     ) : null}
                     {sourceCountsForPicker.total === 0 ? (
                       <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
@@ -4877,7 +4598,7 @@ const readoutHints = {
                     const dot = (option.data as { dot?: 'ok' | 'warn' | 'err' | '' }).dot ?? '';
                     return (
                       <span>
-                        <i className={dot ? `infra-dot infra-dot-${dot}` : 'infra-dot'} aria-hidden="true" />
+                        <StatusDot tone={dot || undefined} />
                         {locationHealthLabel(String(option.value))}
                       </span>
                     );
@@ -4908,13 +4629,8 @@ const readoutHints = {
         <div className="infra-toolbar-row infra-toolbar-actions">
                 <span className="infra-toolbar-divider" aria-hidden="true" />
         <Space size={8} className="infra-view-controls">
-            <Segmented
-              aria-label="表格密度"
-              size="small"
-              value={tablePrefs.density}
-              onChange={(value) => applyTableDensity(value as Density)}
-              options={DENSITIES.map((density) => ({ label: density.label, value: density.key }))}
-            />
+            {/* 2026-12-02 密度切换单源：与连接中心同一个 DensitySwitch（segmented 形态） */}
+            <DensitySwitch value={tablePrefs.density} onChange={applyTableDensity} />
             <Popover
               trigger="click"
               placement="bottomRight"
@@ -5028,10 +4744,7 @@ const readoutHints = {
             dropdownRender={(menu) => (
               <div className="infra-saved-view-menu">
                 {savedViewsLoading ? (
-                  <div className="infra-saved-view-menu-loading">
-                    <Spin size="small" />
-                    <Typography.Text type="secondary">视图列表加载中…</Typography.Text>
-                  </div>
+                  <InlineLoading text="视图列表加载中…" className="infra-saved-view-menu-loading" />
                 ) : savedViewsFailed ? (
                   <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
                     视图列表加载失败（接口暂不可用）——不是没有保存过，可关闭后重开重试
@@ -5137,7 +4850,7 @@ const readoutHints = {
           </Space>
           {/* 全站同一动作同一词（清除全部筛选）——此前「清除/重置筛选/清除全部筛选」三套文案，
               用户无法确认"清除"是否连关键词一起清（实际都清） */}
-          <Button size="small" type="text" onClick={resetFilters}>清除全部筛选</Button>
+          <ResetFiltersButton variant="quiet" onClick={resetFilters} />
         </div>
       ) : null}
 
@@ -5375,13 +5088,23 @@ const readoutHints = {
         ) : null}
         <ConsoleTableSurface<InfrastructureResourceGroupVO>
           tableId="resources"
+          /* 资源主表是窗口化表：查找由页面级 useTableFind 接管（按 visibleSource 全量序
+             还原行号、命中滚出窗外时补行），引擎默认查找在这里必须关闭，否则两套查找条。 */
+          disableFind
           widthsFromColumns
-          hostRendersTitle
           minColumnWidth={40}
           maxColumnWidth={1200}
           widths={{}}
+          /* 2026-12-01 收编统一让位（用户令「代码只用保留一套」）：引擎已把「本列+让位邻列」
+             算好成最终 widths map；宿主只做落盘，不再二次 yield/二次量 DOM——
+             此前 onWidthsChange 对单键再调 applyColumnWidth（从 DOM 量宽重算），
+             与引擎结果互相覆盖，键盘调首列时右邻被改、本列不动（实报）。 */
           onWidthsChange={(widths) => {
-            Object.entries(widths).forEach(([key, px]) => applyColumnWidth(key, px));
+            const next = { ...tablePrefs.widths };
+            Object.entries(widths).forEach(([key, px]) => {
+              next[key] = Math.min(1200, Math.max(40, Math.round(px)));
+            });
+            applyTablePrefs({ ...tablePrefs, widths: next });
           }}
           onWidthReset={(key) => {
             const def = RESOURCE_DEFAULT_COLUMNS.find((c) => c.key === key);
@@ -5493,12 +5216,36 @@ const readoutHints = {
                           {query.sourceIds?.length ? (
                             <Button size="small" onClick={() => updateFilter('sourceIds', undefined)}>清除来源筛选</Button>
                           ) : null}
-                          <Button size="small" onClick={resetFilters}>清除全部筛选</Button>
+                          <ResetFiltersButton size="small" onClick={resetFilters} />
                         </Space>
                       </div>
                     ),
                 }}
-        pagination={false}
+        /* 2026-12-02 收编：分页条并入引擎（此前是表外自渲染 ConsolePager 的独立分页器）。
+           页码/页长仍只改 query（筛选参数不动），聚合统计与「估算」注记经 summary/showTotal
+           原样透出；.infra-resource-table-pager 保留位置性样式（分隔线 / 内边距）。 */
+        pagination={{
+          total,
+          page: query.pageNum || 1,
+          pageSize: query.pageSize || DEFAULT_PAGE_SIZE,
+          pageSizeOptions: [100, 200, 500, 1000],
+          visibility: 'always',
+          className: 'infra-resource-table-pager',
+          summary: aggPagerText ? (
+            <span className="infra-pager-agg" aria-label="列表聚合统计">{aggPagerText}</span>
+          ) : null,
+          showTotal: (count, range) => `${range[0]}-${range[1]} / ${count.toLocaleString()} 条${totalReliable ? '' : '（估算，可能还有更多）'}`,
+          onChange: (page, nextPageSize) => {
+            // 记忆性审计#5：页长改判立即落 localStorage（URL 只承载当前态）
+            persistLocatorPageSize(nextPageSize);
+            setQuery((current) => ({
+              ...current,
+              // 换页长回第 1 页（页长变大后原页码大概率越界，回首页是最不意外的选择）
+              pageNum: nextPageSize !== current.pageSize ? 1 : page,
+              pageSize: nextPageSize,
+            }));
+          },
+        }}
         onChange={(_, _filters, sorter) => {
           // 二百四十四批 F：排序下推——列头排序写回 query（服务端白名单第二道防线），
           // 翻回第 1 页（跨页排序语义）。2026-11-19 R9：规则收进 applyResourceSort
@@ -5531,22 +5278,24 @@ const readoutHints = {
             // 与 onClick 同款 target 守卫：行内可聚焦子元素（复制资源名/查看定位/
             // 结构漂移 Tag）的 Enter/Space 冒泡上来不能被劫持成开抽屉——
             // 此前按 Tab 到复制钮回车，复制没执行反而打开了详情抽屉
+            // 行键盘语义单源（2026-12-02）：分派走 rowKeyAction；本表窗口化，
+            // 行间移动用 targetRowIndex + pendingFocus 补偿（见 navRowFocus）。
+            const action = rowKeyAction(event);
+            if (action === null) return;
             if (event.target !== event.currentTarget) {
               return;
             }
-            if (event.key === 'Enter' || event.key === ' ') {
+            if (action === 'activate') {
               event.preventDefault();
               openDetail(record);
               return;
             }
-            // 二百四十四批（键盘语义对位）：↑↓/Home/End 行导航；Ctrl+C 复制行
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
-              || event.key === 'Home' || event.key === 'End') {
+            if (action === 'next' || action === 'prev' || action === 'first' || action === 'last') {
               event.preventDefault();
-              navRowFocus(record, event.key);
+              navRowFocus(record, rowNavKeyOf(action) as RowNavKey);
               return;
             }
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+            if (action === 'copy') {
               event.preventDefault();
               copyRowJson(record);
             }
@@ -5559,31 +5308,6 @@ const readoutHints = {
         <BackToTop resolveScrollContainer={() => document.querySelector(
           '.infra-resource-table .ant-table-body',
         ) || document.querySelector('.infra-resource-table .ant-table-tbody-virtual')} />
-        {/* Task 14：独立分页器（Task 10 根因的架构级规避，连接中心先例）——不再作为
-            Table 内嵌属性，翻页/换页长只改 page 参数不动筛选；页码写回 URL 由
-            pageToParams effect 唯一承担（replaceState 不产生历史条目）。 */}
-        {/* 2026-11-26：分页条改用共享 ConsolePager（与连接/MCP 审计同一组件）。 */}
-        <ConsolePager
-          className="infra-resource-table-pager"
-          total={total}
-          page={query.pageNum || 1}
-          pageSize={query.pageSize || DEFAULT_PAGE_SIZE}
-          pageSizeOptions={[100, 200, 500, 1000]}
-          summary={aggPagerText ? (
-            <span className="infra-pager-agg" aria-label="列表聚合统计">{aggPagerText}</span>
-          ) : null}
-          showTotal={(total, range) => `${range[0]}-${range[1]} / ${total.toLocaleString()} 条${totalReliable ? '' : '（估算，可能还有更多）'}`}
-          onChange={(page, nextPageSize) => {
-            // 记忆性审计#5：页长改判立即落 localStorage（URL 只承载当前态）
-            persistLocatorPageSize(nextPageSize);
-            setQuery((current) => ({
-              ...current,
-              // 换页长回第 1 页（页长变大后原页码大概率越界，回首页是最不意外的选择）
-              pageNum: nextPageSize !== current.pageSize ? 1 : page,
-              pageSize: nextPageSize,
-            }));
-          }}
-        />
         </>
       )}
 

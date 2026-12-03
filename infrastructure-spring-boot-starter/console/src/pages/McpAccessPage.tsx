@@ -10,7 +10,6 @@ import {
   Modal,
   Result,
   Select,
-  Skeleton,
   Switch,
   Tooltip,
   Typography,
@@ -21,15 +20,22 @@ import type { InputRef } from 'antd';
 // useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
 import { useNavigate } from 'react-router';
 import { CodeBlock } from '../components/console/CodeBlock';
+import { FoldSection } from '../components/FoldSection';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
+import { InlineSearch } from '../components/InlineSearch';
+import { StatusDot } from '../components/StatusDot';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { ConsoleTableSurface } from '../components/table/ConsoleTable';
+import { ReadoutCell } from '../components/ReadoutCell';
+import { PageMasthead } from '../components/PageMasthead';
+import { isFeatureDisabled, isPermissionDenied } from '../features/apiError';
 import {
-  ConsolePager,
+  consoleSortColumnProps,
   nextSortDirection,
-  SortCaret,
   type SortDirection,
   type SortKind,
 } from '../components/console/tableKit';
-import { sortHeaderLabel } from '../components/console/tableSort';
 import {
   buildConfigCenterUrl,
   buildConnectionUrlQuery,
@@ -69,10 +75,12 @@ import {
   type McpRoleCap,
   type McpToolRow,
   type McpScopePreview,
+  type McpActionPolicy,
 } from '../api/mcp';
 import { ApiError } from '../api/request';
 import { authorizeDbxExport, exchangeDbxExportToken } from '../api/infrastructure';
 import DraftBadge from '../components/DraftBadge';
+import { EmptyState } from '../components/EmptyState';
 // 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 <NoticeHost />）。
 // 为什么迁：message.useMessage() 的 holder 渲染在页面里，与 NoticeHost 并存就是两条
 // 反馈链路；且 notify 才有「附动作按钮」能力（R11/R24 的载体）。文案逐字不变；
@@ -82,11 +90,9 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { PermissionStateResult } from '../components/PermissionStateResult';
 import { SplitterHandle } from '../components/SplitterHandle';
-import { beginDragResize } from '../utils/beginDragResize';
-import { handleResizeKeydown } from '../utils/resizeKeydown';
-import { yieldResizeWidths } from '../utils/columnResizeYield';
-import { ColumnResizeHandle } from '../components/ColumnResizeHandle';
+import { usePanelSplitWidth } from '../features/usePanelSplitWidth';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -95,8 +101,8 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 // 2026-11-19 表单弹窗 Enter=提交：IME 组合/校验闸/确认层让路由 hook 把守（CMP R10，ES 法则 20）。
 import { useModalEnter } from '../hooks/useModalEnter';
 import { writeClipboardText } from '../utils/clipboard';
-import { copiedToastText, copyWithManualFallback } from '../utils/manualCopy';
-import { formatDuration } from '../utils/datetime';
+import { copyWithToast } from '../utils/manualCopy';
+import { exportDateStamp, formatClock, formatDuration, formatEpochMillis, formatUtcDateTime, utcDay, utcHourMinute } from '../utils/datetime.ts';
 import { downloadText } from '../features/table-align/tableExport';
 // 2026-11-20：JSON 代码块着色分词（纯函数，带独立单测 configLineTokenize.test.ts）。
 // 跨 feature 只读引用——与上方 tableExport 同形态；不动 config-center 任何可变物。
@@ -165,6 +171,13 @@ const KEY_COL_BASE_WIDTHS: Record<string, number> = {
   name: 260, status: 120, role: 110, write: 80, tools: 76, lastUsedAt: 160, actions: 230,
 };
 
+interface InputSchemaPropRow {
+  name: string;
+  type: string;
+  description: string;
+  required: boolean;
+}
+
 const VIEW_PERMISSION = 'infra:mcp:overview';
 const ISSUE_PERMISSION = 'infra:mcp:key:issue';
 const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
@@ -175,6 +188,15 @@ const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
 const EXPORT_PROD_PERMISSION = 'infra:connection:export-production';
 /** 生产写口径：硬策略，不是配置项。页面上必须能看见（工具目录与接入总览各一处）。 */
 const PRODUCTION_WRITE_LABEL = '生产写禁止';
+
+/**
+ * 接入面矩阵列宽（2026-12-02 收编 ConsoleTableSurface）。
+ * 主栏在 1440 下 ~720px，五列里「入口」可横滚；不要为了塞进一屏把机器串压到
+ * 每词换行（此前实测单行 79px）。声明宽只作起点，用户可拖拽，偏好按表记忆。
+ */
+const MCP_SURFACE_COL_WIDTHS: Record<string, number> = {
+  surface: 236, identity: 196, fit: 200,
+};
 
 /**
  * 调用留档的「数据口径」说人话。
@@ -205,7 +227,8 @@ const describeCallsSource = (source: string): { label: string; hint: string } =>
   }
   if (source === 'key-recent-calls') {
     return {
-      label: 'key 记录上的最近调用预览',
+      // 摘要卡一行内放得下（完整口径在 hint 里）——旧文案在卡片里被省略号吃掉了尾词。
+      label: 'key 上的最近调用预览',
       hint: '取的是 key 上记的最近几条，不是独立审计导出，翻不到更早的。',
     };
   }
@@ -587,20 +610,12 @@ const asPercent = (used: number, quota: number): number => {
   return Math.min(100, Math.round((used / quota) * 100));
 };
 
-/** 时间戳（毫秒）→ 本地完整时间。密钥台账/审计都用毫秒，不套 ISO 解析。 */
+/** 时间戳（毫秒）→ 本地完整时间。密钥台账/审计都用毫秒，不套 ISO 解析。
+ *  2026-12-02 收编：格式化走 utils/datetime.formatEpochMillis（此前自持 Intl 版本，
+ *  两者输出的分隔符还不一致），这里只保留本页的空值话术。 */
 const formatEpoch = (value: number | null | undefined): string => {
-  if (!value) {
-    return '—';
-  }
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(value));
+  const text = formatEpochMillis(value);
+  return text === '-' ? '—' : text;
 };
 
 /** 最近 7 天（UTC 日键），与后端 dailyCounts 的日键口径一致。 */
@@ -608,7 +623,7 @@ const lastSevenUtcDays = (): string[] => {
   const days: string[] = [];
   const now = Date.now();
   for (let offset = 6; offset >= 0; offset -= 1) {
-    days.push(new Date(now - offset * 86_400_000).toISOString().slice(0, 10));
+    days.push(utcDay(now - offset * 86_400_000));
   }
   return days;
 };
@@ -755,18 +770,6 @@ const renderArgsDigest = (
     );
   });
 
-/** 403 识别：宿主可能把 AccessDenied 包成 200 + code 500 的报文（服务配置中心实测过）。 */
-const isPermissionDenied = (error: unknown): boolean => {
-  const e = error as { httpStatus?: number; message?: string } | null;
-  if (e?.httpStatus === 403) {
-    return true;
-  }
-  return /access is denied|无权限|没有权限|禁止访问|forbidden/i.test(String(e?.message ?? ''));
-};
-
-const isFeatureDisabled = (error: unknown): boolean =>
-  (error as { httpStatus?: number } | null)?.httpStatus === 404;
-
 const errorText = (error: unknown, fallback: string): string =>
   (error instanceof ApiError ? error.message : null) ?? fallback;
 
@@ -854,23 +857,10 @@ const AUDIT_ACTION_LABEL: Record<string, string> = {
  * 常量在模块层而非组件内：数组字面量在组件内每次渲染重建，useCallback 的依赖
  * 数组就得跟着它失效（lint exhaustive-deps 抓的就是这个）——纯常量上提是正解。
  */
-const AUDIT_COL_COUNT = 9;
-const AUDIT_COL_DEFAULT_WIDTHS = [120, 110, 140, 64, 64, 110, 120, 64, 90];
-const AUDIT_COL_MIN_WIDTH = 60;
-const AUDIT_COL_MAX_WIDTH = 420;
-const clampAuditColWidth = (width: number) =>
-  Math.min(AUDIT_COL_MAX_WIDTH, Math.max(AUDIT_COL_MIN_WIDTH, Math.round(width)));
-
-/*
- * 2026-11-21 波8 M1：02 工具详情的两张三列表（动作策略/参数定义）列宽可拖——
- * 同页第四、五处吃审计列宽语言（刀2/W8 范式）。两张表都是 mcp-table-row-3 的
- * 三轨模板，各配 --mcp-actions-col-1..3 / --mcp-params-col-1..3（容器类分别
- * .mcp-table-actions / .mcp-table-params，默认值 = 原 minmax 最小宽）。
- * 钳制界复用审计列的 60~420（列宽尺度同档，另写一套迟早漂移）；常量在模块层的
- * 原因同 AUDIT_COL_*（useCallback 依赖数组不吃每次重建的字面量）。
- */
-const ACTIONS_COL_DEFAULT_WIDTHS = [120, 80, 120];
-const PARAMS_COL_DEFAULT_WIDTHS = [120, 80, 120];
+/* 审计九列的默认宽（与旧 grid 的 9 轨一一对应：时间/KEY/方法·工具/状态/来源/IP/UA/耗时/requestId）。 */
+const AUDIT_COL_WIDTHS: Record<string, number> = {
+  at: 120, key: 110, tool: 140, ok: 64, source: 64, ip: 110, ua: 120, ms: 64, requestId: 90,
+};
 
 /*
  * 2026-11-21 波8 任务3：临时口径快捷签发的默认短有效期（天）。用**现有 key 级
@@ -879,54 +869,6 @@ const PARAMS_COL_DEFAULT_WIDTHS = [120, 80, 120];
  */
 const TEMP_SCOPE_DAYS = 7;
 
-/**
- * M1（2026-11-21 波8）三列小表的列宽组：拖拽（右缘柄向右加宽）/ 键盘（←/→ ±16、
- * Shift ±48、Home 复位）/ 双击复位该列默认，整组打包 localStorage。几何/钳制/键盘
- * 步长全部复用审计列（刀2）的裁决——同一列宽柄语言在本页已是第四、五处，范式
- * 抄 keyColWidths（W8）而非再散拼一份 mousemove 闭包。
- */
-const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => {
-  const [widths, setWidths] = useState<number[]>(() => {
-    try {
-      const raw: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null');
-      if (Array.isArray(raw) && raw.length === defaults.length && raw.every((item) => Number.isFinite(item))) {
-        return (raw as number[]).map(clampAuditColWidth);
-      }
-    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
-    return [...defaults];
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(widths));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [storageKey, widths]);
-  const setWidth = useCallback((index: number, width: number) => {
-    // 2026-11-27 右侧让位（同审计列）。
-    setWidths((current) => yieldResizeWidths(
-      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
-      index,
-      width,
-    ).map((column) => Math.round(column.width)));
-  }, []);
-  const startResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    beginDragResize(event, {
-      startWidth: widths[index],
-      onChange: (width) => setWidth(index, width),
-    });
-  }, [widths, setWidth]);
-  const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档（与两张 antd 表同语义）。
-    handleResizeKeydown(event, {
-      currentWidth: widths[index],
-      defaultWidth: defaults[index],
-      step: 8,
-      shiftStep: 24,
-      onChange: (width) => setWidth(index, width),
-    });
-  }, [widths, setWidth, defaults]);
-  const resetWidth = useCallback((index: number) => setWidth(index, defaults[index]), [setWidth, defaults]);
-  return { widths, startResize, onKeyDown, resetWidth };
-};
 
 /*
  * 2026-11-21 W6 批2（审计→带参重放）：深链 mcp-args 的 URL 长度上限。
@@ -972,13 +914,8 @@ export default function McpAccessPage() {
   const RAIL_DEFAULT_WIDTH = 176;
   const RAIL_MIN_WIDTH = 140;
   const RAIL_MAX_WIDTH = 320;
-  const [railWidth, setRailWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.mcp.railWidth.v1'));
-      return Number.isFinite(raw) && raw >= RAIL_MIN_WIDTH && raw <= RAIL_MAX_WIDTH ? Math.round(raw) : RAIL_DEFAULT_WIDTH;
-    } catch {
-      return RAIL_DEFAULT_WIDTH;
-    }
+  const { width: railWidth, setWidth: setRailWidth, startResize: startRailResize, onHandleKeyDown: onRailHandleKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.railWidth.v1', defaultWidth: RAIL_DEFAULT_WIDTH, minWidth: RAIL_MIN_WIDTH, maxWidth: RAIL_MAX_WIDTH, step: 8, shiftStep: 24,
   });
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
     try {
@@ -989,38 +926,9 @@ export default function McpAccessPage() {
   });
   useEffect(() => {
     try {
-      window.localStorage.setItem('infra.mcp.railWidth.v1', String(railWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [railWidth]);
-  useEffect(() => {
-    try {
       window.localStorage.setItem('infra.mcp.railCollapsed.v1', railCollapsed ? '1' : '0');
     } catch { /* 隐私模式：忽略 */ }
   }, [railCollapsed]);
-  const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: railWidth,
-      minWidth: RAIL_MIN_WIDTH,
-      maxWidth: RAIL_MAX_WIDTH,
-      direction: 1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setRailWidth(width),
-    });
-  }, [railWidth]);
-  const onRailHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: railWidth,
-      defaultWidth: RAIL_DEFAULT_WIDTH,
-      step: 8,
-      shiftStep: 24,
-      minWidth: RAIL_MIN_WIDTH,
-      maxWidth: RAIL_MAX_WIDTH,
-      onChange: (width) => setRailWidth(width),
-    });
-  }, [railWidth]);
   // 04 密钥工作台的读数带收起：与连接页/服务配置页同一实现，本页记自己的偏好键。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.mcp.overviewCollapsed.v1');
@@ -1043,44 +951,10 @@ export default function McpAccessPage() {
   const INSPECTOR_DEFAULT_WIDTH = 320;
   const INSPECTOR_MIN_WIDTH = 260;
   const INSPECTOR_MAX_WIDTH = 560;
-  const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.mcp.inspectorWidth.v1'));
-      return Number.isFinite(raw) && raw >= INSPECTOR_MIN_WIDTH && raw <= INSPECTOR_MAX_WIDTH ? Math.round(raw) : INSPECTOR_DEFAULT_WIDTH;
-    } catch {
-      return INSPECTOR_DEFAULT_WIDTH;
-    }
+
+  const { width: inspectorWidth, setWidth: setInspectorWidth, startResize: startInspectorResize, onHandleKeyDown: onInspectorHandleKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.inspectorWidth.v1', defaultWidth: INSPECTOR_DEFAULT_WIDTH, minWidth: INSPECTOR_MIN_WIDTH, maxWidth: INSPECTOR_MAX_WIDTH, direction: -1, step: 8, shiftStep: 24, leftDelta: 1,
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.mcp.inspectorWidth.v1', String(inspectorWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [inspectorWidth]);
-  const startInspectorResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: inspectorWidth,
-      minWidth: INSPECTOR_MIN_WIDTH,
-      maxWidth: INSPECTOR_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setInspectorWidth(width),
-    });
-  }, [inspectorWidth]);
-  const onInspectorHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: inspectorWidth,
-      defaultWidth: INSPECTOR_DEFAULT_WIDTH,
-      step: 8,
-      shiftStep: 24,
-      leftDelta: 1,
-      minWidth: INSPECTOR_MIN_WIDTH,
-      maxWidth: INSPECTOR_MAX_WIDTH,
-      onChange: (width) => setInspectorWidth(width),
-    });
-  }, [inspectorWidth]);
 
   /*
    * 2026-11-20 W8：02 工具目录 列表↔详情 分栏可拖（同页第二处分栏手柄）。原先
@@ -1092,44 +966,10 @@ export default function McpAccessPage() {
   const TOOLS_DEFAULT_WIDTH = 560;
   const TOOLS_MIN_WIDTH = 320;
   const TOOLS_MAX_WIDTH = 860;
-  const [toolsWidth, setToolsWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.mcp.toolsSplitWidth.v1'));
-      return Number.isFinite(raw) && raw >= TOOLS_MIN_WIDTH && raw <= TOOLS_MAX_WIDTH ? Math.round(raw) : TOOLS_DEFAULT_WIDTH;
-    } catch {
-      return TOOLS_DEFAULT_WIDTH;
-    }
+
+  const { width: toolsWidth, setWidth: setToolsWidth, startResize: startToolsResize, onHandleKeyDown: onToolsHandleKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.toolsSplitWidth.v1', defaultWidth: TOOLS_DEFAULT_WIDTH, minWidth: TOOLS_MIN_WIDTH, maxWidth: TOOLS_MAX_WIDTH, direction: -1, step: 16, shiftStep: 48, leftDelta: 1,
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.mcp.toolsSplitWidth.v1', String(toolsWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [toolsWidth]);
-  const startToolsResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: toolsWidth,
-      minWidth: TOOLS_MIN_WIDTH,
-      maxWidth: TOOLS_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setToolsWidth(width),
-    });
-  }, [toolsWidth]);
-  const onToolsHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: toolsWidth,
-      defaultWidth: TOOLS_DEFAULT_WIDTH,
-      step: 16,
-      shiftStep: 48,
-      leftDelta: 1,
-      minWidth: TOOLS_MIN_WIDTH,
-      maxWidth: TOOLS_MAX_WIDTH,
-      onChange: (width) => setToolsWidth(width),
-    });
-  }, [toolsWidth]);
 
   /*
    * 2026-11-21 W6 批1（用户实报「无法拉伸」收尾）：三处仍写死比例的硬分栏补拖宽手柄——
@@ -1144,20 +984,10 @@ export default function McpAccessPage() {
   const OVERVIEW_SPLIT_DEFAULT_WIDTH = 400;
   const OVERVIEW_SPLIT_MIN_WIDTH = 280;
   const OVERVIEW_SPLIT_MAX_WIDTH = 720;
-  const overviewSplitWidthPrefKey = 'infra.mcp.overviewSplitWidth.v1';
-  const [overviewSplitWidth, setOverviewSplitWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem(overviewSplitWidthPrefKey));
-      return Number.isFinite(raw) && raw >= OVERVIEW_SPLIT_MIN_WIDTH && raw <= OVERVIEW_SPLIT_MAX_WIDTH ? Math.round(raw) : OVERVIEW_SPLIT_DEFAULT_WIDTH;
-    } catch {
-      return OVERVIEW_SPLIT_DEFAULT_WIDTH;
-    }
+
+  const { width: overviewSplitWidth, setWidth: setOverviewSplitWidth, startResize: startOverviewSplitResize, onHandleKeyDown: onOverviewSplitKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.overviewSplitWidth.v1', defaultWidth: OVERVIEW_SPLIT_DEFAULT_WIDTH, minWidth: OVERVIEW_SPLIT_MIN_WIDTH, maxWidth: OVERVIEW_SPLIT_MAX_WIDTH, direction: -1, step: 16, shiftStep: 48, leftDelta: 1,
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(overviewSplitWidthPrefKey, String(overviewSplitWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [overviewSplitWidth]);
   /*
    * 2026-11-21 R185 W-F1 刀8：01 总览体检栏（第三硬分栏的右栏）可收起——矩阵卡
    * 宽度吃紧时用户只想看矩阵，体检栏整栏让位。照 railCollapsed 键模式（'1'/'0'
@@ -1176,187 +1006,24 @@ export default function McpAccessPage() {
       window.localStorage.setItem('infra.mcp.overviewDoctorCollapsed.v1', overviewDoctorCollapsed ? '1' : '0');
     } catch { /* 隐私模式：忽略 */ }
   }, [overviewDoctorCollapsed]);
-  const startOverviewSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: overviewSplitWidth,
-      minWidth: OVERVIEW_SPLIT_MIN_WIDTH,
-      maxWidth: OVERVIEW_SPLIT_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setOverviewSplitWidth(width),
-    });
-  }, [overviewSplitWidth]);
-  const onOverviewSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: overviewSplitWidth,
-      defaultWidth: OVERVIEW_SPLIT_DEFAULT_WIDTH,
-      step: 16,
-      shiftStep: 48,
-      leftDelta: 1,
-      minWidth: OVERVIEW_SPLIT_MIN_WIDTH,
-      maxWidth: OVERVIEW_SPLIT_MAX_WIDTH,
-      onChange: (width) => setOverviewSplitWidth(width),
-    });
-  }, [overviewSplitWidth]);
 
   const CLIENTS_SPLIT_DEFAULT_WIDTH = 640;
   const CLIENTS_SPLIT_MIN_WIDTH = 400;
   const CLIENTS_SPLIT_MAX_WIDTH = 960;
-  const clientsSplitWidthPrefKey = 'infra.mcp.clientsSplitWidth.v1';
-  const [clientsSplitWidth, setClientsSplitWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem(clientsSplitWidthPrefKey));
-      return Number.isFinite(raw) && raw >= CLIENTS_SPLIT_MIN_WIDTH && raw <= CLIENTS_SPLIT_MAX_WIDTH ? Math.round(raw) : CLIENTS_SPLIT_DEFAULT_WIDTH;
-    } catch {
-      return CLIENTS_SPLIT_DEFAULT_WIDTH;
-    }
+
+  const { width: clientsSplitWidth, setWidth: setClientsSplitWidth, startResize: startClientsSplitResize, onHandleKeyDown: onClientsSplitKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.clientsSplitWidth.v1', defaultWidth: CLIENTS_SPLIT_DEFAULT_WIDTH, minWidth: CLIENTS_SPLIT_MIN_WIDTH, maxWidth: CLIENTS_SPLIT_MAX_WIDTH, direction: -1, step: 16, shiftStep: 48, leftDelta: 1,
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(clientsSplitWidthPrefKey, String(clientsSplitWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [clientsSplitWidth]);
-  const startClientsSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: clientsSplitWidth,
-      minWidth: CLIENTS_SPLIT_MIN_WIDTH,
-      maxWidth: CLIENTS_SPLIT_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setClientsSplitWidth(width),
-    });
-  }, [clientsSplitWidth]);
-  const onClientsSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: clientsSplitWidth,
-      defaultWidth: CLIENTS_SPLIT_DEFAULT_WIDTH,
-      step: 16,
-      shiftStep: 48,
-      leftDelta: 1,
-      minWidth: CLIENTS_SPLIT_MIN_WIDTH,
-      maxWidth: CLIENTS_SPLIT_MAX_WIDTH,
-      onChange: (width) => setClientsSplitWidth(width),
-    });
-  }, [clientsSplitWidth]);
 
   const SURFACE_SPLIT_DEFAULT_WIDTH = 540;
   const SURFACE_SPLIT_MIN_WIDTH = 300;
   const SURFACE_SPLIT_MAX_WIDTH = 860;
-  const surfaceSplitWidthPrefKey = 'infra.mcp.surfaceSplitWidth.v1';
-  const [surfaceSplitWidth, setSurfaceSplitWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem(surfaceSplitWidthPrefKey));
-      return Number.isFinite(raw) && raw >= SURFACE_SPLIT_MIN_WIDTH && raw <= SURFACE_SPLIT_MAX_WIDTH ? Math.round(raw) : SURFACE_SPLIT_DEFAULT_WIDTH;
-    } catch {
-      return SURFACE_SPLIT_DEFAULT_WIDTH;
-    }
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(surfaceSplitWidthPrefKey, String(surfaceSplitWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [surfaceSplitWidth]);
-  const startSurfaceSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    // 2026-11-27 统一拖拽机制（beginDragResize）：分栏光标 ew-resize + 拖拽期禁选。
-    beginDragResize(event, {
-      startWidth: surfaceSplitWidth,
-      minWidth: SURFACE_SPLIT_MIN_WIDTH,
-      maxWidth: SURFACE_SPLIT_MAX_WIDTH,
-      direction: -1,
-      round: true,
-      cursor: 'ew-resize',
-      onChange: (width) => setSurfaceSplitWidth(width),
-    });
-  }, [surfaceSplitWidth]);
-  const onSurfaceSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：Home 复位 / ←→ 步进 / Shift 加速 / 钳制。
-    handleResizeKeydown(event, {
-      currentWidth: surfaceSplitWidth,
-      defaultWidth: SURFACE_SPLIT_DEFAULT_WIDTH,
-      step: 16,
-      shiftStep: 48,
-      leftDelta: 1,
-      minWidth: SURFACE_SPLIT_MIN_WIDTH,
-      maxWidth: SURFACE_SPLIT_MAX_WIDTH,
-      onChange: (width) => setSurfaceSplitWidth(width),
-    });
-  }, [surfaceSplitWidth]);
 
-  const [auditColWidths, setAuditColWidths] = useState<number[]>(() => {
-    try {
-      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.mcp.auditColWidths.v1') ?? 'null');
-      if (Array.isArray(raw) && raw.length === AUDIT_COL_COUNT && raw.every((item) => Number.isFinite(item))) {
-        // 逐项过钳制：老载荷若越界（手柄钳制改过范围），读回时就地拉回界内而不是丢弃整组。
-        return (raw as number[]).map(clampAuditColWidth);
-      }
-    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
-    return [...AUDIT_COL_DEFAULT_WIDTHS];
+  const { width: surfaceSplitWidth, setWidth: setSurfaceSplitWidth, startResize: startSurfaceSplitResize, onHandleKeyDown: onSurfaceSplitKeyDown } = usePanelSplitWidth({
+    storageKey: 'infra.mcp.surfaceSplitWidth.v1', defaultWidth: SURFACE_SPLIT_DEFAULT_WIDTH, minWidth: SURFACE_SPLIT_MIN_WIDTH, maxWidth: SURFACE_SPLIT_MAX_WIDTH, direction: -1, step: 16, shiftStep: 48, leftDelta: 1,
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.mcp.auditColWidths.v1', JSON.stringify(auditColWidths));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [auditColWidths]);
-  const setAuditColWidth = useCallback((index: number, width: number) => {
-    // 2026-11-27 右侧让位：向右拖只压右侧邻列，绝不向左借宽（用户实报方向反了）。
-    setAuditColWidths((current) => yieldResizeWidths(
-      current.map((value, i) => ({ key: String(i), width: value, min: AUDIT_COL_MIN_WIDTH, max: AUDIT_COL_MAX_WIDTH })),
-      index,
-      width,
-    ).map((column) => Math.round(column.width)));
-  }, []);
-  const startAuditColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 统一拖拽机制（beginColumnDrag）；钳制在 setAuditColWidth。
-    beginDragResize(event, {
-      startWidth: auditColWidths[index],
-      onChange: (width) => setAuditColWidth(index, width),
-    });
-  }, [auditColWidths, setAuditColWidth]);
-  const onAuditColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
-    // 2026-11-27 键盘调宽统一（handleResizeKeydown）：表头一律 8/24 档。
-    handleResizeKeydown(event, {
-      currentWidth: auditColWidths[index],
-      defaultWidth: AUDIT_COL_DEFAULT_WIDTHS[index],
-      step: 8,
-      shiftStep: 24,
-      minWidth: AUDIT_COL_MIN_WIDTH,
-      maxWidth: AUDIT_COL_MAX_WIDTH,
-      onChange: (width) => setAuditColWidth(index, width),
-    });
-  }, [auditColWidths, setAuditColWidth]);
 
-  /*
-   * 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）的列宽组。
-   * 消费在 activeTool 渲染区（容器类挂 CSS 变量 + 表头三格右缘柄），几何复用
-   * .mcp-audit-col-handle（CSS 侧只补两张表的容器变量与列模板）。
-   */
-  const actionsCols = useTripleColWidths('infra.mcp.actionsColWidths.v1', ACTIONS_COL_DEFAULT_WIDTHS);
-  const paramsCols = useTripleColWidths('infra.mcp.paramsColWidths.v1', PARAMS_COL_DEFAULT_WIDTHS);
-  /** M1 表头右缘调宽柄（几何/三态复用 .mcp-audit-col-handle，与 keyColHandle 同构的局部包装）。 */
-  const tripleColHandle = (
-    cols: { widths: number[]; startResize: (event: React.MouseEvent<HTMLElement>, index: number) => void; onKeyDown: (event: React.KeyboardEvent<HTMLElement>, index: number) => void; resetWidth: (index: number) => void },
-    index: number,
-    label: string,
-    defaultWidth: number,
-  ) => (
-    <ColumnResizeHandle
-      className="mcp-audit-col-handle"
-      label={label}
-      width={cols.widths[index]}
-      min={AUDIT_COL_MIN_WIDTH}
-      max={AUDIT_COL_MAX_WIDTH}
-      defaultWidth={defaultWidth}
-      onMouseDown={(event) => cols.startResize(event, index)}
-      onDoubleClick={() => cols.resetWidth(index)}
-      onKeyDown={(event) => cols.onKeyDown(event, index)}
-    />
-  );
+
 
   /*
    * 2026-11-21 波8 任务3：临时口径快捷签发的「已应用」标记——控制到期提醒文案的
@@ -1906,7 +1573,7 @@ export default function McpAccessPage() {
         notify('没有可导出的留档', { tone: 'warning' });
         return;
       }
-      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+      const stamp = exportDateStamp().replace(/-/g, '') + '-' + formatClock(Date.now()).replace(/:/g, '');
       const prefix = format === 'summary' ? 'mcp-summary' : 'mcp-calls';
       // 文件名带上筛选条件：归档时不必靠记忆去认「这是哪一批」。
       // 关键字只留标记不留原值——它可能含路径/引号等不适合进文件名的字符，
@@ -1989,15 +1656,15 @@ export default function McpAccessPage() {
   // 2026-11-27 同形能力同一实现：此前自写一套（无内容摘要、unverified 文案与全站不同、
   // 失败会二次重试再落抽屉）——统一走 copyWithManualFallback + copiedToastText 单源，
   // 含 216 批「unverified 再点一次直接开手动复制窗」逃生链。
-  const copyText = useCallback(async (value: string, label: string): Promise<boolean> => {
-    const outcome = await copyWithManualFallback(value, label);
-    if (outcome === 'manual') {
-      return false;
-    }
-    notify(copiedToastText(label, value, outcome), {
-      tone: outcome === 'copied-unverified' ? 'warning' : 'success',
-    });
-    return true;
+  const copyText = useCallback(async (
+    value: string,
+    label: string,
+    options?: { preview?: boolean },
+  ): Promise<boolean> => {
+    // 2026-12-02 复制回执单源：直接委托 copyWithToast（空值守卫 + 摘要 + unverified 自救）。
+    // 密钥类复制传 { preview: false }——toast 不回显密文内容。
+    const result = await copyWithToast(value, label, options);
+    return result.ok;
   }, []);
 
   /** 明文全选：复制失败时的确定性逃生——用户直接 Ctrl+C。 */
@@ -2163,7 +1830,7 @@ export default function McpAccessPage() {
    * 这里只读 properties / required 两个约定键，逐项消毒（type/description
    * 不是 string 就落「—」/空串——手改数据造出的怪形状不该撑破表格）。
    */
-  const inputSchemaProps = useMemo(() => {
+  const inputSchemaProps = useMemo<InputSchemaPropRow[]>(() => {
     const schema = activeTool?.inputSchema;
     if (!schema || typeof schema !== 'object') {
       return [];
@@ -2869,7 +2536,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     try {
       const secret = await revealMcpKeySecret(key.id);
       setOnboardingSecret(secret);
-      await copyText(secret, `「${key.name}」的完整 key`);
+      await copyText(secret, `「${key.name}」的完整 key`, { preview: false });
     } catch (error) {
       // 2026-11-19 R33：迁 notify 并升级为附动作闭环（对齐 R24「提示即出口」先例）——
       // 错误文案本来就以「请轮换一次」收尾，但用户得自己回密钥卡找轮换按钮；把「轮换」
@@ -3353,7 +3020,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   const scrollAuditTableToTop = useCallback(() => {
     window.requestAnimationFrame(() => {
       const stage = document.querySelector('.mcp-stage');
-      const table = stage?.querySelector('.mcp-table-audit');
+      // 审计表已收编为统一引擎（data-console-table="mcp|audit"）：旧类 .mcp-table-audit
+      // 在 JSX 里已不存在，继续查询会让「翻页后滚回表头」静默失效（2026-12-02 实测）。
+      const table = stage?.querySelector('[data-console-table="mcp|audit"]');
       if (!(stage instanceof HTMLElement) || !(table instanceof HTMLElement)) {
         return;
       }
@@ -3475,14 +3144,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     if (callsByHour.length) {
       // 小时段：名字用 HH:00 UTC（与面板一致），不发 epoch 数字——摘要要能直接贴进工单。
       parts.push('', table('按小时（UTC）', callsByHour.slice(0, 8).map((row) => ({
-        name: `${new Date(row.hour).toISOString().slice(11, 16)} UTC`,
+        name: `${utcHourMinute(row.hour)} UTC`,
         count: row.count,
         failed: row.failed,
         avgMs: row.avgMs,
         maxMs: row.maxMs,
       }))));
     }
-    parts.push('', `> 生成时间 ${new Date().toISOString()}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
+    parts.push('', `> 生成时间 ${formatUtcDateTime(Date.now())}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
     await copyText(parts.join('\n'), '调用摘要');
   }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, callsByHour, copyText]);
 
@@ -3499,9 +3168,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   if (!permissionsLoaded && !sessionExpired) {
     return (
       <div className="mcp-tools-page page-panel">
-        <div className="infra-state-loading" aria-busy="true">
-          <Skeleton active title={false} paragraph={{ rows: 8 }} />
-        </div>
+        <PanelSkeleton rows={8} ariaLabel="正在加载 MCP 接入" />
       </div>
     );
   }
@@ -3510,28 +3177,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     return (
       <div className="mcp-tools-page page-panel">
         {permissionsFailed || sessionExpired ? (
-          <Result
-            status="warning"
-            title="会话或权限状态不可用"
-            subTitle={sessionExpired
-              ? '门户会话已失效，请回到门户重新进入本控制台'
-              : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
-                        extra={sessionExpired ? (
-              // 会话过期时重载没用：按钮只承诺「再检测一次」，并说明怎么真正恢复
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={() => window.location.reload()}
-                title="重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台"
-              >
-                重新检测
-              </Button>
-            ) : (
-              // 网络/服务异常时重载是真办法
-              <Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>
-                重新加载
-              </Button>
-            )}
-          />
+          <PermissionStateResult sessionExpired={sessionExpired} />
         ) : (
           <Result
             status="403"
@@ -3589,18 +3235,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             不动）。工具组为 0（未启用/未加载）时不铺零——与密钥台 firstRun 不铺零同纪律。 */}
         {tools.length > 0 ? (
           <div className="mcp-kpi-row" aria-label="接入面读数">
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{tools.length}</span>
-              <span className="mcp-kpi-label">工具组</span>
-            </div>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{actionCount}</span>
-              <span className="mcp-kpi-label">动作</span>
-            </div>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{CLIENT_COUNT}</span>
-              <span className="mcp-kpi-label">客户端</span>
-            </div>
+            {/* 2026-12-02 收编：读数格走 components/ReadoutCell（与连接/配置同一原语），
+                不再在本页手拼 value/label 两层 span。 */}
+            <ReadoutCell value={tools.length} label="工具组" />
+            <ReadoutCell value={actionCount} label="动作" />
+            <ReadoutCell value={CLIENT_COUNT} label="客户端" />
             {writeActionCount > 0 ? (
               <span className="mcp-kpi-note">{writeActionCount} 个写动作恒 {PRODUCTION_WRITE_LABEL}</span>
             ) : null}
@@ -3623,28 +3262,57 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </span>
             </div>
             {/*
-              2026-12-01 重构：这张表在 970px 主栏里被右栏挤到 ~430px，五列各 61–107px、
-              单元格 white-space:normal → 每个词单独换行（实测行高 79px，入口列把
-              「POST http://…」拆成 4 行）。列轨不是数据形状，改成**记录卡**：
-              接入面是标题，其余四项是 label:value 行（机器值走等宽 + 任意点断行）。
+              2026-12-02：4 种接入面 = 4 行 × 4 字段的同构记录，此前用手写 <dl> 拼成，
+              与全站表格语言（列宽拖拽/表头手势/表内查找/密度）分家。改走 ConsoleTableSurface：
+              行 = 接入面，列 = 入口/身份/调用留档/适用与边界。机型串走 <wbr> 断行
+              （与原 .mcp-cell-mono + withBreakHints 同口径，断点落在 / _ : 后）。
             */}
-            <div className="mcp-surface-list" role="list" aria-label="三接入面矩阵">
-              {surfaces.map((surface) => (
-                <article className="mcp-surface-item" role="listitem" key={surface.name}>
-                  <h3 className="mcp-surface-name">{surface.name}</h3>
-                  <dl className="mcp-surface-fields">
-                    <dt>入口</dt>
-                    <dd className="mcp-cell-mono">{withBreakHints(surface.entry)}</dd>
-                    <dt>身份</dt>
-                    <dd>{withBreakHints(surface.identity)}</dd>
-                    <dt>调用留档</dt>
-                    <dd>{surface.ledger}</dd>
-                    <dt>适用与边界</dt>
-                    <dd>{surface.fit}</dd>
-                  </dl>
-                </article>
-              ))}
-            </div>
+            <ConsoleTableSurface<{
+              name: string; entry: string; identity: string; ledger: string; fit: string;
+            }>
+              tableId="mcp|surfaces"
+              density="compact"
+              size="small"
+              rowKey="name"
+              storageKey="infra.mcp.surfacesColWidths.v2"
+              widthKeyOf={(key) => `mcp-surfaces|${key}`}
+              defaultWidthOf={(key) => MCP_SURFACE_COL_WIDTHS[key] ?? 140}
+              data={surfaces}
+              findTextOf={(surface) => [
+                surface.name, surface.entry, surface.identity, surface.ledger, surface.fit,
+              ].join(' ')}
+              tableLayout="fixed"
+              fitToContainer
+              columns={[
+                {
+                  key: 'surface', title: '接入面 · 入口', width: 236, ellipsis: false,
+                  onCell: () => ({ 'data-label': '接入面 · 入口' } as React.TdHTMLAttributes<HTMLTableCellElement>),
+                  render: (_: unknown, surface) => (
+                    <span className="cell-wrap mcp-surface-name-cell">
+                      <span className="mcp-surface-name-strong">{surface.name}</span>
+                      <span className="mcp-surface-entry mcp-cell-mono">{withBreakHints(surface.entry)}</span>
+                    </span>
+                  ),
+                },
+                {
+                  key: 'identity', title: '身份', width: 196, ellipsis: false,
+                  onCell: () => ({ 'data-label': '身份' } as React.TdHTMLAttributes<HTMLTableCellElement>),
+                  render: (_: unknown, surface) => (
+                    <span className="cell-wrap">{withBreakHints(surface.identity)}</span>
+                  ),
+                },
+                {
+                  key: 'fit', title: '适用与边界', width: 200, ellipsis: false,
+                  onCell: () => ({ 'data-label': '适用与边界' } as React.TdHTMLAttributes<HTMLTableCellElement>),
+                  render: (_: unknown, surface) => (
+                    <span className="cell-wrap mcp-surface-fit">
+                      {surface.fit}
+                      <span className="mcp-surface-ledger">{surface.ledger}</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
             {/*
               2026-11-24：首屏必须能看见**工具名**（用户要的是「能力列表」，
               而原来名字只在「工具目录」第二页——总览读完仍不知道能调什么）。
@@ -3908,11 +3576,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </div>
 
         <section className="mcp-card" aria-label="协议基线">
-          <details className="mcp-details">
-            <summary className="mcp-details-summary">
-              协议基线：{overview?.protocolVersion ?? '—'}（兼容 2025-06-18 / 2025-03-26 / 2024-11-05）
-            </summary>
-            <div className="mcp-details-body">
+          <FoldSection
+            className="mcp-details"
+            summaryClassName="mcp-details-summary"
+            bodyClassName="mcp-details-body"
+            summary={(<span className="infra-fold-text">协议基线：{overview?.protocolVersion ?? '—'}（兼容 2025-06-18 / 2025-03-26 / 2024-11-05）</span>)}
+          >
               <p>
                 <strong>版本协商</strong>：客户端 <code>initialize</code> 声明的版本若在支持列表内，
                 服务端<b>原样回显</b>；未知版本一律回落到实现基线
@@ -3926,8 +3595,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <strong>本仓边界</strong>：不提供 MCP Apps（<code>ui://</code>）HTML 资源；
                 不提供浏览器内裸凭据直连——写能力一律经服务端，页面里没有可被拿走的连接密码。
               </p>
-            </div>
-          </details>
+            
+          </FoldSection>
         </section>
 
         <section className="mcp-card" aria-label="30 秒验证命令">
@@ -4014,13 +3683,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </button>
           </div>
           <div className="mcp-filter-row">
-            <Input
-              allowClear
-              size="small"
-              aria-label="按工具名或动作名过滤工具"
-          placeholder="按工具/动作过滤"
+            <InlineSearch
               value={toolKeyword}
-              onChange={(event) => setToolKeyword(event.target.value)}
+              onChange={setToolKeyword}
+              ariaLabel="按工具名或动作名过滤工具"
+              placeholder="按工具/动作过滤"
+              width="100%"
+              wrapperStyle={{ display: 'contents' }}
             />
             <Select
               size="small"
@@ -4035,7 +3704,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             />
           </div>
           {tools.length === 0 ? (
-            <p className="mcp-empty">没有可见工具：端点未启用，或当前身份没有可签发的工具面。</p>
+            <EmptyState compact description="没有可见工具" hint="端点未启用，或当前身份没有可签发的工具面。" />
           ) : null}
           {toolView === 'group' ? (
             <div className="mcp-tool-list">
@@ -4056,13 +3725,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </button>
               ))}
               {filteredTools.length > toolReveal ? (
-                <button
-                  type="button"
-                  className="mcp-link-button"
+                <ShowMoreRow
+                  inline
+                  label={`显示更多（还有 ${filteredTools.length - toolReveal} 组）`}
                   onClick={() => setToolReveal((current) => current + LIST_REVEAL_STEP)}
-                >
-                  显示更多（还有 {filteredTools.length - toolReveal} 组）
-                </button>
+                />
               ) : null}
             </div>
           ) : (
@@ -4083,13 +3750,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </button>
               ))}
               {toolActionRows.length > toolReveal ? (
-                <button
-                  type="button"
-                  className="mcp-link-button"
+                <ShowMoreRow
+                  inline
+                  label={`显示更多（还有 ${toolActionRows.length - toolReveal} 个动作）`}
                   onClick={() => setToolReveal((current) => current + LIST_REVEAL_STEP)}
-                >
-                  显示更多（还有 {toolActionRows.length - toolReveal} 个动作）
-                </button>
+                />
               ) : null}
             </div>
           )}
@@ -4200,50 +3865,51 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {/* M1（2026-11-21 波8）：两张三列表列宽可拖——容器类 mcp-table-actions/
                   mcp-table-params 挂 --mcp-actions-col-1..3 / --mcp-params-col-1..3 变量
                   （默认值在 CSS），表头三格右缘复用 .mcp-audit-col-handle 柄（刀2 范式）。 */}
-              <div
-                className="mcp-table mcp-table-actions"
-                role="table"
-                aria-label="动作策略"
-                style={{
-                  '--mcp-actions-col-1': `${actionsCols.widths[0]}px`,
-                  '--mcp-actions-col-2': `${actionsCols.widths[1]}px`,
-                  '--mcp-actions-col-3': `${actionsCols.widths[2]}px`,
-                } as React.CSSProperties}
-              >
-                <div className="mcp-table-row is-head mcp-table-row-3" role="row">
-                  <span role="columnheader">
-                    动作
-                    {tripleColHandle(actionsCols, 0, '动作', ACTIONS_COL_DEFAULT_WIDTHS[0])}
-                  </span>
-                  <span role="columnheader">
-                    类型
-                    {tripleColHandle(actionsCols, 1, '类型', ACTIONS_COL_DEFAULT_WIDTHS[1])}
-                  </span>
-                  <span role="columnheader" title="这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」">
-                    生产写策略
-                    {tripleColHandle(actionsCols, 2, '生产写策略', ACTIONS_COL_DEFAULT_WIDTHS[2])}
-                  </span>
-                </div>
-                {activeTool.actionPolicy.map((policy) => (
-                  <div className={`mcp-table-row mcp-table-row-3${selectedAction === policy.action ? ' is-picked' : ''}`} role="row" key={policy.action}>
-                    <span className="mcp-cell-mono" role="cell" data-label="动作">{policy.action}</span>
-                    <span role="cell" data-label="类型">
-                      {policy.write
-                        ? <span className="mcp-flag is-write">写</span>
-                        : <span className="mcp-flag">只读</span>}
-                    </span>
-                    <span role="cell" data-label="生产写策略">
-                      {policy.write
-                        // 「生产写禁止」容易被读成「写全禁」：实际是**非生产白名单**（dev/qa/uat/test/sit）
-                        // 可执行、且需该 key 允许写；白名单之外一律按生产拦下（fail-closed）。
-                        // 单看四个字看不出来，所以带一句 title。
-                        ? <span className="mcp-flag is-blocked" title="仅 dev / qa / uat / test / sit 可执行（还需该 key 允许写）；白名单之外一律按生产拦下，拒绝理由会说明是生产原因">{PRODUCTION_WRITE_LABEL}</span>
-                        // 读动作没有「写策略」这回事——不是被禁，而是不适用。
-                        : <span className="mcp-muted" title="读动作没有写策略：它不会被生产护栏拦，也不受 allow-write 影响">不适用</span>}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <ConsoleTableSurface<McpActionPolicy>
+                tableId="mcp|actions"
+                density="compact"
+                rowKey="action"
+                storageKey="infra.mcp.actionsColWidths.v2"
+                widthKeyOf={(key) => `mcp|actions|${key}`}
+                defaultWidthOf={(key) => ({ action: 120, kind: 80, policy: 120 } as Record<string, number>)[key]}
+                findTextOf={(policy) => [policy.action, policy.write ? '写' : '只读'].join(' ')}
+                onRow={(policy) => ({
+                  onClick: () => setSelectedAction(selectedAction === policy.action ? null : policy.action),
+                  className: selectedAction === policy.action ? 'is-picked mcp-key-row-picked' : undefined,
+                })}
+                data={activeTool.actionPolicy}
+                columns={[
+                  {
+                    key: 'action',
+                    title: '动作',
+                    width: 120,
+                    ellipsis: true,
+                    render: (_, policy) => <span className="mcp-cell-mono">{policy.action}</span>,
+                  },
+                  {
+                    key: 'kind',
+                    title: '类型',
+                    width: 80,
+                    render: (_, policy) => (policy.write
+                      ? <span className="mcp-flag is-write">写</span>
+                      : <span className="mcp-flag">只读</span>),
+                  },
+                  {
+                    key: 'policy',
+                    title: '生产写策略',
+                    width: 120,
+                    // 这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」。
+                    onHeaderCell: () => ({
+                      title: '这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」',
+                    }),
+                    render: (_, policy) => (policy.write
+                      // 「生产写禁止」容易被读成「写全禁」：实际是**非生产白名单**（dev/qa/uat/test/sit）
+                      // 可执行、且需该 key 允许写；白名单之外一律按生产拦下（fail-closed）。
+                      ? <span className="mcp-flag is-blocked" title="仅 dev / qa / uat / test / sit 可执行（还需该 key 允许写）；白名单之外一律按生产拦下，拒绝理由会说明是生产原因">{PRODUCTION_WRITE_LABEL}</span>
+                      : <span className="mcp-muted" title="读动作没有写策略：它不会被生产护栏拦，也不受 allow-write 影响">不适用</span>),
+                  },
+                ]}
+              />
               {/* 2026-11-20 参数定义小表（inputSchema 前端半）：字段未到时整块不渲染。
                   范式复用提示词参数 chip——必填 warning 档 / 可选 neutral 档，不自造第二套
                   颜色；属性名走 mcp-cell-mono（与动作列同一阅读锚点）。 */}
@@ -4254,52 +3920,52 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     <span className="mcp-card-title">参数定义（{inputSchemaProps.length}）</span>
                     <span className="mcp-card-note">来自 tools/list 的 inputSchema</span>
                   </div>
-                  <div
-                    className="mcp-table mcp-table-params"
-                    role="table"
-                    aria-label="参数定义"
-                    style={{
-                      '--mcp-params-col-1': `${paramsCols.widths[0]}px`,
-                      '--mcp-params-col-2': `${paramsCols.widths[1]}px`,
-                      '--mcp-params-col-3': `${paramsCols.widths[2]}px`,
-                    } as React.CSSProperties}
-                  >
-                    <div className="mcp-table-row is-head mcp-table-row-3" role="row">
-                      <span role="columnheader">
-                        参数
-                        {tripleColHandle(paramsCols, 0, '参数', PARAMS_COL_DEFAULT_WIDTHS[0])}
-                      </span>
-                      <span role="columnheader">
-                        类型
-                        {tripleColHandle(paramsCols, 1, '类型', PARAMS_COL_DEFAULT_WIDTHS[1])}
-                      </span>
-                      <span role="columnheader">
-                        说明
-                        {tripleColHandle(paramsCols, 2, '说明', PARAMS_COL_DEFAULT_WIDTHS[2])}
-                      </span>
-                    </div>
-                    {inputSchemaProps.map((prop) => (
-                      <div className="mcp-table-row mcp-table-row-3" role="row" key={prop.name}>
-                        <span role="cell" data-label="参数" className="mcp-cell-mono">
-                          <span className="mcp-param-name" title={prop.name}>{prop.name}</span>
-                          <SemanticTag
-                            tone={prop.required ? 'warning' : 'neutral'}
-                            title={prop.required
-                              ? `必填参数 ${prop.name}：tools/call 不带它会直接报错`
-                              : `可选参数 ${prop.name}：不传时按 schema 缺省处理`}
-                          >
-                            {prop.required ? '必填' : '可选'}
-                          </SemanticTag>
-                        </span>
-                        <span role="cell" data-label="类型">
-                          {/* R166：类型色卡单点——string/number/boolean 各归档（integer 等经
-                              typeTone 归一命中 number 档），未知类型 neutral 灰不占彩档 */}
+                  <ConsoleTableSurface<InputSchemaPropRow>
+                    tableId="mcp|params"
+                    density="compact"
+                    rowKey="name"
+                    storageKey="infra.mcp.paramsColWidths.v2"
+                    widthKeyOf={(key) => `mcp|params|${key}`}
+                    defaultWidthOf={(key) => ({ name: 120, kind: 80, description: 120 } as Record<string, number>)[key]}
+                    findTextOf={(prop) => [prop.name, prop.type, prop.description ?? ''].join(' ')}
+                    data={inputSchemaProps}
+                    columns={[
+                      {
+                        key: 'name',
+                        title: '参数',
+                        width: 120,
+                        ellipsis: true,
+                        render: (_, prop) => (
+                          <span className="mcp-cell-mono">
+                            <span className="mcp-param-name" title={prop.name}>{prop.name}</span>
+                            <SemanticTag
+                              tone={prop.required ? 'warning' : 'neutral'}
+                              title={prop.required
+                                ? `必填参数 ${prop.name}：tools/call 不带它会直接报错`
+                                : `可选参数 ${prop.name}：不传时按 schema 缺省处理`}
+                            >
+                              {prop.required ? '必填' : '可选'}
+                            </SemanticTag>
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'kind',
+                        title: '类型',
+                        width: 80,
+                        render: (_, prop) => (
                           <span {...typeTagProps(prop.type)}>{prop.type}</span>
-                        </span>
-                        <span role="cell" data-label="说明" className="mcp-note">{prop.description || '—'}</span>
-                      </div>
-                    ))}
-                  </div>
+                        ),
+                      },
+                      {
+                        key: 'description',
+                        title: '说明',
+                        width: 120,
+                        ellipsis: true,
+                        render: (_, prop) => <span className="mcp-note">{prop.description || '—'}</span>,
+                      },
+                    ]}
+                  />
                 </>
               ) : null}
               <div className="mcp-card-head mcp-card-head-sub">
@@ -4326,16 +3992,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ) : (
             // 原来写「左侧没有可展示的工具」——「左侧」是布局假设：≤1024 是单栏，
             // 那时屏幕上根本没有「左」。而且没有出口，过滤完只能手动删字符。
-            <p className="mcp-empty">
-              {toolKeyword.trim()
-                ? `没有匹配「${toolKeyword.trim()}」的工具（共 ${tools.length} 组）。`
-                : '没有可展示的工具——清单来自服务端的发现结果。'}
+            <EmptyState
+              compact
+              description={toolKeyword.trim()
+                ? <>没有匹配「{toolKeyword.trim()}」的工具（共 {tools.length} 组）。</>
+                : '没有可展示的工具'}
+              hint={toolKeyword.trim() ? undefined : '清单来自服务端的发现结果。'}
+            >
               {toolKeyword.trim() ? (
-                <button type="button" className="mcp-link-button" onClick={() => setToolKeyword('')}>
-                  清除过滤
-                </button>
+                <Button size="small" onClick={() => setToolKeyword('')}>清除过滤</Button>
               ) : null}
-            </p>
+            </EmptyState>
           )}
         </section>
       </div>
@@ -4358,11 +4025,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <span className="mcp-card-note">{resourceTemplates.length} 个模板</span>
           </div>
           {resources.length === 0 ? (
-            <p className="mcp-empty">
-              {overview?.resources === undefined
-                ? '这次没读到资源面（功能未启用或权限不足）。资源面只读、只覆盖三中心，秘钥永不出现。'
-                : '资源面为空：本部署没有登记任何可读资源。'}
-            </p>
+            <EmptyState
+              compact
+              description={overview?.resources === undefined ? '这次没读到资源面' : '资源面为空'}
+              hint={overview?.resources === undefined
+                ? '功能未启用或权限不足。资源面只读、只覆盖三中心，秘钥永不出现。'
+                : '本部署没有登记任何可读资源。'}
+            />
           ) : (
             // 行式而不是三列表格：URI 是等宽长串、描述是整句，压进三列会把 URI 折成三行
             // （实测 infra://connections 被切成「infra://connectio / ns」）。两行制里
@@ -4401,26 +4070,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           {/* clamp 封顶内滚的渐进出口（2026-11-22 W-A1）：出口放滚动区**外**、列表之下，
               常驻视野（同 client-grid 裁决：放进滚动区得先滚到底才看得见）。 */}
           {resources.length > SURFACE_REVEAL_STEP ? (
-            <button
-              type="button"
-              className="mcp-link-button"
-              aria-expanded={resourcesExpanded}
+            <ShowMoreRow
+              inline
+              ariaExpanded={resourcesExpanded}
+              label={resourcesExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${resources.length} 条`}
               onClick={() => setResourcesExpanded((current) => !current)}
-            >
-              {resourcesExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${resources.length} 条`}
-            </button>
+            />
           ) : null}
           {resourceTemplates.length > 0 ? (
             resourceTemplates.length >= RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD ? (
               /* 2026-11-21 W6 批2：≥3 个模板折叠为「N 个模板」摘要行（details/summary，
                  无 JS 状态、刷新回默认收起）；单行 join(' · ') 在模板多时是不可收起的
                  长串。展开态复用 templateNote——完整串与「复制模板」钮都在。 */
-              <details className="mcp-details">
-                <summary className="mcp-details-summary">
-                  模板：{resourceTemplates.length} 个（默认收起，展开查看全部）
-                </summary>
-                <div className="mcp-details-body">{templateNote}</div>
-              </details>
+              <FoldSection
+              className="mcp-details"
+              summaryClassName="mcp-details-summary"
+              bodyClassName="mcp-details-body"
+            summary={(<span className="infra-fold-text">模板：{resourceTemplates.length} 个（默认收起，展开查看全部）</span>)}
+          >{templateNote}
+          </FoldSection>
             ) : (
               templateNote
             )
@@ -4461,11 +4129,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             ) : null}
           </div>
           {prompts.length === 0 ? (
-            <p className="mcp-empty">
-              {overview?.prompts === undefined
-                ? '这次没读到提示词面（功能未启用或权限不足）。'
-                : '提示词面为空：本部署没有登记任何引导提示词。'}
-            </p>
+            <EmptyState
+              compact
+              description={overview?.prompts === undefined ? '这次没读到提示词面' : '提示词面为空'}
+              hint={overview?.prompts === undefined
+                ? '功能未启用或权限不足。'
+                : '本部署没有登记任何引导提示词。'}
+            />
           ) : (
             <div className="mcp-tool-list">
               {(promptsExpanded ? prompts : prompts.slice(0, SURFACE_REVEAL_STEP)).map((prompt) => (
@@ -4508,14 +4178,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           )}
           {/* clamp 封顶内滚的渐进出口（2026-11-22 W-A1，同资源列表刀）：滚动区外常驻。 */}
           {prompts.length > SURFACE_REVEAL_STEP ? (
-            <button
-              type="button"
-              className="mcp-link-button"
-              aria-expanded={promptsExpanded}
+            <ShowMoreRow
+              inline
+              ariaExpanded={promptsExpanded}
+              label={promptsExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${prompts.length} 条`}
               onClick={() => setPromptsExpanded((current) => !current)}
-            >
-              {promptsExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${prompts.length} 条`}
-            </button>
+            />
           ) : null}
           <p className="mcp-note">
             提示词缺参数不会失败，只留 <code>{'{{arg}}'}</code> 占位符——与工具调用的根本差别：
@@ -4579,13 +4247,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <span className="mcp-card-title">客户端矩阵</span>
             <span className="mcp-card-note">{filteredClients.filter((c) => c.snippet !== 'none').length}/{CLIENT_COUNT}</span>
           </div>
-          <Input
-            allowClear
-            size="small"
-            aria-label="搜索客户端"
-          placeholder="搜索客户端"
+          <InlineSearch
             value={clientKeyword}
-            onChange={(event) => setClientKeyword(event.target.value)}
+            onChange={setClientKeyword}
+            ariaLabel="搜索客户端"
+            placeholder="搜索客户端"
+            width="100%"
+            wrapperStyle={{ display: 'contents' }}
           />
           <div className="mcp-client-grid">
             {filteredClients.slice(0, clientExpanded ? filteredClients.length : CLIENT_REVEAL_STEP).map((item) => (
@@ -4609,33 +4277,27 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               放进滚动区内又得先滚到底才看得见——出口必须常驻视野。
               max-height 380px 不动：默认 8 家通常不触顶，展开后内滚条自然变短。 */}
           {filteredClients.length > CLIENT_REVEAL_STEP ? (
-            <button
-              type="button"
-              className="mcp-link-button"
-              aria-expanded={clientExpanded}
+            <ShowMoreRow
+              inline
+              ariaExpanded={clientExpanded}
+              label={clientExpanded ? '收起（只列前 8 家）' : `显示全部 ${filteredClients.length} 家`}
               onClick={() => setClientExpanded((current) => !current)}
-            >
-              {clientExpanded ? '收起（只列前 8 家）' : `显示全部 ${filteredClients.length} 家`}
-            </button>
+            />
           ) : null}
           {/* 搜索没命中时网格会**整片空白**，什么也不说——读者不知道是自己搜错了、
               还是客户端真的没了。这与 05 审计的空态处理不一致（那边会说「筛选没命中」）。
               这里补两种：搜到 0 个（带关键字 + 清除出口）与根本没有客户端列表。 */}
           {filteredClients.length === 0 ? (
-            <p className="mcp-empty">
-              {clientKeyword.trim()
-                ? `没有匹配「${clientKeyword.trim()}」的客户端。`
+            <EmptyState
+              compact
+              description={clientKeyword.trim()
+                ? <>没有匹配「{clientKeyword.trim()}」的客户端。</>
                 : '还没有可选的客户端——客户端清单来自管理端配置。'}
+            >
               {clientKeyword.trim() ? (
-                <button
-                  type="button"
-                  className="mcp-link-button"
-                  onClick={() => setClientKeyword('')}
-                >
-                  清除搜索
-                </button>
+                <Button size="small" onClick={() => setClientKeyword('')}>清除搜索</Button>
               ) : null}
-            </p>
+            </EmptyState>
           ) : null}
         </aside>
 
@@ -5005,15 +4667,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
            之外还能顺带看到别的；
         ③ 密码/secret 永不在可选列表：任何口径都不透密码，列成可勾选项本身就是误导。
       */}
-      <details className="mcp-details">
-        <summary className="mcp-details-summary">
-          字段级收窄（{draft.fieldAllowlist.length
+      <FoldSection
+        className="mcp-details"
+        summaryClassName="mcp-details-summary"
+        bodyClassName="mcp-details-body"
+            summary={(<span className="infra-fold-text">字段级收窄（{draft.fieldAllowlist.length
             ? `已勾 ${draft.fieldAllowlist.length} 项 · 只放行所列字段`
             : '未启用 · 默认不限制'}）
           {draft.namespaces.length ? ` · ns ${draft.namespaces.length} 个` : ''}
-          {draft.environments.length ? ` · 环境 ${draft.environments.join('/')}` : ''}
-        </summary>
-        <div className="mcp-details-body">
+          {draft.environments.length ? ` · 环境 ${draft.environments.join('/')}` : ''}</span>)}
+          >
           <p className="mcp-note mcp-note-tight">
             勾选即只放行所列字段，只收不放；未勾任何 = 不限制（随口径四档走）。
             密码/secret 永不在可选列表——任何口径都不透。
@@ -5379,8 +5042,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </p>
             ) : null)}
           </div>
-        </div>
-      </details>
+        
+          </FoldSection>
       {activeCap ? (
         <p className="mcp-note mcp-note-tight">
           角色上限：{activeCap.requestsPerMinute}/min · 日 {activeCap.dailyQuota} · 月 {activeCap.monthlyQuota} ·
@@ -5413,14 +5076,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             滚动区外常驻视野（放进 grid 会变成一枚 180px 的窄格，client-grid 同款裁决）；
             clamp 保留不动——展开后内滚条自然变短，不承诺全屏铺开。 */}
         {tools.length > ALLOWED_TOOLS_REVEAL_STEP ? (
-          <button
-            type="button"
-            className="mcp-link-button"
-            aria-expanded={allowedToolsExpanded}
+          <ShowMoreRow
+            inline
+            ariaExpanded={allowedToolsExpanded}
+            label={allowedToolsExpanded ? `收起（只列前 ${ALLOWED_TOOLS_REVEAL_STEP} 项）` : `显示全部 ${tools.length} 项`}
             onClick={() => setAllowedToolsExpanded((current) => !current)}
-          >
-            {allowedToolsExpanded ? `收起（只列前 ${ALLOWED_TOOLS_REVEAL_STEP} 项）` : `显示全部 ${tools.length} 项`}
-          </button>
+          />
         ) : null}
       </div>
 
@@ -5544,13 +5205,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         {/* 2026-11-19 实测无障碍树：这一行的 1 个搜索框 + 2 个下拉**都没有可访问名**
             （下拉是 antd 的 `role=combobox` 内层 input，读屏只念「组合框，空白」）。
             这里补 aria-label——它们三个都没有可见 label，只有占位或当前值。 */}
-        <Input
-          allowClear
-          size="small"
-          aria-label="按名称、前缀或归属搜索密钥"
-          placeholder="搜索名称 / 前缀 / 归属"
+        <InlineSearch
           value={keyKeyword}
-          onChange={(event) => setKeyKeyword(event.target.value)}
+          onChange={setKeyKeyword}
+          ariaLabel="按名称、前缀或归属搜索密钥"
+          placeholder="搜索名称 / 前缀 / 归属"
+          width="100%"
+          wrapperStyle={{ display: 'contents' }}
         />
         <Select
           size="small"
@@ -5576,44 +5237,48 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ]}
         />
       </div>
-      {keysLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
+      {keysLoading ? <PanelSkeleton rows={4} /> : null}
       {!keysLoading && keysDenied ? (
-        <p className="mcp-empty">
-          无密钥台账查看权限：需要 infra:mcp:overview。
-          <span className="mcp-muted">（授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授）</span>
-        </p>
+        <EmptyState
+          description="无密钥台账查看权限"
+          hint="需要 infra:mcp:overview。授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授。"
+        />
       ) : null}
       {!keysLoading && keysDisabled ? (
-        <p className="mcp-empty">密钥面板未启用（接口 404）：需在宿主置 infrastructure.mcp.enabled=true。</p>
+        <EmptyState
+          description="密钥面板未启用"
+          hint="接口 404：需在宿主置 infrastructure.mcp.enabled=true。"
+        />
       ) : null}
       {!keysLoading && keysFailed && !keysDenied && !keysDisabled ? (
-        <p className="mcp-empty">
-          密钥台账未加载：{keysFailed}
-          <button type="button" className="mcp-link-button" onClick={() => void loadKeys()}>重新加载</button>
-        </p>
+        <EmptyState
+          description="密钥台账未加载"
+          hint={keysFailed}
+        >
+          <Button onClick={() => void loadKeys()}>重新加载</Button>
+        </EmptyState>
       ) : null}
       {!keysLoading && !keysFailed && keys.length === 0 ? (
         // 首次使用时这一屏最容易被读成「页面坏了」。除了说清后果（fail-closed），
         // 还必须给出**就地**的下一步：能签发的人直接在这里签，不能签发的人拿到权限串。
-        <div className="mcp-empty-block">
-          <p className="mcp-empty">
-            还没有任何 key：任何请求都会 401（fail-closed）。yaml 里声明的 bootstrap key 也会出现在台账里，
-            所以「台账为空」意味着这个端点当前谁都认证不了。
-          </p>
+        <EmptyState
+          description="还没有任何 key"
+          hint="任何请求都会 401（fail-closed）。yaml 里声明的 bootstrap key 也会出现在台账里，所以「台账为空」意味着这个端点当前谁都认证不了。"
+        >
           {canIssue ? (
-            <div className="mcp-actions-row">
+            <>
               <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={openIssueForm}>
                 签发第一把 key
               </Button>
               <Button size="small" onClick={() => setActiveTab('clients')}>先看客户端怎么接</Button>
-            </div>
+            </>
           ) : (
-            <p className="mcp-note">
+            <span className="mcp-note">
               签发需要 <code>{ISSUE_PERMISSION}</code> 权限：请联系持有该权限的管理员，
               或让其在 04 密钥页为你签发一把只读 key。
-            </p>
+            </span>
           )}
-        </div>
+        </EmptyState>
       ) : null}
       <div className="mcp-key-list">
         {keyView === 'card' ? (filteredKeys.slice(0, keyReveal).map((key) => {
@@ -5633,7 +5298,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               onClick={() => setSelectedKeyId(key.id)}
             >
               <div className="mcp-key-head">
-                <span className={`mcp-dot${status.tone === 'success' ? ' is-ok' : status.tone === 'warning' ? ' is-warn' : ''}`} />
+                <StatusDot spacing={false} tone={status.tone === 'success' ? 'ok' : status.tone === 'warning' ? 'warn' : undefined} />
                 <button
                   type="button"
                   className="mcp-key-name-button"
@@ -5883,31 +5548,29 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         )}
         {filteredKeys.length > keyReveal ? (
           /* 台账分批尾部（同工具清单范式）：默认 30 把，长台账按需展开 */
-          <button
-            type="button"
-            className="mcp-link-button"
+          <ShowMoreRow
+            inline
+            label={`显示更多（还有 ${filteredKeys.length - keyReveal} 把）`}
             onClick={() => setKeyReveal((current) => current + LIST_REVEAL_STEP)}
-          >
-            显示更多（还有 {filteredKeys.length - keyReveal} 把）
-          </button>
+          />
         ) : null}
         {/* 过滤到 0 条时台账只剩空白：标题处的「0/3」是唯一线索，列表区什么也不说。
             补两种空：没命中（带关键字 + 出口）与真的一把都没有。 */}
         {filteredKeys.length === 0 ? (
-          <p className="mcp-empty">
-            {keyKeyword.trim() || nearLimitOnly
-              ? `没有符合当前条件的密钥（共 ${keys.length} 把）。`
-              : '还没有密钥——点右上角「签发密钥」建一把。'}
+          <EmptyState
+            compact
+            description={keyKeyword.trim() || nearLimitOnly
+              ? <>没有符合当前条件的密钥（共 {keys.length} 把）。</>
+              : '还没有密钥'}
+            hint={keyKeyword.trim() || nearLimitOnly ? undefined : '点右上角「签发密钥」建一把。'}
+          >
             {keyKeyword.trim() || nearLimitOnly ? (
-              <button
-                type="button"
-                className="mcp-link-button"
+              <ResetFiltersButton
+                size="small"
                 onClick={() => { setKeyKeyword(''); setKeyStatusFilter('all'); setNearLimitOnly(false); }}
-              >
-                清除筛选
-              </button>
+              />
             ) : null}
-          </p>
+          </EmptyState>
         ) : null}
       </div>
     </section>
@@ -6139,7 +5802,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         : `本次已加载 ${calls.length} 条，这里只列前 ${Math.min(10, calls.length)} 条`)}
                   </span>
                 </div>
-                {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : null}
+                {callsLoading ? <PanelSkeleton rows={2} /> : null}
                 <div className="mcp-call-mini-list">
                   {(callsMiniExpanded ? calls : calls.slice(0, 10)).map((call, index) => {
                     /* 工具与方法原来混在同一列（一条写工具名、一条写方法名），
@@ -6151,7 +5814,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       : (call.tool || call.method || '—');
                     return (
                       <div className="mcp-call-mini" key={`${call.at}-${index}`}>
-                        <span className={`mcp-dot${call.ok ? ' is-ok' : ' is-warn'}`} />
+                        <StatusDot spacing={false} tone={call.ok ? 'ok' : 'warn'} />
                         <span className="mcp-call-mini-tool" title={toolLabel}>{toolLabel}</span>
                         <span className="mcp-muted">{formatEpoch(call.at)}</span>
                       </div>
@@ -6161,14 +5824,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   {/* 2026-11-19：数据已在手（calls 全量加载），只列 10 条是排版决定——
                       那就必须给「显示全部」的出口，否则读者会以为只有这 10 条。 */}
                   {!callsLoading && calls.length > 10 ? (
-                    <button
-                      type="button"
-                      className="mcp-link-button"
-                      aria-expanded={callsMiniExpanded}
+                    <ShowMoreRow
+                      inline
+                      ariaExpanded={callsMiniExpanded}
+                      label={callsMiniExpanded ? '收起（只列前 10 条）' : `显示全部 ${calls.length} 条`}
                       onClick={() => setCallsMiniExpanded((current) => !current)}
-                    >
-                      {callsMiniExpanded ? '收起（只列前 10 条）' : `显示全部 ${calls.length} 条`}
-                    </button>
+                    />
                   ) : null}
                 </div>
               </div>
@@ -6285,44 +5946,21 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 与用量图——身份行、刷新/签发按钮保留，把读数一起藏掉等于让人没法操作。 */}
             {overviewCollapsed ? null : (
               <>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{kpi.total}</span>
-              {/* 2026-11-19：这里原来写着**模板残留**「共 N 把」——与左边的数字并排读成
-                  「3 · 共 N 把」，N 是个没被替换的占位符。同一行其它格都是裸名词
-                  （启用 / 今日请求 / 本月请求 / 即将耗尽），这一格也应当是名词。 */}
-              <span className="mcp-kpi-label">密钥总数</span>
-            </div>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{kpi.active}</span>
-              <span className="mcp-kpi-label">启用</span>
-            </div>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{kpi.today}</span>
-              <span className="mcp-kpi-label">今日请求</span>
-            </div>
-            <div className="mcp-kpi">
-              <span className="mcp-kpi-value">{kpi.month}</span>
-              <span className="mcp-kpi-label">本月请求</span>
-            </div>
-            {/* 有数时可点：点它就把台账收窄到这几把——「哪几把」是读到这个数字后的下一个问题。
-                0 把时不可点（点了没有任何事情会发生，那就是死控件）。 */}
-            {kpi.nearLimit > 0 ? (
-              <button
-                type="button"
-                className={`mcp-kpi is-warn${nearLimitOnly ? ' is-pressed' : ''}`}
-                aria-pressed={nearLimitOnly}
-                title={`已用 ≥80% 日配额或月配额的 key 数量——点击${nearLimitOnly ? '取消' : ''}只看这几把`}
-                onClick={() => setNearLimitOnly((current) => !current)}
-              >
-                <span className="mcp-kpi-value">{kpi.nearLimit}</span>
-                <span className="mcp-kpi-label">即将耗尽</span>
-              </button>
-            ) : (
-              <div className="mcp-kpi" title="已用 ≥80% 日配额或月配额的 key 数量">
-                <span className="mcp-kpi-value">0</span>
-                <span className="mcp-kpi-label">即将耗尽</span>
-              </div>
-            )}
+            {/* 2026-12-02 收编：读数格走 components/ReadoutCell（与连接/配置/总览同一原语）。
+                「即将耗尽」有数时可点收窄台账——「哪几把」是读到数字后的下一个问题；
+                0 把时不可点（点了没有事情发生就是死控件）。 */}
+            <ReadoutCell value={kpi.total} label="密钥总数" />
+            <ReadoutCell value={kpi.active} label="启用" />
+            <ReadoutCell value={kpi.today} label="今日请求" />
+            <ReadoutCell value={kpi.month} label="本月请求" />
+            <ReadoutCell
+              value={kpi.nearLimit}
+              label="即将耗尽"
+              tone={kpi.nearLimit > 0 ? 'warn' : 'default'}
+              tooltip={`已用 ≥80% 日配额或月配额的 key 数量——点击${nearLimitOnly ? '取消' : ''}只看这几把`}
+              onClick={kpi.nearLimit > 0 ? () => setNearLimitOnly((current) => !current) : undefined}
+              pressed={nearLimitOnly}
+            />
               </>
             )}
             <div className="mcp-kpi-note">
@@ -6397,29 +6035,91 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     safeCallPage * callPageSize + callPageSize,
   );
 
-  /** 点击列头：同列 升→降→默认序 三态循环，换列从升序开始（对齐 R60 配置中心 nextListSort 语言）。 */
-  const toggleCallSort = (by: AuditSortBy) => {
-    setCallSort((current) => {
-      const currentDir: SortDirection | null = current?.by === by ? current.dir : null;
-      const next = nextSortDirection(currentDir, AUDIT_SORT_KIND[by]);
-      return next ? { by, dir: next } : null;
-    });
-    setCallPage(0);
+  /** 表头排序：引擎出 caret / aria-sort，排序本身仍由 callSort 在分页前对全窗口做。 */
+  const auditSortProps = (by: AuditSortBy, title: string) => consoleSortColumnProps({
+    kind: AUDIT_SORT_KIND[by],
+    current: callSort?.by === by ? callSort.dir : null,
+    label: title,
+  });
+
+  /** 排障包（展开行）：原 grid 内层内容整体搬过来，只把外层容器交给引擎。 */
+  const renderCallDetail = (call: McpCallRow, index: number) => {
+    const argLinks = argLinksFor(call.tool, call.argsDigest ?? '');
+    const openArgLink = argLinks?.target === 'resources'
+      ? openResourcesFromAudit
+      : argLinks?.target === 'config'
+        ? (dataId: string) => openConfigCenterFromAudit(dataId, argLinks?.configNs, argLinks?.configGroup)
+        : openConnectionsFromAudit;
+    const argLinkLabel = argLinks?.target === 'resources'
+      ? '在资源中心检索'
+      : argLinks?.target === 'config'
+        ? '在配置中心检索'
+        : '在连接中心检索';
+    return (
+      <div className="mcp-audit-detail" id={`mcp-call-detail-${index}`}>
+        <div className="mcp-audit-detail-grid">
+          <span>requestId</span><code>{call.requestId || '—'}</code>
+          <span>来源</span><span>{callSource(call)}</span>
+          <span>transport</span><code>{call.transport || '—'}</code>
+          <span>origin</span><code>{call.origin || '—'}</code>
+          <span>HTTP</span><code>{call.http || '—'}</code>
+          <span>UA</span><code>{call.ua || '—'}</code>
+          <span>主机</span><code>{call.remoteIp || call.ip || '—'}</code>
+        </div>
+        {call.argsDigest ? (
+          <>
+            <div className="mcp-actions-row">
+              <span className="mcp-field-label">调用参数（服务端已打码，敏感值为 ***）</span>
+              <Button size="small" onClick={() => void copyText(call.argsDigest || '', '调用参数')}>
+                复制参数
+              </Button>
+              {call.method === 'tools/call' && call.tool ? (
+                <Button
+                  size="small"
+                  title="带留档参数去 02 工具目录：打码值（***）需在那边补真值，再复制重放命令"
+                  onClick={(event) => { event.stopPropagation(); replayCallFromAudit(call); }}
+                >
+                  带参重试
+                </Button>
+              ) : null}
+            </div>
+            <CodeBlock>{renderArgsDigest(call.argsDigest, argLinks?.values ?? [], openArgLink, argLinkLabel)}</CodeBlock>
+          </>
+        ) : null}
+        <div className="mcp-actions-row">
+          <Button
+            size="small"
+            onClick={() => void copyText([
+              `requestId: ${call.requestId || '—'}`,
+              `time: ${formatEpoch(call.at)}`,
+              `key: ${call.keyName || '—'} (${call.keyId || '—'})`,
+              `method: ${call.method || '—'}`,
+              `tool: ${call.tool || '—'}`,
+              `ok: ${call.ok}`,
+              `ms: ${call.ms}`,
+              `transport: ${call.transport || '—'}`,
+              `ip: ${call.ip || '—'}`,
+              `remoteIp: ${call.remoteIp || '—'}`,
+              `ua: ${call.ua || '—'}`,
+            ].join('\n'), '排障包')}
+          >
+            复制排障包
+          </Button>
+          <Button size="small" onClick={() => void copyText(JSON.stringify(call, null, 2), '整条 JSON')}>
+            复制整条 JSON
+          </Button>
+          <Button
+            size="small"
+            disabled={!call.keyId}
+            title={call.keyId ? undefined : '这条留档没有 keyId（早期记录或未认证调用），无法定位'}
+            onClick={() => locateKeyFromLedger(call.keyId || '', call.keyName)}
+          >
+            定位密钥
+          </Button>
+        </div>
+      </div>
+    );
   };
-  // WAI-ARIA：aria-sort 只落在当前排序列（其余列省略；可排序性由按钮 label 表达）。
-  const sortAria = (by: AuditSortBy) => (callSort?.by === by
-    ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
-    : undefined);
-  /**
-   * 排序按钮的可读名称。
-   *
-   * <p>按钮里只有「时间 ↓」——箭头是装饰字符，读屏会念成「向下箭头」，而且**当前排序方向**
-   * 只能从字形看出来。给它一句完整的话：既让读屏能听懂，也让自动化探针有个稳定的选择器
-   * （我 2026-11-19 在这张表上点错容器两次，都是因为只能靠 class+文字去猜）。
-   */
-  const sortLabel = (by: AuditSortBy, name: string) => (
-    sortHeaderLabel(name, AUDIT_SORT_KIND[by], callSort?.by === by ? callSort.dir : null)
-  );
 
   /**
    * 在展开按钮之间用 ↑/↓ 跳行。
@@ -6433,7 +6133,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     if (!keys.includes(event.key)) {
       return;
     }
-    const table = event.currentTarget.closest('.mcp-table-audit');
+    const table = event.currentTarget.closest('[data-console-table="mcp|audit"]');
     const expanders = table ? Array.from(table.querySelectorAll<HTMLButtonElement>('.mcp-audit-expander')) : [];
     const current = expanders.indexOf(event.currentTarget);
     if (current < 0) {
@@ -6462,38 +6162,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     callsByHour.length > 1 ? '几点开始慢 → 按小时' : null,
   ].filter((hint): hint is string => hint !== null);
 
-  /*
-   * 刀2 的渲染件：九列宽度 → CSS 变量挂在表容器上，行（.mcp-audit-grid）继承取值。
-   * 默认值声明在 CSS 的 .mcp-table-audit（见 mcp-tools.css 刀2 注释）：同元素 inline
-   * style 优先级高于类规则，拖拽值才能盖过默认值；若默认值写在行类上，继承永远输给
-   * 自身声明，拖拽就「看着动了、松手弹回去」。
-   */
-  const auditColStyle = {
-    '--mcp-audit-col-1': `${auditColWidths[0]}px`,
-    '--mcp-audit-col-2': `${auditColWidths[1]}px`,
-    '--mcp-audit-col-3': `${auditColWidths[2]}px`,
-    '--mcp-audit-col-4': `${auditColWidths[3]}px`,
-    '--mcp-audit-col-5': `${auditColWidths[4]}px`,
-    '--mcp-audit-col-6': `${auditColWidths[5]}px`,
-    '--mcp-audit-col-7': `${auditColWidths[6]}px`,
-    '--mcp-audit-col-8': `${auditColWidths[7]}px`,
-    '--mcp-audit-col-9': `${auditColWidths[8]}px`,
-  } as React.CSSProperties;
-  /** 表头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
-  const auditColHandle = (index: number, label: string) => (
-    <ColumnResizeHandle
-      className="mcp-audit-col-handle"
-      label={label}
-      width={auditColWidths[index]}
-      min={AUDIT_COL_MIN_WIDTH}
-      max={AUDIT_COL_MAX_WIDTH}
-      defaultWidth={AUDIT_COL_DEFAULT_WIDTHS[index]}
-      onMouseDown={(event) => startAuditColResize(event, index)}
-      onDoubleClick={() => setAuditColWidth(index, AUDIT_COL_DEFAULT_WIDTHS[index])}
-      onKeyDown={(event) => onAuditColHandleKeyDown(event, index)}
-    />
-  );
-
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
     const successRate = filteredCalls.length ? Math.round(((filteredCalls.length - failed) / filteredCalls.length) * 100) : null;
@@ -6517,13 +6185,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               : `筛选结果 ${filteredCalls.length} 条，扫描 ${callsScanned} 条`}
         </span>
         <div className="mcp-kpi-row">
-          <div className="mcp-kpi">
-            {/* 2026-11-19 实测（用 FLAT_PREVIEW_CALLS_STATUS=500 注入故障）：
-                留档读取失败时这里渲染成 0，而下方同时写着「调用留档未加载」——读者会
-                先看到「0 调用」就下结论「从没调用过」。没读到就是没读到，给「—」。 */}
-            <span className="mcp-kpi-value">{callsLoaded ? filteredCalls.length : '—'}</span>
-            <span className="mcp-kpi-label">
-              {callFilterActive
+          {/* 2026-12-02 收编：审计读数走 components/ReadoutCell。
+              2026-11-19 实测（FLAT_PREVIEW_CALLS_STATUS=500 注入故障）：留档读取失败时
+              曾渲染成 0，读者会先看到「0 调用」就下结论「从没调用过」——没读到就是没读到，给「—」。 */}
+          <ReadoutCell
+            value={callsLoaded ? filteredCalls.length : '—'}
+            label={
+              callFilterActive
                 // 筛选只在**已加载窗口**内做（后端有 limit，见下方截断提示）。
                 // 窗口被截断时写「共 N 条」会被读成全量命中数——与「最近 N 条」同类的谎。
                 // 但**0 行时截断语义不成立**：一条都没取回来，「可能还有更多」只会让人以为
@@ -6534,25 +6202,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 // 被截断时不许写「保留 30 天」这种全局口径：那是「全部」的语气。
                 : callsTruncated && calls.length > 0
                   ? `最近 ${calls.length} 条 · 可能还有更多`
-                  : `调用 · 保留 ${callsRetentionDays} 天`}
-            </span>
-          </div>
-          <div className={`mcp-kpi${failed > 0 ? ' is-warn' : ''}`}>
-            <span className="mcp-kpi-value">{callsLoaded ? failed : '—'}</span>
-            <span className="mcp-kpi-label">失败</span>
-          </div>
-          <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{successRate === null ? '—' : `${successRate}%`}</span>
-            <span className="mcp-kpi-label">成功率</span>
-          </div>
-          <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{callsLoaded ? ips : '—'}</span>
-            <span className="mcp-kpi-label">来源 IP</span>
-          </div>
-          <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{last ? formatEpoch(last) : '—'}</span>
-            <span className="mcp-kpi-label">最近调用</span>
-          </div>
+                  : `调用 · 保留 ${callsRetentionDays} 天`
+            }
+          />
+          <ReadoutCell value={callsLoaded ? failed : '—'} label="失败" tone={failed > 0 ? 'warn' : 'default'} />
+          <ReadoutCell value={successRate === null ? '—' : `${successRate}%`} label="成功率" />
+          <ReadoutCell value={callsLoaded ? ips : '—'} label="来源 IP" />
+          <ReadoutCell value={last ? formatEpoch(last) : '—'} label="最近调用" />
         </div>
         {/* 这里曾经写过「当前身份没有 infra:mcp:key:audit」——那个权限串后端从来没定义过，
             等于永远告诉管理员「你缺一个无法被授予的权限」。真实门禁是 infra:mcp:overview
@@ -6626,7 +6282,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <span className="mcp-bysum-title">几点开始慢 · 按小时（UTC，只列出现过的小时）</span>
             {callsByHour.slice(0, 8).map((row) => (
               <span className="mcp-bysum-item" key={row.hour}>
-                <b>{new Date(row.hour).toISOString().slice(11, 16)}</b>
+                <b>{utcHourMinute(row.hour)}</b>
                 <span className="mcp-muted">
                   {row.count} 次{row.failed > 0 ? ` · 失败 ${row.failed}` : ''} · 峰 {formatDuration(row.maxMs)}
                 </span>
@@ -6752,8 +6408,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               ]}
             />
             {callFilterActive ? (
-              <Button
-                size="small"
+              <ResetFiltersButton
+                variant="quiet"
                 onClick={() => {
                   setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0);
                   setCallSort(null);
@@ -6761,9 +6417,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   // selectedKeyId 计入 active 而持续可见，用户以为清空了其实还在看一把 key。
                   if (selectedKeyId) { setSelectedKeyId(null); void loadCalls(undefined); }
                 }}
-              >
-                清空筛选
-              </Button>
+              />
             ) : null}
           </div>
           <div className="mcp-filter-cluster" role="group" aria-label="操作">
@@ -6802,134 +6456,139 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </div>
         </div>
 
-        {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
+        {callsLoading ? <PanelSkeleton rows={6} /> : null}
         {!callsLoading && callsDenied ? (
-          <p className="mcp-empty">
-            无调用留档查看权限：需要 infra:mcp:overview。
-            <span className="mcp-muted">（授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授）</span>
-          </p>
+          <EmptyState
+            description="无调用留档查看权限"
+            hint="需要 infra:mcp:overview。授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授。"
+          />
         ) : null}
         {!callsLoading && callsDisabled ? (
-          <p className="mcp-empty">调用留档不可用（接口 404）：需在宿主置 infrastructure.mcp.enabled=true。</p>
+          <EmptyState
+            description="调用留档不可用"
+            hint="接口 404：需在宿主置 infrastructure.mcp.enabled=true。"
+          />
         ) : null}
         {!callsLoading && callsFailed && !callsDenied && !callsDisabled ? (
-          <p className="mcp-empty">
-            调用留档未加载：{callsFailed}
-            <button type="button" className="mcp-link-button" onClick={() => void loadCalls(selectedKeyId ?? undefined)}>重新加载</button>
-          </p>
+          <EmptyState
+            description="调用留档未加载"
+            hint={callsFailed}
+          >
+            <Button onClick={() => void loadCalls(selectedKeyId ?? undefined)}>重新加载</Button>
+          </EmptyState>
         ) : null}
         {!callsLoading && !callsFailed && !callsDenied && !callsDisabled && calls.length === 0 ? (
-          <p className="mcp-empty">
-            还没有调用留档：任何客户端都还没调过这个端点。留档按调用一条一条记，
-            「空」不等于「端点坏了」——先去 01 跑一次体检，或按 03 配一个客户端发一次请求。
-          </p>
+          <EmptyState
+            description="还没有调用留档"
+            hint="任何客户端都还没调过这个端点。留档按调用一条一条记，「空」不等于「端点坏了」——先去 01 跑一次体检，或按 03 配一个客户端发一次请求。"
+          />
         ) : null}
         {/* 「没有数据」与「没有命中」必须分开：筛不到时说「没有留档」会让人以为记录丢了。 */}
         {!callsLoading && !callsFailed && !callsDenied && !callsDisabled && callsScanned > 0 && filteredCalls.length === 0 ? (
-          <p className="mcp-empty">
-            当前筛选没有命中：扫描了 {callsScanned} 条留档，没有符合条件的一条
-            {callsTruncated
-              ? '（只扫到已加载的这一页，更早的还没取回来——可先「加载更早」再筛）'
-              : ''}。
-            <button
-              type="button"
-              className="mcp-link-button"
+          <EmptyState
+            description="当前筛选没有命中"
+            hint={(
+              <>
+                扫描了 {callsScanned} 条留档，没有符合条件的一条
+                {callsTruncated
+                  ? '（只扫到已加载的这一页，更早的还没取回来——可先「加载更早」再筛）'
+                  : ''}。
+              </>
+            )}
+          >
+            <ResetFiltersButton
+              size="small"
               onClick={() => {
                 setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0);
                 setCallSort(null);
                 if (selectedKeyId) { setSelectedKeyId(null); void loadCalls(undefined); }
               }}
-            >
-              清空筛选
-            </button>
-          </p>
+            />
+          </EmptyState>
         ) : null}
 
         {filteredCalls.length > 0 ? (
-          // 刀2：九列宽度经 CSS 变量下发到表容器（变量纪律同 --mcp-rail-cols——不能内联
-          // gridTemplateColumns，那会压过 ≤900 紧凑形态的单列覆盖）。
-          <div className="mcp-table mcp-table-audit" role="table" aria-label="调用审计" style={auditColStyle}>
-            <div className="mcp-table-row is-head mcp-audit-grid" role="row">
-              {/* 每格右缘的调宽柄（auditColHandle）只做调宽，不碰排序按钮的语义与键盘路径：
-                  柄绝对定位在列边界上，不进 Tab 序列之前的内容流（列头先读、柄后读）。 */}
-              <span role="columnheader" aria-sort={sortAria('at')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('at', '时间')} title={sortLabel('at', '时间')} onClick={() => toggleCallSort('at')}>
-                  时间<SortCaret direction={callSort?.by === 'at' ? callSort.dir : null} />
-                </button>
-                {auditColHandle(0, '时间')}
-              </span>
-              <span role="columnheader" aria-sort={sortAria('key')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('key', 'KEY')} title={sortLabel('key', 'KEY')} onClick={() => toggleCallSort('key')}>
-                  KEY<SortCaret direction={callSort?.by === 'key' ? callSort.dir : null} />
-                </button>
-                {auditColHandle(1, 'KEY')}
-              </span>
-              <span role="columnheader" aria-sort={sortAria('tool')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('tool', '方法·工具')} title={sortLabel('tool', '方法·工具')} onClick={() => toggleCallSort('tool')}>
-                  方法·工具<SortCaret direction={callSort?.by === 'tool' ? callSort.dir : null} />
-                </button>
-                {auditColHandle(2, '方法·工具')}
-              </span>
-              <span role="columnheader" aria-sort={sortAria('ok')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ok', '状态')} title={sortLabel('ok', '状态')} onClick={() => toggleCallSort('ok')}>
-                  状态<SortCaret direction={callSort?.by === 'ok' ? callSort.dir : null} />
-                </button>
-                {auditColHandle(3, '状态')}
-              </span>
-              {/* 表头把口径带到读者所在位置：页脚那句「来源按 transport 判断、缺失时按 origin 推断」
-                  只有滚到表底才看得到，而读这一列的时候就需要知道。 */}
-              <span role="columnheader" title="按 transport 判断；缺失时按 origin 回退推断（推断值会如实标注）">
-                来源
-                {auditColHandle(4, '来源')}
-              </span>
-              <span role="columnheader">
-                IP·主机
-                {auditColHandle(5, 'IP·主机')}
-              </span>
-              <span role="columnheader" title="UA 原样记录；HTTP 是请求方法 + 路径，未记录时显示 —">
-                UA·HTTP
-                {auditColHandle(6, 'UA·HTTP')}
-              </span>
-              <span role="columnheader" aria-sort={sortAria('ms')}>
-                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ms', '耗时')} title={sortLabel('ms', '耗时')} onClick={() => toggleCallSort('ms')}>
-                  耗时<SortCaret direction={callSort?.by === 'ms' ? callSort.dir : null} />
-                </button>
-                {auditColHandle(7, '耗时')}
-              </span>
-              <span role="columnheader">
-                requestId
-                {auditColHandle(8, 'requestId')}
-              </span>
-            </div>
-            {pageCalls.map((call, index) => {
-              const rowKey = `${call.at}-${call.requestId ?? index}`;
-              const expanded = expandedCall === rowKey;
-              // 参数链接按工具规则表裁决（K7 泛化）：落点连接中心或资源中心，展开包两处共用。
-              // 只在展开行才算（argLinksFor 内部 JSON.parse）——一页 500 行，提到顶部
-              // 会让每行都白 parse 一次 512 字符的 argsDigest。
-              const argLinks = expanded ? argLinksFor(call.tool, call.argsDigest ?? '') : null;
-              // M3（2026-11-21 波8）：config 落点带伴生坐标（argsDigest 里的 namespaceId/
-              // group），闭包捕获进跳转器——坐标齐时深链拼 cc-ns/cc-group 直接定位到组。
-              const openArgLink = argLinks?.target === 'resources'
-                ? openResourcesFromAudit
-                : argLinks?.target === 'config'
-                  ? (dataId: string) => openConfigCenterFromAudit(dataId, argLinks?.configNs, argLinks?.configGroup)
-                  : openConnectionsFromAudit;
-              const argLinkLabel = argLinks?.target === 'resources'
-                ? '在资源中心检索'
-                : argLinks?.target === 'config'
-                  ? '在配置中心检索'
-                  : '在连接中心检索';
-              return (
-                <div key={rowKey} className="mcp-audit-row-wrap">
-                  <div
-                    className={`mcp-table-row mcp-audit-grid mcp-audit-row${expanded ? ' is-expanded' : ''}`}
-                    role="row"
-                    // role="table" 的行不该可聚焦（那是 grid 模式）；展开交给行首按钮。
-                    // 整行点击保留为鼠标便利，键盘/读屏路径是那个 aria-expanded 按钮。
-                    onClick={() => setExpandedCall(expanded ? null : rowKey)}
-                  >
-                    <span className="mcp-cell-mono" role="cell" data-label="时间" title={formatEpoch(call.at)}>
+          /* 2026-12-01 收编：调用审计九列从自绘 grid 迁到统一表格引擎（表头手势/列宽记忆/
+             排序 caret/表内查找/空态与台账同一套）；排障包走 expandable.expandedRowRender，
+             排序仍是「先排全窗口再分页」（受控 sortOrder，引擎只出 caret 与 aria-sort）。 */
+          <ConsoleTableSurface<McpCallRow>
+            tableId="mcp|audit"
+            density="compact"
+            /* 九列合计 980px：宽表在自己身上横滚，不把吸附的 stage 标题推走
+               （同一判例见 PipelinePage 的 scroll.x 固定布局）。 */
+            scroll={{ x: 980 }}
+            rowKey={(call, index) => `${call.at}-${call.requestId ?? (index as number)}`}
+            storageKey="infra.mcp.auditColWidths.v2"
+            widthKeyOf={(key) => `mcp|audit|${key}`}
+            defaultWidthOf={(key) => AUDIT_COL_WIDTHS[key] ?? 100}
+            findTextOf={(call) => [
+              formatEpoch(call.at), call.keyName, call.keyId, call.method, call.tool,
+              call.ok ? '成功' : '失败', callSource(call), call.ip, call.remoteIp,
+              call.ua, call.http, call.requestId,
+            ].map((value) => String(value ?? '')).join(' ')}
+            expandable={{
+              expandedRowKeys: expandedCall ? [expandedCall] : [],
+              expandedRowRender: (call: McpCallRow, index: number) => renderCallDetail(call, index),
+              expandIcon: () => null,
+              expandRowByClick: false,
+            }}
+            onChange={(_pagination, _filters, sorter) => {
+              const single = Array.isArray(sorter) ? sorter[0] : sorter;
+              const key = String(single?.columnKey ?? '');
+              if (!(AUDIT_SORT_KEYS as readonly string[]).includes(key)) {
+                return;
+              }
+              // 三态循环仍走共享 tableKit（与连接/资源/配置同一语义）：引擎只出 caret 与 aria-sort。
+              const by = key as AuditSortBy;
+              const currentDir: SortDirection | null = callSort?.by === by ? callSort.dir : null;
+              const next = nextSortDirection(currentDir, AUDIT_SORT_KIND[by]);
+              setCallSort(next ? { by, dir: next } : null);
+              setCallPage(0);
+            }}
+            onRow={(call, index) => {
+              const rowKey = `${call.at}-${call.requestId ?? (index as number)}`;
+              return {
+                onClick: () => setExpandedCall(expandedCall === rowKey ? null : rowKey),
+                className: expandedCall === rowKey ? 'is-expanded' : undefined,
+              };
+            }}
+            data={pageCalls}
+            /* 2026-12-02 收编：分页条并入引擎（此前是表外自渲染的 ConsolePager）。
+               .mcp-actions-row 的排布与 .mcp-pager 粘底样式经 className 原样保留；
+               visibility=overflow 等价旧判断「超过一页才出现」。回顶逻辑仍挂在 onChange。 */
+            pagination={{
+              total: filteredCalls.length,
+              page: safeCallPage + 1,
+              pageSize: callPageSize,
+              pageSizeOptions: [20, 50, 100],
+              visibility: 'overflow',
+              className: 'mcp-actions-row mcp-pager',
+              summary: (
+                <>
+                  共 {filteredCalls.length} 条 · 第 {safeCallPage + 1}/{callPageCount} 页 · 每页 {callPageSize} 条
+                </>
+              ),
+              onChange: (page, nextPageSize) => {
+                if (nextPageSize !== callPageSize) {
+                  setCallPageSize(nextPageSize);
+                  setCallPage(0);
+                } else {
+                  setCallPage(Math.max(0, page - 1));
+                }
+                scrollAuditTableToTop();
+              },
+            }}
+            columns={[
+              {
+                key: 'at',
+                title: '时间',
+                width: 120,
+                ...auditSortProps('at', '时间'),
+                render: (_: unknown, call: McpCallRow, index: number) => {
+                  const rowKey = `${call.at}-${call.requestId ?? index}`;
+                  const expanded = expandedCall === rowKey;
+                  return (
+                    <span className="mcp-cell-mono" title={formatEpoch(call.at)}>
                       <button
                         type="button"
                         className={`mcp-audit-expander${expanded ? ' is-open' : ''}`}
@@ -6942,206 +6601,131 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         {formatEpoch(call.at)}
                       </button>
                     </span>
-                    <span role="cell" data-label="KEY">
-                      {/* M2（2026-11-21 波8）：长 key 名被 ellipsis 截断时悬停看全文——
-                          与同列 keyId/time 的 title 先例同款（读数完整优先于排版紧凑）。 */}
-                      {call.keyName
-                        ? <span title={call.keyName}>{call.keyName}</span>
-                        : '—'}
-                      {/* 口径徽标（2026-11-21 K7）：留档行后端已带 credentialScope。挂 KEY 列
-                          （口径属于那把 key，语义同源）而不是新增第十列——九列表宽已是
-                          调宽柄+窄档降级的边界，加列的排版成本高于这一枚小签的收益；
-                          full 不渲染（与台账/卡片同款克制，见 credentialScopeFlag）。 */}
-                      {credentialScopeFlag(call.credentialScope)}
-                      {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
-                          这件事看不出来；溢出交给 ellipsis，完整值放 title。 */}
-                      {/* 2026-11-19 R19 五台打通：keyId 从纯文本变可点——从 05 一条可疑调用出发，
-                          点 id 直达 04 选中这把 key（配额/白名单/轮换都在那）。守卫在
-                          locateKeyFromLedger：key 已撤销/不可见时警告并留下，不静默白跳。
-                          stopPropagation：整行点击是展开排障包，内层点击不该触发行展开。 */}
-                      {call.keyId ? (
-                        <button
-                          type="button"
-                          className="mcp-link-button"
-                          title={`${call.keyId}（点击去 04 密钥选中这把 key）`}
-                          onClick={(event) => { event.stopPropagation(); locateKeyFromLedger(call.keyId || '', call.keyName); }}
-                        >
-                          {call.keyId}
-                        </button>
-                      ) : null}
-                    </span>
-                    <span role="cell" data-label="方法" title={[call.method, call.tool].filter(Boolean).join(' ')}>
-                      {call.method || '—'}
-                      {/* 2026-11-19 R19 五台打通：工具名从纯文本变可点——「这条调用是谁家工具」
-                          的下一个问题是「它的动作策略/生产写禁令」，点 tool 直达 02 选中该工具。
-                          动作选中位清空（setSelectedAction(null)）：点的是工具整体，不是某个动作。
-                          焦点交给 02 面板（pendingStageFocus），否则键盘用户掉在已卸载的行内。 */}
-                      {call.tool && call.tool !== call.method ? (
-                        <button
-                          type="button"
-                          className="mcp-link-button"
-                          title={`${call.tool}（点击去 02 工具目录看这个工具）`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            pendingStageFocus.current = true;
-                            setSelectedTool(call.tool || '');
-                            setSelectedAction(null);
-                            setActiveTab('tools');
-                          }}
-                        >
-                          {call.tool}
-                        </button>
-                      ) : null}
-                    </span>
-                    <span role="cell" data-label="状态">
-                      <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
-                    </span>
-                    {/* 窄档收起：值已进排障包（data-narrow="hide" 只在 ≤760 生效） */}
-                    <span role="cell" data-narrow="hide">{callSource(call)}</span>
-                    <span role="cell" data-narrow="hide" title={[call.ip, call.remoteIp && call.remoteIp !== call.ip ? `remoteIp ${call.remoteIp}` : ''].filter(Boolean).join(' · ')}>
-                      {call.ip || call.remoteIp || '—'}
-                      {/* 只有两个地址**不同**时才画第二行：实测多数请求 ip === remoteIp，
-                          同一地址画两遍只会让人以为「有两条来源」。不同的时候补上标签，
-                          否则读者无法判断哪个是转发链、哪个是直连对端。 */}
-                      {call.remoteIp && call.remoteIp !== call.ip
-                        ? <em className="mcp-muted">remoteIp {call.remoteIp}</em>
-                        : null}
-                    </span>
-                    <span role="cell" data-narrow="hide" title={[call.ua, call.http].filter(Boolean).join(' · ')}>{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
-                    <span className="mcp-cell-mono" role="cell" data-label="耗时">{formatDuration(call.ms)}</span>
-                    <span className="mcp-cell-mono" role="cell" data-narrow="hide">
-                      {/* 没有 requestId 就不给复制按钮：点下去复制空串是死控件。 */}
-                      {call.requestId ? (
-                        <button
-                          type="button"
-                          className="mcp-link-button"
-                          onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
-                          title={`${call.requestId}（点击复制）`}
-                        >
-                          {call.requestId}
-                        </button>
-                      ) : <span className="mcp-muted">—</span>}
-                    </span>
-                  </div>
-                  {expanded ? (
-                    <div className="mcp-audit-detail" id={`mcp-call-detail-${index}`}>
-                      <div className="mcp-audit-detail-grid">
-                        <span>requestId</span><code>{call.requestId || '—'}</code>
-                  {/* 「来源」是人读词（callSource 映射的接入面名），保持正文；
-                      其余五组是机器值（协议 token/URL/方法串/UA/地址），R185 W-F1
-                      刀9 统一进 code 档（.mcp-audit-detail-grid code 既有样式）。 */}
-                  <span>来源</span><span>{callSource(call)}</span>
-                        <span>transport</span><code>{call.transport || '—'}</code>
-                        <span>origin</span><code>{call.origin || '—'}</code>
-                        <span>HTTP</span><code>{call.http || '—'}</code>
-                        <span>UA</span><code>{call.ua || '—'}</code>
-                        <span>主机</span><code>{call.remoteIp || call.ip || '—'}</code>
-                      </div>
-                      {/* 2026-11-20 审计 args（前端半，后端并行在加）：调用参数节只在
-                          argsDigest 存在时渲染——存量留档 null 时整节缺席是诚实（「没留」
-                          不是「空参数」）；不是新表格列，密度留给九列审计表。打码口径由
-                          后端负责（敏感值 ***），前端只展示与复制。mcp-audit-detail 已是
-                          flex column gap:8px，节头（mcp-actions-row + mcp-field-label）与
-                          mcp-code-block 直接作子块排布，零新样式。 */}
-                      {call.argsDigest ? (
-                        <>
-                          <div className="mcp-actions-row">
-                            <span className="mcp-field-label">调用参数（服务端已打码，敏感值为 ***）</span>
-                            <Button
-                              size="small"
-                              onClick={() => void copyText(call.argsDigest || '', '调用参数')}
-                            >
-                              复制参数
-                            </Button>
-                            {/* 2026-11-21 W6 批2：带参重试（斥候E P0 断链）——留档参数原来
-                                只能整块复制再自己拼命令；现在带原文深链去 02 重放框（可编辑
-                                补真值 + 生成 curl）。仅 tools/call 行：别的方法没有
-                                arguments 语义，重放没有落点。 */}
-                            {call.method === 'tools/call' && call.tool ? (
-                              <Button
-                                size="small"
-                                title="带留档参数去 02 工具目录：打码值（***）需在那边补真值，再复制重放命令"
-                                onClick={(event) => { event.stopPropagation(); replayCallFromAudit(call); }}
-                              >
-                                带参重试
-                              </Button>
-                            ) : null}
-                          </div>
-                          {/* 2026-11-20 打通 → 2026-11-21 K7 泛化：infra_connections 的
-                              connectionId/keyword → 连接中心（c-q），infra_resources 的
-                              resourceKey/keyword → 资源中心（q）；规则表见 ARG_LINK_RULES，
-                              其它工具/其它参数仍是纯着色文本。renderArgsDigest 内部沿用
-                              prettyArgsDigest + jsonLineTokens，零双套分词。 */}
-                          <CodeBlock>{renderArgsDigest(call.argsDigest, argLinks?.values ?? [], openArgLink, argLinkLabel)}</CodeBlock>
-                        </>
-                      ) : null}
-                      <div className="mcp-actions-row">
-                        <Button
-                          size="small"
-                          onClick={() => void copyText([
-                            `requestId: ${call.requestId || '—'}`,
-                            `time: ${formatEpoch(call.at)}`,
-                            `key: ${call.keyName || '—'} (${call.keyId || '—'})`,
-                            `method: ${call.method || '—'}`,
-                            `tool: ${call.tool || '—'}`,
-                            `ok: ${call.ok}`,
-                            `ms: ${call.ms}`,
-                            `transport: ${call.transport || '—'}`,
-                            `ip: ${call.ip || '—'}`,
-                            `remoteIp: ${call.remoteIp || '—'}`,
-                            `ua: ${call.ua || '—'}`,
-                          ].join('\n'), '排障包')}
-                        >
-                          复制排障包
-                        </Button>
-                        <Button size="small" onClick={() => void copyText(JSON.stringify(call, null, 2), '整条 JSON')}>
-                          复制整条 JSON
-                        </Button>
-                        <Button
-                          size="small"
-                          disabled={!call.keyId}
-                          title={call.keyId ? undefined : '这条留档没有 keyId（早期记录或未认证调用），无法定位'}
-                          /* 守卫与跳转抽到 locateKeyFromLedger（2026-11-19 R19 五台打通）：
-                             留档行 keyId 也变可点了，两条入口必须共用同一道守卫；
-                             行为只增不改——顺带补上换台后的焦点交接。 */
-                          onClick={() => locateKeyFromLedger(call.keyId || '', call.keyName)}
-                        >
-                          定位密钥
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {/* 分页条：只在超过一页时出现。说清「共多少、第几页、每页多少」——
-            2000 条时不给分页，用户要滚 8 万像素。 */}
-        {filteredCalls.length > callPageSize ? (
-          /* 2026-11-26：分页条改用共享 ConsolePager（与连接/资源同一组件）；
-             .mcp-pager 粘底样式与回顶行为原样保留。 */
-          <ConsolePager
-            className="mcp-actions-row mcp-pager"
-            total={filteredCalls.length}
-            page={safeCallPage + 1}
-            pageSize={callPageSize}
-            pageSizeOptions={[20, 50, 100]}
-            summary={
-              <>
-                共 {filteredCalls.length} 条 · 第 {safeCallPage + 1}/{callPageCount} 页 · 每页 {callPageSize} 条
-              </>
-            }
-            onChange={(page, nextPageSize) => {
-              if (nextPageSize !== callPageSize) {
-                setCallPageSize(nextPageSize);
-                setCallPage(0);
-              } else {
-                setCallPage(Math.max(0, page - 1));
-              }
-              scrollAuditTableToTop();
-            }}
+                  );
+                },
+              },
+              {
+                key: 'key',
+                title: 'KEY',
+                width: 110,
+                ellipsis: true,
+                ...auditSortProps('key', 'KEY'),
+                render: (_: unknown, call: McpCallRow) => (
+                  <span>
+                    {call.keyName ? <span title={call.keyName}>{call.keyName}</span> : '—'}
+                    {credentialScopeFlag(call.credentialScope)}
+                    {call.keyId ? (
+                      <button
+                        type="button"
+                        className="mcp-link-button"
+                        title={`${call.keyId}（点击去 04 密钥选中这把 key）`}
+                        onClick={(event) => { event.stopPropagation(); locateKeyFromLedger(call.keyId || '', call.keyName); }}
+                      >
+                        {call.keyId}
+                      </button>
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                key: 'tool',
+                title: '方法·工具',
+                width: 140,
+                ellipsis: true,
+                ...auditSortProps('tool', '方法·工具'),
+                render: (_: unknown, call: McpCallRow) => (
+                  <span title={[call.method, call.tool].filter(Boolean).join(' ')}>
+                    {call.method || '—'}
+                    {call.tool && call.tool !== call.method ? (
+                      <button
+                        type="button"
+                        className="mcp-link-button"
+                        title={`${call.tool}（点击去 02 工具目录看这个工具）`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          pendingStageFocus.current = true;
+                          setSelectedTool(call.tool || '');
+                          setSelectedAction(null);
+                          setActiveTab('tools');
+                        }}
+                      >
+                        {call.tool}
+                      </button>
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                key: 'ok',
+                title: '状态',
+                width: 64,
+                ...auditSortProps('ok', '状态'),
+                render: (_: unknown, call: McpCallRow) => (
+                  <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
+                ),
+              },
+              {
+                key: 'source',
+                title: '来源',
+                width: 64,
+                ellipsis: true,
+                render: (_: unknown, call: McpCallRow) => (
+                  <span title="按 transport 判断；缺失时按 origin 回退推断">{callSource(call)}</span>
+                ),
+              },
+              {
+                key: 'ip',
+                title: 'IP·主机',
+                width: 110,
+                ellipsis: true,
+                render: (_: unknown, call: McpCallRow) => (
+                  <span title={[call.ip, call.remoteIp && call.remoteIp !== call.ip ? `remoteIp ${call.remoteIp}` : ''].filter(Boolean).join(' · ')}>
+                    {call.ip || call.remoteIp || '—'}
+                    {call.remoteIp && call.remoteIp !== call.ip
+                      ? <em className="mcp-muted">remoteIp {call.remoteIp}</em>
+                      : null}
+                  </span>
+                ),
+              },
+              {
+                key: 'ua',
+                title: 'UA·HTTP',
+                width: 120,
+                ellipsis: true,
+                render: (_: unknown, call: McpCallRow) => (
+                  <span title={[call.ua, call.http].filter(Boolean).join(' · ')}>
+                    {call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}
+                  </span>
+                ),
+              },
+              {
+                key: 'ms',
+                title: '耗时',
+                width: 64,
+                ...auditSortProps('ms', '耗时'),
+                render: (_: unknown, call: McpCallRow) => <span className="mcp-cell-mono">{formatDuration(call.ms)}</span>,
+              },
+              {
+                key: 'requestId',
+                title: 'requestId',
+                width: 90,
+                ellipsis: true,
+                render: (_: unknown, call: McpCallRow) => (
+                  <span className="mcp-cell-mono">
+                    {call.requestId ? (
+                      <button
+                        type="button"
+                        className="mcp-link-button"
+                        onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
+                        title={`${call.requestId}（点击复制）`}
+                      >
+                        {call.requestId}
+                      </button>
+                    ) : <span className="mcp-muted">—</span>}
+                  </span>
+                ),
+              },
+            ]}
           />
         ) : null}
 
@@ -7156,7 +6740,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   const stage = (() => {
     if (overviewLoading && !overview) {
-      return <Skeleton active title={false} paragraph={{ rows: 8 }} />;
+      return <PanelSkeleton rows={8} />;
     }
     if (overviewDenied) {
       return (
@@ -7205,48 +6789,40 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   return (
     <div className="mcp-tools-page page-panel">
-      <header className="page-masthead">
-        <div className="page-masthead-main">
-          <div className="page-masthead-title-row">
-            <Typography.Title level={1} className="page-masthead-title">MCP 接入</Typography.Title>
-            <span className="infra-heading-info" tabIndex={0} role="note">
-              {overview?.enabled ? '端点在线' : '端点未启用'}
-            </span>
-          </div>
-          <Typography.Text type="secondary" className="page-masthead-subtitle">
-            签发的范围，就是端点实际执行的范围
-          </Typography.Text>
-        </div>
-        <div className="page-masthead-aside">
-          {canIssue ? (
-            <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={() => { setActiveTab('keys'); openIssueForm(); }}>
-              签发密钥
-            </Button>
-          ) : null}
-          {/*
-            2026-11-19 视觉审计（1440 实拍）：右上四件（签发密钥 / 客户端接入 / HTTP 端点框 /
-            协议自检）视觉权重几乎相同，权重不分 → 第一眼分不出主操作，主操作被平权淹没。
-            收敛为「1 主 + 次」：签发密钥独占 primary；下面两个次级动作降 type="text"
-            （轻量化，悬停仍有反馈）；端点复制框不动——它是信息件不是动作。
-            降档不影响可达性：客户端接入只是切到本页 03 工作台，协议自检在本页跑体检。
-          */}
-          {/*
-            2026-11-24 用户实报「展开收起按钮会偏移/与客户端接入重叠」：收起态曾把
-            「展开信号链」塞进身份条右簇，展开态又在链尾——同一开关两处位置，
-            窄档还会压到「客户端接入」。现在两态都留在 .mcp-signal-row 同一条行容器、
-            同一右对齐位（收起态行高收窄），开关坐标恒稳。
-          */}
-          <Button type="text" size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
-          <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
-            <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
-              <span className="mcp-endpoint-method">HTTP</span>
-              <code>{endpointUrl}</code>
-              <CopyOutlined className="mcp-endpoint-copy" />
-            </button>
-          </Tooltip>
-          <Button type="text" size="small" loading={doctorRunning} onClick={() => void runDoctor()}>协议自检</Button>
-        </div>
-      </header>
+      <PageMasthead
+        title="MCP 接入"
+        subtitle="签发的范围，就是端点实际执行的范围"
+        titleExtras={(
+          <span className="infra-heading-info" tabIndex={0} role="note">
+            {overview?.enabled ? '端点在线' : '端点未启用'}
+          </span>
+        )}
+        aside={(
+          <>
+            {canIssue ? (
+              <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={() => { setActiveTab('keys'); openIssueForm(); }}>
+                签发密钥
+              </Button>
+            ) : null}
+            {/*
+              2026-11-19 视觉审计（1440 实拍）：右上四件（签发密钥 / 客户端接入 / HTTP 端点框 /
+              协议自检）视觉权重几乎相同，权重不分 → 第一眼分不出主操作，主操作被平权淹没。
+              收敛为「1 主 + 次」：签发密钥独占 primary；下面两个次级动作降 type="text"
+              （轻量化，悬停仍有反馈）；端点复制框不动——它是信息件不是动作。
+              降档不影响可达性：客户端接入只是切到本页 03 工作台，协议自检在本页跑体检。
+            */}
+            <Button type="text" size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
+            <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
+              <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
+                <span className="mcp-endpoint-method">HTTP</span>
+                <code>{endpointUrl}</code>
+                <CopyOutlined className="mcp-endpoint-copy" />
+              </button>
+            </Tooltip>
+            <Button type="text" size="small" loading={doctorRunning} onClick={() => void runDoctor()}>协议自检</Button>
+          </>
+        )}
+      />
 
       <div className="infra-notice-strip">
         <SessionExpiredNotice />
@@ -7466,11 +7042,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               HTTP 形态放进 <code>Authorization: Bearer</code>；stdio 桥放进 <code>INFRA_MCP_TOKEN</code>。
               前缀 <code>{secretModal.key.prefix}</code> 只用于日志检索，不能当凭据用。
             </p>
-            <details className="mcp-details" onToggle={(event) => setSecretConfigOpen((event.target as HTMLDetailsElement).open)}>
-              <summary className="mcp-details-summary">
-                {secretConfigOpen ? '收起可直接粘贴的客户端配置' : '查看可直接粘贴的客户端配置'}
-              </summary>
-              <div className="mcp-details-body">
+            <FoldSection
+              className="mcp-details"
+              summaryClassName="mcp-details-summary"
+              bodyClassName="mcp-details-body"
+              open={secretConfigOpen}
+              onToggle={setSecretConfigOpen}
+              summary={(<span className="infra-fold-text">{secretConfigOpen ? '收起可直接粘贴的客户端配置' : '查看可直接粘贴的客户端配置'}</span>)}
+            >
                 <span className="mcp-field-label">HTTP（Cursor / VS Code / TRAE 等）</span>
                 <CodeBlock lang="json" text={JSON.stringify({
                   mcpServers: {
@@ -7494,8 +7073,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     },
                   },
                 }, null, 2)} />
-              </div>
-            </details>
+              
+            </FoldSection>
             <div className="mcp-actions-row mcp-actions-end">
               <Button type="primary" onClick={() => { setSecretModal(null); setSecretConfigOpen(false); }}>
                 我已保存，关闭

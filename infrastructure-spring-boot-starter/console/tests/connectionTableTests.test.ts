@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initialCursor, nextCursor, prevCursor, clampCursor } from '../src/utils/table-core/hitCursor.ts';
 import { reorderArr } from '../src/utils/table-core/reorderArr.ts';
-import { splitMark } from '../src/utils/table-core/splitMark.ts';
+import { splitLiteralHits } from '../src/utils/highlightText.ts';
 import { summarize } from '../src/utils/table-core/summarize.ts';
 import { crc32, colLetter, zipStore, buildXlsx } from '../src/utils/table-core/xlsxMini.ts';
 import { clampPage, toOffset, pageFromParams, pageToParams } from '../src/hooks/useServerPagination.ts';
@@ -248,7 +248,9 @@ const CORE_DIR = join(__dirname, '../src/utils/table-core');
 
 test('table-core 文件清单非空（防空跑假绿）', () => {
   const files = readdirSync(CORE_DIR).filter(f => f.endsWith('.ts'));
-  assert.ok(files.length >= 5, `table-core 应至少 5 个模块，实得 ${files.length}: ${files.join(',')}`);
+  /* 2026-12-03：splitMark.ts 收编进 utils/highlightText.ts（高亮切分单一实现），
+     目录剩 4 个模块。下限随实现收敛，防空跑的意义不变。 */
+  assert.ok(files.length >= 4, `table-core 应至少 4 个模块，实得 ${files.length}: ${files.join(',')}`);
 });
 
 test('table-core/** 零 react/antd/vue import（跨框架纯函数层契约）', () => {
@@ -327,24 +329,24 @@ test('冻结钳位：minIdx=1 时前插到首位被钳到 1', () => {
 });
 }
 
-// ── 原 tableCoreSplitMark.test.ts ────────────────────────
+// ── 原 tableCoreSplitMark.test.ts（2026-12-03 收编到 utils/highlightText） ──
 {
-/* 自 es console useGridSearch.spec splitMark describe 平移（237 批 I1） */
+/* 字面切分直测：表内查找与配置原文/内容检索共用的唯一实现 */
 
 test('无查询词返回单段原文', () => {
-  assert.deepEqual(splitMark('abc', ''), [{ t: 'abc', m: false }]);
-  assert.deepEqual(splitMark('abc', '  '), [{ t: 'abc', m: false }]);
+  assert.deepEqual(splitLiteralHits('abc', ''), [{ text: 'abc', hit: false }]);
+  assert.deepEqual(splitLiteralHits('abc', '  '), [{ text: 'abc', hit: false }]);
 });
 
 test('大小写不敏感匹配、命中文本保留原样大小写；多处命中全切', () => {
-  assert.deepEqual(splitMark('aBcAbc', 'abc'), [
-    { t: 'aBc', m: true },
-    { t: 'Abc', m: true },
+  assert.deepEqual(splitLiteralHits('aBcAbc', 'abc'), [
+    { text: 'aBc', hit: true },
+    { text: 'Abc', hit: true },
   ]);
 });
 
 test('查询词不在文本中返回单段原文', () => {
-  assert.deepEqual(splitMark('abc', 'zz'), [{ t: 'abc', m: false }]);
+  assert.deepEqual(splitLiteralHits('abc', 'zz'), [{ text: 'abc', hit: false }]);
 });
 }
 
@@ -636,13 +638,20 @@ test('架构守卫：测量行重挂必须两表共用共享工具（267 去重�
   const path = await import('node:path');
   const here = path.dirname(fileURLToPath(import.meta.url));
   const read = (p: string) => readFileSync(path.join(here, p), 'utf8').replace(/\r\n/g, '\n');
+  // 2026-12-02 再收敛：两表共用同一窗口化 tbody 装配（features/windowedTableTbody），
+  // 测量行接入因此只有一处；页面/表组件必须调这个 hook，防各写回 inline wrapper。
   for (const page of ['../src/pages/ResourceLocatorPage.tsx', '../src/features/connections/ConnectionsTable.tsx']) {
     const src = read(page);
     assert.ok(
-      /from '(\.\.\/)+utils\/measureRowChildren'/.test(src) && src.includes('mapMeasureRowKey('),
-      `${page} 未接共享测量行重挂工具——246 根治/267 去重架构被拆`,
+      src.includes('useWindowedTbodyComponents'),
+      `${page} 未接共享窗口化 tbody 装配——246 根治/267 去重架构被拆`,
     );
   }
+  const tbody = read('../src/features/windowedTableTbody.tsx');
+  assert.ok(
+    /from '(\.\.\/)+utils\/measureRowChildren'/.test(tbody) && tbody.includes('mapMeasureRowKey('),
+    '共享装配未接测量行重挂工具',
+  );
   const util = read('../src/utils/measureRowChildren.ts');
   assert.ok(util.includes('ant-table-measure-row'), '共享工具本体被改名/掏空');
 });

@@ -122,8 +122,10 @@ test('新建配置入口：public 与生产命名空间按红线置灰（canWrit
   );
   assert.match(
     pageSrc,
-    /<Button disabled=\{activeNamespaceIsPublic \|\| activeNamespaceIsProduction\} onClick=\{openCreateConfig\}>/,
-    '新建配置按钮在 public/生产命名空间没有置灰',
+    // 2026-12-02：「新建配置」是本页唯一主操作（每页一实心钮，与平台链接/MCP 同纪律），
+    // 置灰判据不变；断言同时钉住 primary 档位。
+    /<Button type="primary" disabled=\{activeNamespaceIsPublic \|\| activeNamespaceIsProduction\} onClick=\{openCreateConfig\}>/,
+    '新建配置按钮在 public/生产命名空间没有置灰，或主操作档位丢失',
   );
   // create 模式的 target 下发（编辑抽屉据此走 CREATE 哨兵 + 预判文案）
   assert.match(pageSrc, /mode: 'create',/, 'openCreateConfig 没有下发 create 模式');

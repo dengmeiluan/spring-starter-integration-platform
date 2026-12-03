@@ -439,7 +439,7 @@ test('the dead workbench mode state machine is gone from the page', () => {
 test('actionable test connections expose one clear copy path before reachability verification', () => {
   assert.match(viewSource, /usable: '可直接获取'/);
   assert.match(combinedSource, /preferredConnectionCopyFormat/);
-  assert.match(combinedSource, /aria-label="复制首选客户端配置"/);
+  assert.match(combinedSource, /label="复制首选客户端配置"/);
   assert.match(combinedSource, /className="connection-quick-actions"/);
   assert.match(styles, /\.connection-quick-actions\s*{/);
 });
@@ -472,20 +472,19 @@ test('connection table sort state round-trips through the URL', () => {
 });
 
 test('connection table paginates on the server with a standalone pager', () => {
-  // W3（Task 10 根因的架构级规避）：分页由 useServerPagination + 表区 flex 末尾独立
-  // <Pagination> 承担，不再作为 Table 内嵌属性——翻页只改 page 参数不动筛选。
+  // W3（Task 10 根因的架构级规避）：分页由 useServerPagination 承担，翻页只改
+  // page 参数不动筛选。2026-12-02 收编：分页条由统一表格引擎的 pagination 通路
+  // 渲染（不再表外自渲染 ConsolePager）；ConnectionsTable 经 prop 透传给 Surface。
   assert.match(combinedSource, /useServerPagination/);
   assert.match(combinedSource, /fetchConnectionsPage/);
-  assert.match(combinedSource, /pagination=\{false\}/);
-  // 2026-11-26：分页控件收敛到共享 ConsolePager（结构/视觉与资源、MCP 审计同一组件）；
-  // 快速跳页、页长档位等能力由 tableKit 契约单独钉（tests/tableKitContract.test.ts）。
-  assert.match(combinedSource, /<ConsolePager/);
+  assert.match(combinedSource, /pagination=\{props\.pagination \?\? false\}/);
+  assert.match(combinedSource, /pagination=\{\{[\s\S]{0,200}?total: Number\(table\.total\)/);
   // 2.0.18 产品化：默认 100，档位 100/200/500/1000
   // 2026-11-14 修正：原来断言的是 `pageSizeOptions={[...table.pageSizeOptions]}` ——
   // 那个**展开字面量每次渲染都新建数组**，会让 antd Pagination 内部的 Select 持续 setState，
   // 最终把整页推进 React #185（Maximum update depth exceeded）白屏。
   // 正确写法是**直接传原引用**（模块级常量本来就稳定）。断言随之改为「不得出现展开写法」。
-  assert.match(combinedSource, /pageSizeOptions=\{table\.pageSizeOptions/);
+  assert.match(combinedSource, /pageSizeOptions: table\.pageSizeOptions/);
   assert.doesNotMatch(
     combinedSource,
     /pageSizeOptions=\{\[\.\.\.table\.pageSizeOptions\]\}/,
@@ -493,9 +492,16 @@ test('connection table paginates on the server with a standalone pager', () => {
   );
   // 质感轮：总数/页长收进结果栏左侧（与分页控制分离）；total=0 仍如实「共 0 条」。
   // 旧实现把总数塞在 Pagination.showTotal（右侧、随控件换行），已由独立 summary 取代。
-  assert.match(combinedSource, /summary=\{/);
+  assert.match(combinedSource, /summary[:=]/);
   // 2026-11-13：分页器随表格区域下沉，props 收进 table. 命名空间
-  assert.match(combinedSource, /共 \{table\.total\.toLocaleString\(\)\} 条/);
+  // 2026-12-01 容错：分页三元组先归一（Number(x) || 默认）再渲染，
+  // 摘要与分页器共用同一组值——服务端不返回 pageNum/pageSize 时不再裸 toLocaleString 崩。
+  assert.match(combinedSource, /const pagedTotal = Number\(table\.total\) \|\| 0;/);
+  assert.match(combinedSource, /const pagedSize = Number\(table\.pageSize\) \|\| 20;/);
+  assert.match(combinedSource, /const pagedPage = Number\(table\.pageNum\) \|\| 1;/);
+  assert.match(combinedSource, /共 \{pagedTotal\.toLocaleString\(\)\} 条/);
+  assert.match(combinedSource, /第 \$\{pagedPage\}\/\$\{pagedPageCount\} 页 · 每页 \$\{pagedSize\.toLocaleString\(\)\} 条/);
+  assert.doesNotMatch(combinedSource, /table\.total\.toLocaleString\(\)/, '分页三元组不得裸调 toLocaleString');
   assert.doesNotMatch(combinedSource, /showTotal=/);
   // 2.0.35：范围选择(当前页/全部筛选)移入导出面板 Segmented，不再散在列表控制行
   assert.match(combinedSource, /aria-label="导出范围"/);
@@ -513,7 +519,9 @@ test('table density and column visibility persist under one prefs key', () => {
   // 71 轮续：scroll.x 按最终列宽合计推导（列定义已含宽屏末列填充，
   // 窄视口无填充时与 scrollXOf 同值）
   assert.match(combinedSource, /\(columns \?\? \[\]\)\.reduce\(\(sum, column\) => sum \+ \(Number\(column\.width\) \|\| 0\), 0\)/);
-  assert.match(combinedSource, /DENSITIES/);
+  // 2026-12-02 密度切换单源：选项映射收进 DensitySwitch（DENSITIES 只在特征层一份），
+  // 这里锁「连接中心经同一组件接受密度选择」而非旧的字面 DENSITIES 引用。
+  assert.match(combinedSource, /<DensitySwitch variant="icon" value=\{tablePrefs\.density\} onChange=\{applyTableDensity\} \/>/);
   assert.doesNotMatch(combinedSource, /x: 2860/);
 });
 
@@ -584,7 +592,7 @@ test('connection table column set comes from the prefs registry (10 columns, 8 v
 test('connection table exposes one primary client copy action and keeps secondary actions consolidated', () => {
   assert.doesNotMatch(combinedSource, /renderSafeCopyCell/);
   assert.doesNotMatch(combinedSource, /connection-cell-copy/);
-  assert.match(combinedSource, /aria-label="复制首选客户端配置"/);
+  assert.match(combinedSource, /label="复制首选客户端配置"/);
   assert.match(combinedSource, /aria-label="更多连接操作"/);
   // 2.0.53：「查看详情」钮退役——与点行开抽屉完全重复；键盘路径由行级
   // Enter/Space 激活补齐（防复活：不许多钮同一动作占操作列宽度）。
@@ -596,19 +604,21 @@ test('connection table exposes one primary client copy action and keeps secondar
   assert.match(combinedSource, /label: '复制 Nacos 坐标'/);
   assert.match(combinedSource, /label: '在资源中心查找'/);
   // Nacos 坐标三段分击复制（handover 6.6 #3）；W3：Group 列退役（信息保留抽屉），
-  // 表格不再暴露 Group 分击复制——防复活。
-  assert.match(combinedSource, /aria-label=\{`复制 Namespace/);
-  assert.doesNotMatch(combinedSource, /aria-label=\{`复制 Group/);
-  assert.match(combinedSource, /aria-label=\{`复制 Data ID/);
+  // 表格不再暴露 Group 分击复制——防复活。2026-12-02 外壳收敛到 CopyButton，可访问名走 label。
+  assert.match(combinedSource, /label=\{`复制 Namespace/);
+  assert.doesNotMatch(combinedSource, /label=\{`复制 Group/);
+  assert.match(combinedSource, /label=\{`复制 Data ID/);
   assert.match(combinedSource, /copySafeDetailValue/);
   // 2026-08-31 手动复制兜底契约：失败不再出「请检查剪贴板权限」error——
   // 统一落 copyWithManualFallback，抽屉全选待 Ctrl+C（错误文案禁复活）。
+  // 批量复制（计数文案是特制聚合句）仍直调兜底链；单值复制 2026-12-02 起走 copyWithToast
+  // 单源（空值/掩码守卫 '••••••••' + 摘要 + unverified 自救），页面不再手写守卫。
   assert.match(combinedSource, /copyWithManualFallback\(result\.text, '安全字段'\)/);
-  assert.match(combinedSource, /copyWithManualFallback\(normalized, label\)/);
+  assert.match(combinedSource, /copyWithToast\(value, label\)/);
   assert.match(combinedSource, /copyWithManualFallback\(result\.text, 'Nacos 安全坐标'\)/);
   assert.doesNotMatch(combinedSource, /复制失败，请检查浏览器剪贴板权限/);
   assert.match(combinedSource, /className="connection-detail-copy"/);
-  assert.match(combinedSource, /normalized === MASKED_SECRET/);
+  assert.doesNotMatch(combinedSource, /normalized === MASKED_SECRET/, '单值复制的掩码守卫收进 copyWithToast，页面不许手写第二套');
 });
 
 test('batch copy lets users choose one column or multiple safe fields', () => {
@@ -1162,7 +1172,17 @@ test('connection table pushes sorting to the server across pages', () => {
   assert.match(combinedSource, /sortOrder: sort\?\.order === 'ascend' \? 'asc' : 'desc'/);
   // Plan2-B3：验证列退役后 verifiedAt 一度无表头入口；2026-09-04 表格交互轮有意恢复
   // ——入口挂健康列（key=health→verifiedAt 映射），后端白名单未动。name+health 两列可排序
-  assert.equal((combinedSource.match(/sorter: true/g) ?? []).length, 2, 'name 与 health（→verifiedAt）两列可排序');
+  // 2026-12-01 合并：sorter 标记由 consoleSortColumnProps 单源产出（宿主不再各写一份）。
+  assert.equal(
+    (combinedSource.match(/consoleSortColumnProps\(\{\s*kind: 'text', current: null, label: '连接名'/g) ?? []).length,
+    1,
+    '连接名列没有走统一排序列属性',
+  );
+  assert.equal(
+    (combinedSource.match(/consoleSortColumnProps\(\{ kind: 'time', current: null, label: '健康'/g) ?? []).length,
+    1,
+    '健康列（→verifiedAt）没有走统一排序列属性',
+  );
   assert.match(combinedSource, /const next = Array\.isArray\(sorter\) \? sorter\[0\] : sorter/);
   assert.match(combinedSource, /setTableSort\(/);
   assert.doesNotMatch(combinedSource, /sortConnections/);
@@ -1190,7 +1210,7 @@ test('Plan2-D1 抽屉两态：tab 退休，主动作常驻顶部，四折叠区�
   assert.doesNotMatch(combinedSource, /<Tabs/);
   assert.doesNotMatch(combinedSource, /drawerActiveTab/);
   // 首选复制主操作仍在（提升为顶部连接串动作）
-  assert.match(combinedSource, /aria-label="复制首选客户端配置"/);
+  assert.match(combinedSource, /label="复制首选客户端配置"/);
 });
 
 test('connection drawer merges duplicate status alerts into one actionable row', () => {
@@ -1207,7 +1227,8 @@ test('connection drawer exposes a fixed next-step action bar', () => {
 });
 
 test('connection empty result offers cross-page next steps', () => {
-  assert.match(combinedSource, /清除全部筛选/);
+  // 2026-12-03 收编 ResetFiltersButton：文案在组件内单源，页面只保留接线。
+  assert.match(combinedSource, /<ResetFiltersButton/);
   // 实文案是「去资源中心搜索」（旧断言匹配注释旧称）；空态渲染已下沉 ConnectionsTable
 });
 
@@ -1379,7 +1400,8 @@ test('L4: 首屏加载完成前不播报快照/空态结论（listLoadedOnce 门
   // 不遮分页器/工具栏），加载失败让位错误位；加载完成后才进入 emptyState 二分。
   assert.match(tableComponentSource, /emptyText: /);
   assert.match(tableComponentSource, /if \(listLoadFailed\) \{/);
-  assert.match(combinedSource, /<Skeleton active title=\{false\} paragraph=\{\{ rows: 8 \}\} \/>/);
+  // 2026-12-02：骨架统一走 PanelSkeleton（首载 8 行 + 原包裹类保留）。
+  assert.match(combinedSource, /<PanelSkeleton rows=\{8\} className="connection-table-loading"/);
 });
 
 test('D3: WS 动作失败统一走 wsActionErrorPresentation，不直出原始 error.message', () => {
@@ -1616,8 +1638,8 @@ test('connection table cells pack primary and secondary text on one line', () =>
 
 test('reset filters button renders only when filters active (1.0.10)', () => {
   // 云控制台惯例：无筛选时不渲染，非常驻置灰占位。
-  // 2.0.53：全站统一「清除全部筛选」——同一动作不再有「清除/重置筛选」两套词
-  assert.match(combinedSource, /\{hasActiveFilters \? \(\s*<Button[\s\S]{0,200}?清除全部筛选/);
+  // 2.0.53：全站统一「清除全部筛选」；2026-12-03 起动作本身也单源（ResetFiltersButton）。
+  assert.match(combinedSource, /\{hasActiveFilters \? \(\s*<ResetFiltersButton/);
   assert.doesNotMatch(combinedSource, /disabled=\{!hasActiveFilters\}/);
 });
 
@@ -1804,16 +1826,27 @@ test('二百四十六批：测量行按列宽签名重挂——表头 colgroup �
   // 表头 colgroup 停在挂载宽导致表头/表体逐列错位。签名 key 强制测量行重报。
   // W22（2026-11-20）：签名/重挂随占位 wrapper 自页面下沉 ConnectionsTable
   // （滑移只重渲表格子树的结构性收敛），断言改读表组件源码。
+  // 2026-12-02：装配下沉 features/windowedTableTbody（与资源中心共用）——
+  // 表组件只留签名 memo + 共享 hook 调用，ref 镜像机制读装配本体。
   assert.match(tableComponentSource, /const declaredWidthSignature = useMemo\(/);
-  assert.match(tableComponentSource, /mapMeasureRowKey\(children, declaredWidthSignatureRef\.current\)/);
-  assert.match(tableComponentSource, /declaredWidthSignatureRef\.current = declaredWidthSignature;/);
+  assert.match(tableComponentSource, /useWindowedTbodyComponents<InfrastructureConnectionVO>\(/);
+  const tbodySource = stripComments(readFileSync(
+    new URL('../src/features/windowedTableTbody.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(tbodySource, /const signatureRef = useRef\(declaredWidthSignature\);/);
+  assert.match(tbodySource, /mapMeasureRowKey\(children, signatureRef\.current\)/);
   // 拖拽手柄样式不得覆盖冻结列的 sticky 定位
   assert.doesNotMatch(combinedSource, /th\[data-resizable\]\s*\{\s*position:\s*relative/);
 });
 
-test('第三十四轮：恢复默认列宽入口——只清 widths 保留显隐/密度，空载荷不渲染', () => {
-  assert.match(source, /const resetColumnWidths = useCallback\(\(\) => \{/);
-  assert.match(source, /applyTablePrefs\(\{ \.\.\.tablePrefs, widths: undefined \}\)/);
+test('第三十四轮：恢复默认列宽入口——实现收进 useColumnPrefs，页面只留接线', () => {
+  // 2026-12-02 合并重复实现：只清 widths 的语义单源在 features/table-align/useColumnPrefs
+  // （computeVisibilityColumns 同文件），两页不再各写一份。
+  assert.match(source, /resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs \} = useColumnPrefs/);
+  assert.doesNotMatch(source, /const resetColumnWidths = useCallback/);
+  const hookSource = stripComments(readFileSync(new URL('../src/features/table-align/useColumnPrefs.ts', import.meta.url), 'utf8')).replace(/\s+/g, ' ');
+  assert.ok(hookSource.includes('applyTablePrefs({ ...tablePrefs, widths: undefined })'), '共享钩子丢了「只清 widths」语义');
   assert.match(source, /resetColumnWidths=\{resetColumnWidths\}/);
   assert.match(combinedSource, /tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length \? \(/);
   assert.match(combinedSource, /恢复默认列宽/);
@@ -1829,13 +1862,14 @@ test('KPI cards embed per-card share bars (round 45, overlap-safe)', () => {
   // 同源：占比相对五卡同一 summary 总量
   assert.ok(kpiSource.includes('scopeSummary ?? workbenchSummary'));
   // 每卡轨道+填充；production 是环境维度不编码
-  assert.ok(kpiSource.includes('connection-kpi-share is-'));
-  assert.ok(kpiSource.includes('style={{ width:'));
-  const css = stripComments(readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8'));
-  assert.ok(css.includes('.connection-kpi-share.is-usable .connection-kpi-share-fill'));
-  assert.ok(css.includes('background: var(--qh-success);'));
-  assert.ok(css.includes('.connection-kpi-share.is-pending .connection-kpi-share-fill'));
-  assert.ok(css.includes('.connection-kpi-share.is-meta .connection-kpi-share-fill'));
+  // 2026-12-02：五卡主体收编 components/ReadoutCell，占比条由共享原语渲染
+  // （.infra-readout-share），本页只传 sharePct。各档色不再按卡名私有（那是「五格各染一色」，
+  // 早已被单一信号纪律否决），统一为弱编码。
+  assert.ok(kpiSource.includes('sharePct={card.sharePct}'), '占比应经 ReadoutCell 的 sharePct 传入');
+  assert.ok(kpiSource.includes('ReadoutCell'), '读数格必须复用 components/ReadoutCell');
+  const polish = stripComments(readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8'));
+  assert.ok(polish.includes('.infra-readout-share'), '共享原语缺占比条样式');
+  assert.ok(polish.includes('.infra-readout-share-fill'));
 });
 
 test('perf root-cause guards: no content-visibility on rows, no theme transition gate (68 轮)', () => {
@@ -1962,26 +1996,22 @@ test('验证历史连通性标签带 .infra-dot 冗余色标（R65 批接）：�
   // 色映射必须与文字同一个判定函数（connectivityTone）——两套映射迟早漂成
   // 「点说畅通、字说失败」的双真相。info（VERIFYING）/neutral（未验证）非告警色，
   // 走基础类灰档。
-  assert.match(source, /function connectivityDotClass\(status: string\)/, '缺连通性圆点映射函数');
+  assert.match(source, /function connectivityDotTone\(status: string\)/, '缺连通性圆点档位映射函数');
   assert.match(
     source,
     /tone === 'success' \? 'ok' : tone === 'warning' \? 'warn' : tone === 'error' \? 'err' : ''/,
     '四态映射不完整——success/warning/error 必须落 ok/warn/err，其余走基础类灰档',
   );
+  // 消费点：验证历史 SemanticTag 内、标签文字之前；类名拼装/渲染统一走共享 StatusDot
+  // （2026-12-02 单源：components/infraDot + components/StatusDot），圆点纯装饰。
   assert.match(
     source,
-    /`infra-dot\$\{dot \? ` infra-dot-\$\{dot\}` : ''\}`/,
-    '类名拼装不是通用件 infra-dot 族',
-  );
-  // 消费点：验证历史 SemanticTag 内、标签文字之前；圆点纯装饰（aria-hidden），读屏走文字
-  assert.match(
-    source,
-    /<i className=\{connectivityDotClass\(record\.connectivityStatus\)\} aria-hidden="true" \/>/,
-    '验证历史连通性标签缺圆点消费点，或圆点不是 aria-hidden 装饰',
+    /<StatusDot tone=\{connectivityDotTone\(record\.connectivityStatus\)\} \/>/,
+    '验证历史连通性标签缺圆点消费点，或圆点未走共享 StatusDot',
   );
   assert.match(
     source,
-    /<SemanticTag tone=\{connectivityTone\(record\.connectivityStatus\)\}>[\s\S]{0,120}?connectivityDotClass/,
+    /<SemanticTag tone=\{connectivityTone\(record\.connectivityStatus\)\}>[\s\S]{0,120}?connectivityDotTone/,
     '圆点与文字不在同一标签内——两通道可能漂成两种判定',
   );
 });

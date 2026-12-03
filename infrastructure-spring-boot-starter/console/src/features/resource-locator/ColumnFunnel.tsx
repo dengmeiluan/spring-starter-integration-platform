@@ -19,8 +19,9 @@
  */
 import React, { useMemo, useState } from 'react';
 import { FilterOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Checkbox, Input, Popover, Tag } from 'antd';
+import { Button, Checkbox, Popover, Tag } from 'antd';
 import type { TableProps } from 'antd';
+import { InlineSearch } from '../../components/InlineSearch';
 import type { InfrastructureResourceGroupVO } from '../../api/infrastructure';
 import {
   type FunnelEntry,
@@ -149,18 +150,18 @@ function ColumnFunnelHead({
               </Button>
             </div>
           ) : null}
-          <Input
-            allowClear
-            size="small"
-            className="infra-column-funnel-search"
-            aria-label={`${label} 值内搜索`}
-            placeholder="值内搜索"
-            prefix={<SearchOutlined />}
+          <InlineSearch
             value={keyword}
-            onChange={(event) => {
-              setKeyword(event.target.value);
+            onChange={(next) => {
+              setKeyword(next);
               setActiveIndex(0);
             }}
+            ariaLabel={`${label} 值内搜索`}
+            placeholder="值内搜索"
+            width="100%"
+            prefix={<SearchOutlined />}
+            inputClassName="infra-column-funnel-search"
+            wrapperStyle={{ display: 'contents' }}
             onKeyDown={(event) => event.stopPropagation()}
           />
           <ul

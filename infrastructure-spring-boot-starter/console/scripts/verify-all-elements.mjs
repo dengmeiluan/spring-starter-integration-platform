@@ -16,7 +16,7 @@
  *   <li>发丝线普查：所有 1px 边框逐条量对比度并存档（信息性控件已在 ② 要求 3:1；
  *       装饰性发丝线记录数值供评审，不按 3:1 判失败——WCAG 1.4.11 只覆盖承载信息的
  *       非文本元素，强行加粗装饰线会把扁平设计改成线框稿）；</li>
- *   <li>状态点文字冗余：状态点（.infra-dot/.mcp-dot）必须与文字标签同处，不能只靠颜色；</li>
+ *   <li>状态点文字冗余：状态点（.infra-dot）必须与文字标签同处，不能只靠颜色；</li>
  *   <li>色盲可辨性：对语义色做 deutan/protan 模拟并计算 ΔE（信息性报告 + 文字冗余断言）。</li>
  * </ol>
  *
@@ -26,7 +26,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 let DP = Number(process.env.ALL_ELEMENTS_DEBUG_PORT || 9661);
 for (let i = 0; i < 20; i += 1) {
   try { await fetch(`http://127.0.0.1:${DP}/json/version`); DP += 1; } catch { break; }
@@ -62,9 +64,33 @@ if (!page) { console.error('  ✗ Chrome 未就绪'); process.exit(2); }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
 let seq = 0; const pending = new Map();
+const runtimeErrors = [];
+const failedRequests = [];
+const searchCalls = [];
 ws.addEventListener('message', (event) => {
   const m = JSON.parse(event.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') {
+    const d = m.params?.exceptionDetails;
+    const text = d?.exception?.description || d?.text || 'unknown';
+    runtimeErrors.push({ at: Date.now(), text: String(text).slice(0, 300) });
+  }
+  if (m.method === 'Network.requestWillBeSent' && String(m.params?.request?.url).includes('resource-locator/search')) {
+    searchCalls.push({ at: Date.now(), method: m.params.request.method, post: String(m.params.request.postData ?? '').slice(0, 120) });
+  }
+  if (m.method === 'Network.responseReceived' && String(m.params?.response?.url).includes('resource-locator/search')) {
+    searchCalls.push({ at: Date.now(), status: m.params.response.status });
+  }
+  if (m.method === 'Network.loadingFailed' && !m.params?.canceled) {
+    failedRequests.push({ url: String(m.params?.requestId), err: m.params?.errorText });
+  }
+  if (m.method === 'Network.responseReceived' && (m.params?.response?.status ?? 0) >= 400) {
+    failedRequests.push({ status: m.params.response.status, url: String(m.params.response.url).slice(-80) });
+  }
+  if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') {
+    const text = (m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+    if (text) runtimeErrors.push({ at: Date.now(), text: String(text).slice(0, 300) });
+  }
 });
 const send = (method, params = {}) => new Promise((resolve) => {
   const id = ++seq; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params }));
@@ -73,7 +99,7 @@ const evalJs = async (expression) => (await send('Runtime.evaluate', {
   expression, returnByValue: true, awaitPromise: true,
 })).result?.result?.value;
 
-await send('Runtime.enable'); await send('Page.enable');
+await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 await send('Page.addScriptToEvaluateOnNewDocument', {
@@ -129,8 +155,17 @@ const openRoute = async (route, readySelector) => {
     await evalJs(`location.hash = '#/${route}'`);
   }
   for (let i = 0; i < 40; i += 1) {
-    const ready = await evalJs(`Boolean(document.querySelector('.infra-console-shell')
-      && ${readySelector ? `document.querySelector(${JSON.stringify(readySelector)})` : 'true'})`);
+    /* 2026-12-02：就绪必须「有真实可见元素」，不能只判 DOM 里存在——antd/路由切换期
+       上一个页面的节点、抽屉残留都还在 DOM，`querySelector` 立刻为真会让调用方在
+       新页尚未渲染时就开始操作（实测导致「资源-元信息面板 入口未找到」假红）。 */
+    const ready = await evalJs(`(() => {
+      if (!document.querySelector('.infra-console-shell')) return false;
+      ${readySelector
+        ? `const el = [...document.querySelectorAll(${JSON.stringify(readySelector)})]
+            .find((n) => n.getClientRects().length > 0);
+          return Boolean(el);`
+        : 'return true;'}
+    })()`);
     if (ready) break;
     await sleep(200);
   }
@@ -146,12 +181,30 @@ const toggleTheme = async (want) => {
   return (await evalJs(`document.documentElement.dataset.theme || ''`)) === want;
 };
 
-const openFirstRow = () => evalJs(`(() => {
-  const row = [...document.querySelectorAll('tbody tr.ant-table-row')].find((n) => n.getClientRects().length);
-  if (!row) return false;
-  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return true;
-})()`);
+/* 2026-12-02 稳健化：原实现派发点击后调用方只固定 sleep 1100ms 就找「元信息」tab。
+   抽屉在 mock 下常晚于该等待挂载；且本门禁前面步骤会开关多个抽屉，`document.querySelector
+   ('.ant-drawer')` 可能命中已关闭残留。改为：点首行后轮询等「最后一个可见抽屉」真正
+   出现且含 tab（最多 5s），返回是否就绪——假红消失，也不掩盖真实开关失效。 */
+const openFirstRow = async () => {
+  const dispatched = await evalJs(`(() => {
+    const row = [...document.querySelectorAll('tbody tr.ant-table-row')].find((n) => n.getClientRects().length);
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  if (!dispatched) return false;
+  for (let i = 0; i < 25; i += 1) {
+    const ready = await evalJs(`(() => {
+      const drawers = [...document.querySelectorAll('.ant-drawer')]
+        .filter((d) => getComputedStyle(d).display !== 'none' && getComputedStyle(d).visibility !== 'hidden');
+      const top = drawers[drawers.length - 1];
+      return Boolean(top && top.querySelector('[role=tab]'));
+    })()`);
+    if (ready) return true;
+    await sleep(200);
+  }
+  return false;
+};
 
 /** 元素审计主体（在页面里跑，返回聚合违规）。 */
 const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
@@ -333,7 +386,7 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
     }
 
     // ── 6) 状态点：不能只靠颜色 ────────────────────────────────────────
-    if (el.matches('.infra-dot, .mcp-dot')) {
+    if (el.matches('.infra-dot')) {
       dots.total += 1;
       // 向上找 4 层内出现 ≥2 字文本的容器：状态点的文字标签常是兄弟节点（工具名/状态词），
       // 最近容器可能只包着点本身
@@ -497,7 +550,13 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
   // C. 列表行尾簇右缘：同一列表内 ≥2 行，每行最后一个「簇元素」（有 ≥2 个可见子节点的 div/span）右缘差 ≤2
   const listParents = [...document.querySelectorAll('[aria-label$="列表"], tbody, .mcp-table, .ant-table-tbody')].filter(vis);
   for (const list of listParents) {
-    const rows = [...list.children].filter((row) => vis(row) && row.children.length >= 2 && !row.className.includes('is-head'));
+    const rows = [...list.children].filter((row) => {
+      if (!vis(row) || row.children.length < 2 || String(row.className).includes('is-head')) return false;
+      // 卡片化的表格行（≤760 来源目录 tr→grid）各行为独立网格，列右缘对齐不适用；
+      // 卡片族由下方 clusterProbes 按「同构卡片」另判。
+      if (row.tagName === 'TR' && getComputedStyle(row).display !== 'table-row') return false;
+      return true;
+    });
     if (rows.length < 2) continue;
     // 只比结构同构的行：展开行/空态行会改变子节点数，混进来就是假红
     const counts = rows.map((r) => [...r.children].filter(vis).length);
@@ -519,7 +578,9 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
   // C2. 行簇右缘（2026-11-25 用户截图族）：连接表末列动作簇 / 平台卡 footer 动作簇 /
   //     MCP 密钥卡动作簇 / 来源行尾簇——同族行的右缘必须一致。只比「结构同构」的行。
   const clusterProbes = [
-    ['连接表末列动作簇', 'tbody tr.ant-table-row', 'td:last-child button, td:last-child .ant-btn'],
+    // 页面作用域必须收窄到连接页：全局 tbody tr.ant-table-row 会把同屏其它表
+    //（配置中心分组行/审计展开行）混进来比右缘，2026-12-03 实测造成 22px 假差。
+    ['连接表末列动作簇', '.infrastructure-connections-page tbody tr.ant-table-row', 'td:last-child button, td:last-child .ant-btn'],
     ['平台卡 footer 动作簇', '.platform-link-card', '.platform-link-footer button'],
     ['MCP 密钥卡动作簇', '.mcp-key-card', '.mcp-key-actions button'],
     ['来源行尾簇', '.sources-row', null],
@@ -547,12 +608,18 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
       .filter((tr) => vis(tr) && !tr.className.toString().includes('ant-table-measure-row'))
       .slice(0, 8);
     if (rows.length < 2) continue;
-    const cols = Math.min(...rows.map((r) => r.children.length));
+    // 只比「结构同构」的数据行：配置中心分组行是单格 colSpan 行（2026-12-03 实测
+    // min-child=1 会让正常行的列左缘差出整列宽），与 C 段同口径取众数结构。
+    const counts = rows.map((r) => r.children.length);
+    const modeCount = counts.sort((a, b) => counts.filter((x) => x === b).length - counts.filter((x) => x === a).length)[0];
+    const aligned = rows.filter((r) => r.children.length === modeCount);
+    if (aligned.length < 2) continue;
+    const cols = Math.min(...aligned.map((r) => r.children.length));
     for (let c = 0; c < cols; c += 1) {
       // 只比「所有行都可见」的列：390 档正常行会隐藏若干列（宽 0），而异常行在
       // 「状态」列里展开失败横幅变可见——拿隐藏列的 left=0 与可见列的 left=25
       // 相比是假差（2026-11-25 实测，真因是响应式列显隐，不是失对齐）。
-      const cells = rows.map((r) => r.children[c]);
+      const cells = aligned.map((r) => r.children[c]);
       const measurable = cells.every((cell) => {
         const r = rect(cell);
         return r.width > 1 && r.height > 1;
@@ -687,12 +754,25 @@ const runTheme = async (theme, viewport = 1440) => {
   await clickText('^列设置$'); await sleep(700); await visit('列设置'); await dismiss();
 
   await openRoute('resource-locator', 'tbody tr.ant-table-row');
-  await openFirstRow();
-  await sleep(1100);
+  const rowOpened = await openFirstRow();
+  await sleep(600);
   await visit('资源详情抽屉');
   // sparkline 只在「元信息」tab 且已积累 ≥2 次采样后才渲染（单次加载量不到，
   // 2026-11-25 实测）。这里走真实补测路径：切 tab → 刷新一次 → 再量图表。
-  const panelsTabHit = await clickText('^元信息$', { scope: '.ant-drawer' });
+  // 2026-12-02：限定到「最后一个可见抽屉」（前面步骤残留的已关抽屉仍在 DOM），
+  // 且用 includes 而非 ^元信息$（antd tab 文本节点偶带零宽字符）。
+  const panelsTabHit = rowOpened && await evalJs(`(() => {
+    const drawers = [...document.querySelectorAll('.ant-drawer')]
+      .filter((d) => getComputedStyle(d).display !== 'none' && getComputedStyle(d).visibility !== 'hidden');
+    const top = drawers[drawers.length - 1];
+    if (!top) return false;
+    const tab = [...top.querySelectorAll('[role=tab]')]
+      .filter((n) => n.getClientRects().length)
+      .find((n) => (n.textContent || '').includes('元信息'));
+    if (!tab) return false;
+    tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
   if (panelsTabHit) {
     await sleep(1600);
     const refreshed = await evalJs(`(() => {
@@ -705,7 +785,14 @@ const runTheme = async (theme, viewport = 1440) => {
     await visit('资源-元信息面板（含 sparkline）');
     record('资源-元信息面板 sparkline 已渲染', refreshed === true && (await evalJs(`document.querySelectorAll('.infra-panel-sparkline svg *').length`)) > 0, '');
   } else {
-    record('资源-元信息面板 可打开', false, '入口未找到');
+    const diag = await evalJs(`JSON.stringify({
+      hash: location.hash,
+      shell: Boolean(document.querySelector('.infra-console-shell')),
+      tables: [...document.querySelectorAll('[data-console-table]')].map((t)=>({id:t.getAttribute('data-console-table'),vis:t.offsetParent!==null,rows:t.querySelectorAll('tbody tr.ant-table-row').length})),
+      empty: (document.querySelector('.infra-resource-empty-state')?.innerText||'').replace(/\s+/g,' ').slice(0,80),
+      rows: document.querySelectorAll('tbody tr.ant-table-row').length,
+    })`);
+    record('资源-元信息面板 可打开', false, `入口未找到 rowOpened=${rowOpened} diag=${diag} runtimeErrors=${JSON.stringify(runtimeErrors.slice(-3))} netFails=${JSON.stringify(failedRequests.slice(-4))} search=${JSON.stringify(searchCalls.slice(-3))}`);
   }
   await dismiss();
 
@@ -722,7 +809,8 @@ const runTheme = async (theme, viewport = 1440) => {
   await clickText('^04'); await sleep(1100); await clickText('^cursor-readonly'); await sleep(800); await visit('MCP检查器');
   await sleep(200);
   await clickText('^05'); await sleep(900);
-  await evalJs(`(() => { const row = [...document.querySelectorAll('.mcp-table-audit .mcp-table-row:not(.is-head)')].find((n) => n.getClientRects().length); if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; })()`);
+  // 审计表已收编统一引擎（2026-12-02）：展开是行内 .mcp-audit-expander 按钮，行本身无点击语义。
+await evalJs(`(() => { const btn = [...document.querySelectorAll('[data-console-table="mcp|audit"] .mcp-audit-expander')].find((n) => n.getClientRects().length); if (btn) btn.click(); return true; })()`);
   await sleep(800);
   await visit('MCP排障包');
 

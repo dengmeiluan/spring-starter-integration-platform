@@ -20,7 +20,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 let DP = Number(process.env.KEYBOARD_DEBUG_PORT || 9721);
 for (let i = 0; i < 20; i += 1) {
   try { await fetch(`http://127.0.0.1:${DP}/json/version`); DP += 1; } catch { break; }

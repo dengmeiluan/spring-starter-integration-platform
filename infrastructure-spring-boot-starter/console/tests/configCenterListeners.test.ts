@@ -70,8 +70,8 @@ test('契约③：面板 409 降级文案存在且分流走 isListenerNotAvailab
   assert.match(panel, /isListenerNotAvailable\(error\)/, '面板 catch 必须走 isListenerNotAvailable 分流——裸 409 字符串匹配会把网络故障也当降级');
   assert.match(panel, /!result\.available/, '200 体的 available=false 防御位必须接线');
   // 失败 ≠ 空列表：非 409 失败必须有独立失败态 + 重试，绝不渲染成「暂无监听者」
-  assert.match(panel, /message="监听者列表未加载"/, '非 409 失败缺独立失败态文案');
-  assert.match(panel, /message="暂无监听者"/, '空态文案缺失');
+  assert.match(panel, /title="监听者列表未加载"/, '非 409 失败缺独立失败态文案（2026-12-02 收敛到 LoadFailureAlert，标题走 antd 6 title）');
+  assert.match(panel, /description="暂无监听者"/, '空态文案缺失（2026-12-02 起空态走 EmptyState）');
 });
 
 test('契约④：头部排障语义 + 行五字段渲染（ip/appName mono、agent title 全文、status 徽标、md5 截断）', () => {
@@ -81,14 +81,14 @@ test('契约④：头部排障语义 + 行五字段渲染（ip/appName mono、ag
   assert.match(panel, /listener\.ip \?\? '—'/, 'ip 缺失没有 — 占位（行坐标丢失可扫读性）');
   assert.match(panel, /listener\.appName \?\? '—'/, 'appName 缺失没有 — 占位');
   assert.match(panel, /title=\{listener\.agent\}/, 'agent 必须 title 给全文（行内截断显示）');
-  assert.match(panel, /listener\.status \? \(/, 'status 必须条件渲染（null 不编造）');
+  assert.match(panel, /listener\.status[\s\S]{0,40}?\?\s*<SemanticTag/, 'status 必须条件渲染（null 不编造）');
   assert.match(panel, /<SemanticTag tone="neutral"/, 'status 没走 SemanticTag（本页徽标语言）');
   assert.match(panel, /shortMd5\(listener\.md5\)/, 'md5 必须截短显示（shortMd5 与历史面板同源）');
   // 2026-11-21 W-F1：md5 的 title 升级为三元——stale 行给「与服务端不一致」判据，
   // 非 stale 行仍给全串（比对用）；两分支都必须含实例 md5 本串，不截断到短码。
   assert.match(
     panel,
-    /title=\{stale\.has\(index\)\s*\?\s*`实例 md5 \$\{listener\.md5\} 与服务端当前内容不一致（该实例未收到最新配置）`\s*:\s*listener\.md5\}/,
+    /title=\{stale\.has\(index\)[\s\S]*?实例 md5 \$\{listener\.md5\} 与服务端当前内容不一致[\s\S]*?:\s*listener\.md5\}/,
     'md5 截短后 title 必须给全串（比对用）；stale 行还须说明判据',
   );
 });
@@ -98,8 +98,8 @@ test('契约④：空态诚实——「没有客户端订阅」不与失败/降�
   // 渲染顺序钉死：空态在 failed/unavailable 之后（前面的态优先，空列表才是真空）
   const order = [
     panel.indexOf('该数据面不支持监听者查询'),
-    panel.indexOf('message="监听者列表未加载"'),
-    panel.indexOf('message="暂无监听者"'),
+    panel.indexOf('title="监听者列表未加载"'),
+    panel.indexOf('description="暂无监听者"'),
   ];
   assert.ok(order[0] > 0 && order[1] > 0 && order[2] > 0, '三态文案必须齐备');
   assert.ok(order[0] < order[1] && order[1] < order[2], '降级/失败/空态的判定顺序被改——空列表会被 409 或失败短路冒充');
@@ -109,34 +109,30 @@ test('契约④：空态诚实——「没有客户端订阅」不与失败/降�
 
 test('契约⑤：抽屉「监听者」钮常驻（能力透明）+ 与「历史」互斥', () => {
   // 常驻 toggle（开=收起监听者），不在可选 prop 条件块里——与历史钮同一口径
-  assert.match(drawer, /'收起监听者' : '监听者'/, '监听者按钮必须是常驻 toggle（开=收起监听者）');
-  assert.match(drawer, /aria-expanded=\{listenersOpen\}/, 'toggle 按钮必须暴露 aria-expanded');
+  assert.match(drawer, /<DrawerPanelToggle label="监听者" open=\{listenersOpen\}/, '监听者按钮必须是常驻 toggle（开=收起监听者）');
+  assert.match(drawer, /aria-expanded=\{open\}/, 'toggle 组件必须暴露 aria-expanded');
   // disabled 判据同历史钮（没内容=没坐标可查）
-  const at = drawer.indexOf(`{listenersOpen ? '收起监听者' : '监听者'}`);
+  const at = drawer.indexOf('<DrawerPanelToggle label="监听者"');
   assert.ok(at > 0, '找不到监听者按钮');
-  const btnSlice = drawer.slice(at - 700, at);
+  const btnSlice = drawer.slice(at, at + 200);
   assert.match(btnSlice, /disabled=\{!content\}/, 'disabled 判据必须是 !content（与历史钮同款）');
-  // 两钮互斥：两个内嵌面板同占原文渲染位，开一个关另一个
-  assert.match(btnSlice, /setListenersOpen\(\(current\) => !current\);\s*setHistoryListOpen\(false\);/, '开监听者没有关历史（互斥缺失）');
-  const historyAt = drawer.indexOf(`{historyListOpen ? '收起历史' : '历史'}`);
-  const historySlice = drawer.slice(historyAt - 700, historyAt);
-  assert.match(historySlice, /setHistoryListOpen\(\(current\) => !current\);\s*setListenersOpen\(false\);/, '开历史没有关监听者（互斥缺失）');
+  // 2026-12-03 收编：面板互斥由 setPanel/togglePanel 单源维护（此前每个按钮手写 4×3 关闭）。
+  assert.match(drawer, /const togglePanel = \(key: DrawerPanelKey\) => setPanel\(openPanelKey === key \? null : key\);/, '面板互斥未走单源 togglePanel');
   // 渲染位接线：listeners 面板挂在 history ? : 之后、<pre> 之前（同一渲染位三态切换）
   assert.match(drawer, /listenersOpen \? \(\s*<ConfigListenersPanel/, '监听者面板没有接进原文渲染位');
 });
 
 test('契约⑥（防串台）：换配置/关抽屉必须重置监听者面板态', () => {
   // Drawer destroyOnHidden 只销毁 children DOM，组件 state 残留会让上一条配置的
-  // 监听者面板「串台」到下一条——重置 effect 必须同时收 listeners 态
-  const at = drawer.indexOf('setHistoryListOpen(false);');
+  // 监听者面板「串台」到下一条——重置 effect 必须收全部面板（setPanel(null)）。
+  const at = drawer.indexOf('setPanel(null);');
   assert.ok(at > 0, '找不到重置 effect');
   const slice = drawer.slice(at, at + 400);
-  assert.match(slice, /setListenersOpen\(false\);/, '重置 effect 没有收监听者面板开关');
-  assert.match(
-    slice,
-    /\}, \[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]\);/,
-    '重置 effect 必须同时依赖 open 与配置三段坐标（历史面板同款判据）',
-  );
+  assert.match(slice, /\}, \[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]\);/, '重置 effect 必须同时依赖 open 与配置三段坐标（历史面板同款判据）');
+  assert.match(drawer, /setListenersOpen\(key === 'listeners'\)/, '面板状态收口未覆盖监听者（重置会串台）');
+  // 负向：手写「开一个关三个」与手写 toggle 不得回潮（2026-12-03 收编判例）
+  assert.doesNotMatch(drawer, /setHistoryListOpen\(false\);\s*setListenersOpen\(false\);/, '手写互斥关闭回潮——应走 setPanel');
+  assert.doesNotMatch(drawer, /setListenersOpen\(\(current\) => !current\)/, '手写 toggle 回潮——应走 togglePanel');
 });
 
 /* ── ④ md5 自动比对（2026-11-21 W-F1：纯函数行为 + 面板接线） ──────── */

@@ -37,7 +37,7 @@ import {
   type ConfigNamespace,
 } from '../../api/configCenter';
 import { notify } from '../../components/NoticeHost';
-import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
+import { copyWithToast } from '../../utils/manualCopy';
 import { isPublicNamespaceShape } from './configPublishFlow';
 import { runConcurrencyPool, GROUP_EXPORT_POOL_CONCURRENCY } from './groupExport';
 import {
@@ -550,12 +550,7 @@ export default function ConfigImportModal({
                     // 裸 clipboard API 不存在，此前只弹「复制失败」；兜底链会先用
                     // execCommand 选区验证，彻底失败落手动复制抽屉）。
                     void (async () => {
-                      const outcome = await copyWithManualFallback(failureClipboardText, '失败清单');
-                      if (outcome !== 'manual') {
-                        notify(copiedToastText('失败清单', failureClipboardText, outcome), {
-                          tone: outcome === 'copied-unverified' ? 'warning' : 'success',
-                        });
-                      }
+                      await copyWithToast(failureClipboardText, '失败清单');
                     })();
                   }}
                 >

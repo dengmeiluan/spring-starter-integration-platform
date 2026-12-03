@@ -28,9 +28,13 @@ test('beginDragResize：方向/取整/上下限/光标/禁选与退出复位', (
 });
 
 test('三页不再手写 mousemove 循环，全部走 beginDragResize', () => {
+  // 2026-12-02：分栏宽度机关再收敛——三页分栏全部改走 usePanelSplitWidth（单一实现），
+  // 页面不再直接 import beginDragResize（机制只在共享钩子里）。
+  for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
+    assert.match(read(file), /usePanelSplitWidth\(\{/, `${file}：分栏宽度未走共享钩子`);
+  }
   for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
     const source = read(file);
-    assert.match(source, /import \{ beginDragResize \}/, `${file}：未 import beginDragResize`);
     assert.doesNotMatch(
       source,
       /document\.addEventListener\('mousemove', onMove\)/,
@@ -40,17 +44,21 @@ test('三页不再手写 mousemove 循环，全部走 beginDragResize', () => {
 });
 
 test('分栏站点传方向与边界（左右分栏方向相反）', () => {
+  // 2026-12-02：六个分栏点共用一个钩子（usePanelSplitWidth）——方向/边界/光标
+  // 经钩子入参进入唯一的 beginDragResize 调用。
   const mcp = read('pages/McpAccessPage.tsx');
   for (const fn of ['startRailResize', 'startInspectorResize', 'startToolsResize', 'startOverviewSplitResize', 'startClientsSplitResize', 'startSurfaceSplitResize']) {
-    const at = mcp.indexOf(`const ${fn} = useCallback`);
-    assert.ok(at > 0, `缺 ${fn}`);
-    const slice = mcp.slice(at, at + 520);
-    assert.match(slice, /beginDragResize\(event, \{/, `${fn} 未走统一机制`);
+    const at = mcp.indexOf(`startResize: ${fn}`);
+    assert.ok(at > 0, `缺 ${fn} 的钩子接线`);
+    const slice = mcp.slice(at, at + 400);
     assert.match(slice, /minWidth: [A-Z_]+,/, `${fn} 缺下限`);
     assert.match(slice, /maxWidth: [A-Z_]+,/, `${fn} 缺上限`);
-    assert.match(slice, /cursor: 'ew-resize'/, `${fn} 缺分栏光标`);
     if (fn !== 'startRailResize') {
       assert.match(slice, /direction: -1,/, `${fn} 方向应为向右收窄（-1）`);
     }
   }
+  const hook = read('features/usePanelSplitWidth.ts');
+  assert.match(hook, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');
+  assert.match(hook, /cursor: 'ew-resize'/, '共享钩子丢了分栏光标');
+  assert.match(hook, /direction = 1/, '共享钩子丢了方向参数（缺省向右加宽）');
 });

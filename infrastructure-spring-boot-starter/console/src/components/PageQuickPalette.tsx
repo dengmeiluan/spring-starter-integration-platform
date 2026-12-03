@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Input, Modal, Typography } from 'antd';
 import { paletteScore } from '../utils/paletteScore';
+import { usePageHotkeys } from '../hooks/usePageHotkeys';
+import { PaletteExpandButton, PALETTE_LIST_MAX_COLLAPSED, PALETTE_LIST_MAX_EXPANDED } from './console/PaletteExpandButton';
 
 /**
  * PageQuickPalette：MCP 接入 / 接入与规则 / 平台链接三页的 ⌘K 快速动作面板（2026-11-19）。
@@ -39,17 +41,13 @@ const NAV_ACTIONS: QuickAction[] = [
 ];
 
 /*
- * 2026-11-22 固定 maxHeight 补「展开」出口（ConfigCenterPage ⌘K 判例同构）：
- * 结果区 maxHeight 320（≈9 行，行高与配置中心面板同为 config-center-row）此前
- * 只能滚动——三页动作 + 六页导航合计超 9 条时，尾部只能靠滚动条猜。收起 320 /
- * 展开 960（×3，弹窗场景防溢出）。展开态是**会话态**（useState 不落 localStorage
- * ——prefsKeys 已定「弹窗内展开不落盘、无键」纪律，故本组件不登记偏好键）；
- * 选择任意条目后自动收回复原，防下次打开残留满屏列表。阈值 9 与判例同值：
- * ≤9 行 320px 装得下，开关是噪点。
+ * 2026-11-22 固定 maxHeight 补「展开」出口：结果区 320（≈9 行）只能滚动时尾部
+ * 只能靠滚动条猜。收起 320 / 展开 960（弹窗防溢出）。展开态是**会话态**
+ * （不落 localStorage——prefsKeys 已定「弹窗内展开不落盘、无键」纪律）；
+ * 选择任意条目后自动收回复原，防下次打开残留满屏列表。
+ * 2026-12-03 收编：常量与出口按钮在 console/PaletteExpandButton（与配置中心
+ * ⌘K 面板同一份），本组件只传计数与 expanded。
  */
-const PALETTE_LIST_MAX_COLLAPSED = 320;
-const PALETTE_LIST_MAX_EXPANDED = 960;
-const PALETTE_EXPAND_THRESHOLD = 9;
 
 export default function PageQuickPalette({
   /* navActions（2026-11-22 泛化为可选覆盖）：默认不传=六页导航现状，三页接线零改动；
@@ -64,26 +62,16 @@ export default function PageQuickPalette({
   /* 展开态会话态（不落盘）：见 PALETTE_LIST_MAX_* 常量注释 */
   const [expanded, setExpanded] = useState(false);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
-        /*
-         * R49 终审 P1-2:KeepAlive 双开守卫。ConsoleApp 已访问页常驻(hidden 藏),
-         * 本组件挂三页,Modal 又挂 body 不受 hidden 影响——不守卫的话,切到连接/
-         * 资源页再按 ⌘K 会同时弹出当前页面板和隐藏页面板,autoFocus 互抢。
-         * 连接/资源页 ⌘K 同款守卫(四态判例)。
-         */
-        if (hostRef.current?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
+  /* ⌘K 接线与 KeepAlive 隐藏页让出在 usePageHotkeys 单源（2026-12-03 收编） */
+  usePageHotkeys('.infra-quick-palette-host', [
+    {
+      key: 'k',
+      onTrigger: () => {
         setOpen((prev) => !prev);
         setQuery('');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+      },
+    },
+  ]);
 
   const all = useMemo(() => [...actions, ...navActions], [actions, navActions]);
   const matches = useMemo(() => {
@@ -109,7 +97,7 @@ export default function PageQuickPalette({
 
   return (
     <>
-    <span ref={hostRef} aria-hidden="true" style={{ display: 'none' }} />
+    <span ref={hostRef} className="infra-quick-palette-host" aria-hidden="true" style={{ display: 'none' }} />
     <Modal
       open={open}
       onCancel={() => setOpen(false)}
@@ -143,20 +131,14 @@ export default function PageQuickPalette({
             {action.hint ? <span className="config-center-row-group" title={action.hint}>{action.hint}</span> : null}
           </button>
         ))}
-        {/* 展开/收起出口（2026-11-22）：超阈值才渲染，形态对照 ConfigCenterPage ⌘K
-            判例的展开钮（透明块钮、aria-expanded、行数与渲染严格同源=matches 本身） */}
-        {matches.length > PALETTE_EXPAND_THRESHOLD ? (
-          <button
-            type="button"
-            data-testid="page-quick-palette-expand"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-            title={expanded ? '收起结果区，回到前几条' : `展开全部 ${matches.length} 条（当前区高度受限于弹窗内滚动）`}
-            style={{ display: 'block', width: '100%', padding: '4px 10px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
-          >
-            {expanded ? '收起 ‹' : `展开全部 ${matches.length} 条 ›`}
-          </button>
-        ) : null}
+        {/* 展开/收起出口（2026-12-03 收编）：共享 PaletteExpandButton 自带阈值判断 */}
+        <PaletteExpandButton
+          expanded={expanded}
+          count={matches.length}
+          onToggle={() => setExpanded((prev) => !prev)}
+          testId="page-quick-palette-expand"
+          style={{ padding: '4px 10px' }}
+        />
       </div>
     </Modal>
     </>

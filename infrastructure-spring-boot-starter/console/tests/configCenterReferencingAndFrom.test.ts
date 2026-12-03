@@ -67,7 +67,7 @@ test('面板①：两态诚实——accessible=false 渲染「无资源读权限
     panel.indexOf('无资源位置引用此配置'),
   ];
   assert.ok(order[0] > 0 && order[1] > 0 && order[0] < order[1], '权限降级必须先于空态判定（configCenterListeners 契约④同款）');
-  assert.match(panel, /message="引用资源未加载"/, '非降级失败缺独立失败态 + 重试（失败 ≠ 空列表）');
+  assert.match(panel, /title="引用资源未加载"/, '非降级失败缺独立失败态 + 重试（失败 ≠ 空列表；2026-12-02 收敛到 LoadFailureAlert）');
 });
 
 test('面板②：行可点跳资源中心——走 goResourceLocatorFromConfigCenter（q=资源名 + from 返回条 + 双轨）', () => {
@@ -89,25 +89,27 @@ test('面板③：locationHealth 可空降级——缺席渲染「未验证」�
 /* ══ ③ 抽屉接线：第四互斥面板 + 右键直达 ═════════════════════════════════ */
 
 test('抽屉①：「引用资源」钮常驻（能力透明）+ 四面板互斥', () => {
-  assert.match(drawer, /'收起引用资源' : '引用资源'/, '引用资源按钮必须是常驻 toggle（开=收起引用资源）');
-  assert.match(drawer, /aria-expanded=\{referencingOpen\}/, 'toggle 按钮必须暴露 aria-expanded');
-  const at = drawer.indexOf(`{referencingOpen ? '收起引用资源' : '引用资源'}`);
+  assert.match(drawer, /<DrawerPanelToggle label="引用资源" open=\{referencingOpen\}/, '引用资源按钮必须是常驻 toggle（开=收起引用资源）');
+  assert.match(drawer, /aria-expanded=\{open\}/, 'toggle 组件必须暴露 aria-expanded');
+  const at = drawer.indexOf('<DrawerPanelToggle label="引用资源"');
   assert.ok(at > 0, '找不到引用资源按钮');
-  const btnSlice = drawer.slice(at - 700, at);
+  const btnSlice = drawer.slice(at, at + 200);
   assert.match(btnSlice, /disabled=\{!content\}/, 'disabled 判据必须是 !content（没内容=没坐标可查，与历史/监听者同款）');
+  // 2026-12-03 收编：四面板互斥由 setPanel 单源维护（四组手写「关另外三个」已删除）。
   assert.match(
-    btnSlice,
-    /setReferencingOpen\(\(current\) => !current\);\s*setHistoryListOpen\(false\);\s*setListenersOpen\(false\);\s*setAuditOpen\(false\);/,
-    '开引用资源必须同时关历史/监听者/发布记录（四面板互斥）',
+    drawer,
+    /const setPanel = \(key: DrawerPanelKey \| null\) => \{[\s\S]{0,260}setReferencingOpen\(key === 'referencing'\)/,
+    '四面板互斥未走单源 setPanel',
   );
   assert.match(drawer, /referencingOpen \? \(\s*<ConfigReferencingResourcesPanel/, '引用资源面板没有接进原文渲染位');
 });
 
 test('抽屉②：防串台重置收 referencing 态 + activatePanel 直达动线', () => {
-  const at = drawer.indexOf('setHistoryListOpen(false);');
+  const at = drawer.indexOf('setPanel(null);');
   assert.ok(at > 0, '找不到重置 effect');
   const slice = drawer.slice(at, at + 400);
-  assert.match(slice, /setReferencingOpen\(false\);/, '重置 effect 没有收引用资源面板开关（换配置会串台）');
+  assert.match(slice, /\}, \[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]\);/, '重置 effect 必须依赖 open 与配置三段坐标');
+  assert.match(drawer, /setReferencingOpen\(key === 'referencing'\)/, '重置收口未覆盖引用资源面板（换配置会串台）');
   // 直达动线：activatePanel='referencing-resources' 时本次打开直接切到引用面板
   assert.match(drawer, /activatePanel === 'referencing-resources'/, '缺 activatePanel 直达分支（右键「查引用资源」打不开面板）');
   assert.match(drawer, /activatePanel\?: 'referencing-resources' \| null;/, 'activatePanel prop 契约形态不对');
@@ -194,12 +196,13 @@ test('appName①：可点行（仅 appName，IP 不点）——走 goConnections
 });
 
 test('appName②：空 appName 不可点——null=数据面没回填，没有可检索的锚点', () => {
-  // 分支形态：listener.appName ? <button…> : <Typography.Text>—占位（既有 — 占位语言不变）
-  assert.match(listenersPanel, /\{listener\.appName \? \(\s*<button/, '非空 appName 才渲染可点 button');
+  // 2026-12-02 收编引擎：appName 列 render 解构 { listener }，非空才渲染可点 button。
+  assert.match(listenersPanel, /listener\.appName \?\s*\(\s*<button/, '非空 appName 才渲染可点 button');
   assert.match(listenersPanel, /listener\.appName \?\? '—'/, 'appName 缺失没有 — 占位（既有契约不回退）');
   // IP 列保持纯文本（title/ip 单元格不进 button——「仅 appName，IP 不点」）
-  const ipAt = listenersPanel.indexOf('{listener.ip ?? ');
-  const ipSlice = listenersPanel.slice(Math.max(0, ipAt - 260), ipAt);
+  const ipAt = listenersPanel.indexOf("{listener.ip ?? '—'}");
+  assert.ok(ipAt > 0, '找不到 IP 单元格锚');
+  const ipSlice = listenersPanel.slice(Math.max(0, ipAt - 400), ipAt);
   assert.ok(!ipSlice.includes('<button'), 'IP 单元格不得包进可点 button');
 });
 

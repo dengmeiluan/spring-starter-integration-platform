@@ -47,8 +47,11 @@ test('任务1：keyset 分页接线——判定/推进/清空三态 + cursor 不
 
 test('任务2：成员数列——physicalResourceCount 列头 + memberCount 服务端排序受控 + 排序键映射', () => {
   assert.match(columnsTsx, /dataIndex: 'physicalResourceCount'/);
-  assert.match(columnsTsx, /query\.sortBy === 'memberCount' \? \(query\.sortOrder === 'desc' \? 'descend' : 'ascend'\) : null/);
-  assert.match(columnsTsx, /sorter: true,[\s\S]{0,240}?sortDirections: \['descend', 'ascend', null\]/);
+  // 2026-12-01 合并：受控回读经统一工厂的 current 入参（asc/desc 语义不变）。
+  assert.match(columnsTsx, /current: query\.sortBy === 'memberCount' \? \(query\.sortOrder === 'desc' \? 'desc' : 'asc'\) : null/);
+  // 2026-12-01 合并：方向序列不再手写，改验列仍委托统一工厂（首点按列类型）。
+  // 2026-12-01 合并：sorter 标记由统一工厂产出（宿主不再手写 sorter: true）。
+  assert.match(columnsTsx, /consoleSortColumnProps\(\{[\s\S]{0,200}?label: '成员数'/);
   assert.match(locatorPage, /field === 'physicalResourceCount' \? 'memberCount' : null/, '列键→服务端排序键映射（VO 字段名≠投影列名）');
 });
 

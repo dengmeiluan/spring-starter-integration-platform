@@ -24,8 +24,9 @@ test('位置卡元数据：命名空间/Nacos 坐标机器值等宽呈现并复�
   // Nacos 坐标复制原始两段拼接（与 detailMetadataRows 的显示值同一构造）
   assert.match(source, /\[location\.group, location\.dataId\]\.filter\(Boolean\)\.join\(','\)/);
   assert.match(source, /<code>\{row\.value\}<\/code>/);
-  // 复制钮沿用同抽屉实例名/父级路径先例形态（CopyOutlined + copySafeIdentifier）
-  assert.match(source, /aria-label=\{`复制\$\{row\.label\}`\}/);
+  // 复制钮沿用同抽屉实例名/父级路径先例形态（2026-12-02 收敛到 CopyButton 单组件，
+  // 可访问名仍带具体 label、复制仍走 copySafeIdentifier——意图不变，只换了按钮外壳）
+  assert.match(source, /label=\{`复制\$\{row\.label\}`\}/);
   assert.match(source, /copySafeIdentifier\(machineCopy, row\.label\)/);
   // 非机器值走类型档 span（metadataValueKind 判 number/datetime/identifier/text）
   assert.match(source, /data-kind=\{metadataValueKind\(row\.key\)\}/);
@@ -50,7 +51,8 @@ test('页头多源弹层：sourcePickerView 检索+分批对齐读数带入口�
   // 检索框绑定共用 state；输入即重置分批
   assert.match(source, /value=\{sourceFilter\}/);
   assert.match(source, /setSourceReveal\(SOURCE_REVEAL_STEP\)/);
-  assert.match(source, /显示更多（还有 \{sourceCountsForPicker\.remaining\} 个）/);
+  // 2026-12-03 收编 ShowMoreRow：label 改为模板字符串（${…}）。
+  assert.match(source, /显示更多（还有 \$\{sourceCountsForPicker\.remaining\} 个）/);
 });
 
 // 刀4：资源→配置打通——位置行三坐标齐全时「查看配置」走 cc-* 深链，

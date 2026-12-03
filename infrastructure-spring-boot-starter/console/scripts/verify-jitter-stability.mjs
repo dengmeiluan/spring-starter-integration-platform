@@ -31,11 +31,12 @@
  *
  * <p>环境变量：CDP_PORT（默认 9333）、APP_URL（默认 127.0.0.1:8899）。</p>
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
+const APP_URL = process.env.APP_URL || previewBase();
 const QUICK = process.argv.includes('--quick');
 const FRAMES = 60;
 

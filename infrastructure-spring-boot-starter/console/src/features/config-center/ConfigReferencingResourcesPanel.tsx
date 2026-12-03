@@ -1,5 +1,7 @@
 import React from 'react';
-import { Alert, Button, Skeleton, Typography } from 'antd';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Typography } from 'antd';
 import {
   fetchConfigReferencingResources,
   type ConfigReferencingResource,
@@ -11,6 +13,8 @@ import { locationHealthLabel } from '../resource-locator/resourceLocatorView';
 // 行跳转出口：资源中心名称检索 + from 返回条 + postMessage 双轨（crossModuleNav 收口）。
 import { goResourceLocatorFromConfigCenter } from '../../pages/crossModuleNav';
 import { useNavigate } from '../../shell/reactRouterShim';
+import { ConsoleTableSurface, type ConsoleSurfaceColumn } from '../../components/table/ConsoleTable';
+import { SectionHint } from '../../components/SectionHint';
 
 /*
  * 抽屉内嵌的「引用资源」面板（2026-11-22 配置→资源反查，照 ConfigListenersPanel 范式）。
@@ -82,7 +86,7 @@ export default function ConfigReferencingResourcesPanel({
   }, [load]);
 
   if (loading) {
-    return <Skeleton active title={false} paragraph={{ rows: 6 }} />;
+    return <PanelSkeleton rows={6} />;
   }
   if (unauthorized) {
     return (
@@ -96,12 +100,10 @@ export default function ConfigReferencingResourcesPanel({
   }
   if (failed) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="引用资源未加载"
+      <LoadFailureAlert
+        title="引用资源未加载"
         description="请求失败或服务异常——这不代表没有资源引用此配置，请重试。"
-        action={<Button size="small" onClick={() => void load()}>重试</Button>}
+        onRetry={() => void load()}
       />
     );
   }
@@ -118,77 +120,102 @@ export default function ConfigReferencingResourcesPanel({
   return (
     <div aria-label="引用资源列表">
       {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
-      <Typography.Text
-        type="secondary"
-        style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}
-      >
+      <SectionHint>
         以该 Data ID 为坐标的活跃资源位置（资源目录事实表，dataId 精确匹配）——共 {resources.length} 条
         {truncated ? '，命中超上限被截断（默认 20 上限 50，收窄 group/namespace 可精确定位）' : ''}。
         行可点，跳资源中心检索该资源名。
-      </Typography.Text>
-      {resources.map((row) => (
-        <div
-          key={row.resourceKey}
-          style={{
-            display: 'flex',
-            width: '100%',
-            gap: 12,
-            /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
-            padding: '8px 8px',
-            borderTop: '1px solid var(--qh-border-secondary)',
-            alignItems: 'baseline',
-            justifyContent: 'space-between',
-          }}
-        >
-          {/* 行主体可点：跳资源中心检索该资源名（from=服务配置返回条） */}
-          <button
-            type="button"
-            onClick={() => goResourceLocatorFromConfigCenter(row.resourceName, navigateConsoleRoute)}
-            title={`在资源中心检索 ${row.resourceName}（resourceKey ${row.resourceKey}）`}
-            style={{
-              border: 0,
-              background: 'transparent',
-              padding: 0,
-              cursor: 'pointer',
-              textAlign: 'left',
-              flex: '1 1 auto',
-              minWidth: 0,
-              overflowWrap: 'break-word',
-              color: 'inherit',
-              font: 'inherit',
-              textDecoration: 'underline',
-              textDecorationColor: 'var(--qh-border-secondary)',
-              textUnderlineOffset: 2,
-            }}
-          >
-            {row.resourceName}
-          </button>
-          <SemanticTag tone="neutral" title={`resourceType ${row.resourceType}`}>{row.resourceType}</SemanticTag>
-          <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>
-          {row.environment ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag> : null}
-          {row.logicalFamilyKey ? (
-            <Typography.Text
-              type="secondary"
-              style={{ fontFamily: 'var(--qh-mono)', fontSize: 12, whiteSpace: 'nowrap' }}
-              title={`logicalFamilyKey ${row.logicalFamilyKey}（分片/重组族键）`}
-            >
-              #{row.logicalFamilyKey.slice(0, 8)}
-            </Typography.Text>
-          ) : null}
-          {row.locationHealth ? (
-            <SemanticTag
-              tone={row.locationHealth === 'BLOCKED' ? 'error'
-                : row.locationHealth === 'DEGRADED' ? 'warning'
-                  : row.locationHealth === 'HEALTHY' ? 'info' : 'neutral'}
-              title={`locationHealth ${row.locationHealth}（该位置连接配置的快照健康结论）`}
-            >
-              {locationHealthLabel(row.locationHealth)}
-            </SemanticTag>
-          ) : (
-            <SemanticTag tone="neutral" title="该位置 dataId 上没有 PUBLISHED 快照记录（未做过连接验证）">未验证</SemanticTag>
-          )}
-        </div>
-      ))}
+      </SectionHint>
+      {/*
+        2026-12-02 收编引擎：引用资源列表此前是自绘 flex 行（第二套列表渲染）。
+        现与历史/监听者同一张 ConsoleTableSurface。资源名列可点跳资源中心检索。
+      */}
+      <ConsoleTableSurface<ConfigReferencingResource>
+        tableId="config|referencing"
+        density="compact"
+        rowKey={(row) => row.resourceKey}
+        storageKey="infra.configCenter.referencingColWidths.v1"
+        widthKeyOf={(key) => `config|referencing|${key}`}
+        defaultWidthOf={(key) => (key === 'name' ? 220 : key === 'type' ? 110 : key === 'product' ? 110 : key === 'env' ? 90 : key === 'family' ? 110 : 110)}
+        fitToContainer
+        findTextOf={(row) => `${row.resourceName} ${row.resourceType} ${row.productType} ${row.environment ?? ''} ${row.locationHealth ?? ''}`}
+        data={resources}
+        columns={[
+          {
+            key: 'name',
+            title: '资源',
+            width: 220,
+            sortKind: 'text',
+            sortValue: (row) => row.resourceName,
+            render: (_value: unknown, row) => (
+              <button
+                type="button"
+                onClick={() => goResourceLocatorFromConfigCenter(row.resourceName, navigateConsoleRoute)}
+                title={`在资源中心检索 ${row.resourceName}（resourceKey ${row.resourceKey}）`}
+                style={{
+                  border: 0, background: 'transparent', padding: 0, cursor: 'pointer', textAlign: 'left',
+                  minWidth: 0, overflowWrap: 'break-word', color: 'inherit', font: 'inherit',
+                  textDecoration: 'underline', textDecorationColor: 'var(--qh-border-secondary)', textUnderlineOffset: 2,
+                }}
+              >
+                {row.resourceName}
+              </button>
+            ),
+          },
+          {
+            key: 'type',
+            title: '资源类型',
+            width: 110,
+            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`resourceType ${row.resourceType}`}>{row.resourceType}</SemanticTag>,
+          },
+          {
+            key: 'product',
+            title: '产品',
+            width: 110,
+            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>,
+          },
+          {
+            key: 'env',
+            title: '环境',
+            width: 90,
+            sortKind: 'text',
+            sortValue: (row) => row.environment ?? '',
+            render: (_value: unknown, row) => (row.environment
+              ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag>
+              : null),
+          },
+          {
+            key: 'family',
+            title: '族键',
+            width: 110,
+            render: (_value: unknown, row) => (row.logicalFamilyKey ? (
+              <Typography.Text
+                type="secondary"
+                style={{ fontFamily: 'var(--qh-mono)', fontSize: 12, whiteSpace: 'nowrap' }}
+                title={`logicalFamilyKey ${row.logicalFamilyKey}（分片/重组族键）`}
+              >
+                #{row.logicalFamilyKey.slice(0, 8)}
+              </Typography.Text>
+            ) : null),
+          },
+          {
+            key: 'health',
+            title: '健康',
+            width: 110,
+            render: (_value: unknown, row) => (row.locationHealth ? (
+              <SemanticTag
+                tone={row.locationHealth === 'BLOCKED' ? 'error'
+                  : row.locationHealth === 'DEGRADED' ? 'warning'
+                    : row.locationHealth === 'HEALTHY' ? 'info' : 'neutral'}
+                title={`locationHealth ${row.locationHealth}（该位置连接配置的快照健康结论）`}
+              >
+                {locationHealthLabel(row.locationHealth)}
+              </SemanticTag>
+            ) : (
+              <SemanticTag tone="neutral" title="该位置 dataId 上没有 PUBLISHED 快照记录（未做过连接验证）">未验证</SemanticTag>
+            )),
+          },
+        ] satisfies ConsoleSurfaceColumn<ConfigReferencingResource>[]}
+      />
     </div>
   );
 }

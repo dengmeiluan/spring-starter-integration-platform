@@ -16,6 +16,7 @@
 //
 // 前置：无头 Chrome 带 --remote-debugging-port=9333。
 // 用法：node scripts/verify-demo-site.mjs [--port 8898]
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -29,7 +30,7 @@ const CONSOLE = join(HERE, '..');
 const ROOT = join(CONSOLE, 'dist', 'demo');
 const CDP_PORT = 9333;
 const portArg = process.argv.indexOf('--port');
-const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : 8898;
+const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : previewPort();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -52,7 +53,9 @@ let leakedApiRequests = 0;
 const leakedPaths = [];
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
-  if (path.startsWith('/quotehub/api/')) {
+  // 控制台真实请求前缀是部署上下文 + /api（见 demo-backend 的同批注释）——
+  // 两种前缀都要算「漏出网」，否则拦截失配时计数仍是 0，会把缺陷放过。
+  if (path.startsWith('/quotehub/infra/api/') || path.startsWith('/quotehub/api/')) {
     leakedApiRequests += 1;
     leakedPaths.push(path);
     res.writeHead(404);

@@ -43,7 +43,11 @@ test('除 ConsolePager 外不得直连 antd <Pagination>', () => {
 test('列表页摘要口径统一为「共 N · 第 x/y 页 · 每页 M」', () => {
   for (const file of ['features/connections/ConnectionTableRegion.tsx', 'pages/McpAccessPage.tsx', 'features/connections/ConnectionInstancesPanel.tsx']) {
     const source = stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
-    assert.match(source, /summary=\{[\s\S]{0,260}?共 [\s\S]{0,160}?第 [\s\S]{0,80}?页[\s\S]{0,80}?每页/, `${file}：摘要缺「共 N · 第 x/y 页 · 每页 M」完整口径`);
+    // 2026-12-01：连接表摘要改用归一后的 paged* 三元组（容错服务端缺 pageNum/pageSize），
+    // 口径不变——仍是「共 N 条 · 第 x/y 页 · 每页 M 条」，窗口放宽到 340 容下归一表达式。
+    // 2026-12-02：分页条并入引擎后，摘要从 JSX 属性变为 pagination 对象字段（summary:），
+    // 判据只认口径文本，不再绑定 `summary={` 语法形态。
+    assert.match(source, /summary[:=][\s\S]{0,340}?共 [\s\S]{0,200}?第 [\s\S]{0,120}?页[\s\S]{0,120}?每页/, `${file}：摘要缺「共 N · 第 x/y 页 · 每页 M」完整口径`);
   }
 });
 

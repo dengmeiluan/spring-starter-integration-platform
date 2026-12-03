@@ -35,7 +35,6 @@ import {
   resourceTypeOptions,
   shardPatternLabel,
   shardPatternSummary,
-  scanStatusPresentation,
   scanFailurePresentation,
   resourceLocationSummary,
     databaseColumnText,
@@ -69,6 +68,7 @@ import {
   detectSearchIntent,
   resourceTypeTone,
 } from '../src/features/resource-locator/resourceLocatorView.ts';
+import { scanStatusPresentation } from '../src/features/resource-locator/scanTimelineView.ts';
 import * as resourceLocatorView from '../src/features/resource-locator/resourceLocatorView.ts';
 import { stripComments } from './helpers/sourceText.ts';
 
@@ -722,8 +722,9 @@ test('translates catalog enums and scan failures into operator language', () => 
   assert.equal(shardPatternSummary([]), '-');
   assert.equal(shardPatternSummary(['MONTH', 'DAY']), '按月分表 / 按日分表');
   assert.equal(shardPatternSummary(['PARTITION']), '分区');
-  assert.deepEqual(scanStatusPresentation('FAILED'), { label: '扫描失败', tone: 'error' });
-  assert.equal(scanStatusPresentation(null).label, '状态未知');
+  assert.deepEqual(scanStatusPresentation('FAILED'), { tone: 'error', label: '扫描失败' });
+  // 2026-12-02 单源合并：null 与 sources/timeline 同词「尚未扫描」。
+  assert.equal(scanStatusPresentation(null).label, '尚未扫描');
   assert.equal(scanFailurePresentation(null), null);
   assert.equal(scanFailurePresentation('INVALID_REQUEST')?.label, '来源登记参数无效');
   assert.match(scanFailurePresentation('SOURCE_TIMEOUT')?.hint || '', /重新扫描/);
@@ -1602,8 +1603,8 @@ test('ddl download button saves full sql as a file', () => {
   ));
   // DDL 卡片双通道导出：复制（剪贴板）+ 下载（Blob 文件，不受剪贴板限制）
   assert.match(source, /DownloadOutlined/);
-  assert.match(source, /anchor\.download = /);
-  assert.match(source, /URL\.revokeObjectURL/);
+  // 2026-12-02 落盘单源：DDL 下载走 saveBlob（撤销延后 30s 在 tableExport 内统一）。
+  assert.match(source, /saveBlob\(`\$\{detail\.resource\.resourceName\}\.sql`, new Blob/);
 });
 
 test('catalogStatusPresentation：正常态静默降噪，生命周期态 Tag 化，未知不猜', () => {

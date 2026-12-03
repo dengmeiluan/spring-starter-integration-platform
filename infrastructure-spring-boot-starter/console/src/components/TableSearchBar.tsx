@@ -13,6 +13,8 @@ export interface TableSearchBarProps {
   count: number;
   onlyMatches: boolean;
   onOnlyMatchesChange: (v: boolean) => void;
+  /** 宿主不支持「只看命中行」（如窗口化表只高亮不过滤）时置 false，不渲染该勾选。 */
+  showOnlyMatches?: boolean;
   capped?: boolean;
   placeholder?: string;
   onClose: () => void;
@@ -77,13 +79,15 @@ export function TableSearchBar(props: TableSearchBarProps) {
         />
       ) : null}
       {props.capped ? <span className="infra-tsb-capped">≈ 前 300 行</span> : null}
-      <Checkbox
-        checked={props.onlyMatches}
-        onChange={(e) => props.onOnlyMatchesChange(e.target.checked)}
-        style={{ fontSize: 11 }}
-      >
-        只看命中行
-      </Checkbox>
+      {props.showOnlyMatches === false ? null : (
+        <Checkbox
+          checked={props.onlyMatches}
+          onChange={(e) => props.onOnlyMatchesChange(e.target.checked)}
+          style={{ fontSize: 11 }}
+        >
+          只看命中行
+        </Checkbox>
+      )}
       <Button size="small" type="text" aria-label="关闭查找" onClick={props.onClose}>
         <CloseOutlined />
       </Button>

@@ -59,7 +59,12 @@ test('面板①：onDiffPair 可选 prop——不传时整组对比交互不渲�
 
 test('面板②：「当前版」哨兵行（current）与历史行同款勾选；勾选钮 aria-pressed', () => {
   assert.match(panel, /const CURRENT_NID = 'current';/, 'current 哨兵常量必须是字面量 current（后端契约）');
-  assert.match(panel, /diffToggleButton\(CURRENT_NID\)/, '当前版伪行必须可勾选参与对比（B 可选当前版）');
+  // 2026-12-02 收编引擎：哨兵行并入行数据，对比列对 current 行取 CURRENT_NID 的勾选钮。
+  assert.match(
+    panel,
+    /diffToggleButton\(row\.kind === 'current' \? CURRENT_NID : row\.entry\.nid\)/,
+    '当前版伪行必须可勾选参与对比（B 可选当前版）',
+  );
   assert.match(panel, /aria-pressed=\{picked !== null\}/, '勾选钮必须暴露 aria-pressed（toggle 语义）');
   assert.match(panel, /data-testid="cc-history-diff-pick"/, '勾选钮缺 testid（探针/测试锚）');
 });
@@ -81,8 +86,10 @@ test('面板③：勾选分配——A 空占 A、B 空占 B、两满替换 B、�
 });
 
 test('面板④：单选语义不破坏——点行仍走 onPick 查看原文，行主体与勾选钮分离', () => {
-  assert.match(panel, /onClick=\{\(\) => onPick\(entry\)\}/, '行主体点击仍是查看该版原文（既有语义）');
-  assert.match(panel, /\{diffToggleButton\(entry\.nid\)\}/, '勾选钮独立于行主体按钮（button 嵌 button 是无效 ARIA）');
+  // 2026-12-02 收编引擎 + 行交互三件套：行点击经 rowInteractionProps 单源（点击/键盘激活），
+  // 勾选钮仍是独立的「对比」列按钮。
+  assert.match(panel, /\.\.\.rowInteractionProps\(\(\) => onPick\(row\.entry\)\)/, '行主体点击仍是查看该版原文（既有语义）');
+  assert.match(panel, /diffToggleButton\(/, '对比列必须独立于行点击（cell 内按钮，不嵌在行主体按钮里）');
   assert.ok(panel.includes('点行=查看该版原文'), '双开时必须有一句操作说明（两个动作并存要让用户知道各干什么）');
 });
 

@@ -16,7 +16,7 @@
 // 合并方式：import 按模块求并集后置顶 + 每个原文件正文包进块作用域。
 // **断言与原实现一条未改**——只是搬到同一模块里执行。
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -746,7 +746,7 @@ test('the two page-size tiers in the console are the same list', () => {
   assert.deepEqual(parsed, CONSOLE_TIERS,
     '连接中心档位与资源中心档位必须一致');
 
-  assert.match(resourcePage, /pageSizeOptions=\{\[100, 200, 500, 1000\]\}/,
+  assert.match(resourcePage, /pageSizeOptions[:=]\s*\[100, 200, 500, 1000\]/,
     '资源中心档位必须与连接中心一致');
 });
 
@@ -905,60 +905,63 @@ test('CI 必须真实执行 README 的可执行性验证', () => {
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONSOLE = join(HERE, '..');
+// 2026-12-02 收编：这一组语义（不可点击/非按钮/tabIndex/无 onClick）从
+// ConnectionKpiRow 的内联卡片迁到了共享原语 components/ReadoutCell——守卫改读那里，
+// 让「所有页的读数卡」都受同一组约束，而不是只守连接页私有的那一份。
 const src = readFileSync(
-  join(CONSOLE, 'src', 'features', 'connections', 'ConnectionKpiRow.tsx'),
+  join(CONSOLE, 'src', 'components', 'ReadoutCell.tsx'),
   'utf8',
 );
 
 test('读数卡的 aria-label 必须说明「不可点击」', () => {
-  const ariaLabels = [...src.matchAll(/aria-label=\{`[^`]*`\}/g)].map((m) => m[0]);
-  const cardLabel = ariaLabels.find((l) => l.includes('card.label'));
-  assert.ok(cardLabel, '找不到 KPI 卡片的 aria-label 模板');
+  // 静态读数的可访问名由 ReadoutCell 统一拼装：`<label>：<value>（读数，不可点击…）`
   assert.match(
-    cardLabel,
-    /不可点击|读数/,
-    'KPI 卡片的 aria-label 没有说明「这是读数、不可点击」——'
+    src,
+    /aria-label=\{tooltip[\s\S]{0,160}?读数，不可点击/,
+    '读数卡的 aria-label 没有说明「这是读数、不可点击」——'
       + '读屏用户凭「可聚焦 + 有名字」会推断成按钮并尝试激活，而实测点击无反应',
   );
 });
 
-test('读数卡不得声明成按钮角色', () => {
-  // 只看 KPI 卡片元素本身，不看文件其他位置（scope tag 等处可能有合法的 role="button"）
-  const cardBlock = /className=\{`connection-kpi-card[\s\S]{0,400}?>/.exec(src);
-  assert.ok(cardBlock, '找不到 KPI 卡片元素');
-  assert.doesNotMatch(
-    cardBlock[0],
-    /role="button"/,
-    'KPI 卡片不是按钮，不该声明 role="button"——点击无反应会让读屏用户困惑',
-  );
+test('读数卡只在确实可点时才声明交互语义', () => {
+  // 可点读数（传 onClick）才渲染 <button>；静态读数渲染 <div>，不得声明 role="button"。
+  assert.match(src, /const interactive = typeof onClick === 'function'/, '可点性判定丢失');
+  assert.match(src, /interactive \? \(\s*<button/, '可点时才应渲染 button');
+  assert.match(src, /interactive \?[\s\S]{0,200}?aria-pressed=\{pressed\}/, '可点读数缺按下态');
 });
 
-test('读数卡必须保留 tabIndex（否则键盘用户够不到 Tooltip）', () => {
+test('带 tooltip 的读数卡必须可聚焦（否则键盘用户够不到 Tooltip）', () => {
   assert.match(
     src,
-    /tabIndex=\{0\}/,
-    'tabIndex 被删了——键盘用户将无法聚焦到读数卡看到说明（「一排裸数字」对键盘/读屏用户不可达）',
+    /tabIndex=\{tooltip \? 0 : undefined\}/,
+    'tabIndex 丢了——有说明的读数卡对键盘/读屏用户不可达（「一排裸数字」）',
   );
 });
 
-test('读数卡不得加 onClick（五卡中只有 2–3 张能映射成筛选）', () => {
-  // 只检查 KPI 卡片元素上有没有 onClick
-  const cardBlock = /className=\{`connection-kpi-card[\s\S]{0,400}?>/.exec(src);
-  assert.ok(cardBlock, '找不到 KPI 卡片元素');
+test('连接页五卡不得私自加 onClick（只有能下推筛选的读数才可点）', () => {
+  const kpi = readFileSync(
+    join(CONSOLE, 'src', 'features', 'connections', 'ConnectionKpiRow.tsx'),
+    'utf8',
+  );
+  // 五卡里 usable（复合条件）、prod（白名单外的一切）无法映射到后端筛选维度；
+  // 口子开在共享原语（onClick 可选），但连接页这一排不许用。
   assert.doesNotMatch(
-    cardBlock[0],
-    /onClick/,
-    'KPI 卡片加了 onClick——五卡里 usable（复合条件）、prod（白名单外的一切）'
-      + '无法映射到后端筛选维度，只让部分卡可点比全都不可点更让人困惑。'
-      + '若真要加，先把五张卡的数据口径都能下推再统一加。',
+    kpi,
+    /<ReadoutCell[\s\S]{0,300}?onClick=/,
+    '连接页读数卡加了 onClick——只让部分卡可点比全都不可点更让人困惑',
   );
 });
 
-test('源码里必须留下「为什么不做成可点」的说明', () => {
+test('源码里必须留下「哪些读数不该做成可点」的说明', () => {
+  // 记在连接页（五卡里只有部分能下推）——这条经验属于那排读数，不属于通用原语。
+  const kpi = readFileSync(
+    join(CONSOLE, 'src', 'features', 'connections', 'ConnectionKpiRow.tsx'),
+    'utf8',
+  );
   assert.match(
-    src,
-    /只有 pending\/meta\/prod|复合条件|无法单一化|更让人困惑/,
-    '缺少「为什么不做成可点」的注释——'
+    kpi,
+    /复合条件|无法单一化|更让人困惑|无法映射/,
+    '缺少「为什么这几张卡不做成可点」的注释——'
       + '下次有人（或 AI）会重新提同一个想法，然后重新踩一遍',
   );
 });
@@ -991,8 +994,8 @@ test('结构预览：纵向列表与表格视图开关，主键/索引角标来�
     /badge === '主键' \? 'infra-tag-key' : 'infra-tag-neutral'/,
     '主键角标必须与普通角标视觉区分（走自研语义类，不用 antd 预设色名）',
   );
-  // 复制字段名动作在两种视图都保留
-  assert.match(page, /aria-label=\{`复制字段名 \$\{item\.name\}`\}/);
+  // 复制字段名动作在两种视图都保留（2026-12-02 外壳收敛到 CopyButton，label 仍带字段名）
+  assert.match(page, /label=\{`复制字段名 \$\{item\.name\}`\}/);
 });
 
 test('展示类 Modal 保持为 0（2.0.36/47 的降级成果不许回潮）', () => {
@@ -1093,3 +1096,186 @@ test('installHashPreservingHistory is idempotent and preserves the hash through 
   ]);
 });
 }
+
+// ── 读数格单一来源守卫（2026-12-02）──────────────────────────────────────────
+// 「大数字 + 小标签」的读数格此前有 5 个宿主各手拼 `.infra-readout-cell/value/label`
+// （连接页、配置中心、MCP、资源页、平台链接、扫描时间线）。收编后只剩
+// components/ReadoutCell 一处拼装：任何 .tsx 都不得再手写这两个 span。
+// 为什么钉 span 而不是钉整个 cell：cell 外壳在 wrap 场景由宿主渲染（Popover 触发器），
+// 那份外壳本来就要带 `infra-readout-cell` 类；真正会漂移的是「值/标签」这两段的拼装。
+test('读数格的「值 + 标签」只能由 components/ReadoutCell 拼装（禁止宿主手写）', () => {
+  const CONSOLE = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const HAND_ASSEMBLED = /className="[^"]*\binfra-readout-(value|label)\b/;
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (extname(entry.name) === '.tsx') {
+        // ReadoutCell 自己就是那唯一一处拼装点，负控也从它身上取。
+        if (full.split('\\').join('/').endsWith('/components/ReadoutCell.tsx')) {
+          continue;
+        }
+        if (HAND_ASSEMBLED.test(readFileSync(full, 'utf8'))) {
+          offenders.push(full.slice(CONSOLE.length + 1).split('\\').join('/'));
+        }
+      }
+    }
+  };
+  walk(join(CONSOLE, 'src'));
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些文件又手拼了读数格：${offenders.join(', ')}——读数格请用 components/ReadoutCell`
+      + '（外壳要挂 ref 时传 wrap，不要另写一份值/标签 span）',
+  );
+  // 负控：判据必须真能咬住拼装（否则上面那条空转）
+  assert.ok(
+    HAND_ASSEMBLED.test('<span className="infra-readout-value">1</span>'),
+    '守卫的空转检查失败：手拼样本没被识别',
+  );
+});
+
+// ── 加载骨架单一来源守卫（2026-12-02）──────────────────────────────────────────
+// 「面板/抽屉/列表首载给骨架」此前有约 30 处裸 <Skeleton>，各带私有包裹类
+// （infra-state-loading / sources-skeleton / connection-table-loading …）。
+// 收编后只剩 components/console/PanelSkeleton 一处渲染 antd Skeleton。
+test('加载骨架只能由 components/console/PanelSkeleton 渲染（禁止裸 <Skeleton>）', () => {
+  const CONSOLE = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (extname(entry.name) !== '.tsx') {
+        continue;
+      }
+      const normalized = full.split('\\').join('/');
+      if (normalized.endsWith('/components/console/PanelSkeleton.tsx')) {
+        continue;
+      }
+      if (/<Skeleton\b/.test(readFileSync(full, 'utf8'))) {
+        offenders.push(normalized.slice(CONSOLE.length + 1));
+      }
+    }
+  };
+  walk(join(CONSOLE, 'src'));
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些文件又直接渲染了 <Skeleton>：${offenders.join(', ')}——首载骨架请用 components/console/PanelSkeleton`,
+  );
+  // 负控：判据必须真能咬住裸 Skeleton（否则上面那条空转）
+  assert.ok(/<Skeleton\b/.test('<Skeleton active />'), '守卫的空转检查失败：裸骨架样本没被识别');
+});
+
+// —— 表内查找（Ctrl+F）接线守卫（2026-12-02）────────────────────────────────
+// 「数据多时能快速定位」依赖每张表都启用引擎查找。引擎的启用条件是：
+// 有 findTextOf，或列里有非空标题（findTextByColumns 再按 dataIndex 取值）。
+// 纯 render 列（没有 dataIndex、也没有 findTextOf）的表会**静默**退化为不可查找——
+// 用户按 Ctrl+F 没反应，且没有任何报错。这里扫全源，逐表块检查。
+test('每张 ConsoleTable 都必须能启用表内查找（findTextOf / dataIndex / 页面级接管）', () => {
+  const CONSOLE = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const offenders = [];
+  const tableRe = /<ConsoleTable(?:Surface)?/g;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (extname(entry.name) !== '.tsx') continue;
+      if (full.split('\\').join('/').endsWith('/components/table/ConsoleTable.tsx')) continue;
+      const src = readFileSync(full, 'utf8');
+      const starts = [...src.matchAll(tableRe)].map((m) => m.index ?? 0);
+      starts.forEach((start, i) => {
+        const end = i + 1 < starts.length ? starts[i + 1] : src.length;
+        const block = src.slice(start, end);
+        const tableId = /tableId="([^"]+)"/.exec(block)?.[1] ?? '?';
+        const hasFindText = block.includes('findTextOf');
+        const hasDataIndex = block.includes('dataIndex');
+        // 页面级接管（窗口化表的查找条在页面里）也算达标——但必须在块内写明原因。
+        const pageManaged = block.includes('disableFind')
+          && /页面级|useTableFind|两套 Ctrl\+F|两套查找/.test(block);
+        if (!hasFindText && !hasDataIndex && !pageManaged) {
+          offenders.push(`${full.split('\\').join('/').replace(/.*\/src\//, 'src/')} → ${tableId}`);
+        }
+      });
+    }
+  };
+  walk(join(CONSOLE, 'src'));
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些表没有可用的表内查找：${offenders.join(', ')}——请给 findTextOf（纯 render 列取不到值）`,
+  );
+  // 负控：判据必须能咬住「纯 render 且无 findTextOf」的表
+  const sample = '<ConsoleTable tableId="x" columns={[{ key: \'a\', render: () => null }]} />';
+  const block = sample;
+  assert.ok(!block.includes('findTextOf') && !block.includes('dataIndex'), '守卫的空转检查失败：坏样本没被识别');
+});
+
+// ── 2026-12-02 同职责收敛：图标复制钮只许一处拼装 ───────────────────────────
+// 全站「Tooltip + <Button type="text" icon={<CopyOutlined/>}>」曾散落 8 文件 24 处，
+// 尺寸档/aria 文案/是否 stopPropagation 各写各的。现在统一走 components/CopyButton。
+// 任何页面重新手拼这一形态（即 icon={<CopyOutlined/>} 出现在裸 <Button 里）都是回退。
+test('图标复制钮单源：页面不得再手拼 Button+CopyOutlined（只走 CopyButton）', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const roots = ['src/pages', 'src/features', 'src/components'];
+  // 唯一合法拼装点：CopyButton 自身。
+  // 白名单：ConnectionBatchBar「批量复制」是 Dropdown 的触发器（打开菜单，本身不执行复制），
+  // 不是复制动作按钮；其菜单项 icon 是对象字面量，不在本守卫命中形态内。
+  const allowed = new Set(['src/components/CopyButton.tsx', 'src/features/connections/ConnectionBatchBar.tsx']);
+  const offenders: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(join(here, '..', dir))) {
+      const rel = `${dir}/${name}`;
+      const full = join(here, '..', rel);
+      if (statSync(full).isDirectory()) { walk(rel); continue; }
+      if (!name.endsWith('.tsx')) continue;
+      if (allowed.has(rel)) continue;
+      const src = stripComments(readFileSync(full, 'utf8'));
+      // 2026-12-02 扩围：此前只咬「自闭合纯图标」形态，带文字复制钮（复制 Nacos 坐标/
+      // 复制密钥/受控复制格式组）与 PermissionButton(icon=CopyOutlined) 是同一职责的
+      // 另一份渲染，全部必须走 CopyButton（它已支持 text/loading/permission/primary）。
+      // 形态：<Button 或 <PermissionButton 开标签 240 字符内 icon={<CopyOutlined …（跨行）。
+      if (/<(?:Button|PermissionButton)\b[\s\S]{0,240}?icon=\{<CopyOutlined/.test(src)) {
+        offenders.push(rel);
+      }
+    }
+  };
+  roots.forEach(walk);
+  assert.deepEqual(offenders, [], `这些文件仍手拼复制按钮，应改用 CopyButton（text/loading/permission 变体）：${offenders.join(', ')}`);
+});
+
+// ── 2026-12-02 同职责收敛：面板「加载失败 + 重试」只许一处拼装 ────────────────
+// 全站曾有 14+ 处逐字同形的 `<Alert type="error" showIcon message=… action={<Button>重试</Button>}>`，
+// 标题属性一半用 message（antd 6 已 deprecated）、一半用 title。统一走 components/LoadFailureAlert
+// （标题走 antd 6 的 title，重试按钮由组件提供）。
+test('失败重试条单源：面板不得自拼 error Alert + 重试按钮（只走 LoadFailureAlert）', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const roots = ['src/pages', 'src/features', 'src/components'];
+  const offenders: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(join(here, '..', dir))) {
+      const rel = `${dir}/${name}`;
+      const full = join(here, '..', rel);
+      if (statSync(full).isDirectory()) { walk(rel); continue; }
+      if (!name.endsWith('.tsx')) continue;
+      if (rel.endsWith('LoadFailureAlert.tsx')) continue;
+      // Redis 探针失败是**动作条**（重试按钮带 disabled，依赖探针 key 输入），不是面板加载失败，
+      // 保留其专用交互，不属于 LoadFailureAlert 的「面板失败+重试」语义。
+      if (rel.endsWith('RedisProbeDrawer.tsx')) continue;
+      const src = stripComments(readFileSync(full, 'utf8'));
+      // 同一 Alert 元素窗内同时出现 type="error" 与「重试」即命中（不要求 </Alert>：
+      // 失败条常写成自闭合 <Alert … action={…}/>，要求闭标签会让守卫恒假）。
+      if (/<Alert\b[\s\S]{0,600}?type="error"[\s\S]{0,400}?重试/.test(src)) {
+        offenders.push(rel);
+      }
+    }
+  };
+  roots.forEach(walk);
+  assert.deepEqual(offenders, [], `这些文件仍自拼失败重试条，应改用 LoadFailureAlert：${offenders.join(', ')}`);
+});

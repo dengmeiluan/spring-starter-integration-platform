@@ -210,7 +210,9 @@ test('契约⑪：≤720 分组树退场（顶部三选择器接管过滤），�
  * 折行开关/树视图/体检开关等真 toggle（wrapDraft/viewMode/validateOpen）不在禁列。
  */
 test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含页面两弹窗），展开态变量不得回 aria-pressed', () => {
-  assert.match(centerPage, /data-testid="cc-palette-expand"[\s\S]{0,120}aria-expanded=\{paletteExpanded\}/, 'palette 展开钮缺 aria-expanded');
+  // 2026-12-03 收编：palette 展开钮由共享 PaletteExpandButton 渲染（aria-expanded 在
+  // 组件内），页面只接线 expanded/计数/testId。
+  assert.match(centerPage, /<PaletteExpandButton[\s\S]{0,220}expanded=\{paletteExpanded\}[\s\S]{0,160}testId="cc-palette-expand"/, 'palette 展开钮缺 expanded/testId 接线');
   assert.match(centerPage, /data-testid="cc-clone-plan-expand"[\s\S]{0,120}aria-expanded=\{clonePlanExpanded\}/, '克隆清单展开钮缺 aria-expanded');
   for (const [name, source] of [
     ['编辑抽屉', editDrawer],
@@ -235,7 +237,7 @@ test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含页面
  */
 test('契约⑬：palette/克隆清单展开钮在滚动容器外常驻视野，padding 归一 4px 0', () => {
   for (const [name, containerAnchor, buttonAnchor] of [
-    ['palette 结果区', 'data-testid="cc-palette-results"', 'data-testid="cc-palette-expand"'],
+    ['palette 结果区', 'data-testid="cc-palette-results"', 'testId="cc-palette-expand"'],
     ['克隆清单', 'data-testid="cc-clone-plan"', 'data-testid="cc-clone-plan-expand"'],
   ] as const) {
     const containerAt = centerPage.indexOf(containerAnchor);

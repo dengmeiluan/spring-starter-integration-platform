@@ -205,6 +205,17 @@
 .infra-readout-cell.is-warn .infra-readout-value {
   color: var(--qh-warning);
 }
+/* 2026-12-02 收编：占比微条 / 词语型读数 / 可点读数，均由 components/ReadoutCell 唯一渲染。
+   此前占比条只存在于连接页私有实现（.connection-kpi-share），另两页的读数没有这条能力。 */
+.infra-readout-share { order: 3; margin-top: 8px; width: 44px; height: 2px; border-radius: var(--infra-radius-sm); background: var(--qh-fill-secondary); overflow: hidden; }
+.infra-readout-share-fill { display: block; height: 100%; background: var(--qh-text-tertiary); }
+/* 词语型读数（「全部/登记」）降一档，但行高借用 hero 档把词立在数字带中线——
+   否则词悬在 40px 数字顶部，值基线差 25px、下方标签跟着漂（R113 几何审计实证）。 */
+.infra-readout-cell.is-textual .infra-readout-value { font-size: var(--infra-font-size-strong); line-height: var(--infra-font-size-hero); color: var(--qh-primary); }
+.infra-readout-cell.is-interactive { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; transition: color 120ms var(--infra-ease-feedback); }
+.infra-readout-cell.is-interactive.is-pressed .infra-readout-label { color: var(--qh-primary); text-decoration: underline; }
+.infra-readout-cell.is-interactive:hover .infra-readout-value, .infra-readout-cell.is-interactive:focus-visible .infra-readout-value { color: var(--qh-primary); }
+.infra-readout-cell.is-interactive:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
 /* 右端读数的「出处」位：机器可读时间，弱色等宽，与数字同基线但不抢量级 */
 .infra-readout-note {
   align-self: center;
@@ -427,7 +438,13 @@
 }
 .infra-slim-alert .ant-alert-close-icon {
   font-size: var(--infra-font-size-tag);
-  line-height: 22px;
+  /* 2026-12-02：原 line-height:22px 把按钮压成 11×22 命中区，低于 24px 可点下限
+     （键盘/触控审计实报）。撑成 24×24 正方形热区，图标视觉不变。 */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* 深色下的横幅底色（2026-11-14 补）：
@@ -597,6 +614,14 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   font-size: var(--infra-font-size-muted);
   line-height: 20px;
   color: var(--qh-text-secondary);
+}
+/* 副标题 + 附加项同行（PageMasthead 原语 subtitleExtra 插槽；无附加项时不产生额外包裹层）。 */
+.page-masthead-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .page-masthead-aside {
   display: flex;
@@ -812,16 +837,24 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   line-height: 16px;
 }
 
-/* 表内查找条（Ctrl+F，两页共用）：软底工具条，与筛选带同一扁平语言。 */
+/* 表内查找条（Ctrl+F，两页共用）：软底工具条，与筛选带同一扁平语言。
+   2026-12-02：窄容器（配置中心 xns/内容检索面板新增查找条后右缘更紧）里
+   checkbox 文案曾被压成竖排「只看命中行」——勾选与关闭钮固定内容宽，输入框
+   让出剩余空间。 */
 .infra-tsb {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   margin: 0 0 6px;
   padding: 4px 10px;
   border-radius: var(--infra-radius-lg);
   background: var(--qh-muted-bg);
   font-size: var(--infra-font-size-group);
+}
+.infra-tsb .ant-checkbox-wrapper {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .infra-tsb .ant-input-affix-wrapper {
   background: var(--qh-card-bg);
@@ -1001,6 +1034,27 @@ html[data-theme='dark'] .ant-empty-image {
   letter-spacing: inherit;
 }
 
+/* ===== 统一表格引擎的单元格文本策略（2026-12-02）=====
+   各页曾各写一套（sources.css td nowrap、mcp-tools td ellipsis…），实测同一批表
+   有的单行省略、有的被压成每行一两个字。引擎是唯一表格组件，排版在此单点声明；
+   需要多行展示的宿主用 .cell-wrap 在单元格内自行换行。 */
+[data-console-table] .ant-table-tbody > tr > td:not(.ant-table-selection-column):not(.ant-table-row-expand-icon-cell) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+/* 选择/展开列不是文本：overflow:hidden 会把 44px 宽格里的复选框裁掉一半。 */
+[data-console-table] .ant-table-tbody > tr > td.ant-table-selection-column, [data-console-table] .ant-table-tbody > tr > td.ant-table-row-expand-icon-cell { overflow: visible; white-space: nowrap; }
+[data-console-table] .ant-table-thead > tr > th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-console-table] .ant-table-tbody > tr > td .cell-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+
+/* ===== 表内查找命中行（2026-12-03 收口引擎）=====
+   引擎对所有表注入 find-hit / find-hit-current 行类（ConsoleTable withFindClass），
+   但底色此前只在连接/资源两页各自写一遍，config/MCP/来源/管线四页命中后行不变色。
+   这里定义唯一色源令牌；窗口化两表经 --row-bg 引用同一对令牌，不再各写色值。 */
+[data-console-table] {
+  --console-find-hit-bg: color-mix(in srgb, var(--qh-primary) 8%, var(--qh-card-bg, var(--qh-panel-bg)));
+  --console-find-hit-current-bg: color-mix(in srgb, var(--qh-primary) 18%, var(--qh-card-bg, var(--qh-panel-bg)));
+}
+[data-console-table] .ant-table-tbody > tr.ant-table-row.find-hit > td { background-color: var(--console-find-hit-bg); }
+[data-console-table] .ant-table-tbody > tr.ant-table-row.find-hit-current > td { background-color: var(--console-find-hit-current-bg); }
+
 /* ===== 扁平语言 v2：数据行不再画线（2026-11-17）=====
    上一版是「行透明 + 一条 1px 4% 墨刻度线（inset 阴影）」，注释写着「斑马纹是表格
    皮肤的廉价来源」。**这个判断被引用项目推翻了**：ticket-monitoring 实测把明细页横线
@@ -1044,10 +1098,8 @@ html[data-theme='dark'] .ant-empty-image {
   margin-top: 12px;
 }
 
-/* 权限/会话状态未知时的加载面：只占一段骨架，不冒充「无权限」 */
-.infra-state-loading {
-  padding: 16px 0;
-}
+/* 权限/会话状态未知时的加载面：2026-12-02 收编 components/console/PanelSkeleton
+   （原 .infra-state-loading 包裹已无宿主使用）。 */
 
 .ant-empty {
   margin: 24px 0;
@@ -1127,10 +1179,39 @@ body :is(.mcp-kpi-row, .mcp-filter-row, .infra-filter-chip-row, .infra-heading-c
   outline: 2px solid var(--qh-primary);
   outline-offset: -2px;
 }
+/* 折叠分节单源（2026-12-02）：components/FoldSection 的唯一外观。
+   此前 MCP（无指示符）/Sources（› 自绘）/资源面板（DownOutlined caret）三族各一套，
+   同一交互三种指示语言。这里统一：› 指示符（open 转 90°）、次级色 600 字重、
+   focus-visible 内描边；body 只留 min-width 清障，间距由 host 的 bodyClassName 承担。 */
+.infra-fold { min-width: 0; }
+.infra-fold > summary.infra-fold-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0;
+  font-size: var(--infra-font-size-tag);
+  font-weight: 600;
+  color: var(--qh-text-secondary);
+}
+.infra-fold > summary.infra-fold-summary::-webkit-details-marker { display: none; }
+.infra-fold > summary.infra-fold-summary::before {
+  content: '›';
+  display: inline-block;
+  width: 10px;
+  flex: 0 0 auto;
+  color: var(--qh-text-tertiary);
+  transform: rotate(0deg);
+  transition: transform .15s;
+}
+.infra-fold[open] > summary.infra-fold-summary::before { transform: rotate(90deg); }
+.infra-fold-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-fold-body { min-width: 0; }
 /* 其余可聚焦的非按钮元素（2026-11-25 逐页焦点扫描）：<summary> 折叠头 tabIndex=0、
    可横滚的 <pre>/<code> 被浏览器纳入 Tab 序列，但都没有焦点环。 */
 /* <summary> 的 tabIndex=0 是隐式的、没有 [tabindex] 属性——按类精确匹配。 */
-body :is(summary.sources-guide-title, .mcp-details-summary, pre.sources-contract-code, code.mcp-command-code):focus-visible {
+body :is(summary.infra-fold-summary, summary.sources-guide-title, .mcp-details-summary, pre.sources-contract-code, code.mcp-command-code):focus-visible {
   outline: 2px solid var(--qh-primary);
   outline-offset: 2px;
   border-radius: var(--infra-radius-sm);
@@ -1145,7 +1226,7 @@ body :is(summary.sources-guide-title, .mcp-details-summary, pre.sources-contract
    实拍就是「选中态变成实心黑块」。两者移出列表，命中区改用透明 input 对称外扩。 */
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
   .infra-resource-summary-chip, .ant-switch-small,
-  .ant-table-row-expand-icon, .mcp-sort-button,
+  .mcp-sort-button,
   .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
   .ant-tag[role='button'], .ant-tag[tabindex]) {
@@ -1153,7 +1234,7 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
 }
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
   .infra-resource-summary-chip, .ant-switch-small,
-  .ant-table-row-expand-icon, .mcp-sort-button,
+  .mcp-sort-button,
   .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
   .ant-tag[role='button'], .ant-tag[tabindex])::after {
@@ -1165,6 +1246,29 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
   width: max(100%, 24px);
   height: max(100%, 24px);
 }
+/* 2026-12-01：antd 展开图标（+/-）由自身 ::before/::after 绘制，不能像链接钮那样用
+   ::after 铺命中盒——那会把符号整块替换成实心方块（实例聚合表实测）。改为自绘 24px 圆形热区 + 十字。 */
+body .infra-console-shell .ant-table-row-expand-icon {
+  /* 2026-12-02：antd6 给展开钮内建 transform: scale(.952)，把自绘 24px 命中盒缩到
+     22.9px（键盘/目标尺寸门禁实测）；自绘圆必须显式清掉缩放。 */
+  transform: none;
+  position: relative; box-sizing: border-box; width: 24px; height: 24px; border: 0; border-radius: 50%;
+  background: var(--qh-fill-secondary); color: var(--qh-text-secondary);
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+body .infra-console-shell .ant-table-row-expand-icon::before,
+body .infra-console-shell .ant-table-row-expand-icon::after {
+  content: ''; position: absolute; left: 50%; top: 50%; background: currentcolor;
+  transform: translate(-50%, -50%); transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+body .infra-console-shell .ant-table-row-expand-icon::before { width: 8px; height: 1.5px; }
+body .infra-console-shell .ant-table-row-expand-icon::after { width: 1.5px; height: 8px; }
+body .infra-console-shell .ant-table-row-expand-icon-expanded::after { transform: translate(-50%, -50%) rotate(90deg); opacity: 0; }
+body .infra-console-shell .ant-table-row-expand-icon:hover {
+  background: var(--qh-row-hover-bg);
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+body .infra-console-shell .ant-table-row-expand-icon:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
 /* antd6 勾选/单选命中区：input 本就 absolute+透明；宿主盒 20px 含 1px 描边，
    定位包含块是 18px 的 padding box → inset -3px 恰好 24px 命中，零布局位移。 */
 body .infra-console-shell :is(.ant-checkbox-input, .ant-radio-input) { inset: -3px; }
@@ -1331,10 +1435,8 @@ body :is(button, a, [role='button'], [role='tab'], [role='menuitem'],
   outline: 2px solid var(--qh-primary);
   outline-offset: 2px;
 }
-.infra-dot,
-.mcp-dot {
-  border: 1px solid var(--qh-border-secondary);
-}
+/* 宿主 flex/grid 已有 gap 时不再叠加右外边距（点与文字的距离由容器负责）。 */
+.infra-dot.is-tight { margin-right: 0; }
 /* antd6：选择框/单选的边界画在根元素上（不再有 -inner 内部盒） */
 body .ant-checkbox:not(.ant-checkbox-checked), body .ant-radio:not(.ant-radio-checked) { border-color: var(--qh-control-border); }
 body .infra-console-shell .ant-btn-primary:disabled, body .infra-console-shell .ant-btn-primary.ant-btn-disabled { --ant-button-solid-text-color: var(--qh-text-tertiary); background: var(--qh-fill-secondary); border-color: var(--qh-control-border); color: var(--qh-text-tertiary); }
@@ -1469,7 +1571,7 @@ html body .ant-table-column-sorter .anticon { color: var(--qh-text-tertiary); }
    `infra-dot-${tone}` 消费（与 infra-semantic-tag--${tone} 同范式）。跨页通用
    件住共享切片（266 架构裁决），首个消费点=资源面板 WARN/ERROR 值，其余页
    后续批接。 */
-.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); }
+.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); border: 1px solid var(--qh-border-secondary); }
 .infra-dot-ok { background: var(--qh-success); }
 .infra-dot-warn { background: var(--qh-warning); }
 .infra-dot-err { background: var(--qh-error); }
@@ -1709,6 +1811,10 @@ body .infra-console-shell .infra-list-page.page-panel {
   position: relative;
   overflow: clip;
 }
+/* 2026-12-02：统一表格引擎在 region 与 antd 各层之间加了一层 .console-table
+   （data-console-table 锚 + 表内查找条 + 分页器）；它必须同样参与 flex 收缩链，
+   否则表体撑高 region、分页器被 overflow:clip 裁掉（连接页实测过同型问题）。 */
+.infra-list-region > .console-table,
 .infra-list-region .ant-table-wrapper,
 .infra-list-region .ant-spin,
 .infra-list-region .ant-spin-nested-loading,
@@ -1739,7 +1845,8 @@ body .infra-console-shell .infra-list-region .ant-table-thead > tr > th {
 }
 /* antd6 fixed 列 z-index 高于表头（列数+2），压回表头之下，避免固定格整格盖住列头。 */
 .infra-list-region .ant-table-tbody > tr > td.ant-table-cell-fix { z-index: 2; }
-.infra-list-page > .infra-list-pager {
+.infra-list-page > .infra-list-pager,
+.infra-list-region .console-table > .infra-list-pager {
   flex: 0 0 auto;
   padding: 6px 0 4px;
   border-top: 1px solid var(--qh-border-secondary);

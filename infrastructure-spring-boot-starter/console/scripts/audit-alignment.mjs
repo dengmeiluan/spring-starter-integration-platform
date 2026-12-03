@@ -21,7 +21,9 @@
 import { existsSync } from 'node:fs';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const BASE = process.env.PREVIEW || 'http://127.0.0.1:8899/index.html';
+import { previewBase, previewPort } from './previewPort.mjs';
+
+const BASE = process.env.PREVIEW || previewBase();
 const TOL = { controlCenter: 2, valueBaseline: 2, rowHeight: 1, colLeft: 1, chipHeight: 2, sectionLeft: 1 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,7 +35,7 @@ const chromePath = [
 
 const ws = await (async () => {
   const list = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
-  const page = list.find((t) => t.type === 'page' && (t.url || '').includes('8899')) || list.find((t) => t.type === 'page');
+  const page = list.find((t) => t.type === 'page' && (t.url || '').includes(`:${previewPort()}`)) || list.find((t) => t.type === 'page');
   const sock = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r) => sock.onopen = r);
   return sock;
@@ -109,7 +111,7 @@ const MEASURE = `(() => {
   }
 
   // ② 读数带值基线：常见 value 类族的 bottom 对齐
-  const valueSel = ['.config-center-readout-value', '.mcp-kpi-value', '.cc-readout-value', '.infra-panel-metric-value', '.mcp-doctor-value'];
+  const valueSel = ['.config-center-readout-value', '.mcp-kpi-value', '.infra-panel-metric-value', '.mcp-doctor-value'];
   for (const sel of valueSel) {
     const els = [...document.querySelectorAll(sel)].filter(vis);
     if (els.length < 2) continue;
@@ -119,7 +121,7 @@ const MEASURE = `(() => {
   }
 
   // ③ 同表行高：常见行容器,按「高度簇」分组后簇内方差
-  const rowSel = ['.config-center-row-wrap', '.mcp-audit-row-wrap', '.mcp-key-card', '.ant-table-row'];
+  const rowSel = ['.mcp-key-card', '.ant-table-row'];
   for (const sel of rowSel) {
     const els = [...document.querySelectorAll(sel)].filter(vis);
     if (els.length < 3) continue;
@@ -136,20 +138,9 @@ const MEASURE = `(() => {
     }
   }
 
-  // ④ 表头列 vs 内容列左缘（grid 表：表头行与首个数据行同列 x 对比）
-  const grids = ['.mcp-audit-grid', '.config-center-row'];
-  for (const sel of grids) {
-    const head = document.querySelector('.is-head' + sel) || document.querySelector(sel + '.is-head') || (sel === '.mcp-audit-grid' ? document.querySelector('.mcp-table-row.is-head.mcp-audit-grid') : document.querySelector('.config-center-head .config-center-row'));
-    const body = [...document.querySelectorAll(sel)].find((el) => !String(el.className).includes('is-head') && !String(el.className).includes('head') && vis(el));
-    if (!head || !body) continue;
-    const hc = [...head.children].filter(vis).map((el) => rect(el).x);
-    const bc = [...body.children].filter(vis).map((el) => rect(el).x);
-    const n = Math.min(hc.length, bc.length);
-    for (let i = 0; i < n; i++) {
-      const d = Math.abs(hc[i] - bc[i]);
-      if (d > 0.5) out.cols.push({ family: sel, col: i, headX: hc[i], bodyX: bc[i], delta: +d.toFixed(1) });
-    }
-  }
+  // ④ 表头列 vs 内容列左缘：2026-12-02 起全仓表格（含 MCP 审计/配置中心）都已收编
+  // 统一引擎，不再存在自绘 grid 表，列对齐由 verify:table-consistency 在 antd th/td
+  // 上统一守；此段整体移除，避免留一段引用旧类名的死代码。
 
   // ⑤ 同容器 chip/tag 高度
   const chipSel = ['.infra-semantic-tag', '.mcp-flag', '.infra-tag-key'];
@@ -174,7 +165,7 @@ const MEASURE = `(() => {
   // 2026-11-26：.mcp-card-title 是 eyebrow 的**行内续写**（title x = eyebrow x + eyebrow 宽 + 8px），
   // 不同卡片 eyebrow 字数不同 → title 起笔天然差几个 px，不是同栏失对齐（实测 488/492 假超差）。
   // 对齐锚点取 eyebrow / card-head 本身；行内 title 不参与聚簇。
-  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .cc-head-title, .page-masthead-title, .infra-health-grid-title, .infra-locator-hero-title, .config-center-groups-title, .mcp-card-head')]
+  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .page-masthead-title, .infra-health-grid-title, .infra-locator-hero-title, .config-center-groups-title, .mcp-card-head')]
     .filter((el) => vis(el) && !el.closest('.mcp-signal-row, .mcp-signal-chain'));
   const xs = heads.map((el) => rect(el).x);
   const clusters = [];
@@ -197,7 +188,7 @@ const MEASURE = `(() => {
     }).filter(Boolean);
   out.counts = {
     controls: ctl.length,
-    rows: [...document.querySelectorAll('tbody tr, .mcp-table-row, .sources-row, .platform-link-card')].filter(vis).length,
+    rows: [...document.querySelectorAll('tbody tr, .sources-row, .platform-link-card')].filter(vis).length,
     chips: [...document.querySelectorAll('.infra-semantic-tag, .ant-tag, .mcp-flag')].filter(vis).length,
     heads: heads.length,
   };

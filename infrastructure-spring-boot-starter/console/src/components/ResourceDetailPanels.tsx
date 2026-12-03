@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Input, Tooltip, Typography } from 'antd';
-import { DownOutlined, EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { FoldSection } from './FoldSection';
 import { ApiError } from '../api/request';
 import { isRequestCancelled } from '../api/apiError';
 import EmptyState from './EmptyState';
 import { PanelSkeleton } from './console/PanelSkeleton';
 import { type SortKind } from './console/tableSort';
-import { InlineSearch } from './InlineSearch';
+import { InlineSearch, TABLE_SEARCH_MIN_ROWS } from './InlineSearch';
+import { SoftBreakText } from './SoftBreakText';
+import { StatusDot } from './StatusDot';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
   getInfrastructureResourcePanels,
@@ -31,6 +34,7 @@ import {
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
 import { EMPTY_VALUE } from '../utils/emptyValue.ts';
 import { useColumnWidths } from '../hooks/useColumnWidths';
+import { useLocalTableFilter } from '../features/table-align/useLocalTableFilter';
 import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
 
 /**
@@ -425,22 +429,23 @@ function ResourceNoteSection({
 
   return (
     <section className="infra-panel-section" data-testid="resource-note-section">
-      <details className="infra-panel-section-fold" open={!collapsed}>
-        <summary
-          className="infra-panel-section-head"
-          title={collapsed ? '展开「负责人 / 备注」' : '收起「负责人 / 备注」'}
-          aria-expanded={!collapsed}
-          onClick={(event) => {
-            event.preventDefault();
-            onToggleCollapsed();
-          }}
-        >
-          <span className="infra-panel-fold-title">
-            <DownOutlined className="infra-panel-fold-caret" aria-hidden="true" />
-            <Typography.Text strong>负责人 / 备注</Typography.Text>
+      {/* 2026-12-02 折叠块单源：details/summary 收进 FoldSection（› 指示符 + focus 环单源），
+          受控开合语义不变（open={!collapsed} + onToggleCollapsed）。 */}
+      <FoldSection
+        className="infra-panel-section-fold"
+        summaryClassName="infra-panel-section-head"
+        open={!collapsed}
+        onToggle={() => onToggleCollapsed()}
+        summaryTitle={collapsed ? '展开「负责人 / 备注」' : '收起「负责人 / 备注」'}
+        summary={(
+          <span className="infra-panel-section-head-inner">
+            <span className="infra-panel-fold-title">
+              <Typography.Text strong>负责人 / 备注</Typography.Text>
+            </span>
+            <Typography.Text type="secondary" className="infra-panel-note">团队标注，随目录展示</Typography.Text>
           </span>
-          <Typography.Text type="secondary" className="infra-panel-note">团队标注，随目录展示</Typography.Text>
-        </summary>
+        )}
+      >
         {editing ? (
           <div className="infra-note-editor" data-testid="resource-note-editor">
             <div className="infra-note-editor-field">
@@ -527,7 +532,7 @@ function ResourceNoteSection({
             编辑
           </Button>
         ) : null}
-      </details>
+      </FoldSection>
     </section>
   );
 }
@@ -561,26 +566,28 @@ function PanelSection({
       {/* W3：分节折叠（details/summary，SourcesPage 接入指引同款范式）——原生
           summary 自带键盘可达性；preventDefault 后 open 完全由受控 state 驱动。
           子表检索词等局部态收起不丢（display 隐藏而非卸载）。 */}
-      <details className="infra-panel-section-fold" open={!collapsed}>
-        <summary
-          className="infra-panel-section-head"
-          title={collapsed ? `展开「${section.title}」` : `收起「${section.title}」`}
-          aria-expanded={!collapsed}
-          onClick={(event) => {
-            event.preventDefault();
-            onToggleCollapsed();
-          }}
-        >
-          <span className="infra-panel-fold-title">
-            <DownOutlined className="infra-panel-fold-caret" aria-hidden="true" />
-            <Typography.Text strong>{section.title}</Typography.Text>
+      {/* 2026-12-02 折叠块单源：details/summary 收进 FoldSection（› 指示符 + focus 环单源），
+          受控开合语义不变（open={!collapsed} + onToggleCollapsed）。
+          子表检索词等局部态收起不丢（display 隐藏而非卸载）。 */}
+      <FoldSection
+        className="infra-panel-section-fold"
+        summaryClassName="infra-panel-section-head"
+        open={!collapsed}
+        onToggle={() => onToggleCollapsed()}
+        summaryTitle={collapsed ? `展开「${section.title}」` : `收起「${section.title}」`}
+        summary={(
+          <span className="infra-panel-section-head-inner">
+            <span className="infra-panel-fold-title">
+              <Typography.Text strong>{section.title}</Typography.Text>
+            </span>
+            {section.note ? (
+              <Typography.Text type="secondary" className="infra-panel-note">
+                {section.note}
+              </Typography.Text>
+            ) : null}
           </span>
-          {section.note ? (
-            <Typography.Text type="secondary" className="infra-panel-note">
-              {section.note}
-            </Typography.Text>
-          ) : null}
-        </summary>
+        )}
+      >
         {section.type === 'KV_TABLE' ? (
           <KvTable section={section} onCopy={onCopy} sparklineOf={sparklineOf} />
         ) : null}
@@ -596,7 +603,7 @@ function PanelSection({
           />
         ) : null}
         {section.type === 'METRICS' ? <Metrics section={section} /> : null}
-      </details>
+      </FoldSection>
     </section>
   );
 }
@@ -643,7 +650,7 @@ function StateDot({ state }: { state: InfrastructureResourcePanelEntryState | un
   if (!tone) {
     return null;
   }
-  return <i className={`infra-dot infra-dot-${tone}`} aria-hidden="true" />;
+  return <StatusDot tone={tone} />;
 }
 
 /*
@@ -669,9 +676,9 @@ function KvTable({
 }) {
   const entries = section.entries || [];
   if (entries.length === 0) {
-    return (
-      <Typography.Text type="secondary">暂无数据</Typography.Text>
-    );
+    /* 2026-12-02：与同文件子表空态同一实现（compact）——此前这里手写
+       「Typography 暂无数据」，同文件两套空态。 */
+    return <EmptyState compact description="暂无数据" />;
   }
   // 第四十四轮：数据/索引成对出现且可逆解析时，KV 下方补存储分布占比条
   const split = storageSplitOf(entries);
@@ -823,15 +830,13 @@ function ChildTable({
   const columns = section.columns || [];
   const rows = section.rows || [];
   /*
-   * 2026-11-18：字段表检索。表结构动辄几十上百行（prd 里有 60+ 字段的表），
-   * 找一个字段此前只能肉眼翻。这里在**行数 ≥ 20 时**才给检索框（小表多一个输入框只是噪音），
-   * 过滤按「任意单元格子串命中」，大小写不敏感。
+   * 2026-12-02 单源：检索/过滤交 useLocalTableFilter（与实时卡子表同一钩子）。
+   * 表结构动辄几十上百行（prd 里有 60+ 字段的表），找一个字段此前只能肉眼翻；
+   * **行数 ≥ 20 时**才给检索框（小表多一个输入框只是噪音），按「任意单元格子串命中」，
+   * 大小写不敏感。本表不翻页（抽屉里滚到底即可），故 pageSize 取全部。
    */
-  const [needle, setNeedle] = useState('');
-  const lowerNeedle = needle.trim().toLowerCase();
-  const visibleRows = lowerNeedle
-    ? rows.filter((row) => row.some((cell) => (cell || '').toLowerCase().includes(lowerNeedle)))
-    : rows;
+  const filter = useLocalTableFilter(rows, (row) => row.join(' '), Math.max(1, rows.length));
+  const { needle, setNeedle, visibleRows } = filter;
   if (columns.length === 0 || rows.length === 0) {
     // 空态只经共享 EmptyState（compact 档，抽屉 Tab 等嵌套位）——不直引 antd Empty。
     return <EmptyState compact description="暂无数据" />;
@@ -875,7 +880,7 @@ function ChildTable({
   );
   return (
     <>
-      {rows.length >= 20 ? (
+      {rows.length >= TABLE_SEARCH_MIN_ROWS ? (
         <InlineSearch
           value={needle}
           onChange={setNeedle}
@@ -906,8 +911,10 @@ function ChildTable({
             widthKey,
             dataIndex: `c${columnIndex}`,
             title,
-            width: 120,
-            ellipsis: true,
+            // 首列（标识列：消费组 / Topic / 字段名）给足宽并允许在 [._-] 处软断行——
+            // 截图实报：订阅 Group 表 5 行都显示 onshore-broker-quotat…，无法区分。
+            width: columnIndex === 0 ? 200 : 120,
+            ellipsis: columnIndex !== 0,
             className: 'infra-panel-cell',
             sortKind: columnSortKind(columnIndex),
             sortValue: (row) => String(row[`c${columnIndex}`] ?? ''),
@@ -952,17 +959,24 @@ function ChildTable({
                */
               const tone = panelCellTone(title, text);
               const toneStyle = panelCellStyle(tone);
-              return (
-                <Typography.Text
-                  strong={toneStyle.strong}
-                  type={toneStyle.secondary ? 'secondary' : undefined}
-                  style={{
-                    ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
-                    ...(toneStyle.color ? { color: toneStyle.color } : null),
-                  }}
-                >
-                  {text}
-                </Typography.Text>
+              const toneProps = {
+                strong: toneStyle.strong,
+                type: toneStyle.secondary ? ('secondary' as const) : undefined,
+                style: {
+                  ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
+                  ...(toneStyle.color ? { color: toneStyle.color } : null),
+                },
+              };
+              // 首列标识列软断行：断点只落在 [._-]（SoftBreakText 插 <wbr>），
+              // 换行由引擎 .cell-wrap 兜底——长名不被省略号裁成同一前缀。
+              return columnIndex === 0 ? (
+                <span className="cell-wrap">
+                  <Typography.Text {...toneProps}>
+                    <SoftBreakText text={text} />
+                  </Typography.Text>
+                </span>
+              ) : (
+                <Typography.Text {...toneProps}>{text}</Typography.Text>
               );
             },
           };
@@ -975,9 +989,7 @@ function ChildTable({
 function Metrics({ section }: { section: InfrastructureResourcePanelSectionVO }) {
   const metrics = section.metrics || [];
   if (metrics.length === 0) {
-    return (
-      <Typography.Text type="secondary">暂无数据</Typography.Text>
-    );
+    return <EmptyState compact description="暂无数据" />;
   }
   return (
     <div className="infra-panel-metrics">

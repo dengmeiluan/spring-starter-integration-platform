@@ -32,7 +32,8 @@ test('provider 必须透传到实时请求与队列指标请求', () => {
 
 test('腾讯消费组必须聚合订阅 Topic，并保留原始返回入口（不丢字段）', () => {
   assert.match(source, /operation: 'consumer-client-topics'/, 'TROCKET 组未拉取订阅 Topic 聚合');
-  assert.match(source, /data-note="cloud-raw-result"/, '缺「原始返回」折叠区（未映射字段不能消失）');
+  /* 2026-12-02 折叠块单源：裸 details 收进 FoldSection，data-note 走组件 dataNote 属性。 */
+  assert.match(source, /dataNote="cloud-raw-result"/, '缺「原始返回」折叠区（未映射字段不能消失）');
   assert.match(source, /title: '堆积量', key: 'ConsumerLag'/, '组订阅 Topic 表缺堆积量列');
 });
 
@@ -92,15 +93,21 @@ test('Topic 点组（位点）也必须拉消费者实例（2026-12-01 用户实
 });
 
 test('消费者实例列统一（Topic 点组不再丢客户端地址）且空态说明覆盖点组', () => {
-  assert.match(source, /renderChildTable\('消费者实例（IP）'[\s\S]{0,300}'ClientAddr'/, '成员列缺 ClientAddr');
+  assert.match(source, /<LiveChildTable[\s\S]{0,200}title="消费者实例（IP）"[\s\S]{0,300}'ClientAddr'/, '成员列缺 ClientAddr');
   assert.match(source, /\(isGroup \|\| detailName\) && liveView\.membersNote/, '空态说明只对 CONSUMER_GROUP 显示');
 });
 
 test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
   assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
   assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');
-  assert.match(source, /实例名判定/, '候选标签必须用实例名推断环境');
+  assert.match(source, /实例名判定/, '警示必须用实例名推断环境');
   assert.match(source, /请核对来源配置/, '警示必须给出下一步');
+  // 2026-12-01 用户实报「这个好奇怪啊」：三个候选逐条平铺重复同一矛盾 + 直接印
+  // environment+provider / locationCandidates 这类内部字段名，读者读不出结论。
+  // 改为一句结论 + 总数 + 悬停完整名单；断言不得回到平铺 join('；') 与字段名泄漏。
+  assert.match(source, /mismatched\.length > 1 \? `（共 \$\{mismatched\.length\} 个位置如此）`/, '多候选应折叠为总数');
+  assert.match(source, /title=\{detail\}/, '完整名单应在悬停里');
+  assert.doesNotMatch(source, /environment\+provider/, '警示文案不得泄漏内部参数名');
 });
 
 test('消费组用 topicLag 展示订阅 Topic（阿里云 RocketMQ5 接口自带按 Topic 堆积）', () => {

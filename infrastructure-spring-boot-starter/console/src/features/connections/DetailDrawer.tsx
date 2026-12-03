@@ -1,7 +1,10 @@
-import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Skeleton, Space, Steps, Tooltip, Typography } from 'antd';
+import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { EMPTY_VALUE } from '../../utils/emptyValue.ts';
+import { formatDateTime } from '../../utils/datetime.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -34,6 +37,8 @@ import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView'
 const navigateInConsole = navigateConsoleRoute();
 import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { SectionHint } from '../../components/SectionHint';
 
 /**
  * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。
@@ -70,23 +75,9 @@ export interface DetailDrawerProps {
   verifyOne: any;
 }
 
-/** 折叠头摘要用的时间格式（zh-CN 日期+时分秒——与页面 formatDateTime 同精度，
- *  此前折叠头只到分钟，同一抽屉里同一个「最近验证」一处分钟一处秒）。 */
-function drawerFoldTime(value: string) {
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) {
-    return '-';
-  }
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(parsed));
-}
+/** 折叠头摘要用的时间格式（zh-CN 日期+时分秒）。2026-12-02 收编：与页面同一份
+ *  formatDateTime，此前这里自持一份 Intl.DateTimeFormat。 */
+const drawerFoldTime = (value: string) => formatDateTime(value);
 
 export function DetailDrawer(props: DetailDrawerProps) {
   const {
@@ -530,7 +521,7 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
   }, []);
 
   if (loading) {
-    return <Skeleton active title={false} paragraph={{ rows: 4 }} />;
+    return <PanelSkeleton rows={4} />;
   }
   if (unavailable) {
     return (
@@ -544,32 +535,24 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
   }
   if (failed) {
     return (
-      <Alert
-        type="error"
-        showIcon
+      <LoadFailureAlert
         title={kind === 'resources' ? '同源资源未加载' : '同源配置未加载'}
         description="请求失败，或该连接已不在当前快照（快照轮转后旧 id 失效——刷新来源后重试）。这不代表没有同源记录。"
-        action={<Button size="small" onClick={() => void load()}>重试</Button>}
+        onRetry={() => void load()}
       />
     );
   }
-  const rowStyle: React.CSSProperties = {
-    display: 'flex',
-    width: '100%',
-    gap: 12,
-    /* 波15 W-B4：'7px 6px' → '8px 8px'（与配置域工蚁同节协同值，4/8 纪律） */
-    padding: '8px 8px',
-    borderTop: '1px solid var(--qh-border-secondary)',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  };
-  const anchorButtonStyle: React.CSSProperties = {
+  /*
+   * 2026-12-02 收编引擎：同源资源 / 同源配置两处此前各是自绘 flex 行 + 固定列宽 grid
+   * 标签簇（第二套表格形态）。现统一 ConsoleTableSurface：列宽可拖拽/记忆，200 行上限
+   * 下仍可用表内查找（Ctrl+F）定位；行首资源名/配置名仍是可点链接。
+   */
+  const anchorStyle: React.CSSProperties = {
     border: 0,
     background: 'transparent',
     padding: 0,
     cursor: 'pointer',
     textAlign: 'left',
-    flex: '1 1 auto',
     minWidth: 0,
     overflowWrap: 'break-word',
     color: 'inherit',
@@ -578,19 +561,6 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
     textDecorationColor: 'var(--qh-border-secondary)',
     textUnderlineOffset: 2,
   };
-  /* 2026-11-25 用户截图（暗色抽屉「同源资源/同源配置」）：右侧标签簇是自由 flex，
-     逐行按内容宽度排——同列标签在行间左右游移。改成固定列宽的右对齐网格：
-     列宽只给「列」不给内容，标签右缘在任意两行之间对齐；缺列的行用空 span 占位，
-     不挤动后续列。 */
-  const tagGridStyle = (kind: 'resources' | 'configs'): React.CSSProperties => ({
-    display: 'grid',
-    gridTemplateColumns: kind === 'resources' ? '78px 96px 92px' : '96px 132px 56px 96px',
-    columnGap: 8,
-    alignItems: 'baseline',
-    justifyItems: 'end',
-    flex: '0 0 auto',
-  });
-  const gridCellStyle: React.CSSProperties = { minWidth: 0, maxWidth: '100%', overflow: 'hidden', display: 'flex', justifyContent: 'flex-end' };
   if (kind === 'resources') {
     const page = resources;
     const rows = page?.rows ?? [];
@@ -607,43 +577,70 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
     const total = page ? page.total : rows.length;
     return (
       <div aria-label="同源资源列表">
-        {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值）。
-            2026-12-01 用户实报「点关联资源加载太多非常卡顿」：接口按 limit=200 截断，
+        {/* 2026-12-01 用户实报「点关联资源加载太多非常卡顿」：接口按 limit=200 截断，
             这里如实给聚合总数并说明只显示前 N 条，其余走资源中心（不再全量渲染）。 */}
-        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
+        <SectionHint>
           同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {total.toLocaleString()} 条
           {page?.truncated ? `，此处只显示前 ${rows.length} 条（避免一次性渲染卡顿）` : ''}。行可点，跳资源中心按名称检索。
-        </Typography.Text>
+        </SectionHint>
         {page?.truncated ? (
           <div style={{ padding: '0 8px 6px' }}>
             <Button size="small" onClick={onOpenAll}>在资源中心查看全部</Button>
           </div>
         ) : null}
-        {rows.map((row) => (
-          <div key={row.resourceKey} style={rowStyle}>
-            <button
-              type="button"
-              onClick={() => goResourceLocator(row)}
-              title={`在资源中心检索 ${row.displayName || row.logicalResourceName || row.resourceKey}（resourceKey ${row.resourceKey}）`}
-              style={anchorButtonStyle}
-            >
-              {row.displayName || row.logicalResourceName || row.resourceKey}
-            </button>
-            <div style={tagGridStyle('resources')}>
-              <span style={gridCellStyle}>
-                <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>
-              </span>
-              <span style={gridCellStyle}>
-                {row.environments.length ? (
-                  <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
-                ) : null}
-              </span>
-              <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }} title="同 resourceKey 的活跃目录行数">
-                {row.locationCount} 处位置
-              </Typography.Text>
-            </div>
-          </div>
-        ))}
+        <ConsoleTableSurface<InfrastructureConnectionRelatedResource>
+          tableId="conn|related-resources"
+          density="compact"
+          rowKey={(row) => row.resourceKey}
+          storageKey="infra.connections.relatedResourcesColWidths.v1"
+          widthKeyOf={(key) => `conn|related-resources|${key}`}
+          defaultWidthOf={(key) => (key === 'name' ? 220 : key === 'product' ? 110 : key === 'envs' ? 130 : 100)}
+          fitToContainer
+          findTextOf={(row) => `${row.displayName || row.logicalResourceName || row.resourceKey} ${row.productType} ${row.environments.join(' ')} ${row.locationCount}`}
+          data={rows}
+          columns={[
+            {
+              key: 'name',
+              title: '资源',
+              width: 220,
+              render: (_value: unknown, row) => (
+                <button
+                  type="button"
+                  onClick={() => goResourceLocator(row)}
+                  title={`在资源中心检索 ${row.displayName || row.logicalResourceName || row.resourceKey}（resourceKey ${row.resourceKey}）`}
+                  style={anchorStyle}
+                >
+                  {row.displayName || row.logicalResourceName || row.resourceKey}
+                </button>
+              ),
+            },
+            {
+              key: 'product',
+              title: '产品',
+              width: 110,
+              render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>,
+            },
+            {
+              key: 'envs',
+              title: '环境',
+              width: 130,
+              render: (_value: unknown, row) => (row.environments.length ? (
+                <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
+              ) : null),
+            },
+            {
+              key: 'locations',
+              title: '位置数',
+              width: 100,
+              align: 'right',
+              render: (_value: unknown, row) => (
+                <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }} title="同 resourceKey 的活跃目录行数">
+                  {row.locationCount} 处位置
+                </Typography.Text>
+              ),
+            },
+          ]}
+        />
       </div>
     );
   }
@@ -660,36 +657,65 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
   }
   return (
     <div aria-label="同源配置列表">
-      {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值） */}
-      <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
+      <SectionHint>
         同源坐标反查——只回答「这条连接由哪份配置文件定义」，非内容级引用分析；共 {rows.length} 条。行可点，跳服务配置定位该文件。
-      </Typography.Text>
-      {rows.map((row) => (
-        <div key={`${row.namespaceId}|${row.group}|${row.dataId}|${row.environment ?? ''}`} style={rowStyle}>
-          <button
-            type="button"
-            onClick={() => goConfigCenter(row)}
-            title={`在服务配置中打开 ${row.dataId}（${row.namespaceId} / ${row.group}）`}
-            style={anchorButtonStyle}
-          >
-            {row.dataId}
-          </button>
-          <div style={tagGridStyle('configs')}>
-            <span style={gridCellStyle}>
-              <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>
-            </span>
-            <span style={gridCellStyle}>
-              <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>
-            </span>
-            <span style={gridCellStyle}>
-              {row.environment ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag> : null}
-            </span>
-            <span style={gridCellStyle}>
-              {row.configFormat ? <SemanticTag tone="neutral" title={`configFormat ${row.configFormat}`}>{row.configFormat}</SemanticTag> : null}
-            </span>
-          </div>
-        </div>
-      ))}
+      </SectionHint>
+      <ConsoleTableSurface<InfrastructureConnectionRelatedConfig>
+        tableId="conn|related-configs"
+        density="compact"
+        rowKey={(row) => `${row.namespaceId}|${row.group}|${row.dataId}|${row.environment ?? ''}`}
+        storageKey="infra.connections.relatedConfigsColWidths.v1"
+        widthKeyOf={(key) => `conn|related-configs|${key}`}
+        defaultWidthOf={(key) => (key === 'dataId' ? 220 : key === 'ns' ? 130 : key === 'group' ? 160 : key === 'env' ? 100 : 100)}
+        fitToContainer
+        findTextOf={(row) => `${row.dataId} ${row.namespaceName || row.namespaceId} ${row.group} ${row.environment ?? ''} ${row.configFormat ?? ''}`}
+        data={rows}
+        columns={[
+          {
+            key: 'dataId',
+            title: 'Data ID',
+            width: 220,
+            render: (_value: unknown, row) => (
+              <button
+                type="button"
+                onClick={() => goConfigCenter(row)}
+                title={`在服务配置中打开 ${row.dataId}（${row.namespaceId} / ${row.group}）`}
+                style={anchorStyle}
+              >
+                {row.dataId}
+              </button>
+            ),
+          },
+          {
+            key: 'ns',
+            title: '命名空间',
+            width: 130,
+            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>,
+          },
+          {
+            key: 'group',
+            title: '分组',
+            width: 160,
+            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>,
+          },
+          {
+            key: 'env',
+            title: '环境',
+            width: 100,
+            render: (_value: unknown, row) => (row.environment
+              ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag>
+              : null),
+          },
+          {
+            key: 'format',
+            title: '格式',
+            width: 100,
+            render: (_value: unknown, row) => (row.configFormat
+              ? <SemanticTag tone="neutral" title={`configFormat ${row.configFormat}`}>{row.configFormat}</SemanticTag>
+              : null),
+          },
+        ]}
+      />
     </div>
   );
 }

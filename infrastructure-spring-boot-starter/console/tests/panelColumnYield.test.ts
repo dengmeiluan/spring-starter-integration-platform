@@ -44,3 +44,15 @@ test('未变化（差额 <0.5）不写回，避免污染其他 section 偏好', 
 test('越界 index 安全返回空增量', () => {
   assert.deepEqual(yieldedPanelWidths({ keys, widths, index: 9, px: 200 }), { next: {}, changed: false });
 });
+
+test('无关的窄列（低于全局最小宽）不因让位被抬高（2026-12-03 来源表实测）', () => {
+  // 目标列 +8、右邻让位 -8；a/d 原宽 56/48 低于 min=60，算法内部会夹到 60，
+  // 但它们既非目标也非让位方——不得写回（否则键盘调一次宽，无关列集体变胖）。
+  const { next } = yieldedPanelWidths({
+    keys: ['a', 'b', 'c', 'd'], widths: [56, 260, 180, 48], index: 1, px: 268, min: 60,
+  });
+  assert.equal(next.a, undefined);
+  assert.equal(next.d, undefined);
+  assert.equal(next.b, 268);
+  assert.equal(next.c, 172);
+});

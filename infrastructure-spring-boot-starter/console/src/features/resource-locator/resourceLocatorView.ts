@@ -15,6 +15,7 @@ import type {
 } from '../../api/infrastructure';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { pageFromParams, pageToParams } from '../../hooks/useServerPagination.ts';
+import { formatClock, formatDateTimeMinute, formatEpochMillis } from '../../utils/datetime.ts';
 import type { SuggestionItem } from '../../pages/searchBoxLogic.ts';
 
 export const MATCH_MODE_OPTIONS: Array<{
@@ -409,23 +410,6 @@ export const providerTypeLabel = (value: string | null | undefined) => (
   value ? PROVIDER_TYPE_LABELS[value] || value : '-'
 );
 
-export interface ScanStatusPresentation {
-  label: string;
-  tone: 'success' | 'warning' | 'error' | 'default';
-}
-
-const SCAN_STATUS_LABELS: Record<string, ScanStatusPresentation> = {
-  SUCCESS: { label: '扫描成功', tone: 'success' },
-  PARTIAL: { label: '部分成功', tone: 'warning' },
-  FAILED: { label: '扫描失败', tone: 'error' },
-};
-
-export const scanStatusPresentation = (
-  status: string | null | undefined,
-): ScanStatusPresentation => (
-  (status ? SCAN_STATUS_LABELS[status] : undefined)
-  || { label: status || '状态未知', tone: 'default' }
-);
 
 /* ══ 2026-11-21 波8 B3：keyset 分页前端接入（cursor 翻页态判定）═══
  * 后端 2.0.13 selectPageKeyset 已就绪（cursor 与显式排序互斥）；此前前端纯 offset。
@@ -498,13 +482,11 @@ export function scanNextAttemptText(
   if (diffMinutes <= 60) {
     return `退避中，预计 ${diffMinutes} 分钟后`;
   }
-  const due = new Date(timestamp);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `下次预计 ${pad(due.getHours())}:${pad(due.getMinutes())}`;
+  return `下次预计 ${formatClock(timestamp).slice(0, 5)}`;
 }
 
 /** 刷新抽屉「来源结果」行的逐来源状态词——COMPLETED/FAILED 是 WS 进度事件的
- *  sourceOutcome 取值（不落在 SCAN_STATUS_LABELS 里），直出枚举违反「枚举不出裸码」纪律 */
+ *  sourceOutcome 取值（不落在 scanStatusPresentation 词表里），直出枚举违反「枚举不出裸码」纪律 */
 export const sourceOutcomeStatusText = (status: string): string => {
   if (status === 'COMPLETED') {
     return '成功';
@@ -1243,10 +1225,7 @@ const metadataValueDisplay = (key: string, value: string): string => {
     if (!Number.isFinite(epoch) || epoch <= 0) {
       return value;
     }
-    const date = new Date(epoch);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-      + ` ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return formatEpochMillis(epoch).slice(0, 16);
   }
   if (key === 'status' && (value === 'OPEN' || value === 'CLOSE')) {
     return value === 'OPEN' ? '开启' : '关闭';
@@ -2107,13 +2086,9 @@ export interface ResourceHealthSummary {
 }
 
 const formatScanTimestamp = (value: string | null | undefined): string => {
-  if (!value) return '暂无记录';
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return '暂无记录';
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(parsed);
+  // 2026-12-02 收编：分钟精度时刻走 utils/datetime（此前自持 Intl 版本）。
+  const text = formatDateTimeMinute(value);
+  return text === '-' ? '暂无记录' : text;
 };
 
 export const resourceSourceHealthSummary = (

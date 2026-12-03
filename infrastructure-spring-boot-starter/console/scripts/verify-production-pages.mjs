@@ -495,7 +495,7 @@ try {
    * 都是页面首屏/下一步交互会走的那条链。
    */
   const origin = new URL(BASE).origin;
-  const apiBase = `${origin}/quotehub/api/infrastructure`;
+  const apiBase = `${origin}/quotehub/infra/api/infrastructure`;
   const authHeaders = { authorization: `Bearer ${TOKEN}` };
   const apiCases = [
     ['GET', `${apiBase}/connections?pageNum=1&pageSize=100`, '连接列表'],

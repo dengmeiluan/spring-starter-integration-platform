@@ -19,7 +19,9 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP = Number(process.env.CDP_PORT || 9333);
-const PORT = Number(process.env.PREVIEW_PORT || 8876);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort(8876);
 const APP = `http://127.0.0.1:${PORT}`;
 const SLOW_KEY = 'kb-opswrite1';
 const FAST_KEY = 'kb-readonly01';

@@ -29,7 +29,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8871);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const CLS_MAX = Number(process.env.CLS_MAX || 0.1);
 /** 自检模式：注入一次确定的位移，证明「采集管线 + 阈值」真的会咬。 */
 const SELF_TEST = process.argv.includes('--self-test');

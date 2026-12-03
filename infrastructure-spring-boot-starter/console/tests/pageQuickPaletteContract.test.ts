@@ -11,6 +11,10 @@ const palette = stripComments(readFileSync(
   new URL('../src/components/PageQuickPalette.tsx', import.meta.url),
   'utf8',
 ));
+const paletteExpand = stripComments(readFileSync(
+  new URL('../src/components/console/PaletteExpandButton.tsx', import.meta.url),
+  'utf8',
+));
 const sources = stripComments(readFileSync(
   new URL('../src/pages/SourcesPage.tsx', import.meta.url),
   'utf8',
@@ -21,7 +25,10 @@ const links = stripComments(readFileSync(
 ));
 
 test('R15: 面板组件具备 ⌘K 开关 + 回车执行 + 空态 hint', () => {
-  assert.match(palette, /metaKey \|\| event\.ctrlKey/, '没有 ⌘K 开关监听');
+  // 2026-12-03：⌘K 接线收编到 usePageHotkeys（组合键判定/隐藏页让出单源），
+  // 面板只保留按键语义（K → 开合 + 清空输入）。
+  assert.match(palette, /usePageHotkeys\('\.infra-quick-palette-host', \[/, '没有 ⌘K 开关接线（应走 usePageHotkeys 单源）');
+  assert.match(palette, /key: 'k'/, '面板没有绑定 K 键');
   assert.match(palette, /onPressEnter=\{\(\) => \{ if \(matches\[0\]\)/, '回车没有执行第一个结果');
   assert.match(palette, /没有匹配的动作——换个更短的关键词试试/, '空态缺下一步 hint');
   assert.match(palette, /NAV_ACTIONS/, '没有附赠六页导航');
@@ -79,20 +86,24 @@ test('R38: 平台链接页补「重新读取」动作（既有 load 处理器）
 //    结果区 maxHeight 320 写死补「展开/收起」+ navActions 泛化为可选覆盖。 ──
 
 test('展开出口：收起 320/展开 960 会话态，超阈值渲染，选择后收复，不落盘无键', () => {
-  // 阈值/上限常量与判例同值（行高同为 config-center-row，9 行≈320px）
-  assert.match(palette, /const PALETTE_LIST_MAX_COLLAPSED = 320;/, '缺收起上限常量');
-  assert.match(palette, /const PALETTE_LIST_MAX_EXPANDED = 960;/, '缺展开上限常量（判例 ×3）');
-  assert.match(palette, /const PALETTE_EXPAND_THRESHOLD = 9;/, '缺展开阈值常量');
+  // 2026-12-03 收编：常量与出口按钮在 console/PaletteExpandButton（与配置中心
+  // ⌘K 面板同一份）——面板只传计数/展开态。
+  assert.match(paletteExpand, /const PALETTE_LIST_MAX_COLLAPSED = 320;/, '缺收起上限常量');
+  assert.match(paletteExpand, /const PALETTE_LIST_MAX_EXPANDED = 960;/, '缺展开上限常量（判例 ×3）');
+  assert.match(paletteExpand, /const PALETTE_EXPAND_THRESHOLD = 9;/, '缺展开阈值常量');
   // maxHeight 三元消费（不是写死 320）
   assert.match(
     palette,
     /maxHeight: expanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/,
     '结果区 maxHeight 未按展开态切换',
   );
-  // 超阈值才渲染 + 无障碍态
-  assert.match(palette, /matches\.length > PALETTE_EXPAND_THRESHOLD \?/, '展开钮应超阈值才渲染');
-  assert.match(palette, /data-testid="page-quick-palette-expand"/, '展开钮缺 testid');
-  assert.match(palette, /aria-expanded=\{expanded\}/, '展开钮缺 aria-expanded');
+  // 超阈值才渲染 + 无障碍态（共享组件内）
+  assert.match(paletteExpand, /count <= PALETTE_EXPAND_THRESHOLD/, '展开钮应超阈值才渲染');
+  assert.match(paletteExpand, /data-testid=\{testId\}/, '展开钮缺 testid 透传');
+  assert.match(paletteExpand, /aria-expanded=\{expanded\}/, '展开钮缺 aria-expanded');
+  // 面板按真实行数接线
+  assert.match(palette, /<PaletteExpandButton[\s\S]{0,160}count=\{matches\.length\}/, '展开钮未接真实行数');
+  assert.match(palette, /testId="page-quick-palette-expand"/, '展开钮缺 testid');
   // 选择后自动收复（判例纪律：防下次打开残留满屏列表）——收复必须先于 action.run()
   // （锚到 action.run() 而非 'return ('：useEffect 清理函数的 'return () =>' 会抢先命中）
   const runActionAt = palette.indexOf('const runAction');

@@ -17,19 +17,21 @@ import { Skeleton } from 'antd';
 export interface PanelSkeletonProps {
   /** 骨架段落行数（约等于内容行数观感）。 */
   rows?: number;
+  /** 是否画标题条（默认 false——面板首载一般只有正文行）。 */
+  title?: boolean;
   /** 无障碍标签（如「正在加载资源详情」）。 */
   ariaLabel?: string;
   className?: string;
 }
 
-export function PanelSkeleton({ rows = 6, ariaLabel, className }: PanelSkeletonProps) {
+export function PanelSkeleton({ rows = 6, title = false, ariaLabel, className }: PanelSkeletonProps) {
   return (
     <div
       className={className ? `console-panel-skeleton ${className}` : 'console-panel-skeleton'}
       role="status"
       aria-label={ariaLabel}
     >
-      <Skeleton active title={false} paragraph={{ rows }} />
+      <Skeleton active title={title} paragraph={{ rows }} />
     </div>
   );
 }

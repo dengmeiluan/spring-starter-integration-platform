@@ -1,10 +1,12 @@
-import type { CSSProperties, ReactNode, RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Skeleton, Space, Tooltip, Typography } from 'antd';
+import { Button, Space, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import { ApiOutlined, ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { ResetFiltersButton } from '../../components/console/ResetFiltersButton';
+import { ApiOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { RowNavKey } from '../table-align/rowNav';
-import { findRowElement, targetRowIndex } from '../table-align/rowNav';
+import { findRowElement, rowKeyAction, rowNavKeyOf, targetRowIndex } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import {
   connectionConnectivityLabel,
@@ -15,12 +17,13 @@ import { EmptyState } from '../../components/EmptyState';
 import { connectionHealthRowPresentation } from './connectionsView';
 import SemanticTag from '../../components/SemanticTag';
 import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
-import { formatDateTime } from '../../utils/datetime';
+import { formatDateTime } from '../../utils/datetime.ts';
 import { useTableWindowSync } from '../../hooks/useTableWindowSync';
 import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import type { ConsoleTablePagination } from '../../components/table/ConsoleTable';
 import { hitRowDataAttr } from '../../hooks/useTableFind';
 import { calculateWindowSpacers, type WindowedRenderView } from '../windowedTable';
-import { mapMeasureRowKey } from '../../utils/measureRowChildren';
+import { useWindowedTbodyComponents } from '../windowedTableTbody';
 import { shouldWindowTable } from './connectionWindowing';
 // 2026-11-22 波14 W-A5 空态指路：'open-sources' 动作是纯跳转，不注入回调——组件自持
 // 导航（connectionColumnRenderers 的模块级 navigateInConsole 同款先例：shim 的
@@ -107,6 +110,8 @@ export interface ConnectionsTableProps {
   onWidthsChange: (widths: Record<string, number>) => void;
   onWidthReset: (key: string) => void;
   onHeaderContextMenu: (target: { x: number; y: number; colKey: string }) => void;
+  /** 2026-12-02 收编：分页由统一引擎渲染（此前是区域壳在表外自渲染 ConsolePager）。 */
+  pagination?: false | ConsoleTablePagination;
 }
 
 export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
@@ -181,43 +186,16 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   // antd 行回调给的 index 是切片内序——全量序 = 窗口起点 + index（直渲时起点恒 0）
   const rowIndexBase = windowingEnabled && renderWindow.count > 0 ? renderWindow.start : 0;
 
-  // 占位 tr 经 components.body.wrapper 注入——dataSource 只见真实记录，行选择/
-  // 展开/onRow 零守卫扩散。spacers 与列宽签名走 ref 镜像：wrapper 身份恒定
-  // （deps 全空），否则每次滑移产生新函数身份 → antd 视作换组件 → 整表 tbody
-  // 重挂载 → 聚焦行被卸载（2026-11-19 实测事件链：focusout→focusin→focusout）。
-  const windowSpacersRef = useRef(windowSpacers);
-  windowSpacersRef.current = windowSpacers;
-  // 声明列宽签名：antd6 MeasureCell 仅挂载时上报一次列宽，签名变更重挂测量行，
-  // 表头 colgroup 才能随列宽拖拽/填充收敛（二百四十六批机制，随 wrapper 一起下沉）
+  /* 2026-12-02 合并重复实现：窗口化 tbody 装配（占位 tr + 按列宽签名重挂测量行）
+     收进 features/windowedTableTbody（与资源中心同一份；spacers/签名走 ref，
+     wrapper 身份恒定——依赖含高频值会让 antd 判定换组件、整表重挂载丢焦点）。 */
   const declaredWidthSignature = useMemo(
     () => (columns ?? []).map((column) => `${(column as { key?: string }).key ?? ''}:${column.width}`).join('|'),
     [columns],
   );
-  const declaredWidthSignatureRef = useRef(declaredWidthSignature);
-  declaredWidthSignatureRef.current = declaredWidthSignature;
-  const windowTbodyComponents = useMemo<TableProps<InfrastructureConnectionVO>['components']>(() => ({
-    body: {
-      wrapper: function ConnectionWindowTbody({ children, className, style }: {
-        children?: ReactNode; className?: string; style?: CSSProperties;
-      }) {
-        return (
-          <tbody className={className} style={style}>
-            {windowSpacersRef.current.top > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-            {mapMeasureRowKey(children, declaredWidthSignatureRef.current)}
-            {windowSpacersRef.current.bottom > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-          </tbody>
-        );
-      },
-    },
-  }), []);
+  const windowTbodyComponents = useWindowedTbodyComponents<InfrastructureConnectionVO>(
+    windowSpacers, declaredWidthSignature,
+  );
 
   /* 键盘行导航（↑↓/Home/End）：目标行在渲染窗外时先滑窗（直推 scrollTop，
      滚动监听随后滑移窗口），pendingFocus 在重渲后落焦——navAnchor 保窗口必含目标行。 */
@@ -277,29 +255,26 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         // 首载失败此前是 null——表体一片空白，只剩「共 0 条」。
         // 空白等于「这里本来就没有东西」，而事实是「没拿到」。
         return (
-          <div className="connection-empty-state">
-            <Typography.Text strong>连接数据未加载</Typography.Text>
-            <Typography.Text type="secondary">
-              列表请求失败（网络或服务异常）；筛选与操作不受影响，可重新加载。
-            </Typography.Text>
+          <EmptyState
+            description="连接数据未加载"
+            hint="列表请求失败（网络或服务异常）；筛选与操作不受影响，可重新加载。"
+          >
             <Button icon={<ReloadOutlined />} loading={loading} onClick={props.onReload}>
               重新加载
             </Button>
-          </div>
+          </EmptyState>
         );
       }
       // 首载（含翻页前）不播报空态结论：骨架行让「正在加载」可见（不遮分页器/工具栏）
       return (
-        <div className="connection-table-loading">
-          <Skeleton active title={false} paragraph={{ rows: 8 }} />
-        </div>
+        <PanelSkeleton rows={8} className="connection-table-loading" ariaLabel="正在加载连接列表" />
       );
     }
     if (emptyState.canReset && !listLoadFailed) {
       return (
         <EmptyState description="没有匹配当前筛选的连接">
           <Space size={8} wrap>
-            <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
+            <ResetFiltersButton onClick={props.onResetFilters} />
             {keyword ? (
               <Button type="primary" icon={<SearchOutlined />} onClick={() => props.onSearchInResourceLocator(keyword)}>
                 去资源中心搜索“{keyword}”
@@ -315,7 +290,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         hint={<Typography.Text type="secondary">{emptyState.description}</Typography.Text>}
       >
         {emptyState.canReset ? (
-          <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
+          <ResetFiltersButton onClick={props.onResetFilters} />
         ) : emptyState.actions?.length ? (
           /* 2026-11-22 波14 W-A5 空态指路：文字说「刷新来源/确认来源配置」，但概览区收起时
              页面上没有任何入口落在这个动作上——空态就地补钮（actions 纯数据来自
@@ -355,10 +330,12 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   return (
     <ConsoleTableSurface<InfrastructureConnectionVO>
       tableId="connections"
+      /* 连接表是窗口化表：查找由页面级 useTableFind 接管（findRowState 已传入），
+         引擎默认查找必须关闭，否则同一张表出现两套 Ctrl+F 查找条。 */
+      disableFind
       // 2026-12-01：列宽偏好由页面 tablePrefs 托管（widthsFromColumns），引擎只补
       // 手柄/列序锚/整格拖拽/键盘与列头右键菜单——不再由列工厂各造一套。
       widthsFromColumns
-      hostRendersTitle
       minColumnWidth={40}
       maxColumnWidth={1200}
       widths={{}}
@@ -444,7 +421,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
           <div style={{ marginLeft: 'auto' }}>{headerExtra}</div>
         </div>
       ) : undefined}
-      pagination={false}
+      pagination={props.pagination ?? false}
       onChange={(_pagination, _filters, sorter) => {
         const next = Array.isArray(sorter) ? sorter[0] : sorter;
         props.onSortChange(next?.columnKey as string | undefined, next?.order ?? undefined);
@@ -468,26 +445,28 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
           props.onOpenDetails(record);
         },
         onKeyDown: (event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            // 按键来自行内可聚焦子元素时不触发行激活，否则吞掉原生激活
-            if (event.target !== event.currentTarget) return;
+          // 行键盘语义单源（2026-12-02）：分派走 rowKeyAction；本表是窗口化表，
+          // 行间移动用 targetRowIndex + pendingFocus 补偿（见 handleRowNavigate）。
+          const action = rowKeyAction(event);
+          if (action === null) return;
+          // 按键来自行内可聚焦子元素时不触发行动作，否则吞掉原生激活
+          if (event.target !== event.currentTarget) return;
+          if (action === 'activate') {
             event.preventDefault();
             props.onOpenDetails(record);
             return;
           }
-          if (event.target !== event.currentTarget) return;
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
-            || event.key === 'Home' || event.key === 'End') {
+          if (action === 'next' || action === 'prev' || action === 'first' || action === 'last') {
             event.preventDefault();
-            handleRowNavigate(record, event.key);
+            handleRowNavigate(record, rowNavKeyOf(action) as RowNavKey);
             return;
           }
-          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+          if (action === 'copy') {
             event.preventDefault();
             props.onCopyRowJson(record);
             return;
           }
-          if (event.key === 'Escape' && selectionCount > 0) {
+          if (action === 'escape' && selectionCount > 0) {
             event.preventDefault();
             props.onClearSelection();
           }

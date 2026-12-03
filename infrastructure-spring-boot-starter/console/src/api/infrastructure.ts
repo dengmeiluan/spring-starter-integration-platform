@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { normalizeCatalogStats, normalizeResourceOptions } from './catalogStats';
 import { useAuthStore } from '../store/auth';
 import request, { currentNavigationSignal, resolveApiBaseUrl, LONG_TASK_TIMEOUT_MS } from './request';
 import { isRequestCancelled } from './apiError';
@@ -1337,11 +1338,11 @@ export interface InfrastructureConsoleLinkVO {
 export const CATALOG_READ_TIMEOUT_MS = 2600;
 const CATALOG_READ_CONFIG = { timeout: CATALOG_READ_TIMEOUT_MS } as const;
 
-export function getInfrastructureResourceOptions() {
-  return request.get<unknown, InfrastructureResourceOptionsVO>(
+export async function getInfrastructureResourceOptions(): Promise<InfrastructureResourceOptionsVO> {
+  return normalizeResourceOptions(await request.get<unknown, Partial<InfrastructureResourceOptionsVO> | null | undefined>(
     '/infrastructure/resource-locator/options',
     { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
-  );
+  ));
 }
 
 export function searchInfrastructureResources(params: InfrastructureResourceQuery) {
@@ -1465,11 +1466,13 @@ export function saveInfrastructureResourceNote(
   );
 }
 
-export function getCatalogStats() {
-  return request.get<unknown, CatalogStats>(
+export { normalizeCatalogStats } from './catalogStats';
+
+export async function getCatalogStats(): Promise<CatalogStats> {
+  return normalizeCatalogStats(await request.get<unknown, Partial<CatalogStats> | null | undefined>(
     '/infrastructure/resource-locator/catalog-stats',
     { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
-  );
+  ));
 }
 
 /* ══ 2026-11-21 波7 K5：资源聚合识别三件套的两个独立端点 ══

@@ -27,7 +27,9 @@ import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9475);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const START_PREVIEW = process.argv.includes('--start-preview');
 const argOf = (name, fallback) => {
   const index = process.argv.indexOf('--' + name);
@@ -231,7 +233,7 @@ try {
           return {
             saysFiltered: text.includes('筛选') || text.includes('没有命中') || text.includes('命中 0'),
             saysNoHistory: text.includes('还没有留档'),
-            rows: document.querySelectorAll('.mcp-audit-row').length,
+            rows: document.querySelectorAll('[data-console-table="mcp|audit"] .ant-table-row').length,
           };
         })()`);
         const emptyShot = await send('Page.captureScreenshot', { format: 'png' });

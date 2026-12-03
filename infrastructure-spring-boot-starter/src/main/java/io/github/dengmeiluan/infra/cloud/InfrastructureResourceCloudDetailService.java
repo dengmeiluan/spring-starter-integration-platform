@@ -79,7 +79,7 @@ public class InfrastructureResourceCloudDetailService {
             if (!blank(provider)) {
                 out.put("code", "CLOUD_LOCATION_PROVIDER_NOT_FOUND");
                 out.put("hint", "环境 " + environment + " 下没有 provider=" + provider
-                        + " 的云位置（见 locationCandidates）");
+                        + " 的云位置（可选位置已随 locationCandidates 返回）");
             } else if (!blank(environment)) {
                 // 2026-11-30 用户实报：prod/qa 数据被混用——此前没有该环境的位置会静默回退到
                 // 别的环境（qa 请求拿到 prod 腾讯坐标）。跨环境取云 = 把另一套数据当本环境。
@@ -100,7 +100,7 @@ public class InfrastructureResourceCloudDetailService {
             // 不再算歧义——它们没有可选项差异，选中任何一条结果相同。
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_LOCATION_AMBIGUOUS");
-            out.put("hint", "该资源有多个云位置（环境/厂商见 locationCandidates），请指定 environment+provider 后再取实时数据");
+            out.put("hint", "该资源登记了多个云位置（不同环境或不同厂商），请先选定一个位置再取实时数据");
             return out;
         }
         String env = blank(environment) ? loc.getEnvironment() : environment;

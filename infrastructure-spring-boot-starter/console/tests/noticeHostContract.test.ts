@@ -13,7 +13,7 @@
  * 契约对象搬家必须同步本守卫（与仓内「解析逻辑可能失效」自证断言同一纪律）。
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -105,10 +105,16 @@ test('tone 透传：push 的 tone 原样入队，缺省由监听器补 info', ()
 });
 
 test('notify 单源入口：走 window 自定义事件 infra-notify（不依赖 antd App 上下文）', () => {
-  assert.match(host, /export function notify\(text: string, opts\?: NotifyOptions\): void/, 'notify 模块级函数签名变了');
-  assert.match(host, /window\.dispatchEvent\(new CustomEvent</, 'notify 必须经 window 派发（非 React 模块也要能发）');
-  assert.match(host, /'infra-notify'/, '事件名 infra-notify 是公开契约，不得改动');
+  // 2026-12-02 纯逻辑拆到 components/notice.ts（无 JSX），.ts 工具可引同一入口；
+  // NoticeHost.tsx 只渲染并 re-export。契约断言落在两个文件的并集上，事件名/签名不变。
+  const noticeSrc = read('src', 'components', 'notice.ts');
+  const combined = `${noticeSrc}\n${host}`;
+  assert.match(noticeSrc, /export function notify\(text: string, opts\?: NotifyOptions\): void/, 'notify 模块级函数签名变了');
+  assert.match(noticeSrc, /window\.dispatchEvent\(new CustomEvent</, 'notify 必须经 window 派发（非 React 模块也要能发）');
+  assert.match(noticeSrc, /'infra-notify'/, '事件名 infra-notify 是公开契约，不得改动');
+  assert.match(host, /export \{ notify, NOTICE_EVENT \} from '\.\/notice'/, 'NoticeHost 必须 re-export notify（既有 21 个 import 方不动）');
   assert.doesNotMatch(host, /from 'antd'/, 'NoticeHost 不应依赖 antd——单源载体保持零 provider 依赖');
+  assert.doesNotMatch(combined, /from 'antd'[\s\S]*notify\(/, 'notify 链路不得引入 antd App 上下文依赖');
 });
 
 test('无障碍与 Esc 不抢：aria-live=polite / role=status，且无键盘拦截', () => {
@@ -121,17 +127,12 @@ test('无障碍与 Esc 不抢：aria-live=polite / role=status，且无键盘拦
 });
 
 test('CopyViewLinkButton 已迁 notify：成功走 success，降级如实 warning，旧状态链路清干净', () => {
-  // 2026-11-27：反馈文案改走 copiedToastText 单源（含内容摘要与 unverified 自救指引），
-  // 复制通道收敛到 copyWithManualFallback（HTTP iframe 下 navigator.clipboard 不存在，
-  // execCommand 兜底 + 彻底失败落手动复制抽屉——此前直连 clipboard API 只弹假失败）。
+  // 2026-12-02：复制回执再收敛一层——按钮层只调 copyWithToast（空值守卫 + 内容摘要 +
+  // unverified 自救 + 失败落手动复制抽屉全部由单源负责），不再手写底层通道与 tone。
   assert.match(copyBtn, /from '\.\.\/utils\/manualCopy'/, '必须接入全站复制兜底链（manualCopy）');
-  assert.match(copyBtn, /copyWithManualFallback\(target, '视图链接'\)/, '复制动作必须走 copyWithManualFallback');
-  assert.match(
-    copyBtn,
-    /notify\(copiedToastText\('视图链接', target, outcome\)/,
-    '成功反馈必须走 notify + copiedToastText 单源（带内容摘要）',
-  );
-  assert.match(copyBtn, /tone: outcome === 'copied-unverified' \? 'warning' : 'success'/, '降级档必须如实 warning');
+  assert.match(copyBtn, /copyWithToast\(target, '视图链接'\)/, '复制动作必须走 copyWithToast 单源');
+  assert.doesNotMatch(copyBtn, /notify\(/, '回执必须全部委托单源，按钮层不许手写 notify');
+  assert.doesNotMatch(copyBtn, /copyWithManualFallback\(/, '按钮层不许直调底层通道（单源在 copyWithToast）');
   assert.doesNotMatch(copyBtn, /navigator\.clipboard/, '不得再直连 clipboard API（非安全上下文静默/假失败是既知坑）');
   // 旧链路清除：按钮文案 1.6s 切换的 useState/setTimeout 不得残留
   assert.doesNotMatch(copyBtn, /useState/, '旧的文案切换状态链路应已清除');
@@ -298,9 +299,34 @@ test('R49: 接入与规则页零 antd message（import/useMessage/调用/context
     /import \{ notify \} from '\.\.\/components\/NoticeHost';/,
     '缺少 notify 单源导入',
   );
+  // 2026-12-02 同职责收敛：Sources 复制反馈不再自写「xx 已复制」（无内容摘要，
+  // 与连接/资源/MCP 分叉）——统一走 copyWithToast 单源（空值守卫 + 摘要 + unverified 自救）。
   assert.match(
     sourcesPage,
-    /notify\(`\$\{label\} 已复制`, \{ tone: 'success' \}\)/,
-    '复制成功反馈必须走 notify 且文案逐字不变',
+    /import \{ copyWithToast \} from '\.\.\/utils\/manualCopy';/,
+    '复制反馈必须走 copyWithToast 单源',
   );
+  assert.doesNotMatch(
+    sourcesPage,
+    /notify\(`\$\{label\} 已复制`/,
+    '复制回执又退回自写文案（与全站分叉）',
+  );
+});
+
+// ── 2026-12-02 同职责收敛：复制回执不得再自写分叉 ─────────────────────────────
+// 全站「复制成功」只有两条合法出口：copyWithToast（页面用）与 copiedToastText
+// （需要自定义 tone / 走 API 后复制的场景，如密钥「已复制到剪贴板」）。任何页面
+// 重新手写 `notify(`${label}已复制`…)` 或 `notify('…已复制')` 都是回退到无摘要分叉。
+test('复制回执单源：页面不得自写「xx 已复制」notify（只走 copyWithToast / copiedToastText）', () => {
+  const pages = readdirSync(join(HERE, '..', 'src', 'pages')).filter((f) => f.endsWith('.tsx'));
+  const offenders: string[] = [];
+  for (const file of pages) {
+    const src = read('src', 'pages', file);
+    // 任意页里出现「notify 紧邻字面 xxx已复制」即视为分叉（密钥专属「已复制到剪贴板」除外，
+    // 它不可带摘要，已在内联注释说明并走 copyWithManualFallback）。
+    if (/notify\(`[^`]*已复制`/.test(src) && !/已复制到剪贴板/.test(src)) {
+      offenders.push(file);
+    }
+  }
+  assert.deepEqual(offenders, [], `这些页面自写了复制回执，应改走 copyWithToast：${offenders.join(', ')}`);
 });

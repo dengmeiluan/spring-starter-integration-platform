@@ -87,7 +87,7 @@ function installFault(mode) {
           let apiCount = 0;
           class FaultXhr extends Base {
             open(method, url, ...rest) {
-              this.__isApi = typeof url === 'string' && url.indexOf('/quotehub/api/') >= 0;
+              this.__isApi = typeof url === 'string' && (url.indexOf('/quotehub/api/') >= 0 || url.indexOf('/quotehub/infra/api/') >= 0);
               if (this.__isApi) {
                 apiCount += 1;
                 this.__failThis = MODE === 'partial' ? apiCount > 1 : true;

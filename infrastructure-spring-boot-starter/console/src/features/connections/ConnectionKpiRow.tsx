@@ -3,6 +3,7 @@ import { isProductionEnvironment } from './connectionCapabilities';
 import { useAuthStore } from '../../store/auth';
 import { kpiSharePct } from './connectionsView.ts';
 import SemanticTag from '../../components/SemanticTag';
+import { ReadoutCell } from '../../components/ReadoutCell';
 
 /**
  * Plan2-E1 壳瘦身：KPI 卡片行（2.0.22 引入、2.0.28 口径如实化、2.0.38 瘦身），
@@ -76,44 +77,27 @@ export function ConnectionKpiRow(props: ConnectionKpiRowProps) {
       tooltip: '生产连接',
     },
   ];
+  /*
+   * 为什么这一排读数**不加 onClick**（2026-12-02 收编到 ReadoutCell 时保留）：
+   * 五卡里 usable 是复合条件（解析成功 + 权限证明 + 可复制/可揭示），prod 是白名单外
+   * 的一切——两者都无法单一化成后端筛选维度，无法映射。只让 2–3 张卡可点、其余不可点，
+   * 比全都不可点更让人困惑（真能下推的另两处——MCP 的「即将耗尽」——走 ReadoutCell 的
+   * onClick/pressed，说明原语本身支持可点，这里是不用）。
+   */
   return (
         <div className="connection-kpi-row" aria-label={scopeSummary ? '筛选范围连接概览' : '本页连接概览'}>
           {kpiCards.map((card) => (
-            <Tooltip key={card.key} title={card.tooltip} trigger={['hover', 'focus']} placement="bottom">
-              {/* 2026-11-15 无障碍语义修正：这五张卡是**读数**，不是按钮。
-                  tabIndex={0} 是为了让键盘用户能 focus 到卡片触发 Tooltip（否则
-                  「一排裸数字」对键盘/读屏用户不可达）——这是对的，保留。
-                  但 aria-label 原来只说「可直接复用 9」，读屏用户会按「可聚焦 +
-                  有名字」推断成按钮，从而尝试激活它。实测点击无反应（cursor 也是
-                  default，鼠标用户不会误试，但读屏用户没有 cursor 线索）。
-                  补一句角色说明：明确告诉读屏「这是读数」。
-                  ⚠ 不要改成 role="button" 或加 onClick——五张卡里只有 pending/meta/prod
-                  三张能映射到后端筛选维度，usable 是复合条件（解析成功 + 权限证明 +
-                  可复制/可揭示）无法单一化，prod 是白名单外的一切无法用一个值表达。
-                  只让 2–3 张可点、其余不可点，比全都不可点更让人困惑。 */}
-              <div
-                className={`connection-kpi-card ${card.className ?? ''}`.trim()}
-                tabIndex={0}
-                aria-label={`${card.label}：${card.value}（读数，不可点击；可聚焦查看说明）`}
-              >
-                <span className="connection-kpi-value">{card.value}</span>
-                <span className="connection-kpi-label">{card.label}</span>
-                {/* 第四十五轮：卡内迷你占比条——⚠ 状态计数维度相互重叠（产线
-                    156+271>301 实锤），堆叠条会视觉撒谎；各卡独立编码占总量比。
-                    production 是环境维度非状态维度，不编码。
-                    坐标台（2026-11-13）：0% 不再渲染——一条空轨道在读数带里
-                    只是一道彩色短划线，读者会把它当成数据。 */}
-                {card.sharePct != null && card.sharePct > 0 ? (
-                  <span
-                    className={`connection-kpi-share is-${card.key}`}
-                    aria-label={`占总量 ${card.sharePct}%`}
-                    title={`占总量 ${card.sharePct}%`}
-                  >
-                    <span className="connection-kpi-share-fill" style={{ width: `${card.sharePct}%` }} />
-                  </span>
-                ) : null}
-              </div>
-            </Tooltip>
+            /* 2026-12-02 收编：卡片主体走 components/ReadoutCell（与配置/MCP 同一原语）。
+               此前这五张卡的 value/label/占比条/无障碍名在本文件手拼，另两页各有一份，
+               三者字号已漂移。外壳（行布局/scope 标签）仍属本页信息架构，保留。 */
+            <ReadoutCell
+              key={card.key}
+              value={card.value}
+              label={card.label}
+              tooltip={card.tooltip}
+              sharePct={card.sharePct}
+              className={`connection-kpi-card ${card.className ?? ''}`.trim()}
+            />
           ))}
           <div className="connection-kpi-scope">
             <Tooltip title={overviewScope.hint} placement="bottom">

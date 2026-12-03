@@ -1,5 +1,7 @@
 import React from 'react';
-import { Alert, Button, Skeleton, Typography } from 'antd';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Typography } from 'antd';
 import {
   isHistoryNotAvailable,
   listConfigHistory,
@@ -7,6 +9,10 @@ import {
 } from '../../api/configCenter';
 import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
 import { ShowMoreRow } from '../../components/console/ShowMoreRow';
+import { EmptyState } from '../../components/EmptyState';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { SectionHint } from '../../components/SectionHint';
+import { rowInteractionProps } from '../table-align/rowInteraction';
 
 /*
  * 抽屉内嵌的配置历史面板（2026-11-20 W19）。
@@ -219,7 +225,7 @@ export default function ConfigHistoryPanel({
   };
 
   if (loading) {
-    return <Skeleton active title={false} paragraph={{ rows: 6 }} />;
+    return <PanelSkeleton rows={6} />;
   }
   if (unavailable) {
     return (
@@ -233,147 +239,155 @@ export default function ConfigHistoryPanel({
   }
   if (failed) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="历史列表未加载"
+      <LoadFailureAlert
+        title="历史列表未加载"
         description="请求失败或数据面超时——这不代表该配置没有历史，请重试。"
-        action={<Button size="small" onClick={retry}>重试</Button>}
+        onRetry={retry}
       />
     );
   }
   if (!entries.length) {
+    /* 2026-12-02 空态单源：面板级空态改用 EmptyState（compact=抽屉嵌套档），
+       与全站 13 个宿主同一视觉（Alert 式「暂无…」是第二套空态）。 */
     return (
-      <Alert
-        type="info"
-        showIcon
-        message="暂无历史记录"
-        description="数据面没有返回该配置的任何历史版本。"
+      <EmptyState
+        compact
+        description="暂无历史记录"
+        hint="数据面没有返回该配置的任何历史版本。"
       />
     );
   }
   const hasMore = page < totalPages - 1;
+  /*
+   * 2026-12-02 收编引擎：历史列表此前是自绘 flex 行（第二套列表渲染，无列宽/无表内查找）。
+   * 现与主列表/监听者同一张 ConsoleTableSurface：哨兵「当前版」并入行数据，列为
+   * 版本 / 操作人 / md5 / 对比 / 回滚，行点击仍走 onPick（查看该版原文，既有语义）。
+   */
+  const historyRows: Array<{ kind: 'current' } | { kind: 'entry'; entry: ConfigHistoryEntry }> = [];
+  if (onDiffPair && entries.length) {
+    historyRows.push({ kind: 'current' });
+  }
+  for (const entry of entries) {
+    historyRows.push({ kind: 'entry', entry });
+  }
   return (
     <div aria-label="配置历史版本列表">
       {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
       {onDiffPair ? (
-        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
+        <SectionHint>
           点行=查看该版原文；勾「对比」选两版（可含当前版）在下方出两版差异。
-        </Typography.Text>
+        </SectionHint>
       ) : null}
-      {onDiffPair && entries.length ? (
-        /* 「当前版」哨兵行（diff 的 current 侧）：不可点开原文（就是脚下这份），只参与对比勾选。 */
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'baseline',
-            gap: 8,
-            /* 波15 W-B5：哨兵行补内距 8px 8px（标尺归一）。条目行的高由内层 button 的内距
-               撑，哨兵行没有内层 button——原先零内距，比条目行矮一格（节奏断裂）。 */
-            padding: '8px 8px',
-            borderTop: '1px solid var(--qh-border-secondary)',
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            当前版
-          </Typography.Text>
-          <Typography.Text type="secondary" style={{ fontSize: 12, flex: '1 1 auto' }}>
-            当前生效内容（diff 哨兵 current）
-          </Typography.Text>
-          {diffToggleButton(CURRENT_NID)}
-        </div>
-      ) : null}
-      {entries.map((entry) => {
-        const isActive = entry.nid === activeNid;
-        /*
-         * 操作人段（2026-11-20 C3，契约可选下发）：「谁在什么时候改的」是历史面板
-         * 最被问的问题。拼装走纯函数 historyActorText（有单测），三字段全空给空串
-         * ——展示层据此不渲染该段（诚实降级：数据面给不了就不显示，不编造占位）。
-         */
-        const actor = historyActorText(entry);
-        /*
-         * 2026-11-21 写侧闭环：版本行加「回滚到此版」。行主体与回滚钮平铺在 div 里
-         * （config-center-row-wrap 同款裁决：button 嵌 button 是无效 ARIA）；
-         * 权限门 canRollback=false 不渲染（PermissionButton「无权限返回 null」同语义）。
-         */
-        return (
-          <div
-            key={entry.nid}
-            style={{
-              display: 'flex',
-              alignItems: 'baseline',
-              gap: 8,
-              /* 波15 W-B5：右内距 8 与哨兵行右内距同值——两行的「对比」钮右缘对齐（哨兵行
-                 自带 8px 右内距，条目行容器原先零内距会把动作钮顶到列表右缘，错开 8px）。
-                 纵向仍零内距：行高只由内层 button 撑（见下）。 */
-              paddingRight: 8,
-              borderTop: '1px solid var(--qh-border-secondary)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => onPick(entry)}
-              title={`nid ${entry.nid} · md5 ${entry.md5}`}
-              aria-current={isActive ? 'true' : undefined}
-              style={{
-                display: 'flex',
-                flex: '1 1 auto',
-                minWidth: 0,
-                gap: 12,
-                /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
-                padding: '8px 8px',
-                background: 'transparent',
-                border: 0,
-                cursor: 'pointer',
-                textAlign: 'left',
-                alignItems: 'baseline',
-                justifyContent: 'space-between',
-                opacity: isActive ? 1 : 0.85,
-              }}
-            >
-              {/*
-               * 波9 B4 + C5 色调分层：时间戳是机器读数——与同行 md5 同走 --qh-mono 等宽
-               * （竖读对齐），颜色降 secondary（时间/操作人是背景信息，md5 版本指纹才是
-               * 行的辨识主体）；md5 短码套 .infra-code-chip 跨页原语（主列表行同款：
-               * 等宽 + bg-code 底的「机器读法」语言），title 悬停给全串。
-               */}
-              <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
-              </Typography.Text>
-              {actor ? (
+      <ConsoleTableSurface<{ kind: 'current' } | { kind: 'entry'; entry: ConfigHistoryEntry }>
+        tableId="config|history"
+        density="compact"
+        rowKey={(row) => (row.kind === 'current' ? CURRENT_NID : row.entry.nid)}
+        storageKey="infra.configCenter.historyColWidths.v1"
+        widthKeyOf={(key) => `config|history|${key}`}
+        defaultWidthOf={(key) => (key === 'version' ? 200 : key === 'actor' ? 200 : key === 'md5' ? 130 : key === 'diff' ? 90 : 110)}
+        fitToContainer
+        findTextOf={(row) => (row.kind === 'current'
+          ? '当前版 current'
+          : `${formatHistoryTimestamp(row.entry.lastModifiedAt)} ${historyActorText(row.entry)} ${row.entry.md5}`)}
+        onRow={(row) => (row.kind === 'current'
+          ? { className: 'config-center-data-row' }
+          : {
+            className: 'config-center-data-row',
+            /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
+            ...rowInteractionProps(() => onPick(row.entry)),
+          })}
+        data={historyRows}
+        columns={[
+          {
+            key: 'version',
+            title: '版本',
+            width: 200,
+            sortKind: 'time',
+            sortValue: (row) => (row.kind === 'current' ? Number.MAX_SAFE_INTEGER : row.entry.lastModifiedAt),
+            render: (_value: unknown, row) => {
+              if (row.kind === 'current') {
+                return (
+                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+                    <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      当前版
+                    </Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      当前生效内容
+                    </Typography.Text>
+                  </span>
+                );
+              }
+              const isActive = row.entry.nid === activeNid;
+              return (
                 <Typography.Text
                   type="secondary"
-                  style={{ fontSize: 12, flex: '1 1 auto', textAlign: 'center', overflowWrap: 'break-word' }}
-                  title={actor}
+                  style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', opacity: isActive ? 1 : 0.85 }}
+                  title={`nid ${row.entry.nid}`}
                 >
-                  {actor}
+                  {isActive ? '◆ ' : ''}{formatHistoryTimestamp(row.entry.lastModifiedAt)}
                 </Typography.Text>
-              ) : null}
-              <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
-            </button>
-            {diffToggleButton(entry.nid)}
-            {onRollback && canRollback ? (
-              <button
-                type="button"
-                onClick={() => onRollback(entry)}
-                title={`以 ${formatHistoryTimestamp(entry.lastModifiedAt)} 的版本内容为草稿打开编辑器，走对比预览+校验门后受控发布`}
-                style={{
-                  flex: '0 0 auto',
-                  padding: '2px 8px',
-                  background: 'transparent',
-                  border: '1px solid var(--qh-border-secondary)',
-                  borderRadius: 'var(--infra-radius-md)',
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  color: 'var(--qh-primary)',
-                }}
-              >
-                回滚到此版
-              </button>
-            ) : null}
-          </div>
-        );
-      })}
+              );
+            },
+          },
+          {
+            key: 'actor',
+            title: '操作人',
+            width: 200,
+            sortKind: 'text',
+            sortValue: (row) => (row.kind === 'current' ? '' : historyActorText(row.entry)),
+            render: (_value: unknown, row) => {
+              if (row.kind === 'current') {
+                return <Typography.Text type="secondary" style={{ fontSize: 12 }}>当前生效内容（diff 哨兵 current）</Typography.Text>;
+              }
+              const actor = historyActorText(row.entry);
+              return actor
+                ? <Typography.Text type="secondary" style={{ fontSize: 12, overflowWrap: 'break-word' }} title={actor}>{actor}</Typography.Text>
+                : <span className="infra-muted" title="数据面未提供操作人/时间">—</span>;
+            },
+          },
+          {
+            key: 'md5',
+            title: '内容 md5',
+            width: 130,
+            render: (_value: unknown, row) => (row.kind === 'current'
+              ? null
+              : <span className="infra-code-chip" title={`内容 md5 ${row.entry.md5}`}>{shortMd5(row.entry.md5)}</span>),
+          },
+          {
+            key: 'diff',
+            title: '对比',
+            width: 90,
+            render: (_value: unknown, row) => diffToggleButton(row.kind === 'current' ? CURRENT_NID : row.entry.nid),
+          },
+          {
+            key: 'rollback',
+            title: '回滚',
+            width: 110,
+            render: (_value: unknown, row) => {
+              if (row.kind === 'current' || !onRollback || !canRollback) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={(event) => { event.stopPropagation(); onRollback(row.entry); }}
+                  title={`以 ${formatHistoryTimestamp(row.entry.lastModifiedAt)} 的版本内容为草稿打开编辑器，走对比预览+校验门后受控发布`}
+                  style={{
+                    padding: '2px 8px',
+                    background: 'transparent',
+                    border: '1px solid var(--qh-border-secondary)',
+                    borderRadius: 'var(--infra-radius-md)',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    color: 'var(--qh-primary)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  回滚到此版
+                </button>
+              );
+            },
+          },
+        ]}
+      />
       {hasMore ? (
         <ShowMoreRow
           ariaLabel="加载更多历史版本"

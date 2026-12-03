@@ -1,4 +1,4 @@
-import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
 import { widthOf } from '../features/connections/connectionTablePrefs';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
@@ -13,22 +13,26 @@ import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, down
 import { isRequestCancelled } from '../api/apiError';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
+import { CopyButton } from '../components/CopyButton';
+import { StatusDot } from '../components/StatusDot';
 // 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
 // 的 messageApi 每次渲染都是新对象（见下方白屏事故链），而 notify 是模块级函数、
 // 引用恒定——依赖数组从此不再需要为它写 ref 镜像或防抖注释。
 import { notify } from '../components/NoticeHost';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、行右键菜单、表数据导出族 */
-import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
+import { computeMatchedRows, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
+import { useHitNavigation } from '../features/table-align/useHitNavigation';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
-import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
+import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { useServerPagination } from '../hooks/useServerPagination';
 import { ConnectionBatchBar } from '../features/connections/ConnectionBatchBar';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
-import { useConnectionSavedViews, type SavedViewsFeedback } from '../hooks/useConnectionSavedViews';
+import { useConnectionSavedViews } from '../hooks/useConnectionSavedViews';
+import { savedViewNotifier, type SavedViewsFeedback } from '../features/savedViewsFeedback';
 import { useConnectionLongJob, type LongJobSink } from '../hooks/useConnectionLongJob';
 import { ConnectionTableRegion } from '../features/connections/ConnectionTableRegion';
 import { ConnectionInstancesPanel } from '../features/connections/ConnectionInstancesPanel';
@@ -45,10 +49,12 @@ import { useExpandedPreference } from '../features/connections/expandedPreferenc
 import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import ConnectionHealthBand from './ConnectionHealthBand';
-import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
-import { formatDateTime, formatDuration } from '../utils/datetime';
+import { copyWithManualFallback, copyWithToast, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
+import { exportDateStamp, formatDateTime, formatDuration, formatEpochMillis } from '../utils/datetime.ts';
+import { saveBlob } from '../features/table-align/tableExport';
 import { getUserEventConnectionState, onStatusChange, requestUserEvent, subscribeUserEvent } from '../socket/infraSocket';
 import { requestFailureReason } from '../utils/requestFailure';
 import type { RevealedSecretState } from '../features/connections/connectionSecretActions';
@@ -66,9 +72,11 @@ import type { ConnectionCopyField } from '../features/connections/connectionTabl
 import { activeConnectionFilterLabels, buildSafeNacosCoordinates, canCopy, canReveal, connectionCredentialPresentation, connectionDetailLabel, connectionEmptyState, connectionNamespaceIdentity, connectionOverviewConclusion, connectionOverviewScope, connectionProductLabel, connectionPrincipalSummary, connectionRefreshHint, connectionHealthRowPresentation, connectionRecordStatusLabel, connectionResolutionGuidance, connectionRowIdentityResolver, connectionSnapshotFreshnessText, connectionStatusLabel, connectionVerificationPresentation, connectionVerificationSummary, connectionVerificationTally, preferredConnectionCopyFormat, snapshotRotationNotice, summarizeConnections, summarizeConnectionWorkbench, verificationHistoryPresentation } from '../features/connections/connectionsView';
 import { buildConnectionFamilySegmentOptions } from './familySegmentOptions';
 import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColumns } from '../features/connections/connectionTablePrefs';
-import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
+import { CONNECTION_DEFAULT_PAGE_SIZE, withPageSizeParam } from '../features/connections/connectionPager';
+import type { TablePrefs } from '../features/connections/connectionTablePrefs';
+import { buildColumnMenuItems } from '../features/table-align/columnMenu';
+import { useColumnPrefs } from '../features/table-align/useColumnPrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
-import { reorderArr } from '../utils/table-core/reorderArr';
 import { buildConfigCenterUrl, buildConnectionToResourceUrl, buildPlatformLinksUrl, parseConnectionUrlQuery, postCrossModuleNavToHost, CONNECTION_URL_FIELDS } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
@@ -79,10 +87,12 @@ import { drawerStateOf } from '../features/connections/connectionDrawerView';
 import { type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
 import { chipsOfQuery, searchOfChips } from '../search/filterState.ts';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from './secretVisibility';
+import { safeEndpointSummary } from '../features/connections/connectionColumnRenderers';
 import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS_STAGE_LABELS, SECRET_FIELD_PATTERN, VERIFICATION_FAILED_CONNECTIVITY_STATUSES, connectivityTone, copyLabel, createExportRequestId, displayValue, distributionSegments, facetSelectOptions, queryFingerprint, revealLabel, selectOptions, statusAlertType } from '../features/connections/connectionPagePresentation';
 import { SecretTtlText } from '../features/connections/SecretTtlText';
 import SemanticTag from '../components/SemanticTag';
 import { InlineLoading } from '../components/console/InlineLoading';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
 
 const EMPTY_OPTIONS: InfrastructureConnectionOptionsVO = {
   regions: [],
@@ -116,27 +126,13 @@ const CONNECTION_COPY_FIELD_OPTIONS = connectionCopyFieldOptions();
 /**
  * 2026-11-19 R65 通用状态圆点批接：验证历史连通性标签只靠 SemanticTag 文字色承载，
  * 红绿色盲两态不可辨——值前补 .infra-dot 圆点做冗余色标（色与文字同走 connectivityTone；
- * info/neutral 非告警色走基础类灰档）。
+ * info/neutral 非告警色走基础类灰档）。类名拼装/渲染统一走 components/infraDot + StatusDot。
  */
-function connectivityDotClass(status: string) {
+function connectivityDotTone(status: string): string {
   const tone = connectivityTone(status);
-  const dot = tone === 'success' ? 'ok' : tone === 'warning' ? 'warn' : tone === 'error' ? 'err' : '';
-  return `infra-dot${dot ? ` infra-dot-${dot}` : ''}`;
+  return tone === 'success' ? 'ok' : tone === 'warning' ? 'warn' : tone === 'error' ? 'err' : '';
 }
 
-function safeEndpointSummary(value: string | null) {
-  if (!value) {
-    return '-';
-  }
-  const schemeEnd = value.indexOf('://');
-  if (schemeEnd >= 0) {
-    const authority = value.slice(schemeEnd + 3).split(/[/?#]/, 1)[0];
-    if (authority.includes('@')) {
-      return MASKED_SECRET;
-    }
-  }
-  return value;
-}
 
 function maskedDetailValue(record: InfrastructureConnectionVO, field: string, value: string) {
   if (
@@ -222,7 +218,6 @@ const TABLE_PREFS_STORAGE_KEY = 'infra.conn.tablePrefs.v2';
 // URL 显式意图 > 本机偏好 > 默认。
 const CONNECTION_PAGE_SIZE_STORAGE_KEY = 'infra.conn.pageSize.v1';
 const CONNECTION_PAGE_SIZE_OPTIONS = [100, 200, 500, 1000] as const;
-const CONNECTION_DEFAULT_PAGE_SIZE = 100;
 
 /* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = parseConnectionUrlQuery
    认的键——筛选白名单 CONNECTION_URL_FIELDS 的参数名 + 关键词 c-q。from 是首跳来源条
@@ -248,16 +243,6 @@ const readInitialPageSize = (): number => {
     }
   }
   return readPersistedPageSize();
-};
-
-/** 筛选重建 URL 后补回页长参数（非默认才写，保持 URL 干净；对齐资源中心约定）。 */
-const withPageSizeParam = (search: string, size: number): string => {
-  if (size === CONNECTION_DEFAULT_PAGE_SIZE) {
-    return search;
-  }
-  const params = new URLSearchParams(search);
-  params.set('size', String(size));
-  return params.toString();
 };
 
 // queryFingerprint / distributionSegments / createExportRequestId 已下沉至
@@ -559,17 +544,8 @@ export default function ConnectionsPage() {
     () => computeMatchedRows(records, searchCols, searchGetText, searchAppliedKw),
     [records, searchCols, searchGetText, searchAppliedKw],
   );
-  const { rows: searchCappedRows, capped: searchCapped } = useMemo(
-    () => capMatched(searchHitRows, 300),
-    [searchHitRows],
-  );
-  const searchHitIds = useMemo(
-    () => new Set(searchCappedRows.map(r => (r as unknown as { connectionId: string }).connectionId)),
-    [searchCappedRows],
-  );
   // 二百四十四批·校准：与资源中心同契约——searchOpen 门控（关闭即退出搜索态）
   const searchActive = searchOpen && isSearching(searchAppliedKw);
-  const visibleSource = searchActive && searchOnlyMatches ? searchCappedRows : records;
   // 二百四十四批裁决：本页不接表底聚合条——列注册表无数值列（行数由分页器表达，
   // 聚合口径已由标题行 KPI summarizeConnections 承担），硬接只会产出零信息噪音行。
   /* 二百四十四批（G 批）：自动刷新——tick 保当前 query/页码静默重拉；
@@ -583,34 +559,23 @@ export default function ConnectionsPage() {
   /* 二百四十四批（I3 尾巴）：命中游标（es HitNav 对位）——hitIdx 1-based，
      0=尚未导航；Enter=下一处/Shift+Enter=上一处；收缩钳制同资源中心 */
   const [hitIdx, setHitIdx] = useState(0);
-  const hitCount = searchActive ? searchCappedRows.length : 0;
-  useEffect(() => {
-    setHitIdx((current) => (current > hitCount ? hitCount : current));
-  }, [hitCount]);
-  const hitCurrentRow = searchActive && hitIdx >= 1 ? searchCappedRows[hitIdx - 1] : undefined;
-  // 窗口化定位：本页滚动容器是 .ant-table-content（表体高度走 CSS flex 链）
-  const scrollHitRowIntoView = useCallback((idx: number) => {
-    const row = searchCappedRows[idx - 1];
-    if (!row) return;
-    const visibleIdx = searchOnlyMatches ? idx - 1 : visibleSource.indexOf(row);
-    if (visibleIdx < 0) return;
-    const body = document.querySelector<HTMLElement>('.connection-table-region .ant-table-content');
-    if (!body) return;
-    const rowH = effectiveRowHeight || 87;
-    body.scrollTop = Math.max(0, rowH * visibleIdx - body.clientHeight / 3);
-  }, [searchCappedRows, searchOnlyMatches, visibleSource, effectiveRowHeight]);
-  const goToHit = useCallback((idx: number) => {
-    setHitIdx(idx);
-    scrollHitRowIntoView(idx);
-  }, [scrollHitRowIntoView]);
-  const onHitPrev = useCallback(
-    () => goToHit(prevCursor(Math.max(hitIdx, 1), hitCount)),
-    [goToHit, hitIdx, hitCount],
-  );
-  const onHitNext = useCallback(
-    () => goToHit(nextCursor(hitIdx, hitCount)),
-    [goToHit, hitIdx, hitCount],
-  );
+  /* 2026-12-02 合并重复实现：命中导航（封顶/id 集/收缩钳制/滚动定位/前后跳）
+     收进 features/table-align/useHitNavigation（与资源中心同一份）。 */
+  const {
+    visibleRows: visibleSource,
+    capped: searchCapped, hitIds: searchHitIds,
+    hitCurrentRow, onHitPrev, onHitNext,
+  } = useHitNavigation({
+    hitRows: searchHitRows,
+    allRows: records,
+    searchActive,
+    onlyMatches: searchOnlyMatches,
+    rowKeyOf: (r) => r.connectionId,
+    scrollSelector: '.connection-table-region .ant-table-content',
+    rowHeight: effectiveRowHeight || 87,
+    hitIdx,
+    setHitIdx,
+  });
   /*
    * DBX 一键导入配置（2026-11-24）：全部去重后的连接导出成 DBX 原生可直导的 JSON。
    * 文件不含密码、生产连接只读；跳过项由后端给理由，这里只报「导出 N / 跳过 M」。
@@ -625,16 +590,8 @@ export default function ConnectionsPage() {
       const result = scope === 'all'
         ? await downloadDbxConfigAuthorized()
         : await downloadDbxConfig(undefined, { scope: 'non-production' });
-      const url = URL.createObjectURL(result.blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = result.filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      // 30s 再撤销：1s 撤销在慢内核/无头 Chromium 下会把「仍在写盘」的下载取消
-      // （CDP 实测 state=canceled, receivedBytes 已满但文件没落地）。对象 URL 泄漏 30s 可接受。
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      // 2026-12-02 落盘单源：撤销延后 30s 的纪律已收进 saveBlob（慢内核不取消下载）。
+      saveBlob(result.filename, result.blob);
       const scopeNote = result.scope === 'non-production'
         ? `（仅测试域；省略 ${result.omittedProduction} 条生产/未标环境连接）`
         : '';
@@ -669,7 +626,7 @@ export default function ConnectionsPage() {
   const exportTable = useCallback((fmt: 'csv' | 'json' | 'md' | 'xlsx') => {
     const head = ['connectionId', ...searchCols];
     const rows = visibleSource.map(r => head.map((col) => searchGetText(r, col)));
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = exportDateStamp();
     if (fmt === 'csv') downloadText(`connections-${stamp}.csv`, toCsv(head, rows), 'text/csv', { bom: true });
     else if (fmt === 'json') downloadText(`connections-${stamp}.json`, toJson(head, rows), 'application/json');
     else if (fmt === 'md') downloadText(`connections-${stamp}.md`, toMarkdown(head, rows), 'text/markdown');
@@ -677,7 +634,7 @@ export default function ConnectionsPage() {
       { name: 'connections', head, rows },
       // 二百四十四批（H 批）：meta 页对位 es ResultTable 双页口径——文件自述来源可审计
       { name: 'meta', head: ['key', 'value'], rows: [
-        ['导出时间', new Date().toISOString()],
+        ['导出时间', formatEpochMillis(Date.now())],
         ['页面', '连接中心'],
         ['关键词', query.keyword ?? ''],
         ['只看命中行', searchActive && searchOnlyMatches ? '是' : '否'],
@@ -884,7 +841,9 @@ export default function ConnectionsPage() {
     const nextSnapshotVersion = result.snapshotVersion || '';
     const previousSelection = selectionRef.current;
     cacheExpiresAtRef.current = result.cacheExpiresAt;
-    setRecords(result.records);
+    // 2.0.426 容错：宿主/中间层偶发返回不完整负载（records 缺键）时页面不应整片白屏——
+    // 前端按空页呈现并在 warnings 里保留服务端原话，比 Suspense 崩到根更诚实。
+    setRecords(Array.isArray(result.records) ? result.records : []);
     if (result.options) {
       setOptions(result.options);
     }
@@ -1199,29 +1158,12 @@ export default function ConnectionsPage() {
   // 2026-09-04 记忆性审计#1：KeepAlive 下两页 handler 常驻，hidden 页必须让出
   // 快捷键，否则 Ctrl+K 两页 paletteOpen 同翻转、隐藏页面板叠在当前页上
   const [paletteOpen, setPaletteOpen] = useState(false);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
-        const root = document.querySelector('.infrastructure-connections-page');
-        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-      }
-      /* 二百三十八批 I3：Ctrl+F 唤起结果内查找（hidden 页让出，同 Ctrl+K 守卫） */
-      if ((event.metaKey || event.ctrlKey) && (event.key === 'f' || event.key === 'F')) {
-        const root = document.querySelector('.infrastructure-connections-page');
-        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
-          return;
-        }
-        event.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  // 2026-12-03 收编：⌘K 命令面板 / Ctrl+F 结果内查找的接线与 KeepAlive 隐藏页
+  // 让出统一走 usePageHotkeys（此前四处各写一份同款 window keydown）。
+  usePageHotkeys('.infrastructure-connections-page', [
+    { key: 'k', onTrigger: () => setPaletteOpen((open) => !open) },
+    { key: 'f', onTrigger: () => setSearchOpen(true) },
+  ]);
   const runPaletteCommand = useCallback((command: PaletteCommand) => {
     if (command.kind === 'filter-health') {
       replaceQuery({ ...query, healthStates: ['DEGRADED', 'BLOCKED'] } as InfrastructureConnectionQuery);
@@ -1299,12 +1241,10 @@ export default function ConnectionsPage() {
   // Plan2-C4：常用视图——加载/应用/保存/删除四段编排搬进 useConnectionSavedViews。
   // 它只从本页拿两样东西：当前 query 与 replaceQuery（筛选单一入口），其余自管；
   // 「原始 urlFragment 缓存」「失败必须回响」「空名不可存」三条语义随之搬走。
-  // 2026-11-19 R36：反馈实现收口 notify——模块级常量（notify 引用恒定），hook 的
-  // useCallback 依赖它也不会每帧重建；error 落 warning 档（tone 无 error，R23a 先例）。
-  const savedViewFeedback = useMemo<SavedViewsFeedback>(() => ({
-    success: (text) => notify(text, { tone: 'success' }),
-    error: (text) => notify(text, { tone: 'warning' }),
-  }), []);
+  // 2026-12-02：反馈构造收口 features/savedViewsFeedback（与资源中心同一份）。
+  const savedViewFeedback = useMemo<SavedViewsFeedback>(
+    () => savedViewNotifier(notify), [],
+  );
   const {
     savedViews,
     savedViewName,
@@ -1368,6 +1308,11 @@ export default function ConnectionsPage() {
       freezeN: next.freezeN,
     }));
   }, []);
+  /* 2026-12-02 合并重复实现：三个列偏好动作收进 features/table-align/useColumnPrefs。 */
+  const { moveColumnOrder, toggleColumnVisibility, setFreezeN, resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs } = useColumnPrefs(
+    DEFAULT_COLUMNS, tablePrefs, applyTablePrefs, () => mergeColumnPrefs(null),
+  );
+
 
   // 2026-11-19 CMP R6-UI（ES 法则 7 的救急出口）：应用列布局 preset——readPreset 读
   // 快照 → applyPreset 对列注册表 DEFAULT_COLUMNS 做失效列过滤/宽序冻归一（防陈旧
@@ -1384,16 +1329,6 @@ export default function ConnectionsPage() {
     // 反馈放在页面注入的回调里（ConnectionListControls 是哑组件，不接 notify 语义）。
     notify(`已应用布局 ${name}`, { tone: 'success' });
   }, [applyTablePrefs]);
-
-  const applyTableDensity = useCallback((density: Density) => {
-    applyTablePrefs({ ...tablePrefs, density });
-  }, [applyTablePrefs, tablePrefs]);
-
-  // 列宽恢复默认（2026-09-06）：只清 widths 载荷（回注册表默认宽），保留列显隐/密度
-  // ——「重置列」是全量回默认，二者语义分开；widths 为空时按钮不渲染（无东西可恢复）。
-  const resetColumnWidths = useCallback(() => {
-    applyTablePrefs({ ...tablePrefs, widths: undefined });
-  }, [applyTablePrefs, tablePrefs]);
 
   // 列宽拖拽记忆（2026-09-06）：拖拽跟随由表头 mousedown 驱动（右缘热区判定，
   // 防 sorter 列点击误触）。实时跟随走直改 colgroup col 宽（零 React 重渲），
@@ -1454,46 +1389,13 @@ export default function ConnectionsPage() {
     applyTablePrefs({ ...tablePrefs, widths: merged });
   }, [applyTablePrefs, tablePrefs]);
 
-  const toggleColumnVisibility = useCallback((visibleKeys: string[]) => {
-    const visible = new Set(visibleKeys);
-    applyTablePrefs({
-      density: tablePrefs.density,
-      columns: DEFAULT_COLUMNS.map((column) => ({
-        ...column,
-        // 冻结列（环境/连接名）不可隐藏：sticky 定位依赖列存在，也是行身份的最小集。
-        visible: column.fixed === 'left' ? true : visible.has(column.key),
-      })),
-    });
-  }, [applyTablePrefs, tablePrefs.density]);
-
-  const resetTablePrefs = useCallback(() => {
-    applyTablePrefs(mergeColumnPrefs(null));
-  }, [applyTablePrefs]);
-
   const visibleColumnKeys = useMemo(
     () => visibleColumns(tablePrefs).map((column) => column.key),
     [tablePrefs],
   );
   /* 二百四十四批（E 批）：列头右键菜单——列管理组（复制列名/隐藏/置首/移位/冻结）。
-     列序走 prefs.order（reorderArr 消费），冻结走 freezeN（连接名列恒冻结=行身份）。 */
+     列序走 prefs.order（useColumnPrefs 消费），冻结走 freezeN（连接名列恒冻结=行身份）。 */
   const [colMenu, setColMenu] = useState<{ x: number; y: number; colKey: string } | null>(null);
-  const moveColumnOrder = useCallback((key: string, mode: 'first' | 'prev' | 'next') => {
-    const ordered = applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key);
-    const idx = ordered.indexOf(key);
-    if (idx < 0) return;
-    const target = mode === 'first' ? ordered.find((k) => k !== key)
-      : mode === 'prev' ? ordered[idx - 1]
-        : ordered[idx + 1];
-    if (!target) return; // 已在边界
-    const place = mode === 'next' ? 'after' as const : 'before' as const;
-    const next = reorderArr(ordered, key, target, place);
-    if (next === ordered) return;
-    applyTablePrefs({ ...tablePrefs, order: next });
-  }, [applyTablePrefs, tablePrefs]);
-  const setFreezeN = useCallback((n: number) => {
-    applyTablePrefs({ ...tablePrefs, freezeN: n });
-  }, [applyTablePrefs, tablePrefs]);
-
   const resetFilters = useCallback(() => {
     replaceQuery({});
   }, [replaceQuery]);
@@ -2361,53 +2263,32 @@ export default function ConnectionsPage() {
     value: string | null | undefined,
     label: string,
   ) => {
-    const normalized = value?.trim();
-    if (!normalized || normalized === '-' || normalized === MASKED_SECRET) {
-      notify(`${label} 暂无可复制的安全值`, { tone: 'warning' });
-      return;
-    }
-    const outcome = await copyWithManualFallback(normalized, label);
-    if (outcome !== 'manual') {
-      // 213 批审计#12：与资源中心同款——toast 带内容摘要，execCommand 假成功当场可核对；
-      // 216 批 copiedToastText 统一出口：unverified 追加「再次点击开手动复制窗」自救指引
-      notify(copiedToastText(label, normalized, outcome), { tone: 'success' });
-    }
+    // 2026-12-02 复制回执单源：空值/掩码守卫、内容摘要、unverified 自救全在 copyWithToast，
+    // 这里不再手写（MASKED_SECRET='••••••••' 已被单源拦截）。
+    await copyWithToast(value, label);
   }, []);
 
   /* 二百四十四批（E 批）：列头菜单项（列管理组）——置首/移位消费 reorderArr（prefs.order），
      冻结消费 freezeN（连接名列恒冻结），隐藏复用列设置的单列负向 */
-  const columnMenuItems = useCallback((colKey: string) => {
-    const def = DEFAULT_COLUMNS.find((c) => c.key === colKey);
-    const ordered = applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key);
-    const idx = ordered.indexOf(colKey);
-    const renderedIdx = visibleColumnKeys.indexOf(colKey);
-    const freezeCount = Math.max(tablePrefs.freezeN ?? 0, 1);
-    const items: { key: string; label: string; disabled?: boolean; onClick: () => void }[] = [
-      { key: 'copy-title', label: '复制列名', onClick: () => void copySafeDetailValue(def?.title ?? colKey, '列名') },
-    ];
-    const isVisible = renderedIdx >= 0;
-    if (isVisible && !def?.fixed) {
-      items.push({
-        key: 'hide',
-        label: '隐藏此列',
-        onClick: () => toggleColumnVisibility(visibleColumnKeys.filter((k) => k !== colKey)),
-      });
-    }
-    if (isVisible) {
-      items.push(
-        { key: 'first', label: '此列置首', disabled: idx <= 0, onClick: () => moveColumnOrder(colKey, 'first') },
-        { key: 'prev', label: '左移一列', disabled: idx <= 0, onClick: () => moveColumnOrder(colKey, 'prev') },
-        { key: 'next', label: '右移一列', disabled: idx >= ordered.length - 1, onClick: () => moveColumnOrder(colKey, 'next') },
-      );
-    }
-    if (isVisible && renderedIdx + 1 > freezeCount) {
-      items.push({ key: 'freeze', label: '冻结到此列', onClick: () => setFreezeN(renderedIdx + 1) });
-    }
-    if ((tablePrefs.freezeN ?? 0) > 0) {
-      items.push({ key: 'unfreeze', label: '取消冻结', onClick: () => setFreezeN(0) });
-    }
-    return items;
-  }, [tablePrefs, visibleColumnKeys, moveColumnOrder, setFreezeN, toggleColumnVisibility, copySafeDetailValue]);
+  /* 2026-12-02 合并重复实现：菜单项构造收进 features/table-align/columnMenu（与资源中心同一份）。 */
+  const columnMenuItems = useCallback((colKey: string) => buildColumnMenuItems(
+    colKey,
+    {
+      def: DEFAULT_COLUMNS.find((c) => c.key === colKey),
+      orderedKeys: applyColumnOrder(tablePrefs.columns, tablePrefs.order).map((c) => c.key),
+      renderedIndex: visibleColumnKeys.indexOf(colKey),
+      freezeN: tablePrefs.freezeN ?? 0,
+    },
+    {
+      copyTitle: () => void copySafeDetailValue(
+        DEFAULT_COLUMNS.find((c) => c.key === colKey)?.title ?? colKey, '列名',
+      ),
+      hide: () => toggleColumnVisibility(visibleColumnKeys.filter((k) => k !== colKey)),
+      move: (dir) => moveColumnOrder(colKey, dir),
+      freeze: (n) => setFreezeN(n),
+      unfreeze: () => setFreezeN(0),
+    },
+  ), [tablePrefs, visibleColumnKeys, moveColumnOrder, setFreezeN, toggleColumnVisibility, copySafeDetailValue]);
 
   /* 二百四十四批（I3 键盘语义对位，es useRowNav/RT onGridKeydown）：↑↓/Home/End
      行焦点移动+Ctrl+C 复制焦点行+Esc 清勾选——W22 随 renderWindow 一起下沉到
@@ -2439,15 +2320,10 @@ export default function ConnectionsPage() {
       <div className="connection-detail-copy">
         <Typography.Text className={numericValue ? 'connection-detail-number' : undefined}>{mono ? <code>{rendered}</code> : rendered}</Typography.Text>
         {copyable ? (
-          <Tooltip title={`复制${label}`}>
-            <Button
-              aria-label={`复制${label}`}
-              icon={<CopyOutlined />}
-              size="small"
-              type="text"
-              onClick={() => void copySafeDetailValue(rendered, label)}
-            />
-          </Tooltip>
+          <CopyButton
+            label={`复制${label}`}
+            onCopy={() => void copySafeDetailValue(rendered, label)}
+          />
         ) : null}
       </div>
     );
@@ -2459,16 +2335,8 @@ export default function ConnectionsPage() {
   // 来自 connectionTablePrefs 的列定义（可见性/宽度/冻结列的单一事实源）。Group/安全
   // 端点/账号/权限/权限证明列退役（信息保留在抽屉）；操作列不再 fixed（列序保障可达性）。
   // 窄档响应式列集（≤600）：Provider/产品列会把身份列挤出视口——隐藏两列并把
-  // 信息并入名称行第二行；桌面列集与用户列序偏好不变。
-  const [compactLayout, setCompactLayout] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 600px)').matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 600px)');
-    const onChange = () => setCompactLayout(media.matches);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, []);
+  // 信息并入名称行第二行；桌面列集与用户列序偏好不变。断点订阅走共享 useMediaQuery。
+  const compactLayout = useMediaQuery('(max-width: 600px)');
 
   // 列渲染器集合：整段下沉到 features/connections/connectionColumnRenderers.tsx（407 行 -> 一处调用）。
   // 13 个闭包依赖换成显式参数；三条界面契约（健康即沉默 / 行内动作阻断冒泡 / 不可用要说明原因）
@@ -2692,17 +2560,16 @@ export default function ConnectionsPage() {
   const drawerPrimaryAction = selected ? (
             preferredSelectedCopyFormat ? (
             <div className="connection-detail-primary-action">
-              <PermissionButton
+              <CopyButton
+                label="复制首选客户端配置"
                 permission="infra:connection:config"
-                aria-label="复制首选客户端配置"
                 type="primary"
-                icon={<CopyOutlined />}
+                size="middle"
                 loading={secretActionKey === `copy:${selected.connectionId}:${preferredSelectedCopyFormat}`}
                 disabled={Boolean(secretActionKey) || snapshotExpired}
-                onClick={() => void copySecret(selected, preferredSelectedCopyFormat)}
-              >
-                {copyLabel(preferredSelectedCopyFormat)}
-              </PermissionButton>
+                onCopy={() => void copySecret(selected, preferredSelectedCopyFormat)}
+                text={copyLabel(preferredSelectedCopyFormat)}
+              />
             </div>
           ) : (
             <Alert
@@ -2759,12 +2626,12 @@ export default function ConnectionsPage() {
             <div><dt>配置格式</dt><dd>{renderSafeDetailValue(selected.configFormat, '配置格式')}</dd></div>
           </dl>
           {selected.allowedActions.includes('COPY_NACOS_COORDINATES') ? (
-            <Button
-              icon={<CopyOutlined />}
-              onClick={() => void copySafeCoordinates([selected])}
-            >
-              复制 Nacos 安全坐标
-            </Button>
+            <CopyButton
+              label="复制 Nacos 安全坐标"
+              size="middle"
+              onCopy={() => void copySafeCoordinates([selected])}
+              text="复制 Nacos 安全坐标"
+            />
           ) : null}
         </div>
       ),
@@ -2816,7 +2683,6 @@ export default function ConnectionsPage() {
                             opacity .55）。档位定义在 detail-drawer.css 的 secret-row 区。 */}
                         <Typography.Text
                           code
-                          copyable={false}
                           className={revealed[field] ? 'infrastructure-secret-plain' : 'infrastructure-secret-masked'}
                         >
                           {revealed[field] ? revealed[field].value : MASKED_SECRET}
@@ -2856,17 +2722,15 @@ export default function ConnectionsPage() {
               <Space size={[8, 8]} wrap>
                 {copyFormats.map((format) => (
                   canCopy(selected, format) ? (
-                    <PermissionButton
-                      permission="infra:connection:config"
-                      size="small"
-                      icon={<CopyOutlined />}
+                    <CopyButton
                       key={format}
+                      label={copyLabel(format)}
+                      permission="infra:connection:config"
                       loading={secretActionKey === `copy:${selected.connectionId}:${format}`}
                       disabled={Boolean(secretActionKey) || snapshotExpired || !canCopy(selected, format)}
-                      onClick={() => void copySecret(selected, format)}
-                    >
-                      {copyLabel(format)}
-                    </PermissionButton>
+                      onCopy={() => void copySecret(selected, format)}
+                      text={copyLabel(format)}
+                    />
                   ) : null
                 ))}
               </Space>
@@ -3107,8 +2971,8 @@ export default function ConnectionsPage() {
                   >
                     <div className="connection-verification-history-item-heading">
                       <SemanticTag tone={connectivityTone(record.connectivityStatus)}>
-                        {/* 色盲冗余色标（见 connectivityDotClass 注释）；aria-hidden：读屏走标签文字 */}
-                        <i className={connectivityDotClass(record.connectivityStatus)} aria-hidden="true" />
+                        {/* 色盲冗余色标（见 connectivityDotTone 注释）；aria-hidden：读屏走标签文字 */}
+                        <StatusDot tone={connectivityDotTone(record.connectivityStatus)} />
                         {connectionConnectivityLabel(record.connectivityStatus)}
                       </SemanticTag>
                       <Typography.Text type="secondary">
@@ -3136,27 +3000,24 @@ export default function ConnectionsPage() {
                     （同 MCP callsMini 判例）。≤10 条时计数出口没意义，但 280px 上限仍会
                     裁掉约第 3 条以后的内容——出口保留，只换文案。展开态跨会话记忆
                     （见 state 声明处注释）。
-                    波15 W-B4：出口钮换范式 B（ResourceDistributionDrawers 矩阵行基准）——
-                    antd Button text/small + 双向 title。mcp-link-button 是 MCP 页主色的
-                    跨域借用，退役；「收起（只列前 10 条）」的括注进 title，文案归一
-                    「显示全部 N 条 / 收起」「展开（不限高）/ 收起」。 */}
-                <Button
-                  type="text"
-                  size="small"
-                  aria-expanded={historyExpanded}
+                    2026-12-03 再收编：改用唯一的 ShowMoreRow（inline）——此前这里是
+                    antd Button text/small 的第三种形态；「收起（只列前 10 条）」的括注
+                    进 title，文案归一「显示全部 N 条 / 收起」「展开（不限高）/ 收起」。 */}
+                <ShowMoreRow
+                  inline
+                  ariaExpanded={historyExpanded}
                   title={historyExpanded
                     ? '收起，恢复只列前 10 条（280px 内滚）'
                     : (verificationHistory.records.length > 10
                       ? `展开全部 ${verificationHistory.records.length} 条记录，高度不限`
                       : '展开，解除 280px 高度上限')}
                   onClick={toggleHistoryExpanded}
-                >
-                  {historyExpanded
+                  label={historyExpanded
                     ? '收起'
                     : (verificationHistory.records.length > 10
                       ? `显示全部 ${verificationHistory.records.length} 条`
                       : '展开（不限高）')}
-                </Button>
+                />
               </div>
             ) : null}
           </section>

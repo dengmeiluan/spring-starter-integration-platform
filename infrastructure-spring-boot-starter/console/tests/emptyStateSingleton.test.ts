@@ -39,3 +39,17 @@ test('全站空态只经 EmptyState（不再直引 antd Empty）', () => {
   }
   assert.deepEqual(offenders, [], `仍有 antd Empty 直引：${offenders.join(', ')}`);
 });
+
+test('空态不许再用 Alert「暂无…」形态（第二套空态；2026-12-02 配置四面板收编后钉死）', () => {
+  // 判据：Alert 的 message 以「暂无」开头（字面量或模板串）即为空态自绘，
+  // 应改用 EmptyState（compact 档给抽屉/面板）。「不支持/未配置」等能力缺失
+  // 是 info 提示不是空态，不在本规则内。
+  const offenders: string[] = [];
+  for (const file of walk(SRC.pathname.replace(/^\/([A-Za-z]:)/, '$1'))) {
+    const src = stripComments(readFileSync(file, 'utf8'));
+    if (/message=(?:"暂无|\{`暂无)/.test(src)) {
+      offenders.push(file.split(/[\\/]/).pop() ?? file);
+    }
+  }
+  assert.deepEqual(offenders, [], `Alert 式空态回潮（改用 EmptyState）：${offenders.join(', ')}`);
+});

@@ -96,7 +96,7 @@ test('抽屉②：三态诚实——null「反查不可得」先于空态「确�
   assert.ok(drawer.indexOf('同源坐标下没有资源行') > unavailableAt, '空态判定必须在 null 态之后（null 时 resources 恒空，先判空会把降级冒充成空态）');
   assert.match(drawer, /title=\{kind === 'resources' \? '同源资源未加载' : '同源配置未加载'\}/, '失败态缺独立文案（失败 ≠ 空列表）');
   assert.ok(drawer.includes('已不在当前快照'), '失败态必须提到「连接不在快照」的可能（400 语义：快照轮转后旧 id 失效）');
-  assert.match(drawer, /onClick=\{\(\) => void load\(\)\}>重试<\/Button>/, '失败态必须带重试入口');
+  assert.match(drawer, /onRetry=\{\(\) => void load\(\)\}/, '失败态必须带重试入口（2026-12-02 收敛到 LoadFailureAlert 的 onRetry）');
 });
 
 test('抽屉③：口径一句话——「同源坐标反查…非内容级引用分析」必须随数据展示', () => {

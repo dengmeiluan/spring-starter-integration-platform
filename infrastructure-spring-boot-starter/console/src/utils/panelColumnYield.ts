@@ -32,6 +32,14 @@ export function yieldedPanelWidths(options: {
   let changed = false;
   yielded.forEach((column, i) => {
     const rounded = Math.min(max, Math.max(min, Math.round(column.width)));
+    /* 2026-12-03：让位算法对所有列套用了全局最小宽，会把宿主刻意的窄列被动抬高
+       （来源表 56/48 的优先级/计数列，按一次 → 就变 60——无关列漂移）。
+       目标列（index）与其右邻（index+1，唯一让位方）之外的列，原宽本就低于 min
+       且结果恰为 min 时，视为「未变化」不写回。 */
+    const untouched = i !== index && i !== index + 1;
+    if (untouched && columns[i].width < min && rounded === min) {
+      return;
+    }
     if (rounded !== Math.round(columns[i].width)) {
       next[column.key] = rounded;
       changed = true;

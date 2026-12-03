@@ -17,7 +17,9 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP = Number(process.env.CDP_PORT || 9333);
-const PORT = Number(process.env.PREVIEW_PORT || 8875);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort(8875);
 const APP = `http://127.0.0.1:${PORT}`;
 const CHROME = process.env.CHROME_PATH
   || 'C:/Program Files/Google/Chrome/Application/chrome.exe';

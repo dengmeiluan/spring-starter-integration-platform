@@ -98,41 +98,45 @@ test('W6 批1·双击复位：三处手柄双击回默认宽（与键盘 Home �
     assert.ok(page.includes(onDbl), `手柄没有双击复位（缺 ${onDbl}）`);
     void home;
   }
-  // Home 键复位走同一 setter：键盘路径与鼠标双击是同一语义，不许两套默认值
+  // Home 键复位走同一 setter：键盘路径与鼠标双击是同一语义，不许两套默认值。
+  // 2026-12-02：宽度机关收进 usePanelSplitWidth（单一实现），Home 复位=钩子的
+  // defaultWidth 入参；断言改读钩子调用切片。
   for (const handler of ['onOverviewSplitKeyDown', 'onClientsSplitKeyDown', 'onSurfaceSplitKeyDown']) {
-    const at = page.indexOf(`const ${handler} = useCallback`);
+    const at = page.indexOf(`onHandleKeyDown: ${handler}`);
     assert.ok(at > 0, `缺键盘处理函数 ${handler}`);
-    const slice = page.slice(at, at + 900);
-    // 2026-11-27 键盘统一 handleResizeKeydown：Home 复位走 defaultWidth。
+    const slice = page.slice(at, at + 600);
     assert.match(slice, /defaultWidth: [A-Z_]+_DEFAULT_WIDTH,/, `${handler} 缺 Home 复位`);
   }
 });
 
 test('W6 批1·键盘调宽：←/→ ±16、Shift ±48，方向与检查器手柄一致（← = 右栏加宽）', () => {
   for (const handler of ['onOverviewSplitKeyDown', 'onClientsSplitKeyDown', 'onSurfaceSplitKeyDown']) {
-    const at = page.indexOf(`const ${handler} = useCallback`);
-    const slice = page.slice(at, at + 1100);
+    const at = page.indexOf(`onHandleKeyDown: ${handler}`);
+    assert.ok(at > 0, `缺键盘处理函数 ${handler}`);
+    const slice = page.slice(at, at + 900);
     assert.ok(page.includes(`onKeyDown={${handler}}`), `手柄没有绑键盘处理 ${handler}`);
-    // 2026-11-27 键盘统一 handleResizeKeydown：步长/方向走 options。
+    // 2026-12-02：步长/方向经 usePanelSplitWidth 入参传给 handleResizeKeydown（单一实现）。
     assert.match(slice, /step: 16,\s*shiftStep: 48,/, `${handler} 缺键盘步长（±16 / Shift ±48）`);
     // 右栏宽手柄：← 是加宽（leftDelta +1）——「箭头 = 手柄几何移动」的既有惯例，防被改反
-    assert.match(slice, /leftDelta: 1,/, `${handler} 键盘方向被改反`);
+    assert.match(slice, /leftDelta: 1/, `${handler} 键盘方向被改反`);
   }
 });
 
 test('W6 批1·拖拽路径：mousedown 起算 + min/max 钳制（右栏手柄向左拖 = 加宽）', () => {
   for (const starter of ['startOverviewSplitResize', 'startClientsSplitResize', 'startSurfaceSplitResize']) {
-    const at = page.indexOf(`const ${starter} = useCallback`);
+    const at = page.indexOf(`startResize: ${starter}`);
     assert.ok(at > 0, `缺拖拽处理器 ${starter}`);
     const slice = page.slice(at, at + 900);
-    // 2026-11-27 拖拽循环统一到 beginDragResize：方向与边界经 options 传入。
-    // 与检查器同向：direction -1（手柄左移 x 减小 → 右栏加宽）；min/max 走本站点常量。
-    assert.match(slice, /beginDragResize\(event, \{/, `${starter} 未走统一拖拽机制`);
+    // 2026-12-02：拖拽循环收进 usePanelSplitWidth（内部仍走 beginDragResize），
+    // 方向与边界经钩子入参传入；与检查器同向 direction -1（手柄左移 → 右栏加宽）。
     assert.match(slice, /direction: -1,/, `${starter} 的拖拽方向与检查器手柄不一致`);
     assert.match(slice, /minWidth: [A-Z_]+,/, `${starter} 缺下限`);
     assert.match(slice, /maxWidth: [A-Z_]+,/, `${starter} 缺上限`);
     assert.ok(page.includes(`onMouseDown={${starter}}`), `手柄没有绑 ${starter}`);
   }
+  // 机制本体单源：beginDragResize 只在共享钩子（与其它非分栏站点）里被调用。
+  const panelHook = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
+  assert.match(panelHook, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');
 });
 
 test('W6 批1·记忆持久化：三处宽度记忆 localStorage（键名对齐 infra.mcp.* 命名空间，读回过钳制）', () => {
@@ -143,20 +147,20 @@ test('W6 批1·记忆持久化：三处宽度记忆 localStorage（键名对齐 
   ]) {
     assert.ok(page.includes(`'${key}'`), `宽度记忆键 ${key} 不在页面源码里（刷新即丢）`);
   }
-  // 读回消毒：越界载荷回落默认而不是丢弃报错（对齐 railWidth 范式）
-  for (const [state, def, min, max] of [
-    ['overviewSplitWidth', 'OVERVIEW_SPLIT_DEFAULT_WIDTH', 'OVERVIEW_SPLIT_MIN_WIDTH', 'OVERVIEW_SPLIT_MAX_WIDTH'],
-    ['clientsSplitWidth', 'CLIENTS_SPLIT_DEFAULT_WIDTH', 'CLIENTS_SPLIT_MIN_WIDTH', 'CLIENTS_SPLIT_MAX_WIDTH'],
-    ['surfaceSplitWidth', 'SURFACE_SPLIT_DEFAULT_WIDTH', 'SURFACE_SPLIT_MIN_WIDTH', 'SURFACE_SPLIT_MAX_WIDTH'],
-  ] as const) {
-    const at = page.indexOf(`const [${state}, set`);
-    assert.ok(at > 0, `缺状态 ${state}`);
-    const slice = page.slice(at, at + 500);
-    assert.match(
-      slice,
-      new RegExp(`Number\\.isFinite\\(raw\\) && raw >= ${min} && raw <= ${max} \\? Math\\.round\\(raw\\) : ${def}`),
-      `${state} 读回没有按钳制界消毒`,
-    );
+  // 读回消毒：越界载荷回落默认而不是丢弃报错（2026-12-02 起单源在 usePanelSplitWidth）。
+  const panelHook = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
+  assert.match(
+    panelHook,
+    /Number\.isFinite\(raw\) && raw >= minWidth && raw <= maxWidth \? Math\.round\(raw\) : defaultWidth/,
+    '共享钩子的读回没有按钳制界消毒',
+  );
+  // 每个面板的钩子调用必须带自己的钳制入参（越界界值不许各写一份）
+  for (const def of ['OVERVIEW_SPLIT_DEFAULT_WIDTH', 'CLIENTS_SPLIT_DEFAULT_WIDTH', 'SURFACE_SPLIT_DEFAULT_WIDTH']) {
+    const at = page.indexOf(`defaultWidth: ${def}`);
+    assert.ok(at > 0, `缺钩子调用 ${def}`);
+    const slice = page.slice(at, at + 200);
+    assert.match(slice, /minWidth: [A-Z_]+,/, `${def} 缺下限入参`);
+    assert.match(slice, /maxWidth: [A-Z_]+,/, `${def} 缺上限入参`);
   }
 });
 
@@ -167,12 +171,12 @@ test('W6 批2·模板折叠：≥3 个模板收成「N 个模板」details/summa
   // 折叠壳：details/summary（原生折叠无 JS 状态，SourcesPage 规则折叠同范式）
   assert.match(
     page,
-    /resourceTemplates\.length >= RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD \? \([\s\S]{0,400}?<details className="mcp-details">/,
+    /resourceTemplates\.length >= RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD \? \([\s\S]{0,500}?<FoldSection[\s\S]{0,200}?className="mcp-details"/,
     '≥3 个模板没有走 details 折叠',
   );
   assert.match(
     page,
-    /<summary className="mcp-details-summary">[\s\S]{0,120}?\{resourceTemplates\.length\} 个（默认收起，展开查看全部）/,
+    /className="infra-fold-text">模板：\{resourceTemplates\.length\} 个（默认收起，展开查看全部）/,
     '摘要行没有报「N 个（默认收起）」',
   );
   // 展开态保留 join(' · ') 完整串与「复制模板」钮（契约 mcpAccessPageContract 钉的复制入口不回退）

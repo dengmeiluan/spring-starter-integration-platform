@@ -54,7 +54,7 @@ test('旧包装类零残留（CSS 只留收编注记）', () => {
 
 test('PanelSkeleton 基座：antd Skeleton + status 语义 + 单一包装类（双根作用域）', () => {
   const source = read('components/console/PanelSkeleton.tsx');
-  assert.match(source, /<Skeleton active title=\{false\} paragraph=\{\{ rows \}\} \/>/, '必须用 antd Skeleton（门禁按 .ant-skeleton 判就绪）');
+  assert.match(source, /<Skeleton active title=\{(title|false)\} paragraph=\{\{ rows \}\} \/>/, '必须用 antd Skeleton（门禁按 .ant-skeleton 判就绪）');
   assert.match(source, /role="status"/, '加载占位必须带 status 角色');
   assert.match(source, /aria-label=\{ariaLabel\}/, '缺无障碍标签透传');
   assert.match(source, /console-panel-skeleton/, '缺统一包装类');

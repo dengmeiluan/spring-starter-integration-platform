@@ -44,18 +44,34 @@ export default function SemanticTag({
   tone,
   title,
   className,
+  role,
+  tabIndex,
+  onClick,
+  onKeyDown,
+  ariaLabel,
   children,
 }: {
   tone: SemanticTagTone;
   title?: string;
   /** 布局类透传（语义色仍由 tone 决定，防宿主持有调色板类）。 */
   className?: string;
+  /** 可交互徽标（如「结构漂移」可点进抽屉）：透传读屏/键盘语义，避免宿主手拼调色板类。 */
+  role?: string;
+  tabIndex?: number;
+  onClick?: React.MouseEventHandler<HTMLElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+  ariaLabel?: string;
   children: React.ReactNode;
 }) {
   return (
     <Tag
       bordered={false}
       title={title}
+      role={role}
+      tabIndex={tabIndex}
+      onClick={onClick as React.MouseEventHandler<HTMLSpanElement> | undefined}
+      onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement> | undefined}
+      aria-label={ariaLabel}
       className={`infra-semantic-tag infra-semantic-tag--${tone}${className ? ` ${className}` : ''}`}
     >
       {children}

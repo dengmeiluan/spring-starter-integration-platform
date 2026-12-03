@@ -23,6 +23,8 @@
  *   FLAT_PREVIEW_CALLS_STATUS=403|404|500 —— **只让 /keys/calls 失败**，用来评审审计面的
  *     三种失败态（无权限 / 功能未启用 / 真失败）。全站失败（FLAT_PREVIEW_FAIL）看不出
  *     审计面自己那一屏长什么样，而这一屏恰恰最容易被写成「永远点不通的重试按钮」。
+ *   FLAT_PREVIEW_PANEL_FAIL=listeners|history|audit —— **只让配置中心某个面板子接口失败**，
+ *     用来评审 LoadFailureAlert（失败条 + 重试）在抽屉/面板里的真实长相。
  *   （空态必须给出下一步动作，而不是只说「什么都没有」）
  *   （四页的加载失败/权限不可用面，否则只能在生产事故里第一次看见）。
  *
@@ -41,6 +43,7 @@ import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, fileURLToPath as toPath } from 'node:url';
+import { previewPort } from './previewPort.mjs';
 import {
   CONNECTION_MOCK,
   CONNECTION_SUGGEST_FACETS,
@@ -110,7 +113,9 @@ const freshSnapshot = (mock) => ({
 const ROOT = process.env.FLAT_PREVIEW_ROOT
   ? normalize(process.env.FLAT_PREVIEW_ROOT)
   : toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
+/* 显式参数优先于环境变量：spawn(..., ['18871']) 不许被外层残留的 FLAT_PREVIEW_PORT 覆盖。
+   端口默认值只在 previewPort.mjs 里有一份，本文件不再持有字面量。 */
+const PORT = Number(process.argv[2]) || previewPort();
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
@@ -843,6 +848,9 @@ function api(path, search, requestBody) {
   // 2026-11-20 配置历史（W18/W19 链路的预览面）：合成三条历史（递进时间戳+短 md5），
   // history-content 回当前 mock 原文（预览不等价真实历史，注释写明）。
   if (path.endsWith('/infrastructure/config-center/history')) {
+    if (process.env.FLAT_PREVIEW_PANEL_FAIL === 'history') {
+      return { __status: 500 };
+    }
     const base = Date.UTC(2026, 10, 20, 8, 0, 0);
     return {
       available: true,
@@ -872,6 +880,49 @@ function api(path, search, requestBody) {
   }
   if (path.endsWith('/infrastructure/cloud/resource-detail')) {
     // 实时卡按 available=false + hint 渲染「暂无云坐标」；预览站不编造位点数据。
+    // 例外：探针模式 FLAT_PREVIEW_CLOUD_LIVE=1（verify:live-child-table 专用）给一批
+    // 合成订阅组——用于验证「每表独立分页/筛选、首列长名软断行」。默认预览仍是诚实空态。
+    if (process.env.FLAT_PREVIEW_CLOUD_LIVE === '1') {
+      const groupNames = [
+        'onshore-broker-quotation-service',
+        'onshore-broker-quotation-snapshot',
+        'onshore-broker-quotation-history',
+        'onshore-broker-quotation-refresh',
+        'onshore-broker-quotation-archive',
+      ];
+      const subscriptions = Array.from({ length: 25 }, (_, i) => ({
+        ConsumerGroup: `${groupNames[i % groupNames.length]}-${String(i + 1).padStart(2, '0')}`,
+        IsOnline: i % 7 === 6 ? 'false' : 'true',
+        ConsumeType: 'PUSH',
+        SubString: '*',
+        ExpressionType: 'TAG',
+        ConsumerLag: String(i * 3),
+      }));
+      const partitions = Array.from({ length: 12 }, (_, i) => ({
+        TopicName: `quote-depth-${String(i).padStart(2, '0')}`,
+        Partition: String(i),
+        MinOffset: '0',
+        MaxOffset: String(1000 + i),
+        MessageCount: String(1000 + i),
+        LastUpdateTimestamp: '2026-12-01 10:00:00',
+      }));
+      return {
+        available: true,
+        // groups 视图读 body.result（pluckArray 只认 GroupList/list 等已知键），
+        // topic-detail 读 body.view——同端点两用途。
+        result: { GroupList: subscriptions.map((s) => ({ consumerGroupId: s.ConsumerGroup })) },
+        view: {
+          topicInfo: { TopicId: 'rmq-demo-topic', QueueNum: '16', MessageType: '顺序消息' },
+          subscriptions,
+          members: [
+            { ClientId: 'onshore-consumer@demo', ClientAddr: '10.0.0.8:42920', Language: 'JAVA', Version: '5.0.0' },
+          ],
+          subscribedTopics: [{ TopicName: 'quote-depth-00', Partition: '8', Offset: '1024' }],
+          partitionLag: partitions,
+          topicPartitions: partitions,
+        },
+      };
+    }
     return { available: false, hint: '预览站无云坐标（mock）' };
   }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
@@ -1243,6 +1294,9 @@ function api(path, search, requestBody) {
     };
   }
   if (path.endsWith('/config-center/listeners')) {
+    if (process.env.FLAT_PREVIEW_PANEL_FAIL === 'listeners') {
+      return { __status: 500 };
+    }
     return {
       available: true,
       namespaceId: search.get('namespaceId') || 'ns-qa-0001',
@@ -1276,8 +1330,13 @@ http.createServer(async (req, res) => {
   }
   // 2026-12-01：控制台拆到 /quotehub/infra 后 API 前缀同步；预览站同时接受
   // 旧前缀（/quotehub/api，历史门禁脚本）与新前缀（/quotehub/infra/api，当前构建）。
-  if (path.startsWith('/quotehub/api/') || path.startsWith('/quotehub/infra/api/')) {
-    const apiPath = path.replace(/^\/quotehub\/infra\/api\//, '/quotehub/api/');
+  /* 2026-12-01：构建产物用裸前缀（/infrastructure/**，vite proxy 在 dev 才生效），
+     预览站要一并接住——否则 session/列表全部落到 SPA fallback（200 + HTML），
+     页面按「无权限/空数据」渲染，截图会把它误读成产品缺陷。 */
+  if (path.startsWith('/quotehub/api/') || path.startsWith('/quotehub/infra/api/') || path.startsWith('/infrastructure/')) {
+    const apiPath = path.startsWith('/infrastructure/')
+      ? `/quotehub/api${path}`
+      : path.replace(/^\/quotehub\/infra\/api\//, '/quotehub/api/');
     // 失败态预览（FLAT_PREVIEW_FAIL=1）：让四页的加载失败面能被截图评审，
     // 而不是只在生产事故里第一次看见它。
     if (process.env.FLAT_PREVIEW_FAIL === '1') {

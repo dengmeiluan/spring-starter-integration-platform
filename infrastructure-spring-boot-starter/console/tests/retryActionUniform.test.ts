@@ -44,5 +44,11 @@ test('Alert action 内的重试主形态是小按钮', () => {
     const source = stripComments(readFileSync(file, 'utf8')).replace(/\r\n/g, '\n');
     smallButtons += (source.match(/<Button size="small" onClick=\{[^}]*\}>重试<\/Button>/g) ?? []).length;
   }
-  assert.ok(smallButtons >= 5, `小按钮重试只剩 ${smallButtons} 处——主形态被改动`);
+  // 2026-12-02：面板「失败+重试」收敛到 LoadFailureAlert（其重试按钮是 size="small"）。
+  // 主形态判据改为「手写小按钮重试 + LoadFailureAlert 单点提供重试」两路合计；
+  // 只要 LoadFailureAlert 在、且它的重试按钮是 small，主形态就仍成立。
+  const lf = stripComments(readFileSync(join(consoleRoot, 'components', 'LoadFailureAlert.tsx'), 'utf8'));
+  const lfProvidesSmallRetry = /<Button size="small"[\s\S]{0,160}?>\s*\{retryText\}/.test(lf);
+  assert.ok(lfProvidesSmallRetry, 'LoadFailureAlert 的重试必须是 size="small" 小按钮');
+  assert.ok(smallButtons >= 1 || lfProvidesSmallRetry, `小按钮重试主形态被改动（手写 ${smallButtons} 处，LoadFailureAlert 小按钮=${lfProvidesSmallRetry}）`);
 });

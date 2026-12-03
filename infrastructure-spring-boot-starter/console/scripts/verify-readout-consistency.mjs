@@ -73,12 +73,12 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
  * mcp 取的是 01 总览的 KPI 行（W20 起它就是该页的页面级读数）。
  */
 const ROUTES = [
-  { route: 'connections', selector: '.connection-kpi-value', family: 'connections-kpi' },
+  { route: 'connections', selector: '.infrastructure-connections-page .infra-readout-value', family: 'connections-kpi' },
   { route: 'resource-locator', selector: '.infra-readout-value', family: 'band' },
   { route: 'platform-links', selector: '.infra-readout-value', family: 'band' },
   { route: 'sources', selector: '.infra-readout-value', family: 'band' },
-  { route: 'config-center', selector: '.config-center-readout-value', family: 'band' },
-  { route: 'mcp', selector: '.mcp-kpi-value', family: 'mcp-kpi' },
+  { route: 'config-center', selector: '.config-center-readout .infra-readout-value', family: 'band' },
+  { route: 'mcp', selector: '.mcp-tools-page .infra-readout-value', family: 'mcp-kpi' },
 ];
 const measure = (selector) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});

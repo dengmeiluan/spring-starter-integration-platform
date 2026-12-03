@@ -11,7 +11,6 @@ import fs, { readFileSync, existsSync } from 'node:fs';
 import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INFRA_TERMS } from '../src/pages/infraTerms.ts';
-import { stripTypeScriptTypes } from 'node:module';
 import { bindSlashFocus, isEditableTarget, shouldAutoSelectKeyword } from '../src/pages/searchFocus.ts';
 import { parseSearchSyntax, SYNTAX_LABELS } from '../src/pages/searchSyntax.ts';
 import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searchBoxLogic.ts';
@@ -463,8 +462,8 @@ test('必须区分「会话失效」与「网络失败」（处置完全不同�
   const missing = [];
   for (const [label, rel] of PAGES) {
     const src = stripComments(readFileSync(join(SRC, rel), 'utf8'));
-    // 两种合法实现：共享组件，或内联文案里明确指向「回门户 / 重新进入」
-    const usesSharedComponent = /<SessionExpiredNotice[^>]*\/?>/.test(src);
+    // 两种合法实现：共享组件（会话横幅 / 权限状态结果），或内联文案里明确指向「回门户 / 重新进入」
+    const usesSharedComponent = /<SessionExpiredNotice[^>]*\/?>|<PermissionStateResult[^>]*\/?>/.test(src);
     const hasInlineGuidance = /会话已失效[\s\S]{0,40}(回|重新进入)|回到门户|从门户/.test(src);
     if (!usesSharedComponent && !hasInlineGuidance) missing.push(`${label}（${rel}）`);
   }
@@ -495,26 +494,13 @@ test('错误态验证脚本存在且能构造真实失败', () => {
 });
 }
 
-// ── 原 highlightText.test.ts ────────────────────────────
+// ── 原 highlightText.test.ts（2026-12-03 收编到 utils/highlightText） ──
 {
 /**
- * HighlightText 分词逻辑直测。node 的 TS 类型剥离（amaro）不支持 JSX、模块解析也不认
- * .tsx 扩展名，组件文件无法被直接 import——把源码截到 JSX 组件定义之前
- * （highlightSegments 纯函数段自包含、无 import），剥离类型后经 data: URL 动态加载执行。
- * 截取锚点同时是源码锁：纯函数被改名/挪到组件之后都会让本文件立刻红。
+ * 分词逻辑直测。切分纯函数住在 .ts（node --test 直测；此前放 .tsx 需要截源码 +
+ * data: URL 动态加载，收编后不再需要）。
  */
-const source = readFileSync(
-  new URL('../src/components/HighlightText.tsx', import.meta.url),
-  'utf8',
-);
-const pureSource = source.slice(0, source.indexOf('export function HighlightText'));
-assert.ok(
-  pureSource.includes('export function highlightSegments'),
-  '截取锚点失效：highlightSegments 必须导出且位于 HighlightText 组件定义之前',
-);
-const { highlightSegments } = await import(
-  `data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(pureSource))}`
-);
+const { highlightSegments } = await import('../src/utils/highlightText.ts');
 
 test('整串字面优先：snake_case 关键词连下划线整段点亮', () => {
   const segments = highlightSegments('com_filter_result_10', 'com_filter_result');

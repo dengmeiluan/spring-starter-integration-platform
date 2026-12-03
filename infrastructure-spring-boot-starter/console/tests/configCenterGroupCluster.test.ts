@@ -247,37 +247,23 @@ test('裁决：聚拢仅在默认序且未选组时生效（!listSort && !active
 
 test('组头行：组名软断行 + 条数 + aria-expanded 折叠开关（对齐 xns 组头范式）', () => {
   assert.match(page, /config-center-group-head/, '没有组头行');
-  assert.match(page, /aria-expanded=\{!collapsed\}/, '折叠开关缺 aria-expanded');
-  // 长组名与行内分组列同一断行语言（SoftBreakText 软断行，wbr 契约）
-  assert.match(
-    page,
-    /<SoftBreakText text=\{head\.group\} \/>/,
-    '组头组名没有走 SoftBreakText 软断行',
-  );
-  assert.match(page, /\{head\.count\} 条/, '组头缺条数徽标');
-  assert.match(page, /点击\$\{collapsed \? '展开' : '收起'\}该组/, '折叠开关缺动作提示');
+  // 2026-12-01 收编统一引擎：组头成为表格行（kind='head'），折叠态在行模型里。
+  assert.match(page, /aria-expanded=\{!row\.collapsed\}/, '折叠开关缺 aria-expanded');
+  assert.match(page, /<SoftBreakText text=\{row\.group\} \/>/, '组头组名没有走 SoftBreakText 软断行');
+  assert.match(page, /\{row\.count\} 条/, '组头缺条数徽标');
+  assert.match(page, /点击\$\{row\.collapsed \? '展开' : '收起'\}该组/, '折叠开关缺动作提示');
 });
 
-test('折叠接线：判定按行自己的组查（isGroupCollapsed(entry.group)），防首版 bug 回潮', () => {
-  // 首版 bug（Lead CDP 实测）：collapsed 挂在组首行才有的 head 上
-  // （head ? …includes(head.group)… : false）——非首行恒 false，折叠 5 条组只藏 1 条。
-  assert.match(
-    page,
-    /const collapsed = isGroupCollapsed\(entry\.group, collapsedGroups\);/,
-    '折叠判定没有按行自己的组查（isGroupCollapsed(entry.group, …)）',
+test('折叠接线：折叠组整组行不渲染，组头仍在（行模型派生处短路）', () => {
+  // 2026-12-01 收编统一引擎：折叠组在行模型派生处短路——组头行仍在、整组数据行
+  // 一条都不进 ccRows（与旧三分支行为等价；锚点随结构迁移，语义断言不变）。
+  assert.match(page, /isGroupCollapsed\(head\.group, collapsedGroups\)/, '折叠判定没有按组查');
+  assert.ok(
+    page.includes('if (isGroupCollapsed(head.group, collapsedGroups)) {')
+      && /continue;/.test(page.slice(page.indexOf('if (isGroupCollapsed(head.group, collapsedGroups)) {'), page.indexOf('if (isGroupCollapsed(head.group, collapsedGroups)) {') + 120)),
+    '折叠组没有短路掉数据行（整组行必须不渲染）',
   );
-  assert.doesNotMatch(page, /collapsed = head \?/, '折叠判定又挂回 head 三元式——非首行会照常渲染（首版 bug 形态）');
-  // 三分支：组首行+折叠→只渲染组头；非首行折叠→return null（整组行不渲染）；其余→行
-  assert.match(
-    page,
-    /if \(head && collapsed\) \{\s*[\r\n]+\s*return groupHead;/,
-    '折叠组的组首行没有短路成「只渲染组头」',
-  );
-  assert.match(
-    page,
-    /if \(collapsed\) \{\s*[\r\n]+\s*return null;/,
-    '折叠组的非首行没有 return null——折叠语义必须是整组行不渲染',
-  );
+  assert.match(page, /kind: 'head', group: head\.group, count: head\.count, collapsed:/, '组头行模型缺折叠态');
   assert.match(page, /toggleGroupCollapse/, '缺折叠开关函数');
 });
 
@@ -285,7 +271,7 @@ test('组头整组对比：走左栏右键菜单同一条 setGroupDiffGroup 链�
   // 入口逻辑复用 GroupDiffDrawer 既有链路（右键菜单 group-diff 项先例），不另起状态
   assert.match(
     page,
-    /setGroupDiffGroup\(head\.group\);\s*[\r\n]+\s*setGroupDiffOpen\(true\);/,
+    /setGroupDiffGroup\(row\.group\);\s*setGroupDiffOpen\(true\);/,
     '组头的整组对比没有走 setGroupDiffGroup/setGroupDiffOpen 链',
   );
   assert.match(

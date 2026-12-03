@@ -133,8 +133,10 @@ export function useTableFind<T>(opts: UseTableFindOptions<T>) {
     const { rowKey, onCursorOutOfView } = optsRef.current;
     const container = optsRef.current.containerRef.current;
     const key = rowKey(row);
+    // 行元素：antd 行(td/tr) 与自定义 div 行共用「data-find-row=行号」协议
+    // （2026-12-01：配置中心等自绘行不是 tr，用属性选择器而非标签限定）。
     const rowEl = container?.querySelector<HTMLElement>(`tr[data-row-key="${cssEscape(key)}"]`)
-      ?? container?.querySelector<HTMLElement>(`tr[data-find-row="${hitRowIdx}"]`);
+      ?? container?.querySelector<HTMLElement>(`[data-find-row="${hitRowIdx}"]`);
     if (rowEl) {
       rowEl.scrollIntoView({ block: 'center' });
       return;

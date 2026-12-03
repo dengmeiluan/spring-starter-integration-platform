@@ -209,6 +209,10 @@
   flex-wrap: wrap;
   row-gap: 2px;
 }
+/* 2026-12-02 1280 实测：凭据行溢 2px（212/214）——Space 自身不理会容器宽，且全局
+   .ant-space-item{min-width:0} 把「显示/复制」压到 64 装 66；钳 100% + 子项 auto 让它 wrap。 */
+.platform-link-secret-row, .platform-link-secret > .ant-space { max-width: 100%; }
+.platform-link-card .platform-link-secret > .ant-space .ant-space-item { min-width: auto; }
 
 /* 2.0.53：截断收缩链路——长条目名单行 ellipsis、256 字符密码软断行，都不再撑破
    minmax(360px,1fr) 卡片（min-width:0 逐层解锁 flex/Space 的自动最小宽度）。
@@ -279,7 +283,9 @@
 }
 /* 动作列：2026-11-23 密度收口——更新人/时间与动作同一行，更新人最长 150px
    单行截断（绝对时间仍在 title）。原先「时间一行 + 动作一行」让每张卡至少高 53px，
-   动作还是 hover 才出现的；目录条目不该为隐藏动作预留一整行高度。 */
+   动作还是 hover 才出现的；目录条目不该为隐藏动作预留一整行高度。
+   2026-12-02：210 → 260px——「最近由 演示用户 更新 · 1 天前」在 210 处被截成
+   「…更新 · 1…」，时间恰好丢掉，等于没给出信息（1440 实拍）。 */
 .platform-link-footer {
   display: flex;
   flex-direction: row;
@@ -287,10 +293,10 @@
   justify-content: flex-end;
   gap: 8px;
   flex: 0 0 auto;
-  max-width: 380px;
+  max-width: 440px;
 }
 .platform-link-footer > .ant-typography {
-  max-width: 210px;
+  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--infra-font-size-group);

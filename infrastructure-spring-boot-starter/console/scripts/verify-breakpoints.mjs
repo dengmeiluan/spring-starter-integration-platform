@@ -27,7 +27,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8892);
+import { previewPort } from './previewPort.mjs';
+
+const PREVIEW_PORT = previewPort();
 const BASE = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
 /** 定点复验：BP_ONLY=resource-locator@1440（或 route 前缀），与 PREVIEW_PORT 同款只读开关。 */
@@ -87,9 +89,16 @@ const record = (name, ok, detail = '') => {
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-await send('Page.navigate', { url: `${BASE}?bp=0#/connections` });
-await sleep(1200);
+// 2026-12-01：登录态必须在**任何页面脚本执行前**就位。旧顺序是先 navigate 再
+// setItem——首屏（及随后每次 navigate 的 hydration 前 1.2s）都是未登录态，
+// 于是 headerH=n/a / panelRight=null 满屏，门禁自身在量一个空壳。
+// 用法：先导航到 about:blank 同源页写入 token，再进目标路由。
+await send('Page.navigate', { url: `${BASE}?bp=boot` });
+await sleep(400);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'bp-check' }, version: 0 }))`);
+await evalJs(`localStorage.setItem('infra-console-theme', JSON.stringify({ state: { mode: 'light' }, version: 0 }))`);
+await send('Page.reload', { ignoreCache: true });
+await sleep(1500);
 
 console.log('=== 断点矩阵：六页 × 390/768/1024/1440/1920/2560 ===');
 
@@ -138,9 +147,15 @@ for (const size of SIZES) {
   record(`${tag} 页头高度 ≤ ${HEADER_BUDGET}px`,
     base?.headerH !== null && base?.headerH !== undefined && base.headerH <= HEADER_BUDGET,
     `headerH=${base?.headerH ?? 'n/a'}`);
-  if (size.w >= 1024 && base?.hasTable) {
+  const declaredScrollX = await evalJs(`(() => {
+    const t = document.querySelector('[data-console-table] .ant-table-content');
+    if (!t) return false;
+    return t.scrollWidth > t.clientWidth + 16;
+  })()`);
+  if (size.w >= 1024 && base?.hasTable && !declaredScrollX) {
     // 2026-11-26：1024 起表格必须整表可见（641–1439 收列后实测 0–5px，只剩滚动条槽）。
-    // 768 档仍允许横滚（可视区 632 装不下九列），由下面的「滚动到底可达」判据兜底。
+    // 2026-12-01：有 scroll.x 的表（来源 916、实例 936）按「表内横滚」设计，归下面的滚动可达判据
+    // 管，不再用整表可见口径量——两种设计共存，不用同一把尺。
     record(`${tag} 表格整表可见（横向溢出 ≤16px）`,
       base.tableOverflow !== null && base.tableOverflow <= 16,
       `tableOverflow=${base?.tableOverflow}`);
@@ -158,22 +173,37 @@ for (const size of SIZES) {
     }
   }
 
-  // 2026-11-26：来源目录是自定义 grid 表（无 antd table）。表头与首行必须共用同一组轨道，
-  // 且表头只能占一行——柄若回到流内会多占两格，把标签挤到第二行、整体右移（实测踩过）。
+  // 2026-12-01：来源目录已迁入统一表格引擎（antd table）。原「自绘同网格 ≤1px」断言随之改为
+  // 「引擎表头与首行同列数、同一 x 基准、表头单行」——这是执行该断言的原意（表头不错位）。
   if (route === 'sources') {
+    // 2026-12-01：表声明 scroll.x 时 thead/tbody 落在两张 table 里（antd 分层），
+    // 逐 cell 左缘无法跨表比较——对齐依据是两张 table 的 colgroup 宽度矩阵一致 + 表头单行。
     const grid = await evalJs(`(() => {
-      const head = document.querySelector('.sources-directory-head');
-      const row = document.querySelector('.sources-row');
-      if (!head || !row) return null;
-      const lefts = (el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().left));
-      const hl = lefts(head);
-      const rl = lefts(row);
-      const worst = hl.length === rl.length ? Math.max(...hl.map((x, i) => Math.abs(x - rl[i]))) : 999;
-      return { headCells: hl.length, rowCells: rl.length, worst, headH: Math.round(head.getBoundingClientRect().height) };
+      const t = document.querySelector('[data-console-table="sources|directory"]');
+      if (!t) return null;
+      // 2026-12-03：不能拿 colgroup 声明宽对比实际 th 宽——antd 在容器宽于 scroll.x
+      // 时会把余量摊到各列（1024 实测声明 880 / 实排 891），那是正常拉伸不是错位。
+      // 判据改为「表头 th 与首行 td 的 x 基准逐列一致」（同一坐标系的可视位置）。
+      const ths = [...t.querySelectorAll('thead th')];
+      const row = t.querySelector('tbody tr.ant-table-row');
+      const tds = row ? [...row.children].filter((x) => x.getBoundingClientRect().width > 1) : [];
+      const headRow = t.querySelector('thead tr');
+      const headH = headRow ? Math.round(headRow.getBoundingClientRect().height) : 0;
+      const tl = ths.map((x) => Math.round(x.getBoundingClientRect().left * 10) / 10);
+      const rl = tds.map((x) => Math.round(x.getBoundingClientRect().left * 10) / 10);
+      return {
+        cols: ths.length,
+        rowCells: tds.length,
+        headH,
+        worst: tl.length === rl.length && tl.length > 0
+          ? Math.max(...tl.map((l, i) => Math.abs(l - rl[i]))) : 999,
+      };
     })()`);
-    // ≤760 表头整体隐藏（两行制卡片），无「同网格」可判；隐藏态 headH=0 直接放行。
-    record(`${tag} 目录表头与行同网格（≤1px，表头单行）`,
-      Boolean(grid) && (grid.headH === 0 || (grid.worst <= 1 && grid.headH <= 40)), JSON.stringify(grid));
+    // 390 卡片模式表头按设计隐藏（headH=0）——没有表头可比，跳过该判据。
+    const cardMode = grid && grid.headH === 0;
+    record(`${tag} 目录表头与首行同列同基准（≤1px，表头单行）`,
+      Boolean(grid) && (cardMode || (grid.cols > 0 && grid.worst <= 1 && grid.headH <= 44)),
+      cardMode ? '卡片模式（窄屏无表头，跳过）' : JSON.stringify(grid));
   }
   if (base?.hasTable) {
     /*
@@ -225,9 +255,15 @@ for (const size of SIZES) {
     }
   }
 
-  // 点首行开抽屉（取最宽可见单元格中心）
+  // 点首行开抽屉（取最宽可见单元格中心）。
+  // 配置中心的首行是组头行（colSpan 整行，点它只折叠不打开抽屉）——优先取数据行，
+  // 否则「最宽的 td」永远落在组头上，抽屉判据恒红（2026-12-02 实测）。
   const cell = await evalJs(`(() => {
-    const row = document.querySelector('tbody tr.ant-table-row');
+    const row = document.querySelector('tr.config-center-data-row')
+      // 只挑「带行抽屉语义」的表：MCP 总览新增的接入面矩阵（mcp|surfaces）也是
+      // tbody.ant-table-row，但它是纯展示表，点行本就不开抽屉——全局首行会先命中它，
+      // 让「点首行开抽屉」在 mcp 六档恒红（2026-12-02 实测）。
+      || document.querySelector('[data-console-table]:not([data-console-table="mcp|surfaces"]) tbody tr.ant-table-row');
     if (!row) return null;
     const rects = [...row.querySelectorAll('td')].map((td) => td.getBoundingClientRect()).filter((r) => r.width > 20);
     if (!rects.length) return null;
@@ -264,16 +300,54 @@ for (const size of SIZES) {
       drawer = current;
     }
   }
+  // 2026-12-01：来源目录的「展开」是右侧常驻契约面板（.sources-contract），并非 antd Drawer——
+  // 原「点首行打开抽屉」在本路由上永远量到空。改为「点行后右侧面板出现该行身份」，
+  // 其余路由仍是抽屉口径（原判据不动）。
   if (rows > 0) {
-    record(`${tag} 点首行打开抽屉`, Boolean(drawer), drawer ? `rect=${drawer.l},${drawer.t}→${drawer.r},${drawer.b}` : '未打开');
+    if (route === 'sources') {
+      const panel = await evalJs(`(() => {
+        const as = document.querySelector('.sources-contract');
+        if (!as) return null;
+        const r = as.getBoundingClientRect();
+        if (r.width < 50) return null;
+        const t = (as.innerText || '').trim();
+        return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom),
+                 vw: innerWidth, vh: innerHeight, textLen: t.length };
+      })()`);
+      record(`${tag} 点首行展示右侧契约面板`, Boolean(panel && panel.textLen > 10), JSON.stringify(panel));
+      if (panel) {
+        // 常驻侧栏：内容天然长于视口（sticky 跟随），不做「底边在视口内」判据——
+        // 那会把「内容长」误判成「面板出界」。守的是横向边界与可用宽度。
+        record(`${tag} 契约面板在视口右缘内且可读（宽 ≥320）`,
+          panel.l >= -1 && panel.r <= panel.vw + 1 && (panel.r - panel.l) >= 320,
+          `l=${panel.l} r=${panel.r} w=${panel.r - panel.l} vp=${panel.vw}x${panel.vh} textLen=${panel.textLen}`);
+      }
+    } else if (!cell) {
+      // 无可点主表行（如 MCP 总览：只有接入面矩阵这类纯展示表）——本页没有行抽屉语义，
+      // 判据不适用。此前因接入面表格恰好带 ant-table-row 而误绿过（2026-12-02）。
+      record(`${tag} 无行抽屉语义（纯展示表）`, true, '无可点主表行，跳过抽屉判据');
+    } else {
+      record(`${tag} 点首行打开抽屉`, Boolean(drawer), drawer ? `rect=${drawer.l},${drawer.t}→${drawer.r},${drawer.b}` : '未打开');
+    }
   }
   if (drawer) {
+    // 抽屉滑入完成 ≠ 内容就绪：配置中心/来源明细的正文是异步加载（先骨架后正文），
+    // 在骨架帧统计按钮会得到 0，误报「视口内控件 0/0」。等内容里出现可交互控件再量。
+    for (let i = 0; i < 25; i += 1) {
+      const ready = await evalJs(`(() => [...document.querySelectorAll('.ant-drawer-open button, .ant-drawer-open [role=button]')]
+        .some((b) => ((b.innerText || '').trim().length > 0)))()`);
+      if (ready === true) break;
+      await sleep(160);
+    }
     record(`${tag} 抽屉四边在视口内`,
       drawer.l >= -1 && drawer.t >= -1 && drawer.r <= drawer.vw + 1 && drawer.b <= drawer.vh + 1,
       `l=${drawer.l} t=${drawer.t} r=${drawer.r} b=${drawer.b} vp=${drawer.vw}x${drawer.vh}`);
 
     const controls = await evalJs(`(() => {
-      const root = document.querySelector('.ant-drawer-body');
+      // 统计根取整个抽屉（.ant-drawer-open）：antd 6 已无 .ant-drawer-content 这层；
+      // 配置原文抽屉的工具栏（复制路径/校验/下载/复制全文）在 header 与列表头，
+      // 只数 .ant-drawer-body 会得到 0（2026-12-02 实测误报 0/0）。
+      const root = document.querySelector('.ant-drawer-open') || document.querySelector('.ant-drawer');
       if (!root) return [];
       // 被滚动容器裁掉一半的控件不算「可见」：抽屉 body 是 overflow:auto，1024×768/1920×1080
       // 这类高度下最后一个按钮会跨过 body 下缘被裁成半截（实测 1920×1080 的「查找连接」）。
@@ -300,10 +374,19 @@ for (const size of SIZES) {
             && r.left >= -1 && r.right <= innerWidth + 1
             && !clippedByScroll(b, r);
           const hit = fullyVisible ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+          // 禁用控件（antd disabled 按钮 pointer-events:none，外面还有 tooltip 包裹 span）
+          // 点击本来就落在最近的包裹层上——这是**有意的禁用**，不是遮挡。判据改为
+          // 「命中点在控件本身或其包裹层内」，只对禁用控件放宽；可点控件仍须命中自身。
+          const disabled = Boolean(b.disabled) || b.getAttribute('aria-disabled') === 'true'
+            || b.closest('.ant-btn-disabled, [aria-disabled="true"]') != null;
+          const wrapper = b.closest('.connection-quick-action-guard') || b.parentElement;
+          const hitSelf = Boolean(hit) && (hit === b || b.contains(hit)
+            || (disabled && wrapper != null && (hit === wrapper || wrapper.contains(hit))));
           return {
             text: (b.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 12),
             fullyVisible,
-            hitSelf: Boolean(hit) && (hit === b || b.contains(hit)),
+            disabled,
+            hitSelf,
           };
         });
     })()`);

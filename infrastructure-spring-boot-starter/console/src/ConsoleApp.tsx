@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect, useState } from 'react';
-import { Alert, Button, ConfigProvider, Skeleton, Switch, theme as antdTheme } from 'antd';
+import { PanelSkeleton } from './components/console/PanelSkeleton';
+import { Alert, Button, ConfigProvider, Switch, theme as antdTheme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 // 2.0.30 路由级代码分割：三页各自懒加载（单块 1372KB → 壳+按需页面块）。
 // 壳切换是 hash 路由的整页替换，懒加载只影响首次进入某页的一次性网络成本。
@@ -43,7 +44,7 @@ import './styles/antd-dark-vars.css';
 
 const PageSkeleton = (
   <div style={{ padding: 24 }}>
-    <Skeleton active title paragraph={{ rows: 8 }} />
+    <PanelSkeleton title rows={8} />
   </div>
 );
 

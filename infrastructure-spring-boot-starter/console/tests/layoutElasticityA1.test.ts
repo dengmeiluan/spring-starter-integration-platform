@@ -106,7 +106,7 @@ test('R168/R213 导出预检明细表拖拽并入统一手柄：可见手柄 + �
   );
   assert.match(surface, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
   assert.match(surface, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
-  assert.match(surface, /yieldedRowWidths\(/, '键盘调宽应按表头行让位');
+  assert.match(surface, /yieldedPanelWidths\(/, '键盘调宽应按声明列序让位（固定列隔离）');
   assert.match(surface, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长 ←/→ ±8、Shift ±24');
   assert.match(surface, /event\.key === 'Home'[\s\S]{0,120}resetWidth\(key\)/, 'Home 复位该列偏好');
   assert.match(exportDrawer, /onWidthsChange=\{setPreColumnWidths\}/, '需批量写入让位列');

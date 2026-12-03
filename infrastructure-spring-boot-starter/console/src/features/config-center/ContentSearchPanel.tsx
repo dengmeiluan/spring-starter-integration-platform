@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import { Alert, Button, Skeleton, Typography } from 'antd';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Button, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContentMatch, ConfigContentSearchResult } from '../../api/configCenter';
 import SemanticTag from '../../components/SemanticTag';
-import { splitPreviewHits } from './contentSearch';
-import { softBreakPoints } from './softBreak';
+import { EmptyState } from '../../components/EmptyState';
+import { HighlightText } from '../../components/HighlightText';
+import { SoftBreakText } from '../../components/SoftBreakText';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { rowInteractionProps } from '../table-align/rowInteraction';
 
 /*
  * 配置内容检索结果面板（2026-11-20 C1）。
@@ -21,27 +26,12 @@ import { softBreakPoints } from './softBreak';
  * 截断不说=「命中就这么多」的谎；单份失败（errors）不连坐整体，但要给
  * 「N 份失败」+ 可展开明细，否则用户会以为扫描是完备的。
  *
- * <h3>零新 CSS</h3> 行复用 config-center-row 三轨（dataId/group/坐标列），
- * preview 高亮 mark 走 --qh-mark-* 令牌内联（config-center-content mark 的
- * 作用域样式覆盖不到本面板，令牌对齐刀1 判例）。
+ * <h3>2026-12-02 收编引擎</h3> 命中结果此前是一段自绘 config-center-row 行列表
+ * （无列宽/无表内查找/无引擎空态）——与主列表、xns 面板并成三套列表渲染。现命中
+ * 集合交给 ConsoleTableSurface：坐标三列（数据文件/分组/位置）有列宽记忆与表内
+ * 查找；preview 高亮作为行尾的展开行（引擎 onRow 的反向：命中行下一行走 tbody
+ * 子行不现实，故 preview 作为第四列的独立行内块，随行宽换行）。
  */
-
-/** 与页面同一软断行语言：按 [._-] 分段插 <wbr>（词中不撕裂）。 */
-const SoftBreakText = ({ text }: { text: string }) => (
-  <>
-    {softBreakPoints(text).map((part, partIndex) => (
-      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-    ))}
-  </>
-);
-
-/** 命中词 mark：令牌内联（面板在 .config-center-content 作用域外，吃不到那条 mark 规则）。 */
-const MARK_STYLE: React.CSSProperties = {
-  padding: '0 1px',
-  color: 'var(--qh-mark-text)',
-  background: 'var(--qh-mark-bg)',
-  fontWeight: 600,
-};
 
 export default function ContentSearchPanel({
   keyword,
@@ -75,7 +65,7 @@ export default function ContentSearchPanel({
         <div style={{ padding: '6px 0' }}>
           <Button size="small" onClick={onCancel}>取消检索</Button>
         </div>
-        <Skeleton active title={false} paragraph={{ rows: 8 }} />
+        <PanelSkeleton rows={8} />
       </section>
     );
   }
@@ -95,12 +85,10 @@ export default function ContentSearchPanel({
   if (failed) {
     return (
       <section className="config-center-list" aria-label="配置内容检索结果">
-        <Alert
-          type="error"
-          showIcon
-          message="内容检索未完成"
+        <LoadFailureAlert
+          title="内容检索未完成"
           description="请求失败或数据面超时——这不代表没有命中，请重试；也可缩短关键词或限定单个命名空间。"
-          action={<Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>重试</Button>}
+          onRetry={onRetry}
         />
       </section>
     );
@@ -156,64 +144,74 @@ export default function ContentSearchPanel({
         </div>
       ) : null}
       {result.matches.length === 0 ? (
-        <div className="connection-empty-state">
-          <Typography.Text strong>没有命中内容</Typography.Text>
-          <Typography.Text type="secondary">
-            已扫描 {result.scannedConfigs} 份配置，没有一行包含该关键词；换个更短的词，或切回「按坐标」查 Data ID。
-          </Typography.Text>
-        </div>
-      ) : result.matches.map((match) => (
-        <div
-          key={`${match.namespaceId}/${match.group}/${match.dataId}/${match.lineNumber}`}
-          style={{ borderTop: '1px solid var(--qh-border-secondary)' }}
-        >
-          {/*
-            坐标行复用主列表三轨（dataId / group / 第三轨）：点击打开该配置抽屉。
-            命中可能落在非当前命名空间（跨 ns 检索时），打开坐标以行内 namespaceId 为准。
-          */}
-          <div className="config-center-row-wrap">
-            <button
-              type="button"
-              className="config-center-row"
-              onClick={() => onOpenMatch(match)}
-              title={`打开 ${match.namespaceId} / ${match.group} / ${match.dataId}（第 ${match.lineNumber} 行）`}
-            >
-              <span className="config-center-row-dataid" title={match.dataId}><SoftBreakText text={match.dataId} /></span>
-              <span className="config-center-row-group" title={match.group}><SoftBreakText text={match.group} /></span>
-              {/* 行号是数值读法：轨内联 tabular-nums（namespaceId 字母不受影响），零新 CSS。 */}
-              <span
-                className="config-center-row-group"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-                title={`${match.namespaceId} · 第 ${match.lineNumber} 行`}
-              >
-                <SoftBreakText text={match.namespaceId} /> · 行 {match.lineNumber}
-              </span>
-            </button>
-          </div>
-          {match.secretLine ? (
-            /* 密钥行：只回坐标（契约 preview 恒空）——渲染分支不碰 preview，内容一个字不上屏 */
-            <div style={{ padding: '0 10px 6px 22px' }}>
-              <SemanticTag tone="warning" title="该行命中在密钥/凭据行：服务端只回坐标不回内容">密钥行 · 仅坐标</SemanticTag>
-            </div>
-          ) : (
-            <div
-              style={{
-                padding: '0 10px 6px 22px',
-                fontSize: 12,
-                fontFamily: 'var(--qh-mono)',
-                color: 'var(--qh-text-secondary)',
-                overflowWrap: 'break-word',
-              }}
-            >
-              {splitPreviewHits(match.preview ?? '', keyword).map((part, index) => (
-                part.hit
-                  ? <mark key={index} style={MARK_STYLE}>{part.text}</mark>
-                  : <React.Fragment key={index}>{part.text}</React.Fragment>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+        <EmptyState
+          compact
+          description="没有命中内容"
+          hint={`已扫描 ${result.scannedConfigs} 份配置，没有一行包含该关键词；换个更短的词，或切回「按坐标」查 Data ID。`}
+        />
+      ) : (
+        <ConsoleTableSurface<ConfigContentMatch>
+          tableId="config|content-search"
+          density="compact"
+          rowKey={(match) => `${match.namespaceId}/${match.group}/${match.dataId}/${match.lineNumber}`}
+          storageKey="infra.configCenter.contentSearchColWidths.v1"
+          widthKeyOf={(key) => `config|content-search|${key}`}
+          defaultWidthOf={(key) => (key === 'dataId' ? 220 : key === 'group' ? 200 : key === 'position' ? 200 : 240)}
+          fitToContainer
+          findTextOf={(match) => `${match.dataId} ${match.group} ${match.namespaceId} ${match.lineNumber}`}
+          onRow={(match) => ({
+            className: 'config-center-data-row',
+            /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
+            ...rowInteractionProps(() => onOpenMatch(match)),
+            title: `打开 ${match.namespaceId} / ${match.group} / ${match.dataId}（第 ${match.lineNumber} 行）`,
+          })}
+          data={result.matches}
+          columns={[
+            {
+              key: 'dataId',
+              title: '数据文件',
+              width: 220,
+              render: (_value: unknown, match) => (
+                <span className="config-center-row-dataid" title={match.dataId}><SoftBreakText text={match.dataId} /></span>
+              ),
+            },
+            {
+              key: 'group',
+              title: '分组',
+              width: 200,
+              render: (_value: unknown, match) => (
+                <span className="config-center-row-group" title={match.group}><SoftBreakText text={match.group} /></span>
+              ),
+            },
+            {
+              key: 'position',
+              title: '位置',
+              width: 200,
+              render: (_value: unknown, match) => (
+                <span className="config-center-row-group" style={{ fontVariantNumeric: 'tabular-nums' }} title={`${match.namespaceId} · 第 ${match.lineNumber} 行`}>
+                  <SoftBreakText text={match.namespaceId} /> · 行 {match.lineNumber}
+                </span>
+              ),
+            },
+            {
+              key: 'preview',
+              title: '命中内容',
+              width: 240,
+              render: (_value: unknown, match) => {
+                if (match.secretLine) {
+                  /* 密钥行：只回坐标（契约 preview 恒空）——渲染分支不碰 preview，内容一个字不上屏 */
+                  return <SemanticTag tone="warning" title="该行命中在密钥/凭据行：服务端只回坐标不回内容">密钥行 · 仅坐标</SemanticTag>;
+                }
+                return (
+                  <span style={{ fontSize: 12, fontFamily: 'var(--qh-mono)', color: 'var(--qh-text-secondary)', overflowWrap: 'break-word', whiteSpace: 'normal' }}>
+                    <HighlightText text={match.preview ?? ''} keyword={keyword} literal />
+                  </span>
+                );
+              },
+            },
+          ]}
+        />
+      )}
     </section>
   );
 }

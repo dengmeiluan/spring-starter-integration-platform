@@ -31,7 +31,7 @@
 | **自定义接入** | 每来源一条声明式匹配规则（命中字段 / 关键字模式 / 命中条件），**约定优先** | 新增来源只写一个 Provider 加一个 Scanner；规则写错在**启动期** fail-fast 并列出可用值，不静默失效 |
 | **MCP 工具面** | `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：环境判定用 fail-closed 白名单（未知即生产），并有真实 HTTP 端到端证据 |
 | **宿主优先** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` 等 SPI，`@ConditionalOnMissingBean` 装配；缺 SPI 且未显式关闭则 fail-fast | 不是「换个 logo 的伪嵌入」，控制台共享宿主登录态、路由与权限 |
-| **可验证交付** | 后端 3600+ / console 2600+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
+| **可验证交付** | 后端 3600+ / console 2800+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；七页**真实渲染** 42 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
 
 ### 六个页面实际长什么样（合成数据，非示意图）
 
@@ -59,7 +59,7 @@
 | 列表 | 白纸面 + 发丝行线 + 40px 表头 + 52/40px 行高；≤640 表格行变成卡片列表（名称是卡头，其余 label/value） |
 | 深色 | 令牌同源翻转（`data-theme`），浮层/表单/表头全部走语义令牌，无硬编码色 |
 
-设计**怎么验收**（不是只靠眼睛）：六面 × 3 档视口 × 亮暗 = 36 张实拍，任一张横向溢出即退出码 1；
+设计**怎么验收**（不是只靠眼睛）：七面 × 3 档视口 × 亮暗 = 42 张实拍，任一张横向溢出即退出码 1；
 另有对比度 15/15、可达性 240/240、对齐 0 超差、交互 18/18、尺寸抖动全稳定；
 **2 秒预算 19/19**（六页 1440/390 首屏 + 详情抽屉 + MCP 工作台 + 筛选下拉，实测 9–596ms）。
 
@@ -76,7 +76,7 @@ npm run design-review:sheet           # 拼成一张可整屏浏览的大图 + �
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.425.RELEASE</version>
+    <version>2.0.426.RELEASE</version>
 </dependency>
 ```
 
@@ -106,7 +106,7 @@ infrastructure:
 
 | 目录 | 坐标 | 状态 |
 |---|---|---|
-| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.425.RELEASE` | 在用 |
+| [infrastructure-spring-boot-starter](infrastructure-spring-boot-starter/) | `io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.426.RELEASE` | 在用 |
 
 **结构约定：并列目录、互不引用。** 仓根没有 Maven pom，每个 starter 一个顶层目录、
 各自的 pom 直接继承 `org.springframework.boot:spring-boot-starter-parent`（**从 Maven Central 解析**）。
@@ -191,7 +191,7 @@ infrastructure:
 cd infrastructure-spring-boot-starter
 mvn -o clean test                      # 后端（3600+ 个测试，surefire 并行）
 mvn clean package                      # 完整构建（含前端产物）
-cd console && npm test   # 控制台契约（2600+ 个，Node ≥ 22.6）
+cd console && npm test   # 控制台契约（2800+ 个，Node ≥ 22.6）
 cd ../mcp && node --test tests/toolContract.test.mjs   # MCP 工具 parity
 ```
 

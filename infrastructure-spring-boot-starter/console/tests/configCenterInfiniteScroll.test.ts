@@ -34,10 +34,14 @@ test('哨兵：列表尾零高度 div，ref 接观察器，aria-hidden 不进无
   );
   // 列表尾：哨兵是 section（.config-center-list 滚动容器）的最后一个子元素，
   // 在「显示更多」按钮之后——挂点不在尾则提前量口径失真。
-  assert.match(
-    page,
-    /<div ref=\{listSentinelRef\} aria-hidden="true" \/> : null\}\s*<\/section>/,
-    '哨兵不在列表尾（</section> 前）——挂点漂移会让「距底一屏」变成别的距离',
+  // 2026-12-01 收编统一引擎：列表容器由 section 变为引擎根（.console-table），
+  // 哨兵仍是列表尾最后一个元素——断言改为「哨兵是表格块结束前的最后一段」。
+  assert.ok(
+    page.indexOf('<div ref={listSentinelRef} aria-hidden="true" />')
+      > page.indexOf('revealPlan.hiddenCount > 0 ? <div ref={listSentinelRef}') - 200
+      && page.indexOf('<div ref={listSentinelRef} aria-hidden="true" />')
+        > page.indexOf("label={`显示更多（还有 ${revealPlan.hiddenCount} 条）`}"),
+    '哨兵不在「显示更多」之后——挂点漂移会让「距底一屏」变成别的距离',
   );
 });
 

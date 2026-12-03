@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **82** 个脚本，其中 **0** 个缺头注释。
+共 **86** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -26,7 +26,9 @@
 | `mcp-production-ban.mjs` | 生产写禁令对抗测试的跨平台入口（2026-11-25）。 | — |
 | `predicates.mjs` | 门禁判据（纯函数，可单测自证）。 | — |
 | `preflight-ci.mjs` | CI 本地预演（2026-11-14） | Chrome |
+| `previewPort.mjs` | 预览站端口的唯一来源（2026-12-02）。 | — |
 | `probe-a11y.mjs` | 无障碍普查：六个页面 + MCP 五个工作台，逐项查读屏真正拿到的信息。 | Chrome / 自动起预览站 |
+| `probe-find-default.mjs` | 表内查找「默认启用」回归门禁（2026-12-02）。 | — |
 | `probe-interactions.mjs` | 操作审计探针（2026-11-19）——静态截图审不出交互，这里真点击/输入/键盘。 | Chrome |
 | `probe-jitter-w10.mjs` | 波10 发版前置热修·大屏抖动监测器（用户实报 2026-11-21 22:16：大屏配置中心控件叠压重影+资源中心横滚条反馈环） | Chrome |
 | `probe-mcp-buttons.mjs` | MCP 页面「按钮逐个点」探针：列出每个工作台里的按钮，点一下，报告发生了什么。 | Chrome |
@@ -67,6 +69,7 @@
 | `verify-jitter-stability.mjs` | 全站抖动稳定性门禁（2026-11-23 v3.3）。 | Chrome |
 | `verify-keyboard-targets.mjs` | 键盘与目标尺寸审计（2026-11-25，WCAG 2.1.1 / 2.4.3 / 2.4.7 / 2.5.8）。 | Chrome |
 | `verify-link-edit.mjs` | 平台链接「编辑保存」全链（2026-11-25，用户要求「全部板块全部能力可复现点击」）。 | Chrome |
+| `verify-live-child-table.mjs` | 实时卡子表真机门禁（2026-12-02 截图实报）： | 自动起预览站 |
 | `verify-load-budget.mjs` | 2 秒体验预算（2026-11-23 用户硬指标）： | Chrome |
 | `verify-mcp-export-token.mjs` | MCP 面板「生产导出令牌」真交互门禁（2026-11-24）。 | Chrome / 自动起预览站 |
 | `verify-narrow-table.mjs` | 390 窄档表格与抽屉的真实可达性（2026-11-25）。 | Chrome / 自动起预览站 |
@@ -82,6 +85,7 @@
 | `verify-reduce-motion.mjs` | 「减少动效」弹层可达性门禁（2026-11-25）。 | Chrome / 自动起预览站 |
 | `verify-reflow-zoom.mjs` | 重排与文本缩放审计（2026-11-25，WCAG 1.4.10 Reflow / 1.4.4 Resize Text）。 | Chrome |
 | `verify-session-gate-uniform.mjs` | 「无会话」时 7 个 tab 必须一致地给出会话门，而不是停在骨架屏（2026-11-28）。 | — |
+| `verify-sources-filter.mjs` | 「接入与规则」目录快速筛选门禁（2026-12-02 产品体验批的可复跑验证，2026-12-03 固化）。 | — |
 | `verify-stale-response-guard.mjs` | 审计页陈旧响应串号门禁（2026-11-24）。 | Chrome / 自动起预览站 |
 | `verify-table-consistency.mjs` | 跨页表格一致性门禁（2026-11-27 终审判据，用户两次追问「这类表格为什么没审视到」）。 | 自动起预览站 |
 | `verify-table-scroll.mjs` | 列表页滚动/粘性表头/分页可见/选择框皮肤 门禁（2026-11-27 用户实报补装）。 | 自动起预览站 |

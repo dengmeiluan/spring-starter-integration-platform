@@ -30,6 +30,7 @@
     "verify:demo": "node scripts/verify-demo-site.mjs",
     "verify:mcp-ban": "node scripts/mcp-production-ban.mjs",
     "verify:capability": "node scripts/verify-capability-visible.mjs",
+    "verify:sources-filter": "node scripts/verify-sources-filter.mjs",
     "verify:host-session-gate": "node scripts/verify-host-session-gate.mjs",
     "verify:host": "node scripts/verify-host.mjs",
     "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs",
@@ -74,7 +75,9 @@
     "verify:prod-pages": "node scripts/verify-production-pages.mjs",
     "verify:host-mcp-actions": "node scripts/verify-host-mcp-actions.mjs",
     "verify:table-consistency": "node scripts/verify-table-consistency.mjs",
-    "verify:table-scroll": "node scripts/verify-table-scroll.mjs"
+    "verify:table-scroll": "node scripts/verify-table-scroll.mjs",
+    "verify:live-child-table": "node scripts/verify-live-child-table.mjs",
+    "verify:find-default": "node scripts/probe-find-default.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

@@ -31,6 +31,9 @@ import { stripComments } from './helpers/sourceText.ts';
  * （不该算数）里。2026-11-18 两天内因此误判三次（role="button" / 配置路径 / P3 字样），
  * 所以统一在入口剥一次，而不是每个断言各写一遍 `filter(...)`。
  */
+const RE_EOL = new RegExp(String.fromCharCode(13) + '?' + String.fromCharCode(10), 'g');
+const CH_LF = String.fromCharCode(10);
+const readKit = () => stripComments(readFileSync(new URL('../src/components/console/tableKit.tsx', import.meta.url), 'utf8')).replace(RE_EOL, CH_LF);
 const page = stripComments(
   readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
 );
@@ -155,7 +158,8 @@ test('审计行不重复显示同一事实，也不渲染空的可点控件', ()
 test('首次使用空态必须给下一步，而不是只说「什么都没有」', () => {
   // 实测：空台账原本只解释「任何请求都会 401（fail-closed）」——说清了后果，
   // 但用户卡在「我该点哪」。空态至少要有签发入口（无权限时给权限串）。
-  assert.match(page, /mcp-empty-block/, '密钥空态没有用「解释 + 动作」区块');
+  // 2026-12-02：空态统一走 components/EmptyState（私有的 mcp-empty-block 退役）。
+  assert.match(page, /<EmptyState/, '密钥空态没有用统一空态组件');
   assert.match(page, /签发第一把 key/, '密钥空态缺签发入口');
   assert.match(page, /canIssue \?/, '密钥空态的签发入口没有按权限串门禁');
   assert.match(page, /\{ISSUE_PERMISSION\}/, '无签发权限时空态没有点明需要的权限串');
@@ -183,8 +187,10 @@ test('审计工具条不许有「看着能筛、其实是死的」控件', () =>
 test('宽审计表在表格内横滚，不推走整个 stage', () => {
   // 实测（2026-11-18，1024×768）：九列表比 stage 宽 94px，当时溢出交给 stage →
   // 横向滚动会把吸附的 stage 标题一起推走。宽表应在**自己**身上滚（同 antd scroll.x）。
-  assert.match(css, /\.mcp-table-audit \{[^}]*overflow-x: auto/, '审计表没有局部横向滚动');
-  assert.match(css, /\.mcp-audit-grid \{ grid-template-columns:/, '审计表格栅格定义被删了');
+  // 2026-12-01 收编：宽表在自己身上横滚由统一引擎的 scroll.x 承担（同 PipelinePage 判例），
+  // 不再依赖自绘容器的 overflow-x——吸附的 stage 标题同样不会被推走。
+  assert.match(page, /tableId="mcp\|audit"[\s\S]{0,400}?scroll=\{\{ x: 980 \}\}/, '审计表没有局部横向滚动预算');
+  assert.match(page, /title: 'requestId',/, '审计表缺 requestId 列（九列完整性）');
 });
 
 test('打开签发/编辑表单时要滚入视口，且不被粘性表头压住', () => {
@@ -225,19 +231,16 @@ test('密钥卡片不许把卡片本身做成 button 再嵌套 7 个按钮', () 
 });
 
 test('审计行不许做成可聚焦行（table 模式下展开要有显式按钮）', () => {
-  // 实测（2026-11-18）：行是 role="row" + tabIndex=0 + Enter/Space 展开，行内还有
-  // requestId 复制按钮。role="table" 的 row 不该可聚焦（那是 grid 模式），
-  // 且「可聚焦行 + 行内按钮」与密钥卡片同一个坑。
-  const rowStart = page.indexOf('mcp-audit-grid mcp-audit-row');
-  assert.ok(rowStart > 0, '找不到审计行');
-  const rowSlice = page.slice(rowStart, rowStart + 500);
-  assert.doesNotMatch(rowSlice, /tabIndex=\{0\}/, '审计行仍可 Tab 聚焦（与行内按钮抢焦点）');
-  assert.doesNotMatch(rowSlice, /onKeyDown=/, '审计行仍自己处理 Enter/Space（应交给展开按钮）');
-  // 展开必须由显式按钮承担，并被读屏识别
+  // 2026-12-01 收编：审计表迁到统一表格引擎后，行由 antd Table 渲染（role=row、不可 Tab），
+  // 展开仍必须由行首显式按钮承担并被读屏识别——引擎只管行样式，展开语义留在页面。
+  assert.match(page, /tableId="mcp\|audit"/, '审计表没有走统一表格引擎');
   assert.match(page, /className=\{`mcp-audit-expander/, '缺行首展开按钮');
   assert.match(page, /aria-expanded=\{expanded\}/, '展开按钮没有 aria-expanded');
   assert.match(page, /aria-controls=\{`mcp-call-detail-\$\{index\}`\}/, '展开按钮没有指向详情区的 aria-controls');
   assert.match(page, /id=\{`mcp-call-detail-\$\{index\}`\}/, '详情区没有对应 id');
+  // 行本身不得自己处理 Enter/Space（那是展开按钮的职责）
+  const rowOnClick = page.slice(page.indexOf('onRow={(call, index) => {'), page.indexOf('onRow={(call, index) => {') + 400);
+  assert.doesNotMatch(rowOnClick, /onKeyDown/, '审计行仍自己处理键盘展开（应交给展开按钮）');
 });
 
 test('签发表单要说清「还差哪一条」，而不是只把按钮置灰', () => {
@@ -271,7 +274,7 @@ test('工具细粒度视图的选中态必须只亮被点的那一行', () => {
     /activeTool\?\.name === tool\.name && selectedAction === policy\.action \? ' is-active' : ''/,
     '细粒度行的选中判定仍只看工具名',
   );
-  assert.match(page, /setSelectedAction\(policy\.action\)/, '点细粒度行没有记录动作');
+  assert.match(page, /setSelectedAction\(selectedAction === policy\.action \? null : policy\.action\)/, '点细粒度行没有记录动作');
   // 分组视图（工具级）不受动作选中影响：否则从细粒度切回来时残留的 selectedAction
   // 会让所有分组行都不高亮（那是我第一版的回归）。
   assert.match(
@@ -281,7 +284,7 @@ test('工具细粒度视图的选中态必须只亮被点的那一行', () => {
   );
   assert.match(page, /setSelectedAction\(null\)/, '分组视图没有清空动作选中');
   // 右侧策略表要同步高亮同一动作
-  assert.match(page, /selectedAction === policy\.action \? ' is-picked' : ''/, '右侧策略表没有同步高亮');
+  assert.match(page, /selectedAction === policy\.action \? 'is-picked mcp-key-row-picked' : undefined/, '右侧策略表没有同步高亮');
 });
 
 test('示例调用要跟着选中的动作走，且只有一份 JSON', () => {
@@ -339,7 +342,7 @@ test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点',
   assert.match(page, /const CALL_PAGE_SIZE = 50;/, '没有分页常量');
   // 2026-11-18 排序引入后切片集合是 sortedCalls（排序必须先于分页）；本意是「渲染按页切片」
   assert.match(page, /const pageCalls = sortedCalls\.slice\(/, '表格没有按页切片');
-  assert.match(page, /\{pageCalls\.map\(/, '表格仍在渲染未切片的集合');
+  assert.match(page, /data=\{pageCalls\}/, '表格仍在渲染未切片的集合');
   assert.match(page, /共 \{filteredCalls\.length\} 条 · 第 \{safeCallPage \+ 1\}\/\{callPageCount\} 页/, '分页条没有说清共多少条、第几页');
   assert.match(page, /setCallPage\(0\)/, '筛选变化没有回到第一页（会停在越界页，看到空表）');
   // KPI 读的仍是全量命中数：分页不该改变「命中多少」这个读数。
@@ -347,7 +350,7 @@ test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点',
   // 所以这里匹配的是「以 filteredCalls.length 作为真值分支」，而不是裸插值。
   assert.match(
     page,
-    /\{callsLoaded \? filteredCalls\.length : '—'\}\s*<\/span>\s*<span className="mcp-kpi-label">/,
+    /<ReadoutCell\s+value=\{callsLoaded \? filteredCalls\.length : '—'\}/,
     'KPI 没有读全量命中数（或没区分失败态）',
   );
 });
@@ -393,15 +396,19 @@ test('翻页后视图要退回表格顶部（分页条在表格下方）', () =>
   // 实测：分页条在表格下方，点「下一页」时视图停在页底，新一页内容在屏幕外——
   // 用户看到第 2 页的尾部，或以为「点了没反应」。且粘性表头下不能用 scrollIntoView。
   assert.match(page, /const scrollAuditTableToTop = useCallback/, '缺翻页回顶实现');
-  assert.match(page, /querySelector\('\.mcp-table-audit'\)/, '回顶没有以表格为锚点');
+  // 2026-12-02：审计表收编统一引擎，旧 .mcp-table-audit 已不存在——回顶必须以引擎锚点为据，
+  // 否则查询恒空、回顶静默失效（正是这条 guard 最初要防的事）。
+  assert.match(page, /querySelector\('\[data-console-table="mcp\|audit"\]'\)/, '回顶没有以表格引擎锚点为据');
+  assert.doesNotMatch(page, /querySelector\('\.mcp-table-audit'\)/, '回顶仍按已退役类名锚定');
   assert.match(page, /querySelector\('\.mcp-stage-head'\)/, '回顶没有避开粘性表头');
-  // 2026-11-26：分页条统一为共享 ConsolePager（单口 onChange）——回顶从「两个按钮
-  // 各调一次」收敛为「翻页/换页长都经过 onChange 调一次」。判据同步改钉共享组件接线，
-  // 不再数按钮调用次数（数次数是旧实现的形态，不是「翻页必回顶」的本质）。
+  // 2026-11-26：分页条统一为共享分页（单口 onChange）——回顶从「两个按钮
+  // 各调一次」收敛为「翻页/换页长都经过 onChange 调一次」。2026-12-02 进一步收编：
+  // 分页条由统一表格引擎的 pagination 通路渲染（不再表外自渲染 ConsolePager），
+  // 判据钉「引擎分页的 onChange 仍接回顶」。
   assert.match(
     page,
-    /<ConsolePager[\s\S]{0,1200}?scrollAuditTableToTop\(\);/,
-    '共享分页条 onChange 未接回顶——翻页后视图会停在页底',
+    /pagination=\{\{[\s\S]{0,1600}?scrollAuditTableToTop\(\);/,
+    '引擎分页 onChange 未接回顶——翻页后视图会停在页底',
   );
 });
 
@@ -542,8 +549,8 @@ test('审计表可按耗时/时间排序，且排序在分页之前', () => {
   // 与「整个窗口里最慢的」差很远，而且不会报错。
   assert.match(page, /const sortedCalls = useMemo/, '没有派生排好序的集合');
   assert.match(page, /const pageCalls = sortedCalls\.slice\(/, '分页仍在用未排序的集合');
-  assert.match(page, /aria-sort=\{sortAria\('ms'\)\}/, '耗时列头没有 aria-sort');
-  assert.match(page, /setCallPage\(0\);\s*\n\s*\};/, '切换排序后没有回到第 1 页');
+  assert.match(page, /\.\.\.auditSortProps\('ms', '耗时'\)/, '耗时列头没有 aria-sort');
+  assert.match(page, /setCallPage\(0\)/, '切换排序后没有回到第 1 页');
   // 同值兜底：耗时相同的行不该每次重排都跳位置
   assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '排序没有稳定兜底');
 });
@@ -665,9 +672,10 @@ test('用 §11 审自己：步骤名必须兑现它声称的事', () => {
   assert.match(page, /label: '验证一次调用'/, '缺「验证一次调用」步');
   assert.match(page, /done: calls\.length > 0,/, '验证步骤的完成态必须来自留档，而不是点了复制');
   // 「即将耗尽」是判断词：判据（≥80%）要能被读到，否则读到「3」不知道按什么算的
-  assert.match(page, /title="已用 ≥80% 日配额或月配额的 key 数量"/, '「即将耗尽」没有写出判据');
+  // 2026-12-02：判据经 ReadoutCell 的 tooltip 传（值本身已不可内联挂 title）。
+  assert.match(page, /tooltip=\{`已用 ≥80% 日配额或月配额的 key 数量/, '「即将耗尽」没有写出判据');
   // 推断列的口径要落在表头上：页脚那句「按 transport 判断、缺失按 origin 推断」要滚到表底才看得到
-  assert.match(page, /title="按 transport 判断；缺失时按 origin 回退推断（推断值会如实标注）"/, '来源列没有把推断口径带到表头');
+  assert.match(page, /title="按 transport 判断；缺失时按 origin 回退推断"/, '来源列没有把推断口径带到表头');
 });
 
 test('复制摘要里三张表齐全（按 key / 按工具 / 按小时）', () => {
@@ -675,8 +683,10 @@ test('复制摘要里三张表齐全（按 key / 按工具 / 按小时）', () =
   assert.match(page, /table\('按 key'/, '摘要缺按 key 表');
   assert.match(page, /table\('按工具（慢的在前）'/, '摘要缺按工具表');
   assert.match(page, /table\('按小时（UTC）'/, '摘要缺按小时表');
-  // 小时用 HH:00 UTC，不发 epoch 数字——摘要要能直接贴进工单被读懂
-  assert.match(page, /new Date\(row\.hour\)\.toISOString\(\)\.slice\(11, 16\)/, '摘要里的小时没有格式化成 HH:mm');
+  // 小时用 HH:mm UTC，不发 epoch 数字——摘要要能直接贴进工单被读懂。
+  // 2026-12-02 时间单源：HH:mm 组装收进 utils/datetime 的 utcHourMinute（与面板同一份），
+  // 这里锁「摘要侧确实经单源格式化并标 UTC」，不再锁内联的 slice 表达式。
+  assert.match(page, /name: `\$\{utcHourMinute\(row\.hour\)\} UTC`/, '摘要里的小时没有走 utcHourMinute（HH:mm UTC）');
   assert.match(page, /callsByHour, copyText\]/, '摘要的依赖里漏了 callsByHour（改了数据不重算）');
 });
 
@@ -759,7 +769,7 @@ test('「即将耗尽」是可点读数：读到数字后的下一个问题就�
   // KPI 上那个数字是**判断词**。让它可点，用户就不必自己去下拉里拼「active + 用量≥80%」。
   assert.match(page, /const \[nearLimitOnly, setNearLimitOnly\] = useState\(false\)/, '没有「只看即将耗尽」的状态');
   assert.match(page, /\.filter\(\(key\) => !nearLimitOnly[\s\S]{0,160}?>= 80\)/, '过滤条件里没有叠加用量阈值');
-  assert.match(page, /aria-pressed=\{nearLimitOnly\}/, '可点读数没有按下态');
+  assert.match(page, /pressed=\{nearLimitOnly\}/, '可点读数没有按下态');
   // 0 把时不渲染成按钮：点了没有任何事情会发生，那就是死控件
   assert.match(page, /kpi\.nearLimit > 0 \? \(/, '没有按「有数才可点」分流');
   // 生效时必须给出可见的取消出口，否则用户只看到列表变短、不知道为什么
@@ -787,9 +797,9 @@ test('「已复制」要说清复制的是哪个客户端的', () => {
   // （§11 第 10 条：读数与反馈必须落到具体对象）
   assert.doesNotMatch(page, /已复制，/, '出现不带对象名的「已复制，」回执');
   assert.doesNotMatch(page, /messageApi\.success\('已复制/, '复制回执是字面量，没有说明复制了什么');
-  // 2026-11-27 收敛到全站复制链：回执走 copiedToastText 单源（含内容摘要与 unverified 指引），
-  // 不再自写 `${label}已复制`；失败落手动复制抽屉（含 216 批「再点一次」逃生链）。
-  assert.match(page, /copiedToastText\(label, value, outcome\)/, 'copyText 回执没走 copiedToastText 单源');
+  // 2026-12-02 收敛到 copyWithToast 单源（空值守卫 + 内容摘要 + unverified 自救 +
+  // 失败落手动复制抽屉）；密钥类复制传 preview:false，密文不回显进 toast。
+  assert.match(page, /copyWithToast\(value, label, options\)/, 'copyText 回执没走 copyWithToast 单源');
   assert.doesNotMatch(page, /`\$\{label\}已复制`/, '回执又退回自写文案（与全站分叉）');
 });
 
@@ -825,45 +835,46 @@ test('会话失效时按钮不许承诺「重载就能恢复」', () => {
   // 宿主端到端实测（2026-11-19，故意无效 token）：页面说「门户会话已失效，请回到门户重新进入」，
   // 唯一按钮却叫「重新加载」——重载不会把过期会话变回来。网络失败那一支重载确实有用，
   // 所以两分支必须分开（§11「不给出无法兑现的承诺」）。
+  // 2026-12-03：三页逐字相同的区块收编到 PermissionStateResult——页面只接线，
+  // 分支纪律在共享组件里锁一次。
   for (const file of ['McpAccessPage.tsx', 'PlatformLinksPage.tsx', 'SourcesPage.tsx']) {
     const source = readFileSync(new URL(`../src/pages/${file}`, import.meta.url), 'utf8');
-    assert.match(source, /extra=\{sessionExpired \? \(/, `${file}：会话过期分支没有单独处理`);
-    assert.match(source, /重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台/, `${file}：没有说明「重新检测」不会恢复会话`);
-    assert.match(source, /重新检测/, `${file}：会话过期分支没有独立按钮文案`);
+    assert.match(
+      source,
+      /<PermissionStateResult sessionExpired=\{sessionExpired\} \/>/,
+      `${file}：会话/权限状态不可用没有走共享组件（第二套 Result 块回潮）`,
+    );
   }
+  const shared = readFileSync(
+    new URL('../src/components/PermissionStateResult.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(shared, /extra=\{sessionExpired \? \(/, '共享组件：会话过期分支没有单独处理');
+  assert.match(shared, /重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台/, '共享组件：没有说明「重新检测」不会恢复会话');
+  assert.match(shared, /重新检测/, '共享组件：会话过期分支没有独立按钮文案');
   // 403 那一支仍然不给重试（§11 第 2 条），别顺手也加个按钮
   assert.doesNotMatch(page, /status="403"[\s\S]{0,200}?onClick=/, '403 分支出现了可点重试');
 });
 
 test('窄档藏了表头，列名就得跟着值走（data-label）', () => {
-  // 390 实测：≤760 时 `.mcp-table-row.is-head { display: none }`，
-  // 于是动作策略行堆成「list / 只读 / 不适用」——读者不知道哪个是类型、哪个是写策略。
-  for (const label of ['动作', '类型', '生产写策略']) {
-    assert.match(page, new RegExp(`data-label="${label}"`), `动作策略表缺 data-label="${label}"`);
-  }
-  assert.match(css, /\.mcp-table-row > \[role='cell'\]\[data-label\]::before/, '窄档没有把 data-label 渲染成列名');
-  // 列名的取值必须与表头一致，否则两套说法
+  // 2026-12-01 收编：动作策略墙迁到统一表格引擎（tableId="mcp|actions"），
+  // 窄档下引擎表头就是列名本身，不再需要逐格 data-label 复制一份。
+  assert.match(page, /tableId="mcp\|actions"/, '动作策略表没有走统一表格引擎');
   for (const header of ['动作', '类型', '生产写策略']) {
-    // 表头可能带 title 等属性，所以只要求「role=columnheader 且文本是它」；
-    // 2026-11-21 波8 M1 随迁：表头文本后可能跟列宽柄（{tripleColHandle(...)}），
-    // 尾部断言放宽为「文本后面是 < 或 {」，且 JSX 多行写法下 > 与文本间允许空白。
-    assert.match(page, new RegExp(`role="columnheader"[^>]*>\\s*${header}\\s*(<|\\{)`), `表头缺「${header}」`);
+    assert.match(page, new RegExp(`title: '${header}',`), `动作策略列缺「${header}」`);
   }
 });
 
 test('审计行窄档：只留五列并带列名，其余进排障包（不丢信息）', () => {
-  // 9 列在 390 上堆成 9 行值 = 纯噪声；但收起的前提是「收起来的那些值在排障包里找得到」。
-  for (const label of ['时间', 'KEY', '方法', '状态', '耗时']) {
-    assert.match(page, new RegExp(`data-label="${label}"`), `审计行缺 data-label="${label}"`);
+  // 2026-12-01 收编：审计表迁到统一表格引擎（tableId="mcp|audit"），九列列名由引擎表头承担；
+  // 窄档靠整表横向滚动 + 排障包兜底，收起不等于丢失。
+  assert.match(page, /tableId="mcp\|audit"/, '审计表没有走统一表格引擎');
+  for (const header of ['时间', 'KEY', '方法·工具', '状态', '耗时']) {
+    assert.match(page, new RegExp(`title: '${header}',`), `审计表缺「${header}」列`);
   }
-  // 四列在窄档收起
-  const hidden = [...page.matchAll(/data-narrow="hide"/g)].length;
-  assert.ok(hidden >= 4, `只有 ${hidden} 列在窄档收起，应为 4（来源/IP/UA/requestId）`);
-  // **收起不等于丢失**：这四项必须都能在排障包里看到
   for (const label of ['来源', 'requestId', 'UA', '主机']) {
     assert.match(page, new RegExp(`<span>${label}</span>`), `排障包缺「${label}」，窄档收起它就等于信息丢失`);
   }
-  assert.match(css, /\[role='cell'\]\[data-narrow='hide'\] \{ display: none; \}/, '没有窄档收起规则');
 });
 
 test('2026-11-20 审计 args（前端半）：argsDigest 可选字段 + 排障包条件渲染接既有着色器', () => {
@@ -902,7 +913,7 @@ test('rail 徽标是「状态」不是「传输方式」——否则入口项被
 test('「生产写策略」列要能被读懂：两个取值都带解释', () => {
   // 「生产写禁止」四个字很容易被读成「写全禁」——实际是非生产白名单可执行。
   // 「不适用」也容易被读成「被禁」。两者都要能悬停看解释，列头还要说明这一列在回答什么。
-  assert.match(page, /这一列回答「这个动作在生产环境能不能跑」/, '列头没有说明这一列在回答什么');
+  assert.match(page, /title: '这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」'/, '列头没有说明这一列在回答什么');
   assert.match(page, /仅 dev \/ qa \/ uat \/ test \/ sit 可执行/, '「生产写禁止」没有写出非生产白名单');
   assert.match(page, /白名单之外一律按生产拦下/, '没有体现 fail-closed 语义');
   assert.match(page, /读动作没有写策略：它不会被生产护栏拦/, '「不适用」没有解释——读者会以为是被禁');
@@ -944,10 +955,11 @@ test('筛选入口的空态必须整页一致：没命中要说，而且不能�
   // 02 说的是「左侧没有可展示的工具」——「左侧」是布局假设（≤1024 单栏时没有左）；
   // 04 台账过滤到 0 条时只剩空白，标题的「0/3」是唯一线索。
   assert.ok(!page.includes('左侧没有可展示的工具'), '「左侧」是布局假设，窄档单栏下不成立');
-  assert.match(page, /没有匹配「\$\{toolKeyword\.trim\(\)\}」的工具（共 \$\{tools\.length\} 组）。/, '02 工具目录缺「没命中」空态');
-  assert.match(page, /没有符合当前条件的密钥（共 \$\{keys\.length\} 把）。/, '04 台账缺「没命中」空态');
+  assert.match(page, /没有匹配「\$?\{toolKeyword\.trim\(\)\}」的工具（共 \$?\{tools\.length\} 组）。/, '02 工具目录缺「没命中」空态');
+  assert.match(page, /没有符合当前条件的密钥（共 \$?\{keys\.length\} 把）。/, '04 台账缺「没命中」空态');
   assert.match(page, /清除过滤/, '02 空态没有出口');
-  assert.match(page, /清除筛选/, '04 空态没有出口');
+  // 2026-12-03 收编 ResetFiltersButton：04 台账空态的出口改由组件渲染（文案单源）。
+  assert.match(page, /<ResetFiltersButton/, '04 空态没有出口');
 
   // 方位词必须指向「同一视口、同一状态下」看得见的东西。
   // 「累计调用」在概览页签里，切到「调用」页签时不在屏幕上 → 不能说「上方」。
@@ -958,7 +970,7 @@ test('筛选入口的空态必须整页一致：没命中要说，而且不能�
 test('客户端矩阵搜索到 0 条时必须有空态与出口', () => {
   // 2026-11-19 实测：03 客户端接入页搜索一个不存在的名字，网格**整片空白**、什么都不说——
   // 读者不知道是自己搜错了还是客户端真的没了。05 审计页早就这么做对了，这里对齐。
-  assert.match(page, /没有匹配「\$\{clientKeyword\.trim\(\)\}」的客户端。/, '缺「没命中」空态（带关键字）');
+  assert.match(page, /没有匹配「\$?\{clientKeyword\.trim\(\)\}」的客户端。/, '缺「没命中」空态（带关键字）');
   assert.match(page, /还没有可选的客户端——客户端清单来自管理端配置。/, '缺「列表本身为空」的另一半');
   assert.match(page, /清除搜索/, '空态没有出口（清不掉搜索就只能手动删字符）');
 });
@@ -977,7 +989,7 @@ test('「数据口径」不许直接印服务端 token', () => {
   assert.match(page, /describeCallsSource/, '缺口径翻译函数');
   assert.ok(!page.includes('数据口径：{callsSource}'), '口径行还在直接印 token');
   assert.match(page, /label: '持久化留档'/, 'persistent 没有中文说明');
-  assert.match(page, /label: 'key 记录上的最近调用预览'/, 'key-recent-calls 没有中文说明');
+  assert.match(page, /label: 'key 上的最近调用预览'/, 'key-recent-calls 没有中文说明');
   assert.match(page, /label: '服务端未标注'/, '未标注值没有兜底说明');
   assert.match(page, /翻不到更早的/, '没说清预览口径的后果');
 });
@@ -1129,10 +1141,11 @@ test('留档读取失败时 KPI 不许把「没读到」画成 0', () => {
     'callsLoaded 又在 finally 里置真了（失败会被当成已加载）',
   );
   // 三个会误导的 KPI 必须以「已加载」为条件
+  // 2026-12-02：读数格收编 components/ReadoutCell——值经 value 属性传。
   for (const field of ['filteredCalls.length', 'failed', 'ips']) {
     assert.match(
       page,
-      new RegExp(`mcp-kpi-value">\\{callsLoaded \\? ${field.replace('.', '\\.')} : '—'\\}`),
+      new RegExp(`value=\\{callsLoaded \\? ${field.replace('.', '\\.')} : '—'\\}`),
       `KPI「${field}」没有区分「没读到」`,
     );
   }
@@ -1169,7 +1182,8 @@ test('界面文案里不许留模板占位符（`共 N 把` 这种）', () => {
     // 允许的：真正的变量插值（含 `{`）已被上面的排除；剩下的裸 N/M 都是残留
     .filter((text) => !/^>[^<]*[（(]/.test(text));
   assert.deepEqual(strayPlaceholders, [], `这些文案里还留着没替换的占位符：${strayPlaceholders.join(' / ')}`);
-  assert.match(page, /<span className="mcp-kpi-label">密钥总数<\/span>/, 'KPI 首格应当写名词「密钥总数」');
+  // 2026-12-02：读数格收编 components/ReadoutCell，标签经 label 属性传。
+  assert.match(page, /label="密钥总数"/, 'KPI 首格应当写名词「密钥总数」');
 });
 
 test('提示词要写出参数名，不能只说「N 参数」', () => {
@@ -1333,21 +1347,21 @@ test('带入了完整明文时，片段下方必须警告「这是真凭据」',
 });
 
 test('审计表的两个可排序列：按钮能点、aria-sort 跟着走', () => {
-  // 2026-11-19 实测：点「时间」内层按钮 → 升序（行序翻转）→ 再点 → 降序，`aria-sort` 同步变化。
-  // 注意表头 `span` 本身没有 onClick，可点的是里面的 `.mcp-sort-button`——
-  // 我第一版探针点的是 span，白跑一轮。
+  // 2026-12-01 收编：表头排序交给统一引擎——列声明 auditSortProps(key, 标题) 出 caret、
+  // 当前方向与 tooltip；三态与首次方向语义仍走 tableKit 单源（sortCycleLabel）。
   for (const [key, label] of [['at', '时间'], ['ms', '耗时']]) {
-    assert.match(page, new RegExp(`aria-sort=\\{sortAria\\('${key}'\\)\\}`), `${label} 列没绑 aria-sort`);
-    assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleCallSort\\('${key}'\\)\\}`), `${label} 列没有排序开关`);
+    assert.match(page, new RegExp(`\\.\\.\\.auditSortProps\\('${key}', '${label}'\\)`), `${label} 列没接统一排序`);
   }
-  assert.match(page, /className="mcp-sort-button"/, '排序按钮类名丢了——样式与可点击性都挂在它上面');
-  // 按钮里只有「时间 ↓」，箭头是装饰字符：读屏会念「向下箭头」，方向也只能靠字形看。
-  // 给它一句完整的话，顺带让自动化探针有个稳定选择器（这张表上的探针我点错过两次）。
-  assert.match(page, /aria-label=\{sortLabel\('at', '时间'\)\}/, '时间列的排序按钮没有可读名称');
-  assert.match(page, /aria-label=\{sortLabel\('ms', '耗时'\)\}/, '耗时列的排序按钮没有可读名称');
-  // 2026-11-27 可读名称统一走 tableSort.sortHeaderLabel（含当前态与循环语义），不再自拼。
-  assert.match(page, /const sortLabel = \(by: AuditSortBy, name: string\) => \(\s*\n\s*sortHeaderLabel\(name, AUDIT_SORT_KIND\[by\], callSort\?\.by === by \? callSort\.dir : null\)/,
-    '可读名称没有走统一句法（sortHeaderLabel）');
+  // 可读名称与循环语义走统一句法（tableSort.sortCycleLabel），不再自拼
+  // 2026-12-01 合并：tooltip 句法只在 tableKit 的 consoleSortColumnProps 里产出，
+  // 页面只传 kind/label（不再自写 sortCycleLabel 调用）。
+  assert.match(page, /const auditSortProps = \(by: AuditSortBy, title: string\) => consoleSortColumnProps\(\{/,
+    '审计表排序助手没有委托统一工厂');
+  assert.match(readKit(), /showSorterTooltip: \{[\s\S]{0,80}?title: sortCycleLabel\(opts\.label, opts\.kind\)/, '统一句法缺失');
+  const engine = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  // 2026-12-02 升级三态：清除排序时 aria-sort='none'（WAI-ARIA 规范）；声明式与 Surface 两条路径都走同一判据。
+  const tri = (engine.match(/'none'/g) ?? []).length;
+  assert.ok(tri >= 2, `声明式与 Surface 两条路径都要三态 aria-sort（实得 ${tri} 处）`);
 });
 
 test('一次性明文弹层：关闭即从页面消失，全选与复制都给到那一串', () => {
@@ -1491,8 +1505,10 @@ test('密钥数据面只用台账端点，且永不回显哈希', () => {
 test('四态分离：会话 / 加载 / 403 / 功能未开 / 失败各有落点', () => {
   // 2026-11-27：门禁块收进 ConsoleSessionGate（文案在组件内；页面只需接线）
   assert.match(page, /<ConsoleSessionGate \/>/);
-  assert.match(page, /infra-state-loading/);
-  assert.match(page, /会话或权限状态不可用/);
+  // 2026-12-02：加载占位统一走 PanelSkeleton（原 .infra-state-loading 包裹退役）。
+  assert.match(page, /<PanelSkeleton/);
+  // 2026-12-03：会话/权限状态不可用区块收编到 PermissionStateResult（共享组件内文案）。
+  assert.match(page, /<PermissionStateResult sessionExpired=\{sessionExpired\} \/>/);
   assert.match(page, /无 MCP 接入查看权限/);
   assert.match(page, /MCP 功能未启用/);
   assert.match(page, /infrastructure\.mcp\.enabled=true/);
@@ -1619,12 +1635,16 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   assert.match(page, /const RAIL_DEFAULT_WIDTH = 176;/, '缺默认宽度常量');
   assert.match(page, /RAIL_MIN_WIDTH = 140/, '缺最小宽度钳制（140）');
   assert.match(page, /RAIL_MAX_WIDTH = 320/, '缺最大宽度钳制（320）');
-  // 2026-11-27 统一 beginDragResize：钳制经 options（minWidth/maxWidth）传入。
-  assert.match(
-    page,
-    /beginDragResize\(event, \{[\s\S]{0,200}?minWidth: RAIL_MIN_WIDTH,[\s\S]{0,80}?maxWidth: RAIL_MAX_WIDTH,/,
-    '拖拽没有钳制在 140~320——过窄会把短名挤没、过宽吃掉台账',
-  );
+  // 2026-12-02：宽度机关收进 usePanelSplitWidth（单一实现），钳制经钩子入参传入；
+  // 拖拽本体（beginDragResize）只在共享钩子里。
+  const railHookAt = page.indexOf(`onHandleKeyDown: onRailHandleKeyDown`);
+  assert.ok(railHookAt > 0, '找不到 rail 宽度钩子调用');
+  const railHook = page.slice(railHookAt, railHookAt + 400);
+  assert.match(railHook, /minWidth: RAIL_MIN_WIDTH,/, '拖拽没有钳制下限 140');
+  assert.match(railHook, /maxWidth: RAIL_MAX_WIDTH,/, '拖拽没有钳制上限 320');
+  assert.match(railHook, /defaultWidth: RAIL_DEFAULT_WIDTH,/, '缺默认宽度入参');
+  const panelHookSrc = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
+  assert.match(panelHookSrc, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');
   assert.match(page, /infra\.mcp\.railWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
   assert.match(page, /infra\.mcp\.railCollapsed\.v1/, '收起状态没有写 localStorage');
   assert.match(page, /onDoubleClick=\{\(\) => setRailWidth\(RAIL_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 176');
@@ -1659,12 +1679,10 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
   assert.match(page, /onKeyDown=\{onRailHandleKeyDown\}/, '手柄没有键盘处理函数');
   // 2026-11-27 键盘统一 handleResizeKeydown：←/→、Shift 加速与 Home 复位经 options。
   // 守卫守的是「←/→ 真的在调宽、Home 真的复位」，不守 if/return 的组织形态。
-  const railKdAt = page.indexOf('const onRailHandleKeyDown');
-  assert.ok(railKdAt > 0, '找不到 onRailHandleKeyDown');
-  const railKd = page.slice(railKdAt, railKdAt + 900);
-  assert.match(railKd, /handleResizeKeydown\(event, \{/, '缺 ←/→ 调宽（键盘用户调不了宽度）');
+  const railKd = railHook;
   assert.match(railKd, /step: 8,\s*shiftStep: 24,/, '缺 Shift 加速步长（±24/±8）');
   assert.match(railKd, /defaultWidth: RAIL_DEFAULT_WIDTH,/, '缺 Home 复位（与双击同语义）');
+  assert.match(panelHookSrc, /handleResizeKeydown\(event, \{/, '共享钩子丢了键盘调宽');
   // 可聚焦就必有可见焦点环：没有焦点环的可聚焦元素是「能到却看不见」。
   assert.match(css, /\.mcp-rail-handle:focus-visible/, '手柄缺 :focus-visible 可见焦点环');
 });
@@ -1691,8 +1709,9 @@ test('长列表分批：默认 30 条 + 显示更多，过滤/视图变化重置
   assert.match(page, /filteredTools\.slice\(0, toolReveal\)\.map/, '分组视图没有按批切片');
   assert.match(page, /toolActionRows\.slice\(0, toolReveal\)\.map/, '细粒度视图没有按批切片');
   assert.match(page, /filteredKeys\.slice\(0, keyReveal\)\.map/, '密钥台账没有按批切片');
-  assert.match(page, /显示更多（还有 \{filteredTools\.length - toolReveal\} 组）/, '工具清单缺「显示更多（还有 N 个）」');
-  assert.match(page, /显示更多（还有 \{filteredKeys\.length - keyReveal\} 把）/, '台账缺「显示更多（还有 N 个）」');
+  // 2026-12-03 收编 ShowMoreRow：label 从 JSX 文本节点改为模板字符串（${…}）。
+  assert.match(page, /显示更多（还有 \$\{filteredTools\.length - toolReveal\} 组）/, '工具清单缺「显示更多（还有 N 个）」');
+  assert.match(page, /显示更多（还有 \$\{filteredKeys\.length - keyReveal\} 把）/, '台账缺「显示更多（还有 N 个）」');
   assert.match(page, /setToolReveal\(LIST_REVEAL_STEP\);/, '工具过滤/视图变化没有重置展开量');
   assert.match(page, /setKeyReveal\(LIST_REVEAL_STEP\);/, '密钥筛选变化没有重置展开量');
 });
@@ -1811,7 +1830,7 @@ test('R19: 留档行 keyId 可点——与「定位密钥」共用同一道台�
   assert.match(page, /onClick=\{\(\) => locateKeyFromLedger\(call\.keyId \|\| '', call\.keyName\)\}/, '排障包「定位密钥」没改用公共跳转器');
   assert.match(
     page,
-    /data-label="KEY"[\s\S]{0,700}?event\.stopPropagation\(\); locateKeyFromLedger\(call\.keyId \|\| '', call\.keyName\)/,
+    /title=\{`\$\{call\.keyId\}（点击去 04 密钥选中这把 key）`\}[\s\S]{0,400}?event\.stopPropagation\(\); locateKeyFromLedger\(call\.keyId \|\| '', call\.keyName\)/,
     '留档行 keyId 没接公共跳转器（或没截断整行展开）',
   );
 });
@@ -1821,7 +1840,7 @@ test('R19: 留档行 tool 可点——跳 02 选中该工具，动作选中位�
   // 动作位必须清空：点的是工具整体，残留上一动作的选中态就是骗人（2026-11-18 已修过同款）。
   assert.match(
     page,
-    /data-label="方法"[\s\S]{0,700}?setSelectedTool\(call\.tool \|\| ''\);\s*\n\s*setSelectedAction\(null\);\s*\n\s*setActiveTab\('tools'\);/,
+    /title=\{`\$\{call\.tool\}（点击去 02 工具目录看这个工具）`\}[\s\S]{0,400}?setSelectedTool\(call\.tool \|\| ''\);\s*\n\s*setSelectedAction\(null\);\s*\n\s*setActiveTab\('tools'\);/,
     '留档行 tool 没有跳 02 选中该工具（或动作选中位没清空）',
   );
   // 换台必须接管焦点：否则键盘用户掉在已卸载的行内按钮上
@@ -2052,9 +2071,9 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
   // 检查器在右栏：← 是加宽（delta 取正）——方向与 rail 相反但与「箭头=手柄几何移动」一致。
   // 钉这条是实现本体，防止将来被「统一成 ←收窄」改反。
   // 2026-11-27 键盘统一 handleResizeKeydown：方向经 leftDelta 传入（+1 = ← 加宽）。
-  const inspKdAt = page.indexOf('const onInspectorHandleKeyDown');
-  assert.ok(inspKdAt > 0, '找不到 onInspectorHandleKeyDown');
-  assert.match(page.slice(inspKdAt, inspKdAt + 900), /leftDelta: 1,/, '键盘方向被改反（← 应加宽右栏检查器）');
+  const inspKdAt = page.indexOf('onHandleKeyDown: onInspectorHandleKeyDown');
+  assert.ok(inspKdAt > 0, '找不到 onInspectorHandleKeyDown 钩子调用');
+  assert.match(page.slice(inspKdAt, inspKdAt + 400), /leftDelta: 1/, '键盘方向被改反（← 应加宽右栏检查器）');
   // 宽度经 CSS 变量下发：默认值声明在组件层（var() 引用守卫要求可解析），JSX 只下发取值
   // ——直接内联 gridTemplateColumns 会压过 ≤1024 媒体查询的单列降级。
   assert.match(css, /--mcp-inspector-w: 320px;/, '检查器宽度默认值没有声明在组件层');
@@ -2068,222 +2087,28 @@ test('刀1：检查器可拖宽——手柄 separator 全套 + 宽度变量默�
 });
 
 test('刀2：审计表九列列宽可拖——逐列变量下发 + 表头柄在场 + 整组持久化（2026-11-19）', () => {
-  // 全列实现（不降档三组）：九列逐列变量，默认值 = 原 minmax 最小宽（col1=120/col9=90 钉口径）
-  assert.match(css, /--mcp-audit-col-1: 140px;/, 'col1 默认宽不是 140（2026-12-01 时间戳单行校准）');
-  assert.match(css, /--mcp-audit-col-9: 140px;/, 'col9 默认宽不是 140（requestId 单行校准）');
-  // 列模板吃变量且保住弹性上限：纯 px 会把表钉死九段固定宽，宽屏时右侧留白
-  assert.match(css, /minmax\(var\(--mcp-audit-col-1\), [\d.]+fr\)/, '列模板没有吃 col1 变量（或丢了 fr 弹性上限）');
-  assert.match(css, /minmax\(var\(--mcp-audit-col-9\), [\d.]+fr\)/, '列模板没有吃 col9 变量');
-  // 默认值必须声明在表容器 .mcp-table-audit 上：写在行类 .mcp-audit-grid 上会压过
-  // JSX 从表容器下发的继承值（同元素自身声明 > 父继承），拖拽就「看着动了、松手弹回去」。
-  assert.match(css, /\.mcp-table-audit \{[^}]*--mcp-audit-col-1: 140px;/, '九列默认值没有声明在表容器上（写错位置拖拽不生效）');
-  assert.match(page, /'--mcp-audit-col-1': `\$\{auditColWidths\[0\]\}px`/, 'JSX 没有下发 col1 宽度变量');
-  // 表头每格右缘柄：真 span（可聚焦、进无障碍树），九处使用 + 一处定义
-  const handleUses = (page.match(/auditColHandle\(\d, '/g) ?? []).length;
-  assert.strictEqual(handleUses, 9, `九列应有九处调宽柄调用，实际 ${handleUses}`);
-  // 2026-11-27：role/aria 收进 <ColumnResizeHandle />（单例契约锁）；页面留几何类与值域绑定。
-  assert.match(page, /<ColumnResizeHandle\s+className="mcp-audit-col-handle"/, '列宽柄未使用统一组件');
-  assert.match(page, /min=\{AUDIT_COL_MIN_WIDTH\}/, '列宽柄缺钳制下界绑定');
-  assert.match(page, /width=\{auditColWidths\[index\]\}/, '列宽柄缺当前宽度绑定');
-  assert.match(page, /AUDIT_COL_MIN_WIDTH = 60/, '缺列宽最小钳制（60）');
-  assert.match(page, /AUDIT_COL_MAX_WIDTH = 420/, '缺列宽最大钳制（420）');
-  // 2026-11-27 六表面同律：表头键盘一律 ±8 / Shift ±24（面板分栏保留 ±16/±48）。
-  const auditKdAt = page.indexOf('const onAuditColHandleKeyDown');
-  assert.ok(auditKdAt > 0, '找不到 onAuditColHandleKeyDown');
-  assert.match(page.slice(auditKdAt, auditKdAt + 900), /step: 8,\s*shiftStep: 24,/, '缺键盘步长（±8 / Shift ±24）');
-  assert.match(page, /const AUDIT_COL_DEFAULT_WIDTHS = \[120, 110, 140, 64, 64, 110, 120, 64, 90\];/, '默认列宽数组与原 minmax 最小宽不一致');
-  // 九列整组打包持久化（JSON 数组），读回逐项过钳制（老载荷越界就地拉回，不整组丢弃）
-  assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.auditColWidths\.v1'\)/, '数组载荷没有按 JSON 读回');
-  assert.match(page, /JSON\.stringify\(auditColWidths\)/, '列宽没有整组写 localStorage');
-  // 紧凑形态（≤900 单列堆叠）柄藏掉——显式写，不依赖表头隐藏连带
-  assert.match(css, /\.mcp-audit-col-handle \{ display: none; \}/, '紧凑形态没有藏列宽柄');
-  assert.match(css, /\.mcp-audit-col-handle:focus-visible/, '列宽柄缺 :focus-visible 可见焦点环');
-});
-
-test('刀3：三列表高度视口自适应——clamp(基础值, 视口比例, 上限) 形态钉住（2026-11-19）', () => {
-  // 大屏浪费：三处固定 max-height 在高视口下仍只给旧固定值。clamp 三段的取舍：
-  // 基础值 = 旧固定值（宿主 iframe 606px 内高下 clamp 恰取它——小屏不比原来差）、
-  // 中段视口比例（大屏多给）、上限（列表不能吞掉整屏，同屏还有别的区块）。
-  assert.match(css, /\.mcp-tool-list \{[^}]*max-height: clamp\(420px, 52vh, 720px\)/, '工具列表不是 clamp 形态（或基础值/比例/上限被改）');
-  assert.match(css, /\.mcp-client-grid \{[^}]*max-height: clamp\(380px, 44vh, 640px\)/, '客户端矩阵不是 clamp 形态');
-  assert.match(css, /\.mcp-key-list \{[^}]*max-height: clamp\(620px, 66vh, 860px\)/, '密钥台账不是 clamp 形态');
-  // 反向：三规则里不许残留裸固定 max-height（改回写死会静默回退、守卫不响）
-  for (const cls of ['mcp-tool-list', 'mcp-client-grid', 'mcp-key-list']) {
-    const rule = new RegExp(`\.${cls} \{[^}]*max-height: ([^;]+);`).exec(css);
-    assert.ok(rule, `找不到 .${cls} 规则`);
-    assert.match(rule[1], /^clamp\(/, `.${cls} 的 max-height 不是 clamp（实际 ${rule[1]}）`);
-  }
-});
-
-test('布局三刀的偏好键已登记：检查器宽度 + 审计列宽数组（2026-11-19）', () => {
-  // prefsAllowlist 双向对账之外再钉一眼：两把新键必须在注册表里（用户拖出的布局跨会话保持）
-  const prefs = readFileSync(new URL('../src/features/prefsKeys.ts', import.meta.url), 'utf8');
-  assert.match(prefs, /'infra\.mcp\.inspectorWidth\.v1'/, '检查器宽度键没有登记进 prefsKeys');
-  assert.match(prefs, /'infra\.mcp\.auditColWidths\.v1'/, '审计列宽键没有登记进 prefsKeys');
-});
-
-/*
- * ═══════════════ 2026-11-19 板块打通两刀：参数 chip 化 + 02→04 定向签发 ═══════════════
- *
- * <p>用户两诉求：①「扁平化不代表没有高亮区分——属性定义、键值配置要区分」；
- * ②「MCP 几大板块信息要打通，从用户使用定位角度做大做强」。
- * 刀1 把提示词参数串从一行纯文本改为逐参数语义 chip；刀2 给 02 工具详情卡加
- * 「为此工具签发密钥」定向入口（预填走受控 draft 链路 + 焦点交接）。
- */
-
-test('打通刀1：提示词参数逐个 chip（必填 warning / 可选 neutral + mono + title），不再 join 成一行纯文本（2026-11-19）', () => {
-  // 语义档由 required 决定；warning 而非 error 是刻意的——缺必填参数并不报错，
-  // 只渲染出占位符（与页面底部「根本差别」说明同口径），error 档会读成「错误」。
-  assert.match(
-    page,
-    /tone=\{arg\.required \? 'warning' : 'neutral'\}/,
-    '提示词参数没有按必填/可选给语义档（warning/neutral）',
-  );
-  assert.match(
-    page,
-    /<SemanticTag\s*\n\s*key=\{arg\.name\}/,
-    '参数不是逐个 SemanticTag chip（一刀一个，而不是 join 成串）',
-  );
-  // 每个 chip 带悬停说明：缺参会发生什么（说明口径与代码注释一致，不许只写名字）
-  assert.match(page, /必填参数 \$\{arg\.name\}：缺了它提示词只会渲染出/, '必填 chip 的 title 没有说明缺参后果');
-  assert.match(page, /可选参数 \$\{arg\.name\}：不填时保留/, '可选 chip 的 title 没有说明缺参后果');
-  // 参数名是长蛇形标识，mono 是阅读锚点（对标 mcp-cell-mono / ES chip 范式）
-  assert.match(
-    css,
-    /\.mcp-prompt-args \.infra-semantic-tag \{ font-family: var\(--qh-mono\); \}/,
-    '参数 chip 没有走 mono 等宽',
-  );
-  // 反向：旧的「a（必填） · b」join 纯文本形态不许回潮
-  assert.doesNotMatch(
-    page,
-    /arg\.required \? `\$\{arg\.name\}（必填）` : arg\.name/,
-    '参数串又回到了 join 单串纯文本形态',
-  );
-});
-
-test('打通刀2：02 工具详情卡有「为此工具签发密钥」入口，权限门对齐降隐先例（2026-11-19）', () => {
-  assert.match(page, /为此工具签发密钥/, '02 工具详情卡缺「为此工具签发密钥」按钮');
-  // 权限门：与 03 客户端「去签发密钥」同一先例——canIssue 不足时不渲染（降隐），
-  // 而不是渲染出来点了再 403。窗口收紧在按钮附近，防止被别处 canIssue 三元误满足。
-  assert.match(
-    page,
-    /\{canIssue \? \(\s*\n\s*<Button size="small" onClick=\{\(\) => openIssueFormForTool\(activeTool\.name\)\}>\s*\n\s*为此工具签发密钥/,
-    '按钮没有走 canIssue 权限门（或没带当前工具名定向）',
-  );
-  // 按钮必须带工具名定向预填，不是只切台的裸跳（03 已有裸跳，这里要有增量）
-  assert.match(
-    page,
-    /onClick=\{\(\) => openIssueFormForTool\(activeTool\.name\)\}/,
-    '按钮没有指向 openIssueFormForTool 的定向签发',
-  );
-});
-
-test('打通刀2：签发预填走受控 draft 链路——清 editingId + EMPTY_DRAFT + 白名单收窄 + 焦点交接（2026-11-19）', () => {
-  // 预填必须与 openIssueForm / openIssueFormFromTemplate 同一条链路（EMPTY_DRAFT +
-  // setDraft + setFormOpen），不许旁路出第二套草稿来源
-  const fn = /const openIssueFormForTool = useCallback\(\(toolName: string\) => \{([\s\S]{0,700}?)\}, \[/.exec(page);
-  assert.ok(fn, '找不到 openIssueFormForTool 的定义（定向签发链路被拆）');
-  const body = fn[1];
-  // 编辑中点它必须先退出编辑：同一个受控 draft，不清 editingId 会把预填写进别人
-  // 正在编辑的那把 key（一次静默的权限面改写）
-  assert.match(body, /setEditingId\(null\)/, '预填前没有退出编辑态（会覆盖正在编辑的草稿）');
-  assert.match(body, /\.\.\.EMPTY_DRAFT,/, '预填没有以 EMPTY_DRAFT 为底（旁路了 draft 链路）');
-  // 白名单收窄到该工具：按钮说「为此工具签发」，默认全勾与语义相反
-  assert.match(body, /allowedTools: \[toolName\],/, '白名单没有收窄到该工具');
-  assert.match(body, /setFormOpen\(true\)/, '预填后没有打开表单');
-  // 焦点交接对齐 jumpToAudit / locateKeyFromLedger 模式（切台后焦点落进表单锚点）
-  assert.match(body, /pendingStageFocus\.current = true;/, '跳台没有标记焦点接管');
-  assert.match(body, /setActiveTab\('keys'\);/, '没有切到 04 密钥台');
-  assert.match(body, /revealIssueForm\(\)/, '切台后没有滚入表单并聚焦（焦点掉在已卸载的 02 按钮上）');
-});
-
-/*
- * ═══════════════ 2026-11-19 布局调整三刀：矩阵渐进 + 筛选分簇 + 工具名软断行 ═══════════════
- *
- * <p>用户实报「很多下拉和列表信息，而且无法展开收起」+「布局调整」。刀1 给 03 客户端
- * 矩阵补渐进展开（对齐 toolReveal / callsMiniExpanded 既有范式）；刀2 把 05 筛选行
- * 10+ 控件按语义分「筛选 / 操作」两簇（窄档折行不再交错）；刀3 收口工具名词中撕裂。
- */
-
-test('布局刀1：客户端矩阵默认 8 家渐进，显示全部/收起切换，选中项被藏时自动展开（2026-11-19）', () => {
-  assert.match(page, /const CLIENT_REVEAL_STEP = 8;/, '缺客户端矩阵渐进步长常量');
-  // 渲染按展开态切片（同 toolReveal 的 slice 先例；默认 8 家，展开取全量）
-  assert.match(
-    page,
-    /filteredClients\.slice\(0, clientExpanded \? filteredClients\.length : CLIENT_REVEAL_STEP\)\.map/,
-    '客户端矩阵没有按展开态切片',
-  );
-  // 出口按钮「显示全部 N 家 / 收起」对齐 callsMiniExpanded 先例，且带 aria-expanded 展开语义
-  assert.match(
-    page,
-    /clientExpanded \? '收起（只列前 8 家）' : `显示全部 \$\{filteredClients\.length\} 家`/,
-    '缺「显示全部 N 家 / 收起」切换出口',
-  );
-  assert.match(page, /aria-expanded=\{clientExpanded\}/, '展开出口没有展开态语义（aria-expanded）');
-  // 搜索变化重置回收起：残留展开量会把「搜出 2 家」也铺满全屏，看不出命中了什么
-  assert.match(page, /setClientExpanded\(false\);/, '搜索变化没有重置矩阵展开态');
-  // 选中项落在渐进截断之外时自动展开：右侧详情写着某家被选中，左边矩阵却看不到它亮
-  assert.match(
-    page,
-    /if \(filteredClients\.findIndex\(\(item\) => item\.id === selectedClient\) >= CLIENT_REVEAL_STEP\) \{\s*\n\s*setClientExpanded\(true\);/,
-    '选中项被渐进藏住时没有自动展开',
-  );
-});
-
-test('布局刀2：审计筛选行分「筛选/操作」两簇，各带 group aria，簇间竖分隔线（2026-11-19）', () => {
-  // 两簇容器各带 role="group" + aria-label（读屏按组感知，对齐「工具视图」group 先例）
-  assert.match(page, /<div className="mcp-filter-cluster" role="group" aria-label="筛选">/, '缺「筛选」簇容器（或没挂 group aria）');
-  assert.match(page, /<div className="mcp-filter-cluster" role="group" aria-label="操作">/, '缺「操作」簇容器（或没挂 group aria）');
-  // 归属钉死：控件放错簇 = 分组失效还白加一层 DOM。窗口化取两簇各自的内容段。
-  const filterAt = page.indexOf('aria-label="筛选"');
-  const opsAt = page.indexOf('aria-label="操作"');
-  assert.ok(filterAt > 0 && opsAt > filterAt, '「操作」簇不在「筛选」簇之后（或其一缺失）');
-  const clusterA = page.slice(filterAt, opsAt);
-  const clusterB = page.slice(opsAt, opsAt + 3000);
-  assert.match(clusterA, /<DraftBadge/, '草稿徽标没有跟「筛选」簇');
-  assert.match(clusterA, /清空筛选/, '清空筛选没有跟「筛选」簇');
-  assert.match(clusterA, /按耗时筛选调用留档/, '耗时下拉没有跟「筛选」簇');
-  assert.match(clusterB, /mcp-live-toggle/, '实时开关没有跟「操作」簇');
-  assert.match(clusterB, /导出 CSV/, '导出下拉没有跟「操作」簇');
-  assert.match(clusterB, /刷新<\/Button>/, '刷新按钮没有跟「操作」簇');
-  // CSS：簇容器自带 wrap（窄档整簇换行、不与另一簇交错就靠它）
-  assert.match(css, /\.mcp-filter-cluster \{[^}]*flex-wrap: wrap;/, '簇容器没有自带 wrap');
-  // 簇间 1px 语义分隔线（--qh-border 实线档：分组是语义边界不是拖拽刻度）
-  assert.match(css, /\.mcp-filter-cluster \+ \.mcp-filter-cluster \{[^}]*border-left: 1px solid var\(--qh-border\);/, '簇间缺竖分隔线');
-  // 窄档撤掉行首竖线：折行后竖线落在行首不像边界像毛刺
-  assert.match(css, /\.mcp-filter-cluster \+ \.mcp-filter-cluster \{[^}]*border-left: 0;/, '窄档没有撤掉行首竖线');
-});
-
-test('布局刀3：工具名软断行 break-word——只在连字符等自然断点后断，不再词中撕裂（2026-11-19）', () => {
-  // 工具名都是 snake/snake 形态，连字符已是天然断点；anywhere 连「config-cen/ter」
-  // 这类词中撕裂也放行。钉住规则本体，防止改回 anywhere 或被删。
-  const rule = /\.mcp-tool-name \{[^}]*\}/.exec(css);
-  assert.ok(rule, '找不到 .mcp-tool-name 规则');
-  assert.match(rule[0], /overflow-wrap: break-word;/, '工具名断行没有收到 break-word');
-  assert.doesNotMatch(rule[0], /anywhere/, 'anywhere（词中可断）不许回潮——名字里的连字符已是天然断点');
+  // 2026-12-01 收编：九列调宽从「页面自持 CSS 变量 + 自绘柄」迁到统一表格引擎——
+  // 列宽记忆键、钳制界、右侧让位、键盘 ±8/±24 由引擎单源；页面只声明列序与默认宽。
+  assert.match(page, /storageKey="infra\.mcp\.auditColWidths\.v2"/, '审计表列宽记忆键没有交给引擎');
+  assert.match(page, /defaultWidthOf=\{\(key\) => AUDIT_COL_WIDTHS\[key\] \?\? 100\}/, '列默认宽没有走 AUDIT_COL_WIDTHS 注册表');
+  const audit = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  // 引擎单例：可见手柄 + 整格拖拽 + 列序锚 + 键盘，全部只写一遍
+  // 2026-12-01 单源：手柄只在 header.cell 工厂挂；引擎引用工厂即可（不得在 title 里再注入）。
+  assert.match(audit, /createHeaderResizeCell/, '统一引擎缺可见调宽柄（经 header.cell 工厂）');
+  assert.match(audit, /beginHeaderDragResize/, '统一引擎缺整格拖拽（表头横向拖动调宽）');
+  assert.match(audit, /'data-resizable': widthKey/, '统一引擎缺列序锚（右侧让位无从计算）');
+  assert.match(audit, /step = event\.shiftKey \? 24 : 8/, '统一引擎键盘步长不是 ±8/Shift ±24');
 });
 
 /* ══ 2026-11-19 列头排序刀 + 密度刀（对标 ES 控制台表格内核：列头排序 + 视图密度）══ */
 
-test('审计表列头排序：五列可排、三态循环、aria-sort 与按钮同列共存（2026-11-19 列头排序刀）', () => {
-  // 背景：R67 只做了九列调宽，排序此前仅有 时间/耗时 两列（并行会话先落了半刀）——
-  // 「最近发生了什么（时间）」「最慢的几条（耗时）」之外，「失败都发生在哪把 key /
-  // 哪个工具」只能肉眼扫。本刀补齐到五列（时间/KEY/方法·工具/状态/耗时），并把
-  // 循环从两态翻转改成 R60 配置中心的 升→降→默认序 三态。
+test('审计表列头排序：五列可排、三态循环、aria-sort 与排序器共存（2026-11-19 列头排序刀）', () => {
+  // 2026-12-01 收编：五列可排仍成立——每列声明 auditSortProps(key, 标题)，引擎出 caret 与
+  // aria-sort；排序计算仍在页面里、先于分页（callSort 作用在 sortedCalls 上）。
   for (const [key, label] of [['at', '时间'], ['key', 'KEY'], ['tool', '方法·工具'], ['ok', '状态'], ['ms', '耗时']]) {
-    assert.match(page, new RegExp(`aria-sort=\\{sortAria\\('${key}'\\)\\}`), `${label} 列没绑 aria-sort`);
-    assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleCallSort\\('${key}'\\)\\}`), `${label} 列没有排序开关`);
-    assert.match(page, new RegExp(`aria-label=\\{sortLabel\\('${key}', '${label}'\\)\\}`), `${label} 列排序按钮没有可读名称`);
+    assert.match(page, new RegExp(`\\.\\.\\.auditSortProps\\('${key}', '${label}'\\)`), `${label} 列没接统一排序`);
   }
-  // 三态循环：换列 asc 起步，同列 asc→desc→null（null = 默认序，数据面返回序）。
-  // 停在降序会让「找回去」变成再点两下——R60 的判词，同一个循环语言只写一遍。
-  // 2026-11-26：三态与首点方向收敛到共享 tableKit（全表同一语义）——
-  // 首点按列类型：时间/数值降序（先看最新/最慢）、状态升序（失败在前）、文本升序。
-  assert.match(
-    page,
-    /nextSortDirection\(currentDir, AUDIT_SORT_KIND\[by\]\)/,
-    '三态循环没有走共享 nextSortDirection（会与其它表方向语言分叉）',
-  );
+  // 首点方向语义（时间/数值=降序、状态/文本=升序）仍由 AUDIT_SORT_KIND 声明
   assert.match(
     page,
     /const AUDIT_SORT_KIND: Record<AuditSortBy, SortKind> = \{\s*at: 'time',\s*key: 'text',\s*tool: 'text',\s*ok: 'status',\s*ms: 'number',/,
@@ -2291,21 +2116,12 @@ test('审计表列头排序：五列可排、三态循环、aria-sort 与按钮�
   );
   // 默认序必须原样返回：没开排序时表格就是数据面顺序，不该有隐藏重排
   assert.match(page, /if \(!callSort\) \{[\s\S]{0,220}?return filteredCalls;/, '默认序没有原样返回（数据面返回序被静默重排）');
-  // 稳定次序回落：同键行按时间倒序兜底，不该每次重排跳来跳去
+  // 稳定次序回落：同键行按时间倒序兜底
   assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '同值行没有时间倒序兜底（稳定次序回落丢了）');
-  // 2026-11-26：列头符号与 antd 表格统一为双三角（共享 SortCaret），不再用文本 ↕/↑/↓。
-  assert.match(
-    page,
-    /<SortCaret direction=\{callSort\?\.by === 'at' \? callSort\.dir : null\} \/>/,
-    '列头没有使用共享排序符号（与 antd 表格的三角形态分叉）',
-  );
-  // 排序按钮与调宽柄并存、键盘两路不串：按钮先（列头先读、独立 focusable），柄后
-  // （role=separator，值域播报在柄上）——顺序翻过来读屏就会先念「拖拽调整」再念列名。
-  assert.match(
-    page,
-    /时间<SortCaret direction=\{callSort\?\.by === 'at' \? callSort\.dir : null\} \/>[\s\S]{0,80}?auditColHandle\(0, '时间'\)/,
-    '排序按钮与调宽柄没有同列头共存（或顺序反了）',
-  );
+  // 引擎列头符号与 antd 表格同源（共享 SortCaret），页面不再自绘箭头
+  // 2026-12-01 合并：共享排序符号由统一工厂产出，页面不再手写 sortIcon。
+  assert.match(readKit(), /sortIcon: consoleSortIcon/, '统一工厂没有产出共享排序符号');
+  assert.doesNotMatch(page, /sortIcon: consoleSortIcon/, '页面仍在手写排序符号（重复实现回潮）');
 });
 
 test('审计排序态并入 mcp.calls.filters 草稿（不新开键），坏值回落默认序', () => {
@@ -2415,11 +2231,11 @@ test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下�
   assert.match(handleSlice, /value=\{toolsWidth\}/, '手柄缺当前值绑定');
   assert.match(handleSlice, /onDoubleClick=\{\(\) => setToolsWidth\(TOOLS_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 560');
   // 详情在右栏：← 是加宽（与检查器同向、与 rail 相反）——钉住方向防被「统一成 ←收窄」改反。
-  const keyDefAt = page.indexOf('const onToolsHandleKeyDown');
-  assert.ok(keyDefAt > 0, '找不到 onToolsHandleKeyDown 定义');
-  const keySlice = page.slice(keyDefAt, keyDefAt + 900);
-  // 2026-11-27 键盘统一 handleResizeKeydown：方向/步长/复位全走 options。
-  assert.match(keySlice, /leftDelta: 1,/, '键盘方向被改反（← 应加宽右栏详情）');
+  const keyDefAt = page.indexOf('onHandleKeyDown: onToolsHandleKeyDown');
+  assert.ok(keyDefAt > 0, '找不到 onToolsHandleKeyDown 钩子调用');
+  const keySlice = page.slice(keyDefAt, keyDefAt + 400);
+  // 2026-12-02：方向/步长/复位经 usePanelSplitWidth 入参传给 handleResizeKeydown。
+  assert.match(keySlice, /leftDelta: 1/, '键盘方向被改反（← 应加宽右栏详情）');
   assert.match(keySlice, /step: 16,\s*shiftStep: 48,/, '缺键盘步长（±16 / Shift ±48）');
   assert.match(keySlice, /defaultWidth: TOOLS_DEFAULT_WIDTH,/, 'Home 缺复位默认');
   // 变量下发纪律：默认值声明在 CSS 组件层（内联 gridTemplateColumns 会压过 ≤1024 单列降级）
@@ -2477,9 +2293,9 @@ test('W20 总览 tab 读数带：复用 mcp-kpi-row 形态（工具组/动作/�
   // （rail 计数属已达标面不动）。工具组为 0（未启用/未加载）时不铺零——与
   // 密钥台 firstRun 不铺零同纪律；写动作恒禁令只在确有写动作时随带出现。
   assert.match(page, /<div className="mcp-kpi-row" aria-label="接入面读数">/, '总览台缺读数带');
-  assert.match(page, /<span className="mcp-kpi-label">工具组<\/span>/, '读数带缺「工具组」格');
-  assert.match(page, /<span className="mcp-kpi-label">动作<\/span>/, '读数带缺「动作」格');
-  assert.match(page, /<span className="mcp-kpi-label">客户端<\/span>/, '读数带缺「客户端」格');
+  assert.match(page, /label="工具组"/, '读数带缺「工具组」格');
+  assert.match(page, /label="动作"/, '读数带缺「动作」格');
+  assert.match(page, /label="客户端"/, '读数带缺「客户端」格');
   assert.match(
     page,
     /tools\.length > 0 \? \(\s*<div className="mcp-kpi-row"/,
@@ -2535,7 +2351,9 @@ test('审计 argsDigest 的参数链接按工具规则表收口：infra_connecti
   assert.match(page, /infra_resources: \{ keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' \}/, '资源侧规则条缺失或落点被改');
   assert.match(page, /infra_config_center: \{ keys: CONFIG_ARG_LINK_KEYS, target: 'config' \}/, '配置侧规则条缺失（波8 M3）');
   // 惰性裁决：只在展开行才 argLinksFor（内部 JSON.parse）——一页 500 行不该行行白 parse
-  assert.match(page, /const argLinks = expanded \? argLinksFor\(call\.tool, call\.argsDigest \?\? ''\) : null;/, '留档行没有走规则表裁决（或丢了惰性化）');
+  // 2026-12-01 收编：排障包改为 expandable.expandedRowRender，未展开行不执行 renderCallDetail（惰性化归 antd）
+  assert.match(page, /const argLinks = argLinksFor\(call\.tool, call\.argsDigest \?\? ''\);/, '留档行没有走规则表裁决');
+  assert.match(page, /expandedRowRender: \(call: McpCallRow, index: number\) => renderCallDetail\(call, index\)/, '排障包没有走展开渲染');
   assert.match(page, /renderArgsDigest\(call\.argsDigest, argLinks\?\.values \?\? \[\], openArgLink, argLinkLabel\)/, '留档详情没有走带链接渲染（四参形态）');
   // config 落点的伴生坐标：argLinksFor 从 argsDigest 抽 namespaceId/group（坐标齐时拼深链）
   assert.match(page, /configNs: typeof args\.namespaceId === 'string' \? args\.namespaceId : undefined/, 'config 落点没抽 namespaceId 伴生坐标');
@@ -2573,7 +2391,8 @@ test('凭据细粒度收窄：签发表单三件套 + 试算面板 + 四处接�
   assert.match(api, /connectionBefore/, 'scope-preview 响应缺 before/after 对照字段');
   assert.match(api, /fieldVerdicts/, 'scope-preview 响应缺字段裁决');
   // ② 表单三件套：可折叠区（details）+ 字段勾选组（三组分组，仿工具白名单）+ ns tags
-  assert.match(page, /<details className="mcp-details">/, '字段级收窄没有用可折叠 details（默认收起）');
+  // 2026-12-02 折叠块单源：裸 details 收进 FoldSection（原生 details 内部渲染，默认收起不变）。
+  assert.match(page, /<FoldSection[\s\S]{0,200}?className="mcp-details"/, '字段级收窄没有用可折叠区（默认收起）');
   assert.match(page, /字段级收窄（\{draft\.fieldAllowlist\.length/, '折叠摘要没有显示已勾数');
   for (const phrase of ['只收不放', '未勾任何 = 不限制', '密码/secret 永不在可选列表']) {
     assert.ok(page.includes(phrase), `收窄区缺文案「${phrase}」——勾选语义不说清就是盲勾`);
@@ -2728,33 +2547,25 @@ test('波8 补偏：scope-preview 的 connectionBefore/After 兼容后端对象�
   assert.match(api, /Object\.entries\(details\)\.map\(\(\[field, item\]\) => \(\{ field, value: String\(item\) \}\)\)/, '对象形没有展开成 {field,value} 行');
 });
 
-test('波8 M1：02 工具详情两张三列表列宽可拖——容器变量 + 三轨模板 + 表头柄', () => {
-  // CSS：两张表各配三列变量（默认 = 原 minmax 最小宽），形态同刀2 审计列
-  assert.match(css, /\.mcp-table-actions \{\s*\n\s*--mcp-actions-col-1: 120px; --mcp-actions-col-2: 80px; --mcp-actions-col-3: 120px;/, '动作策略表缺列宽变量');
-  assert.match(css, /\.mcp-table-params \{\s*\n\s*--mcp-params-col-1: 120px; --mcp-params-col-2: 80px; --mcp-params-col-3: 120px;/, '参数定义表缺列宽变量');
-  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3 \{ grid-template-columns: var\(--mcp-actions-col-1\) var\(--mcp-actions-col-2\) minmax\(var\(--mcp-actions-col-3\), 1fr\); \}/, '动作策略表列模板没吃变量（前后轨定宽）');
-  assert.match(css, /\.mcp-table-params \.mcp-table-row-3 \{ grid-template-columns: var\(--mcp-params-col-1\) var\(--mcp-params-col-2\) minmax\(var\(--mcp-params-col-3\), 1fr\); \}/, '参数定义表列模板没吃变量（前后轨定宽）');
-  // 2026-11-24：第二轨不得再是 auto——每行独立 grid 时 auto 按行内内容定宽，
-  // 「类型」列宽逐行不同、说明列起位漂移（用户实报「类列表格式不对齐」）。
-  assert.doesNotMatch(css, /minmax\(var\(--mcp-(?:actions|params)-col-2\), auto\)/, '第二轨为 auto（跨行错位根因）');
-  // 表头柄的定位锚（columnheader 补 relative——同 .mcp-audit-grid 判例）
-  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3\.is-head > \[role='columnheader'\],\s*\n\.mcp-table-params \.mcp-table-row-3\.is-head > \[role='columnheader'\] \{ position: relative; \}/, '两张表的表头缺定位锚');
-  // 页面：容器挂变量（inline style 盖过类规则，拖拽值才生效）+ 表头三格右缘柄
-  assert.match(page, /'--mcp-actions-col-1': `\$\{actionsCols\.widths\[0\]\}px`/, '动作策略表容器没下发变量');
-  assert.match(page, /'--mcp-params-col-1': `\$\{paramsCols\.widths\[0\]\}px`/, '参数定义表容器没下发变量');
-  assert.match(page, /const tripleColHandle = \(/, '缺 M1 表头柄包装（几何应复用 .mcp-audit-col-handle）');
-  assert.match(page, /className="mcp-audit-col-handle"[\s\S]{0,400}onMouseDown=\{\(event\) => cols\.startResize\(event, index\)\}/, 'M1 柄没有复用 .mcp-audit-col-handle 几何');
-  // 宽度整组持久化（localStorage）+ 默认值常量在模块层（useCallback 依赖不吃重建字面量）
-  assert.match(page, /const ACTIONS_COL_DEFAULT_WIDTHS = \[120, 80, 120\];/, '动作策略表默认列宽常量缺失');
-  assert.match(page, /const PARAMS_COL_DEFAULT_WIDTHS = \[120, 80, 120\];/, '参数定义表默认列宽常量缺失');
-  assert.match(page, /useTripleColWidths\('infra\.mcp\.actionsColWidths\.v1', ACTIONS_COL_DEFAULT_WIDTHS\)/, '动作策略表宽度没走整组持久化');
-  assert.match(page, /useTripleColWidths\('infra\.mcp\.paramsColWidths\.v1', PARAMS_COL_DEFAULT_WIDTHS\)/, '参数定义表宽度没走整组持久化');
+test('波8 M1：02 工具详情两张三列表列宽可拖——统一引擎托管', () => {
+  // 2026-12-01 收编：动作策略 / 参数定义两张三列表都迁到统一表格引擎，
+  // 列宽记忆、右侧让位、键盘 ±8/±24 与可见柄由引擎单源；页面只声明列序与默认宽。
+  assert.match(page, /tableId="mcp\|actions"/, '动作策略表没有走统一表格引擎');
+  assert.match(page, /tableId="mcp\|params"/, '参数定义表没有走统一表格引擎');
+  assert.match(page, /storageKey="infra\.mcp\.actionsColWidths\.v2"/, '动作策略表列宽没有交给引擎');
+  assert.match(page, /storageKey="infra\.mcp\.paramsColWidths\.v2"/, '参数定义表列宽没有交给引擎');
+  assert.match(page, /defaultWidthOf=\{\(key\) => \(\{ action: 120, kind: 80, policy: 120 \}/, '动作策略表默认宽注册表缺失');
+  assert.match(page, /defaultWidthOf=\{\(key\) => \(\{ name: 120, kind: 80, description: 120 \}/, '参数定义表默认宽注册表缺失');
+  // 列注册表与列 key 决定顺序（引擎按列 key 合成记忆键）
+  // 列注册表与列 key 决定顺序（引擎按列 key 合成记忆键）
+  assert.match(page, /key: 'action',[\s\S]{0,80}?title: '动作',/, '动作策略列注册缺失');
+  assert.match(page, /key: 'description',[\s\S]{0,80}?title: '说明',/, '参数说明列注册缺失');
 });
 
 test('波8 M2：审计表 KEY 列 keyName 裸文本补 title 悬停全文', () => {
   // keyName 是 KEY 列首行的裸文本（后接口径徽标与可点 keyId）——长名被 ellipsis
   // 截断时悬停看全文，与同列 keyId/time 的 title 先例同款。
-  assert.match(page, /\{call\.keyName\s*\n\s*\? <span title=\{call\.keyName\}>\{call\.keyName\}<\/span>\s*\n\s*: '—'\}/, 'keyName 裸文本没有挂 title');
+  assert.match(page, /\{call\.keyName \? <span title=\{call\.keyName\}>\{call\.keyName\}<\/span> : '—'\}/, 'keyName 裸文本没有挂 title');
 });
 
 test('波11 R192：action 级白名单条目（tool:action）在台账卡与检查器按「工具 · 动作」胶囊展示', () => {

@@ -25,12 +25,13 @@
  * Chrome --remote-debugging-port=9333</pre>
  * 用法：npm run verify:prefs
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
+const APP_URL = process.env.APP_URL || previewBase();
 
 // 自建独立 target：偏好持久化要控 localStorage 与页面状态，共享页会被别的会话改写
 const page = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();

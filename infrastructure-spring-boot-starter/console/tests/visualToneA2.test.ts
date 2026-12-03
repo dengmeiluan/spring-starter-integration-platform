@@ -106,10 +106,12 @@ test('CopyDiagnosticsModal：键值两段渲染 + tone 分色，纯文本导出�
   assert.match(polish, /\.infra-copy-diag-line\[data-tone='bad'\][^{]*\{[^}]*var\(--qh-error\)/, 'bad 档未走 error 语义色');
 });
 
-test('ScanTimeline：手动刷新快照逐源结果走 infra-dot 圆点族，失败原因 hint 挂 title', () => {
+test('ScanTimeline：手动刷新快照逐源结果走 StatusDot 圆点族，失败原因 hint 挂 title', () => {
   const source = readFileSync(new URL('../src/features/resource-locator/ScanTimeline.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(source, /infra-dot-ok/, '逐源成功未走 infra-dot-ok（与 ScanStatusBadge 同语言）');
-  assert.match(source, /infra-dot-err/, '逐源失败未走 infra-dot-err');
+  // 2026-12-02 单源：逐源点只算档位（COMPLETED→ok / FAILED→err / 其余灰档），渲染走共享 StatusDot
+  assert.match(source, /outcome\.status === 'COMPLETED'\s*\n?\s*\?\s*'ok'/, '逐源成功未落 ok 档（与 ScanStatusBadge 同语言）');
+  assert.match(source, /outcome\.status === 'FAILED' \? 'err' : undefined/, '逐源失败未落 err 档');
+  assert.match(source, /<StatusDot tone=\{dotTone\} \/>/, '逐源点未走共享 StatusDot');
   assert.match(source, /title=\{failure \? `\$\{failure\.label\}——\$\{failure\.hint\}` : undefined\}/, '失败原因的完整 hint 未挂 title');
   assert.match(source, /sourceOutcomeStatusText\(outcome\.status\)/, '状态词面渲染被改——scanTimelineTests 同款断言');
 });

@@ -13,6 +13,9 @@
  * 并发 ≤3 的游标池（{@link runConcurrencyPool}，与 GroupDiffDrawer 内嵌 worker 同款
  * 取号-补位纪律）、导出串行下载间隔 300ms（{@link serializeDownloads}）。
  */
+import { normalizeConfigFormat } from './configFormat.ts';
+import { formatUtcDateTime } from '../../utils/datetime.ts';
+
 
 // .ts 扩展名不可省：本模块要被 node --test 直跑（strip-types 解析按字面路径找文件，
 // useResizableDrawer→drawerWidthBalance.ts 同款判例）；组件链 (.tsx) 不受影响。
@@ -142,7 +145,7 @@ export function buildGroupExportPlan(
  * json 不行——注释会破坏 parse，「导出的文件打不开」比「没写警示」更糟。
  */
 export function canPrefixHeaderComment(format: string): boolean {
-  const normalized = format.trim().toLowerCase();
+  const normalized = normalizeConfigFormat(format);
   return normalized !== 'json';
 }
 
@@ -167,9 +170,7 @@ export function groupExportFileBody(
   if (!meta.masked || !canPrefixHeaderComment(meta.format)) {
     return content;
   }
-  const stamp = meta.exportedAt instanceof Date && !Number.isNaN(meta.exportedAt.getTime())
-    ? meta.exportedAt.toISOString().replace('T', ' ').slice(0, 19)
-    : '';
+  const stamp = meta.exportedAt ? formatUtcDateTime(meta.exportedAt) : '';
   const lines = [
     '# MASKED：本文件内容来自脱敏通道（敏感值已被服务端打码为 ******）。',
     '# 这不是可用的真实配置——仅供比对/参考，请勿直接投入使用。',
@@ -182,7 +183,7 @@ export function groupExportFileBody(
 
 /** 按 format 给下载 MIME：json 用 application/json（文件被工具直接识别），其余文本类。 */
 export function groupExportMime(format: string): string {
-  return format.trim().toLowerCase() === 'json' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8';
+  return normalizeConfigFormat(format) === 'json' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8';
 }
 
 /* ── 组×环境矩阵的比对/汇总规则 ───────────────────────────────────── */

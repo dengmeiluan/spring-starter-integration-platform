@@ -42,7 +42,8 @@ test('仅测试域导出是显式降级，不是默认值', () => {
 
 test('生产行授权失败不伪装成导出成功（下载动作在成功分支内）', () => {
   const successIdx = page.indexOf('const result = scope ===');
-  const downloadIdx = page.indexOf('URL.createObjectURL(result.blob)');
+  // 2026-12-02 落盘单源：页面不直接 createObjectURL，下载走 saveBlob(result.filename, result.blob)。
+  const downloadIdx = page.indexOf('saveBlob(result.filename, result.blob)');
   const catchIdx = page.indexOf('} catch (error) {', successIdx);
   assert.ok(successIdx >= 0 && downloadIdx > successIdx, '下载应发生在拿到结果之后');
   assert.ok(catchIdx > downloadIdx, '拒绝/失败不得走到下载分支');

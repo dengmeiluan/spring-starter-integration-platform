@@ -54,12 +54,14 @@ test('契约③：面板 409 降级文案存在且按钮不藏（能力探测透
 });
 
 test('契约④：面板正常渲染态——时间/短 md5/显示更多/失败重试四件套', () => {
-  assert.match(panel, /formatHistoryTimestamp\(entry\.lastModifiedAt\)/, '条目时间必须走纯函数归一（epoch/字符串双形态）');
-  assert.match(panel, /shortMd5\(entry\.md5\)/, '条目必须展示短 md5');
+  // 2026-12-02 收编引擎：条目行从自绘 map 迁到 ConsoleTableSurface，行内取 row.entry.*。
+  assert.match(panel, /formatHistoryTimestamp\(row\.entry\.lastModifiedAt\)/, '条目时间必须走纯函数归一（epoch/字符串双形态）');
+  assert.match(panel, /shortMd5\(row\.entry\.md5\)/, '条目必须展示短 md5');
   assert.match(panel, /显示更多/, '分页口径是「前 10 条 + 显示更多」（append 范式），不是页码翻页');
   assert.match(panel, /load\(page \+ 1, true\)/, '「显示更多」必须追加下一页');
-  assert.match(panel, /message="历史列表未加载"/, '非 409 失败必须有独立失败态文案');
-  assert.match(panel, /onClick=\{retry\}/, '失败态必须带重试入口');
+  // 2026-12-02：失败态收敛到 LoadFailureAlert（title 走 antd 6 新属性，重试按钮由组件统一提供）
+  assert.match(panel, /<LoadFailureAlert[\s\S]{0,120}?title="历史列表未加载"/, '非 409 失败必须有独立失败态文案');
+  assert.match(panel, /onRetry=\{retry\}/, '失败态必须带重试入口');
 });
 
 /*
@@ -71,12 +73,12 @@ test('契约④：面板正常渲染态——时间/短 md5/显示更多/失败�
 test('契约⑧：md5 短码套 infra-code-chip 胶囊、时间戳降 secondary（色调分层）', () => {
   assert.match(
     panel,
-    /className="infra-code-chip" title=\{`内容 md5 \$\{entry\.md5\}`\}/,
+    /className="infra-code-chip" title=\{`内容 md5 \$\{row\.entry\.md5\}`\}/,
     'md5 短码必须套跨页原语 chip（主列表行同款「机器读法」语言，零新 CSS），title 悬停给全串',
   );
   assert.match(
     panel,
-    /<Typography\.Text type="secondary" style=\{\{ fontFamily: 'var\(--qh-mono\)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' \}\}>/,
+    /<Typography\.Text[\s\S]{0,80}?type="secondary" style=\{\{ fontFamily: 'var\(--qh-mono\)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap'/,
     '时间戳必须降 secondary（背景信息）且保持 --qh-mono 等宽（竖读对齐不回退）',
   );
 });
@@ -168,8 +170,10 @@ test('契约⑩：auditOpType 三值归一——ROLLBACK 显式识别、旧行�
 
 test('契约⑤：抽屉历史入口常驻（不与可选能力挂钩）+ 历史版标注 + 返回当前版', () => {
   // 按钮不在 onCompare/onNavigateAdjacent 等可选 prop 的条件块里——常驻（能力探测透明）
-  assert.match(drawer, /'收起历史' : '历史'/, '历史按钮必须是常驻 toggle（开=收起历史）');
-  assert.match(drawer, /aria-expanded=\{historyListOpen\}/, 'toggle 按钮必须暴露 aria-expanded');
+  assert.match(drawer, /<DrawerPanelToggle label="历史" open=\{historyListOpen\}/, '历史按钮必须是常驻 toggle（开=收起历史）');
+  // 2026-12-03 收编：开合钮共用 DrawerPanelToggle（aria-expanded={open} 在组件内）。
+  assert.match(drawer, /<DrawerPanelToggle label="历史" open=\{historyListOpen\}/, 'toggle 按钮未接线历史面板状态');
+  assert.match(drawer, /aria-expanded=\{open\}/, 'toggle 组件必须暴露 aria-expanded');
   assert.match(drawer, /历史版 · \{formatHistoryTimestamp\(activeHistory\.lastModifiedAt\)\}/, '历史版头部必须标注「历史版 · 时间」');
   assert.match(drawer, /返回当前版/, '历史版必须有「返回当前版」按钮');
   assert.match(drawer, /setActiveHistory\(entry\)/, '点选历史条目必须切换 activeHistory');
@@ -201,8 +205,8 @@ test('契约⑦：ConfigHistoryEntry 可选操作人三字段（null 容忍写�
 });
 
 test('契约⑦：条目渲染走 historyActorText 纯函数，全空不渲染该段', () => {
-  assert.match(panel, /const actor = historyActorText\(entry\);/, '操作人段拼装必须走纯函数（有单测，不得内联三元拼串）');
-  assert.match(panel, /\{actor \? \(/, '全空必须不渲染该段（空段占位=伪造「没人」的观感）');
+  assert.match(panel, /const actor = historyActorText\(row\.entry\);/, '操作人段拼装必须走纯函数（有单测，不得内联三元拼串）');
+  assert.match(panel, /actor\s*\?/, '全空必须不渲染该段（空段占位=伪造「没人」的观感）');
   assert.match(panel, /\{actor\}/, '渲染的必须是拼装结果本身（title 与正文同源）');
 });
 

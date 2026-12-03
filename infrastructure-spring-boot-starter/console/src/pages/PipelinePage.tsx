@@ -11,25 +11,27 @@
  * 纪律：null≠0≠失败；SOURCE_DISABLED（未启用）灰色单列；生产连接不主动探测。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Result, Select, Skeleton, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { PanelSkeleton } from '../components/console/PanelSkeleton';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
+import { Alert, Button, Result, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import PageFamilyTabs from '../components/PageFamilyTabs';
+import { PageMasthead } from '../components/PageMasthead';
 import { fetchConnectionsPage, getLocatorSourcesWithPolicy } from '../api/infrastructure';
 import type { InfrastructureConnectionVO } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
+import { PermissionStateResult } from '../components/PermissionStateResult';
 import { notify } from '../components/NoticeHost';
 import SemanticTag, { type SemanticTagTone } from '../components/SemanticTag';
 import EmptyState from '../components/EmptyState';
-import { ConsolePager, consoleSortIcon, sortCycleLabel, type SortKind } from '../components/console/tableKit';
-import { createHeaderResizeCell } from '../components/table/HeaderResizeCell';
-import { useColumnWidths } from '../hooks/useColumnWidths';
-import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../features/resource-locator/panelTableView.ts';
-import { beginTableColumnResize } from '../utils/tableColumnResize';
-import { yieldedRowWidths } from '../utils/panelColumnYield';
+import { consoleSortColumnProps, type SortKind } from '../components/console/tableKit';
+import { ConsoleTableSurface } from '../components/table/ConsoleTable';
 import { buildSourcesUrl } from './crossModuleNav';
-import { formatDateTime } from '../utils/datetime';
+import { formatDateTime, formatEpochMillis } from '../utils/datetime.ts';
+import { InlineSearch } from '../components/InlineSearch.tsx';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, scanContextOf, summarizeStages, toPipelineRow, userListCounts,
   type PipelineRow, type StageKey, type StageStatus, type TriageKey, type UserListKey,
@@ -56,7 +58,9 @@ const PIPELINE_COL_DEFAULT_WIDTHS: Record<string, number> = {
   /* 2026-12-01：1440 内容宽实测 1184，旧默认合计 1366 → 末两列被推出视口（截图实报
      「最近验证」整列不可见）。按内容密度重排到 1116：连接名 200（双行身份仍在），
      五段链路 160（5×24 圆点 + 4×6 间距），其余列按 84–132 收敛。 */
-  name: 180, stages: 140, lifecycle: 84, triage: 96, parse: 84, connectivity: 120, scan: 96, resource: 72, verifiedAt: 132, actions: 112,
+  /* 2026-12-01：连通列 120 装不下「未验证 · POLICY_BLOCKED」（实测两行挤高整行 22px）；
+     扩到 168 保住单行。合计 1164 仍在 1440 内容宽 1184 之内，末两列不被推出视口。 */
+  name: 180, stages: 140, lifecycle: 84, triage: 96, parse: 116, connectivity: 168, scan: 96, resource: 72, verifiedAt: 132, actions: 112,
 };
 const PIPELINE_SORT_KIND: Record<string, SortKind> = {
   name: 'text', lifecycle: 'text', triage: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
@@ -113,67 +117,25 @@ const PipelinePage: React.FC = () => {
   const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
-  const { colWidths, resetColumnWidth, setColumnWidths } = useColumnWidths('infra.pipeline.colWidths.v1');
+  /* 2026-12-02：只宽档做等比收缩（≥1200 视口）。1024 档容器装不下声明宽时，
+     继续收缩会把表头压成「聚合解…/最近验…」不可读——窄档保留可读列宽、表内横滚，
+     这才是数据密集表的正确让位方式（与连接表同判例）。 */
+  const fitColumnWidths = useMediaQuery('(min-width: 1200px)');
+  /* 2026-12-01 收编：主表迁到统一表格引擎，列宽记忆/让位/键盘/表内查找由引擎托管。
+     2026-12-02：撤掉 widthsFromColumns——它让引擎跳过 widthOf 注入，fitToContainer/
+     列宽偏好都落不到列上（645 宽实测仍渲染 1204px 表宽）。注册表仍是默认宽来源，
+     偏好与等比收缩由引擎统一接管。 */
   const colWidthOf = useCallback(
-    (key: string) => colWidths[key] ?? PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120,
-    [colWidths],
+    (key: string) => PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120,
+    [],
   );
-  const resizeCell = useMemo(() => createHeaderResizeCell({
-    min: PANEL_COL_MIN_WIDTH,
-    max: PANEL_COL_MAX_WIDTH,
-    widthOf: colWidthOf,
-    onDragStart: (key, event) => beginTableColumnResize({
-      event,
-      key,
-      baseWidth: colWidthOf(key),
-      minWidth: PANEL_COL_MIN_WIDTH,
-      maxWidth: PANEL_COL_MAX_WIDTH,
-      onCommit: (widths) => setColumnWidths(widths),
-    }),
-    onCommitWidths: (widths) => setColumnWidths(widths),
-    onReset: (key) => resetColumnWidth(key),
-    onKeyDown: (key, event) => {
-      const cell = (event.currentTarget as HTMLElement).closest('th');
-      if (event.key === 'Home') {
-        event.preventDefault();
-        resetColumnWidth(key);
-        return;
-      }
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-        return;
-      }
-      event.preventDefault();
-      const base = cell ? Math.round(cell.getBoundingClientRect().width) : colWidthOf(key);
-      const step = event.shiftKey ? 24 : 8;
-      const { next, changed } = yieldedRowWidths({
-        row: cell?.parentElement ?? null,
-        key,
-        px: base + (event.key === 'ArrowRight' ? step : -step),
-        min: PANEL_COL_MIN_WIDTH,
-        max: PANEL_COL_MAX_WIDTH,
-      });
-      if (changed) {
-        setColumnWidths(next);
-      }
-    },
-  }), [colWidthOf, resetColumnWidth, setColumnWidths]);
-  const sortPropsOf = (key: string, label: string) => {
-    const kind = PIPELINE_SORT_KIND[key] ?? 'text';
-    const current = sortState?.key === key ? sortState.order : null;
-    const sortDirections: Array<'ascend' | 'descend' | null> = kind === 'text'
-      ? ['ascend', 'descend', null]
-      : ['descend', 'ascend', null];
-    return {
-      sortIcon: consoleSortIcon,
-      sortDirections,
-      sortOrder: current,
-      showSorterTooltip: { title: sortCycleLabel(label, kind) },
-    };
-  };
-  const resizeHeaderOf = (key: string) => ({
-    'data-panel-resizable': key,
-    'data-resizable': key,
-  } as unknown as React.TdHTMLAttributes<HTMLTableCellElement>);
+  const sortPropsOf = (key: string, label: string) => consoleSortColumnProps({
+    kind: PIPELINE_SORT_KIND[key] ?? 'text',
+    current: sortState?.key === key
+      ? (sortState.order === 'ascend' ? 'asc' : 'desc')
+      : null,
+    label,
+  });
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
@@ -263,10 +225,12 @@ const PipelinePage: React.FC = () => {
 
   if (sessionExpired || !hasToken) return <div className="pipeline-page page-panel"><ConsoleSessionGate /></div>;
   if (!permissionsLoaded && !permissionsFailed) {
-    return <div className="pipeline-page page-panel"><Skeleton active title paragraph={{ rows: 8 }} /></div>;
+    return <div className="pipeline-page page-panel"><PanelSkeleton title rows={8} /></div>;
   }
   if (permissionsFailed) {
-    return <div className="pipeline-page page-panel"><Result status="warning" title="会话或权限状态不可用" subTitle="请重新加载页面；若持续出现，请联系管理员确认控制台会话。" /></div>;
+    /* 会话过期已在上一道闸门让给 ConsoleSessionGate；此处只剩权限集加载失败
+       （网络/服务异常）——与其余三页同一份 PermissionStateResult。 */
+    return <div className="pipeline-page page-panel"><PermissionStateResult sessionExpired={false} /></div>;
   }
   if (!canView) {
     return <div className="pipeline-page page-panel"><Result status="403" title="无查看权限" subTitle={`需要权限 ${VIEW_PERMISSION} 才能查看接入链路监控。`} /></div>;
@@ -283,7 +247,6 @@ const PipelinePage: React.FC = () => {
       dataIndex: 'name',
       key: 'name',
       width: colWidthOf('name'),
-      onHeaderCell: () => resizeHeaderOf('name'),
       ...sortPropsOf('name', '连接'),
       sorter: (a: PipelineRow, b: PipelineRow) => String(a.name).localeCompare(String(b.name)),
       render: (_: unknown, row: PipelineRow) => (
@@ -297,7 +260,6 @@ const PipelinePage: React.FC = () => {
       title: '五段链路',
       key: 'stages',
       width: colWidthOf('stages'),
-      onHeaderCell: () => resizeHeaderOf('stages'),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }} aria-label="五段链路状态">
           {STAGE_ORDER.map(({ key, label }) => {
@@ -335,7 +297,6 @@ const PipelinePage: React.FC = () => {
       title: '链路状态',
       key: 'lifecycle',
       width: colWidthOf('lifecycle'),
-      onHeaderCell: () => resizeHeaderOf('lifecycle'),
       ...sortPropsOf('lifecycle', '链路状态'),
       sorter: (a: PipelineRow, b: PipelineRow) => String(a.lifecycle.label).localeCompare(String(b.lifecycle.label)),
       render: (_: unknown, row: PipelineRow) => {
@@ -351,7 +312,6 @@ const PipelinePage: React.FC = () => {
       title: '归因',
       key: 'triage',
       width: colWidthOf('triage'),
-      onHeaderCell: () => resizeHeaderOf('triage'),
       ...sortPropsOf('triage', '归因'),
       sorter: (a: PipelineRow, b: PipelineRow) => a.triage.label.localeCompare(b.triage.label),
       render: (_: unknown, row: PipelineRow) => (
@@ -364,12 +324,11 @@ const PipelinePage: React.FC = () => {
       title: '聚合解析',
       key: 'parse',
       width: colWidthOf('parse'),
-      onHeaderCell: () => resizeHeaderOf('parse'),
       ...sortPropsOf('parse', '聚合解析'),
       sorter: (a: PipelineRow, b: PipelineRow) => String(a.parseStatus || '').localeCompare(String(b.parseStatus || '')),
       render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.stages.config.detail}>
-          <SemanticTag tone={stageTone(row.stages.config.status)}>
+          <SemanticTag tone={stageTone(row.stages.config.status)} className="pipeline-parse-tag">
             {row.parseStatus || '未产出'}
           </SemanticTag>
         </Tooltip>
@@ -380,12 +339,11 @@ const PipelinePage: React.FC = () => {
       dataIndex: 'connectivityStatus',
       key: 'connectivity',
       width: colWidthOf('connectivity'),
-      onHeaderCell: () => resizeHeaderOf('connectivity'),
       ...sortPropsOf('connectivity', '连通'),
       sorter: (a: PipelineRow, b: PipelineRow) => String(a.stages.connect.label).localeCompare(String(b.stages.connect.label)),
       render: (value: string, row: PipelineRow) => (
         <Tooltip title={row.stages.connect.detail}>
-          <span style={{ color: STATUS_COLOR[row.stages.connect.status], fontSize: 12 }}>
+          <span className="pipeline-connectivity-cell" style={{ color: STATUS_COLOR[row.stages.connect.status], fontSize: 12 }}>
             {row.stages.connect.label}{row.reasonCode ? ` · ${row.reasonCode}` : ''}
           </span>
         </Tooltip>
@@ -395,7 +353,6 @@ const PipelinePage: React.FC = () => {
       title: '扫描',
       key: 'scan',
       width: colWidthOf('scan'),
-      onHeaderCell: () => resizeHeaderOf('scan'),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ fontSize: 12, color: row.scan ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.stages.resource.label}
@@ -410,7 +367,6 @@ const PipelinePage: React.FC = () => {
       title: '归属资源',
       key: 'resource',
       width: colWidthOf('resource'),
-      onHeaderCell: () => resizeHeaderOf('resource'),
       ...sortPropsOf('resource', '归属资源'),
       sorter: (a: PipelineRow, b: PipelineRow) => (a.resourceCount ?? -1) - (b.resourceCount ?? -1),
       align: 'right' as const,
@@ -426,7 +382,6 @@ const PipelinePage: React.FC = () => {
       title: '最近验证',
       key: 'verifiedAt',
       width: colWidthOf('verifiedAt'),
-      onHeaderCell: () => resizeHeaderOf('verifiedAt'),
       ...sortPropsOf('verifiedAt', '最近验证'),
       sorter: (a: PipelineRow, b: PipelineRow) => (
         (a.lastVerifiedAt ? Date.parse(a.lastVerifiedAt) : 0) - (b.lastVerifiedAt ? Date.parse(b.lastVerifiedAt) : 0)
@@ -471,23 +426,21 @@ const PipelinePage: React.FC = () => {
 
   return (
     <div className="pipeline-page page-panel infra-list-page">
-      <header className="page-masthead">
-        <div className="page-masthead-main">
-          <Typography.Title level={1} className="page-masthead-title">接入链路</Typography.Title>
-          <Typography.Text type="secondary" className="page-masthead-subtitle">
-            实例 → 命名空间 → 连接（聚合）→ 连通 → 资源；每 60 秒自动刷新
-          </Typography.Text>
-        </div>
-        <div className="page-masthead-aside" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {updatedAt ? `更新于 ${formatDateTime(new Date(updatedAt).toISOString())}` : '尚未加载'}
-          </Typography.Text>
-          <Switch size="small" checked={autoRefresh} onChange={setAutoRefresh} /> <span style={{ fontSize: 12 }}>自动刷新</span>
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => { void load().then(() => notify('接入链路已刷新', { tone: 'success' })); }}>
-            刷新
-          </Button>
-        </div>
-      </header>
+      <PageMasthead
+        title="接入链路"
+        subtitle="实例 → 命名空间 → 连接（聚合）→ 连通 → 资源；每 60 秒自动刷新"
+        aside={(
+          <>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {updatedAt ? `更新于 ${formatEpochMillis(updatedAt)}` : '尚未加载'}
+            </Typography.Text>
+            <Switch size="small" checked={autoRefresh} onChange={setAutoRefresh} /> <span style={{ fontSize: 12 }}>自动刷新</span>
+            <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => { void load().then(() => notify('接入链路已刷新', { tone: 'success' })); }}>
+              刷新
+            </Button>
+          </>
+        )}
+      />
       <PageFamilyTabs active="pipeline" />
 
       {loadError ? <Alert type="error" showIcon style={{ marginTop: 8 }} message="加载失败" description={loadError} /> : null}
@@ -536,7 +489,7 @@ const PipelinePage: React.FC = () => {
       </section>
 
       <div className="pipeline-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10, flex: '0 0 auto' }}>
-        <Input.Search allowClear placeholder="连接名 / 实例 / 命名空间" style={{ width: 260 }} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        <InlineSearch width={260} ariaLabel="按连接名 / 实例 / 命名空间筛选接入链路" placeholder="连接名 / 实例 / 命名空间" value={keyword} onChange={setKeyword} />
         <Select mode="multiple" allowClear placeholder="环境" style={{ minWidth: 140 }} value={envFilter} onChange={setEnvFilter} options={envOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select mode="multiple" allowClear placeholder="产品" style={{ minWidth: 180 }} value={productFilter} onChange={setProductFilter} options={productOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select
@@ -574,22 +527,45 @@ const PipelinePage: React.FC = () => {
             下钻：{STAGE_ORDER.find((s) => s.key === stageFilter)?.label}
           </Tag>
         ) : null}
-        {activeFilterCount > 0 ? <Button type="link" size="small" onClick={resetFilters}>清除筛选</Button> : null}
+        {activeFilterCount > 0 ? <ResetFiltersButton variant="quiet" onClick={resetFilters} /> : null}
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--qh-text-tertiary)' }}>
           显示 {filtered.length} / {rows.length}
         </span>
       </div>
 
       <div className="infra-list-region" style={{ marginTop: 8 }}>
-        <Table<PipelineRow>
+        <ConsoleTableSurface<PipelineRow>
+          tableId="pipeline"
           className="infrastructure-table"
           size="small"
           rowKey="id"
           loading={loading}
-          components={{ header: { cell: resizeCell } }}
+          storageKey="infra.pipeline.colWidths.v1"
+          defaultWidthOf={(key) => PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120}
+          /* 2026-12-02：「五段链路」列只有 render、没有 dataIndex，列取值器取不到它的状态；
+             表内查找若只靠列值，就只能匹配连接名（快速定位在排障场景恰好最需要看段状态）。
+             显式给出全行文本口径：连接 + 环境/产品/实例/命名空间 + 各段状态与原因。 */
+          findTextOf={(row) => [
+            row.name, row.env, row.product, row.instanceName, row.namespaceId,
+            ...STAGE_ORDER.map(({ key }) => row.stages[key]?.status ?? ''),
+            row.reasonCode ?? '',
+          ].join(' ')}
           columns={columns}
-          dataSource={paged}
-          pagination={false}
+          data={paged}
+          /* 2026-12-02 收编：分页条并入引擎（此前在本组件外自渲染 ConsolePager，
+             与配置中心/连接表形成两套接入方式）。className 保留 .infra-list-pager
+             的粘底/分隔线样式，visibility=always 维持本页「始终给出总数与翻页」的旧行为。 */
+          pagination={{
+            total: filtered.length,
+            page,
+            pageSize,
+            visibility: 'always',
+            className: 'infra-list-pager',
+            onChange: (nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            },
+          }}
           onChange={(_pagination, _filters, sorter) => {
             const single = Array.isArray(sorter) ? sorter[0] : sorter;
             const order = single?.order;
@@ -597,26 +573,25 @@ const PipelinePage: React.FC = () => {
           }}
           /* 2026-12-01：max-content 会让「链路状态/聚合解析/连通」按内容最小宽反推，
              十列合计 1260 > 容器 1184，末两列被推出视口（截图实报）。改固定布局：
-             列宽按注册表 1:1 渲染，总宽不足处由容器补齐，内容单行省略。 */
+             列宽按注册表 1:1 渲染，总宽不足处由容器补齐，内容单行省略。
+             2026-12-02：scroll.x=1116 与注册表和（1196）不一致 → 1440 下常驻一条
+             17px 的横向滚动条（截图实拍）。交回引擎 fitToContainer：按容器等比收缩
+             （注册表仍是比例基数），用户手动调过列宽则让位偏好、允许横滚。 */
           tableLayout="fixed"
-          scroll={{ x: 1116 }}
+          fitToContainer={fitColumnWidths}
+          minWidthOf={(key) => (
+            key === 'connectivity' ? 158
+              : key === 'name' ? 150
+                : key === 'actions' ? 128
+                  : key === 'resource' ? 72
+                    : undefined
+          )}
           locale={{
             emptyText: (
               <EmptyState description="没有匹配当前筛选的接入链路">
-                <Button size="small" onClick={resetFilters}>清除全部筛选</Button>
+                <ResetFiltersButton size="small" onClick={resetFilters} />
               </EmptyState>
             ),
-          }}
-        />
-      </div>
-      <div className="infra-list-pager">
-        <ConsolePager
-          total={filtered.length}
-          page={page}
-          pageSize={pageSize}
-          onChange={(nextPage, nextSize) => {
-            setPage(nextPage);
-            setPageSize(nextSize);
           }}
         />
       </div>

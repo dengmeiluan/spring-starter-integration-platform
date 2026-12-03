@@ -16,6 +16,8 @@
  * （该分类器已处理「url 里的冒号不是分隔符」这类边界，不重复造）。
  * text / 未知格式不硬猜，返回空（没有语法就没有体检项）。
  */
+import { normalizeConfigFormat } from './configFormat.ts';
+
 import { classifyConfigLine } from './configLineTokenize.ts';
 
 export type ContentIssueLevel = 'error' | 'warn' | 'info';
@@ -36,7 +38,7 @@ export function validateConfigContent(content: string, format: string): ContentI
   if (!content) {
     return [];
   }
-  const normalized = (format ?? '').trim().toLowerCase();
+  const normalized = normalizeConfigFormat(format);
   if (normalized === 'json') {
     return validateJson(content);
   }

@@ -33,11 +33,21 @@ test('每个页面标题都是 h1（level={1}），不许再用 level={4}', () =
   let mastheads = 0;
   for (const file of files) {
     const source = read(file);
+    // 2026-12-02：页头骨架收编到 components/PageMasthead（唯一渲染点，内部固定 h1）。
+    // 页面改用 <PageMasthead /> 后不再有内联标题，也算达标——但要保证它没有仍手写
+    // 非 h1 的 page-masthead-title。两路都数进 mastheads。
+    if (/<PageMasthead[\s>]/.test(source)) {
+      mastheads += 1;
+    }
     for (const match of source.matchAll(/<Typography\.Title level=\{(\d)\} className="page-masthead-title"/g)) {
       mastheads += 1;
       if (match[1] !== '1') offenders.push(`${file.split(/[\\/]/).pop()} → level={${match[1]}}`);
     }
   }
+  // 唯一渲染点自己必须是 h1。
+  const primitive = read(join(SRC.pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'components', 'PageMasthead.tsx'));
+  assert.match(primitive, /<Typography\.Title level=\{1\} className="page-masthead-title"/, 'PageMasthead 没有产出 h1');
+  assert.doesNotMatch(primitive, /level=\{4\}/, 'PageMasthead 退回 level={4}');
   assert.ok(mastheads >= 5, `只找到 ${mastheads} 处页标题，解析可能失效`);
   assert.deepEqual(offenders, [], `这些页标题不是 h1：${offenders.join(' / ')}`);
 });
@@ -53,4 +63,23 @@ test('平台链接的分组标题是 h2，不是 h5', () => {
   // R159-P1 随迁：分组标题挂了 title={group.group || '未分组'}（截断兜底），
   // 断言只认 level={2} 的语义，属性段用 [^>]* 放行（同 mcc 工作台断言的宽口径）。
   assert.match(source, /<Typography\.Title level=\{2\}[^>]*>\s*\n\s*\{group\.group/, '分组标题不是 h2');
+});
+
+test('页头骨架（page-masthead-main / title-row / subtitle）只在 PageMasthead 一处渲染', () => {
+  // 六个页面此前各自手写同一套骨架；收编后任何 .tsx 都不得再手拼。
+  const root = join(SRC.pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const offenders: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!entry.name.endsWith('.tsx')) continue;
+      if (full.split('\\').join('/').endsWith('/components/PageMasthead.tsx')) continue;
+      if (/className="page-masthead-main"/.test(read(full))) {
+        offenders.push(full.replace(/.*[\\/]src[\\/]/, 'src/').split('\\').join('/'));
+      }
+    }
+  };
+  walk(root);
+  assert.deepEqual(offenders, [], `这些文件又手写了页头骨架：${offenders.join(', ')}——请用 components/PageMasthead`);
 });

@@ -59,14 +59,14 @@ const SNAPSHOT_FN = `(() => {
 // 起始态归位：必须从亮色开始（若当前是暗色先切回）
 const startTheme = await evalp(`document.documentElement.dataset.theme`);
 if (startTheme === 'dark') {
-  await evalp(`document.querySelector('.infra-console-theme-toggle .ant-switch')?.click(); 'x'`);
+  await evalp(`document.querySelector('.infra-spine-theme .ant-switch')?.click(); 'x'`);
   await sleep(3500);
 }
 const light = await evalp(SNAPSHOT_FN);
 console.log('light vars:', Object.keys(light).length);
 
 // 真实 React 路径切到 dark
-await evalp(`document.querySelector('.infra-console-theme-toggle .ant-switch')?.click(); 'x'`);
+await evalp(`document.querySelector('.infra-spine-theme .ant-switch')?.click(); 'x'`);
 await sleep(3500);
 const dark = await evalp(SNAPSHOT_FN);
 console.log('dark vars:', Object.keys(dark).length);

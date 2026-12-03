@@ -20,7 +20,9 @@ import { createServer, request as httpRequest } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP = Number(process.env.CDP_PORT || 9333);
-const PORT = Number(process.env.PREVIEW_PORT || 8877);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 const UPSTREAM = PORT + 10;
 const APP = `http://127.0.0.1:${PORT}`;
 const SLOW_MS = 5000;

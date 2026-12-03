@@ -25,7 +25,9 @@ import path from 'node:path';
 
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
-const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
+import { previewBase } from './previewPort.mjs';
+
+const APP_URL = process.env.APP_URL || previewBase();
 const OUT_DIR = process.env.OUT_DIR || '.design-review';
 
 const ALL_ROUTES = [
@@ -36,6 +38,8 @@ const ALL_ROUTES = [
   ['config-center', '#/config-center'],
   // 2026-11-13 MCP 接入：只读面板（key 清单 / 工具面 / 生产写禁令生效值）
   ['mcp', '#/mcp'],
+  // 2026-12-02 补「接入链路」：七页里唯一没进设计取证的页面，白屏/溢出无人看。
+  ['pipeline', '#/pipeline'],
 ];
 const ROUTE_FILTER = (process.env.ROUTES || '')
   .split(',').map((value) => value.trim()).filter(Boolean);
@@ -44,7 +48,7 @@ const ROUTES = ROUTE_FILTER.length
   : ALL_ROUTES;
 
 // 宿主内高（1440×606）不在这里取证：它会让 1440 宽出现两个同名文件（互相覆盖），
-// 也会打破「6 面 × 3 视口 × 亮暗 = 36 张」的既有契约。宿主档由
+// 也会打破「7 面 × 3 视口 × 亮暗 = 42 张」的既有契约。宿主档由
 // scripts/verify-host-height.mjs 单独核查——它断言的是「内容可达」，不是截图张数。
 const VIEWPORTS = [[1440, 900], [1024, 768], [390, 844]];
 const THEMES = ['light', 'dark'];
@@ -82,9 +86,9 @@ const GEOMETRY = `(() => {
   const band = document.querySelector('.infra-readout-band');
   const row = document.querySelector('tbody tr.ant-table-row');
   const cards = [...document.querySelectorAll('.connection-kpi-card, .infra-readout-cell')];
-  // 服务配置中心用自己的目录行：表格行选择器（tbody tr.ant-table-row）在这一页永远匹配不到，
-  // 不补这一条的话它的行高与读数带行数永远测成 null，几何断言对这一页等于没生效。
-  const configRow = document.querySelector('.config-center-row');
+  // 服务配置中心的行已迁到统一表格引擎（tr.config-center-data-row）。主选择器
+  // tbody tr.ant-table-row 在这一页已能命中；保留引擎行类作为兜底，防止将来又换形态。
+  const configRow = document.querySelector('.config-center-data-row');
   const configCells = [...document.querySelectorAll('.config-center-readout-cell')];
   return {
     docWidth: doc.scrollWidth,

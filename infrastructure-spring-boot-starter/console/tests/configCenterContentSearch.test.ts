@@ -4,7 +4,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
-import { splitPreviewHits } from '../src/features/config-center/contentSearch.ts';
+import { splitLiteralHits } from '../src/utils/highlightText.ts';
 import { contentDownloadExtension, contentDownloadFilename } from '../src/features/config-center/contentExport.ts';
 
 /*
@@ -168,31 +168,39 @@ test('C1-③：头部诚实标注——命中数/扫描份数/耗时常驻，截
 });
 
 test('C1-③：密钥行只显坐标——secretLine 分支不碰 preview，徽标替代内容', () => {
-  // 锚在密钥行分支内：分支体里不许出现 splitPreviewHits（preview 一个字不上屏）
-  const secretAt = panel.indexOf('{match.secretLine ? (');
+  // 2026-12-02 收编：密钥行分支由三元臂改为「命中内容」列 render 里的提前返回——
+  // 意图不变：该分支体内不许出现 preview（一个字不上屏）。
+  const secretAt = panel.indexOf('if (match.secretLine) {');
   assert.ok(secretAt > 0, '找不到密钥行分支');
-  const previewAt = panel.indexOf('{splitPreviewHits(match.preview');
-  assert.ok(previewAt > 0, '找不到 preview 渲染分支');
-  // 结构上密钥行分支在 preview 分支之前且互斥（三元的两臂）：截密钥行分支到 preview 分支之间的段落，
-  // 该段内不得再出现 splitPreviewHits 调用（出现=密钥行也在渲染内容）
-  const between = panel.slice(secretAt, previewAt);
-  assert.ok(!between.includes('splitPreviewHits(match.preview'), '密钥行分支渲染了 preview——凭据纪律被破（检索入口不能成为抄密钥的旁路）');
-  assert.match(between, /密钥行 · 仅坐标/, '密钥行缺「密钥行 · 仅坐标」徽标');
+  const secretBody = panel.slice(secretAt, panel.indexOf('return (', secretAt));
+  assert.ok(!secretBody.includes('match.preview'), '密钥行分支渲染了 preview——凭据纪律被破（检索入口不能成为抄密钥的旁路）');
+  assert.match(secretBody, /密钥行 · 仅坐标/, '密钥行缺「密钥行 · 仅坐标」徽标');
   // 徽标用警示 tone（与「历史版」旧快照语义同档的 SemanticTag 语言）
-  assert.match(between, /SemanticTag tone="warning"/, '密钥行徽标没用 warning tone');
+  assert.match(secretBody, /SemanticTag tone="warning"/, '密钥行徽标没用 warning tone');
+  // preview 渲染必须在密钥行分支之后的 return 里（两臂仍互斥：提前返回短路 preview）
+  const previewAt = panel.indexOf('text={match.preview');
+  assert.ok(previewAt > secretAt, 'preview 渲染分支必须位于密钥行提前返回之后（否则密钥行也会渲染内容）');
 });
 
-test('C1-③：preview 命中词高亮走 mark + --qh-mark-* 令牌（刀1 同语言）', () => {
-  assert.match(panel, /splitPreviewHits\(match\.preview/, 'preview 没走分段纯函数');
-  assert.match(panel, /var\(--qh-mark-bg\)/, 'mark 底没走 --qh-mark-bg 令牌');
-  assert.match(panel, /var\(--qh-mark-text\)/, 'mark 字没走 --qh-mark-text 令牌');
+test('C1-③：preview 命中词高亮走全站唯一 HighlightText（literal 模式）', () => {
+  // 2026-12-03 收编：面板不再自绘 <mark>/内联 MARK_STYLE，统一交给 HighlightText；
+  // mark 视觉令牌由全局 mark 规则（polish.css）+ .infrastructure-table mark 承担。
+  assert.match(
+    panel,
+    /<HighlightText text=\{match\.preview \?\? ''\} keyword=\{keyword\} literal \/>/,
+    'preview 没走共享高亮组件（第二套 <mark> 渲染回潮）',
+  );
+  assert.ok(!panel.includes('<mark'), '面板不应再出现手写 <mark>');
 });
 
-test('C1-③：命中行坐标三元组 + 行号齐备，行复用主列表三轨', () => {
+test('C1-③：命中行坐标三元组 + 行号齐备，命中集合走统一表格引擎', () => {
   for (const anchor of ['match.dataId', 'match.group', 'match.namespaceId', 'match.lineNumber']) {
     assert.ok(panel.includes(anchor), `命中行缺坐标字段渲染「${anchor}」`);
   }
-  assert.match(panel, /className="config-center-row"/, '命中行没有复用 config-center-row 三轨');
+  // 2026-12-02 收编：面板命中集合此前是自绘 config-center-row 行列表（第二套渲染），
+  // 现与主列表同一张引擎表——锚点改为引擎入口 + 行交互三件套（点击/键盘激活单源）。
+  assert.match(panel, /<ConsoleTableSurface<ConfigContentMatch>/, '命中集合没有走统一表格引擎（第二套行列表渲染回潮）');
+  assert.match(panel, /\.\.\.rowInteractionProps\(\(\) => onOpenMatch\(match\)\)/, '命中行点击必须打开该坐标抽屉（行交互三件套单源）');
 });
 
 /* ── C4·原文下载 ───────────────────────────────────────────────────── */
@@ -239,11 +247,11 @@ test('C4 纯函数：dataId 已带同款扩展名不重复追加（防 app.prope
   assert.equal(contentDownloadFilename('note.txt', 'properties'), 'note.txt.properties', '扩展名与 format 不符时按 format 声明补（最后扩展名即格式）');
 });
 
-/* ── C1·纯函数直测：splitPreviewHits ───────────────────────────────── */
+/* ── C1·纯函数直测：字面高亮切分（共享实现） ─────────────────────────── */
 
-test('splitPreviewHits：命中词分段正确（大小写不敏感、多命中全标）', () => {
+test('splitLiteralHits：命中词分段正确（大小写不敏感、多命中全标）', () => {
   assert.deepEqual(
-    splitPreviewHits('jdbc:mysql://host:3306/db?user=prod', 'mysql'),
+    splitLiteralHits('jdbc:mysql://host:3306/db?user=prod', 'mysql'),
     [
       { text: 'jdbc:', hit: false },
       { text: 'mysql', hit: true },
@@ -251,7 +259,7 @@ test('splitPreviewHits：命中词分段正确（大小写不敏感、多命中�
     ],
   );
   assert.deepEqual(
-    splitPreviewHits('a Redis b redis c', 'redis'),
+    splitLiteralHits('a Redis b redis c', 'redis'),
     [
       { text: 'a ', hit: false },
       { text: 'Redis', hit: true },
@@ -263,13 +271,13 @@ test('splitPreviewHits：命中词分段正确（大小写不敏感、多命中�
   );
 });
 
-test('splitPreviewHits：空词/空文本原样单段；join 恒等于原串（分段不吞字符）', () => {
-  assert.deepEqual(splitPreviewHits('any', ''), [{ text: 'any', hit: false }], '空关键词原样返回');
-  assert.deepEqual(splitPreviewHits('', 'kw'), [{ text: '', hit: false }], '空文本原样返回');
-  assert.deepEqual(splitPreviewHits('no hit here', 'zzz'), [{ text: 'no hit here', hit: false }], '无命中原样单段');
+test('splitLiteralHits：空词/空文本原样单段；join 恒等于原串（分段不吞字符）', () => {
+  assert.deepEqual(splitLiteralHits('any', ''), [{ text: 'any', hit: false }], '空关键词原样返回');
+  assert.deepEqual(splitLiteralHits('', 'kw'), [{ text: '', hit: false }], '空文本原样返回');
+  assert.deepEqual(splitLiteralHits('no hit here', 'zzz'), [{ text: 'no hit here', hit: false }], '无命中原样单段');
   for (const [text, kw] of [['kafka.bootstrap=app1:9092', 'bootstrap'], ['中文配置=值', '配置'], ['a.b.c', '.']]) {
     assert.equal(
-      splitPreviewHits(text, kw).map((part) => part.text).join(''),
+      splitLiteralHits(text, kw).map((part) => part.text).join(''),
       text,
       `「${text}」分段 join 后必须还原（复制预览仍是原串）`,
     );

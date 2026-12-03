@@ -1,15 +1,19 @@
 import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLineTokenize';
+import { normalizeConfigFormat } from './configFormat.ts';
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
-import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { isRequestCancelled } from '../../api/apiError';
 import { getConfigHistoryContent, fetchConfigHistoryDiff, type ConfigContent, type ConfigHistoryDiff, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
 import { notify } from '../../components/NoticeHost';
-import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
+import { copyWithToast } from '../../utils/manualCopy';
 import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
+import { HighlightText } from '../../components/HighlightText';
 import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
@@ -90,6 +94,22 @@ const JSON_TREE_COLLAPSE_DEFAULT_DEPTH = 2;
  * 4. **脱敏必须明示**：生产命名空间下账号/密钥类键的值由服务端打码（`masked`）。
  *    这是与连接中心一致的凭据纪律——配置原文不能成为「凭据不外泄」的旁路。
  */
+type DrawerPanelKey = 'history' | 'listeners' | 'audit' | 'referencing';
+
+/** 抽屉内四面板的常驻开合钮（label/aria-expanded 一处生成，2026-12-03 收编）。 */
+function DrawerPanelToggle({ label, open, disabled, onClick }: {
+  label: string;
+  open: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button size="small" onClick={onClick} disabled={disabled} aria-expanded={open}>
+      {open ? `收起${label}` : label}
+    </Button>
+  );
+}
+
 export default function ConfigContentDrawer({
   open,
   onClose,
@@ -186,6 +206,21 @@ export default function ConfigContentDrawer({
   const [listenersOpen, setListenersOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [referencingOpen, setReferencingOpen] = useState(false);
+  /*
+   * 2026-12-03 收编：四个面板互斥此前在每个按钮的 onClick 里手写「关另外三个」
+   * （4×3 处写死，加第五个面板要改五处）。现统一由 setPanel/togglePanel 维护；
+   * 开合按钮共用 DrawerPanelToggle（label/aria-expanded 由同一处生成）。
+   */
+  const openPanelKey: DrawerPanelKey | null = historyListOpen
+    ? 'history'
+    : listenersOpen ? 'listeners' : auditOpen ? 'audit' : referencingOpen ? 'referencing' : null;
+  const setPanel = (key: DrawerPanelKey | null) => {
+    setHistoryListOpen(key === 'history');
+    setListenersOpen(key === 'listeners');
+    setAuditOpen(key === 'audit');
+    setReferencingOpen(key === 'referencing');
+  };
+  const togglePanel = (key: DrawerPanelKey) => setPanel(openPanelKey === key ? null : key);
   /** 回滚请求的取原文态（拉历史原文喂编辑抽屉的过渡态）。 */
   const [rollbackLoadingNid, setRollbackLoadingNid] = useState<string | null>(null);
   const [activeHistory, setActiveHistory] = useState<ConfigHistoryEntry | null>(null);
@@ -298,7 +333,7 @@ export default function ConfigContentDrawer({
    * 历史版优先）做——非 JSON / 空内容不 parse（null 即「树态不可用」，按钮随之消失或禁用）。
    * 语法判定与 contentValidator.validateJson 同源（JSON.parse try/catch，见 jsonTreeView 头注释）。
    */
-  const isJsonFormat = (displayed?.format ?? '').trim().toLowerCase() === 'json';
+  const isJsonFormat = normalizeConfigFormat(displayed?.format) === 'json';
   const jsonTree = React.useMemo(
     () => (isJsonFormat && displayed?.content ? parseJsonTree(displayed.content) : null),
     [isJsonFormat, displayed?.content],
@@ -339,7 +374,7 @@ export default function ConfigContentDrawer({
     [displayed?.content],
   );
   const sectionNavVisible = sections.length >= 2
-    && !historyListOpen && !listenersOpen && !auditOpen && !referencingOpen;
+    && openPanelKey === null;
   /** 命中导航的显示口径：树态数命中节点、文本态数 <mark>/行号索引（两套计数见 treeHitIndex 注释）。 */
   const treeMode = viewMode === 'tree' && treeAvailable;
   const hitNavTotal = treeMode ? treeHits.length : hitTotal;
@@ -348,7 +383,7 @@ export default function ConfigContentDrawer({
   const lineCtx = React.useMemo(() => {
     const lowerNeedle = needle.trim().toLowerCase();
     return {
-      isJson: (displayed?.format ?? '').trim().toLowerCase() === 'json',
+      isJson: normalizeConfigFormat(displayed?.format) === 'json',
       lowerNeedle,
       // 窗口化路径不做行过滤（滚动定位需要保留原始行号），命中行的柔底与 ≤4000 路径同款
       hitClass: lowerNeedle ? ' is-hit' : '',
@@ -507,12 +542,7 @@ export default function ConfigContentDrawer({
       dataId: displayed.dataId,
       key: keyText,
     });
-    try {
-      const outcome = await copyWithManualFallback(path, '定位路径');
-      notify(copiedToastText('定位路径', path, outcome), { tone: 'success' });
-    } catch {
-      notify('复制失败，请重试', { tone: 'warning' });
-    }
+    await copyWithToast(path, '定位路径');
   };
   /*
    * 2026-11-20 W19：历史版原文按需加载（点选历史条目才拉，打开抽屉不预取）。
@@ -626,10 +656,7 @@ export default function ConfigContentDrawer({
    * 到下一条配置的抽屉里。依赖含 open：open=true 且配置未变时依赖不变，不会误重置。
    */
   React.useEffect(() => {
-    setHistoryListOpen(false);
-    setListenersOpen(false);
-    setAuditOpen(false);
-    setReferencingOpen(false);
+    setPanel(null);
     setActiveHistory(null);
     setHistoryContent(null);
     setHistoryContentFailed(false);
@@ -670,10 +697,7 @@ export default function ConfigContentDrawer({
    */
   React.useEffect(() => {
     if (open && activatePanel === 'referencing-resources') {
-      setReferencingOpen(true);
-      setHistoryListOpen(false);
-      setListenersOpen(false);
-      setAuditOpen(false);
+      setPanel('referencing');
     }
   }, [open, activatePanel]);
   /*
@@ -801,10 +825,7 @@ export default function ConfigContentDrawer({
                 if (!treeAvailable) {
                   return;
                 }
-                setHistoryListOpen(false);
-                setListenersOpen(false);
-                setAuditOpen(false);
-                setReferencingOpen(false);
+                setPanel(null);
                 setViewMode('tree');
               }}
             >
@@ -835,74 +856,26 @@ export default function ConfigContentDrawer({
             不藏按钮（藏了会被误读成「功能丢了/权限没了」，两种误读都比看到降级文案贵）。
             2026-11-20 C2：开历史关监听者（两个内嵌面板同占原文渲染位，互斥）。
           */}
-          <Button
-            size="small"
-            onClick={() => {
-              setHistoryListOpen((current) => !current);
-              setListenersOpen(false);
-              setAuditOpen(false);
-              setReferencingOpen(false);
-            }}
-            disabled={!content}
-            aria-expanded={historyListOpen}
-          >
-            {historyListOpen ? '收起历史' : '历史'}
-          </Button>
+          <DrawerPanelToggle label="历史" open={historyListOpen} disabled={!content} onClick={() => togglePanel('history')} />
           {/*
             2026-11-20 C2：配置监听者入口（与「历史」并列，同一能力透明口径）：
             409 时面板内嵌「该数据面不支持监听者查询」降级，不藏钮；
             开监听者关历史（互斥）。disabled 判据同历史钮——没内容就没坐标可查。
             2026-11-21 写侧闭环：三面板互斥扩展到「发布记录」。
           */}
-          <Button
-            size="small"
-            onClick={() => {
-              setListenersOpen((current) => !current);
-              setHistoryListOpen(false);
-              setAuditOpen(false);
-              setReferencingOpen(false);
-            }}
-            disabled={!content}
-            aria-expanded={listenersOpen}
-          >
-            {listenersOpen ? '收起监听者' : '监听者'}
-          </Button>
+          <DrawerPanelToggle label="监听者" open={listenersOpen} disabled={!content} onClick={() => togglePanel('listeners')} />
           {/*
             发布记录入口（2026-11-21 写侧闭环）：读 starter 内置审计表（时间/操作人/
             结果/md5 摘要）。能力透明口径同历史/监听者——available=false（宿主无
             DataSource）时面板内嵌诚实降级，不藏按钮。
           */}
-          <Button
-            size="small"
-            onClick={() => {
-              setAuditOpen((current) => !current);
-              setHistoryListOpen(false);
-              setListenersOpen(false);
-              setReferencingOpen(false);
-            }}
-            disabled={!content}
-            aria-expanded={auditOpen}
-          >
-            {auditOpen ? '收起发布记录' : '发布记录'}
-          </Button>
+          <DrawerPanelToggle label="发布记录" open={auditOpen} disabled={!content} onClick={() => togglePanel('audit')} />
           {/*
             引用资源入口（2026-11-22 配置→资源反查）：「这份配置被哪些资源位置引用」。
             能力透明口径同历史/监听者——accessible=false（无资源读权限）时面板内嵌
             诚实降级，不藏按钮；四面板互斥。
           */}
-          <Button
-            size="small"
-            onClick={() => {
-              setReferencingOpen((current) => !current);
-              setHistoryListOpen(false);
-              setListenersOpen(false);
-              setAuditOpen(false);
-            }}
-            disabled={!content}
-            aria-expanded={referencingOpen}
-          >
-            {referencingOpen ? '收起引用资源' : '引用资源'}
-          </Button>
+          <DrawerPanelToggle label="引用资源" open={referencingOpen} disabled={!content} onClick={() => togglePanel('referencing')} />
           {onNavigateAdjacent && adjacentHint ? (
             <Space size={2}>
               <Button
@@ -950,7 +923,7 @@ export default function ConfigContentDrawer({
               downloadText(
                 contentDownloadFilename(displayed.dataId, displayed.format, activeHistory?.nid ?? null),
                 displayed.content,
-                (displayed.format ?? '').trim().toLowerCase() === 'json' ? 'application/json' : 'text/plain',
+                normalizeConfigFormat(displayed.format) === 'json' ? 'application/json' : 'text/plain',
               );
             }}
           >
@@ -967,8 +940,7 @@ export default function ConfigContentDrawer({
               // 而不是裸 `?.`（那样是静默无操作，用户以为复制成功了）
               setCopying(true);
               try {
-                const outcome = await copyWithManualFallback(displayed.content, displayed.dataId);
-                notify(copiedToastText(displayed.dataId, displayed.content, outcome), { tone: 'success' });
+                await copyWithToast(displayed.content, displayed.dataId);
               } catch {
                 notify('复制失败，请重试', { tone: 'warning' });
               } finally {
@@ -988,23 +960,19 @@ export default function ConfigContentDrawer({
         由 ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。
       */}
       <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
-      {displayedLoading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
+      {displayedLoading ? <PanelSkeleton rows={12} /> : null}
       {!displayedLoading && displayedFailed ? (
         activeHistory ? (
-          <Alert
-            type="error"
-            showIcon
-            message="历史版原文未加载"
+          <LoadFailureAlert
+            title="历史版原文未加载"
             description="请求失败或数据面超时——这不代表该历史版本不存在，请重试。"
-            action={<Button size="small" icon={<ReloadOutlined />} onClick={() => void loadHistoryContent(activeHistory)}>重试</Button>}
+            onRetry={() => void loadHistoryContent(activeHistory)}
           />
         ) : (
-          <Alert
-            type="error"
-            showIcon
-            message="配置原文未加载"
+          <LoadFailureAlert
+            title="配置原文未加载"
             description="请求失败或数据面超时——这不代表该配置不存在，请重试。"
-            action={<Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>重试</Button>}
+            onRetry={onRetry}
           />
         )
       ) : null}
@@ -1105,7 +1073,7 @@ export default function ConfigContentDrawer({
                 activeNid={activeHistory?.nid ?? null}
                 onPick={(entry) => {
                   setActiveHistory(entry);
-                  setHistoryListOpen(false);
+                  setPanel(null);
                 }}
                 onRollback={onRollbackDraft ? (entry) => void rollbackToHistory(entry) : undefined}
                 canRollback={canRollback === true && rollbackLoadingNid === null}
@@ -1120,14 +1088,12 @@ export default function ConfigContentDrawer({
               */}
               {historyDiffPair ? (
                 <div style={{ marginTop: 12 }} data-testid="cc-history-diff">
-                  {historyDiffLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
+                  {historyDiffLoading ? <PanelSkeleton rows={6} /> : null}
                   {!historyDiffLoading && historyDiffFailed ? (
-                    <Alert
-                      type="error"
-                      showIcon
-                      message="版本对比未加载"
+                    <LoadFailureAlert
+                      title="版本对比未加载"
                       description="请求失败或数据面超时——这不代表两版没有差异，请重试。"
-                      action={<Button size="small" onClick={() => setHistoryDiffRetry((nonce) => nonce + 1)}>重试</Button>}
+                      onRetry={() => setHistoryDiffRetry((nonce) => nonce + 1)}
                     />
                   ) : null}
                   {!historyDiffLoading && !historyDiffFailed && historyDiff ? (
@@ -1364,7 +1330,7 @@ function structured(
   // 2026-11-19：按 format 分流。json 是"格式级"声明，整文件按 JSON 语法分色；
   // yaml/properties 走 classifyConfigLine 行级三段（§10.27 已立法）；
   // text 无结构，不硬凑，维持纯行渲染。
-  const isJson = (format ?? '').trim().toLowerCase() === 'json';
+  const isJson = normalizeConfigFormat(format) === 'json';
   /*
    * 2026-11-19 刀2（对标 ES mft-hit）：命中行整行柔底。检索态下 visible 已经只含
    * 命中行（上面的 filter），所以这里**不重算命中**——直接由 lowerNeedle 是否非空
@@ -1440,7 +1406,7 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
      * 即原始行号），三条渲染路径（窗口化/校验全量/清词后全量）行号口径一致。
      */
     return (
-      <span key={key} data-cc-line={lineNumber} className={`cc-line is-comment${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>
+      <span key={key} data-cc-line={lineNumber} className={`cc-line is-comment${ctx.hitClass}`}>{lineNoSlot}<HighlightText text={line} keyword={ctx.lowerNeedle} literal /></span>
     );
   }
   if (token.kind === 'kv') {
@@ -1472,10 +1438,10 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
     return (
       <span key={key} className={`cc-line${ctx.wrapLines ? ' is-wrapped' : ''}${ctx.hitClass}`}>
         {lineNoSlot}
-        <span className="cc-key">{highlightText(token.key ?? '', ctx.lowerNeedle, `${key}-k`)}</span>
+        <span className="cc-key"><HighlightText text={token.key ?? ''} keyword={ctx.lowerNeedle} literal /></span>
         <span className="cc-eq">{token.separator}</span>
         <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
-          {highlightText(valueText, ctx.lowerNeedle, `${key}-v`)}
+          <HighlightText text={valueText} keyword={ctx.lowerNeedle} literal />
         </span>
         {isLongValue ? (
           <button
@@ -1491,7 +1457,7 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
       </span>
     );
   }
-  return <span key={key} className={`cc-line${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>;
+  return <span key={key} className={`cc-line${ctx.hitClass}`}>{lineNoSlot}<HighlightText text={line} keyword={ctx.lowerNeedle} literal /></span>;
 }
 
 /*
@@ -1551,10 +1517,10 @@ function renderJsonLine(line: string, needle: string, keyPrefix: string): React.
   }
   const tokens = jsonLineTokens(line);
   if (tokens.length === 1 && tokens[0].kind === 'plain') {
-    return highlightText(line, needle, keyPrefix);
+    return <HighlightText text={line} keyword={needle} literal />;
   }
   return tokens.map((token, index) => {
-    const content = highlightText(token.text, needle, `${keyPrefix}-t${index}`);
+    const content = <HighlightText text={token.text} keyword={needle} literal />;
     return token.kind === 'plain'
       ? <React.Fragment key={`${keyPrefix}-t${index}`}>{content}</React.Fragment>
       : <span key={`${keyPrefix}-t${index}`} className={`infra-ddl-token-${token.kind}`}>{content}</span>;
@@ -1640,32 +1606,4 @@ function renderJsonTreeNode(
   );
 }
 
-/** 把命中片段包进 <mark>；needle 为空时原样返回（不产生额外节点）。 */
-function highlightText(text: string, needle: string, keyPrefix: string) {
-  if (!needle) {
-    return text;
-  }
-  const lower = text.toLowerCase();
-  const parts: React.ReactNode[] = [];
-  let from = 0;
-  let hit = lower.indexOf(needle);
-  let seq = 0;
-  while (hit >= 0) {
-    if (hit > from) {
-      parts.push(text.slice(from, hit));
-    }
-    parts.push(
-      <mark key={`${keyPrefix}-hit-${seq}`}>{text.slice(hit, hit + needle.length)}</mark>,
-    );
-    from = hit + needle.length;
-    seq += 1;
-    hit = lower.indexOf(needle, from);
-  }
-  if (!parts.length) {
-    return text;
-  }
-  if (from < text.length) {
-    parts.push(text.slice(from));
-  }
-  return parts;
-}
+

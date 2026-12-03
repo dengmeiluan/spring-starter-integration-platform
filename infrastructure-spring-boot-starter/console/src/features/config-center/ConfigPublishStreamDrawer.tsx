@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Input, Select, Skeleton, Space, Typography } from 'antd';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
 import { auditOpType, fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 行 dataId 可点（2026-11-22 波14 W-A6·任务1）：跳配置中心定位该配置——buildConfigCenterUrl
@@ -8,9 +10,12 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 会重读 cc-* 三键定位到该坐标）。
 import { useNavigate } from '../../shell/reactRouterShim';
 import { buildConfigCenterUrl, CONFIG_CENTER_PATH, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
-import { softBreakPoints } from './softBreak';
+import { SoftBreakText } from '../../components/SoftBreakText';
 import { formatHistoryTimestamp, shortMd5 } from './history';
 import { ShowMoreRow } from '../../components/console/ShowMoreRow';
+import { InlineSearch } from '../../components/InlineSearch.tsx';
+import { EmptyState } from '../../components/EmptyState';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
 import { isBetaAuditReason } from './configPublishFlow';
 import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
@@ -224,51 +229,43 @@ export default function ConfigPublishStreamDrawer({
             title: item.namespaceName || item.namespaceId,
           }))}
         />
-        <Input.Search
-          size="small"
-          style={{ width: 200 }}
-          aria-label="按分组筛选发布流水"
+        <InlineSearch
+          width={200}
+          ariaLabel="按分组筛选发布流水"
           placeholder="按分组过滤（回车应用）"
           value={groupDraft}
-          onChange={(event) => {
-            const value = event.target.value;
+          onChange={(value) => {
             setGroupDraft(value);
-            // allowClear 的清除按钮只走 onChange 不触发 onSearch——清空须同步应用到查询
+            // allowClear 的清除按钮不触发回车——清空须同步应用到查询
             if (value === '' && groupApplied !== '') {
               setGroupApplied('');
             }
           }}
-          onSearch={(value) => setGroupApplied(value)}
-          allowClear
+          onPressEnter={() => setGroupApplied(groupDraft)}
         />
         {/*
           dataId 服务端过滤（2026-11-22 波14 W-A6·任务1）：与组同款 draft/applied 两段式
           （回车/失焦提交，避免每键一请求）；allowClear 清空同步应用的坑同上。
         */}
-        <Input.Search
-          size="small"
-          style={{ width: 200 }}
-          aria-label="按数据文件筛选发布流水"
+        <InlineSearch
+          width={200}
+          ariaLabel="按数据文件筛选发布流水"
           placeholder="按 Data ID 过滤（回车应用）"
           value={dataIdDraft}
-          onChange={(event) => {
-            const value = event.target.value;
+          onChange={(value) => {
             setDataIdDraft(value);
             if (value === '' && dataIdApplied !== '') {
               setDataIdApplied('');
             }
           }}
-          onSearch={(value) => setDataIdApplied(value)}
-          allowClear
+          onPressEnter={() => setDataIdApplied(dataIdDraft)}
         />
-        <Input.Search
-          size="small"
-          style={{ width: 180 }}
-          aria-label="按操作人过滤已加载的发布流水"
+        <InlineSearch
+          width={180}
+          ariaLabel="按操作人过滤已加载的发布流水"
           placeholder="按操作人过滤（本地）"
           value={operatorFilter}
-          onChange={(event) => setOperatorFilter(event.target.value)}
-          allowClear
+          onChange={setOperatorFilter}
         />
       </Space>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
@@ -280,7 +277,7 @@ export default function ConfigPublishStreamDrawer({
       </Typography.Paragraph>
 
       {loading ? (
-        <Skeleton active title={false} paragraph={{ rows: 8 }} />
+        <PanelSkeleton rows={8} />
       ) : unavailable ? (
         <Alert
           type="info"
@@ -289,164 +286,191 @@ export default function ConfigPublishStreamDrawer({
           description="发布审计双写中的内置表（infra_config_publish_audit）需要宿主提供 DataSource；当前宿主只有 SPI 审计账（宿主侧审计链可查），控制台不可用。"
         />
       ) : failed ? (
-        <Alert
-          type="error"
-          showIcon
-          message="发布流水未加载"
+        <LoadFailureAlert
+          title="发布流水未加载"
           description="请求失败或服务端超时——这不代表没有发布记录，请重试。"
-          action={<Button size="small" onClick={() => void load(1, false)}>重试</Button>}
+          onRetry={() => void load(1, false)}
         />
       ) : !records.length ? (
-        <Alert
-          type="info"
-          showIcon
-          message="暂无发布记录"
-          description={groupApplied || nsFilter || dataIdApplied
+        /* 2026-12-02 空态单源：面板级空态改用 EmptyState（compact 档），与全站同一视觉。 */
+        <EmptyState
+          compact
+          description="暂无发布记录"
+          hint={groupApplied || nsFilter || dataIdApplied
             ? '当前筛选条件下没有发布记录（内置审计表只记本 starter 写路径的决策）。'
             : '本控制台还没有任何发布记录（内置审计表只记本 starter 写路径的决策，存量配置不在此账内）。'}
         />
       ) : (
         <div aria-label="发布流水列表" data-testid="cc-publish-stream-list">
-          {visibleRecords.map((record, index) => {
-            /*
-             * 2026-11-21 波10 R180：opType 列——删除入审计后流水要能区分「这行是发布
-             * 还是删除」。归一走 auditOpType（api 层纯函数）：旧行没这个字段按 PUBLISH
-             * 兜底。DELETE 用警示档（--qh-warning 琥珀）：删除是不可逆动作，凭据=琥珀
-             * 不用 error 红的判例延伸（红是「失败」语义，删除是成功完成的动作只是
-             * 性质重）；PUBLISH 含旧行兜底一律中性次要文本，勿特殊显示。
-             * 2026-11-22 波14 W-A6·任务2：ROLLBACK 第三档（api 层 auditOpType 已放宽
-             * 三值，一键回滚入审计后回滚行此前误显「发布」）。色彩照「灰度」徽标/
-             * DELETE 的琥珀档（var(--qh-warning)——回滚是「内容被整体换回旧版」的
-             * 需要人眼注意的动作，同警示语义族、不用失败红）；字重不加 600（那是
-             * 删除专属强调档，回滚可重做、烈度低一档）。
-             */
-            const op = auditOpType(record);
-            return (
-            <div
-              key={`${record.atEpochMs}-${record.namespaceId ?? ''}-${record.dataId ?? ''}-${index}`}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '150px 48px 110px minmax(120px, 1fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 110px 90px',
-                gap: 10,
-                /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
-                padding: '8px 8px',
-                borderTop: '1px solid var(--qh-border-secondary)',
-                alignItems: 'baseline',
-                fontSize: 12,
-              }}
-            >
-              <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--qh-mono)', whiteSpace: 'nowrap' }}>
-                {formatHistoryTimestamp(record.atEpochMs)}
-              </Typography.Text>
-              <Typography.Text
-                type={op === 'DELETE' || op === 'ROLLBACK' ? undefined : 'secondary'}
-                style={{
-                  whiteSpace: 'nowrap',
-                  ...(op === 'DELETE' ? { color: 'var(--qh-warning)', fontWeight: 600 }
-                    : op === 'ROLLBACK' ? { color: 'var(--qh-warning)' }
-                    : null),
-                }}
-                title={op === 'DELETE'
-                  ? '删除动作（该行是删除记录，md5 是删除前内容摘要）'
-                  : op === 'ROLLBACK'
-                    ? '回滚动作（历史版本一键回滚的受控发布，md5 是回滚后内容摘要）'
-                    : '发布动作'}
-              >
-                {op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={record.operator ?? '未记录操作人'}>
-                {record.operator ?? '—'}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={nsNameById.get(record.namespaceId ?? '') || (record.namespaceId ?? '')}>
-                {record.namespaceId ?? '—'}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }}>
-                {record.group ?? '—'}
-              </Typography.Text>
-              {/*
-                dataId 可点（2026-11-22 波14 W-A6·任务1）：跳服务配置定位该配置（行坐标
-                预填 cc-ns/cc-group，keyword=dataId——主搜框本就是 dataId 检索，落点列表
-                即该文件；from=发布流水）。无 dataId 的行保持 '—' 不可点。样式内联：
-                主色文本 + 手型即示意可点，无 CSS 预算（零 CSS 行数）。
-              */}
-              <Typography.Text style={{ overflowWrap: 'break-word' }}>
-                {record.dataId ? (
-                  <button
-                    type="button"
-                    data-testid="cc-publish-stream-dataid"
-                    title={`在服务配置中定位 ${record.dataId}（按该行坐标过滤，返回条=发布流水）`}
-                    onClick={() => openDataIdInConfigCenter(record)}
-                    style={{
-                      border: 0,
-                      padding: 0,
-                      background: 'transparent',
-                      cursor: 'pointer',
-                      color: 'var(--qh-primary)',
-                      textAlign: 'left',
-                      fontFamily: 'inherit',
-                      fontVariantNumeric: 'inherit',
-                    }}
-                  >
-                    {softBreakPoints(record.dataId).map((part, partIndex) => (
-                      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                    ))}
-                  </button>
-                ) : '—'}
-              </Typography.Text>
-              {/* 凭据纪律：contentMd5 只摘要（shortMd5 截 8 位）绝不渲染原文——
-                  审计契约里就没有原文这一列，本抽屉无从也无意显示它 */}
-              <Typography.Text
-                type="secondary"
-                title={record.contentMd5 ?? undefined}
-                style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}
-              >
-                {record.contentMd5 ? shortMd5(record.contentMd5) : '—'}
-              </Typography.Text>
-              <Typography.Text
-                style={{
-                  whiteSpace: 'nowrap',
-                  color: record.success ? 'var(--qh-primary)' : 'var(--qh-error)',
-                }}
-                title={record.success
-                  ? `${op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}成功${isBetaAuditReason(record.reasonCode) ? '（灰度：只推送到指定 IP，正式内容未动）' : ''}`
-                  : `被拒：${record.reasonCode ?? '未知原因'}`}
-              >
-                {record.success ? (
-                  <>
-                    成功
-                    {/*
-                      灰度徽标（2026-11-22 betaIps 全链）：成功行 reason_code 含 BETA
-                      （服务端灰度成功行落 PUBLISH_BETA）时显示。琥珀档 var(--qh-warning)
-                      ——判例同 DELETE 行的警示档（语义色：灰度是「只影响部分实例」的
-                      需要人眼注意的动作，不是失败红）。失败行 reason_code 是失败短码，
-                      不含 BETA（服务端设计：失败语义优先），无徽标。
-                    */}
-                    {isBetaAuditReason(record.reasonCode) ? (
-                      <span
-                        data-testid="cc-beta-badge"
+          {/*
+            2026-12-02 收编引擎：发布流水此前是手写 8 列 grid 行模板（第二套表格形态）。
+            现与审计/历史/监听者同一张 ConsoleTableSurface：列宽可拖拽/记忆、表内查找、
+            统一空态；行仍是纯展示（无行点击），dataId 单元保留可点跳转 testid。
+          */}
+          <ConsoleTableSurface<{ record: ConfigPublishAuditRecord; index: number }>
+            tableId="config|publish-stream"
+            density="compact"
+            rowKey={(row) => `${row.record.atEpochMs}-${row.record.namespaceId ?? ''}-${row.record.dataId ?? ''}-${row.index}`}
+            storageKey="infra.configCenter.publishStreamColWidths.v1"
+            widthKeyOf={(key) => `config|publish-stream|${key}`}
+            defaultWidthOf={(key) => (key === 'at' ? 150 : key === 'op' ? 60 : key === 'operator' ? 110 : key === 'ns' ? 130 : key === 'group' ? 150 : key === 'dataId' ? 190 : key === 'md5' ? 110 : 100)}
+            fitToContainer
+            findTextOf={(row) => `${formatHistoryTimestamp(row.record.atEpochMs)} ${row.record.operator ?? ''} ${row.record.namespaceId ?? ''} ${row.record.group ?? ''} ${row.record.dataId ?? ''} ${row.record.reasonCode ?? ''}`}
+            data={visibleRecords.map((record, index) => ({ record, index }))}
+            columns={[
+              {
+                key: 'at',
+                title: '时间',
+                width: 150,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--qh-mono)', whiteSpace: 'nowrap' }}>
+                    {formatHistoryTimestamp(record.atEpochMs)}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'op',
+                title: '动作',
+                width: 60,
+                render: (_value: unknown, { record }) => {
+                  const op = auditOpType(record);
+                  return (
+                    <Typography.Text
+                      type={op === 'DELETE' || op === 'ROLLBACK' ? undefined : 'secondary'}
+                      style={{
+                        whiteSpace: 'nowrap',
+                        ...(op === 'DELETE' ? { color: 'var(--qh-warning)', fontWeight: 600 }
+                          : op === 'ROLLBACK' ? { color: 'var(--qh-warning)' }
+                            : null),
+                      }}
+                      title={op === 'DELETE'
+                        ? '删除动作（该行是删除记录，md5 是删除前内容摘要）'
+                        : op === 'ROLLBACK'
+                          ? '回滚动作（历史版本一键回滚的受控发布，md5 是回滚后内容摘要）'
+                          : '发布动作'}
+                    >
+                      {op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}
+                    </Typography.Text>
+                  );
+                },
+              },
+              {
+                key: 'operator',
+                title: '操作人',
+                width: 110,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={record.operator ?? '未记录操作人'}>
+                    {record.operator ?? '—'}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'ns',
+                title: '命名空间',
+                width: 130,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={nsNameById.get(record.namespaceId ?? '') || (record.namespaceId ?? '')}>
+                    {record.namespaceId ?? '—'}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'group',
+                title: '分组',
+                width: 150,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }}>
+                    {record.group ?? '—'}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'dataId',
+                title: 'Data ID',
+                width: 190,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text style={{ overflowWrap: 'break-word' }}>
+                    {record.dataId ? (
+                      <button
+                        type="button"
+                        data-testid="cc-publish-stream-dataid"
+                        title={`在服务配置中定位 ${record.dataId}（按该行坐标过滤，返回条=发布流水）`}
+                        onClick={() => openDataIdInConfigCenter(record)}
                         style={{
-                          /* 波15 W-B5：徽标左距 6 → 8（标尺归一；内距 '0 4px' 本在标尺上不动） */
-                          marginLeft: 8,
-                          padding: '0 4px',
-                          border: '1px solid var(--qh-warning)',
-                          borderRadius: 'var(--infra-radius-sm)',
-                          color: 'var(--qh-warning)',
-                          fontSize: 11,
-                          lineHeight: '16px',
-                          display: 'inline-block',
+                          border: 0,
+                          padding: 0,
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          color: 'var(--qh-primary)',
+                          textAlign: 'left',
+                          fontFamily: 'inherit',
+                          fontVariantNumeric: 'inherit',
                         }}
                       >
-                        灰度
-                      </span>
-                    ) : null}
-                  </>
-                ) : `被拒 ${record.reasonCode ?? ''}`}
-              </Typography.Text>
-            </div>
-            );
-          })}
-          {/* 波15 W-B5：两段脚注内距 '6px 0' → '8px 0'（标尺归一，纵向随行内距同档；
-              另一段是下方「没有更多了」）。 */}
+                        <SoftBreakText text={record.dataId} />
+                      </button>
+                    ) : '—'}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'md5',
+                title: '内容 md5',
+                width: 110,
+                render: (_value: unknown, { record }) => (
+                  <Typography.Text
+                    type="secondary"
+                    title={record.contentMd5 ?? undefined}
+                    style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {record.contentMd5 ? shortMd5(record.contentMd5) : '—'}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'result',
+                title: '结果',
+                width: 100,
+                render: (_value: unknown, { record }) => {
+                  const op = auditOpType(record);
+                  return (
+                    <Typography.Text
+                      style={{
+                        whiteSpace: 'nowrap',
+                        color: record.success ? 'var(--qh-primary)' : 'var(--qh-error)',
+                      }}
+                      title={record.success
+                        ? `${op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}成功${isBetaAuditReason(record.reasonCode) ? '（灰度：只推送到指定 IP，正式内容未动）' : ''}`
+                        : `被拒：${record.reasonCode ?? '未知原因'}`}
+                    >
+                      {record.success ? (
+                        <>
+                          成功
+                          {isBetaAuditReason(record.reasonCode) ? (
+                            <span
+                              data-testid="cc-beta-badge"
+                              style={{
+                                marginLeft: 8,
+                                padding: '0 4px',
+                                border: '1px solid var(--qh-warning)',
+                                borderRadius: 'var(--infra-radius-sm)',
+                                color: 'var(--qh-warning)',
+                                fontSize: 11,
+                                lineHeight: '16px',
+                                display: 'inline-block',
+                              }}
+                            >
+                              灰度
+                            </span>
+                          ) : null}
+                        </>
+                      ) : `被拒 ${record.reasonCode ?? ''}`}
+                    </Typography.Text>
+                  );
+                },
+              },
+            ]}
+          />
           {operatorKeyword && visibleRecords.length === 0 ? (
             <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
               已加载的 {records.length} 条中没有操作人含「{operatorFilter.trim()}」的记录——

@@ -1,8 +1,9 @@
 // 波10 热修二批·诊断模式：页面渲染态+JS 错误+工具栏叠压几何一次量齐
 // 用法：node scripts/probe-toolbar-overlap.mjs [diag]（自起 flat-preview，跑完回收）
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import { spawn } from 'node:child_process';
 const DIAG = process.argv[2] === 'diag';
-const PREVIEW = spawn(process.execPath, ['scripts/flat-preview.mjs', '8899'], { stdio: 'ignore' });
+const PREVIEW = spawn(process.execPath, ['scripts/flat-preview.mjs', String(previewPort())], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1500));
 const pages = await (await fetch('http://127.0.0.1:9334/json/list')).json();
 const page = pages.find((p) => p.type === 'page');
@@ -33,7 +34,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: Number(process.argv[2]
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: "localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'render-check'},version:0}));",
 });
-await send('Page.navigate', { url: `http://127.0.0.1:8899/index.html?t=${Date.now()}#/resource-locator` });
+await send('Page.navigate', { url: `${previewBase()}?t=${Date.now()}#/resource-locator` });
 await new Promise((r) => setTimeout(r, 9000));
 if (DIAG) {
   const m = await send('Runtime.evaluate', {

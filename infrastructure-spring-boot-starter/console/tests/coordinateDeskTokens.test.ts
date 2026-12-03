@@ -128,7 +128,8 @@ test('结构契约：左轨 + 读数带 + 目录行三件套必须在（壳层/�
   // 2) 读数带：全页唯一大号元素，格间只有发丝
   assert.match(polish, /\.infra-readout-band \{/, '读数带容器缺失');
   assert.match(polish, /\.infra-readout-cell \{/, '读数格原语缺失');
-  assert.match(polish, /\.connection-kpi-value \{[\s\S]{0,200}?--infra-font-size-hero/, 'KPI 读数未吃 hero 字阶');
+  // 2026-12-02：读数格收编 components/ReadoutCell，字阶落在共享原语 .infra-readout-value
+  assert.match(polish, /\.infra-readout-value \{[\s\S]{0,200}?--infra-font-size-hero/, '读数未吃 hero 字阶');
   assert.match(polish, /\.infra-readout-band > \.connection-kpi-row/, '读数带与 KPI 行的组合规则缺失');
   // 3) 目录行：行线归零（扁平语言 v2）、动作悬停显现
   //    2026-11-17：原判据要求 td 带 `inset 0 -1px 0 var(--qh-fill)` 刻度线。审计实测那是
@@ -207,11 +208,12 @@ test('窄视口读数栅格：≤480 两列，分界线跟着列数走（390 实
 test('接入与规则页窄档：目录行按「身份 / 相关度」两行排，计数带分隔符', () => {
   const sources = source('styles/sources.css');
   const narrow = sources.slice(sources.indexOf('@media (max-width: 760px)'));
-  assert.match(narrow, /\.sources-row-ident \{[\s\S]{0,60}?flex: 1 1 calc\(100% - 40px\)/, '窄档身份未独占一行');
-  assert.match(narrow, /\.sources-row-fields \{[\s\S]{0,60}?flex: 1 1 100%/, '窄档匹配字段未整行');
+  // 2026-12-03：行已收编 antd <tr>，两行制从 flex 改 grid 命名区域（flex 套 tr 会塌格）。
+  assert.match(narrow, /\.ant-table-tbody > tr\.sources-row \{[\s\S]{0,260}?grid-template-areas:[\s\S]{0,80}?'priority ident ident ident'/, '窄档身份未独占首行');
+  assert.match(narrow, /'fields fields fields fields'/, '窄档匹配字段未整行');
   assert.match(
     narrow,
-    /\.sources-row-count \+ \.sources-row-count::before \{\s*content: '· '/,
+    /\.sources-row > td:nth-child\(6\)::before \{\s*content: '· '/,
     '窄档两个计数之间没有分隔符——「11 2」会被读成一个数',
   );
 });

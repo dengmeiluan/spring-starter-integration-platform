@@ -31,9 +31,14 @@ export function toMarkdown(head: string[], rows: unknown[][]): string {
   ].join('\n');
 }
 
-/** 触发浏览器下载文本（BOM 只给 CSV 类——JSON 前置 BOM 破坏 parse） */
-export function downloadText(filename: string, content: string, mime: string, opts?: { bom?: boolean }): void {
-  const url = URL.createObjectURL(new Blob([opts?.bom ? '\ufeff' + content : content], { type: mime }));
+/**
+ * 把 Blob 落成文件下载（2026-12-02 收编）：此前 downloadText/downloadXlsx/DBX 配置/
+ * DDL 四处各写一套 anchor 落盘，撤销时机各不相同——立即 revoke 在慢内核下会把
+ * 未写完的下载取消。统一纪律：离屏 anchor 插文档再点；**撤销延后 30s**（对象 URL
+ * 泄漏 30s 可接受，掐掉下载不可接受）。所有文件下载都经这里，不许再手搓 anchor。
+ */
+export function saveBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -42,17 +47,14 @@ export function downloadText(filename: string, content: string, mime: string, op
   document.body.appendChild(a);
   a.click();
   a.remove();
-  // **撤销要延后**：紧挨着 click() 立刻 revoke 会把还没开始的下载掐掉
-  // （浏览器在这中间还要解析 blob 并起下载任务）。这是 downloadText 的标准写法。
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** 触发浏览器下载文本（BOM 只给 CSV 类——JSON 前置 BOM 破坏 parse） */
+export function downloadText(filename: string, content: string, mime: string, opts?: { bom?: boolean }): void {
+  saveBlob(filename, new Blob([opts?.bom ? '\ufeff' + content : content], { type: mime }));
 }
 
 export function downloadXlsx(filename: string, sheets: { name: string; head: string[]; rows: unknown[][] }[]): void {
-  const bytes = buildXlsx(sheets);
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  saveBlob(filename, new Blob([buildXlsx(sheets) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }

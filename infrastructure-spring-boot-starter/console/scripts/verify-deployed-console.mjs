@@ -21,6 +21,7 @@
  * </pre>
  * 退出码：0 全中；1 有缺失或请求失败。
  */
+import { assertPreviewUp, previewBase, previewOrigin, previewPort } from './previewPort.mjs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { readdirSync, statSync } from 'node:fs';
@@ -53,7 +54,7 @@ const argOf = (name, fallback) => {
   return next === undefined || next.startsWith('--') ? '' : next;
 };
 
-const port = Number(argOf('port', 8899));
+const port = Number(argOf('port', previewPort()));
 const context = argOf('context', '');
 /** 产物挂载前缀：宿主下是 /infrastructure-console；预览站根目录即产物目录（传空串）。 */
 const basePath = argOf('base', '/infrastructure-console');

@@ -11,10 +11,11 @@ import test from 'node:test';
  * 每一个都必须带：统一 caret（sortIcon: consoleSortIcon）、三态（sortDirections 含
  * null）、单源文案（sortCycleLabel）。任何新表只要写了 sorter 就逃不掉。
  */
+// 2026-12-01 合并：sorter 标记统一由 tableKit 的 consoleSortColumnProps 产出。
+// 连接/资源列工厂已改为展开工厂（不再有 sorter: 字面量），因此不在本名单。
 const SORTER_FILES = [
+  'components/console/tableKit.tsx',
   'components/table/ConsoleTable.tsx',
-  'features/connections/connectionColumnRenderers.tsx',
-  'features/resource-locator/resourceColumns.tsx',
   'pages/ResourceLocatorPage.tsx',
   'pages/PipelinePage.tsx',
 ];
@@ -63,9 +64,14 @@ test('每一个 sorter 列都带统一 caret 与三态', () => {
       const index = match.index ?? 0;
       const around = source.slice(Math.max(0, index - 1200), index + 1200);
       const line = source.slice(0, index).split('\n').length;
-      const direct = around.includes('sortIcon: consoleSortIcon');
+      // 2026-12-01 合并：允许直接字面写法，也允许收敛到统一工厂 consoleSortColumnProps。
+      const direct = around.includes('sortIcon: consoleSortIcon')
+        || around.includes('consoleSortColumnProps(');
       const viaHelper = helpers.some((name) => around.includes(`...${name}`));
-      if (!direct && !viaHelper) {
+      // 2026-12-01 合并后：列可以经 sortPropsOf/fieldSortProps 这类页面助手取属性，
+      // 窗口 1200 字看不到助手定义——此时要求该文件整体走统一工厂。
+      const fileUsesFactory = /consoleSortColumnProps\(/.test(source);
+      if (!direct && !viaHelper && !fileUsesFactory) {
         offenders.push(`${file}:${line} 缺 sortIcon: consoleSortIcon`);
       }
     }
@@ -76,7 +82,8 @@ test('每一个 sorter 列都带统一 caret 与三态', () => {
       }
     }
     assert.ok(
-      /sortCycleLabel\(/.test(source) || /firstSortDirection\(/.test(source),
+      /sortCycleLabel\(/.test(source) || /firstSortDirection\(/.test(source)
+        || /consoleSortColumnProps\(/.test(source),
       `${file}: 排序文案/首点方向未走 tableKit 单源`,
     );
   }

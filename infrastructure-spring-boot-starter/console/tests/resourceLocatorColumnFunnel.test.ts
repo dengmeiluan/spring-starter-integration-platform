@@ -204,7 +204,8 @@ test('契约③：mini-bar 复用 coverage 胶囊轨道类，色走 funnelToneCo
 
 test('契约④：值内搜索框与 DOM 锚点类名（测试/调试的 querySelector 入口）', () => {
   assert.match(funnelTsx, /infra-column-funnel-search/, '搜索框类名锚点缺失');
-  assert.match(funnelTsx, /aria-label=\{`\$\{label\} 值内搜索`\}/, '搜索框必须有 aria-label');
+  // 2026-12-03 收编 InlineSearch：aria-label 由组件的 ariaLabel 属性落到输入框（含必填类型）。
+  assert.match(funnelTsx, /ariaLabel=\{`\$\{label\} 值内搜索`\}/, '搜索框必须有 aria-label');
   assert.match(funnelTsx, /infra-column-funnel-list/, '值列表类名锚点缺失');
   assert.match(funnelTsx, /infra-column-funnel-trigger/, '漏斗钮类名锚点缺失');
 });

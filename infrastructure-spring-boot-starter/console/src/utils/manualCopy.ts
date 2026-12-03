@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { writeClipboardText } from './clipboard.ts';
+// notify 纯逻辑已拆到 components/notice.ts（无 JSX），.ts 工具可直接引用。
+import { notify } from '../components/notice.ts';
 
 
 /**
@@ -52,10 +54,55 @@ let lastUnverified: { value: string; label: string; at: number } | null = null;
 /** unverified 复制 toast 的自救指引（粘贴为空时的下一步动作） */
 export const UNVERIFIED_COPY_HINT = '如粘贴内容为空，请再次点击复制（将打开手动复制窗）';
 
+export interface CopyToastOptions {
+  /**
+   * 内容摘要回显开关（默认开）。密钥/口令类复制必须传 false——toast 里出现密文
+   * 前 40 字符等于把凭据抄到屏幕上（截图/投屏即泄露）。
+   */
+  preview?: boolean;
+}
+
 /** 复制成功 toast 文案统一出口：带内容摘要（53 批）+unverified 时给自救指引（216 批）。 */
-export function copiedToastText(label: string, value: string, outcome: CopyOutcome): string {
-  const base = `${label}已复制：${copiedPreview(value)}`;
+export function copiedToastText(
+  label: string,
+  value: string,
+  outcome: CopyOutcome,
+  options: CopyToastOptions = {},
+): string {
+  const base = options.preview === false
+    ? `${label}已复制到剪贴板`
+    : `${label}已复制：${copiedPreview(value)}`;
   return outcome === 'copied-unverified' ? `${base}——${UNVERIFIED_COPY_HINT}` : base;
+}
+
+/**
+ * 复制 + 反馈的唯一高层出口（2026-12-02 收敛同职责多实现）。
+ *
+ * 各页此前各写一段「copyWithManualFallback → if (outcome !== 'manual') notify(...)」：
+ * 连接/资源/MCP 带内容摘要（`copiedToastText`），而 Sources/平台链接只弹「xx 已复制」——
+ * 同一动作两种回执。空值守卫也只有部分页面有（空串照样「已复制」，粘贴为空）。
+ * 现收敛为一条：空值给 warning（不打开剪贴板），成功按 `copiedToastText` 单源，
+ * manual 落抽屉即反馈（不再叠加 error）。
+ *
+ * 返回是否真的进了剪贴板（供需要分支的调用方判断）。
+ */
+export async function copyWithToast(
+  value: string | null | undefined,
+  label: string,
+  options: CopyToastOptions = {},
+): Promise<{ ok: boolean; outcome: CopyOutcome | 'empty' }> {
+  const normalized = value?.trim();
+  if (!normalized || normalized === '-' || normalized === '—' || normalized === '••••••••') {
+    notify(`${label}暂无可复制的值`, { tone: 'warning' });
+    return { ok: false, outcome: 'empty' };
+  }
+  const outcome = await copyWithManualFallback(normalized, label);
+  if (outcome !== 'manual') {
+    notify(copiedToastText(label, normalized, outcome, options), {
+      tone: outcome === 'copied-unverified' ? 'warning' : 'success',
+    });
+  }
+  return { ok: outcome !== 'manual', outcome };
 }
 
 export async function copyWithManualFallback(

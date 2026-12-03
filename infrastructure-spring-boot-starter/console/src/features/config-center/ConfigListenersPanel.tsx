@@ -1,5 +1,7 @@
 import React from 'react';
-import { Alert, Button, Skeleton, Typography } from 'antd';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
+import { Alert, Typography } from 'antd';
 import {
   fetchConfigListeners,
   getConfigContent,
@@ -18,6 +20,9 @@ import { staleListenerIndexes } from './listenerMd5';
 // 同一条链）。useNavigate 经 reactRouterShim（闭包调用时才触碰 window/history）。
 import { goConnectionsFromConfigCenter } from '../../pages/crossModuleNav';
 import { useNavigate } from '../../shell/reactRouterShim';
+import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { SectionHint } from '../../components/SectionHint';
+import { EmptyState } from '../../components/EmptyState';
 
 /*
  * 抽屉内嵌的配置监听者面板（2026-11-20 C2，照 ConfigHistoryPanel 范式）。
@@ -149,7 +154,7 @@ export default function ConfigListenersPanel({
   }, [load]);
 
   if (loading) {
-    return <Skeleton active title={false} paragraph={{ rows: 6 }} />;
+    return <PanelSkeleton rows={6} />;
   }
   if (unavailable) {
     return (
@@ -163,22 +168,20 @@ export default function ConfigListenersPanel({
   }
   if (failed) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="监听者列表未加载"
+      <LoadFailureAlert
+        title="监听者列表未加载"
         description="请求失败或数据面超时——这不代表没有实例订阅该配置，请重试。"
-        action={<Button size="small" onClick={() => void load()}>重试</Button>}
+        onRetry={() => void load()}
       />
     );
   }
   if (!listeners.length) {
+    /* 2026-12-02 空态单源：面板级空态改用 EmptyState（compact 档），与全站同一视觉。 */
     return (
-      <Alert
-        type="info"
-        showIcon
-        message="暂无监听者"
-        description="该配置当前没有客户端订阅（数据面返回空列表）。"
+      <EmptyState
+        compact
+        description="暂无监听者"
+        hint="该配置当前没有客户端订阅（数据面返回空列表）。"
       />
     );
   }
@@ -194,10 +197,7 @@ export default function ConfigListenersPanel({
   return (
     <div aria-label="配置监听者列表">
       {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
-      <Typography.Text
-        type="secondary"
-        style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}
-      >
+      <SectionHint>
         排障口径：实例 md5 与服务端不一致 = 该实例还没收到最新配置（未生效）——共 {listeners.length} 位订阅者。
         {serverMd5 ? (
           <>
@@ -208,105 +208,105 @@ export default function ConfigListenersPanel({
             {comparable < listeners.length ? `（${listeners.length - comparable} 位未回填 md5，未计入）` : ''}。
           </>
         ) : null}
-      </Typography.Text>
-      {visibleListeners.map((listener, index) => (
-        <div
-          key={`${listener.ip ?? 'no-ip'}-${index}`}
-          style={{
-            display: 'flex',
-            width: '100%',
-            gap: 12,
-            /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
-            padding: '8px 8px',
-            borderTop: '1px solid var(--qh-border-secondary)',
-            alignItems: 'baseline',
-            justifyContent: 'space-between',
-          }}
-        >
-          {/* ip/appName 是行坐标：缺了用 — 占位（行结构保持可扫读），不隐藏整段 */}
-          <Typography.Text
-            style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-            title={listener.ip ?? undefined}
-          >
-            {listener.ip ?? '—'}
-          </Typography.Text>
-          {/*
-            2026-11-22 appName 可点（仅 appName，IP 不点）：应用名是跨模块检索锚——
-            「这个应用在连哪些数据源」是配置排障的下一步。点击走
-            goConnectionsFromConfigCenter（c-q=应用名子串 + from=服务配置返回条 +
-            postMessage 双轨，与配置行右键同一条出口）；空 appName 不可点（— 占位，
-            null=数据面没回填，没有可检索的锚点）。引用面板行可点同款内联样式
-            （零新 CSS：button 归零 + 下划线提示可点）。
-          */}
-          {listener.appName ? (
-            <button
-              type="button"
-              onClick={() => goConnectionsFromConfigCenter(listener.appName ?? '', navigateConsoleRoute)}
-              title={`在连接中心查此应用（c-q=${listener.appName}，带 from 返回条）`}
-              style={{
-                border: 0,
-                background: 'transparent',
-                padding: 0,
-                cursor: 'pointer',
-                textAlign: 'left',
-                flex: '1 1 auto',
-                minWidth: 0,
-                overflowWrap: 'break-word',
-                color: 'inherit',
-                font: 'inherit',
-                textDecoration: 'underline',
-                textDecorationColor: 'var(--qh-border-secondary)',
-                textUnderlineOffset: 2,
-              }}
-            >
-              {listener.appName ?? '—'}
-            </button>
-          ) : (
-            <Typography.Text style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'break-word' }}>
-              {listener.appName ?? '—'}
-            </Typography.Text>
-          )}
-          {/*
-            长文本字段（agent）截断显示 + title 全文；没回填就不渲染——
-            「—」对长文本没有信息量，少一段比伪造一段诚实。
-          */}
-          {listener.agent ? (
-            <Typography.Text
-              type="secondary"
-              style={{ maxWidth: 220, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-              title={listener.agent}
-            >
-              {listener.agent}
-            </Typography.Text>
-          ) : null}
-          {listener.status ? (
-            <SemanticTag tone="neutral" title={`status ${listener.status}`}>{listener.status}</SemanticTag>
-          ) : null}
-          {listener.md5 ? (
-            <Typography.Text
-              type="secondary"
-              style={{
-                fontFamily: 'var(--qh-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                whiteSpace: 'nowrap',
-                // 不一致=未生效：挂警示档（--infra-warning，与本抽屉校验 warn 行号槽
-                // 同一令牌；SourcesPage .sources-rule-origin.is-off 同族判例），
-                // inline color 盖过 type="secondary" 的灰——扫一眼先看到没生效的行。
-                ...(stale.has(index) ? { color: 'var(--infra-warning)', fontWeight: 600 } : null),
-              }}
-              title={stale.has(index)
-                ? `实例 md5 ${listener.md5} 与服务端当前内容不一致（该实例未收到最新配置）`
-                : listener.md5}
-            >
-              {shortMd5(listener.md5)}
-            </Typography.Text>
-          ) : null}
-        </div>
-      ))}
+      </SectionHint>
       {/*
-        显示更多（reveal append，ConfigHistoryPanel「显示更多」同款形态）：步长常量
-        不落盘（会话态，零新 localStorage 键）；计数「已显/总数」让人知道还剩多少。
+        2026-12-02 收编引擎：监听者列表此前是自绘 flex 行（第二套列表渲染，无列宽/无表内查找）。
+        现与主列表/历史同一张 ConsoleTableSurface。行携带原始索引，stale 判定吃全量口径。
       */}
+      <ConsoleTableSurface<{ listener: ConfigListener; index: number }>
+        tableId="config|listeners"
+        density="compact"
+        rowKey={(row) => `${row.listener.ip ?? 'no-ip'}-${row.index}`}
+        storageKey="infra.configCenter.listenersColWidths.v1"
+        widthKeyOf={(key) => `config|listeners|${key}`}
+        defaultWidthOf={(key) => (key === 'ip' ? 160 : key === 'app' ? 220 : key === 'agent' ? 200 : key === 'status' ? 110 : 130)}
+        fitToContainer
+        findTextOf={(row) => `${row.listener.ip ?? ''} ${row.listener.appName ?? ''} ${row.listener.agent ?? ''} ${row.listener.status ?? ''} ${row.listener.md5 ?? ''}`}
+        data={visibleListeners.map((listener, index) => ({ listener, index }))}
+        columns={[
+          {
+            key: 'ip',
+            title: 'IP',
+            width: 160,
+            sortKind: 'text',
+            sortValue: ({ listener }) => listener.ip ?? '',
+            render: (_value: unknown, { listener }) => (
+              <Typography.Text
+                style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+                title={listener.ip ?? undefined}
+              >
+                {listener.ip ?? '—'}
+              </Typography.Text>
+            ),
+          },
+          {
+            key: 'app',
+            title: '应用',
+            sortKind: 'text',
+            sortValue: ({ listener }) => listener.appName ?? '',
+            width: 220,
+            render: (_value: unknown, { listener }) => (listener.appName ? (
+              <button
+                type="button"
+                onClick={() => goConnectionsFromConfigCenter(listener.appName ?? '', navigateConsoleRoute)}
+                title={`在连接中心查此应用（c-q=${listener.appName}，带 from 返回条）`}
+                style={{
+                  border: 0, background: 'transparent', padding: 0, cursor: 'pointer', textAlign: 'left',
+                  minWidth: 0, overflowWrap: 'break-word', color: 'inherit', font: 'inherit',
+                  textDecoration: 'underline', textDecorationColor: 'var(--qh-border-secondary)', textUnderlineOffset: 2,
+                }}
+              >
+                {listener.appName ?? '—'}
+              </button>
+            ) : (
+              <Typography.Text style={{ minWidth: 0, overflowWrap: 'break-word' }}>{listener.appName ?? '—'}</Typography.Text>
+            )),
+          },
+          {
+            key: 'agent',
+            title: 'Agent',
+            width: 200,
+            render: (_value: unknown, { listener }) => (listener.agent ? (
+              <Typography.Text
+                type="secondary"
+                style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={listener.agent}
+              >
+                {listener.agent}
+              </Typography.Text>
+            ) : <span className="infra-muted" title="数据面未回填 agent">—</span>),
+          },
+          {
+            key: 'status',
+            title: '状态',
+            width: 110,
+            sortKind: 'status',
+            sortValue: ({ listener }) => listener.status ?? '',
+            render: (_value: unknown, { listener }) => (listener.status
+              ? <SemanticTag tone="neutral" title={`status ${listener.status}`}>{listener.status}</SemanticTag>
+              : <span className="infra-muted">—</span>),
+          },
+          {
+            key: 'md5',
+            title: 'md5',
+            width: 130,
+            render: (_value: unknown, { listener, index }) => (listener.md5 ? (
+              <Typography.Text
+                type="secondary"
+                style={{
+                  fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+                  ...(stale.has(index) ? { color: 'var(--infra-warning)', fontWeight: 600 } : null),
+                }}
+                title={stale.has(index)
+                  ? `实例 md5 ${listener.md5} 与服务端当前内容不一致（该实例未收到最新配置）`
+                  : listener.md5}
+              >
+                {shortMd5(listener.md5)}
+              </Typography.Text>
+            ) : null),
+          },
+        ]}
+      />
       {revealed < listeners.length ? (
         <ShowMoreRow
           ariaLabel="显示更多监听者"

@@ -607,7 +607,8 @@ memo 复活。
   生产红线不参与立法在注释。
 
 ### R108 [CMP] 分类色渲染接线五处 — ✅ 已落(2026-11-19,W21)
-- 连接产品列 Tag→SemanticTag(HitSegments 命中链逐字保留)/抽屉标题同源
+- 连接产品列 Tag→SemanticTag(HitSegments 命中链逐字保留；2026-12-03 起收编为
+  HighlightText 字面模式——全站唯一 <mark> 渲染点)/抽屉标题同源
   tone/诊断展开区胶囊/资源类型列/资源产品列(跨页同 hash=同产品同色);
   infra-resource-kind 外壳保留(deadStyleSelectors 零容忍+字号 nowrap 兜底);
   三视图同源契约钉死单一 productFamilyTone。

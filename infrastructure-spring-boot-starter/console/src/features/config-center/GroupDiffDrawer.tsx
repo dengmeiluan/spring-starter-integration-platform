@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import { Alert, Button, Drawer, Progress, Select, Space, Typography } from 'antd';
 import { diffConfig, listConfigEntries } from '../../api/configCenter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
 import { notify } from '../../components/NoticeHost';
 import { downloadText } from '../table-align/tableExport';
-import { softBreakPoints } from './softBreak';
+import { exportDateStamp } from '../../utils/datetime.ts';
+import { SoftBreakText } from '../../components/SoftBreakText';
 import {
   buildGroupDiffPlan,
   classifyGroupDiff,
@@ -374,7 +376,7 @@ export default function GroupDiffDrawer({
     if (!group || !leftNamespaceId || !effectiveRight) {
       return;
     }
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = exportDateStamp();
     downloadText(
       `config-groupdiff-${group}-${stamp}.csv`,
       groupDiffRowsToCsv(visibleRows, {
@@ -507,13 +509,11 @@ export default function GroupDiffDrawer({
       </Typography.Paragraph>
 
       {listFailed ? (
-        <Alert
-          type="error"
-          showIcon
-          style={{ marginBottom: 8 }}
-          message="分组文件清单读取失败"
+        <LoadFailureAlert
+          title="分组文件清单读取失败"
           description="两侧清单没拿到就没法开始对比（这不代表该分组没有文件）。可重试。"
-          action={<Button size="small" onClick={() => void start()}>重试</Button>}
+          onRetry={() => void start()}
+          style={{ marginBottom: 8 }}
         />
       ) : null}
 
@@ -540,9 +540,7 @@ export default function GroupDiffDrawer({
             {visibleRows.map((row) => (
               <div key={row.dataId} className="cc-groupdiff-row" data-state={row.state}>
                 <span className="cc-groupdiff-dataid" title={row.dataId}>
-                  {softBreakPoints(row.dataId).map((part, partIndex) => (
-                    <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                  ))}
+                  <SoftBreakText text={row.dataId} />
                 </span>
                 <span className="cc-groupdiff-pairing">
                   {row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : '—'}

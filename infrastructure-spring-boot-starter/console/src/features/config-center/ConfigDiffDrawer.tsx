@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
-import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
+import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import request, { LONG_TASK_TIMEOUT_MS } from '../../api/request';
 import type { ConfigDiff } from '../../api/configCenter';
@@ -330,7 +331,7 @@ export default function ConfigDiffDrawer({
         />
       ) : null}
 
-      {viewLoading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
+      {viewLoading ? <PanelSkeleton rows={12} /> : null}
 
       {!viewLoading && failed ? (
         <Alert

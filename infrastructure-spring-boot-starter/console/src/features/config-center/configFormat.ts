@@ -64,8 +64,13 @@ export function beautifyJson(text: string): string | null {
  * 返回 null = 不支持/解析失败，**绝不返回原样内容冒充格式化成功**（那样按钮成了死键，
  * 用户以为排过序，实际没动——比不支持更糟）。
  */
+/** 配置格式归一（trim + 小写，null/undefined → 空串）——全部格式判定/分流的唯一入口。
+ *  此前 9 处各写 `(format ?? '').trim().toLowerCase()`，大小写或空格口径漂移即分流错档。 */
+export const normalizeConfigFormat = (format: string | null | undefined): string =>
+  (format ?? '').trim().toLowerCase();
+
 export function formatConfigContent(content: string, format: string): FormatOutcome | null {
-  const normalized = (format ?? '').trim().toLowerCase();
+  const normalized = normalizeConfigFormat(format);
   if (normalized === 'properties') {
     return { content: sortProperties(content), label: 'properties 已按 key 排序' };
   }
@@ -78,6 +83,6 @@ export function formatConfigContent(content: string, format: string): FormatOutc
 
 /** 该格式是否支持自动格式化（按钮 disabled 判据；与 formatConfigContent 的支持矩阵同源）。 */
 export function isFormatSupported(format: string): boolean {
-  const normalized = (format ?? '').trim().toLowerCase();
+  const normalized = normalizeConfigFormat(format);
   return normalized === 'properties' || normalized === 'json';
 }

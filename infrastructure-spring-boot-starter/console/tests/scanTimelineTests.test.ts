@@ -48,10 +48,11 @@ test('scanStatusPresentation：后端枚举四态映射，未知值落灰档不�
   assert.deepEqual(scanStatusPresentation('SUCCESS'), { tone: 'ok', label: '扫描成功' });
   assert.deepEqual(scanStatusPresentation('PARTIAL'), { tone: 'warn', label: '部分成功' });
   assert.deepEqual(scanStatusPresentation('FAILED'), { tone: 'error', label: '扫描失败' });
-  // 未扫描（null）与后端将来新增的枚举值（如 'WEIRD'）都必须落灰档
+  // 未扫描（null）落灰档「尚未扫描」；后端将来新增枚举（如 'WEIRD'）灰档回显词面
+  // （2026-12-02 与 locator 旧版合并：吞词面会伪装成「没扫过」，且不猜色）。
   assert.deepEqual(scanStatusPresentation(null), { tone: 'unknown', label: '尚未扫描' });
   assert.deepEqual(scanStatusPresentation(undefined), { tone: 'unknown', label: '尚未扫描' });
-  assert.deepEqual(scanStatusPresentation('WEIRD'), { tone: 'unknown', label: '尚未扫描' });
+  assert.deepEqual(scanStatusPresentation('WEIRD'), { tone: 'unknown', label: 'WEIRD' });
 });
 
 test('徽标词面与 SourcesPage.scanLabel 同源同词（防双真相）', () => {
@@ -71,8 +72,13 @@ test('徽标词面与 SourcesPage.scanLabel 同源同词（防双真相）', () 
 });
 
 test('ScanStatusBadge 悬停：FAILED/PARTIAL 才出 Tooltip，errorCode 系细节如实拼装', () => {
-  // 点形态走 .infra-dot 通用件（与 SourcesPage.scanDotClass 同口径：error→err、unknown→基础灰）
-  assert.match(badgeSource, /infra-dot\$\{modifier \? ` infra-dot-\$\{modifier\}` : ''\}/, '徽标点未走 infra-dot 通用件');
+  // 点形态走通用件（2026-12-02 单源）：tone→档位（error→err、unknown→灰）留在徽标侧，
+  // 类名拼装与 <i> 渲染统一在 components/infraDot + components/StatusDot。
+  assert.match(badgeSource, /function scanBadgeDotTone\(tone: ScanStatusTone\): string/, '徽标点档位映射缺失');
+  assert.match(badgeSource, /tone === 'error' \? 'err' : tone === 'unknown' \? '' : tone/, 'error/unknown 档位映射被改');
+  assert.match(badgeSource, /<StatusDot tone=\{scanBadgeDotTone\(presentation\.tone\)\} \/>/, '徽标点未走共享 StatusDot');
+  const dotModule = readFileSync(new URL('../src/components/infraDot.ts', import.meta.url), 'utf8');
+  assert.match(dotModule, /return modifier \? `infra-dot infra-dot-\$\{modifier\}` : 'infra-dot';/, '共享件的类名拼装不是 infra-dot 族');
   assert.match(
     badgeSource,
     /status === 'FAILED' \|\| status === 'PARTIAL'/,
@@ -368,7 +374,8 @@ test('SourcesPage 接线：态势区挂载在有来源目录的门内', () => {
   );
   assert.match(
     sourcesPageSource,
-    /ordered\.length \? \(\s*<ScanTimeline[\s\S]*?sources=\{ordered\}[\s\S]*?\/>\s*\) : null/,
+    // 2026-12-02：态势区是**全量**来源的扫描汇总，判据改用 allOrdered（ordered 是筛选后的目录）。
+    /allOrdered\.length \? \(\s*<ScanTimeline[\s\S]*?sources=\{allOrdered\}[\s\S]*?\/>\s*\) : null/,
     '态势区未挂载，或不在「有来源目录」门内（单源降级态不渲染态势）',
   );
   // 2026-11-25（2.0.161）：刷新陈旧是测试域重扫动作——入口只在持 refresh 权限的会话露出。
@@ -430,8 +437,10 @@ test('ScanTimeline 读数常新：60s 定时 + 刷新任务锚定/终态事件�
   // 事件通道：coverage 只在资源刷新任务推进中变化——锚定（jobId 变化）与落终态
   // 两个时刻重拉，逐源事件不拉（308 源任务=308 次 GET 无意义）
   assert.match(timelineSource, /snapshot\.jobId !== mark\.jobId \|\| \(terminal && !mark\.terminal\)/, '缺事件触发重拉判据（锚定/终态）');
-  // 数据时刻如实展示：头部「最后更新 HH:mm:ss」——读数是某个时刻的快照，不是实时流
-  assert.match(timelineSource, /最后更新 \{formatCoverageClock\(coverageUpdatedAt\)\}/, '缺「最后更新 {HH:mm:ss}」数据时刻标注');
+  // 数据时刻如实展示：头部「最后更新 HH:mm:ss」——读数是某个时刻的快照，不是实时流。
+  // 2026-12-02 时间单源：墙钟组装收进 utils/datetime 的 formatClock（HH:mm:ss），
+  // 这里锁「最后更新」标注仍在且经单源格式化。
+  assert.match(timelineSource, /最后更新 \{formatClock\(coverageUpdatedAt\)\}/, '缺「最后更新 {HH:mm:ss}」（formatClock 单源）数据时刻标注');
 });
 
 test('ScanTimeline 失败优先：切换钮 + 计数徽标 + 偏好键 infra.scan.failedFirst.v1', () => {

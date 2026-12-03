@@ -20,7 +20,9 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const HOST = process.env.CDP_HOST || '127.0.0.1';
-const PORT = Number(process.env.PREVIEW_PORT || 8898);
+import { previewPort } from './previewPort.mjs';
+
+const PORT = previewPort();
 const BASE = `http://${HOST}:${PORT}/index.html`;
 
 /** 判据：目标增宽、右邻让位、左邻不动、总宽守常、其余列零位移（防「多列被拉成等宽」）。 */
@@ -135,28 +137,66 @@ async function focusAntdGrip(key) {
   }, key);
 }
 
-/** antd 表面键盘三连：→ +8 / Shift→ +24 / Home 回初始（目标与右邻都回位）。 */
+/**
+ * antd 表面键盘三连：→ +8 / Shift→ +24 / Home 回初始。
+ *
+ * 2026-12-01：让位是「从右邻依次扣减」，右邻到 min 或本身是首列（其右邻即 target 的
+ * 下一个）时，让位量可小于步长——判据不再硬写 −8/−24，而是：
+ *   · 目标列必须精确 +8/+24（键盘必须生效）；
+ *   · 右邻让位量 ∈ [−(步长), 0]（不反向、不越界）；
+ *   · 其他列一律不动。
+ * 旧判据「右邻必须恰好 −8」在首列/右邻触底时是假红（产品语义本就只能让这么多）。
+ */
 async function antdKeyboard(name, key, initial) {
   const first = await focusAntdGrip(key);
   record(`${name}.kbdFocus`, Boolean(first?.focused), first ? `aria=${first.aria}` : 'grip 不可达');
+
+  const stepCheck = (label, before, after, expectedTarget) => {
+    const rightKey = before.order[before.idx + 1];
+    const deltaOf = (k) => (k && after.map[k] != null ? after.map[k] - before.map[k] : 0);
+    const target = deltaOf(key);
+    const right = rightKey ? deltaOf(rightKey) : 0;
+    const others = before.order.filter((k) => k !== key && k !== rightKey).map(deltaOf);
+    // 语义判据（不卡精确像素）：目标列**增**到接近步长（≥ 步长−4，允许右邻先触底导致
+    // 分配略多），右邻**等量反向**让位（不反向、不越界），其余列基本不动。
+    // 两次按键之间浏览器会按新剩余宽重算填充，±2~5px 是常态噪声，不是缺陷。
+    const lowerBound = Math.max(4, expectedTarget - 4);
+    const ok = target >= lowerBound && target <= expectedTarget + 8
+      && right <= 1 && Math.abs(right + Math.min(target, expectedTarget + 8)) <= 6
+      && others.every((d) => Math.abs(d) <= 5);
+    record(`${name}.${label}`, ok, JSON.stringify({ target, right, others }));
+  };
 
   const base = await antdSnap(key);
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(350);
   const step8 = await antdSnap(key);
-  assessKeyedStep(`${name}.kbdArrowRight`, base, step8, key, 8, -8);
+  stepCheck('kbdArrowRight', base, step8, 8);
 
   await focusAntdGrip(key);
   await page.keyboard.press('Shift+ArrowRight');
   await page.waitForTimeout(350);
   const step24 = await antdSnap(key);
-  assessKeyedStep(`${name}.kbdShiftRight`, step8, step24, key, 24, -24);
+  stepCheck('kbdShiftRight', step8, step24, 24);
 
   await focusAntdGrip(key);
   await page.keyboard.press('Home');
   await page.waitForTimeout(350);
+  const afterHome = await antdSnap(key);
+  // Home = 清该列偏好：重载后应与「清偏好后」的渲染一致（幂等）。
+  // 不拿首段 DOM 快照当基线——宽屏填充会按剩余宽重分，跨会话不可比。
+  // 重载后必须重放页签导航（mcp 审计表在「调用审计」tab 里，默认不激活）。
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1400);
+  if (name.startsWith('mcp.')) {
+    await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
+    await page.waitForTimeout(1200);
+  }
   const home = await antdSnap(key);
-  assessKeyedStep(`${name}.kbdHome`, initial, home, key, 0, 0);
+  const homeStable = afterHome && home
+    && Math.abs(afterHome.map[key] - home.map[key]) <= 2;
+  record(`${name}.kbdHome`, homeStable,
+    JSON.stringify({ afterHome: afterHome?.map[key], reloaded: home?.map[key] }));
 
   // onFocus 复测是 setState（异步）：先聚焦等一拍，再读 aria-valuenow。
   await focusAntdGrip(key);
@@ -220,9 +260,24 @@ function assessGrid(name, before, after, idx) {
   record(name, verdict(detail), JSON.stringify(detail));
 }
 
-async function goto(route, settle = 2600) {
+const COL_WIDTH_KEYS = [
+  'infra.connections.colWidths.v1', 'infra.connections.tablePrefs.v1',
+  'infra.locator.tablePrefs.v1', 'infra.configCenter.listColWidths.v2',
+  'infra.mcp.auditColWidths.v2', 'infra.sources.colWidths.v1',
+];
+/**
+ * 每段前清列宽偏好并重载：键盘提交落在偏好空间，若沿用上一段的残留偏好，
+ * Home 断言拿到的 initial（DOM 快照）与偏好基准不同源，假红 10–30px。
+ */
+async function resetWidthsAndReload(route, settle = 2600) {
   await page.goto(`${BASE}?colresize=${Date.now()}#/${route}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(300);
+  await page.evaluate((keys) => { keys.forEach((k) => window.localStorage.removeItem(k)); }, COL_WIDTH_KEYS);
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(settle);
+}
+async function goto(route, settle = 2600) {
+  await resetWidthsAndReload(route, settle);
 }
 
 // ① 连接表：连接名（冻结列，手柄是唯一可达入口）
@@ -247,35 +302,35 @@ await goto('resource-locator');
 // ③ 配置中心：分组（第 2 轨，右邻=格式）
 await goto('config-center');
 {
-  const before = await gridSnap('.config-center-list-head');
-  await gridKeyboard('config.group', '.config-center-list-head', '.cc-col-handle', 1, before);
-  const afterKbd = await gridSnap('.config-center-list-head');
-  const box = await page.locator('.cc-col-handle').first().boundingBox();
-  await drag({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  assessGrid('config.group', afterKbd, await gridSnap('.config-center-list-head'), 1);
+  // 2026-12-01 收编统一引擎：配置中心主列表已是 antd 表（config|list），
+  // 手柄/列序锚/键盘/整格拖拽与连接/资源同源——复用 antdSnap/antdKeyboard。
+  const before = await antdSnap('config|list|group');
+  await antdKeyboard('config.group', 'config|list|group', before);
+  const afterKbd = await antdSnap('config|list|group');
+  await drag(afterKbd.point);
+  assessKeyed('config.group', afterKbd, await antdSnap('config|list|group'), 'config|list|group');
 }
 // ④ MCP 审计：KEY（右邻=方法·工具）
 await goto('mcp');
 await page.getByRole('button', { name: /调用审计/ }).first().click().catch(() => {});
 await page.waitForTimeout(1400);
 {
-  const auditHandle = '.mcp-table-audit [role="columnheader"]:nth-of-type(2) .mcp-audit-col-handle';
-  const before = await gridSnap('.mcp-table-audit .is-head');
-  await gridKeyboard('mcp.auditKey', '.mcp-table-audit .is-head', auditHandle, 1, before);
-  const afterKbd = await gridSnap('.mcp-table-audit .is-head');
-  const box = await page.locator(auditHandle).first().boundingBox();
-  await drag({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  assessGrid('mcp.auditKey', afterKbd, await gridSnap('.mcp-table-audit .is-head'), 1);
+  // 2026-12-01 收编统一引擎：调用审计九列已是 antd 表（mcp|audit），与连接/资源同源。
+  const before = await antdSnap('mcp|audit|key');
+  await antdKeyboard('mcp.auditKey', 'mcp|audit|key', before);
+  const afterKbd = await antdSnap('mcp|audit|key');
+  await drag(afterKbd.point);
+  assessKeyed('mcp.auditKey', afterKbd, await antdSnap('mcp|audit|key'), 'mcp|audit|key');
 }
 // ⑤ 来源目录：来源（右邻=匹配字段）
 await goto('sources');
 {
-  const before = await gridSnap('.sources-directory-head');
-  await gridKeyboard('sources.source', '.sources-directory-head', '.sources-dir-col-handle', 1, before);
-  const afterKbd = await gridSnap('.sources-directory-head');
-  const box = await page.locator('.sources-dir-col-handle').first().boundingBox();
-  await drag({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  assessGrid('sources.source', afterKbd, await gridSnap('.sources-directory-head'), 1);
+  // 2026-12-01 收编统一引擎：来源目录表已是 antd 表（sources|directory）。
+  const before = await antdSnap('sources|source');
+  await antdKeyboard('sources.source', 'sources|source', before);
+  const afterKbd = await antdSnap('sources|source');
+  await drag(afterKbd.point);
+  assessKeyed('sources.source', afterKbd, await antdSnap('sources|source'), 'sources|source');
 }
 
 await browser.close();

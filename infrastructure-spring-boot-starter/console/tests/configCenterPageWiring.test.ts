@@ -56,9 +56,10 @@ test('W-F2b-3：左栏 ns 按钮与读数带 ns Select 接同一 switchNamespace
 
 // ── ② 搜索框弹性 ───────────────────────────────────────────────────────────
 test('W-F2b-4：两个主搜框 300px 死宽改弹性（220 保底 / 420 封顶），窄视口靠 actions flex-wrap 收缩换行', () => {
-  const flexible = (page.match(/style=\{\{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 \}\}/g) ?? []).length;
+  // 2026-12-03 收编 InlineSearch：弹性仍落在输入框上，只是从手写 Input 的 style 改为组件 inputStyle。
+  const flexible = (page.match(/inputStyle=\{\{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 \}\}/g) ?? []).length;
   assert.equal(flexible, 2, `弹性宽度形态应恰有两处（坐标模式 + 内容模式），实际 ${flexible}`);
-  assert.doesNotMatch(page, /style=\{\{ width: 300 \}\}/, '还有 300px 死宽残留');
+  assert.doesNotMatch(page, /(?:style|inputStyle)=\{\{ width: 300 \}\}/, '还有 300px 死宽残留');
 });
 
 // ── ③ 对比默认环境推断统一 ─────────────────────────────────────────────────
@@ -126,7 +127,7 @@ test('W-F2b-8：读数带「发布流水」次级按钮（对齐「导出 CSV」
 
 // ── ⑥ 组×环境矩阵入口 ──────────────────────────────────────────────────────
 test('W-F2b-9：组头行「整组对比」旁挂「环境矩阵…」，GroupEnvMatrixDrawer 以当前 ns 为基准列', () => {
-  assert.match(page, /setEnvMatrixGroup\(head\.group\);\s*setEnvMatrixOpen\(true\);/, '组头行没有环境矩阵打开链');
+  assert.match(page, /setEnvMatrixGroup\(row\.group\);\s*setEnvMatrixOpen\(true\);/, '组头行没有环境矩阵打开链');
   assert.match(page, /环境矩阵…/, '组头缺「环境矩阵…」钮（文案与「整组对比…」同构）');
   const at = page.indexOf('<GroupEnvMatrixDrawer');
   assert.ok(at > 0, '缺 GroupEnvMatrixDrawer 挂载');

@@ -20,14 +20,15 @@ const groupDiffDrawer = read('../src/features/config-center/GroupDiffDrawer.tsx'
 
 // ── ① xns 行点击退出模式 ───────────────────────────────────────────────────
 test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidden={xnsMode}', () => {
-  // 锚在 xns 行渲染段（rowsOfNamespace.slice）：别处（开关钮/深链/URL 重读）的
-  // setXnsMode 不算数，必须是「行点击」这一条链。
-  const at = page.indexOf('rowsOfNamespace.slice');
-  assert.ok(at > 0, '找不到 xns 面板组行渲染段');
-  const slice = page.slice(at, at + 2400);
+  // 2026-12-02 收编引擎：xns 组行由自绘 button 迁到 ConsoleTableSurface 的 onRow（行点击）。
+  // 锚在该表的 onRow 段（别处开关钮/深链/URL 重读的 setXnsMode 不算数，必须是「行点击」这条链）。
+  const at = page.indexOf('data={xnsRows}');
+  assert.ok(at > 0, '找不到 xns 面板表体数据源（xnsRows）');
+  // onRow 定义在 data 之前——直接截 data 之前 3000 字符覆盖整条 onRow 行点击链
+  const slice = page.slice(Math.max(0, at - 3000), at);
   assert.match(
     slice,
-    /setActiveNamespaceId\(row\.namespaceId\);\s*setActiveGroup\(row\.group\);\s*setKeyword\(''\);\s*setXnsMode\(false\);/,
+    /setActiveNamespaceId\(row\.row\.namespaceId\);\s*setActiveGroup\(row\.row\.group\);\s*setKeyword\(''\);\s*setXnsMode\(false\);/,
     'xns 行点击没有退出模式——ns/group/keyword 都设了，主列表却仍被 hidden={xnsMode} 藏着，「点了像没反应」',
   );
 });
@@ -60,10 +61,17 @@ test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] /
   // 前移量 1400→2600 适配菜单变长，断言集与语义零变化（后窗 3000 仍覆盖 onClick 链尾）。
   // 同日波10 W-F3：「删除配置」再插在 edit-content 之后（~0.9k 字符）——前窗
   // 2600→3600 适配，断言集与语义零变化。
-  const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
-  assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 3600, at + 3000);
-  assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
+  // 菜单锚：2026-12-01 收编统一引擎后，行菜单构造收敛进 configRowMenu 工厂
+  // （组头/配置行共用）；断言窗口以工厂声明为锚（旧 copy-dataid 锚点位置已迁移）。
+  const at = page.indexOf("const configRowMenu = (entry: ConfigEntry): MenuProps => ({");
+  assert.ok(at > 0, '找不到配置行右键菜单工厂');
+  const slice = page.slice(at, at + 7000);
+  // 2026-12-01：菜单体收敛进 configRowMenu 工厂，触发方式留在使用处的 Dropdown——
+  // 断言两者都接上（工厂在 slice 内，Dropdown 用该工厂）。
+  // 2026-12-01 收编引擎：行是多 td，Dropdown 包裹行不再成立——改为 onRow 记坐标 +
+  // 受控 Menu 渲染，菜单内容仍是同一个 configRowMenu 工厂。
+  assert.match(page, /onContextMenu: \(event: React\.MouseEvent<HTMLTableRowElement>\) =>/, '行没有接右键');
+  assert.match(page, /<Menu \{\.\.\.configRowMenu\(rowMenu\.entry\)\} \/>/, '右键菜单没有用 configRowMenu 工厂渲染');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
   // 深链 cc-kw=dataId（与连接中心「查看配置」跳入本页同一契约）
@@ -153,7 +161,7 @@ test('W16-3：组头行右键接左栏同一份分组菜单（groupContextMenu �
   // 恰有两处消费：左栏分组项 + 主列表组头行——多一处是复制，少一处是缺口
   const uses = [...page.matchAll(/menu=\{groupContextMenu\(/g)];
   assert.equal(uses.length, 2, `groupContextMenu 应恰有两处消费（左栏+组头），实际 ${uses.length}`);
-  assert.match(page, /menu=\{groupContextMenu\(head\.group\)\}/, '组头右键没有接 groupContextMenu(head.group)');
+  assert.match(page, /menu=\{groupContextMenu\(row\.group\)\}/, '组头右键没有接 groupContextMenu(row.group)');
   // 分组菜单的四个完整项只在工厂出现一次（复制第二份会翻倍——「共享」裁决的反向钉）。
   // 用 key+label 全形而不是裸 key：行菜单也有 copy-link 项（复制配置链接），裸 key 会误伤。
   for (const item of [
