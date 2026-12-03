@@ -8,8 +8,9 @@ import { stripComments } from './helpers/sourceText.ts';
 /**
  * 「清除全部筛选」动作单源守卫（2026-12-03）。
  *
- * <p>事故现场：同一动作在 12 处有四种文案（清除筛选 / 清空筛选 / 清除全部筛选 /
- * 重置筛选）与三种形态（默认钮+清除图标 / 默认小钮 / text·link 文字钮）。
+ * <p>事故现场：同一动作在 12 处有多种文案（清除筛选 / 清空筛选 / 清除全部筛选 /
+ * 重置筛选 / 清除过滤 / 清除搜索，后两种在 2026-12-03 收编时补入）与三种形态
+ * （默认钮+清除图标 / 默认小钮 / text·link 文字钮）。
  * 用户无法确认「清除」是否连关键词一起清（实际都清）。资源中心早已定口径
  * 「全站同一动作同一词——清除全部筛选」，但其余页仍是各写一份。</p>
  *
@@ -20,7 +21,7 @@ import { stripComments } from './helpers/sourceText.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, '../src');
 
-const RESET_LABEL = /(清除筛选|清空筛选|清除全部筛选|重置筛选)/;
+const RESET_LABEL = /(清除筛选|清空筛选|清除全部筛选|重置筛选|清除过滤|清空过滤|清除搜索|清空搜索|清筛选)/;
 const BUTTON_ELEMENT = /<Button\b[\s\S]{0,600}?<\/Button>/g;
 
 const listSources = (): string[] => fs.readdirSync(SRC, { recursive: true })
@@ -60,6 +61,7 @@ test('ResetFiltersButton 契约：唯一文案 + 两档形态 + 图标只在一�
 test('守卫带牙：手写 <Button>清空筛选</Button> 必须被抓到（负向对照）', () => {
   const legacy = '<Button size="small" onClick={go}>清空筛选</Button>';
   assert.equal(handwrittenResets(legacy).length, 1);
+  assert.equal(handwrittenResets('<Button size="small" onClick={go}>清除搜索</Button>').length, 1);
 });
 
 test('Sources 筛选态工具栏常驻清除入口（恢复路径不能只在空态）', () => {
@@ -77,6 +79,25 @@ test('MCP 密钥台账：工具栏常驻清除 + 空态条件涵盖状态筛选'
   const empty = /filteredKeys\.length === 0 \? \([\s\S]{0,1400}?<\/EmptyState>/.exec(src)?.[0] ?? '';
   assert.match(empty, /keyStatusFilter !== 'all'/, '空态仍把「仅状态筛选无命中」误判成「还没有密钥」');
   assert.match(empty, /<ResetFiltersButton/, '空态缺清除入口');
+});
+
+test('MCP 工具目录：读写筛选参与空态并且可一次清除', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
+  const row = /ariaLabel="按工具名或动作名过滤工具"[\s\S]{0,1600}?<\/div>/.exec(src)?.[0] ?? '';
+  assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '工具筛选行缺常驻清除入口');
+  assert.match(row, /setToolFilter\('all'\)/, '清除入口漏清读写筛选');
+  const empty = /没有匹配「\{toolKeyword\.trim\(\)\}」的工具[\s\S]{0,1000}?<\/EmptyState>/.exec(src)?.[0] ?? '';
+  assert.match(empty, /toolFilter !== 'all'/, '空态未把读写筛选纳入判断');
+  assert.match(empty, /<ResetFiltersButton/, '空态缺统一清除入口');
+});
+
+test('平台链接：工具栏与空态共用统一清除入口（词 + 环境）', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/PlatformLinksPage.tsx'), 'utf8'));
+  const toolbar = /keyword\.trim\(\) \|\| envFilter \? \([\s\S]{0,400}?\) : null/.exec(src)?.[0] ?? '';
+  assert.match(toolbar, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '工具栏缺常驻清除入口');
+  assert.match(toolbar, /setEnvFilter\(''\)/, '清除入口漏清环境筛选');
+  const empty = /没有匹配\$\{[\s\S]{0,1600}?<\/EmptyState>/.exec(src)?.[0] ?? '';
+  assert.match(empty, /<ResetFiltersButton/, '空态仍是手写清除钮');
 });
 
 test('配置中心工具栏常驻清除入口，且覆盖内容检索两状态', () => {

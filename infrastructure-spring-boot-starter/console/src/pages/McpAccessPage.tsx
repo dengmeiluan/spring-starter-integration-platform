@@ -3702,6 +3702,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 { value: 'write', label: '含写动作' },
               ]}
             />
+            {/* 筛选态常驻出口：关键词与读写性质任一在用即可一次清掉（空态条件同源）。 */}
+            {toolFilterActive ? (
+              <ResetFiltersButton
+                variant="quiet"
+                onClick={() => { setToolKeyword(''); setToolFilter('all'); }}
+              />
+            ) : null}
           </div>
           {tools.length === 0 ? (
             <EmptyState compact description="没有可见工具" hint="端点未启用，或当前身份没有可签发的工具面。" />
@@ -3996,11 +4003,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               compact
               description={toolKeyword.trim()
                 ? <>没有匹配「{toolKeyword.trim()}」的工具（共 {tools.length} 组）。</>
-                : '没有可展示的工具'}
-              hint={toolKeyword.trim() ? undefined : '清单来自服务端的发现结果。'}
+                : toolFilter !== 'all'
+                  ? <>没有符合「{toolFilter === 'readonly' ? '只读' : '含写动作'}」筛选的工具（共 {tools.length} 组）。</>
+                  : '没有可展示的工具'}
+              hint={toolFilterActive ? undefined : '清单来自服务端的发现结果。'}
             >
-              {toolKeyword.trim() ? (
-                <Button size="small" onClick={() => setToolKeyword('')}>清除过滤</Button>
+              {toolFilterActive ? (
+                <ResetFiltersButton size="small" onClick={() => { setToolKeyword(''); setToolFilter('all'); }} />
               ) : null}
             </EmptyState>
           )}
@@ -4295,7 +4304,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 : '还没有可选的客户端——客户端清单来自管理端配置。'}
             >
               {clientKeyword.trim() ? (
-                <Button size="small" onClick={() => setClientKeyword('')}>清除搜索</Button>
+                <ResetFiltersButton size="small" onClick={() => setClientKeyword('')} />
               ) : null}
             </EmptyState>
           ) : null}

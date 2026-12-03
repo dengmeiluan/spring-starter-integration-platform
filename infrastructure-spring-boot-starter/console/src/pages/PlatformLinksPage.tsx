@@ -15,6 +15,7 @@ import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { PermissionStateResult } from '../components/PermissionStateResult';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
+import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
 // NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
@@ -457,6 +458,13 @@ export default function PlatformLinksPage() {
                 环境：{envFilter}
               </Tag>
             ) : null}
+            {/* 筛选态常驻出口：关键词/环境任一在用即可一次清掉（空态里另有同源出口）。 */}
+            {keyword.trim() || envFilter ? (
+              <ResetFiltersButton
+                variant="quiet"
+                onClick={() => { setKeyword(''); setEnvFilter(''); }}
+              />
+            ) : null}
             <PermissionButton
               permission={CONFIG_PERMISSION}
               type="primary"
@@ -543,10 +551,11 @@ export default function PlatformLinksPage() {
             : '清掉关键词即可回到全部分组'}
         >
           {/*
-            空态行动钮（2026-11-22 波14 W-A6·任务6）：清筛选（词+环境一键清，URL 参数
+            空态行动钮（2026-11-22 波14 W-A6·任务6）：清全部筛选（词+环境一键清，URL 参数
             由回写 effect 同步抹掉）+ env 深链来路的对称指路（连接中心同环境）。
+            2026-12-03：文案收编为全站统一的「清除全部筛选」。
           */}
-          <Button size="small" onClick={() => { setKeyword(''); setEnvFilter(''); }}>清筛选</Button>
+          <ResetFiltersButton size="small" onClick={() => { setKeyword(''); setEnvFilter(''); }} />
           {envFilter ? (
             <Button size="small" onClick={goConnectionsForEnv}>去连接中心看「{envFilter}」环境</Button>
           ) : null}

@@ -957,8 +957,8 @@ test('筛选入口的空态必须整页一致：没命中要说，而且不能�
   assert.ok(!page.includes('左侧没有可展示的工具'), '「左侧」是布局假设，窄档单栏下不成立');
   assert.match(page, /没有匹配「\$?\{toolKeyword\.trim\(\)\}」的工具（共 \$?\{tools\.length\} 组）。/, '02 工具目录缺「没命中」空态');
   assert.match(page, /没有符合当前条件的密钥（共 \$?\{keys\.length\} 把）。/, '04 台账缺「没命中」空态');
-  assert.match(page, /清除过滤/, '02 空态没有出口');
-  // 2026-12-03 收编 ResetFiltersButton：04 台账空态的出口改由组件渲染（文案单源）。
+  // 2026-12-03 收编 ResetFiltersButton：02/04 空态的出口都改由组件渲染（文案单源）。
+  assert.match(page, /toolFilterActive \? \([\s\S]{0,160}?<ResetFiltersButton size="small"[\s\S]{0,140}?setToolFilter\('all'\)/, '02 空态没有出口（清不掉读写筛选）');
   assert.match(page, /<ResetFiltersButton/, '04 空态没有出口');
 
   // 方位词必须指向「同一视口、同一状态下」看得见的东西。
@@ -972,7 +972,8 @@ test('客户端矩阵搜索到 0 条时必须有空态与出口', () => {
   // 读者不知道是自己搜错了还是客户端真的没了。05 审计页早就这么做对了，这里对齐。
   assert.match(page, /没有匹配「\$?\{clientKeyword\.trim\(\)\}」的客户端。/, '缺「没命中」空态（带关键字）');
   assert.match(page, /还没有可选的客户端——客户端清单来自管理端配置。/, '缺「列表本身为空」的另一半');
-  assert.match(page, /清除搜索/, '空态没有出口（清不掉搜索就只能手动删字符）');
+  // 2026-12-03 收编 ResetFiltersButton：出口文案与形态单源。
+  assert.match(page, /<ResetFiltersButton size="small" onClick=\{\(\) => setClientKeyword\(''\)\} \/>/, '空态没有出口（清不掉搜索就只能手动删字符）');
 });
 
 test('首次使用态：0 条留档时不许说「可能还有更多」', () => {
