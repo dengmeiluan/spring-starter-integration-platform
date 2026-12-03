@@ -446,6 +446,7 @@ export default function PlatformLinksPage() {
             <div className="platform-links-search">
               <SearchBox
                 value={keyword}
+                ariaLabel="搜索平台链接"
                 placeholder="搜索平台 / 名称 / 环境 / 地址 / 账号"
                 onDebouncedChange={setKeyword}
                 fetchSuggestions={async () => []}

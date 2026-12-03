@@ -289,6 +289,7 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                   关键词框的语义是「按我打的词搜」（Enter 即搜、无下拉等待）。 */}
               <SearchBox
                 value={query.keyword || ''}
+                ariaLabel="搜索连接"
                 placeholder="搜索连接名 / Data ID / 实例 / Namespace（按 / 聚焦）"
                 onDebouncedChange={applyKeyword}
                 fetchSuggestions={async () => []}

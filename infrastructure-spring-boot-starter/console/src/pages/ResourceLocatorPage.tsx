@@ -4468,6 +4468,7 @@ const readoutHints = {
                 的 value/onChange 优先且组合双跑），升级 antd 大版本需回归验证 URL 预填与选中回显 */}
             <SearchBox
               value={query.keyword || ''}
+              ariaLabel="搜索资源目录"
               placeholder={dynamicSearchPlaceholder}
               disabled={catalogQueryBlocked}
               onDebouncedChange={applyKeyword}
