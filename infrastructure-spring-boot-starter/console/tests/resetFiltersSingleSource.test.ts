@@ -68,3 +68,29 @@ test('Sources 筛选态工具栏常驻清除入口（恢复路径不能只在空
   assert.match(block, /sources-dir-find-count/, '筛选态缺命中计数');
   assert.match(block, /<ResetFiltersButton variant="quiet"/, '筛选态工具栏缺清除全部筛选（有命中时没有显式恢复路径）');
 });
+
+test('MCP 密钥台账：工具栏常驻清除 + 空态条件涵盖状态筛选', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
+  const row = /ariaLabel="按名称、前缀或归属搜索密钥"[\s\S]{0,2000}?<\/div>/.exec(src)?.[0] ?? '';
+  assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '筛选行缺常驻清除入口');
+  assert.match(row, /keyStatusFilter !== 'all'/, '筛选行清除入口条件漏了状态筛选');
+  const empty = /filteredKeys\.length === 0 \? \([\s\S]{0,1400}?<\/EmptyState>/.exec(src)?.[0] ?? '';
+  assert.match(empty, /keyStatusFilter !== 'all'/, '空态仍把「仅状态筛选无命中」误判成「还没有密钥」');
+  assert.match(empty, /<ResetFiltersButton/, '空态缺清除入口');
+});
+
+test('配置中心工具栏常驻清除入口，且覆盖内容检索两状态', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/ConfigCenterPage.tsx'), 'utf8'));
+  const block = /keyword\.trim\(\) \|\| contentKeyword\.trim\(\)[\s\S]{0,900}?\) : null\}/.exec(src)?.[0] ?? '';
+  assert.match(block, /<ResetFiltersButton/, '工具栏缺常驻清除入口');
+  for (const call of [
+    "setKeyword('')",
+    "setContentKeyword('')",
+    'setContentSearchGroup(null)',
+    "setGroupFilter('')",
+    'setXnsNamespaceFilter([])',
+    'setXnsPrefixFilter({})',
+  ]) {
+    assert.ok(block.includes(call), `清除入口漏清 ${call}`);
+  }
+});

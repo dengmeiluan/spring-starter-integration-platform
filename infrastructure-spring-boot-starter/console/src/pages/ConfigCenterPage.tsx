@@ -2652,6 +2652,23 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             inputStyle={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
           />
           )}
+          {/* 筛选态常驻出口（与空态重合同一组状态）：四层筛选任一在用时就在工具栏给出，
+              不必等过滤到 0 条才在空态里找。内容检索的两个状态一并纳入，避免
+              「清除全部筛选」在内容模式下名不副实。 */}
+          {keyword.trim() || contentKeyword.trim() || contentSearchGroup || groupFilter.trim()
+            || xnsNamespaceFilter.length || Object.keys(xnsPrefixFilter).length > 0 ? (
+            <ResetFiltersButton
+              variant="quiet"
+              onClick={() => {
+                setKeyword('');
+                setContentKeyword('');
+                setContentSearchGroup(null);
+                setGroupFilter('');
+                setXnsNamespaceFilter([]);
+                setXnsPrefixFilter({});
+              }}
+            />
+          ) : null}
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
           <CopyViewLinkButton />
           {/*

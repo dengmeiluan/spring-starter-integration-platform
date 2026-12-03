@@ -5236,6 +5236,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             { value: 'name', label: '按名称' },
           ]}
         />
+        {/* 筛选态常驻出口：有任一筛选就出现，不必先过滤到 0 条才找得到清除入口。 */}
+        {keyKeyword.trim() || keyStatusFilter !== 'all' || nearLimitOnly ? (
+          <ResetFiltersButton
+            variant="quiet"
+            onClick={() => { setKeyKeyword(''); setKeyStatusFilter('all'); setNearLimitOnly(false); }}
+          />
+        ) : null}
       </div>
       {keysLoading ? <PanelSkeleton rows={4} /> : null}
       {!keysLoading && keysDenied ? (
@@ -5559,12 +5566,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         {filteredKeys.length === 0 ? (
           <EmptyState
             compact
-            description={keyKeyword.trim() || nearLimitOnly
+            description={keyKeyword.trim() || keyStatusFilter !== 'all' || nearLimitOnly
               ? <>没有符合当前条件的密钥（共 {keys.length} 把）。</>
               : '还没有密钥'}
-            hint={keyKeyword.trim() || nearLimitOnly ? undefined : '点右上角「签发密钥」建一把。'}
+            hint={keyKeyword.trim() || keyStatusFilter !== 'all' || nearLimitOnly ? undefined : '点右上角「签发密钥」建一把。'}
           >
-            {keyKeyword.trim() || nearLimitOnly ? (
+            {keyKeyword.trim() || keyStatusFilter !== 'all' || nearLimitOnly ? (
               <ResetFiltersButton
                 size="small"
                 onClick={() => { setKeyKeyword(''); setKeyStatusFilter('all'); setNearLimitOnly(false); }}
