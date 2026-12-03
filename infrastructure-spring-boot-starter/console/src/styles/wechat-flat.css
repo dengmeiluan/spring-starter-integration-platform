@@ -797,9 +797,10 @@ body .infra-console-shell .ant-table-thead > tr > th {
   font-weight: 500;
 }
 body .infra-console-shell .ant-table-thead > tr > th.ant-table-column-sort {
-  background: var(--qh-primary-bg) !important;
   color: var(--qh-primary);
 }
+/* 2026-12-03：排序高亮从整格铺色收到标题胶囊——宽列空白段曾被读成「空表头」（用户实拍）。 */
+body .infra-console-shell .ant-table-thead > tr > th.ant-table-column-sort .ant-table-column-sorters { background: var(--qh-primary-bg); border-radius: var(--infra-radius-sm); padding: 2px 8px; margin: -2px -8px; }
 /* antd 默认在表头每列右缘画 1px 竖线（::before），整张表成了网格——列分隔交给内衬。 */
 body .infra-console-shell .ant-table-thead > tr > th::before {
   display: none !important;
@@ -879,8 +880,7 @@ body .infra-console-shell .ant-table-tbody > tr > td .ant-typography-secondary {
   font-size: var(--infra-font-size-muted);
 }
 body .infra-console-shell .ant-table-pagination,
-body .infra-console-shell .connection-table-pager,
-body .infra-console-shell .mcp-pager {
+body .infra-console-shell .connection-table-pager {
   padding: 8px 0;
   margin: 0 !important;
   border-top: 0;

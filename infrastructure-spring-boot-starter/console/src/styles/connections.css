@@ -140,11 +140,8 @@
      表头「粘」在数据上（zcode 浏览器实测）。用令牌边框加强分隔。 */
   border-bottom: 1px solid var(--qh-border);
 }
-/* 2.0.53：排序激活列头的可见激活态——antd 只给 12px 小箭头变色（实测存在感≈0，
-   排序状态只能靠表上方灰字知道）。列头背景淡主色 + 标题主色加粗，GitHub/Stripe 同款。 */
-.infrastructure-connections-page .connection-table-region .ant-table-thead > tr > th.ant-table-column-sort {
-  background-color: var(--qh-primary-bg);
-}
+/* 2.0.53：排序激活列头要可见。2026-12-03：整格主色底收编为 wechat-flat 的标题胶囊，
+   此处只留标题主色加粗（两处同一交互只留一套语言）。 */
 .infrastructure-connections-page .connection-table-region .ant-table-thead > tr > th.ant-table-column-sort .ant-table-column-title {
   color: var(--qh-primary);
   font-weight: 600;

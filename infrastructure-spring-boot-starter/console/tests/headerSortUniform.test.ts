@@ -87,3 +87,19 @@ test('文案与 aria：四表面同一句法，aria-sort 只落当前排序列',
   assert.match(engine, /aria-sort': order === 'ascend' \? 'ascending'/, '引擎没有只给当前列写 aria-sort');
   assert.match(engine, /'none'/, '引擎缺省排序态没有写 aria-sort=none');
 });
+
+test('激活排序高亮是标题胶囊而不是整格铺色（宽列不被读成空列）', () => {
+  // 2026-12-03 用户实拍质疑：配置中心 dataId（吃满剩余宽）激活排序时整格铺主色，
+  // 标题右侧的空白绿块被读成「没有标题的空列」。高亮收进标题胶囊后，宽列不再有
+  // 大面积无内容色块；主色标题 + 箭头仍承担 2.0.53 的可发现性承诺。
+  const flat = read('styles/wechat-flat.css');
+  const thRule = /body \.infra-console-shell \.ant-table-thead > tr > th\.ant-table-column-sort \{[^}]*\}/.exec(flat)?.[0] ?? '';
+  assert.ok(thRule, '缺激活排序列表头规则');
+  assert.doesNotMatch(thRule, /background: var\(--qh-primary-bg\)/, '表头又整格铺主色——宽列空白段会被读成空表头');
+  const pill = /body \.infra-console-shell \.ant-table-thead > tr > th\.ant-table-column-sort \.ant-table-column-sorters \{[^}]*\}/.exec(flat)?.[0] ?? '';
+  assert.match(pill, /background: var\(--qh-primary-bg\)/, '排序高亮缺标题胶囊底');
+  assert.match(pill, /border-radius: var\(--infra-radius-sm\)/, '胶囊缺圆角令牌（裸字面量回潮）');
+  // 连接页旧整格铺色不得回潮——同一交互只留一套语言。
+  const conn = read('styles/connections.css');
+  assert.doesNotMatch(conn, /th\.ant-table-column-sort \{\s*background-color: var\(--qh-primary-bg\)/, '连接页又出现整格铺色');
+});

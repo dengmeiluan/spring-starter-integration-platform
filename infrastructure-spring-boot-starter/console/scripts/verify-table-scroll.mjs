@@ -50,6 +50,9 @@ const judgePanel = ({ sh, ch, overflowY, hasInnerScroller }) => (
 /** 分页器必须在视口内（606 短视口是 quotehub iframe 实高）。 */
 const judgePager = ({ bottom, top, innerHeight }) => top >= 0 && bottom <= innerHeight + 1;
 
+/** 粘底分页：sticky + 不透明（行不得透出）+ 命中点落在自身（行不盖分页）。 */
+const judgePagerSticky = ({ pos, bg, hitInPager }) => pos === 'sticky' && alphaOf(bg) >= 0.99 && hitInPager === true;
+
 /** 勾选视觉：::after 勾号还在（opacity 1）、勾号笔画为浅色、input 命中盒 ≥24。
     antd6 勾号是 ::after 的右边+下边两条 2px 描边（上/左为 0），取 borderRightColor。 */
 const judgeCheckbox = ({ afterOpacity, afterBorderRightColor, hitW, hitH }) => {
@@ -70,6 +73,9 @@ if (process.argv.includes('--self-test')) {
     ['坏样本：分页器滚出视口', judgePager({ top: 640, bottom: 700, innerHeight: 606 }), false],
     ['坏样本：黑块勾选（::after 被换成空块）', judgeCheckbox({ afterOpacity: 0, afterBorderRightColor: 'rgba(0,0,0,0.88)', hitW: 20, hitH: 20 }), false],
     ['好样本：白勾 24px 命中', judgeCheckbox({ afterOpacity: 1, afterBorderRightColor: 'rgb(255,255,255)', hitW: 24, hitH: 24 }), true],
+    ['坏样本：粘底分页透明（行透出叠字）', judgePagerSticky({ pos: 'sticky', bg: 'rgba(255,255,255,0)', hitInPager: true }), false],
+    ['坏样本：行盖在粘底分页上', judgePagerSticky({ pos: 'sticky', bg: 'rgb(255,255,255)', hitInPager: false }), false],
+    ['好样本：粘底不透明可命中', judgePagerSticky({ pos: 'sticky', bg: 'rgb(255,255,255)', hitInPager: true }), true],
   ];
   let ok = true;
   for (const [name, actual, expected] of checks) {
@@ -295,6 +301,75 @@ for (const [width, height] of VIEWPORTS) {
       await page.$eval('.ant-table-tbody .ant-checkbox-checked .ant-checkbox-input', (el) => el.click()).catch(() => {});
       await page.waitForTimeout(200);
     }
+  }
+
+  /* 4) MCP 审计粘底分页：拦截 mock 造 120 条留档（超过一页），滚到底后
+     分页条必须常驻、不透明、且命中点落在自身——2026-12-03 实拍「行与分页叠字」回归。 */
+  {
+    const scope = `mcp-audit-pager@${width}x${height}`;
+    const manyCalls = Array.from({ length: 120 }, (_, i) => ({
+      at: Date.now() - i * 60_000,
+      tool: i % 2 ? 'tools/call' : 'tools/list',
+      method: 'tools/call',
+      ok: i % 5 !== 0,
+      ms: 12 + i,
+      requestId: `probe-${i}`,
+      ip: '127.0.0.1',
+      remoteIp: '127.0.0.1',
+      ua: 'gate/1.0',
+      transport: 'streamable',
+    }));
+    await page.route('**/keys/calls*', (route) => (
+      route.request().url().includes('/export')
+        ? route.continue()
+        : route.fulfill({
+          // 控制台请求层只认 {code:200,data} 信封；直接回裸对象会被判成失败。
+          json: {
+            code: 200,
+            data: {
+              calls: manyCalls, count: manyCalls.length, scanned: manyCalls.length,
+              retentionDays: 30, source: 'persistent', limit: 500, truncated: false,
+              byKey: [], byTool: [], byHour: [], filtered: false,
+            },
+          },
+        })
+    ));
+    await page.goto(`${BASE}?t=${Date.now()}#/mcp?mcp-tab=audit`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-console-table="mcp|audit"] tbody tr', { timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    const pagerState = await page.evaluate(() => {
+      const root = document.querySelector('[data-console-table="mcp|audit"]');
+      const pager = root?.querySelector('.console-pager');
+      if (!pager) return { error: '分页条未渲染' };
+      let scroller = pager.parentElement;
+      while (scroller && scroller !== document.body) {
+        const s = getComputedStyle(scroller);
+        if (/(auto|scroll)/.test(s.overflowY) && scroller.scrollHeight > scroller.clientHeight + 4) break;
+        scroller = scroller.parentElement;
+      }
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      const cs = getComputedStyle(pager);
+      const r = pager.getBoundingClientRect();
+      const point = document.elementFromPoint(r.left + 28, r.top + Math.min(14, r.height / 2));
+      return {
+        pos: cs.position,
+        bg: cs.backgroundColor,
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        hitInPager: point != null && pager.contains(point),
+        hitTag: point ? point.tagName : 'NONE',
+        scrolled: scroller ? Math.round(scroller.scrollTop) : null,
+      };
+    });
+    if (pagerState.error) {
+      record(scope, '粘底分页可测（120 条留档）', false, pagerState.error);
+    } else {
+      record(scope, '滚动到底后分页条仍在（sticky）', pagerState.pos === 'sticky', `pos=${pagerState.pos} top=${pagerState.top} bottom=${pagerState.bottom}`);
+      record(scope, '分页条不透明（行不透出）', alphaOf(pagerState.bg) >= 0.99, `bg=${pagerState.bg}`);
+      record(scope, '分页条命中点落在自身（行不盖分页）', pagerState.hitInPager, `hit=${pagerState.hitTag}`);
+      record(scope, '判据合成', judgePagerSticky(pagerState), JSON.stringify({ pos: pagerState.pos, hit: pagerState.hitInPager }));
+    }
+    await page.unroute('**/keys/calls*');
   }
 
   await ctx.close();

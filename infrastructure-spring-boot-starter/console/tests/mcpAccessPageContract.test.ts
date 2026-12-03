@@ -419,6 +419,15 @@ test('分页条要粘底常驻（长表下不能靠滚到底才够得到）', ()
   assert.match(css, /\.mcp-pager \{[^}]*bottom: 0/, '粘底没有固定到底部');
   // 不透明底色是粘性的前提：透出来会让滚过的行与分页条叠在一起
   assert.match(css, /\.mcp-pager \{[^}]*background: var\(--qh-panel-bg\)/, '粘底没有不透明底色');
+  // 2026-12-03 级联守卫：mcp-tools.css 里的底色曾被 wechat-flat.css 的
+  // 「分页条透明底」分组（body 前缀，优先级更高）整组覆盖——单文件断言全绿，
+  // 线上却叠字。跨文件钉住：全局分组不得再包含 .mcp-pager，且要有双类兜底。
+  const flatCss = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(
+    !/body \.infra-console-shell \.mcp-pager[^{]*\{[^}]*background: transparent/.test(flatCss),
+    'wechat-flat 又把粘底分页并入透明底分组（行会透出叠字）',
+  );
+  assert.match(css, /body \.infra-console-shell \.mcp-pager \{[^}]*background: var\(--qh-panel-bg\)/, '粘底分页缺高优先级不透明兜底');
 });
 
 test('能力矩阵：把「缺哪个权限串」显示出来，而不是默默隐藏按钮', () => {

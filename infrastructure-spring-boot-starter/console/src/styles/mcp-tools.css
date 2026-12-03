@@ -112,7 +112,8 @@
 /* 审计分页条粘底常驻：606px 宿主高度下一屏只看得到 4 行左右，分页条原本躺在表格最下面，
    要看第 2 页得先滚 50 行。粘底后它一直贴在 stage 底部——与顶部粘性表头同一个套路，
    底色必须不透明（否则下面滚过的行会透出来）。 */
-.mcp-pager { position: sticky; bottom: 0; z-index: 1; background: var(--qh-panel-bg); padding: 8px 0; margin: 0; }
+/* 2026-12-03：粘底必须不透明——wechat-flat 的「分页条透明底」分组曾把它盖掉（行与页码叠字）。 */
+body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; background: var(--qh-panel-bg); border-top: 1px solid var(--qh-border-secondary); padding: 8px 0; margin: 0; }
 /* 能力矩阵：一行一项能力（标签 + 权限串 + 授没授）。用柔底区块而不是表格——
    它只有四行，表格会把「这里只是说明」读成「这里能操作」。 */
 /* min(240px, 100%)：minmax 的下限不能比容器还宽——390 宽下容器只有 225，
