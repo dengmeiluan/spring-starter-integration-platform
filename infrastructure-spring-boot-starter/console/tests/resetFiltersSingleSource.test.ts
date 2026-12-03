@@ -93,11 +93,18 @@ test('MCP 工具目录：读写筛选参与空态并且可一次清除', () => {
 
 test('平台链接：工具栏与空态共用统一清除入口（词 + 环境）', () => {
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/PlatformLinksPage.tsx'), 'utf8'));
-  const toolbar = /keyword\.trim\(\) \|\| envFilter \? \([\s\S]{0,400}?\) : null/.exec(src)?.[0] ?? '';
+  const toolbar = /keyword\.trim\(\) \|\| envFilter \? \([\s\S]{0,500}?\) : null/.exec(src)?.[0] ?? '';
   assert.match(toolbar, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '工具栏缺常驻清除入口');
   assert.match(toolbar, /setEnvFilter\(''\)/, '清除入口漏清环境筛选');
+  assert.match(toolbar, /platform-links-reset-quiet/, '清除入口未包窄档隐藏壳');
   const empty = /没有匹配\$\{[\s\S]{0,1600}?<\/EmptyState>/.exec(src)?.[0] ?? '';
   assert.match(empty, /<ResetFiltersButton/, '空态仍是手写清除钮');
+});
+
+test('平台链接窄档：次级清除入口隐藏且页头收缩链完整', () => {
+  const css = fs.readFileSync(path.join(SRC, 'styles/platform-links.css'), 'utf8');
+  assert.match(css, /\.platform-links-reset-quiet \{[\s\S]{0,40}?display: none;/, '窄档未隐藏次级清除入口');
+  assert.match(css, /\.page-masthead-aside > \.ant-space \{[\s\S]{0,80}?min-width: 0;/, 'aside 内层 Space 不可收缩（新增钮会被推出视口）');
 });
 
 test('配置中心工具栏常驻清除入口，且覆盖内容检索两状态', () => {

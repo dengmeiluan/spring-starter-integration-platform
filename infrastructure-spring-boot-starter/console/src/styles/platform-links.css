@@ -332,6 +332,19 @@
     flex-wrap: nowrap;
     gap: 8px;
   }
+  /* 2026-12-03（390 实测）：aside 的内层 antd Space 也要可收缩——它作为 flex 项
+     min-width:auto，会把宽度顶成搜索框的 max-content（~253px），「+」被推到 393
+     （视口外）。放开这一层，下层的 ant-space-item / 搜索框才有机会吃到剩余宽度。 */
+  body .infra-console-shell .platform-links-header .page-masthead-aside > .ant-space {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
+  /* 筛选态清除入口在窄档隐藏：页头恒单行，优先保证搜索与「+」在视口内；
+     关键词 allowClear / 环境胶囊关闭 / 空态清除仍覆盖全部筛选维度。 */
+  .platform-links-header .platform-links-reset-quiet {
+    display: none;
+  }
   /* 共享 SearchBox 的窄档规则是 220px 定宽（wechat-flat ≤640 段），在身份条里
      改为吃满剩余宽度，否则「搜索框 + 加号」放不进 aside。 */
   body .infra-console-shell .platform-links-header .platform-links-search {

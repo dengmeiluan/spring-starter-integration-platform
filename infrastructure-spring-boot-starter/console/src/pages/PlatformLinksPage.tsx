@@ -459,12 +459,16 @@ export default function PlatformLinksPage() {
                 环境：{envFilter}
               </Tag>
             ) : null}
-            {/* 筛选态常驻出口：关键词/环境任一在用即可一次清掉（空态里另有同源出口）。 */}
+            {/* 筛选态常驻出口：关键词/环境任一在用即可一次清掉（空态里另有同源出口）。
+                ≤640 由 CSS 隐藏（页头恒单行，给搜索与新增让位；输入框 allowClear 与
+                env 胶囊各自仍有单维出口）。 */}
             {keyword.trim() || envFilter ? (
-              <ResetFiltersButton
-                variant="quiet"
-                onClick={() => { setKeyword(''); setEnvFilter(''); }}
-              />
+              <span className="platform-links-reset-quiet">
+                <ResetFiltersButton
+                  variant="quiet"
+                  onClick={() => { setKeyword(''); setEnvFilter(''); }}
+                />
+              </span>
             ) : null}
             <PermissionButton
               permission={CONFIG_PERMISSION}

@@ -119,6 +119,16 @@ try {
       docOverflow: document.documentElement.scrollWidth - window.innerWidth,
     }));
     record(`窄档 ${label}：无横向溢出`, fit.docOverflow <= 0, JSON.stringify(fit));
+    if (label === '平台链接') {
+      // 页头恒单行：新增钮必须留在视口内；次级清除入口在窄档隐藏（有逐维与空态出口）。
+      const header = await page.evaluate(() => {
+        const add = document.querySelector('.platform-links-add');
+        return { addRight: add ? Math.round(add.getBoundingClientRect().right) : null, vw: window.innerWidth };
+      });
+      record('窄档 平台链接：新增钮在视口内', header.addRight !== null && header.addRight <= header.vw, JSON.stringify(header));
+      const quietVisible = await page.locator('.platform-links-reset-quiet').isVisible().catch(() => false);
+      record('窄档 平台链接：次级清除入口隐藏', !quietVisible);
+    }
     await context.close();
   }
 
