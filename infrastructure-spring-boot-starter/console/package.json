@@ -31,6 +31,7 @@
     "verify:mcp-ban": "node scripts/mcp-production-ban.mjs",
     "verify:capability": "node scripts/verify-capability-visible.mjs",
     "verify:sources-filter": "node scripts/verify-sources-filter.mjs",
+    "verify:filter-reset": "node scripts/verify-filter-reset.mjs",
     "verify:host-session-gate": "node scripts/verify-host-session-gate.mjs",
     "verify:host": "node scripts/verify-host.mjs",
     "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs",
