@@ -54,22 +54,17 @@ test('验证历史：CSS 280 内滚保留默认档，is-expanded 解除上限', 
   );
 });
 
-test('验证历史：页面消费偏好键 + is-expanded 类 + aria-expanded 出口钮', () => {
-  assert.match(page, /useExpandedPreference\('infra\.conn\.verificationHistoryExpanded\.v1'\)/, '展开态必须落偏好键（跨会话记忆）');
-  assert.match(
-    page,
-    /className=\{`connection-verification-history-list\$\{historyExpanded \? ' is-expanded' : ''\}`\}/,
-    '列表类名必须按展开态挂 is-expanded',
-  );
-  // 出口钮常驻：≤10 条时 280 上限仍会裁掉约第 3 条起的内容——出口只换文案，不消失。
-  // 2026-12-03：出口钮收编 ShowMoreRow（唯一展开出口组件），两态语义经 ariaExpanded。
-  const toggleAnchor = page.indexOf('onClick={toggleHistoryExpanded}');
-  const toggleBlock = page.slice(Math.max(0, toggleAnchor - 500), toggleAnchor + 500);
-  assert.ok(toggleAnchor >= 0, '找不到验证历史出口钮');
-  assert.match(toggleBlock, /<ShowMoreRow/, '出口钮必须走 ShowMoreRow（唯一展开出口组件）');
-  assert.match(toggleBlock, /ariaExpanded=\{historyExpanded\}/, '出口钮必须带 aria-expanded');
+test('验证历史：收编为统一分页 ConsoleTable（connections|verification-history）', () => {
+  // 2026-12-07：验证历史从 280px 手工内滚列表收编为带 10 条分页、表内搜索与四列排序的 ConsoleTable。
+  const historyStart = page.indexOf('tableId="connections|verification-history"');
+  assert.ok(historyStart > 0, '验证历史未接入统一 ConsoleTable（tableId="connections|verification-history"）');
+  const historySlice = page.slice(historyStart, historyStart + 2600);
+  assert.match(historySlice, /data=\{verificationHistory\.records\}/, '验证历史数据源未接入表格');
+  assert.match(historySlice, /pagination=\{\{\s*pageSize:\s*10\s*\}\}/, '验证历史表应配置 10 条分页');
+  for (const col of ["key: 'status'", "key: 'verifiedAt'", "key: 'reason'", "key: 'latencyMs'"]) {
+    assert.ok(historySlice.includes(col), `验证历史表缺列 ${col}`);
+  }
   assert.ok(!page.includes('mcp-link-button'), 'mcp-link-button（MCP 页主色跨域借用）必须退役');
-  assert.match(page, /'展开（不限高）'/, '≤10 条时出口文案换成「展开（不限高）」而不是消失');
 });
 
 /* ══ 2. DDL 预览展开出口 ═════════════════════════════════════════════════════ */
@@ -183,12 +178,12 @@ test('detail 数字档：纯数字值染 var(--infra-type-number)，非数字/�
   );
   assert.match(
     page,
-    /className=\{numericValue \? 'connection-detail-number' : undefined\}/,
+    /numericValue\s*\?\s*<span className="connection-detail-number">\{rendered\}<\/span>/,
     '命中值挂 .connection-detail-number（坐标 mono 档不重复挂色）',
   );
   assert.match(
     detailDrawerCss,
-    /\.connection-detail-copy \.connection-detail-number \{[^}]*color: var\(--infra-type-number\);/,
+    /\.infra-kv-value \.connection-detail-number \{[^}]*color: var\(--infra-type-number\);/,
     '色值必须走 --infra-type-number token（与 .infra-type-tag[data-tone=number] 同源）',
   );
 });

@@ -981,26 +981,16 @@ const cols = stripComments(readFileSync(
   'utf8',
 ));
 
-test('结构预览：纵向列表与表格视图开关，主键/索引角标来自纯模块', () => {
-  assert.match(page, /structureView === 'preview'/);
-  assert.match(page, /normalizeStructureView\(String\(value\)\)/);
-  assert.match(page, /structurePreviewItems\(filteredColumns, tableMetadata\?\.indexes\)/);
-  assert.match(page, /infra-structure-preview-line/);
-  // 角标要区分「主键」与普通角标——但**颜色名是实现细节，不是契约**。
-  // 2026-11-14 v3：从 antd 预设色名（gold/blue）改为自研语义类（infra-tag-key/neutral），
-  // 所以这里断言的是「有区分」这个不变量，而不是某个色名字面量。
-  assert.match(
-    page,
-    /badge === '主键' \? 'infra-tag-key' : 'infra-tag-neutral'/,
-    '主键角标必须与普通角标视觉区分（走自研语义类，不用 antd 预设色名）',
-  );
-  // 复制字段名动作在两种视图都保留（2026-12-02 外壳收敛到 CopyButton，label 仍带字段名）
-  assert.match(page, /label=\{`复制字段名 \$\{item\.name\}`\}/);
+test('字段结构统一走唯一 ConsoleTable：主键语义徽标 + 内置查找 + 一键复制字段名', () => {
+  assert.match(page, /tableId="resources\|columns"/);
+  assert.match(page, /search="pinned"/);
+  assert.match(page, /structurePrimaryKeyNames\.has\(record\.name\) \? <SemanticTag tone="info">主键<\/SemanticTag>/);
+  assert.match(page, /label=\{`复制字段名 \$\{column\.name\}`\}/);
 });
 
 test('展示类 Modal 保持为 0（2.0.36/47 的降级成果不许回潮）', () => {
   assert.doesNotMatch(page, /<Modal[\s>]/, '资源中心不得重新引入 Modal——展示类一律抽屉/行内展开');
-  assert.match(page, /<Drawer/);
+  assert.match(page, /<ConsoleDrawer/);
 });
 
 test('EmptyState 重写：为什么空与下一步成对出现', () => {
@@ -1017,15 +1007,14 @@ test('EmptyState 重写：为什么空与下一步成对出现', () => {
   assert.match(page, /infra-resource-empty-state-actions/);
 });
 
-test('卡片行与连接中心同构的结构基础：名称 cell/环境标签/紧凑行模式共用类族', () => {
-  // 与连接中心同构的结构类（B3 后两页共用 compact/名称行/环境标签形态）
-  const styles = stripComments(readFileSync(
-    new URL('../src/styles/resource-locator.css', import.meta.url),
+test('卡片行与连接中心同构的结构基础：名称 cell/环境标签/统一表格样式共用类族', () => {
+  const tableStyles = stripComments(readFileSync(
+    new URL('../src/styles/console-table.css', import.meta.url),
     'utf8',
   ));
   assert.match(cols, /infra-resource-name-cell/);
   assert.match(page, /infra-resource-env-tag|infra-resource-env/);
-  assert.match(styles, /infra-structure-preview-row/);
+  assert.match(tableStyles, /\.console-table-row/);
 });
 }
 

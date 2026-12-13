@@ -1,36 +1,46 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
-import { HIT_CAP } from '../src/features/table-align/useHitNavigation.ts';
 
 /**
- * 命中导航单一实现契约（2026-12-02「多套相同职责组件必须合并单一组件」）。
+ * 命中导航单一实现契约（2026-12-02 首次收编；2026-12-07 并入唯一表内检索钩子 useTableSearch）。
  *
- * <p>连接中心与资源中心此前各写一份同构接线：300 行封顶 → 命中 id 集 → count
- * 收缩钳制 → 滚动定位 → Enter/Shift+Enter 前后跳。现收进
- * features/table-align/useHitNavigation 一份；本测试盯住「不再长出第二份」，
- * 且封顶常量与游标回绕语义留在单源。</p>
+ * <p>连接中心与资源中心此前各写一份命中游标与滚动定位，后并入 useHitNavigation；
+ * 2026-12-07 随唯一表格引擎 ConsoleTable 进一步收归 `components/table/useTableSearch.ts`
+ * 独占，统一消费 `utils/table-core/hitCursor.ts` 的 `prevCursor`/`nextCursor`/`clampCursor`。
+ * 本测试盯住「页面不再各自实现命中导航」「全站只有 useTableSearch 一处消费游标算法」。</p>
  */
+const SRC = new URL('../src/', import.meta.url);
 const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
+  readFileSync(new URL(file, SRC), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-test('两页均使用 useHitNavigation，且不再本地写命中导航', () => {
+test('两页均走 ConsoleTable 内置检索导航，不再本地写命中导航', () => {
   for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
     const source = read(file);
-    assert.match(source, /import \{ useHitNavigation \} from '\.\.\/features\/table-align\/useHitNavigation'/, `${file}：未 import 共享钩子`);
-    assert.doesNotMatch(source, /capMatched\(searchHitRows, 300\)/, `${file}：还本地做 300 封顶`);
+    assert.doesNotMatch(source, /capMatched\(/, `${file}：还本地做命中封顶`);
     assert.doesNotMatch(source, /const scrollHitRowIntoView = useCallback/, `${file}：还本地写滚动定位`);
     assert.doesNotMatch(source, /const goToHit = useCallback/, `${file}：还本地写游标跳转`);
+    assert.doesNotMatch(source, /\b(prevCursor|nextCursor|clampCursor)\(/, `${file}：还在页面侧直接调游标算法`);
   }
+  assert.match(read('features/connections/ConnectionsTable.tsx'), /<ConsoleTable<InfrastructureConnectionVO>/);
+  assert.match(read('pages/ResourceLocatorPage.tsx'), /<ConsoleTable<InfrastructureResourceGroupVO>/);
 });
 
-test('钩子是唯一消费 prevCursor/nextCursor 的页面级导航源', () => {
-  const hook = read('features/table-align/useHitNavigation.ts');
-  assert.match(hook, /prevCursor\(Math\.max\(hitIdx, 1\), hitCount\)/);
-  assert.match(hook, /nextCursor\(hitIdx, hitCount\)/);
-  // 收缩钳制：count 变小时钳到新 count（保住「还在看的那条」）
-  assert.match(hook, /current > hitCount \? hitCount : current/);
-  assert.equal(HIT_CAP, 300, '命中封顶口径（es 同款 300）被改');
+test('useTableSearch 是全站唯一消费 prevCursor/nextCursor/clampCursor 的导航源', () => {
+  const hook = read('components/table/useTableSearch.ts');
+  assert.match(hook, /prevCursor\(Math\.max\(current, 1\), hitCount\)/);
+  assert.match(hook, /nextCursor\(current, hitCount\)/);
+  assert.match(hook, /clampCursor\(current, hitCount\)/);
+
+  const consumers = readdirSync(SRC, { recursive: true })
+    .map((p) => String(p).replace(/\\/g, '/'))
+    .filter((p) => /\.tsx?$/.test(p) && p !== 'utils/table-core/hitCursor.ts')
+    .filter((rel) => /\b(prevCursor|nextCursor|clampCursor)\(/.test(read(rel)));
+  assert.deepEqual(
+    consumers,
+    ['components/table/useTableSearch.ts'],
+    `hitCursor 游标算法只允许由 useTableSearch 独占消费：${consumers.join(', ')}`,
+  );
 });

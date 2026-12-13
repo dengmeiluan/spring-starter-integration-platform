@@ -40,7 +40,7 @@ test('表格/抽屉的无值占位统一走 EMPTY_VALUE', () => {
   const columns = readSrc('features/resource-locator/resourceColumns.tsx');
   assert.match(columns, /name !== EMPTY_VALUE/, '可复制判断应使用共享常量');
   const drawer = readSrc('features/connections/DetailDrawer.tsx');
-  assert.match(drawer, /relatedCounts\.resources == null \? EMPTY_VALUE/, '折叠头未加载占位应同口径');
+  assert.match(drawer, /relatedCounts\.resources == null \? \(connectionResourceCountLabel\(selected\?\.resourceCount\) \?\? EMPTY_VALUE\)/, '折叠头未加载占位应同口径');
 });
 
 test('行内动作高度统一 28px（资源表/名称格图标钮）', () => {

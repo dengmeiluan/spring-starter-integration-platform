@@ -150,4 +150,64 @@ public interface KafkaCatalogDataPlane {
             int operationTimeoutSeconds) {
         return Collections.emptyMap();
     }
+
+    /**
+     * Kafka 实例面板聚合快照：单个 {@code AdminClient} 会话内并发取 cluster/topics/metadata/groups，
+     * 消除原先 4 次串行新建/销毁 AdminClient 握手开销。默认实现委托既有 4 方法以兼容所有测试 stub。
+     */
+    default InstancePanelSnapshot describeInstancePanel(
+            String bootstrapServers,
+            String securityProtocol,
+            String saslMechanism,
+            String username,
+            char[] password,
+            int connectTimeoutSeconds,
+            int operationTimeoutSeconds) {
+        List<String> topics = listTopics(bootstrapServers, securityProtocol, saslMechanism,
+                username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        Map<String, KafkaTopicMetadata> topicMetadata = topics.isEmpty()
+                ? Collections.<String, KafkaTopicMetadata>emptyMap()
+                : describeTopicMetadata(bootstrapServers, securityProtocol, saslMechanism,
+                        username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        List<String> groups = listConsumerGroups(bootstrapServers, securityProtocol, saslMechanism,
+                username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        Map<String, String> cluster = describeClusterDetails(bootstrapServers, securityProtocol, saslMechanism,
+                username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        return new InstancePanelSnapshot(topics, topicMetadata, groups, cluster);
+    }
+
+    final class InstancePanelSnapshot {
+        private final List<String> topics;
+        private final Map<String, KafkaTopicMetadata> topicMetadata;
+        private final List<String> groups;
+        private final Map<String, String> cluster;
+
+        public InstancePanelSnapshot(
+                List<String> topics,
+                Map<String, KafkaTopicMetadata> topicMetadata,
+                List<String> groups,
+                Map<String, String> cluster) {
+            this.topics = topics == null ? Collections.<String>emptyList() : topics;
+            this.topicMetadata = topicMetadata == null
+                    ? Collections.<String, KafkaTopicMetadata>emptyMap() : topicMetadata;
+            this.groups = groups == null ? Collections.<String>emptyList() : groups;
+            this.cluster = cluster == null ? Collections.<String, String>emptyMap() : cluster;
+        }
+
+        public List<String> getTopics() {
+            return topics;
+        }
+
+        public Map<String, KafkaTopicMetadata> getTopicMetadata() {
+            return topicMetadata;
+        }
+
+        public List<String> getGroups() {
+            return groups;
+        }
+
+        public Map<String, String> getCluster() {
+            return cluster;
+        }
+    }
 }

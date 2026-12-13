@@ -241,10 +241,10 @@ test('设计文档 §5 的基础层数值逐条落地——现编会红', () => 
   assert.equal(
     Object.keys(INFRA_TYPE_SCALE).length,
     7,
-    '字阶不是 7 级（v3：读数 30 / 标题 20 / 主标识 16 / 正文 14 / 次要 13 / 标签 12 / 徽标 11）',
+    '字阶不是 7 级（v4：读数 28 / 标题 18 / 主标识 15 / 正文 14 / 次要 13 / 标签 12 / 徽标 11）',
   );
-  assert.equal(INFRA_TYPE_SCALE.hero.size, '30px');
-  assert.equal(INFRA_TYPE_SCALE.hero.weight, '600', '读数用 600——微信式数据字重');
+  assert.equal(INFRA_TYPE_SCALE.hero.size, '28px');
+  assert.equal(INFRA_TYPE_SCALE.hero.weight, '600', '读数用 600 字重');
   assert.equal(INFRA_TYPE_SCALE.body.size, '14px');
   assert.equal(INFRA_TYPE_SCALE.group.size, '12px');
   assert.equal(INFRA_TYPE_SCALE.tag.size, '11px');
@@ -323,13 +323,13 @@ test('ConfigProvider 的 theme 同时传 token 与 components（平级，不是�
 });
 
 test('关键组件的令牌必须覆盖「默认值难看」的那几项', () => {
-  // 按钮：去投影（廉价感主要来源）+ 40px 高
-  assert.match(tokens, /Button:\s*\{[\s\S]{0,300}?controlHeight:\s*40/, '按钮未统一到 40px 高');
+  // v4 精密控制面：桌面控件统一 34px 高 + 去按钮投影
+  assert.match(tokens, /Button:\s*\{[\s\S]{0,300}?controlHeight:\s*34/, '按钮未统一到 34px 高');
   assert.match(tokens, /primaryShadow:\s*'none'/, '主按钮仍有投影——那是廉价感的主要来源');
   assert.match(tokens, /defaultShadow:\s*'none'/, '默认按钮仍有投影');
   // 输入 / 下拉：与按钮同高
-  assert.match(tokens, /Input:\s*\{[^}]*controlHeight:\s*40/, '输入框未与按钮同高');
-  assert.match(tokens, /Select:\s*\{[^}]*controlHeight:\s*40/, '下拉未与按钮同高');
+  assert.match(tokens, /Input:\s*\{[^}]*controlHeight:\s*34/, '输入框未与按钮同高');
+  assert.match(tokens, /Select:\s*\{[^}]*controlHeight:\s*34/, '下拉未与按钮同高');
   // 表格：去掉表头竖分隔线（它让表头看起来像格子）
   assert.match(
     tokens,

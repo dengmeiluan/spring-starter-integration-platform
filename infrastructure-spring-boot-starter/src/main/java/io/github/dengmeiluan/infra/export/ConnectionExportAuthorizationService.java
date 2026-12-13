@@ -1,11 +1,14 @@
 package io.github.dengmeiluan.infra.export;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureCache;
 
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -60,8 +63,32 @@ public class ConnectionExportAuthorizationService {
         return map;
     }
 
-    /** 授权码：守卫通过才签发。 */
+    /** 不可变主体标识：优先绑定 userId（uid:<id>），避免昵称修改破坏或混淆 OAuth 主体绑定。 */
+    public static String subjectOf(InfraUser user) {
+        if (user == null) {
+            return null;
+        }
+        if (user.getId() != null) {
+            return "uid:" + user.getId();
+        }
+        return user.getUsername();
+    }
+
+    /** 授权码（推荐入口）：绑定不可变 userId（以及 IP）。 */
+    public Map<String, Object> authorize(InfraUser user, String clientIp) {
+        Set<String> permissions = user == null ? Collections.<String>emptySet() : user.getPermissions();
+        return authorizeInternal(permissions, clientIp,
+                user == null ? null : user.getId(),
+                user == null ? null : user.getUsername());
+    }
+
+    /** 授权码：守卫通过才签发（兼容旧调用方，无 userId 时按 username 绑定）。 */
     public Map<String, Object> authorize(Set<String> permissions, String clientIp, String username) {
+        return authorizeInternal(permissions, clientIp, null, username);
+    }
+
+    private Map<String, Object> authorizeInternal(
+            Set<String> permissions, String clientIp, Long userId, String username) {
         ProductionExportGuard.Decision decision = guard.evaluate(permissions, clientIp);
         if (!decision.allowed) {
             throw new ExportDeniedException(decision.reason,
@@ -70,6 +97,7 @@ public class ConnectionExportAuthorizationService {
         String code = randomToken();
         AuthRecord record = new AuthRecord();
         record.audience = AUDIENCE_REST;
+        record.userId = userId;
         record.username = username;
         record.ip = ProductionExportGuard.normalizeIp(clientIp);
         record.expiresAt = System.currentTimeMillis() + guard.getProperties().getCodeTtlSeconds() * 1000L;
@@ -82,9 +110,24 @@ public class ConnectionExportAuthorizationService {
         return result;
     }
 
+    /** 授权码换 token（推荐入口）：按不可变 userId + IP 严格校验。 */
+    public Map<String, Object> exchange(String code, InfraUser user, String clientIp, String audience) {
+        Set<String> permissions = user == null ? Collections.<String>emptySet() : user.getPermissions();
+        return exchangeInternal(code, permissions, clientIp,
+                user == null ? null : user.getId(),
+                user == null ? null : user.getUsername(),
+                audience);
+    }
+
     /** 授权码换 token（绑定用户 + IP，audience 可选 rest/mcp）。 */
     public Map<String, Object> exchange(String code, Set<String> permissions, String clientIp,
                                         String username, String audience) {
+        return exchangeInternal(code, permissions, clientIp, null, username, audience);
+    }
+
+    private Map<String, Object> exchangeInternal(
+            String code, Set<String> permissions, String clientIp,
+            Long userId, String username, String audience) {
         if (ProductionExportGuard.isBlank(code)) {
             throw new ExportDeniedException("EXPORT_CODE_INVALID",
                     guard.requirements(permissions, clientIp));
@@ -102,7 +145,8 @@ public class ConnectionExportAuthorizationService {
             throw new ExportDeniedException("EXPORT_CODE_INVALID",
                     guard.requirements(permissions, clientIp));
         }
-        if (!same(record.username, username) || !same(record.ip, ProductionExportGuard.normalizeIp(clientIp))) {
+        if (!subjectMatches(record, userId, username)
+                || !same(record.ip, ProductionExportGuard.normalizeIp(clientIp))) {
             // code 与换 token 的人/IP 不一致：如实拒绝，不降级（OAuth 的绑定语义）。
             throw new ExportDeniedException("EXPORT_CODE_SUBJECT_MISMATCH",
                     guard.requirements(permissions, clientIp));
@@ -110,6 +154,7 @@ public class ConnectionExportAuthorizationService {
         String token = randomToken();
         AuthRecord tokenRecord = new AuthRecord();
         tokenRecord.audience = normalizedAudience;
+        tokenRecord.userId = record.userId != null ? record.userId : userId;
         tokenRecord.username = record.username;
         tokenRecord.ip = record.ip;
         tokenRecord.expiresAt = System.currentTimeMillis() + guard.getProperties().getTicketTtlSeconds() * 1000L;
@@ -123,8 +168,20 @@ public class ConnectionExportAuthorizationService {
         return result;
     }
 
-    /** REST 导出：一次性消费，绑定用户 + IP。 */
+    /** REST 导出（推荐入口）：一次性消费，优先绑定不可变 userId + IP。 */
+    public boolean consumeRestTicket(String token, InfraUser user, String clientIp) {
+        return consumeRestTicketInternal(token,
+                user == null ? null : user.getId(),
+                user == null ? null : user.getUsername(),
+                clientIp);
+    }
+
+    /** REST 导出：一次性消费，绑定用户 + IP（兼容旧调用方）。 */
     public boolean consumeRestTicket(String token, String username, String clientIp) {
+        return consumeRestTicketInternal(token, null, username, clientIp);
+    }
+
+    private boolean consumeRestTicketInternal(String token, Long userId, String username, String clientIp) {
         AuthRecord record = consume(token);
         if (record == null || record.expiresAt < System.currentTimeMillis()) {
             return false;
@@ -132,8 +189,15 @@ public class ConnectionExportAuthorizationService {
         if (!AUDIENCE_REST.equals(record.audience)) {
             return false;
         }
-        return same(record.username, username)
+        return subjectMatches(record, userId, username)
                 && same(record.ip, ProductionExportGuard.normalizeIp(clientIp));
+    }
+
+    private static boolean subjectMatches(AuthRecord record, Long userId, String username) {
+        if (record.userId != null) {
+            return userId != null && record.userId.equals(userId);
+        }
+        return same(record.username, username);
     }
 
     /** MCP 导出：一次性消费，不绑 IP（MCP 传输无来源头）；仍要求超管权限由调用方判定。 */
@@ -182,8 +246,10 @@ public class ConnectionExportAuthorizationService {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static final class AuthRecord {
         public String audience;
+        public Long userId;
         public String username;
         public String ip;
         public long expiresAt;

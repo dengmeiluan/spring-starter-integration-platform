@@ -5,6 +5,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RocketMqCatalogDataPlane;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -134,23 +135,24 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         }
 
         InfrastructureCatalogErrorCode error = null;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
             // 2026-11-28：云来源盘点缺可观测性——此前成功路径没有任何日志，
             // 「扫了没」与「扫了但 0 条」分不清（线上排查云入库全靠猜）。
-            log.info("[ROCKETMQ-SCAN] aliyun cloud deep scan env={} region={} instance={} types={}",
-                    source.getEnvironment(), source.getRegionId(), source.getInstanceId(), deep);
+            log.info("[ROCKETMQ-SCAN] aliyun cloud deep scan env={} credEnv={} region={} instance={} types={}",
+                    source.getEnvironment(), credEnv, source.getRegionId(), source.getInstanceId(), deep);
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.TOPIC, source,
                         () -> cloudGateway.listRocketMqTopics(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.CONSUMER_GROUP, source,
                         () -> cloudGateway.listRocketMqConsumerGroups(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())));
             }
         } else if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
@@ -158,20 +160,20 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                 return InfrastructureScanBatch.failed(
                         InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
             }
-            log.info("[ROCKETMQ-SCAN] tencent cloud deep scan env={} region={} instance={} types={}",
-                    source.getEnvironment(), source.getRegionId(), source.getInstanceId(), deep);
+            log.info("[ROCKETMQ-SCAN] tencent cloud deep scan env={} credEnv={} region={} instance={} types={}",
+                    source.getEnvironment(), credEnv, source.getRegionId(), source.getInstanceId(), deep);
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.TOPIC, source,
                         () -> tencentReader.listRocketMqTopics(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
                 error = merge(error, appendCloudList(resources, identities,
                         InfrastructureResourceType.CONSUMER_GROUP, source,
                         () -> tencentReader.listRocketMqConsumerGroups(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())));
             }
         } else if (source.getProviderType() == InfrastructureProviderType.SELF_HOSTED) {
@@ -373,7 +375,8 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                source.getEnvironment(), source.getRegionId(),
+                InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                source.getRegionId(),
                 InfrastructureProductType.ROCKETMQ, source.getInstanceId());
         if (found == null) {
             throw sourcePartial();
@@ -469,13 +472,14 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudNamedResource> found;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         if (target.getResourceType() == InfrastructureResourceType.TOPIC) {
             found = cloudGateway.findRocketMqTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } else {
             found = cloudGateway.findRocketMqConsumerGroup(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         }
         if (found == null) {
@@ -531,13 +535,14 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
             found = source.getProviderType() == InfrastructureProviderType.TENCENT
                     ? tencentReader.findRocketMqConsumerGroup(
-                            source.getEnvironment(), source.getRegionId(),
+                            credEnv, source.getRegionId(),
                             source.getInstanceId(), target.getResourceName())
                     : cloudGateway.findRocketMqConsumerGroup(
-                            source.getEnvironment(), source.getRegionId(),
+                            credEnv, source.getRegionId(),
                             source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -666,7 +671,8 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
         try {
             found = tencentReader.findRocketMqTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                    source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -685,7 +691,8 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
         try {
             found = cloudGateway.findRocketMqTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                    source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -859,6 +866,11 @@ public class InfrastructureRocketMqResourceScanner implements InfrastructureReso
         carrier.put("carrierInstanceId", source.getInstanceId());
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());
+        }
+        String cloudAccountEnv = source.getSafeAttributes() == null
+                ? null : source.getSafeAttributes().get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+        if (hasText(cloudAccountEnv)) {
+            carrier.put(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, cloudAccountEnv.trim());
         }
         return carrier;
     }

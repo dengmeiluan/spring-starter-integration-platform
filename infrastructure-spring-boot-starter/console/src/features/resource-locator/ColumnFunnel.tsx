@@ -19,9 +19,11 @@
  */
 import React, { useMemo, useState } from 'react';
 import { FilterOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Checkbox, Popover, Tag } from 'antd';
-import type { TableProps } from 'antd';
-import { InlineSearch } from '../../components/InlineSearch';
+import { Button, Checkbox, Popover } from 'antd';
+import EmptyState from '../../components/EmptyState';
+import { SearchInput } from '../../components/SearchInput';
+import SemanticTag from '../../components/SemanticTag';
+import type { ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import type { InfrastructureResourceGroupVO } from '../../api/infrastructure';
 import {
   type FunnelEntry,
@@ -31,7 +33,7 @@ import {
 } from './columnFunnelView';
 
 /** 资源目录表格列类型（与页面 buildResourceColumns 产物同形，本组件仅服务该表）。 */
-type ResourceTableColumns = NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']>;
+type ResourceTableColumns = ConsoleTableColumn<InfrastructureResourceGroupVO>[];
 
 /** 单列漏斗面板的完整入参（页面装配层提供，attachColumnFunnels 按列注入）。 */
 export interface ColumnFunnelPanelProps {
@@ -128,9 +130,9 @@ function ColumnFunnelHead({
           {selected.length ? (
             <div className="infra-column-funnel-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6, alignItems: 'center' }}>
               {selected.map((value, index) => (
-                <Tag
+                <SemanticTag
                   key={value}
-                  bordered={false}
+                  tone="neutral"
                   closable
                   onClose={(event) => {
                     event.preventDefault();
@@ -138,7 +140,7 @@ function ColumnFunnelHead({
                   }}
                 >
                   {selectedLabels[index]}
-                </Tag>
+                </SemanticTag>
               ))}
               <Button
                 type="link"
@@ -150,7 +152,7 @@ function ColumnFunnelHead({
               </Button>
             </div>
           ) : null}
-          <InlineSearch
+          <SearchInput
             value={keyword}
             onChange={(next) => {
               setKeyword(next);
@@ -228,8 +230,8 @@ function ColumnFunnelHead({
               </li>
             ))}
             {!visibleEntries.length ? (
-              <li className="infra-column-funnel-empty" style={{ padding: '6px 4px', color: 'var(--qh-text-secondary)' }}>
-                {keyword.trim() ? '无匹配值' : '当前口径下无值'}
+              <li style={{ listStyle: 'none' }}>
+                <EmptyState compact description={keyword.trim() ? '无匹配值' : '当前口径下无值'} />
               </li>
             ) : null}
           </ul>
@@ -267,7 +269,7 @@ export function attachColumnFunnels(
   panels: Record<string, ColumnFunnelPanelProps>,
 ): ResourceTableColumns {
   return (columns ?? []).map((column) => {
-    const key = String((column as { dataIndex?: string | string[] }).dataIndex ?? '');
+    const key = String(column.dataIndex ?? column.key ?? '');
     const panel = panels[key];
     if (!panel) return column;
     return {

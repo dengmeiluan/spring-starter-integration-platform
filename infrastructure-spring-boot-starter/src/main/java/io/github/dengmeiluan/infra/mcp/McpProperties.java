@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -75,6 +76,20 @@ public class McpProperties {
      * {@code McpKeyService#defaultCredentialScope}），不阻断签发。
      */
     private String defaultCredentialScope;
+
+    /**
+     * MCP HTTP 端点来源 IP 白名单开关。
+     * starter 默认 {@code false} 保持极简嵌入与既有单测零破坏；
+     * 生产宿主（如 quotehub-host）显式设为 {@code true} 且空表按 fail-closed 全拒处理。
+     */
+    private boolean ipAllowlistEnabled = false;
+
+    /** 允许访问 MCP 端点的 IPv4/IPv6 或 CIDR 列表（启用白名单时留空 = fail-closed 全拒）。 */
+    private List<String> allowedCidrs = new ArrayList<String>();
+
+    /** 可信反代 IP/CIDR 列表（仅当 TCP 直连对端命中本集合时才从右向左解析 XFF/X-Real-IP）。 */
+    private List<String> trustedProxies =
+            new ArrayList<String>(TrustedClientIpResolver.DEFAULT_TRUSTED_PROXIES);
 
     public String getPath() {
         return path;
@@ -167,6 +182,30 @@ public class McpProperties {
 
     public void setDefaultCredentialScope(String defaultCredentialScope) {
         this.defaultCredentialScope = defaultCredentialScope;
+    }
+
+    public boolean isIpAllowlistEnabled() {
+        return ipAllowlistEnabled;
+    }
+
+    public void setIpAllowlistEnabled(boolean ipAllowlistEnabled) {
+        this.ipAllowlistEnabled = ipAllowlistEnabled;
+    }
+
+    public List<String> getAllowedCidrs() {
+        return allowedCidrs;
+    }
+
+    public void setAllowedCidrs(List<String> allowedCidrs) {
+        this.allowedCidrs = allowedCidrs == null ? new ArrayList<String>() : allowedCidrs;
+    }
+
+    public List<String> getTrustedProxies() {
+        return trustedProxies;
+    }
+
+    public void setTrustedProxies(List<String> trustedProxies) {
+        this.trustedProxies = trustedProxies == null ? new ArrayList<String>() : trustedProxies;
     }
 
     /** 单个 MCP API-key。permissions 为 infra:* 权限串（如 infra:resource-locator:view）。 */

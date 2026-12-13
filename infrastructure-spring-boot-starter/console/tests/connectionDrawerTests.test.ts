@@ -21,6 +21,10 @@ const drawerSource = stripComments(readFileSync(
   path.resolve(here, '../src/features/connections/DetailDrawer.tsx'),
   'utf8',
 ));
+const consoleDrawerSource = stripComments(readFileSync(
+  path.resolve(here, '../src/components/ConsoleDrawer.tsx'),
+  'utf8',
+));
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
 
 /** Plan2-D1：抽屉两态的纯逻辑守卫——畅通/受阻判定、三步进度、现在就能做的、四折叠区。 */
@@ -75,18 +79,17 @@ test('第三十六轮：抽屉宽度拖拽+记忆——hook 契约（范围钳�
   // 真实回退逻辑是「非法载荷返回 undefined + 渲染时回落 DRAWER_DEFAULT_WIDTH」。
   // 剥注释后暴露成假绿，改为断言真实代码。
   assert.match(hookSource, /if \(!Number\.isFinite\(value\) \|\| value < DRAWER_WIDTH_RANGE\[0\]/);
-  // 两页手柄渲染（aria 可达）
-  // 2026-11-27：手柄收进 <DrawerResizeHandle />（语义属性/文案在组件内单源）
-  assert.match(drawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  // 2026-12-07：DetailDrawer 走 ConsoleDrawer 唯一外壳（传 storageKey），手柄由 ConsoleDrawer 统一渲染
+  assert.match(drawerSource, /<ConsoleDrawer[\s\S]{0,200}storageKey="infra\.connections\.drawerWidth\.v1"/);
+  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('第三十八轮：抽屉宽度恢复默认——双击手柄入口（两页同款）', () => {
   // 与 34 轮「恢复默认列宽」同口径：恢复=回注册表/默认值，不清显隐密度（抽屉无此维度）
   assert.match(hookSource, /const resetDrawerWidth = useCallback\(\(\) => \{/);
   assert.match(hookSource, /window\.localStorage\.removeItem\(storageKey\)/);
-  // 手柄 onDoubleClick 接线（2026-11-27 统一 <DrawerResizeHandle />；
-  // aria 文案在组件内单源，由 drawerResizeHandleSingleton.test.ts 锁）
-  assert.match(drawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(drawerSource, /storageKey="infra\.connections\.drawerWidth\.v1"/);
+  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('第三十九轮：抽屉宽度窄视口溢出防护——hook 视口钳制+CSS max-width 兜底', () => {

@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.catalog.SearchQueryRouter;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
@@ -125,6 +127,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * 与 connDocMapper/codec 的 require* 硬失败不同，此处静默留空即可。</p>
      */
     private final InfrastructureConnectionResourceCountService resourceCountService;
+    private InfraSecurityAuditService securityAuditService;
     private final AtomicLong snapshotSequence = new AtomicLong();
     private final ConcurrentHashMap<DiscoveryKey, LockRef> keyLocks = new ConcurrentHashMap<>();
 
@@ -215,6 +218,11 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                                                InfrastructureConnectionCapabilityClassifier capabilityClassifier) {
         this(resolver, cache, properties, policy, clock, sourceMetadataEnricher,
                 capabilityClassifier, null);
+    }
+
+    @Autowired(required = false)
+    public void setSecurityAuditService(InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
     }
 
     /**
@@ -351,7 +359,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         if (fresh.isPresent()) {
             InfrastructureConnectionListVO view = cachedView(fresh.get().getList());
             List<String> warnings = new ArrayList<>(view.getWarnings());
-            warnings.add(PROJECTION_FALLBACK_WARNING);
+            appendWarningOnce(warnings, PROJECTION_FALLBACK_WARNING);
             return new InfrastructureConnectionListVO(
                     view.getRecords(), view.getOptions(), warnings,
                     view.getCacheExpiresAt(), true, view.getSnapshotVersion(),
@@ -491,7 +499,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         return cache.getStale(key).map(snapshot -> {
             InfrastructureConnectionListVO view = cachedView(snapshot.getList());
             List<String> warnings = new ArrayList<>(view.getWarnings());
-            warnings.add(PROJECTION_FALLBACK_WARNING);
+            appendWarningOnce(warnings, PROJECTION_FALLBACK_WARNING);
             return new InfrastructureConnectionListVO(
                     view.getRecords(), view.getOptions(), warnings,
                     view.getCacheExpiresAt(), true, view.getSnapshotVersion(),
@@ -499,6 +507,12 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                     view.getSourceStatuses(), view.getTotal(),
                     view.getFacets(), view.getScopeSummary());
         }).orElse(null);
+    }
+
+    private static void appendWarningOnce(List<String> warnings, String warning) {
+        if (warning != null && !warnings.contains(warning)) {
+            warnings.add(warning);
+        }
     }
 
     /**
@@ -551,7 +565,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         int from = Math.min(filtered.size(), (pageNum - 1) * pageSize);
         int to = Math.min(filtered.size(), from + pageSize);
         List<String> warnings = new ArrayList<>(fullSnapshot.getWarnings());
-        warnings.add(PROJECTION_FALLBACK_WARNING);
+        appendWarningOnce(warnings, PROJECTION_FALLBACK_WARNING);
         log.warn("CONN_PROJECTION_FALLBACK total={} page={} size={}",
                 filtered.size(), pageNum, pageSize);
         return new InfrastructureConnectionListVO(
@@ -641,12 +655,22 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         InfrastructureConnectionQuery snapshotQuery = new InfrastructureConnectionQuery();
         DiscoveryKey key = key(snapshotQuery);
         long cacheSeconds = cacheSeconds();
-        return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot =
-                    loadSnapshot(snapshotQuery, key, cacheSeconds).view;
-            return InfrastructureConnectionInstanceGrouper.group(
-                    fullSnapshot, effective);
-        });
+        return coordinatedRead(key,
+                () -> {
+                    InfrastructureConnectionListVO fullSnapshot =
+                            loadSnapshot(snapshotQuery, key, cacheSeconds).view;
+                    return InfrastructureConnectionInstanceGrouper.group(
+                            fullSnapshot, effective);
+                },
+                () -> {
+                    InfrastructureConnectionListVO cached = lockFreeSnapshotView(key);
+                    if (cached == null) {
+                        return null;
+                    }
+                    log.warn("CONN_INSTANCES_READ_LOCK_TIMEOUT_FALLBACK version={}",
+                            cached.getSnapshotVersion());
+                    return InfrastructureConnectionInstanceGrouper.group(cached, effective);
+                });
     }
 
     @Override
@@ -659,13 +683,25 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         InfrastructureConnectionQuery snapshotQuery = new InfrastructureConnectionQuery();
         DiscoveryKey key = key(snapshotQuery);
         long cacheSeconds = cacheSeconds();
-        return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot =
-                    loadSnapshot(snapshotQuery, key, cacheSeconds).view;
-            InfrastructureConnectionListVO scoped = scopeForInstances(
-                    fullSnapshot, scopeNamespaces, scopeEnvironments);
-            return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
-        });
+        return coordinatedRead(key,
+                () -> {
+                    InfrastructureConnectionListVO fullSnapshot =
+                            loadSnapshot(snapshotQuery, key, cacheSeconds).view;
+                    InfrastructureConnectionListVO scoped = scopeForInstances(
+                            fullSnapshot, scopeNamespaces, scopeEnvironments);
+                    return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
+                },
+                () -> {
+                    InfrastructureConnectionListVO cached = lockFreeSnapshotView(key);
+                    if (cached == null) {
+                        return null;
+                    }
+                    log.warn("CONN_INSTANCES_READ_LOCK_TIMEOUT_FALLBACK version={}",
+                            cached.getSnapshotVersion());
+                    InfrastructureConnectionListVO scoped = scopeForInstances(
+                            cached, scopeNamespaces, scopeEnvironments);
+                    return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
+                });
     }
 
     /**
@@ -1220,10 +1256,15 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                         storedProof(connectionId, credentialDomain,
                                 resolved.getPrincipalSummary(), now),
                         resolved);
-                secretAccessPolicy.requireRevealAllowed(resolved, field);
+                secretAccessPolicy.requireUiReadOnlyRevealAllowed(
+                        resolved, gated[0], environment, field, now);
                 secretAccessPolicy.requireHandoffAllowed(resolved, gated[0], credentialDomain, now);
                 return resolved.reveal(field);
             });
+        } catch (WritableSecretAccessDeniedException denied) {
+            recordHandoff("显示只读秘密", source, environment, field, gated[0], false);
+            recordGuardDenialQuietly("CONNECTION_SECRET_REVEAL", source, environment, field, denied);
+            throw denied;
         } catch (BizException denied) {
             recordHandoff("显示只读秘密", source, environment, field, gated[0], false);
             throw denied;
@@ -1282,10 +1323,15 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                         storedProof(connectionId, credentialDomain,
                                 resolved.getPrincipalSummary(), now),
                         resolved);
-                secretAccessPolicy.requireCopyAllowed(resolved, format);
+                secretAccessPolicy.requireUiReadOnlyCopyAllowed(
+                        resolved, gated[0], environment, format, now);
                 secretAccessPolicy.requireHandoffAllowed(resolved, gated[0], credentialDomain, now);
                 return resolved.copy(format);
             });
+        } catch (WritableSecretAccessDeniedException denied) {
+            recordHandoff("复制只读连接", source, environment, format, gated[0], false);
+            recordGuardDenialQuietly("CONNECTION_SECRET_COPY", source, environment, format, denied);
+            throw denied;
         } catch (BizException denied) {
             recordHandoff("复制只读连接", source, environment, format, gated[0], false);
             throw denied;
@@ -1312,6 +1358,59 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                 source.getConnectionId(), environment, source.getProductType(), format,
                 proof == null ? "" : proof.getProofStatus(),
                 allowed, allowed ? null : "HANDOFF_DENIED");
+    }
+
+    private void recordGuardDenialQuietly(String action,
+                                          SourceLocator source,
+                                          String environment,
+                                          String target,
+                                          WritableSecretAccessDeniedException denied) {
+        if (securityAuditService == null) {
+            return;
+        }
+        try {
+            InfraUser user = currentUser();
+            String userId = user == null || user.getId() == null ? null : String.valueOf(user.getId());
+            String username = user == null ? null : user.getUsername();
+            String safeTarget = sanitizeAuditTarget(target);
+            String resource = "connectionId=" + source.getConnectionId()
+                    + ";product=" + source.getProductType()
+                    + ";target=" + safeTarget;
+            securityAuditService.recordGuardDenial(
+                    InfraSecurityAuditRecord.CHANNEL_UI,
+                    InfraSecurityAuditRecord.ACTOR_HUMAN,
+                    userId,
+                    username,
+                    InfraSecurityAuditRecord.DOMAIN_CONNECTIONS,
+                    "infrastructure-connection",
+                    action,
+                    resource,
+                    environment,
+                    denied.getErrorCode(),
+                    InfraSecurityAuditRecord.RISK_HIGH,
+                    denied.getMessage(),
+                    null,
+                    null,
+                    false);
+        } catch (RuntimeException ignored) {
+            // 审计落盘异常不得阻断安全拒绝响应
+        }
+    }
+
+    private static String sanitizeAuditTarget(String raw) {
+        if (raw == null) {
+            return "-";
+        }
+        String sanitized = raw.replace('\r', '_')
+                .replace('\n', '_')
+                .replace('\t', '_')
+                .replace(';', '_')
+                .replace('=', '_')
+                .trim();
+        if (sanitized.isEmpty()) {
+            return "-";
+        }
+        return sanitized.length() > 64 ? sanitized.substring(0, 64) : sanitized;
     }
 
     private InfraUser currentUser() {
@@ -1355,7 +1454,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * UNPROVEN(PROOF_LEGACY_UNATTRIBUTABLE)，分类器落 PROD_READ_ONLY_ANNOTATED
      * 解锁；带账号归属（或非只读标注连接）的证明不在此列，红线语义不变。
      */
-    private static PermissionProofFact degradeLegacyReadWriteProof(
+    static PermissionProofFact degradeLegacyReadWriteProof(
             PermissionProofFact proof, ResolvedInfrastructureConnection resolved) {
         if (proof == null
                 || !PermissionProofFact.PROVEN_READ_WRITE.equals(proof.getProofStatus())
@@ -1487,8 +1586,6 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             }
             try {
                 candidates.add(resolver.withResolvedConnection(source, resolved -> {
-                    InfrastructureSecretCapabilities secretCapabilities =
-                            secretAccessPolicy.capabilitiesFor(resolved);
                     // 301 批：期望账号 = resolved 的 principalSummary（探针所用账号）；
                     // 遗留无归属写证明对只读标注连接降级失效（见降级方法注释）
                     PermissionProofFact proof = degradeLegacyReadWriteProof(
@@ -1496,9 +1593,12 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                                     credentialDomain(metadata.getEnvironment()),
                                     resolved.getPrincipalSummary(), refreshTime),
                             resolved);
+                    InfrastructureSecretCapabilities secretCapabilities =
+                            secretAccessPolicy.capabilitiesFor(
+                                    resolved, proof, metadata.getEnvironment(), refreshTime);
                     InfrastructureConnectionCapabilities capabilities =
                             capabilityClassifier.classify(
-                                    resolved, metadata, secretCapabilities, proof);
+                                    resolved, metadata, secretCapabilities, proof, refreshTime);
                     InfrastructureConnectionVO masked = resolved.toMaskedView(
                             secretCapabilities, metadata, capabilities,
                             snapshotVersion, refreshTime);

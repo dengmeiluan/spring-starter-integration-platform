@@ -1,24 +1,8 @@
-# 换行符统一交给 git 处理：默认入库为 LF，检出时按平台
-#
-# 为什么有 eol=lf：本仓在 Windows 上开发、在 ubuntu 上跑 CI。此前出现过多起
-# 「本机测试过、CI 红」的换行差异问题（尤其是少数脚本），统一入库 LF 可以消除这类噪音。
 * text=auto eol=lf
-
-# ── 例外：必须 CRLF 的格式 ────────────────────────────────────────────────
-# Windows 批处理：cmd 解析 CRLF 之外的行尾时会出错（尤其是标签与 goto）
 *.bat text eol=crlf
 *.cmd text eol=crlf
-# PowerShell：PS 5.1 读「无 BOM + LF + 含中文」的脚本会吞换行、变量静默为空、
-# 脚本不报错但跑错。本仓曾因此放弃用 .ps1 做多步中文流程（见 CONTRIBUTING 踩坑记录）。
 *.ps1 text eol=crlf
-
-# ── 二进制：不做任何换行/编码转换 ─────────────────────────────────────────
 *.png binary
 *.jpg binary
-*.jpeg binary
-*.gif binary
-*.ico binary
 *.jar binary
-*.zip binary
-*.woff binary
-*.woff2 binary
+*.gz binary

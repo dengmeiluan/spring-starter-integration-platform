@@ -64,6 +64,20 @@ export const LONG_TASK_TIMEOUT_MS = 180_000;
 /** 长任务请求配置：180s 预算（配合调用方 signal 使用）。 */
 export const LONG_TASK_CONFIG = { timeout: LONG_TASK_TIMEOUT_MS } as const;
 
+/**
+ * 全站请求超时硬上限（180s）：任何请求传入 0（axios 无限等待）、NaN/Infinity 或
+ * 超出 180s 的超时值都会被钳制到 {@link LONG_TASK_TIMEOUT_MS}；缺省回退交互预算 15s。
+ */
+export function clampRequestTimeout(timeout?: number): number {
+  if (timeout === undefined) {
+    return INTERACTIVE_TIMEOUT_MS;
+  }
+  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > LONG_TASK_TIMEOUT_MS) {
+    return LONG_TASK_TIMEOUT_MS;
+  }
+  return timeout;
+}
+
 const request = axios.create({
   baseURL: resolveApiBaseUrl(),
   timeout: INTERACTIVE_TIMEOUT_MS,
@@ -109,6 +123,7 @@ request.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config.timeout = clampRequestTimeout(config.timeout);
   // 读查询有 GET 与 POST 双轨：`/connections` 与 `/resource-locator/search` 因筛选
   // 维度×值集合会超 URL 长度而改用 POST body，语义仍是**纯读**。只给 GET 挂导航
   // 中断会让这两条最重的列表查询在换页后继续跑（用户要求「页面所有请求都能取消」）。
@@ -134,6 +149,9 @@ request.interceptors.response.use(
     // 2026-11-18 实测：留档导出接口 200 + text/csv，前端却报「导出失败」，
     // 因为信封判定把它当成了 `code !== 200`。
     const contentType = String(response.headers?.['content-type'] ?? '');
+    if (contentType.includes('text/html') && response.config?.responseType !== 'blob') {
+      return Promise.reject(toApiError({ message: '接口返回了非预期的 HTML 响应' }, response.status));
+    }
     const isJsonEnvelope = contentType.includes('application/json') || contentType.includes('+json');
     if (!isJsonEnvelope) {
       return response.data;
@@ -169,8 +187,8 @@ request.interceptors.response.use(
       apiError.cancelled = true;
     }
     if (error.response?.status === 401 && !error.config?.optionalAuthProbe) {
-      // console 无独立登录页（嵌入门户或匿名直达）：置会话失效显式位，
-      // 错误由各页面自行呈现，不做 quotehub 的 /login 跳转。
+      // console 无独立登录页：置失效位；跳转门户登录由 markSessionExpired 统一触发
+      // （quotehub /login?redirect=，60s 防抖；不可识别宿主只留横幅）。
       useAuthStore.getState().markSessionExpired();
     } else if (!cancelled && shouldPresentRequestError(error.config)) {
       // 2026-11-19 R23a：同上，网络层/HTTP 错误的全局兜底也迁 notify 单源。

@@ -25,14 +25,27 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 @Component
 public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafkaConnectionVerifier.Probe, KafkaCatalogDataPlane {
+
+    static final long GROUP_OFFSET_DEADLINE_MS = 1750L;
+    private static final ExecutorService GROUP_OFFSET_POOL = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "infra-kafka-group-offsets");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     @Override
     public InfrastructureKafkaConnectionVerifier.ProbeOutcome describeCluster(
@@ -309,17 +322,31 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
             int operationTimeoutSeconds,
             String topic,
             int maxGroups) {
+        InfrastructureCancelContext.checkCancelled();
         Properties config = buildConfig(bootstrapServers, securityProtocol, saslMechanism,
                 username, password, connectTimeoutSeconds, operationTimeoutSeconds);
         if (config == null || topic == null || topic.isEmpty() || maxGroups <= 0) {
             return KafkaTopicPanelSnapshot.empty();
         }
-        try (Admin admin = Admin.create(config)) {
+        int boundedTimeout = Math.max(1,
+                (int) Math.min(operationTimeoutSeconds,
+                        Math.max(1L, (InfrastructureCancelContext.remainingMillis() + 999L) / 1000L)));
+        try (final Admin admin = openAdmin(config);
+             InfrastructureCancelContext.Scope cancelScope = InfrastructureCancelContext.register(new Runnable() {
+                 @Override
+                 public void run() {
+                     try {
+                         admin.close(Duration.ofMillis(100));
+                     } catch (Throwable ignored) {
+                         // ignore cancel-time close failure
+                     }
+                 }
+             })) {
             // 1. 分区路由（leader/replicas/isr；失败则位点/消费组 lag 无从发起，全降级）
             List<TopicPartitionInfo> partitionInfos = new ArrayList<>();
             try {
                 TopicDescription description = admin.describeTopics(Collections.singleton(topic))
-                        .allTopicNames().get(operationTimeoutSeconds, TimeUnit.SECONDS)
+                        .allTopicNames().get(boundedTimeout, TimeUnit.SECONDS)
                         .get(topic);
                 if (description != null && description.partitions() != null) {
                     partitionInfos.addAll(description.partitions());
@@ -328,12 +355,12 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
                 partitionInfos.clear();
             }
             // 2. 配置（复用同一 Admin 会话）
-            Map<String, String> configs = fetchTopicConfigs(admin, operationTimeoutSeconds, topic);
+            Map<String, String> configs = fetchTopicConfigs(admin, boundedTimeout, topic);
             // 3. 双端位点（earliest/latest 各一批；缺端记 null 不编造）
             Map<Integer, Long> earliest = listTopicOffsets(
-                    admin, operationTimeoutSeconds, topic, partitionInfos, OffsetSpec.earliest());
+                    admin, boundedTimeout, topic, partitionInfos, OffsetSpec.earliest());
             Map<Integer, Long> latest = listTopicOffsets(
-                    admin, operationTimeoutSeconds, topic, partitionInfos, OffsetSpec.latest());
+                    admin, boundedTimeout, topic, partitionInfos, OffsetSpec.latest());
             List<KafkaTopicPanelSnapshot.PartitionRow> partitionRows = new ArrayList<>();
             for (TopicPartitionInfo info : partitionInfos) {
                 if (info == null) {
@@ -347,25 +374,67 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
                         earliest.get(info.partition()),
                         latest.get(info.partition())));
             }
-            // 4. 关联消费组（活跃分配或本 topic 提交记录命中）
+            // 4. 关联消费组（并行拉取各消费组 committed offsets，受 1750ms 与取消上下文双约束）
             List<KafkaTopicPanelSnapshot.GroupRow> groupRows = new ArrayList<>();
             boolean truncated = false;
             try {
                 List<String> groupIds = new ArrayList<>(listConsumerGroupIds(
-                        admin, operationTimeoutSeconds));
+                        admin, boundedTimeout));
                 truncated = groupIds.size() > maxGroups;
                 if (truncated) {
                     groupIds = groupIds.subList(0, maxGroups);
                 }
-                Map<String, ConsumerGroupDescription> descriptions =
-                        admin.describeConsumerGroups(groupIds).all()
-                                .get(operationTimeoutSeconds, TimeUnit.SECONDS);
-                for (String groupId : groupIds) {
-                    KafkaTopicPanelSnapshot.GroupRow row = topicGroupRow(
-                            admin, operationTimeoutSeconds, topic, latest,
-                            groupId, descriptions == null ? null : descriptions.get(groupId));
-                    if (row != null) {
-                        groupRows.add(row);
+                if (!groupIds.isEmpty()) {
+                    final Map<String, ConsumerGroupDescription> descriptions =
+                            admin.describeConsumerGroups(groupIds).all()
+                                    .get(boundedTimeout, TimeUnit.SECONDS);
+                    long offsetDeadline = Math.min(
+                            System.currentTimeMillis() + Math.max(GROUP_OFFSET_DEADLINE_MS, boundedTimeout * 1000L),
+                            InfrastructureCancelContext.deadlineMillis());
+                    List<Future<KafkaTopicPanelSnapshot.GroupRow>> futures = new ArrayList<>(groupIds.size());
+                    final int perGroupTimeout = boundedTimeout;
+                    for (final String groupId : groupIds) {
+                        final ConsumerGroupDescription desc =
+                                descriptions == null ? null : descriptions.get(groupId);
+                        futures.add(GROUP_OFFSET_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                                new Callable<KafkaTopicPanelSnapshot.GroupRow>() {
+                                    @Override
+                                    public KafkaTopicPanelSnapshot.GroupRow call() {
+                                        InfrastructureCancelContext.checkCancelled();
+                                        return topicGroupRow(admin, perGroupTimeout, topic, latest, groupId, desc);
+                                    }
+                                })));
+                    }
+                    try {
+                        for (Future<KafkaTopicPanelSnapshot.GroupRow> future : futures) {
+                            InfrastructureCancelContext.checkCancelled();
+                            long remaining = offsetDeadline - System.currentTimeMillis();
+                            if (remaining <= 0L) {
+                                truncated = true;
+                                break;
+                            }
+                            try {
+                                KafkaTopicPanelSnapshot.GroupRow row = future.get(remaining, TimeUnit.MILLISECONDS);
+                                if (row != null) {
+                                    groupRows.add(row);
+                                }
+                            } catch (java.util.concurrent.TimeoutException timeout) {
+                                truncated = true;
+                                break;
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                truncated = true;
+                                break;
+                            } catch (Exception ignored) {
+                                // 单个组偏移拉取失败不阻断其余消费组
+                            }
+                        }
+                    } finally {
+                        for (Future<KafkaTopicPanelSnapshot.GroupRow> future : futures) {
+                            if (!future.isDone()) {
+                                future.cancel(true);
+                            }
+                        }
                     }
                 }
             } catch (Exception groupFailure) {
@@ -396,17 +465,28 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
             int operationTimeoutSeconds,
             String groupId,
             int maxPartitions) {
+        InfrastructureCancelContext.checkCancelled();
         Properties config = buildConfig(bootstrapServers, securityProtocol, saslMechanism,
                 username, password, connectTimeoutSeconds, operationTimeoutSeconds);
         if (config == null || groupId == null || groupId.isEmpty() || maxPartitions <= 0) {
             return KafkaConsumerGroupPanelSnapshot.empty();
         }
-        try (Admin admin = Admin.create(config)) {
+        int boundedTimeout = Math.max(1,
+                (int) Math.min(operationTimeoutSeconds,
+                        Math.max(1L, (InfrastructureCancelContext.remainingMillis() + 999L) / 1000L)));
+        try (final Admin admin = openAdmin(config);
+             InfrastructureCancelContext.Scope cancelScope = InfrastructureCancelContext.register(new Runnable() {
+                 @Override
+                 public void run() {
+                     try {
+                         admin.close(Duration.ofMillis(100));
+                     } catch (Throwable ignored) {
+                         // ignore cancel-time close failure
+                     }
+                 }
+             })) {
             /*
-             * 2026-11-25：两次往返**并行**发起。生产实测串行时「这个消费组在线吗/滞后多少」
-             * 要 1848ms（贴 2s 软预算）：describeConsumerGroups 与 listConsumerGroupOffsets
-             * 各自 RTT 叠加，而它们互不依赖（都只要 groupId）。并行后是 max(两次) 而非 sum。
-             * 失败仍各自隔离成 null——一个查不到不该连坐另一个。
+             * 2026-11-25：两次往返**并行**发起。
              */
             KafkaFuture<Map<String, ConsumerGroupDescription>> describeFuture =
                     admin.describeConsumerGroups(Collections.singleton(groupId)).all();
@@ -414,56 +494,68 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
                     admin.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata();
             ConsumerGroupDescription description = null;
             try {
-                description = describeFuture.get(operationTimeoutSeconds, TimeUnit.SECONDS).get(groupId);
+                description = describeFuture.get(boundedTimeout, TimeUnit.SECONDS).get(groupId);
             } catch (Exception describeFailure) {
                 description = null;
             }
             Map<TopicPartition, OffsetAndMetadata> committed = null;
             try {
-                committed = offsetsFuture.get(operationTimeoutSeconds, TimeUnit.SECONDS);
+                committed = offsetsFuture.get(boundedTimeout, TimeUnit.SECONDS);
             } catch (Exception offsetsFailure) {
                 committed = null;
             }
             if (description == null && (committed == null || committed.isEmpty())) {
                 return KafkaConsumerGroupPanelSnapshot.empty();
             }
-            // 分区→消费实例（活跃分配反查；组空闲/再平衡中无分配）
+            // 分区→消费实例 & 在线成员明细（保留 MemberDescription.host 客户端 IP 与 clientId）
             Map<TopicPartition, String> assignedConsumers = new LinkedHashMap<>();
+            List<KafkaConsumerGroupPanelSnapshot.MemberRow> memberRows = new ArrayList<>();
             if (description != null && description.members() != null) {
                 for (MemberDescription member : description.members()) {
-                    if (member == null || member.assignment() == null
-                            || member.assignment().topicPartitions() == null) {
+                    if (member == null) {
                         continue;
                     }
-                    String consumerId = member.consumerId() == null
-                            ? "?" : member.consumerId();
-                    for (TopicPartition partition : member.assignment().topicPartitions()) {
-                        assignedConsumers.put(partition, consumerId);
+                    String consumerId = member.consumerId() == null ? "?" : member.consumerId();
+                    String clientId = member.clientId() == null ? "" : member.clientId();
+                    String host = normalizeMemberHost(member.host());
+                    int assignedCount = 0;
+                    if (member.assignment() != null && member.assignment().topicPartitions() != null) {
+                        for (TopicPartition partition : member.assignment().topicPartitions()) {
+                            if (partition != null) {
+                                assignedConsumers.put(partition, consumerId);
+                                assignedCount++;
+                            }
+                        }
                     }
+                    memberRows.add(new KafkaConsumerGroupPanelSnapshot.MemberRow(
+                            clientId, host, consumerId, assignedCount));
                 }
             }
-            List<Map.Entry<TopicPartition, OffsetAndMetadata>> committedEntries =
-                    new ArrayList<>(committed == null
-                            ? Collections.<TopicPartition, OffsetAndMetadata>emptyMap().entrySet()
-                            : committed.entrySet());
-            committedEntries.sort((left, right) -> {
-                int byTopic = left.getKey().topic().compareTo(right.getKey().topic());
+            // 合并已提交分区与「已分配但尚未提交位点」的活跃分区，绝不遗漏新上线/首次消费分区
+            Set<TopicPartition> unionPartitions = new LinkedHashSet<>();
+            if (committed != null) {
+                unionPartitions.addAll(committed.keySet());
+            }
+            unionPartitions.addAll(assignedConsumers.keySet());
+            List<TopicPartition> sortedPartitions = new ArrayList<>(unionPartitions);
+            sortedPartitions.sort((left, right) -> {
+                int byTopic = left.topic().compareTo(right.topic());
                 return byTopic != 0 ? byTopic
-                        : Integer.compare(left.getKey().partition(), right.getKey().partition());
+                        : Integer.compare(left.partition(), right.partition());
             });
-            boolean truncated = committedEntries.size() > maxPartitions;
+            boolean truncated = sortedPartitions.size() > maxPartitions;
             if (truncated) {
-                committedEntries = committedEntries.subList(0, maxPartitions);
+                sortedPartitions = sortedPartitions.subList(0, maxPartitions);
             }
             Map<TopicPartition, Long> latest = new LinkedHashMap<>();
-            if (!committedEntries.isEmpty()) {
+            if (!sortedPartitions.isEmpty()) {
                 Map<TopicPartition, OffsetSpec> specs = new LinkedHashMap<>();
-                for (Map.Entry<TopicPartition, OffsetAndMetadata> entry : committedEntries) {
-                    specs.put(entry.getKey(), OffsetSpec.latest());
+                for (TopicPartition partition : sortedPartitions) {
+                    specs.put(partition, OffsetSpec.latest());
                 }
                 try {
                     admin.listOffsets(specs).all()
-                            .get(operationTimeoutSeconds, TimeUnit.SECONDS)
+                            .get(boundedTimeout, TimeUnit.SECONDS)
                             .forEach((partition, result) ->
                                     latest.put(partition, result.offset()));
                 } catch (Exception latestFailure) {
@@ -471,14 +563,15 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
                 }
             }
             List<KafkaConsumerGroupPanelSnapshot.PartitionRow> rows = new ArrayList<>();
-            for (Map.Entry<TopicPartition, OffsetAndMetadata> entry : committedEntries) {
-                TopicPartition partition = entry.getKey();
+            for (TopicPartition partition : sortedPartitions) {
+                OffsetAndMetadata committedMeta = committed == null ? null : committed.get(partition);
+                Long committedOffset = committedMeta == null ? null : Long.valueOf(committedMeta.offset());
                 Long end = latest.get(partition);
-                Long lag = end == null ? null
-                        : Math.max(0L, end - entry.getValue().offset());
+                Long lag = (end == null || committedOffset == null) ? null
+                        : Long.valueOf(Math.max(0L, end.longValue() - committedOffset.longValue()));
                 rows.add(new KafkaConsumerGroupPanelSnapshot.PartitionRow(
                         partition.topic(), partition.partition(),
-                        entry.getValue().offset(), end, lag,
+                        committedOffset, end, lag,
                         assignedConsumers.get(partition)));
             }
             return new KafkaConsumerGroupPanelSnapshot(
@@ -486,12 +579,20 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
                             ? null : description.state().toString(),
                     description == null || description.members() == null
                             ? 0 : description.members().size(),
-                    rows, truncated);
+                    rows, truncated, memberRows);
         } catch (Exception exception) {
             return KafkaConsumerGroupPanelSnapshot.empty();
         } finally {
             config.clear();
         }
+    }
+
+    private static String normalizeMemberHost(String host) {
+        if (host == null) {
+            return "";
+        }
+        String trimmed = host.trim();
+        return trimmed.startsWith("/") ? trimmed.substring(1) : trimmed;
     }
 
     /**
@@ -514,40 +615,169 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
         if (config == null) {
             return Collections.emptyMap();
         }
-        try (Admin admin = Admin.create(config)) {
+        try (Admin admin = openAdmin(config)) {
             // 单次 describeCluster 取三面（nodes/controllerId/clusterId 各一个 future）
-            org.apache.kafka.clients.admin.DescribeClusterResult cluster =
-                    admin.describeCluster();
-            Collection<?> nodes = cluster.nodes()
-                    .get(operationTimeoutSeconds, TimeUnit.SECONDS);
-            Map<String, String> result = new LinkedHashMap<>();
-            if (nodes != null) {
-                result.put("brokerCount", String.valueOf(nodes.size()));
-            }
-            try {
-                org.apache.kafka.common.Node controller = cluster.controller()
-                        .get(operationTimeoutSeconds, TimeUnit.SECONDS);
-                if (controller != null) {
-                    result.put("controllerId", String.valueOf(controller.id()));
-                }
-            } catch (Exception controllerFailure) {
-                // controller 面失败只缺该键（/controller 选举间隙可无 controller）
-            }
-            try {
-                String clusterId = cluster.clusterId()
-                        .get(operationTimeoutSeconds, TimeUnit.SECONDS);
-                if (clusterId != null && !clusterId.isEmpty()) {
-                    result.put("clusterId", clusterId);
-                }
-            } catch (Exception clusterIdFailure) {
-                // clusterId 面失败只缺该键（旧 broker 可不支持）
-            }
-            return result;
+            return readClusterDetails(admin, operationTimeoutSeconds);
         } catch (Exception exception) {
             return Collections.emptyMap();
         } finally {
             config.clear();
         }
+    }
+
+    /**
+     * 复用单个 {@link Admin} 会话并发获取实例面板所需的全部四面（cluster/topics/topicMetadata/groups），
+     * 消除 4x 串行 AdminClient 建连握手延迟，并接入 {@link InfrastructureCancelContext}。
+     */
+    @Override
+    public InstancePanelSnapshot describeInstancePanel(
+            String bootstrapServers,
+            String securityProtocol,
+            String saslMechanism,
+            String username,
+            char[] password,
+            int connectTimeoutSeconds,
+            int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
+        Properties config = buildConfig(bootstrapServers, securityProtocol, saslMechanism,
+                username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        if (config == null) {
+            return new InstancePanelSnapshot(
+                    Collections.<String>emptyList(),
+                    Collections.<String, KafkaTopicMetadata>emptyMap(),
+                    Collections.<String>emptyList(),
+                    Collections.<String, String>emptyMap());
+        }
+        int boundedTimeout = Math.max(1,
+                (int) Math.min(operationTimeoutSeconds,
+                        Math.max(1L, (InfrastructureCancelContext.remainingMillis() + 999L) / 1000L)));
+        try (final Admin admin = openAdmin(config);
+             InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.register(() -> {
+                 try {
+                     admin.close(java.time.Duration.ofMillis(100));
+                 } catch (Throwable closeIgnored) {
+                     // ignore cancel-time close failure
+                 }
+             })) {
+            // 三个独立的异步请求在同一 AdminClient 上并行发出
+            org.apache.kafka.clients.admin.DescribeClusterResult clusterFuture = admin.describeCluster();
+            org.apache.kafka.common.KafkaFuture<java.util.Set<String>> topicsFuture = admin.listTopics().names();
+            org.apache.kafka.common.KafkaFuture<Collection<ConsumerGroupListing>> groupsFuture =
+                    admin.listConsumerGroups().all();
+
+            List<String> topics = new ArrayList<>();
+            try {
+                Collection<String> names = topicsFuture.get(boundedTimeout, TimeUnit.SECONDS);
+                if (names != null) {
+                    topics.addAll(names);
+                    Collections.sort(topics);
+                }
+            } catch (Exception ignoredTopics) {
+                topics.clear();
+            }
+
+            Map<String, KafkaTopicMetadata> topicMetadata = new LinkedHashMap<>();
+            if (!topics.isEmpty()) {
+                try {
+                    Map<String, TopicDescription> descriptions = admin.describeTopics(topics)
+                            .allTopicNames().get(boundedTimeout, TimeUnit.SECONDS);
+                    if (descriptions != null) {
+                        for (Map.Entry<String, TopicDescription> entry : descriptions.entrySet()) {
+                            TopicDescription description = entry.getValue();
+                            if (description == null || description.partitions() == null
+                                    || description.partitions().isEmpty()) {
+                                continue;
+                            }
+                            TopicPartitionInfo first = description.partitions().get(0);
+                            int replicas = first == null || first.replicas() == null
+                                    ? 0 : first.replicas().size();
+                            topicMetadata.put(entry.getKey(),
+                                    new KafkaTopicMetadata(description.partitions().size(), replicas));
+                        }
+                    }
+                } catch (Exception ignoredMeta) {
+                    topicMetadata.clear();
+                }
+            }
+
+            List<String> groups = new ArrayList<>();
+            try {
+                Collection<ConsumerGroupListing> listings =
+                        groupsFuture.get(boundedTimeout, TimeUnit.SECONDS);
+                if (listings != null) {
+                    for (ConsumerGroupListing group : listings) {
+                        if (group != null && group.groupId() != null
+                                && !group.groupId().trim().isEmpty()) {
+                            groups.add(group.groupId());
+                        }
+                    }
+                    Collections.sort(groups);
+                }
+            } catch (Exception ignoredGroups) {
+                groups.clear();
+            }
+
+            Map<String, String> cluster = readClusterDetails(clusterFuture, boundedTimeout);
+            return new InstancePanelSnapshot(topics, topicMetadata, groups, cluster);
+        } catch (Exception exception) {
+            return new InstancePanelSnapshot(
+                    Collections.<String>emptyList(),
+                    Collections.<String, KafkaTopicMetadata>emptyMap(),
+                    Collections.<String>emptyList(),
+                    Collections.<String, String>emptyMap());
+        } finally {
+            config.clear();
+        }
+    }
+
+    /** 包私有测试 seam：允许单测验证单次调用仅创建一个 AdminClient。 */
+    interface AdminFactory {
+        Admin create(Properties config);
+    }
+
+    private AdminFactory adminFactory = Admin::create;
+
+    void setAdminFactory(AdminFactory factory) {
+        this.adminFactory = factory == null ? Admin::create : factory;
+    }
+
+    private Admin openAdmin(Properties config) {
+        return adminFactory.create(config);
+    }
+
+    private static Map<String, String> readClusterDetails(Admin admin, int timeoutSeconds) {
+        return readClusterDetails(admin.describeCluster(), timeoutSeconds);
+    }
+
+    private static Map<String, String> readClusterDetails(
+            org.apache.kafka.clients.admin.DescribeClusterResult cluster, int timeoutSeconds) {
+        Map<String, String> result = new LinkedHashMap<>();
+        try {
+            Collection<?> nodes = cluster.nodes().get(timeoutSeconds, TimeUnit.SECONDS);
+            if (nodes != null) {
+                result.put("brokerCount", String.valueOf(nodes.size()));
+            }
+        } catch (Exception ignored) {
+            return Collections.emptyMap();
+        }
+        try {
+            org.apache.kafka.common.Node controller = cluster.controller()
+                    .get(timeoutSeconds, TimeUnit.SECONDS);
+            if (controller != null) {
+                result.put("controllerId", String.valueOf(controller.id()));
+            }
+        } catch (Exception controllerFailure) {
+            // controller 面失败只缺该键（/controller 选举间隙可无 controller）
+        }
+        try {
+            String clusterId = cluster.clusterId().get(timeoutSeconds, TimeUnit.SECONDS);
+            if (clusterId != null && !clusterId.isEmpty()) {
+                result.put("clusterId", clusterId);
+            }
+        } catch (Exception clusterIdFailure) {
+            // clusterId 面失败只缺该键（旧 broker 可不支持）
+        }
+        return result;
     }
 
     /** 消费组是否与本 topic 关联（活跃分配或提交记录），命中返回行否则 null。 */

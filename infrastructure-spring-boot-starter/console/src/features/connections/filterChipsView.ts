@@ -109,7 +109,10 @@ export function suggestMenuItems(
 ): SuggestMenuItem[] {
   const active = new Set(chipsOfQuery(query).map((chip) => `${chip.field}:${chip.value}`));
   const items: SuggestMenuItem[] = [];
-  (suggests || []).forEach((suggest) => {
+  (Array.isArray(suggests) ? suggests : []).forEach((suggest) => {
+    if (!suggest) {
+      return;
+    }
     const field = SUGGEST_DIMENSION_TO_FIELD[suggest.dimension];
     const value = (suggest.value || '').trim();
     if (!field || !value || active.has(`${field}:${value}`)) {

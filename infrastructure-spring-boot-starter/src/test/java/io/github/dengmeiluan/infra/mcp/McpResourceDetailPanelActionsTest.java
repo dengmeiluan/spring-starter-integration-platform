@@ -116,13 +116,14 @@ class McpResourceDetailPanelActionsTest {
     }
 
     @Test
-    void tableMetadataRequiresStructureVariantId() {
-        McpException ex = assertThrows(McpException.class, () ->
-                invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
-                        args("resourceKey", "k1")));
-        assertEquals(-32602, ex.getCode(), "structureVariantId 必填（与 REST @RequestParam 同名同义）");
-        assertTrue(ex.getMessage().contains("structureVariantId"));
-        verify(resources, never()).tableMetadata(any(), any(), any(), any());
+    void tableMetadataAllowsOmittingStructureVariantIdAndDelegatesAutoResolve() {
+        InfrastructureTableMetadataVO vo = tableMetadata();
+        when(resources.tableMetadata(eq("k1"), org.mockito.ArgumentMatchers.isNull(), any(), any()))
+                .thenReturn(vo);
+        Object result = invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
+                args("resourceKey", "k1"));
+        assertSame(vo, result, "省略 structureVariantId 时应透传 null 交由服务端自动解析默认结构变体");
+        verify(resources).tableMetadata(eq("k1"), org.mockito.ArgumentMatchers.isNull(), any(), any());
     }
 
     @Test

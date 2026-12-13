@@ -122,6 +122,7 @@ public final class ReadOnlyProbeTests {
 
             assertEquals(RedisKeyProbeOutcome.FOUND, result.getOutcome());
             assertEquals(1, inspector.calls, "生产只读探针必须真的走到网络边界");
+            assertFalse(inspector.readValueSeen, "生产环境必须下推 readValue=false，探针层不得发取值命令");
             assertEquals("string", result.getType());
             assertEquals(Long.valueOf(120L), result.getTtlSeconds());
             // 回执必须自述口径，避免调用方误以为拿到了生产数据内容。
@@ -131,6 +132,112 @@ public final class ReadOnlyProbeTests {
                             || result.getMessage().contains("取值查询只在测试域")),
                     "生产回执必须写明不返回值内容，实际：" + result.getMessage());
             assertNull(result.getValue(), "生产环境不得回传值内容");
+            assertNull(result.getCardinality(), "生产环境不得回传集合基数");
+        }
+
+        @Test
+        void nonWhitelistEnvironmentsAllowReadOnlyProbeAndNeverReadValue() {
+            for (String env : new String[]{"intl-prd", "spider", "qa2", "uat2", "staging", "pre", "gray"}) {
+                RecordingInspector inspector = new RecordingInspector(
+                        RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND)
+                                .type("string").ttlSeconds(60L)
+                                .value("should-never-leak", false)
+                                .cardinality(42L)
+                                .build());
+                InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                        cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                        resolver(connection("secret")),
+                        metadata(env), properties(), inspector);
+
+                RedisKeyProbeResult result = service.probe("connection-redis", "k:" + env);
+
+                assertEquals(RedisKeyProbeOutcome.FOUND, result.getOutcome(),
+                        env + " 应允许只读元数据探测");
+                assertEquals(1, inspector.calls, env + " 应调用只读探针");
+                assertFalse(inspector.readValueSeen,
+                        env + " 不属于白名单测试域，必须下推 readValue=false");
+                assertNull(result.getValue(), env + " 不得回传值内容");
+                assertNull(result.getCardinality(), env + " 不得回传测试域基数");
+            }
+        }
+
+        @Test
+        void testEnvironmentPassesReadValueTrueAndKeepsValueAndCardinality() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND)
+                            .type("hash").ttlSeconds(90L).cardinality(17L).build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata("qa"), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "cart:1");
+
+            assertEquals(RedisKeyProbeOutcome.FOUND, result.getOutcome());
+            assertTrue(inspector.readValueSeen, "测试域（qa）应允许 readValue=true");
+            assertEquals(Long.valueOf(17L), result.getCardinality());
+            assertEquals(Long.valueOf(17L), result.toVO().getCardinality());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void lettuceProbeNeverIssuesGetWhenReadValueFalseAndReadsCardinalityInTest() {
+            io.lettuce.core.api.sync.RedisCommands<String, String> prodCmd =
+                    mock(io.lettuce.core.api.sync.RedisCommands.class);
+            when(prodCmd.exists("prod:k")).thenReturn(1L);
+            when(prodCmd.type("prod:k")).thenReturn("string");
+            when(prodCmd.pttl("prod:k")).thenReturn(120_000L);
+            when(prodCmd.strlen("prod:k")).thenReturn(16L);
+
+            RedisKeyInspection prodResult = InfrastructureLettuceRedisReadOnlyProbe
+                    .inspectCommands(prodCmd, "prod:k", false);
+
+            assertEquals(RedisKeyProbeOutcome.FOUND, prodResult.getOutcome());
+            assertEquals("string", prodResult.getType());
+            assertEquals(Long.valueOf(120L), prodResult.getTtlSeconds());
+            assertNull(prodResult.getValue(), "readValue=false 时严禁返回值");
+            assertNull(prodResult.getCardinality());
+            verify(prodCmd, never()).get(any());
+
+            io.lettuce.core.api.sync.RedisCommands<String, String> testStrCmd =
+                    mock(io.lettuce.core.api.sync.RedisCommands.class);
+            when(testStrCmd.exists("qa:k")).thenReturn(1L);
+            when(testStrCmd.type("qa:k")).thenReturn("string");
+            when(testStrCmd.pttl("qa:k")).thenReturn(30_500L);
+            when(testStrCmd.get("qa:k")).thenReturn("{\"password\":\"topsecret\",\"ok\":true}");
+
+            RedisKeyInspection testStr = InfrastructureLettuceRedisReadOnlyProbe
+                    .inspectCommands(testStrCmd, "qa:k", true);
+
+            assertEquals(RedisKeyProbeOutcome.FOUND, testStr.getOutcome());
+            assertEquals(Long.valueOf(31L), testStr.getTtlSeconds());
+            assertNotNull(testStr.getValue());
+            assertFalse(testStr.getValue().contains("topsecret"), "测试域返回值也必须经 RedisValueMasker 打码");
+
+            io.lettuce.core.api.sync.RedisCommands<String, String> hashCmd =
+                    mock(io.lettuce.core.api.sync.RedisCommands.class);
+            when(hashCmd.exists("qa:h")).thenReturn(1L);
+            when(hashCmd.type("qa:h")).thenReturn("hash");
+            when(hashCmd.pttl("qa:h")).thenReturn(-1L);
+            when(hashCmd.hlen("qa:h")).thenReturn(9L);
+
+            RedisKeyInspection hashRes = InfrastructureLettuceRedisReadOnlyProbe
+                    .inspectCommands(hashCmd, "qa:h", true);
+            assertEquals(Long.valueOf(9L), hashRes.getCardinality());
+            assertNull(hashRes.getValue());
+            verify(hashCmd, never()).get(any());
+
+            // 生产 hash 不调 HLEN
+            io.lettuce.core.api.sync.RedisCommands<String, String> prodHashCmd =
+                    mock(io.lettuce.core.api.sync.RedisCommands.class);
+            when(prodHashCmd.exists("prod:h")).thenReturn(1L);
+            when(prodHashCmd.type("prod:h")).thenReturn("hash");
+            when(prodHashCmd.pttl("prod:h")).thenReturn(-1L);
+            RedisKeyInspection prodHash = InfrastructureLettuceRedisReadOnlyProbe
+                    .inspectCommands(prodHashCmd, "prod:h", false);
+            assertNull(prodHash.getCardinality());
+            verify(prodHashCmd, never()).hlen(any());
+            verify(prodHashCmd, never()).get(any());
         }
 
         @Test
@@ -289,6 +396,7 @@ public final class ReadOnlyProbeTests {
             private int port;
             private int database;
             private String key;
+            private boolean readValueSeen;
             private String passwordSeen;
             private char[] passwordReference;
 
@@ -301,11 +409,22 @@ public final class ReadOnlyProbeTests {
                     String host, int port, int database, boolean ssl,
                     String username, char[] password, String key,
                     int connectTimeoutSeconds, int operationTimeoutSeconds) {
+                return inspect(host, port, database, ssl, username, password, key,
+                        false, connectTimeoutSeconds, operationTimeoutSeconds);
+            }
+
+            @Override
+            public RedisKeyInspection inspect(
+                    String host, int port, int database, boolean ssl,
+                    String username, char[] password, String key,
+                    boolean readValue,
+                    int connectTimeoutSeconds, int operationTimeoutSeconds) {
                 calls++;
                 this.host = host;
                 this.port = port;
                 this.database = database;
                 this.key = key;
+                this.readValueSeen = readValue;
                 this.passwordSeen = new String(password);
                 this.passwordReference = password;
                 return outcome;

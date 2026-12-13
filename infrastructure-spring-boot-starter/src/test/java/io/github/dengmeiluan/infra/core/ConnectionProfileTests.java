@@ -67,6 +67,7 @@ public final class ConnectionProfileTests {
 
         @Test
         void grantsTestReadWriteActionsOnlyFromBackendSecretCapabilities() {
+            // 2026-12-08 安全收口（2.0.446 仅生产隔离）：测试环境恢复正常研发自助读写能力
             ResolvedInfrastructureConnection resolved = connection(
                     "MYSQL", "READ_WRITE_PREFIX", SecretState.AVAILABLE);
             InfrastructureSecretCapabilities secretCapabilities = InfrastructureSecretCapabilities.of(
@@ -79,6 +80,7 @@ public final class ConnectionProfileTests {
             assertEquals("DATABASE", capabilities.getArchitectureType());
             assertEquals("READ_WRITE", capabilities.getAccessMode());
             assertEquals("NOT_VERIFIED", capabilities.getConnectivityStatus());
+            assertEquals("TEST_READ_WRITE", capabilities.getCredentialHandoffProfile());
             assertNull(capabilities.getReasonCode());
             assertTrue(capabilities.getAllowedActions().contains("REVEAL_SECRET"));
             assertTrue(capabilities.getAllowedActions().contains("COPY_CONNECTION"));
@@ -189,6 +191,7 @@ public final class ConnectionProfileTests {
 
         @Test
         void missingSecretCapabilityFailsClosedEvenWhenProductLooksWritable() {
+            // 测试域无后端凭据能力时降级为 METADATA_ONLY / NONE / CREDENTIAL_CAPABILITY_NOT_AVAILABLE
             ResolvedInfrastructureConnection resolved = connection(
                     "REDIS", null, SecretState.AVAILABLE);
 
@@ -196,7 +199,8 @@ public final class ConnectionProfileTests {
                     resolved, metadata("dev", null), InfrastructureSecretCapabilities.empty());
 
             assertEquals("CACHE", capabilities.getArchitectureType());
-            assertEquals("RESTRICTED", capabilities.getAccessMode());
+            assertEquals("METADATA_ONLY", capabilities.getAccessMode());
+            assertEquals("NONE", capabilities.getCredentialHandoffProfile());
             assertEquals("CREDENTIAL_CAPABILITY_NOT_AVAILABLE", capabilities.getReasonCode());
             assertFalse(capabilities.getAllowedActions().contains("REVEAL_SECRET"));
             assertFalse(capabilities.getAllowedActions().contains("EXPORT_CREDENTIALS"));
@@ -275,7 +279,7 @@ public final class ConnectionProfileTests {
                 assertTrue(capabilities.getAllowedActions().contains("VERIFY_CONNECTION"), product);
             });
 
-            // 只剩 DINGTALK：webhook 验证会真的发消息（有副作用），不能自动验证。
+            // 只剩 DINGTALK：webhook 验证会真的发消息（有副作用），不能自动验证；测试域恢复可读但维持 VERIFICATION_NOT_APPLICABLE。
             Map<String, String> nonVerifiable = new LinkedHashMap<>();
             nonVerifiable.put("DINGTALK", "INTEGRATION");
             nonVerifiable.forEach((product, architecture) -> {
@@ -286,8 +290,17 @@ public final class ConnectionProfileTests {
                                 Collections.singletonList("password"),
                                 Collections.singletonList("CLIENT_PROPERTIES")));
                 assertEquals(architecture, capabilities.getArchitectureType());
+                assertEquals("READ_WRITE", capabilities.getAccessMode());
+                assertEquals("TEST_READ_WRITE", capabilities.getCredentialHandoffProfile());
                 assertFalse(capabilities.getAllowedActions().contains("VERIFY_CONNECTION"), product);
                 assertEquals("VERIFICATION_NOT_APPLICABLE", capabilities.getReasonCode());
+
+                InfrastructureConnectionCapabilities missingSecret = classifier.classify(
+                        connection(product, "TOKEN", SecretState.MISSING),
+                        metadata("qa", null),
+                        InfrastructureSecretCapabilities.empty());
+                assertFalse(missingSecret.getAllowedActions().contains("VERIFY_CONNECTION"), product);
+                assertEquals("VERIFICATION_NOT_APPLICABLE", missingSecret.getReasonCode());
             });
         }
 
@@ -348,6 +361,8 @@ public final class ConnectionProfileTests {
 
         @Test
         void testDomainHandoffProfileFollowsCredentialMode() {
+            // 2026-12-08（2.0.446 仅生产隔离）：测试域恢复 TEST_READ_WRITE 与 TEST_READ_ONLY；
+            // 若 READ_ONLY_PREFIX 在测试域实证为 PROVEN_READ_WRITE，则如实归类 TEST_READ_WRITE。
             InfrastructureSecretCapabilities secretCapabilities = InfrastructureSecretCapabilities.of(
                     Collections.singletonList("password"),
                     Collections.singletonList("READ_WRITE_PROPERTIES"));
@@ -356,13 +371,43 @@ public final class ConnectionProfileTests {
                     connection("MYSQL", "READ_WRITE_PREFIX", SecretState.AVAILABLE),
                     metadata("uat", null), secretCapabilities,
                     PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"));
+            assertEquals("READ_WRITE", readWrite.getAccessMode());
             assertEquals("TEST_READ_WRITE", readWrite.getCredentialHandoffProfile());
 
             InfrastructureConnectionCapabilities readOnly = classifier.classify(
                     connection("MYSQL", "READ_ONLY_PREFIX", SecretState.AVAILABLE),
                     metadata("qa", null), secretCapabilities,
                     PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"));
+            assertEquals("READ_ONLY", readOnly.getAccessMode());
             assertEquals("TEST_READ_ONLY", readOnly.getCredentialHandoffProfile());
+
+            InfrastructureConnectionCapabilities qaRoProvenRw = classifier.classify(
+                    connection("MYSQL", "READ_ONLY_PREFIX", SecretState.AVAILABLE),
+                    metadata("qa", null), secretCapabilities,
+                    PermissionProofFact.provenReadWrite(
+                            Collections.singletonList("WRITE_ALLOWED"),
+                            Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600)));
+            assertEquals("READ_WRITE", qaRoProvenRw.getAccessMode());
+            assertEquals("TEST_READ_WRITE", qaRoProvenRw.getCredentialHandoffProfile());
+        }
+
+        @Test
+        void unknownOrBlankEnvironmentFailsClosedAsProduction() {
+            InfrastructureSecretCapabilities secretCapabilities = InfrastructureSecretCapabilities.of(
+                    Collections.singletonList("password"),
+                    Collections.singletonList("READ_WRITE_PROPERTIES"));
+            for (String env : Arrays.asList(null, "", "   ", "unknown", "staging")) {
+                InfrastructureConnectionCapabilities capabilities = classifier.classify(
+                        connection("MYSQL", "READ_WRITE_PREFIX", SecretState.AVAILABLE),
+                        metadata(env, null), secretCapabilities,
+                        PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"));
+                assertEquals("RESTRICTED", capabilities.getAccessMode(), "env=" + env);
+                assertEquals("BLOCKED", capabilities.getCredentialHandoffProfile(), "env=" + env);
+                assertEquals("PRODUCTION_SECRET_BLOCKED", capabilities.getReasonCode(), "env=" + env);
+                assertFalse(capabilities.getAllowedActions().contains("REVEAL_SECRET"), "env=" + env);
+                assertFalse(capabilities.getAllowedActions().contains("COPY_CONNECTION"), "env=" + env);
+                assertFalse(capabilities.getAllowedActions().contains("EXPORT_CREDENTIALS"), "env=" + env);
+            }
         }
 
         @Test
@@ -424,6 +469,7 @@ public final class ConnectionProfileTests {
                     connection("MYSQL", "READ_WRITE_PREFIX", SecretState.AVAILABLE),
                     metadata("qa", null), InfrastructureSecretCapabilities.empty(),
                     PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"));
+            assertEquals("METADATA_ONLY", noCapability.getAccessMode());
             assertEquals("NONE", noCapability.getCredentialHandoffProfile());
 
             InfrastructureConnectionCapabilities metadataFailure = classifier.classify(
@@ -578,74 +624,157 @@ public final class ConnectionProfileTests {
 
         @Test
         void nonProductionAllowlistedSourcesReceiveOnlyReviewedProductCapabilities() {
+            // 2026-12-08（2.0.446 仅生产隔离 · Fail-Closed）：
+            // 1) 传入测试环境（dev/qa/uat）的 4 参 capabilitiesFor 恢复白名单源的已评审凭据能力；
+            // 2) 未传环境（1 参/3 参）或传 prod/null/空/未知环境一律按生产域 Fail-Closed，
+            //    仅放行非 PROVEN_READ_WRITE 的 READ_ONLY_PREFIX 或新鲜 PROVEN_OBSERVE_ONLY 数据库。
             InfrastructureSecretAccessPolicy accessPolicy = new InfrastructureSecretAccessPolicy(policy);
+            Instant now = Instant.parse("2026-07-31T08:00:00Z");
+            PermissionProofFact freshObserveOnly = PermissionProofFact.provenObserveOnly(
+                    Arrays.asList("SELECT_ALLOWED", "WRITE_DENIED"),
+                    now.minusSeconds(60), now.plusSeconds(3600));
 
-            assertCapabilities(accessPolicy, standardResolved(
-                            "MYSQL",
-                            values("password", "synthetic-secret", "unreviewed", "blocked"),
-                            values("CONNECTION_URL", "synthetic-copy", "PASSWORD", "synthetic-copy",
-                                    "USERNAME_PASSWORD", "synthetic-copy",
-                                    "READ_WRITE_PROPERTIES", "synthetic-copy",
-                                    "UNREVIEWED", "blocked")),
-                    Arrays.asList("password"),
+            ResolvedInfrastructureConnection uatMysql = standardResolved(
+                    "MYSQL",
+                    values("password", "synthetic-secret", "unreviewed", "blocked"),
+                    values("CONNECTION_URL", "synthetic-copy", "PASSWORD", "synthetic-copy",
+                            "USERNAME_PASSWORD", "synthetic-copy",
+                            "READ_WRITE_PROPERTIES", "synthetic-copy",
+                            "UNREVIEWED", "blocked"));
+            // 测试域 4 参：恢复全量已评审产品能力
+            assertCapabilitiesForEnv(accessPolicy, uatMysql, "uat", now,
+                    Collections.singletonList("password"),
                     Arrays.asList("CONNECTION_URL", "PASSWORD", "USERNAME_PASSWORD",
                             "READ_WRITE_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "REDIS", values("password", "synthetic-secret"),
+            // 无环境（1 参 / 3 参）与未知/生产环境：Fail-Closed 拦截
+            assertCapabilities(accessPolicy, uatMysql,
+                    Collections.emptyList(), Collections.emptyList());
+            for (String failClosedEnv : Arrays.asList(null, "", "unknown", "prod")) {
+                assertCapabilitiesForEnv(accessPolicy, uatMysql, failClosedEnv, now,
+                        Collections.emptyList(), Collections.emptyList());
+            }
+            InfrastructureSecretCapabilities observeDbCapabilities = accessPolicy.capabilitiesFor(
+                    uatMysql, freshObserveOnly, "prod", now);
+            assertEquals(Collections.singletonList("password"),
+                    observeDbCapabilities.getAllowedRevealFields());
+            assertEquals(Arrays.asList("CONNECTION_URL", "PASSWORD", "USERNAME_PASSWORD"),
+                    observeDbCapabilities.getAllowedCopyFormats());
+
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("REDIS", values("password", "synthetic-secret"),
                             values("PASSWORD", "synthetic-copy", "CONNECTION_URL", "synthetic-copy")),
-                    Arrays.asList("password"), Arrays.asList("PASSWORD", "CONNECTION_URL"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "ELASTICSEARCH",
+                    "uat", now,
+                    Collections.singletonList("password"),
+                    Arrays.asList("PASSWORD", "CONNECTION_URL"));
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("ELASTICSEARCH",
                             values("password", "synthetic-secret", "apiKey", "synthetic-api-key"),
                             values("PASSWORD", "synthetic-copy", "API_KEY", "synthetic-copy",
                                     "CONNECTION_PROPERTIES", "synthetic-copy")),
+                    "qa", now,
                     Arrays.asList("password", "apiKey"),
                     Arrays.asList("PASSWORD", "API_KEY", "CONNECTION_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "KAFKA", values("password", "synthetic-secret"),
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("KAFKA", values("password", "synthetic-secret"),
                             values("SASL_PASSWORD", "synthetic-copy", "CLIENT_PROPERTIES", "synthetic-copy")),
-                    Arrays.asList("password"), Arrays.asList("SASL_PASSWORD", "CLIENT_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "ROCKETMQ",
+                    "dev", now,
+                    Collections.singletonList("password"),
+                    Arrays.asList("SASL_PASSWORD", "CLIENT_PROPERTIES"));
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("ROCKETMQ",
                             values("secretKey", "synthetic-secret", "token", "synthetic-token"),
                             values("SECRET_KEY", "synthetic-copy", "CLIENT_PROPERTIES", "synthetic-copy")),
+                    "qa", now,
                     Arrays.asList("secretKey", "token"),
                     Arrays.asList("SECRET_KEY", "CLIENT_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "RABBITMQ", values("password", "synthetic-secret"),
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("RABBITMQ", values("password", "synthetic-secret"),
                             values("CONNECTION_PROPERTIES", "synthetic-copy")),
+                    "qa", now,
                     Collections.singletonList("password"),
                     Collections.singletonList("CONNECTION_PROPERTIES"));
-            for (String product : Arrays.asList(
-                    "ORACLE", "SQLSERVER", "CANAL", "KETTLEPACK")) {
-                assertCapabilities(accessPolicy, standardResolved(
-                                product,
+            for (String product : Arrays.asList("ORACLE", "SQLSERVER", "CANAL", "KETTLEPACK")) {
+                assertCapabilitiesForEnv(accessPolicy,
+                        standardResolved(product,
                                 values("password", "synthetic-secret"),
                                 values("CONNECTION_PROPERTIES", "synthetic-copy")),
+                        "qa", now,
                         Collections.singletonList("password"),
                         Collections.singletonList("CONNECTION_PROPERTIES"));
             }
-            assertCapabilities(accessPolicy, standardResolved(
-                            "MILVUS",
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("MILVUS",
                             values("ro_passwd", "synthetic-ro-secret",
                                     "rw_passwd", "synthetic-rw-secret"),
                             values("READ_ONLY_PROPERTIES", "synthetic-ro-copy",
                                     "READ_WRITE_PROPERTIES", "synthetic-rw-copy")),
+                    "uat", now,
                     Arrays.asList("ro_passwd", "rw_passwd"),
                     Arrays.asList("READ_ONLY_PROPERTIES", "READ_WRITE_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "OSS", values("secretKey", "synthetic-secret"),
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("OSS", values("secretKey", "synthetic-secret"),
                             values("CLIENT_PROPERTIES", "synthetic-copy")),
+                    "uat", now,
                     Collections.singletonList("secretKey"),
                     Collections.singletonList("CLIENT_PROPERTIES"));
-            assertCapabilities(accessPolicy, standardResolved(
-                            "DINGTALK",
+            assertCapabilitiesForEnv(accessPolicy,
+                    standardResolved("DINGTALK",
                             values("accessToken", "synthetic-primary-token",
                                     "syncWarnAccessToken", "synthetic-sync-token",
                                     "updateWarnAccessToken", "synthetic-update-token"),
                             values("CLIENT_PROPERTIES", "synthetic-copy")),
+                    "uat", now,
                     Arrays.asList("accessToken", "syncWarnAccessToken", "updateWarnAccessToken"),
                     Collections.singletonList("CLIENT_PROPERTIES"));
+
+            // 生产域/无环境：单账号中间件一律返回空（即使传入 freshObserveOnly）
+            for (ResolvedInfrastructureConnection middleware : Arrays.asList(
+                    standardResolved("REDIS", values("password", "synthetic-secret"),
+                            values("PASSWORD", "synthetic-copy", "CONNECTION_URL", "synthetic-copy")),
+                    standardResolved("ELASTICSEARCH",
+                            values("password", "synthetic-secret", "apiKey", "synthetic-api-key"),
+                            values("PASSWORD", "synthetic-copy", "API_KEY", "synthetic-copy",
+                                    "CONNECTION_PROPERTIES", "synthetic-copy")),
+                    standardResolved("KAFKA", values("password", "synthetic-secret"),
+                            values("SASL_PASSWORD", "synthetic-copy", "CLIENT_PROPERTIES", "synthetic-copy")),
+                    standardResolved("ROCKETMQ",
+                            values("secretKey", "synthetic-secret", "token", "synthetic-token"),
+                            values("SECRET_KEY", "synthetic-copy", "CLIENT_PROPERTIES", "synthetic-copy")),
+                    standardResolved("RABBITMQ", values("password", "synthetic-secret"),
+                            values("CONNECTION_PROPERTIES", "synthetic-copy")),
+                    standardResolved("CANAL", values("password", "synthetic-secret"),
+                            values("CONNECTION_PROPERTIES", "synthetic-copy")),
+                    standardResolved("KETTLEPACK", values("password", "synthetic-secret"),
+                            values("CONNECTION_PROPERTIES", "synthetic-copy")),
+                    standardResolved("OSS", values("secretKey", "synthetic-secret"),
+                            values("CLIENT_PROPERTIES", "synthetic-copy")),
+                    standardResolved("DINGTALK",
+                            values("accessToken", "synthetic-primary-token",
+                                    "syncWarnAccessToken", "synthetic-sync-token",
+                                    "updateWarnAccessToken", "synthetic-update-token"),
+                            values("CLIENT_PROPERTIES", "synthetic-copy")))) {
+                assertCapabilities(accessPolicy, middleware,
+                        Collections.emptyList(), Collections.emptyList());
+                InfrastructureSecretCapabilities evenWithObserveProof =
+                        accessPolicy.capabilitiesFor(middleware, freshObserveOnly, "prod", now);
+                assertTrue(evenWithObserveProof.getAllowedRevealFields().isEmpty(),
+                        middleware.getProductType());
+                assertTrue(evenWithObserveProof.getAllowedCopyFormats().isEmpty(),
+                        middleware.getProductType());
+            }
+
+            ResolvedInfrastructureConnection milvusReadOnly = new ResolvedInfrastructureConnection(
+                    source("uat2-config-nacos", "uat", "MILVUS"),
+                    "synthetic", "milvus.test:19530", "synthetic-user",
+                    SecretState.AVAILABLE, "SUCCESS", null,
+                    Collections.singletonMap("credentialMode", "READ_ONLY_PREFIX"),
+                    values("ro_passwd", "synthetic-ro-secret",
+                            "rw_passwd", "synthetic-rw-secret"),
+                    values("READ_ONLY_PROPERTIES", "synthetic-ro-copy",
+                            "READ_WRITE_PROPERTIES", "synthetic-rw-copy"));
+            assertCapabilities(accessPolicy, milvusReadOnly,
+                    Collections.singletonList("ro_passwd"),
+                    Collections.singletonList("READ_ONLY_PROPERTIES"));
         }
 
         @Test
@@ -664,17 +793,34 @@ public final class ConnectionProfileTests {
 
         @Test
         void handoffGuardPassesNonProductionDomainWithoutProof() {
+            // 2026-12-08（2.0.446 仅生产隔离 · Fail-Closed）：
+            // TEST 域恢复免证明直放；PROD 及 null/空/未知域一律按生产 Fail-Closed 拦截可写凭据。
             InfrastructureSecretAccessPolicy accessPolicy = new InfrastructureSecretAccessPolicy(policy);
-            ResolvedInfrastructureConnection resolved = standardResolved(
+            ResolvedInfrastructureConnection writable = standardResolved(
                     source("uat2-config-nacos", "uat"), "MYSQL");
             Instant now = Instant.parse("2026-07-31T08:00:00Z");
 
+            assertDoesNotThrow(() -> accessPolicy.requireHandoffAllowed(writable, null, "TEST", now));
             assertDoesNotThrow(() -> accessPolicy.requireHandoffAllowed(
-                    resolved, null, "TEST", now));
-            assertDoesNotThrow(() -> accessPolicy.requireHandoffAllowed(
-                    resolved,
+                    writable,
                     PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"),
                     "TEST", now));
+            assertDoesNotThrow(() -> accessPolicy.requireHandoffAllowed(
+                    writable,
+                    PermissionProofFact.provenReadWrite(
+                            Arrays.asList("SELECT_ALLOWED", "WRITE_ALLOWED"),
+                            now.minusSeconds(60), now.plusSeconds(3600)),
+                    "TEST", now));
+
+            // null / 空 / 未知域 Fail-Closed 拦截
+            for (String failClosedDomain : Arrays.asList(null, "", "UNKNOWN", "PROD")) {
+                WritableSecretAccessDeniedException denied = assertThrows(
+                        WritableSecretAccessDeniedException.class,
+                        () -> accessPolicy.requireHandoffAllowed(writable, null, failClosedDomain, now),
+                        "domain=" + failClosedDomain);
+                assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                        denied.getErrorCode());
+            }
         }
 
         @Test
@@ -711,11 +857,16 @@ public final class ConnectionProfileTests {
                     PermissionProofFact.unverifiable("PRODUCT_PROOF_UNSUPPORTED"),
                     expired,
                     readWrite)) {
-                BizException exception = assertThrows(BizException.class,
+                // 2026-12-08 安全收口（W2）：统一抛出 WritableSecretAccessDeniedException
+                WritableSecretAccessDeniedException exception = assertThrows(
+                        WritableSecretAccessDeniedException.class,
                         () -> accessPolicy.requireHandoffAllowed(
                                 resolved, proof, "PROD", now),
                         String.valueOf(proof));
-                assertEquals("生产凭据交付需要有效的只读权限证明", exception.getMessage());
+                assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                        exception.getErrorCode());
+                assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                        exception.getMessage());
                 assertFalse(exception.getMessage().contains("synthetic"));
             }
         }
@@ -750,18 +901,27 @@ public final class ConnectionProfileTests {
                     Arrays.asList("SELECT_ALLOWED", "WRITE_ALLOWED"),
                     now.minusSeconds(600), now.plusSeconds(3600));
 
-            BizException exception = assertThrows(BizException.class,
+            // 2026-12-08 安全收口（W2）：PROVEN_READ_WRITE 统一抛出 WritableSecretAccessDeniedException
+            WritableSecretAccessDeniedException exception = assertThrows(
+                    WritableSecretAccessDeniedException.class,
                     () -> accessPolicy.requireHandoffAllowed(resolved, readWrite, "PROD", now));
-            assertEquals("生产凭据交付需要有效的只读权限证明", exception.getMessage());
+            assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                    exception.getErrorCode());
+            assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                    exception.getMessage());
 
             // 可疑点 2 收口（2026-09-05）：过期 RW 证明由 currentProof 粘滞返回原状态
             // （不再降级 UNPROVEN），到闸门这里同样拒绝——写权限证据不因 TTL 过期蒸发。
             PermissionProofFact expiredReadWrite = PermissionProofFact.provenReadWrite(
                     Arrays.asList("SELECT_ALLOWED", "WRITE_ALLOWED"),
                     now.minusSeconds(7200), now.minusSeconds(60));
-            BizException expiredException = assertThrows(BizException.class,
+            WritableSecretAccessDeniedException expiredException = assertThrows(
+                    WritableSecretAccessDeniedException.class,
                     () -> accessPolicy.requireHandoffAllowed(resolved, expiredReadWrite, "PROD", now));
-            assertEquals("生产凭据交付需要有效的只读权限证明", expiredException.getMessage());
+            assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                    expiredException.getErrorCode());
+            assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                    expiredException.getMessage());
         }
 
         @Test
@@ -842,6 +1002,20 @@ public final class ConnectionProfileTests {
             InfrastructureSecretCapabilities capabilities = accessPolicy.capabilitiesFor(resolved);
             assertEquals(revealFields, capabilities.getAllowedRevealFields());
             assertEquals(copyFormats, capabilities.getAllowedCopyFormats());
+        }
+
+        private void assertCapabilitiesForEnv(InfrastructureSecretAccessPolicy accessPolicy,
+                                              ResolvedInfrastructureConnection resolved,
+                                              String environment,
+                                              Instant now,
+                                              java.util.List<String> revealFields,
+                                              java.util.List<String> copyFormats) {
+            InfrastructureSecretCapabilities capabilities =
+                    accessPolicy.capabilitiesFor(resolved, null, environment, now);
+            assertEquals(revealFields, capabilities.getAllowedRevealFields(),
+                    resolved.getProductType() + "/" + environment);
+            assertEquals(copyFormats, capabilities.getAllowedCopyFormats(),
+                    resolved.getProductType() + "/" + environment);
         }
 
         private Map<String, String> values(String... entries) {

@@ -484,12 +484,29 @@ export function labelOfFrom(from: ConnectionNavFrom): string {
 export function goResourceLocatorFromConfigCenter(
   dataId: string,
   navigate: (path: string) => void,
+  options?: { openKey?: string; env?: string },
 ): void {
   const keyword = (dataId ?? '').trim();
-  const url = buildResourceLocatorUrl(
+  const baseUrl = buildResourceLocatorUrl(
     keyword ? { keyword } : {},
     { path: CONFIG_CENTER_PATH, label: '服务配置' },
   );
+  const openKey = (options?.openKey ?? '').trim();
+  const envRaw = (options?.env ?? '').trim();
+  const env = envRaw ? catalogEnvironmentOf(envRaw) : '';
+  let url = baseUrl;
+  if (openKey || env) {
+    const [pathPart, queryPart = ''] = baseUrl.split('?');
+    const params = new URLSearchParams(queryPart);
+    if (openKey) {
+      params.set('openKey', openKey);
+    }
+    if (env) {
+      params.set('env', env);
+    }
+    const nextQuery = params.toString();
+    url = nextQuery ? `${pathPart}?${nextQuery}` : pathPart;
+  }
   // RESOURCE_LOCATOR_PATH 原本就在 postCrossModuleNavToHost 白名单内
   postCrossModuleNavToHost(url);
   navigate(url);

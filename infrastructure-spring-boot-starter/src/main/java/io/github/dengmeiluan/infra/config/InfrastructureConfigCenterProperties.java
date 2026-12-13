@@ -47,6 +47,18 @@ public class InfrastructureConfigCenterProperties {
     private int maxContentChars = 512 * 1024;
 
     /**
+     * 全环境（dev / qa / uat / prod 等所有命名空间）读配置原文、对比、历史原文、搜索与 MCP 资源时，
+     * 是否对密钥类键与 URL 内嵌凭据统一脱敏（默认 **false**，仅生产命名空间经
+     * {@link #maskProductionSecrets} 默认脱敏）。
+     *
+     * <p>默认仅对生产命名空间脱敏，{@code qa}/{@code uat} 保持原文可见与正常编辑/发布/回滚/删除；
+     * 当部署显式开启 {@code maskAllSecrets = true} 时，任何含脱敏凭据的配置文件在控制台与 MCP 面
+     * 均自动进入只读保护（{@code MASKED_CONFIG_WRITE_FORBIDDEN}），防止使用打码占位 {@code ******}
+     * 覆盖真实凭据或误删凭据文件；不含密钥的普通非生产配置保持可编辑、可回滚、可删除。
+     */
+    private boolean maskAllSecrets = false;
+
+    /**
      * 生产命名空间读配置原文时是否对账号/密钥类键脱敏（默认 **true**）。
      *
      * <p>配置中心是「原文、不过滤」的只读视图，但生产配置里有 DB 口令、AK/SK 等凭据；

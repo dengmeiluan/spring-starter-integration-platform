@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.aliyun;
 
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,10 +22,13 @@ public final class AliyunOpenApiHttpClient {
     private static final int READ_TIMEOUT_MS = 8000;
 
     public String get(String url, Map<String, String> headers) throws IOException {
+        InfrastructureCancelContext.checkCancelled();
+        int connectTimeout = InfrastructureCancelContext.boundTimeoutMillis(CONNECT_TIMEOUT_MS);
+        int readTimeout = InfrastructureCancelContext.boundTimeoutMillis(READ_TIMEOUT_MS);
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            connection.setReadTimeout(READ_TIMEOUT_MS);
+        try (InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.registerHttpConnection(connection)) {
+            connection.setConnectTimeout(connectTimeout);
+            connection.setReadTimeout(readTimeout);
             connection.setRequestMethod("GET");
             connection.setRequestProperty("Accept", "application/json");
             if (headers != null) {
@@ -52,6 +57,7 @@ public final class AliyunOpenApiHttpClient {
             byte[] chunk = new byte[4096];
             int read;
             while ((read = stream.read(chunk)) >= 0) {
+                InfrastructureCancelContext.checkCancelled();
                 buffer.write(chunk, 0, read);
             }
             return new String(buffer.toByteArray(), StandardCharsets.UTF_8);

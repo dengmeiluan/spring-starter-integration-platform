@@ -59,7 +59,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
                 "infrastructure.read-pool.warmup-delay-millis=0",
                 // ---- 认证：占位密钥（>= 32 字节），令牌不对时不放行任何接口 ----
                 "jwt.secret=smoke-test-jwt-secret-0123456789abcdef0123456789abcdef",
-                "quotehub.infra.sync-token=smoke-sync-token"
+                "quotehub.infra.sync-token=smoke-sync-token",
+                "quotehub.infra.sync-allowed-cidrs=127.0.0.1,::1"
         })
 class QuoteHubInfraHostBootTest {
 
@@ -87,6 +88,8 @@ class QuoteHubInfraHostBootTest {
         assertNotNull(applicationContext.getBean("hostSecurityFilterChain"), "安全过滤链必须装配");
         assertNotNull(applicationContext.getBean(io.github.dengmeiluan.infra.core.InfrastructureConnectionService.class),
                 "连接中心服务必须装配");
+        javax.validation.Validator validator = applicationContext.getBean(javax.validation.Validator.class);
+        assertNotNull(validator, "spring-boot-starter-validation 必须启用，使 @Valid 约束在运行期生效");
     }
 
     @Test
@@ -122,6 +125,8 @@ class QuoteHubInfraHostBootTest {
         assertEquals("UP", body.path("data").path("db").asText());
         // 冒烟环境没有 Redis，预期 DOWN（不失败，只证明探针真的在探测）
         assertTrue(body.path("data").has("redis"));
+        assertEquals("UP", body.path("data").path("infraPg").asText(),
+                "health 必须显式探测 Infra PG 数据源连通性");
         assertEquals("UP", body.path("data").path("infra").asText());
     }
 
@@ -145,5 +150,13 @@ class QuoteHubInfraHostBootTest {
         ResponseEntity<String> response =
                 restTemplate.getForEntity("/api/infrastructure/session", String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+    }
+
+    @Test
+    void mcpEndpointFailsClosedWhenHostAllowlistIsEmptyByDefault() throws Exception {
+        ResponseEntity<String> response = restTemplate.getForEntity("/mcp", String.class);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        JsonNode body = objectMapper.readTree(response.getBody());
+        assertEquals("MCP_IP_DENIED", body.path("error").path("data").path("errorCode").asText());
     }
 }

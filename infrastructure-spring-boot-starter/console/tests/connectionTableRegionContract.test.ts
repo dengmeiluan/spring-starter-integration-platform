@@ -71,11 +71,17 @@ test('换页长与换页是两个分支，不互相吞并', () => {
 });
 
 test('R32 表内查找语料含人话标签（健康判定+产品标签），中文排障词可搜', () => {
-  // 整行 JSON 只有枚举码（DEGRADED/MYSQL），搜「降级」命中不了——
-  // cellText 必须追加 connectionHealthRowPresentation().text 与产品标签。
-  assert.match(source, /connectionHealthRowPresentation\(row\)\.text/, '缺健康人话语料');
-  assert.match(source, /connectionProductLabel\(row\.productType\)/, '缺产品标签语料');
-  assert.match(source, /healthReasonText/, '缺健康原因原文语料');
+  // 2026-12-07：表内查找收编进 ConsoleTable，ConnectionsPage 构造 findTextOf（含健康人话、产品标签、
+  // 健康原因原文），经 ConnectionTableRegion → ConnectionsTable 透传给 ConsoleTable。
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n'));
+  assert.match(page, /connectionHealthRowPresentation\(r\)\.text/, '缺健康人话语料');
+  assert.match(page, /connectionProductLabel\(r\.productType\)/, '缺产品标签语料');
+  assert.match(page, /row\.healthReasonText/, '缺健康原因原文语料');
+  assert.match(page, /findTextOf=\{findTextOf\}/, '页面未将 findTextOf 传入表区壳');
+  assert.match(source, /findTextOf=\{table\.findTextOf\}/, '表区壳未将 findTextOf 透传给 ConnectionsTable');
 });
 
 test('R54 换页长写回 URL size 参数(修「换页长后刷新丢页长」)', () => {

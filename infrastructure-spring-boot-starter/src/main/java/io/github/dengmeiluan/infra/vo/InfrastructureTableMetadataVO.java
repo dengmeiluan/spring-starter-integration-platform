@@ -44,6 +44,12 @@ public class InfrastructureTableMetadataVO {
     String estimatedRowsSource;
     /** PG 系：上次 ANALYZE/VACUUM 时间；null=从未统计或非 PG（MySQL 无此语义）。 */
     Instant statisticsUpdatedAt;
+    /** 表数据区字节数（MySQL DATA_LENGTH / PG pg_relation_size / Oracle BLOCKS*8K / MSSQL used_page_count*8K）；不可得时 null。 */
+    Long dataBytes;
+    /** 表索引区字节数（MySQL INDEX_LENGTH / PG pg_indexes_size / MSSQL non-clustered pages*8K）；不可得时 null。 */
+    Long indexBytes;
+    /** 表总存储字节数（MySQL DATA+INDEX / PG pg_total_relation_size / Oracle/MSSQL 估算）；不可得时 null。 */
+    Long totalBytes;
 
     /** 旧构造器（无 DDL 字段）委托——历史调用方零改动。 */
     public InfrastructureTableMetadataVO(
@@ -80,7 +86,7 @@ public class InfrastructureTableMetadataVO {
                 null, null, null);
     }
 
-    /** v3.3：全量构造器（+ 行数估算三件，历史调用方走上一个委托）。 */
+    /** v3.3：行数估算三件构造器，委托全量构造器（存储体量默认 null）。 */
     public InfrastructureTableMetadataVO(
             String physicalResourceName,
             String environment,
@@ -98,6 +104,32 @@ public class InfrastructureTableMetadataVO {
             Long estimatedRows,
             String estimatedRowsSource,
             Instant statisticsUpdatedAt) {
+        this(physicalResourceName, environment, providerType, instanceId, instanceName,
+                parentPath, inspectedAt, tableComment, columns, indexes, ddl, ddlSections, ddlTruncated,
+                estimatedRows, estimatedRowsSource, statisticsUpdatedAt, null, null, null);
+    }
+
+    /** 全量构造器（含行数估算 + 存储体量字节数）。 */
+    public InfrastructureTableMetadataVO(
+            String physicalResourceName,
+            String environment,
+            InfrastructureProviderType providerType,
+            String instanceId,
+            String instanceName,
+            String parentPath,
+            Instant inspectedAt,
+            String tableComment,
+            List<InfrastructureTableColumnVO> columns,
+            List<InfrastructureTableIndexVO> indexes,
+            String ddl,
+            List<NameText> ddlSections,
+            boolean ddlTruncated,
+            Long estimatedRows,
+            String estimatedRowsSource,
+            Instant statisticsUpdatedAt,
+            Long dataBytes,
+            Long indexBytes,
+            Long totalBytes) {
         this.physicalResourceName = physicalResourceName;
         this.environment = environment;
         this.providerType = providerType;
@@ -114,6 +146,9 @@ public class InfrastructureTableMetadataVO {
         this.estimatedRows = estimatedRows;
         this.estimatedRowsSource = estimatedRowsSource;
         this.statisticsUpdatedAt = statisticsUpdatedAt;
+        this.dataBytes = dataBytes;
+        this.indexBytes = indexBytes;
+        this.totalBytes = totalBytes;
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

@@ -92,6 +92,8 @@ class ConfigCenterSearchTests {
 
     @Test
     void searchContentRedactsSecretLinesToCoordinatesOnly() {
+        // 显式关闭服务层全环境脱敏，专测 ConfigContentSearcher 自身的纵深密钥行防泄漏逻辑
+        props.setMaskAllSecrets(false);
         givenCatalog("n-qa", Collections.singletonList(
                 new NacosConfigMetadata("secret.yaml", "DEFAULT_GROUP", "YAML")));
         givenContent("n-qa", "DEFAULT_GROUP", "secret.yaml",
@@ -117,8 +119,10 @@ class ConfigCenterSearchTests {
 
     @Test
     void searchContentRedactsInlinePasswordLinesToo() {
+        // 显式关闭服务层全环境脱敏，专测 ConfigContentSearcher 自身的纵深密钥行防泄漏逻辑
         // key 名（url）不含密钥标记，但行内嵌 password=——40 字符片段窗口会把凭据带出，
         // 整行连坐（2026-11-20 G1 复核后的判定口径，与 MCP 面行为锁同源）
+        props.setMaskAllSecrets(false);
         givenCatalog("n-qa", Collections.singletonList(
                 new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES")));
         givenContent("n-qa", "DEFAULT_GROUP", "a.properties",

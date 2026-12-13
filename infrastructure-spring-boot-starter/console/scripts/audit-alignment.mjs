@@ -71,7 +71,7 @@ const goto = async (hash) => {
   await send('Page.reload', { ignoreCache: false });
   // 等页面真正带数据再量：空态/鉴权失败态测「对齐」是恒真假绿（见上面注入注释）
   for (let i = 0; i < 40; i += 1) {
-    const ready = await evalJs(`Boolean(document.querySelector('.infra-console-shell') && (document.querySelector('tbody tr.ant-table-row, .platform-link-card, .mcp-key-card, .sources-row, [class*=\"readout\"], .ant-btn'))) `);
+    const ready = await evalJs(`Boolean(document.querySelector('.infra-console-shell') && (document.querySelector('tbody tr.ant-table-row, .platform-link-row, .mcp-key-card, .sources-row, [class*=\"readout\"], .ant-btn'))) `);
     if (ready) break;
     await sleep(200);
   }
@@ -111,7 +111,7 @@ const MEASURE = `(() => {
   }
 
   // ② 读数带值基线：常见 value 类族的 bottom 对齐
-  const valueSel = ['.config-center-readout-value', '.mcp-kpi-value', '.infra-panel-metric-value', '.mcp-doctor-value'];
+  const valueSel = ['.infra-readout-value', '.mcp-kpi-value', '.infra-panel-metric-value', '.mcp-doctor-value'];
   for (const sel of valueSel) {
     const els = [...document.querySelectorAll(sel)].filter(vis);
     if (els.length < 2) continue;
@@ -121,7 +121,7 @@ const MEASURE = `(() => {
   }
 
   // ③ 同表行高：常见行容器,按「高度簇」分组后簇内方差
-  const rowSel = ['.mcp-key-card', '.ant-table-row'];
+  const rowSel = ['.ant-table-row'];
   for (const sel of rowSel) {
     const els = [...document.querySelectorAll(sel)].filter(vis);
     if (els.length < 3) continue;
@@ -165,7 +165,7 @@ const MEASURE = `(() => {
   // 2026-11-26：.mcp-card-title 是 eyebrow 的**行内续写**（title x = eyebrow x + eyebrow 宽 + 8px），
   // 不同卡片 eyebrow 字数不同 → title 起笔天然差几个 px，不是同栏失对齐（实测 488/492 假超差）。
   // 对齐锚点取 eyebrow / card-head 本身；行内 title 不参与聚簇。
-  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .page-masthead-title, .infra-health-grid-title, .infra-locator-hero-title, .config-center-groups-title, .mcp-card-head')]
+  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .page-masthead-title, .infra-health-grid-title, .infra-locator-hero-title, .mcp-card-head')]
     .filter((el) => vis(el) && !el.closest('.mcp-signal-row, .mcp-signal-chain'));
   const xs = heads.map((el) => rect(el).x);
   const clusters = [];
@@ -188,7 +188,7 @@ const MEASURE = `(() => {
     }).filter(Boolean);
   out.counts = {
     controls: ctl.length,
-    rows: [...document.querySelectorAll('tbody tr, .sources-row, .platform-link-card')].filter(vis).length,
+    rows: [...document.querySelectorAll('tbody tr, .sources-row, .platform-link-row')].filter(vis).length,
     chips: [...document.querySelectorAll('.infra-semantic-tag, .ant-tag, .mcp-flag')].filter(vis).length,
     heads: heads.length,
   };

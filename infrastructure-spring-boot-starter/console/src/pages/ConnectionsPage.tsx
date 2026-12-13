@@ -1,28 +1,33 @@
-import { DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Modal, Popconfirm, Segmented, Space, Tooltip, Typography } from 'antd';
+import { DownloadOutlined, EyeOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { Alert, Button, Progress, Segmented, Space, Tooltip, Typography } from 'antd';
 import { widthOf } from '../features/connections/connectionTablePrefs';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
-import { yieldResizeWidths } from '../utils/columnResizeYield';
 import { firstSortDirection, type SortKind } from '../components/console/tableKit';
 import type { TableProps } from 'antd';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
-import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, fetchDbxExportAuthorization, recordRecentObject, saveSavedView, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import {
+  formatDbxIpDeniedNotice,
+  isDbxExportDeniedByIp,
+  isDbxScopeBlockedByIp,
+  resolveDbxAuthorizationIpAllowed,
+} from '../api/dbxExportPolicy';
 import { isRequestCancelled } from '../api/apiError';
-import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
+import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVerificationHistoryVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
+import { ConfirmButton, confirmAction } from '../components/confirmAction';
 import { CopyButton } from '../components/CopyButton';
+import { EmptyState } from '../components/EmptyState';
+import { KeyValueList, type KeyValueItem } from '../components/KeyValueList';
+import { ConsoleTable, type ConsoleSortState, type ConsoleTableColumn } from '../components/table/ConsoleTable';
 import { StatusDot } from '../components/StatusDot';
 // 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
 // 的 messageApi 每次渲染都是新对象（见下方白屏事故链），而 notify 是模块级函数、
 // 引用恒定——依赖数组从此不再需要为它写 ref 镜像或防抖注释。
 import { notify } from '../components/NoticeHost';
-/* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、行右键菜单、表数据导出族 */
-import { computeMatchedRows, isSearching } from '../features/table-align/searchCore';
-import { useSearchDebounce } from '../features/table-align/searchDebounce';
-import { useHitNavigation } from '../features/table-align/useHitNavigation';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
 import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
@@ -31,7 +36,8 @@ import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { useServerPagination } from '../hooks/useServerPagination';
 import { ConnectionBatchBar } from '../features/connections/ConnectionBatchBar';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
-import { useConnectionSavedViews } from '../hooks/useConnectionSavedViews';
+import { useSavedViews } from '../hooks/useSavedViews';
+import { queryFromSavedView } from '../features/connections/savedViewsView';
 import { savedViewNotifier, type SavedViewsFeedback } from '../features/savedViewsFeedback';
 import { useConnectionLongJob, type LongJobSink } from '../hooks/useConnectionLongJob';
 import { ConnectionTableRegion } from '../features/connections/ConnectionTableRegion';
@@ -44,9 +50,9 @@ import { useConnectionSecretGate } from '../hooks/useConnectionSecretGate';
 import { useConnectionSnapshotExpiry } from '../hooks/useConnectionSnapshotExpiry';
 import { useConnectionSecretActions, type SecretActionsFactoryDependencies } from '../hooks/useConnectionSecretActions';
 import { buildConnectionColumnRenderers, CONNECTION_TO_CONFIG_FROM, type ConnectionColumnRenderers } from '../features/connections/connectionColumnRenderers';
-// 2026-11-22 波14 W-A5：验证历史/DDL 预览两处固定高内滚列表的「展开」偏好 hook
-import { useExpandedPreference } from '../features/connections/expandedPreference';
 import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
+import { LiveTelemetryPill } from '../components/LiveTelemetryPill';
+import { isConnectionRefreshSignal, useInfraStatusStream } from '../utils/infraStatusStream';
 import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -77,13 +83,13 @@ import type { TablePrefs } from '../features/connections/connectionTablePrefs';
 import { buildColumnMenuItems } from '../features/table-align/columnMenu';
 import { useColumnPrefs } from '../features/table-align/useColumnPrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
-import { buildConfigCenterUrl, buildConnectionToResourceUrl, buildPlatformLinksUrl, parseConnectionUrlQuery, postCrossModuleNavToHost, CONNECTION_URL_FIELDS } from './crossModuleNav';
+import { buildConfigCenterUrl, buildConnectionToResourceUrl, buildPlatformLinksUrl, MCP_ACCESS_PATH, parseConnectionUrlQuery, postCrossModuleNavToHost, CONNECTION_URL_FIELDS } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
 import { ConnectionListControls } from '../features/connections/ConnectionListControls';
-import { buildConnectionColumns, CONNECTION_SORT_FIELD_BY_COLUMN_KEY, type ConnectionSortField } from '../features/connections/connectionColumns';
-import { drawerStateOf } from '../features/connections/connectionDrawerView';
+import { buildConnectionColumns, CONNECTION_SORT_FIELD_BY_COLUMN_KEY, connectionSortToConsoleSort, type ConnectionSortField } from '../features/connections/connectionColumns';
+import { buildWritableSecretAuditUrl, drawerStateOf } from '../features/connections/connectionDrawerView';
 import { type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
 import { chipsOfQuery, searchOfChips } from '../search/filterState.ts';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from './secretVisibility';
@@ -92,7 +98,6 @@ import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS
 import { SecretTtlText } from '../features/connections/SecretTtlText';
 import SemanticTag from '../components/SemanticTag';
 import { InlineLoading } from '../components/console/InlineLoading';
-import { ShowMoreRow } from '../components/console/ShowMoreRow';
 
 const EMPTY_OPTIONS: InfrastructureConnectionOptionsVO = {
   regions: [],
@@ -298,8 +303,6 @@ export default function ConnectionsPage() {
       dispatchSelection({ type: 'CLEAR' });
     }
   }, [connectionView]);
-  // 行高校准：窗口算术用实测首行高（双行内容列决定，产线实测 87px），未测前用密度档位兜底。
-  const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // 服务端 facets：环境/产品/解析/凭据/架构五维全量口径计数（不受当前筛选影响）。
   const [facets, setFacets] = useState<ConnectionFacets | null>(null);
   /** 2.0.32 筛选范围 KPI 聚合（分页前口径）；旧后端/超阈值降级为 undefined → 本页口径 */
@@ -351,6 +354,26 @@ export default function ConnectionsPage() {
   const jobStatusSyncRef = useRef('');
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const sessionToken = useAuthStore((state) => state.token);
+  const [dbxExportIpAllowed, setDbxExportIpAllowed] = useState(true);
+  useEffect(() => {
+    if (!sessionToken || sessionExpired) {
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    fetchDbxExportAuthorization({ suppressGlobalError: true, signal: controller.signal })
+      .then((status) => {
+        if (cancelled || !status) {
+          return;
+        }
+        setDbxExportIpAllowed(resolveDbxAuthorizationIpAllowed(status));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [sessionToken, sessionExpired]);
   // 2.0.51：刷新入口按真实权限显隐（响应式——session 权限拉取完成后自动更新）。
   const canRefreshConnections = useAuthStore(
     (state) => state.permissions.includes(REFRESH_PERMISSION),
@@ -411,12 +434,6 @@ export default function ConnectionsPage() {
     useState<InfrastructureVerificationHistoryResultVO | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
-  // 验证记录默认只列前 10 条 + 列表 max-height 280 内滚（长历史不撑开数屏抽屉）；
-  // 「显示全部/展开」一并解除两条限制。2026-11-22 波14 W-A5：展开态落偏好键
-  // infra.conn.verificationHistoryExpanded.v1 跨会话记忆（此前会话态 useState，
-  // 重开抽屉即回内滚——抽屉是反复进出的工作台，展开偏好应沉淀）。
-  const { expanded: historyExpanded, toggle: toggleHistoryExpanded } =
-    useExpandedPreference('infra.conn.verificationHistoryExpanded.v1');
   const [fieldCopyOpen, setFieldCopyOpen] = useState(false);
   const [fieldCopyRecords, setFieldCopyRecords] = useState<InfrastructureConnectionVO[]>([]);
   const [fieldCopyFields, setFieldCopyFields] = useState<ConnectionCopyField[]>(
@@ -474,35 +491,8 @@ export default function ConnectionsPage() {
   // 直接算好（computeLastColumnFill），rc-table 重渲自带正确列宽，无 DOM
   // mutation/观察器竞争；仅宽度变化时更新（高度变化不触发）。
   const [tableContentWidth, setTableContentWidth] = useState(0);
-  const nominalRowHeight = 87; // 产线实测行高（双行内容列）；校准 effect 会以首行实高覆盖
-  const effectiveRowHeight = measuredRowHeight || nominalRowHeight;
-  /* W22 性能根治（2026-11-20）：renderWindow 状态/窗口切片/占位行/键盘导航锚点
-     整体下沉到 ConnectionsTable（表内自治）——此前滑移一次重渲整页（antd 渲染
-     30% 热点的结构性根因，windowedTable.ts 2026-11-18 判例），下沉后滑移只重渲
-     表格子树。页面只留两样：
-     · 行高校准（下方 effect）——页面级「结果内查找」的 scrollTop 定位仍需要；
-     · 全量可见集直传（visibleSource）——切片在表内完成。 */
-  // 行高校准：读渲染后的首行实高（一次性读，不在滚动路径上）。
-  useLayoutEffect(() => {
-    if (records.length === 0) {
-      setMeasuredRowHeight(0);
-      return;
-    }
-    const row = tableRegionRef.current
-      ?.querySelector<HTMLElement>('.connection-table-region .ant-table-tbody > tr.ant-table-row');
-    if (!row) return;
-    const h = row.offsetHeight;
-    setMeasuredRowHeight((current) => (current === h ? current : h));
-  }, [records.length, tablePrefs.density]);
-  /* ═══ 二百三十八批 I3/I4：结果内查找 + 表数据导出 ═══
-     搜索=过滤模式（只看命中行；>300 截断护栏）；扫描范围=当前页 records × 可见列 */
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchOnlyMatches, setSearchOnlyMatches] = useState(true);
-  /* 二百四十四批·校准：150ms 防抖（es useGridSearch debounceMs 口径）——
-     kw 逐键回显，appliedKw 延迟生效；关闭时挂起作废+立即清 */
-  const { kw: searchKw, appliedKw: searchAppliedKw, onChange: onSearchKwChange, reset: resetSearchKw } = useSearchDebounce();
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; record: InfrastructureConnectionVO } | null>(null);
-  // 行身份解析提前到搜索链之前（二百四十四批）：连接名列的扫描文本需要 identity
+  // 行身份解析提前到搜索/导出链之前：连接名列的扫描与导出文本需要 identity
   const resolveRowIdentity = useMemo(
     () => connectionRowIdentityResolver(records),
     [records],
@@ -511,10 +501,8 @@ export default function ConnectionsPage() {
     () => tablePrefs.columns.filter(c => c.visible).map(c => c.key),
     [tablePrefs],
   );
-  /* 二百四十四批·校准（「所见即所搜/所导」，es ResultTable 显示文本口径）：
-     格式化列的扫描/导出文本与其 render 展示文案同源——此前扫原始值：
-     连接名列原始投影存的是 connectionId 哈希（V5 迁移口径），照可见连接名
-     搜索必然落空；provider/product/健康/凭据列扫的是枚举码而非中文标签。 */
+  /* 「所见即所搜/所导」：格式化列的扫描/导出文本与其 render 展示文案同源，供 ConsoleTable
+     内置查找（findTextOf）与表数据导出共用，避免按原始枚举码或连接 ID 哈希漏检。 */
   const connectionSearchTexters = useMemo(() => ({
     name: (r: InfrastructureConnectionVO) => {
       const identity = resolveRowIdentity(r);
@@ -540,47 +528,28 @@ export default function ConnectionsPage() {
     const direct = (row as unknown as Record<string, unknown>)[col];
     return direct == null ? '' : typeof direct === 'object' ? JSON.stringify(direct) : direct;
   }, [connectionSearchTexters]);
-  const searchHitRows = useMemo(
-    () => computeMatchedRows(records, searchCols, searchGetText, searchAppliedKw),
-    [records, searchCols, searchGetText, searchAppliedKw],
+  const findTextOf = useCallback(
+    (row: InfrastructureConnectionVO) => [
+      ...searchCols.map((col) => String(searchGetText(row, col) ?? '')),
+      row.healthReasonText ?? '',
+    ].join(' '),
+    [searchCols, searchGetText],
   );
-  // 二百四十四批·校准：与资源中心同契约——searchOpen 门控（关闭即退出搜索态）
-  const searchActive = searchOpen && isSearching(searchAppliedKw);
-  // 二百四十四批裁决：本页不接表底聚合条——列注册表无数值列（行数由分页器表达，
-  // 聚合口径已由标题行 KPI summarizeConnections 承担），硬接只会产出零信息噪音行。
-  /* 二百四十四批（G 批）：自动刷新——tick 保当前 query/页码静默重拉；
-     在途/loading 时 guard 跳过本轮（core tick 再验），页面隐藏时 core 跳过 */
   const [autoRefreshSec, setAutoRefreshSec] = useState(0);
   useAutoRefreshX({
     intervalSec: autoRefreshSec,
     tick: () => void loadConnections(queryRef.current, pageNumRef.current, pageSizeRef.current),
     guard: () => !loading,
   });
-  /* 二百四十四批（I3 尾巴）：命中游标（es HitNav 对位）——hitIdx 1-based，
-     0=尚未导航；Enter=下一处/Shift+Enter=上一处；收缩钳制同资源中心 */
-  const [hitIdx, setHitIdx] = useState(0);
-  /* 2026-12-02 合并重复实现：命中导航（封顶/id 集/收缩钳制/滚动定位/前后跳）
-     收进 features/table-align/useHitNavigation（与资源中心同一份）。 */
-  const {
-    visibleRows: visibleSource,
-    capped: searchCapped, hitIds: searchHitIds,
-    hitCurrentRow, onHitPrev, onHitNext,
-  } = useHitNavigation({
-    hitRows: searchHitRows,
-    allRows: records,
-    searchActive,
-    onlyMatches: searchOnlyMatches,
-    rowKeyOf: (r) => r.connectionId,
-    scrollSelector: '.connection-table-region .ant-table-content',
-    rowHeight: effectiveRowHeight || 87,
-    hitIdx,
-    setHitIdx,
-  });
   /*
    * DBX 一键导入配置（2026-11-24）：全部去重后的连接导出成 DBX 原生可直导的 JSON。
    * 文件不含密码、生产连接只读；跳过项由后端给理由，这里只报「导出 N / 跳过 M」。
    */
   const exportDbxConfig = useCallback(async (scope: 'all' | 'non-production' = 'all') => {
+    if (isDbxScopeBlockedByIp(scope, dbxExportIpAllowed)) {
+      notify(formatDbxIpDeniedNotice(scope), { tone: 'warning' });
+      return;
+    }
     notify(scope === 'all'
       ? '正在生成 DBX 连接配置（生产行需超管授权，OAuth 自动完成）…'
       : '正在生成 DBX 连接配置（仅测试环境）…');
@@ -607,8 +576,12 @@ export default function ConnectionsPage() {
         return;
       }
       if (error instanceof DbxExportDeniedError) {
-        // 生产导出被拒：原因码来自服务端（未开启/缺超管/网段外/需签名）。
-        // 给出两条可行动路径，而不是让用户对着「导出失败」猜。
+        if (isDbxExportDeniedByIp(error)) {
+          setDbxExportIpAllowed(false);
+          notify(formatDbxIpDeniedNotice(scope, error.message), { tone: 'warning' });
+          return;
+        }
+        // 生产导出被拒（非 IP 原因，例如缺超管/需签名）：给出可行动路径。
         notify(
           `${error.message}。可让超级管理员在与服务器同网段的环境完成授权后重试，`
             + '或选择「DBX 连接配置（仅测试环境）」。',
@@ -621,11 +594,11 @@ export default function ConnectionsPage() {
       const presented = wsActionErrorPresentation(error instanceof Error ? error.message : '');
       notify(presented, { tone: 'warning' });
     }
-  }, []);
+  }, [dbxExportIpAllowed]);
 
   const exportTable = useCallback((fmt: 'csv' | 'json' | 'md' | 'xlsx') => {
     const head = ['connectionId', ...searchCols];
-    const rows = visibleSource.map(r => head.map((col) => searchGetText(r, col)));
+    const rows = records.map(r => head.map((col) => searchGetText(r, col)));
     const stamp = exportDateStamp();
     if (fmt === 'csv') downloadText(`connections-${stamp}.csv`, toCsv(head, rows), 'text/csv', { bom: true });
     else if (fmt === 'json') downloadText(`connections-${stamp}.json`, toJson(head, rows), 'application/json');
@@ -637,12 +610,11 @@ export default function ConnectionsPage() {
         ['导出时间', formatEpochMillis(Date.now())],
         ['页面', '连接中心'],
         ['关键词', query.keyword ?? ''],
-        ['只看命中行', searchActive && searchOnlyMatches ? '是' : '否'],
-        ['行数', String(visibleSource.length)],
+        ['行数', String(records.length)],
         ['可见列', head.join(',')],
       ] },
     ]);
-  }, [query, searchActive, searchCols, searchGetText, searchOnlyMatches, visibleSource]);
+  }, [query, records, searchCols, searchGetText]);
   useEffect(() => {
     // 213 批审计#7：填充基准取**外层稳定容器**（antd 内部滚动节点会被 rc-table 重建，
     // 致 RO 失联、基准停在陈旧值——实测溢出 92px 操作列出视口）。
@@ -1035,6 +1007,29 @@ export default function ConnectionsPage() {
     void loadConnections();
   }, [loadConnections, query]);
 
+  const sseRefreshTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (sseRefreshTimerRef.current !== null) {
+      window.clearTimeout(sseRefreshTimerRef.current);
+      sseRefreshTimerRef.current = null;
+    }
+  }, []);
+  const sseStream = useInfraStatusStream({
+    enabled: !sessionExpired,
+    onEvent: (event) => {
+      if (!isConnectionRefreshSignal(event)) {
+        return;
+      }
+      if (sseRefreshTimerRef.current !== null) {
+        window.clearTimeout(sseRefreshTimerRef.current);
+      }
+      sseRefreshTimerRef.current = window.setTimeout(() => {
+        sseRefreshTimerRef.current = null;
+        void loadConnections(queryRef.current, pageNumRef.current, pageSizeRef.current);
+      }, 600);
+    },
+  });
+
   // URL 预填页码（>1）：挂载时直接采用——加载 effect 声明在本 effect 之前且无 keyword
   // 时走立即分支，此刻 pageNumRef 还是 1（请求落到第 1 页，goPage 只改 state 不触发重载，
   // 分页器显示第 N 页、数据是第 1 页）。这里显式按 URL 页码重载一次
@@ -1158,11 +1153,9 @@ export default function ConnectionsPage() {
   // 2026-09-04 记忆性审计#1：KeepAlive 下两页 handler 常驻，hidden 页必须让出
   // 快捷键，否则 Ctrl+K 两页 paletteOpen 同翻转、隐藏页面板叠在当前页上
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // 2026-12-03 收编：⌘K 命令面板 / Ctrl+F 结果内查找的接线与 KeepAlive 隐藏页
-  // 让出统一走 usePageHotkeys（此前四处各写一份同款 window keydown）。
+  // ⌘K 命令面板快捷键走 usePageHotkeys；表内查找 Ctrl/⌘+F 由 ConsoleTable 内置 useTableSearch 接管。
   usePageHotkeys('.infrastructure-connections-page', [
     { key: 'k', onTrigger: () => setPaletteOpen((open) => !open) },
-    { key: 'f', onTrigger: () => setSearchOpen(true) },
   ]);
   const runPaletteCommand = useCallback((command: PaletteCommand) => {
     if (command.kind === 'filter-health') {
@@ -1173,13 +1166,9 @@ export default function ConnectionsPage() {
       replaceQuery({} as InfrastructureConnectionQuery);
       return;
     }
-    // 二百四十四批（质感 #2）：表格域命令——导出族/只看命中行/自动刷新
+    // 二百四十四批（质感 #2）：表格域命令——导出族/自动刷新
     if (command.kind.startsWith('cp-export-')) {
       exportTable(command.kind.slice('cp-export-'.length) as 'csv' | 'json' | 'md' | 'xlsx');
-      return;
-    }
-    if (command.kind === 'cp-toggle-only-matches') {
-      setSearchOnlyMatches((v) => !v);
       return;
     }
     if (command.kind === 'cp-auto-refresh-30') {
@@ -1238,25 +1227,18 @@ export default function ConnectionsPage() {
     }
   }, [navigate, query, replaceQuery]);
 
-  // Plan2-C4：常用视图——加载/应用/保存/删除四段编排搬进 useConnectionSavedViews。
-  // 它只从本页拿两样东西：当前 query 与 replaceQuery（筛选单一入口），其余自管；
-  // 「原始 urlFragment 缓存」「失败必须回响」「空名不可存」三条语义随之搬走。
-  // 2026-12-02：反馈构造收口 features/savedViewsFeedback（与资源中心同一份）。
+  // 常用视图单源 hook（useSavedViews）：统一管理加载 / 应用 / 保存 / 删除与原始 urlFragment 缓存。
   const savedViewFeedback = useMemo<SavedViewsFeedback>(
     () => savedViewNotifier(notify), [],
   );
-  const {
-    savedViews,
-    savedViewName,
-    setSavedViewName,
-    savingView,
-    savedViewsLoading,
-    savedViewsFailed,
-    reloadSavedViews,
-    applySavedView,
-    removeSavedView,
-    confirmSaveView,
-  } = useConnectionSavedViews({ query, replaceQuery, feedback: savedViewFeedback });
+  const savedViewsState = useSavedViews<InfrastructureConnectionQuery>({
+    scope: 'connections',
+    query,
+    save: saveSavedView,
+    parseFragment: queryFromSavedView,
+    replaceQuery,
+    feedback: savedViewFeedback,
+  });
 
   const applyKeyword = useCallback((value: string) => {
     const normalized = value.trim();
@@ -1294,6 +1276,18 @@ export default function ConnectionsPage() {
     goPage(1);
     void loadConnections(queryRef.current, 1, pageSizeRef.current);
   }, [goPage, loadConnections]);
+
+  const consoleSortValue = useMemo<ConsoleSortState | null>(
+    () => connectionSortToConsoleSort(tableSort),
+    [tableSort],
+  );
+  const handleConsoleSortChange = useCallback((next: ConsoleSortState | null) => {
+    if (!next) {
+      applyTableSort(undefined, undefined);
+      return;
+    }
+    applyTableSort(next.key, next.direction === 'asc' ? 'ascend' : 'descend');
+  }, [applyTableSort]);
 
   // W3 规格D6：密度与列可见性偏好——写 state + localStorage（hidden 列名数组 + density
   // + widths 列宽拖拽记忆 2026-09-06）。
@@ -1342,51 +1336,25 @@ export default function ConnectionsPage() {
     applyTablePrefs({ ...tablePrefs, widths: next });
   }, [applyTablePrefs, tablePrefs]);
 
-  /** 单列设定（列菜单加宽/恢复）也走右侧让位：从当前表头实测宽快照计算，一次提交。 */
+  /** 单列独立设定（键盘/自动适宽）：只调整目标列，不挤压相邻列。 */
   const applyColumnWidth = useCallback((key: string, px: number) => {
-    const scope = document.querySelector('.infrastructure-connections-page');
-    const ths = Array.from(
-      scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]') ?? [],
-    );
-    const columns = ths.map((cell) => ({
-      key: cell.getAttribute('data-resizable') ?? '',
-      width: Math.round(cell.getBoundingClientRect().width),
-      min: 40,
-      max: 1200,
-    }));
-    const index = columns.findIndex((column) => column.key === key);
-    if (index < 0) {
-      applyColumnWidths({ [key]: px });
-      return;
-    }
-    const next = yieldResizeWidths(columns, index, px);
-    const widths: Record<string, number> = {};
-    next.forEach((column) => { widths[column.key] = column.width; });
-    applyColumnWidths(widths);
+    applyColumnWidths({ [key]: px });
   }, [applyColumnWidths]);
 
-  /** 提交一批列宽（右侧让位后的本列+右邻一起并入偏好；40..1200 同旧界）。 */
-  /** 键盘/双击复位只在「偏好空间」让位：渲染宽含宽屏填充，写回 DOM 宽会被填充
-      二次叠加（实测 ArrowRight +8 变成 +32）。 */
+  /** 单列偏好设定（与独立列宽拖拽同源，不挤压右邻）。 */
   const applyColumnPreference = useCallback((key: string, px: number) => {
-    const scope = document.querySelector('.infrastructure-connections-page');
-    const keys: string[] = [];
-    scope?.querySelectorAll<HTMLTableCellElement>('.ant-table-thead th[data-resizable]').forEach((cell) => {
-      const k = cell.getAttribute('data-resizable');
-      if (k && !keys.includes(k)) keys.push(k);
+    applyColumnWidths({ [key]: px });
+  }, [applyColumnWidths]);
+
+  /** 单列双击/Home 复位：清除该列覆盖；若其余列均与默认值一致则整表恢复自适应宽。 */
+  const resetSingleColumnWidth = useCallback((key: string) => {
+    const next = { ...tablePrefs.widths };
+    delete next[key];
+    const hasCustomOther = Object.entries(next).some(([k, w]) => {
+      const def = DEFAULT_COLUMNS.find((c) => c.key === k);
+      return def ? Math.abs(w - def.width) > 1 : true;
     });
-    const defaults = new Map(tablePrefs.columns.map((def) => [def.key, def]));
-    const columns = keys.map((k) => {
-      const def = defaults.get(k) ?? { key: k, width: 120 };
-      return { key: k, width: widthOf(def, tablePrefs.widths), min: 40, max: 1200 };
-    });
-    const index = keys.indexOf(key);
-    const next = index >= 0 ? yieldResizeWidths(columns, index, px) : [{ key, width: px }];
-    const merged = { ...tablePrefs.widths };
-    next.forEach((column) => {
-      merged[column.key] = Math.min(1200, Math.max(40, Math.round(column.width)));
-    });
-    applyTablePrefs({ ...tablePrefs, widths: merged });
+    applyTablePrefs({ ...tablePrefs, widths: hasCustomOther ? next : undefined });
   }, [applyTablePrefs, tablePrefs]);
 
   const visibleColumnKeys = useMemo(
@@ -2170,8 +2138,8 @@ export default function ConnectionsPage() {
     const products = [...new Set(productionItems.map((item) => item.productType || '未知产品'))];
     // 导出在途锁整个确认框（与身后 ExportDrawer 的 exporting 锁同口径）——此前
     // ESC/遮罩/取消都能关掉它，导出在后台继续而用户失去"导出中"锚点。
-    // Modal.confirm 的 props 在调用时快照，必须经 instance.update 翻转。
-    const modal = Modal.confirm({
+    // confirmAction 的 onConfirm 即「框内执行 + 在途锁」形态。
+    void confirmAction({
       title: '确认导出生产只读连接',
       content: (
         <Space orientation="vertical" size={4}>
@@ -2184,24 +2152,9 @@ export default function ConnectionsPage() {
         </Space>
       ),
       okText: '确认只读并导出',
-      cancelText: '取消',
-      okButtonProps: { danger: true },
-      onOk: () => {
-        modal.update({
-          cancelButtonProps: { disabled: true },
-          maskClosable: false,
-          keyboard: false,
-        });
-        // 返回 Promise：OK 钮自动进 loading 且 resolve 前不自动关
-        return executeExport().finally(() => {
-          modal.update({
-            cancelButtonProps: { disabled: false },
-            maskClosable: true,
-            keyboard: true,
-          });
-        });
-      },
-      onCancel: () => modal.destroy(),
+      danger: true,
+      // 确认框内执行：确认钮 loading，导出 resolve 前不自动关
+      onConfirm: () => executeExport(),
     });
   }, [executeExport, preflight]);
 
@@ -2299,53 +2252,40 @@ export default function ConnectionsPage() {
     void copySafeDetailValue(JSON.stringify(payload, null, 2), '行 JSON');
   }, [searchCols, searchGetText, copySafeDetailValue]);
 
-  const renderSafeDetailValue = (
-    value: string | null | undefined,
+  const safeDetailKvItem = (
+    key: string,
     label: string,
-    fallback = '-',
-    // 机器值（坐标/实例名/host:port/账号）传 true 包 <code> 走等宽：它们是可复制、可
-    // 逐字符核对的标识而非散文（对标 ES 控制台）；人读标签（配置格式/产品/架构）不传。
-    mono = false,
-  ) => {
+    value: string | null | undefined,
+    opts?: { fallback?: string; mono?: boolean },
+  ): KeyValueItem => {
+    const fallback = opts?.fallback ?? '-';
+    const mono = opts?.mono ?? false;
     const normalized = value?.trim();
     const rendered = normalized || fallback;
     const copyable = Boolean(normalized) && normalized !== MASKED_SECRET;
-    // 2026-11-22 波14 W-A5 detail 数字档：非 mono（坐标已有 code 等宽档）且值为纯数字
-    // 形态（Number.isFinite(Number(v))）时染 var(--infra-type-number) 一档（detail-drawer.css
-    // .connection-detail-number）——端口/超时毫秒/TTL 秒这类「量值」与散文值拉开。
-    // 纯前端判定、宁可少标不可错标："true"/"false"（NaN）、"-"、掩码串、空串都不染；
-    // Number('')===0 已由 Boolean(normalized) 先挡（normalized 已 trim）。
     const numericValue = !mono && Boolean(normalized) && Number.isFinite(Number(normalized));
-    return (
-      <div className="connection-detail-copy">
-        <Typography.Text className={numericValue ? 'connection-detail-number' : undefined}>{mono ? <code>{rendered}</code> : rendered}</Typography.Text>
-        {copyable ? (
-          <CopyButton
-            label={`复制${label}`}
-            onCopy={() => void copySafeDetailValue(rendered, label)}
-          />
-        ) : null}
-      </div>
-    );
+    return {
+      key,
+      label,
+      mono,
+      value: numericValue
+        ? <span className="connection-detail-number">{rendered}</span>
+        : rendered,
+      copyText: copyable ? rendered : null,
+      copyLabel: `复制${label}`,
+      onCopy: copyable ? () => void copySafeDetailValue(rendered, label) : undefined,
+    };
   };
 
   // 行身份解析已上移到搜索链之前（二百四十四批·校准：连接名列扫描文本需要 identity）
 
-  // W3：列注册表——渲染逻辑（dataIndex/render/sorter）按 key 注册，title/width/fixed
-  // 来自 connectionTablePrefs 的列定义（可见性/宽度/冻结列的单一事实源）。Group/安全
-  // 端点/账号/权限/权限证明列退役（信息保留在抽屉）；操作列不再 fixed（列序保障可达性）。
-  // 窄档响应式列集（≤600）：Provider/产品列会把身份列挤出视口——隐藏两列并把
-  // 信息并入名称行第二行；桌面列集与用户列序偏好不变。断点订阅走共享 useMediaQuery。
+  // W3：列注册表——渲染逻辑（dataIndex/render/sortKind）按 key 注册，title/width/fixed
+  // 来自 connectionTablePrefs 的列定义（可见性/宽度/冻结列的单一事实源）。
   const compactLayout = useMediaQuery('(max-width: 600px)');
 
-  // 列渲染器集合：整段下沉到 features/connections/connectionColumnRenderers.tsx（407 行 -> 一处调用）。
-  // 13 个闭包依赖换成显式参数；三条界面契约（健康即沉默 / 行内动作阻断冒泡 / 不可用要说明原因）
-  // 随实现一起搬走，并由 connectionColumnRenderers.test.tsx 的契约测试守住。
   const columnRenderers = useMemo<ConnectionColumnRenderers>(
     () => buildConnectionColumnRenderers({
       compactLayout,
-      searchActive,
-      searchAppliedKw,
       snapshotExpired,
       resolveRowIdentity,
       keyword: query.keyword,
@@ -2369,61 +2309,43 @@ export default function ConnectionsPage() {
       openDetails,
       query.keyword,
       resolveRowIdentity,
-      searchActive,
-      searchAppliedKw,
       snapshotExpired,
       verifyOne,
       jobStarting,
     ],
   );
 
-
-  // 列序/宽度/冻结列来自连接偏好注册表（环境与连接名 sticky 左冻结，antd6 原生支持）；
-  // 隐藏列不渲染；scroll.x 由 scrollXOf 按可见列宽求和推导，不再硬编码像素常量。
-  // 列装配下沉到 features/connections/connectionColumns（纯工厂，便于单测/复用）；
-  // 依赖数组与原内联 memo 等价：setColMenu 是稳定 setter（仅闭包捕获，不触发重算）。
-  const columns = useMemo<TableProps<InfrastructureConnectionVO>['columns']>(
+  const columns = useMemo<ConsoleTableColumn<InfrastructureConnectionVO>[]>(
     () => buildConnectionColumns({
       columnRenderers,
       tablePrefs,
-      tableSort,
       tableContentWidth,
       compact: compactLayout,
     }),
-    [columnRenderers, tablePrefs, tableSort, tableContentWidth, compactLayout],
+    [columnRenderers, tablePrefs, tableContentWidth, compactLayout],
   );
 
-  /* R7+R9 列头键盘（在装配层 onHeaderCell 之上再包一层，不 hack DOM）：
-     ① 排序列 th 默认不可 Tab——tabIndex/role:'button' 让键盘可达，Enter/Space 走
-        applyTableSort 受控单口（无序→ascend→descend 循环，sortOrder 由列配置点亮）；
-     ② 列宽柄键盘：聚焦后 ←/→ ±32px（Shift ±96，基于 column.width 所见宽起调）、
-        非排列表头 Enter=fit（无现成 fit 函数，按当前数据列文本最大宽估算：
-        非 ASCII 12px/ASCII 7px + 32px padding，钳 40..1200）。
-     裁决：排序列 Enter 被「触发排序」占用（R9 优先），fit 落在非排序列上。 */
-  const columnsKeyboard = useMemo<TableProps<InfrastructureConnectionVO>['columns']>(
-    () => (columns ?? []).map((column) => {
-      if (!column) return column;
-      // 连接表无分组列，装配层 onHeaderCell 形参恒为行记录——按 ColumnType 语义收窄调用
+  const columnsKeyboard = useMemo<ConsoleTableColumn<InfrastructureConnectionVO>[]>(
+    () => columns.map((column) => {
       const baseOnHeaderCell = column.onHeaderCell as
         ((record: InfrastructureConnectionVO, rowIndex?: number) => Record<string, unknown>) | undefined;
-      const key = String(column.key ?? '');
-      const sortable = Boolean(column.sorter);
-      const curOrder = tableSort?.field === key ? tableSort.order : undefined;
+      const key = column.key;
+      const sortable = Boolean(column.sortKind);
+      const curOrder = tableSort && CONNECTION_SORT_FIELD_BY_COLUMN_KEY[key] === tableSort.field
+        ? tableSort.order
+        : undefined;
       return {
         ...column,
-        // as：ColumnGroupType 分支的 onHeaderCell 形参是列类型联合（antd6 类型），
-        // 连接表无分组列，按 ColumnType 形参实现后收窄断言
         onHeaderCell: ((record: InfrastructureConnectionVO, rowIndex?: number) => ({
           ...(baseOnHeaderCell?.(record, rowIndex) ?? {}),
           tabIndex: 0,
           ...(sortable ? { role: 'button' as const } : {}),
           onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home') {
-              // 与列宽手柄同一语义（8/24、Home 复位）；偏好空间提交，宽屏填充不二次叠加。
               const def = tablePrefs.columns.find((item) => item.key === key);
               handleResizeKeydown(event, {
-                currentWidth: widthOf(def ?? { key, width: Number(column.width) || 120 }, tablePrefs.widths),
-                defaultWidth: def?.width ?? (Number(column.width) || 120),
+                currentWidth: widthOf(def ?? { key, width: typeof column.width === 'number' ? column.width : 120 }, tablePrefs.widths),
+                defaultWidth: def?.width ?? (typeof column.width === 'number' ? column.width : 120),
                 step: 8,
                 shiftStep: 24,
                 minWidth: 40,
@@ -2440,7 +2362,7 @@ export default function ConnectionsPage() {
             if (!sortable && event.key === 'Enter') {
               event.preventDefault();
               let max = 0;
-              for (const row of visibleSource) {
+              for (const row of records) {
                 const text = String(searchGetText(row, key) ?? '');
                 let width = 0;
                 for (const ch of text) width += ch.charCodeAt(0) > 255 ? 12 : 7;
@@ -2449,10 +2371,10 @@ export default function ConnectionsPage() {
               applyColumnWidth(key, Math.min(1200, Math.max(40, max + 32)));
             }
           },
-        })) as NonNullable<NonNullable<TableProps<InfrastructureConnectionVO>['columns']>[number]['onHeaderCell']>,
+        })) as NonNullable<ConsoleTableColumn<InfrastructureConnectionVO>['onHeaderCell']>,
       };
     }),
-    [columns, tableSort, tablePrefs, applyColumnWidth, applyColumnPreference, applyTableSort, visibleSource, searchGetText],
+    [columns, tableSort, tablePrefs, applyColumnWidth, applyColumnPreference, applyTableSort, records, searchGetText],
   );
 
   // 二百四十六批的声明列宽签名/测量行重挂（MeasureCell 挂载一次性量宽 → 签名重挂）
@@ -2613,18 +2535,21 @@ export default function ConnectionsPage() {
       label: 'Spring Boot / Nacos',
       children: (
         <div className="infrastructure-tab-content">
-          <dl className="infrastructure-detail-list">
-            {/* 坐标类机器值传 mono=true 包 <code> 等宽（对标 ES）：地址/实例/Namespace ID/
-                Group/Data ID 是要逐字符核对的标识；Namespace 名称（人起名）与配置格式
-                （枚举标签）是人读文本，保持正文字体。 */}
-            <div><dt>Nacos 地址</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.nacosServerAddress), 'Nacos 地址', '-', true)}</dd></div>
-            <div><dt>实例</dt><dd>{renderSafeDetailValue(selected.instanceName || selected.instanceId, '实例', '-', true)}</dd></div>
-            <div><dt>Namespace ID</dt><dd>{renderSafeDetailValue(selected.namespaceId, 'Namespace ID', '-', true)}</dd></div>
-            <div><dt>Namespace 名称</dt><dd>{renderSafeDetailValue(selected.namespaceName || selected.namespace, 'Namespace 名称')}</dd></div>
-            <div><dt>Group</dt><dd>{renderSafeDetailValue(selected.group, 'Group', '-', true)}</dd></div>
-            <div><dt>Data ID</dt><dd>{renderSafeDetailValue(selected.dataId, 'Data ID', '-', true)}</dd></div>
-            <div><dt>配置格式</dt><dd>{renderSafeDetailValue(selected.configFormat, '配置格式')}</dd></div>
-          </dl>
+          <KeyValueList
+            columns={1}
+            density="compact"
+            className="infrastructure-detail-list"
+            ariaLabel="连接坐标"
+            items={[
+              safeDetailKvItem('nacosServerAddress', 'Nacos 地址', safeEndpointSummary(selected.nacosServerAddress), { mono: true }),
+              safeDetailKvItem('instance', '实例', selected.instanceName || selected.instanceId, { mono: true }),
+              safeDetailKvItem('namespaceId', 'Namespace ID', selected.namespaceId, { mono: true }),
+              safeDetailKvItem('namespaceName', 'Namespace 名称', selected.namespaceName || selected.namespace),
+              safeDetailKvItem('group', 'Group', selected.group, { mono: true }),
+              safeDetailKvItem('dataId', 'Data ID', selected.dataId, { mono: true }),
+              safeDetailKvItem('configFormat', '配置格式', selected.configFormat),
+            ]}
+          />
           {selected.allowedActions.includes('COPY_NACOS_COORDINATES') ? (
             <CopyButton
               label="复制 Nacos 安全坐标"
@@ -2641,21 +2566,23 @@ export default function ConnectionsPage() {
       label: '数据库与客户端',
       children: (
         <div className="infrastructure-tab-content">
-          {/* 验证状态结论已由抽屉顶部的 infra-connection-drawer-status 单点呈现，本 tab 不再重复。 */}
-          {/* Plan2-D1：主动作（复制连接串/受阻原因+解锁按钮）提升到抽屉顶部，见 drawerPrimaryAction */}
-          <dl className="infrastructure-detail-grid">
-            <div><dt>产品</dt><dd>{connectionProductLabel(selected.productType)}</dd></div>
-            <div><dt>架构</dt><dd>{connectionArchitectureLabel(selected.architectureType)}</dd></div>
-            <div><dt>安全端点</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.endpointSummary), '安全端点', '-', true)}</dd></div>
-            <div><dt>账号摘要</dt><dd>{renderSafeDetailValue(
-              selected.principalSummary,
-              '账号摘要',
-              connectionPrincipalSummary(selected),
-              true,
-            )}</dd></div>
-            <div><dt>访问模式</dt><dd>{connectionAccessLabel(selected.accessMode)}</dd></div>
-            <div><dt>凭据状态</dt><dd>{selectedCredentialPresentation?.label || '-'}</dd></div>
-          </dl>
+          <KeyValueList
+            columns={2}
+            density="compact"
+            className="infrastructure-detail-grid"
+            ariaLabel="客户端属性"
+            items={[
+              { key: 'product', label: '产品', value: connectionProductLabel(selected.productType) },
+              { key: 'architecture', label: '架构', value: connectionArchitectureLabel(selected.architectureType) },
+              safeDetailKvItem('endpointSummary', '安全端点', safeEndpointSummary(selected.endpointSummary), { mono: true }),
+              safeDetailKvItem('principalSummary', '账号摘要', selected.principalSummary, {
+                fallback: connectionPrincipalSummary(selected),
+                mono: true,
+              }),
+              { key: 'accessMode', label: '访问模式', value: connectionAccessLabel(selected.accessMode) },
+              { key: 'credentialStatus', label: '凭据状态', value: selectedCredentialPresentation?.label || '-' },
+            ]}
+          />
 
           <section className="infrastructure-detail-section">
             <Typography.Title level={5}>行为边界</Typography.Title>
@@ -2763,22 +2690,17 @@ export default function ConnectionsPage() {
             <Typography.Text type="secondary">
               选择后点击“设为单条导出”，再在底部导出栏执行预检。
             </Typography.Text>
-            <Popconfirm
-              title="替换导出范围"
-              description={selectionCount > 0
-                ? `当前已选 ${selectionCount} 条连接，设为单条导出会清空已有选择并仅保留当前连接。确定替换？`
-                : undefined}
-              disabled={selectionCount === 0}
+            {/* 无已选项时替换无损 → 直接执行（旧 Popconfirm disabled 时按钮无 onClick，点了没反应） */}
+            <ConfirmButton
+              confirmTitle="替换导出范围"
+              confirmDescription={`当前已选 ${selectionCount} 条连接，设为单条导出会清空已有选择并仅保留当前连接。确定替换？`}
+              skipConfirm={selectionCount === 0}
               onConfirm={() => exportOne(selected)}
               okText="替换"
-              cancelText="取消"
+              icon={<DownloadOutlined />}
             >
-              <Button
-                icon={<DownloadOutlined />}
-              >
-                设为单条导出
-              </Button>
-            </Popconfirm>
+              设为单条导出
+            </ConfirmButton>
           </section>
           <section className="infrastructure-detail-section">
             <Typography.Title level={5}>已授权动作</Typography.Title>
@@ -2808,9 +2730,9 @@ export default function ConnectionsPage() {
             {/* 用户要求权限穷举可对账（2026-09-04）：allowedRevealFields/allowedCopyFormats
                 是后端策略下推的完整判定集，逐项原始枚举值展示——发现误判可直接拿清单对账 */}
             <Typography.Title level={5} style={{ marginTop: 12 }}>允许显示的凭据字段</Typography.Title>
-            {selected.allowedRevealFields.length ? (
+            {(selected.allowedRevealFields || []).length ? (
               <Space size={[6, 6]} wrap>
-                {selected.allowedRevealFields.map((field) => (
+                {(selected.allowedRevealFields || []).map((field) => (
                   <Tooltip key={field} title={`后端枚举：${field}`}>
                     <SemanticTag tone="warning">{revealLabel(field)}</SemanticTag>
                   </Tooltip>
@@ -2820,9 +2742,9 @@ export default function ConnectionsPage() {
               <Typography.Text type="secondary">无（该账号不允许显示任何凭据字段）</Typography.Text>
             )}
             <Typography.Title level={5} style={{ marginTop: 12 }}>允许复制的格式</Typography.Title>
-            {selected.allowedCopyFormats.length ? (
+            {(selected.allowedCopyFormats || []).length ? (
               <Space size={[6, 6]} wrap>
-                {selected.allowedCopyFormats.map((format) => (
+                {(selected.allowedCopyFormats || []).map((format) => (
                   <Tooltip key={format} title={`后端枚举：${format}`}>
                     <SemanticTag tone="neutral">{copyLabel(format)}</SemanticTag>
                   </Tooltip>
@@ -2848,26 +2770,27 @@ export default function ConnectionsPage() {
             title={connectionRecordStatusLabel(selected)}
             description={connectionResolutionGuidance(selected)}
           />
-          <dl className="infrastructure-detail-grid">
-            {/* 2026-11-21 波9 W-F3：快照版本是机器值（坐标串），改 renderSafeDetailValue
-                三件套（mono code + 复制钮，同抽屉 nacos/client tab 判例）；displayValue
-                的空值回退 '-' 与 fallback 参数同值，行为不变。 */}
-            <div><dt>快照版本</dt><dd>{renderSafeDetailValue(selected.snapshotVersion || snapshotVersion, '快照版本', '-', true)}</dd></div>
-            <div><dt>来源更新</dt><dd>{formatDateTime(selected.sourceUpdatedAt || '')}</dd></div>
-            <div><dt>最近验证</dt><dd>{formatDateTime(selected.lastVerifiedAt || '')}</dd></div>
-            <div><dt>验证耗时</dt><dd>{formatDuration(selected.latencyMs)}</dd></div>
-            <div><dt>解析状态</dt><dd>{connectionRecordStatusLabel(selected)}</dd></div>
-            <div><dt>来源状态</dt><dd>{selected.stale ? '最近成功快照' : '当前快照'}</dd></div>
-            {/* J2: 后端只在“仅元数据 / 解析失败”路径写 parserType 和 observedFieldNames。
-                解析成功的记录曾被渲染成“解析器 -”和“已检测字段 0 个”，紧挨着
-                “解析状态 解析完成”和已经列出字段的“安全解析结果”，读起来自相矛盾。 */}
-            {selected.parserType ? (
-              <div><dt>解析器</dt><dd>{selected.parserType}</dd></div>
-            ) : null}
-            {selected.observedFieldNames.length ? (
-              <div><dt>已检测字段</dt><dd>{selected.observedFieldNames.length} 个</dd></div>
-            ) : null}
-          </dl>
+          <KeyValueList
+            columns={2}
+            density="compact"
+            className="infrastructure-detail-grid"
+            ariaLabel="来源与解析元信息"
+            items={[
+              safeDetailKvItem('snapshotVersion', '快照版本', selected.snapshotVersion || snapshotVersion, { mono: true }),
+              { key: 'sourceUpdatedAt', label: '来源更新', value: formatDateTime(selected.sourceUpdatedAt || '') },
+              { key: 'lastVerifiedAt', label: '最近验证', value: formatDateTime(selected.lastVerifiedAt || '') },
+              { key: 'latencyMs', label: '验证耗时', value: formatDuration(selected.latencyMs) },
+              { key: 'parseStatus', label: '解析状态', value: connectionRecordStatusLabel(selected) },
+              { key: 'stale', label: '来源状态', value: selected.stale ? '最近成功快照' : '当前快照' },
+              { key: 'parserType', label: '解析器', value: selected.parserType, hidden: !selected.parserType },
+              {
+                key: 'observedFields',
+                label: '已检测字段',
+                value: `${selected.observedFieldNames.length} 个`,
+                hidden: !selected.observedFieldNames.length,
+              },
+            ]}
+          />
           {selected.parseStatus === 'ERROR' && selected.observedFieldNames.length ? (
             <section className="infrastructure-detail-section">
               <Typography.Title level={5}>已检测字段名</Typography.Title>
@@ -2875,9 +2798,6 @@ export default function ConnectionsPage() {
                 仅展示配置键名，不读取或显示对应值；用于判断字段别名和配置结构是否已适配。
               </Typography.Text>
               <Space size={[4, 4]} wrap>
-                {/* R160 视觉分层示范接入：配置键名是机器串，裸 antd Tag 走默认灰底
-                    与周边分层断档——收编跨页原语 .infra-code-chip（mono + bg-code 柔底，
-                    与来源 hex/链接地址同读法），不再各说各话。 */}
                 {selected.observedFieldNames.map((field) => (
                   <span key={field} className="infra-code-chip">{field}</span>
                 ))}
@@ -2887,25 +2807,25 @@ export default function ConnectionsPage() {
           <section className="infrastructure-detail-section">
             <Typography.Title level={5}>安全解析结果</Typography.Title>
             {detailEntries.length ? (
-              <dl className="infrastructure-detail-list">
-                {detailEntries.map(([field, value]) => (
-                  <div key={field}>
-                    <dt>{connectionDetailLabel(field)}</dt>
-                    {/* 解析字段值是机器值（端点/账号/参数串），套 renderSafeDetailValue
-                        三件套（mono code+复制钮；空值/脱敏无钮走 opacity .55 弱化档，
-                        detail-drawer.css :not(:has(.ant-btn))）——同款此前仅 nacos tab 有。 */}
-                    <dd>{renderSafeDetailValue(maskedDetailValue(selected, field, value), connectionDetailLabel(field), '-', true)}</dd>
-                  </div>
+              <KeyValueList
+                columns={1}
+                density="compact"
+                className="infrastructure-detail-list"
+                ariaLabel="安全解析结果"
+                items={detailEntries.map(([field, value]) => safeDetailKvItem(
+                  field,
+                  connectionDetailLabel(field),
+                  maskedDetailValue(selected, field, value),
+                  { mono: true },
                 ))}
-              </dl>
+              />
             ) : (
-              <div className="connection-detail-empty">
-                <Typography.Text type="secondary">
-                  {selected.parseStatus === 'METADATA_ONLY'
-                    ? '该连接只返回安全元数据'
-                    : '没有可安全展示的解析字段'}
-                </Typography.Text>
-              </div>
+              <EmptyState
+                compact
+                description={selected.parseStatus === 'METADATA_ONLY'
+                  ? '该连接只返回安全元数据'
+                  : '没有可安全展示的解析字段'}
+              />
             )}
           </section>
           <section className="infrastructure-detail-section connection-verification-history">
@@ -2960,65 +2880,66 @@ export default function ConnectionsPage() {
                 />
               )
             ) : null}
-            {!historyLoading && verificationHistory?.records.length ? (
-              <div
-                className={`connection-verification-history-list${historyExpanded ? ' is-expanded' : ''}`}
-              >
-                {(historyExpanded ? verificationHistory.records : verificationHistory.records.slice(0, 10)).map((record, index) => (
-                  <article
-                    className="connection-verification-history-item"
-                    key={`${record.verifiedAt}-${index}`}
-                  >
-                    <div className="connection-verification-history-item-heading">
+            {!historyLoading && Array.isArray(verificationHistory?.records) && verificationHistory.records.length ? (
+              <ConsoleTable<InfrastructureConnectionVerificationHistoryVO>
+                tableId="connections|verification-history"
+                density="compact"
+                fitToContainer
+                rowKey={(record, index) => `${record.verifiedAt}-${index ?? 0}`}
+                data={verificationHistory.records}
+                pagination={{ pageSize: 10 }}
+                columns={[
+                  {
+                    key: 'status',
+                    title: '状态',
+                    dataIndex: 'connectivityStatus',
+                    width: 112,
+                    sortKind: 'status',
+                    searchText: (record) => connectionConnectivityLabel(record.connectivityStatus),
+                    render: (_: unknown, record) => (
                       <SemanticTag tone={connectivityTone(record.connectivityStatus)}>
-                        {/* 色盲冗余色标（见 connectivityDotTone 注释）；aria-hidden：读屏走标签文字 */}
                         <StatusDot tone={connectivityDotTone(record.connectivityStatus)} />
                         {connectionConnectivityLabel(record.connectivityStatus)}
                       </SemanticTag>
-                      <Typography.Text type="secondary">
-                        {formatDateTime(record.verifiedAt)}
-                      </Typography.Text>
-                    </div>
-                    <dl>
-                      <div>
-                        <dt>结论</dt>
-                        <dd>{connectionHealthReasonText(record) || '验证通过'}</dd>
-                      </div>
-                      <div>
-                        <dt>耗时</dt>
-                        <dd>{formatDuration(record.latencyMs)}</dd>
-                      </div>
-                      <div>
-                        <dt>来源</dt>
-                        <dd>{displayValue(record.sourceLabel)}</dd>
-                      </div>
-                    </dl>
-                  </article>
-                ))}
-                {/* 数据已在手（records 全量加载），只列 10 条 + max-height 280 内滚都是
-                    排版决定——必须给展开出口，否则读者会以为只有这 10 条/滚动区就是全部
-                    （同 MCP callsMini 判例）。≤10 条时计数出口没意义，但 280px 上限仍会
-                    裁掉约第 3 条以后的内容——出口保留，只换文案。展开态跨会话记忆
-                    （见 state 声明处注释）。
-                    2026-12-03 再收编：改用唯一的 ShowMoreRow（inline）——此前这里是
-                    antd Button text/small 的第三种形态；「收起（只列前 10 条）」的括注
-                    进 title，文案归一「显示全部 N 条 / 收起」「展开（不限高）/ 收起」。 */}
-                <ShowMoreRow
-                  inline
-                  ariaExpanded={historyExpanded}
-                  title={historyExpanded
-                    ? '收起，恢复只列前 10 条（280px 内滚）'
-                    : (verificationHistory.records.length > 10
-                      ? `展开全部 ${verificationHistory.records.length} 条记录，高度不限`
-                      : '展开，解除 280px 高度上限')}
-                  onClick={toggleHistoryExpanded}
-                  label={historyExpanded
-                    ? '收起'
-                    : (verificationHistory.records.length > 10
-                      ? `显示全部 ${verificationHistory.records.length} 条`
-                      : '展开（不限高）')}
-                />
-              </div>
+                    ),
+                  },
+                  {
+                    key: 'verifiedAt',
+                    title: '时间',
+                    dataIndex: 'verifiedAt',
+                    width: 160,
+                    sortKind: 'time',
+                    searchText: (record) => formatDateTime(record.verifiedAt),
+                    render: (_: unknown, record) => formatDateTime(record.verifiedAt),
+                  },
+                  {
+                    key: 'reason',
+                    title: '结论',
+                    width: 'auto',
+                    searchText: (record) => connectionHealthReasonText(record) || '验证通过',
+                    render: (_: unknown, record) => connectionHealthReasonText(record) || '验证通过',
+                  },
+                  {
+                    key: 'latencyMs',
+                    title: '耗时',
+                    dataIndex: 'latencyMs',
+                    width: 88,
+                    align: 'right',
+                    sortKind: 'number',
+                    sortValue: (record) => record.latencyMs ?? -1,
+                    searchText: (record) => formatDuration(record.latencyMs),
+                    render: (_: unknown, record) => formatDuration(record.latencyMs),
+                  },
+                  {
+                    key: 'sourceLabel',
+                    title: '来源',
+                    dataIndex: 'sourceLabel',
+                    width: 130,
+                    searchText: (record) => displayValue(record.sourceLabel),
+                    render: (_: unknown, record) => displayValue(record.sourceLabel),
+                  },
+                ]}
+              />
             ) : null}
           </section>
         </div>
@@ -3055,18 +2976,7 @@ export default function ConnectionsPage() {
     selectOptions,
     credentialStatusFilterOptions: CREDENTIAL_STATUS_FILTER_OPTIONS,
     credentialStatusLabels: CREDENTIAL_STATUS_LABELS,
-    savedViewsState: {
-      savedViews,
-      savedViewName,
-      setSavedViewName,
-      savingView,
-      savedViewsLoading,
-      savedViewsFailed,
-      reloadSavedViews,
-      applySavedView,
-      removeSavedView,
-      confirmSaveView,
-    },
+    savedViewsState,
     labels: {
       environment: connectionEnvironmentLabel,
       product: connectionProductLabel,
@@ -3084,7 +2994,7 @@ export default function ConnectionsPage() {
   }
 
   return (
-    <div className="page-panel infrastructure-connections-page">
+    <div className={`page-panel infrastructure-connections-page${connectionView === 'instances' ? ' is-instances-view' : ''}`}>
       <ConnectionPageChrome
         // 2026-11-19 R36：页面反馈已走 NoticeHost，antd message 容器退役——
         // Chrome 的插槽（ReactNode）传 null 保持其 props 契约不变（锁外组件）。
@@ -3109,15 +3019,6 @@ export default function ConnectionsPage() {
         snapshotBanner={snapshotBanner}
         hideDegradedBanner={!chromeCollapsed}
         unavailableConfiguredSources={unavailableConfiguredSources}
-        pendingExpanded={pendingExpanded}
-        verifyPercent={verifyPercent}
-        verificationTally={verificationTally}
-        lastRunFailedCount={lastRunFailedCount}
-        filterVerifyBlockedReason={filterVerifyBlockedReason}
-        pageVerifyBlockedReason={pageVerifyBlockedReason}
-        verifyCurrentFilter={verifyCurrentFilter}
-        verifyCurrentPage={verifyCurrentPage}
-        showVerificationFailures={showVerificationFailures}
         detailedProgressVisible={detailedProgressVisible}
         progress={progress}
         currentStageProgress={currentStageProgress}
@@ -3186,8 +3087,25 @@ export default function ConnectionsPage() {
         subtitle="检索、验证并安全复制所有环境的连接配置"
         policyTooltip="连接配置目录：来自已登记来源的快照解析；验证与刷新均为只读操作，生产凭据永不展示、复制或导出"
         chromeCollapsed={chromeCollapsed} onToggleChrome={toggleChrome}
+        liveTelemetry={<LiveTelemetryPill stream={sseStream} />}
+        aside={(
+          <Space size={8} align="center">
+            <Button
+              type="link"
+              size="small"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => {
+                const url = `${MCP_ACCESS_PATH}?mcp-tab=audit`;
+                postCrossModuleNavToHost(url);
+                navigate(url);
+              }}
+            >
+              安全审计
+            </Button>
+            <ConnectionViewSwitch value={connectionView} onChange={changeConnectionView} />
+          </Space>
+        )}
       />
-      <ConnectionViewSwitch value={connectionView} onChange={changeConnectionView} />
       {connectionView === 'list' ? (
       <ToolbarFilters
         {...toolbarProps}
@@ -3218,6 +3136,8 @@ export default function ConnectionsPage() {
               failedCount={verificationTally.failed}
               totalCount={records.length}
               pendingCount={verificationTally.pending}
+              scopeTotalCount={total}
+              scopePendingCount={scopeSummary?.notVerified}
               pendingExpanded={pendingExpanded}
               onTogglePending={() => setPendingExpanded((expanded) => !expanded)}
               onRefresh={() => void startLongJob('REFRESH')}
@@ -3225,6 +3145,69 @@ export default function ConnectionsPage() {
               refreshHidden={!canRefreshConnections}
               refreshHint={connectionRefreshHint({ sessionExpired, socketConnected, longJobActive, snapshotExpired })}
             />
+            {pendingExpanded ? (
+              <div className="infra-connection-verify-panel">
+                <Progress
+                  percent={verifyPercent}
+                  size="small"
+                  showInfo={false}
+                  style={{ width: 160 }}
+                  aria-label={`本页验证进度 ${verifyPercent}%`}
+                />
+                <Typography.Text type="secondary">
+                  {total > records.length ? `本页进度 ${verifyPercent}%` : `验证进度 ${verifyPercent}%`}
+                  {' · '}可达 {verificationTally.reachable.toLocaleString()}
+                  {' · '}失败 {verificationTally.failed.toLocaleString()}
+                  {' · '}待验证 {verificationTally.pending.toLocaleString()}
+                  {scopeSummary && total > records.length
+                    ? `（当前范围待验证 ${scopeSummary.notVerified.toLocaleString()}/${total.toLocaleString()}）`
+                    : null}
+                </Typography.Text>
+                <div className="infra-connection-verify-panel-actions">
+                  <Tooltip title={filterVerifyBlockedReason} placement="bottom" trigger={['hover', 'focus']}>
+                    <span
+                      className="connection-quick-action-guard"
+                      tabIndex={filterVerifyBlockedReason ? 0 : -1}
+                      aria-label={filterVerifyBlockedReason
+                        ? `只读验证不可用：${filterVerifyBlockedReason}`
+                        : undefined}
+                    >
+                      <Button
+                        size="small"
+                        loading={jobStarting === 'VERIFY'}
+                        disabled={Boolean(filterVerifyBlockedReason)}
+                        onClick={verifyCurrentFilter}
+                      >
+                        验证当前筛选
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  <Tooltip title={pageVerifyBlockedReason} placement="bottom" trigger={['hover', 'focus']}>
+                    <span
+                      className="connection-quick-action-guard"
+                      tabIndex={pageVerifyBlockedReason ? 0 : -1}
+                      aria-label={pageVerifyBlockedReason
+                        ? `只读验证不可用：${pageVerifyBlockedReason}`
+                        : undefined}
+                    >
+                      <Button
+                        size="small"
+                        loading={jobStarting === 'VERIFY'}
+                        disabled={Boolean(pageVerifyBlockedReason)}
+                        onClick={verifyCurrentPage}
+                      >
+                        验证当前页
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  {lastRunFailedCount > 0 ? (
+                    <Button size="small" danger onClick={showVerificationFailures}>
+                      查看失败 ({lastRunFailedCount.toLocaleString()})
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </>
         )}
         listControlsSlot={(
@@ -3233,7 +3216,8 @@ export default function ConnectionsPage() {
             applyTableDensity={applyTableDensity}
             dispatchSelection={dispatchSelection}
             exportTable={exportTable}
-            exportDbxConfig={() => void exportDbxConfig()}
+            exportDbxConfig={(scope) => void exportDbxConfig(scope)}
+            dbxExportIpAllowed={dbxExportIpAllowed}
             autoRefreshSec={autoRefreshSec}
             setAutoRefreshSec={setAutoRefreshSec}
             frozenFilterChanged={frozenFilterChanged}
@@ -3320,26 +3304,15 @@ export default function ConnectionsPage() {
 
       {connectionView === 'list' ? (
       <ConnectionTableRegion
+        columnWidths={tablePrefs.widths}
         onWidthsChange={applyColumnWidths}
-        onWidthReset={(key) => applyColumnPreference(key, DEFAULT_COLUMNS.find((c) => c.key === key)?.width ?? 120)}
+        onWidthReset={resetSingleColumnWidth}
         onHeaderContextMenu={setColMenu}
         regionRef={tableRegionRef}
         loading={loading}
         listLoadedOnce={listLoadedOnce}
         listLoadFailed={listLoadFailed}
         keepTableVisible={Boolean(snapshotBanner.keepTableVisible)}
-        searchOpen={searchOpen}
-        searchKw={searchKw}
-        searchActive={searchActive}
-        searchHitCount={searchHitIds.size}
-        searchOnlyMatches={searchOnlyMatches}
-        searchCapped={searchCapped}
-        hitIndex={hitIdx}
-        onSearchKwChange={onSearchKwChange}
-        onSearchOnlyMatchesChange={setSearchOnlyMatches}
-        onSearchPrev={onHitPrev}
-        onSearchNext={onHitNext}
-        onSearchClose={() => { resetSearchKw(); setSearchOpen(false); }}
         rowMenu={ctxMenu}
         onRowMenuClose={() => setCtxMenu(null)}
         columnMenu={colMenu}
@@ -3347,16 +3320,19 @@ export default function ConnectionsPage() {
         columnMenuItems={columnMenuItems}
         resolveRowIdentity={resolveRowIdentity}
         copySafeDetailValue={copySafeDetailValue}
-        onOpenFromMenu={(record) => setSelected(record)}
+        onOpenFromMenu={openDetails}
         columns={columnsKeyboard}
-        dataSource={visibleSource}
+        dataSource={records}
         rowSelection={rowSelection}
         density={tablePrefs.density}
         refetching={loading && listLoadedOnce}
-        hitCurrentRow={hitCurrentRow}
         sortLabel={tableSort
           ? `当前按「${TABLE_SORT_FIELD_LABELS[tableSort.field]}」${tableSort.order === 'ascend' ? '升序' : '降序'}排列（服务端排序，跨页一致）`
           : null}
+        sortValue={consoleSortValue}
+        onSortChange={handleConsoleSortChange}
+        findTextOf={findTextOf}
+        activeRowKey={selected?.connectionId ?? null}
         emptyState={emptyState}
         keyword={query.keyword ?? null}
         selectionCount={selectionCount}
@@ -3366,7 +3342,6 @@ export default function ConnectionsPage() {
         onRefreshSources={canRefreshConnections ? () => void startLongJob('REFRESH') : undefined}
         refreshSourcesDisabled={sessionExpired || !socketConnected || longJobActive}
         refreshSourcesHint={connectionRefreshHint({ sessionExpired, socketConnected, longJobActive, snapshotExpired })}
-        onSortChange={applyTableSort}
         onOpenDetails={openDetails}
         onOpenDiagnostics={openDiagnostics}
         onContextMenu={(event, record) => {
@@ -3417,6 +3392,11 @@ export default function ConnectionsPage() {
           messageApi: drawerNotifyApi,
           openConnectionInResourceLocator,
           openRedisKeyProbe,
+          onOpenWritableSecretAudit: () => {
+            const url = buildWritableSecretAuditUrl(MCP_ACCESS_PATH);
+            postCrossModuleNavToHost(url);
+            navigateRef.current(url);
+          },
           preflight,
           safeEndpointSummary,
           selected,
@@ -3483,7 +3463,6 @@ export default function ConnectionsPage() {
         onOpenItem={openPaletteItem}
         searchFn={(keyword) => searchInfrastructure(keyword)}
         suggestFn={(keyword) => suggestConnectionFacets(keyword)}
-        searchOnlyMatches={searchOnlyMatches}
         autoRefreshSec={autoRefreshSec}
         records={records}
         onRecordRecentObject={(objectType, objectKey) => {

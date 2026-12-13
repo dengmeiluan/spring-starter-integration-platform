@@ -16,7 +16,8 @@ import { draftToStored, readScopedDraft, redactDraftJson } from '../src/hooks/us
  */
 
 const hookSource = stripComments(readFileSync(new URL('../src/hooks/useScopedDraft.ts', import.meta.url), 'utf8'));
-const badgeSource = stripComments(readFileSync(new URL('../src/components/DraftBadge.tsx', import.meta.url), 'utf8'));
+const semanticTagSource = stripComments(readFileSync(new URL('../src/components/SemanticTag.tsx', import.meta.url), 'utf8'));
+const badgeSource = semanticTagSource.slice(semanticTagSource.indexOf('export function DraftBadge'));
 
 const FILTERS_DEFAULT = { keyword: '', window: 'all', status: 'all', minMs: 0, keyId: '' };
 
@@ -90,10 +91,12 @@ test('生命周期契约：挂载读一次（useState 惰性初始化里读）�
   assert.match(hookSource, /const DRAFT_KEY_PREFIX = 'infra\.draft\.v1';/, '草稿键前缀不是 infra.draft.v1');
 });
 
-test('DraftBadge 契约：restored 才渲染、纯展示不持状态、内联样式零 CSS 净增', () => {
-  assert.match(badgeSource, /if \(!restored\) \{\s*\n\s*return null;/, '徽标没有按 restored 条件渲染');
+test('DraftBadge 契约：收编进 SemanticTag、restored 才渲染、纯展示不持状态、样式在统一表样式中定义', () => {
+  assert.match(badgeSource, /if \(!restored\) return null;/, '徽标没有按 restored 条件渲染');
+  assert.match(badgeSource, /<SemanticTag tone="neutral" className="infra-draft-badge">/, '徽标未复用 SemanticTag 单源');
   assert.match(badgeSource, /已恢复上次筛选/, '徽标文案不是「已恢复上次筛选」');
-  assert.match(badgeSource, /onClear\}/, '✕ 没有接 onClear 回调（清稿动作应归调用方）');
-  assert.ok(!/className="[^"]*\bdraft-badge/.test(badgeSource), '徽标引入了新 css 类——样式预算余量是全仓稀缺资源，应内联/复用既有类');
-  assert.match(badgeSource, /style=\{\{[\s\S]*var\(--infra-space-1\)/, '间距没用既有令牌');
+  assert.match(badgeSource, /onClick=\{onClear\}/, '✕ 没有接 onClear 回调（清稿动作应归调用方）');
+  assert.ok(!badgeSource.includes('useState'), 'DraftBadge 应为纯展示组件，不持有内部状态');
+  const tableCss = readFileSync(new URL('../src/styles/console-table.css', import.meta.url), 'utf8');
+  assert.match(tableCss, /\.infra-draft-badge\s*\{/, 'console-table.css 缺少 .infra-draft-badge 样式定义');
 });

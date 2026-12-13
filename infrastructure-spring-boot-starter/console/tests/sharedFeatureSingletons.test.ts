@@ -32,14 +32,13 @@ test('isPermissionDenied：403 与 200+AccessDenied 报文都算没权限', () =
   assert.equal(isFeatureDisabled({ httpStatus: 403 }), false);
 });
 
-test('保存视图反馈只剩 savedViewsFeedback 一份（接口+构造）', () => {
-  for (const file of ['hooks/useConnectionSavedViews.ts', 'hooks/useResourceSavedViews.ts']) {
-    const source = read(file);
-    assert.doesNotMatch(source, /export interface SavedViewsFeedback/, `${file}：还本地定义反馈接口`);
-    assert.match(source, /import type \{ SavedViewsFeedback \} from '\.\.\/features\/savedViewsFeedback'/, `${file}：未 import 单源类型`);
-  }
+test('保存视图反馈只剩 savedViewsFeedback 一份（接口+构造，通用 useSavedViews 单源）', () => {
+  const hookSource = read('hooks/useSavedViews.ts');
+  assert.doesNotMatch(hookSource, /export interface SavedViewsFeedback/, 'hooks/useSavedViews.ts：还本地定义反馈接口');
+  assert.match(hookSource, /import type \{ SavedViewsFeedback \} from '\.\.\/features\/savedViewsFeedback'/, 'hooks/useSavedViews.ts：未 import 单源类型');
   for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
     const source = read(file);
+    assert.match(source, /useSavedViews(?:<[^>]+>)?\(/, `${file}：未使用统一 useSavedViews hook`);
     assert.match(source, /savedViewNotifier\(notify\)/, `${file}：未用单源构造`);
     assert.doesNotMatch(source, /success: \(text\) => notify\(text, \{ tone: 'success' \}\)/, `${file}：还本地拼反馈通道`);
   }

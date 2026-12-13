@@ -8,6 +8,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.ElasticsearchCatalogDataPlane;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.springframework.stereotype.Component;
@@ -142,16 +143,42 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
      * 替换「最差索引冒充」——取不到时才退回索引面汇聚降级，hint 如实标注口径）。
      * fail-closed：详列空列表无法区分「不可达」与「真空集群」，出 WARN 如实标注。
      */
+    static final long PANEL_BUDGET_MS = 1500L;
+    private static final java.util.concurrent.ExecutorService PANEL_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(6, runnable -> {
+                Thread thread = new Thread(runnable, "infra-es-panel");
+                thread.setDaemon(true);
+                return thread;
+            });
+
     private InfrastructureResourcePanelVO buildInstance(
             String baseUri, String username, char[] password, int timeout, String instance) {
-        Map<String, String> clusterHealth =
-                dataPlane.getClusterHealth(baseUri, username, password, timeout);
-        List<Map<String, String>> indexRows =
-                dataPlane.listIndicesDetailed(baseUri, username, password, timeout);
-        List<Map<String, String>> aliasRows =
-                dataPlane.listAliasesDetailed(baseUri, username, password, timeout);
-        List<Map<String, String>> dataStreamRows =
-                dataPlane.listDataStreamsDetailed(baseUri, username, password, timeout);
+        long deadline = Math.min(
+                System.currentTimeMillis() + PANEL_BUDGET_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        java.util.concurrent.Future<Map<String, String>> healthFuture = submitWithPassword(
+                password, pwd -> dataPlane.getClusterHealth(baseUri, username, pwd, timeout));
+        java.util.concurrent.Future<List<Map<String, String>>> indicesFuture = submitWithPassword(
+                password, pwd -> dataPlane.listIndicesDetailed(baseUri, username, pwd, timeout));
+        java.util.concurrent.Future<List<Map<String, String>>> aliasesFuture = submitWithPassword(
+                password, pwd -> dataPlane.listAliasesDetailed(baseUri, username, pwd, timeout));
+        java.util.concurrent.Future<List<Map<String, String>>> streamsFuture = submitWithPassword(
+                password, pwd -> dataPlane.listDataStreamsDetailed(baseUri, username, pwd, timeout));
+        Map<String, String> clusterHealth;
+        List<Map<String, String>> indexRows;
+        List<Map<String, String>> aliasRows;
+        List<Map<String, String>> dataStreamRows;
+        try {
+            clusterHealth = awaitOrDefault(healthFuture, deadline, Collections.<String, String>emptyMap());
+            indexRows = awaitOrDefault(indicesFuture, deadline, Collections.<Map<String, String>>emptyList());
+            aliasRows = awaitOrDefault(aliasesFuture, deadline, Collections.<Map<String, String>>emptyList());
+            dataStreamRows = awaitOrDefault(streamsFuture, deadline, Collections.<Map<String, String>>emptyList());
+        } finally {
+            cancelIfPending(healthFuture);
+            cancelIfPending(indicesFuture);
+            cancelIfPending(aliasesFuture);
+            cancelIfPending(streamsFuture);
+        }
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "实例", instance, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
@@ -334,75 +361,129 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
 
     private InfrastructureResourcePanelVO build(
             String baseUri, String username, char[] password, int timeout, String index) {
+        long deadline = Math.min(
+                System.currentTimeMillis() + PANEL_BUDGET_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        // 每个异步任务独占一份 char[] 密码副本并在各自 finally 内清零，彻底消除并发清零竞态（偶发 401）
+        java.util.concurrent.Future<Map<String, String>> rowFuture = submitWithPassword(
+                password, pwd -> dataPlane.getIndexRow(baseUri, username, pwd, timeout, index));
+        java.util.concurrent.Future<Map<String, String>> settingsFuture = submitWithPassword(
+                password, pwd -> dataPlane.getIndexSettings(baseUri, username, pwd, timeout, index));
+        java.util.concurrent.Future<List<Map<String, String>>> segmentsFuture = submitWithPassword(
+                password, pwd -> dataPlane.listSegmentsForIndex(baseUri, username, pwd, timeout, index));
+        java.util.concurrent.Future<List<Map<String, String>>> shardsFuture = submitWithPassword(
+                password, pwd -> dataPlane.listShardsForIndex(baseUri, username, pwd, timeout, index));
+        java.util.concurrent.Future<List<Map<String, String>>> aliasesFuture = submitWithPassword(
+                password, pwd -> dataPlane.listAliasesForIndex(baseUri, username, pwd, timeout, index));
+        Map<String, String> row;
+        Map<String, String> settings;
+        List<Map<String, String>> segmentRows;
+        List<Map<String, String>> shardRows;
+        List<Map<String, String>> aliasRows;
+        try {
+            row = awaitOrDefault(rowFuture, deadline, Collections.<String, String>emptyMap());
+            settings = awaitOrDefault(settingsFuture, deadline, Collections.<String, String>emptyMap());
+            segmentRows = awaitOrDefault(segmentsFuture, deadline, Collections.<Map<String, String>>emptyList());
+            shardRows = awaitOrDefault(shardsFuture, deadline, Collections.<Map<String, String>>emptyList());
+            aliasRows = awaitOrDefault(aliasesFuture, deadline, Collections.<Map<String, String>>emptyList());
+        } finally {
+            cancelIfPending(rowFuture);
+            cancelIfPending(settingsFuture);
+            cancelIfPending(segmentsFuture);
+            cancelIfPending(shardsFuture);
+            cancelIfPending(aliasesFuture);
+        }
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
-        // 概览：详列行内取本索引行（同一 _cat 请求，零额外端点）
-        Map<String, String> row = findIndexRow(baseUri, username, password, timeout, index);
-        List<Map<String, String>> segmentRows =
-                dataPlane.listSegmentsForIndex(baseUri, username, password, timeout, index);
-        sections.add(overviewSection(index, row, segmentRows));
+        sections.add(overviewSection(index, row, settings, segmentRows));
         boolean zeroDocs = "0".equals(row.get("docsCount"));
-        // 分片路由
-        List<Map<String, String>> shardRows =
-                dataPlane.listShardsForIndex(baseUri, username, password, timeout, index);
         sections.add(childSection("shards", "分片路由",
                 Arrays.asList("分片", "主/副", "状态", "文档数", "存储", "节点"),
-                shardRows == null ? Collections.<Map<String, String>>emptyList()
-                        : shardRows,
+                shardRows,
                 MAX_SHARD_ROWS));
-        // Segment 明细（2026-09-05：与官方控制台 index→segments 视图对齐）
         sections.add(segmentSection(segmentRows, zeroDocs));
-        // 别名
-        List<Map<String, String>> aliasRows =
-                dataPlane.listAliasesForIndex(baseUri, username, password, timeout, index);
         sections.add(childSection("aliases", "别名",
                 Collections.singletonList("别名"),
-                aliasRows == null ? Collections.<Map<String, String>>emptyList()
-                        : aliasRows,
+                aliasRows,
                 MAX_SHARD_ROWS));
         return new InfrastructureResourcePanelVO(
                 "ELASTICSEARCH_INDEX", System.currentTimeMillis(), 60, sections);
     }
 
-    private Map<String, String> findIndexRow(
-            String baseUri, String username, char[] password, int timeout, String index) {
-        List<Map<String, String>> rows =
-                dataPlane.listIndicesDetailed(baseUri, username, password, timeout);
-        if (rows == null) {
-            return Collections.emptyMap();
-        }
-        for (Map<String, String> row : rows) {
-            if (index.equals(row.get("index"))) {
-                return row;
+    private static <T> java.util.concurrent.Future<T> submitWithPassword(
+            char[] password, java.util.function.Function<char[], T> action) {
+        final char[] isolated = password == null ? new char[0] : password.clone();
+        return PANEL_POOL.submit(InfrastructureCancelContext.wrapCallable(() -> {
+            try {
+                return action.apply(isolated);
+            } finally {
+                java.util.Arrays.fill(isolated, '\0');
             }
-        }
-        return Collections.emptyMap();
+        }));
     }
 
-    /** 与 InfrastructureElasticsearchResourceScanner.esBaseUri 同源：uris 首地址 + scheme 补全。 */
-    private static String esBaseUri(Map<String, String> fields) {
+    private static <T> T awaitOrDefault(
+            java.util.concurrent.Future<T> future, long deadline, T fallback) {
+        if (future == null) {
+            return fallback;
+        }
+        long remaining = Math.max(1L, deadline - System.currentTimeMillis());
+        try {
+            T result = future.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return result == null ? fallback : result;
+        } catch (Exception ignored) {
+            return fallback;
+        }
+    }
+
+    private static void cancelIfPending(java.util.concurrent.Future<?> future) {
+        if (future != null && !future.isDone()) {
+            future.cancel(true);
+        }
+    }
+
+    /** 支持逗号分隔多节点 URI（逐节点补全 scheme，由数据面按序 fail-over）。 */
+    static String esBaseUri(Map<String, String> fields) {
         String uris = fields.get("uris");
         if (uris == null || uris.trim().isEmpty()) {
             return null;
         }
-        String first = uris.split(",", -1)[0].trim();
         String scheme = fields.get("scheme");
-        if (scheme != null && !scheme.trim().isEmpty()
-                && !first.startsWith(scheme + "://")) {
-            first = scheme + "://" + first;
+        boolean hasScheme = scheme != null && !scheme.trim().isEmpty();
+        String normalizedScheme = hasScheme ? scheme.trim() : null;
+        StringBuilder joined = new StringBuilder();
+        for (String raw : uris.split(",", -1)) {
+            String item = raw.trim();
+            if (item.isEmpty()) {
+                continue;
+            }
+            if (hasScheme && !item.contains("://")) {
+                item = normalizedScheme + "://" + item;
+            }
+            if (joined.length() > 0) {
+                joined.append(',');
+            }
+            joined.append(item);
         }
-        return first;
+        return joined.length() == 0 ? null : joined.toString();
     }
 
     private InfrastructureResourcePanelVO.Section overviewSection(
-            String index, Map<String, String> row, List<Map<String, String>> segmentRows) {
+            String index,
+            Map<String, String> row,
+            Map<String, String> settings,
+            List<Map<String, String>> segmentRows) {
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "索引名", index, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        String configuredShards = settings == null ? null : settings.get("number_of_shards");
+        String configuredReplicas = settings == null ? null : settings.get("number_of_replicas");
         if (row.isEmpty()) {
             // 概览行取不到（详列失败/索引已消失）如实标注，不编造其余键
             entries.add(new InfrastructureResourcePanelVO.Entry(
                     "概览", "暂无详列数据（索引可能已删除或来源暂不可达）", null,
                     InfrastructureResourcePanelVO.EntryState.WARN));
+            addPair(entries, "主分片", configuredShards, "来自 /_settings (number_of_shards)");
+            addPair(entries, "副本分片", configuredReplicas, "来自 /_settings (number_of_replicas)");
         } else {
             String health = row.get("health");
             if (health != null) {
@@ -417,12 +498,20 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
                         open ? InfrastructureResourcePanelVO.EntryState.OK
                                 : InfrastructureResourcePanelVO.EntryState.WARN));
             }
-            addPair(entries, "主分片", row.get("primaryShards"), null);
-            addPair(entries, "副本分片", row.get("replicaShards"), null);
+            addPair(entries, "主分片",
+                    row.get("primaryShards") != null ? row.get("primaryShards") : configuredShards,
+                    configuredShards != null ? "number_of_shards=" + configuredShards : null);
+            addPair(entries, "副本分片",
+                    row.get("replicaShards") != null ? row.get("replicaShards") : configuredReplicas,
+                    configuredReplicas != null ? "number_of_replicas=" + configuredReplicas : null);
             addPair(entries, "文档数",
                     PanelTextFormats.formatCount(row.get("docsCount")), null);
             addPair(entries, "存储", PanelTextFormats.formatBytes(row.get("storeSize")), null);
             addPair(entries, "UUID", row.get("uuid"), null);
+        }
+        if (settings != null && settings.get("refresh_interval") != null) {
+            addPair(entries, "刷新间隔", settings.get("refresh_interval"),
+                    "来自 /_settings (refresh_interval)");
         }
         // Segment 聚合（2026-09-05）：明细见下节；空列表=segments 面不可得，键不发
         if (segmentRows != null && !segmentRows.isEmpty()) {

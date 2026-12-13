@@ -95,6 +95,7 @@ public final class McpAdminOverview {
         overview.put("defaultCredentialScope", McpCredentialScope.ofStored(
                 properties == null ? null : properties.getDefaultCredentialScope()).wireName());
         overview.put("productionWrite", PRODUCTION_WRITE_STANCE);
+        overview.put("ipAllowlist", McpIpAllowlistGuard.postureOf(properties));
         overview.put("keys", keys(properties));
         overview.put("tools", tools(registry, properties));
         // P3 的资源面/提示词面必须进管理端 overview：面板的「资源/提示词」读数与工具目录

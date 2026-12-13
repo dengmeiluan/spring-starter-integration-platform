@@ -23,6 +23,8 @@ export interface DragResizeOptions {
   /** 拖拽期 body 光标（列宽 col-resize；分栏 ew-resize）。 */
   cursor?: string;
   onChange: (width: number) => void;
+  /** 松手提交回调（仅在发生位移后的 mouseup 触发一次，供持久化等低频动作使用）。 */
+  onCommit?: (finalValue: number) => void;
 }
 
 export function beginDragResize(event: ReactMouseEvent<HTMLElement>, options: DragResizeOptions): void {
@@ -35,9 +37,15 @@ export function beginDragResize(event: ReactMouseEvent<HTMLElement>, options: Dr
     round = false,
     cursor = 'col-resize',
     onChange,
+    onCommit,
   } = options;
   const startX = event.clientX;
-  const onMove = (move: MouseEvent) => {
+  let rafId: number | null = null;
+  let pendingMove: MouseEvent | null = null;
+  let lastValue = startWidth;
+  let moved = false;
+
+  const compute = (move: Pick<MouseEvent, 'clientX'>): number => {
     let next = startWidth + direction * (move.clientX - startX);
     if (round) {
       next = Math.round(next);
@@ -48,13 +56,60 @@ export function beginDragResize(event: ReactMouseEvent<HTMLElement>, options: Dr
     if (minWidth !== undefined) {
       next = Math.max(minWidth, next);
     }
+    return next;
+  };
+
+  const applyMove = (move: Pick<MouseEvent, 'clientX'>) => {
+    const next = compute(move);
+    moved = true;
+    lastValue = next;
     onChange(next);
   };
-  const onUp = () => {
+
+  const onMove = (move: MouseEvent) => {
+    pendingMove = move;
+    if (rafId !== null) {
+      return;
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (pendingMove) {
+          const latest = pendingMove;
+          pendingMove = null;
+          applyMove(latest);
+        }
+      });
+    } else {
+      const latest = pendingMove;
+      pendingMove = null;
+      applyMove(latest);
+    }
+  };
+
+  const onUp = (up: MouseEvent) => {
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (pendingMove) {
+      const latest = pendingMove;
+      pendingMove = null;
+      applyMove(latest);
+    } else if (moved) {
+      const finalNext = compute(up);
+      if (finalNext !== lastValue) {
+        lastValue = finalNext;
+        onChange(finalNext);
+      }
+    }
     document.removeEventListener('mousemove', onMove);
     document.removeEventListener('mouseup', onUp);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
+    if (moved) {
+      onCommit?.(lastValue);
+    }
   };
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);

@@ -137,11 +137,53 @@ export function publishBlockNotice(errorCode: string | null | undefined): Publis
       refetchable: false,
     };
   }
+  if (errorCode === 'MASKED_CONFIG_WRITE_FORBIDDEN') {
+    return {
+      title: '含已脱敏密钥 · 控制台锁定只读',
+      description: '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）。当前配置包含服务端打码的 ****** 密钥（默认保护生产命名空间，若宿主显式开启全环境脱敏同样生效），请通过数据面控制台或安全流水线维护真实凭据。',
+      refetchable: false,
+    };
+  }
   return {
     title: '发布请求失败',
     description: '这次发布没有成功（网络/服务端异常），内容未发布。可以直接重试；'
       + '反复失败时先确认服务端状态，不要盲目重发。',
     refetchable: false,
+  };
+}
+
+/** 脱敏徽标与只读锁提示文案（仅生产默认脱敏 + 显式 maskAllSecrets 兜底）。 */
+export interface MaskedConfigBadgeMeta {
+  badge: string;
+  alertTitle: string;
+  alertDescription: string;
+}
+
+/**
+ * 按服务端脱敏事实与环境语义归一脱敏提示：
+ * - {@code masked !== true}：返回 {@code null}，不渲染脱敏徽标，qa/uat 保持完整编辑/发布/回滚/删除能力；
+ * - 生产命名空间脱敏：展示「生产密钥脱敏」与生产只读锁说明；
+ * - 非生产环境若服务端显式返回 {@code masked === true}（如宿主显式开启 {@code maskAllSecrets=true}）：
+ *   展示「含脱敏密钥·只读」并同样锁定只读。
+ */
+export function resolveMaskedConfigBadge(opts: {
+  masked?: boolean | null;
+  isProduction?: boolean | null;
+}): MaskedConfigBadgeMeta | null {
+  if (opts.masked !== true) {
+    return null;
+  }
+  if (opts.isProduction) {
+    return {
+      badge: '生产密钥脱敏',
+      alertTitle: '生产密钥已脱敏 · 控制台锁定只读',
+      alertDescription: '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）。生产命名空间下账号/密钥类配置项的值均已打码为 ******，编辑发布、一键回滚与删除均已禁用，键名与结构保持原样。',
+    };
+  }
+  return {
+    badge: '含脱敏密钥·只读',
+    alertTitle: '含脱敏密钥 · 控制台锁定只读',
+    alertDescription: '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）。当前配置包含服务端打码的 ****** 密钥，编辑发布、一键回滚与删除均已禁用，键名与结构保持原样。',
   };
 }
 

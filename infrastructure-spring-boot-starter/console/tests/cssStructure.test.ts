@@ -27,8 +27,9 @@ const STYLE_FILES = [
   // 2026-11-13 MCP 工具面：只读面板（key 清单 / 工具面 / 生产写禁令的生效值）
   'mcp-tools.css',
   'polish.css',
-  // 2026-11-23 微信级扁平 v3：壳层/页头/指标/工具栏/表格/抽屉/移动端底栏覆盖层。
-  'wechat-flat.css',
+  // 2026-12-07 精密控制面 v4：全站唯一表格样式层 + 全局界面语言层（彻底取代旧 wechat-flat.css）。
+  'console-table.css',
+  'control-plane.css',
   // 68 轮：antd 暗色变量静态覆盖表（生成物）——主题切换纯 CSS 级联的关键，
   // 必须最后导入；令牌变化时用 console/scripts/gen-dark-vars.mjs 再生成（二百四十四批 I4 收编入仓）。
   'antd-dark-vars.css',
@@ -465,7 +466,16 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
    粘性表头特异性修正 + antd6 选择框/单选皮肤与 24px 命中区重写（用户实报「表头被滚走、
    翻页看不到、勾选变黑块」三连）；同批含并行云资源面板 .infra-cloud-grid。
    实测 11609（src/styles 全量，theme.css 不计），随任务评审上调基线。 */
-const STYLE_LINE_BASELINE = 11627; // 2026-12-01：antd 展开图标自绘（24px 圆 + 十字，+15）/流水线连通与解析格单行截断（+20）/配置中心表内查找命中高亮（+8）/其他 6——皆为本轮用户实报缺陷的定向修复。
+/* **2026-12-07 精密控制面 v4 架构大收编回调：11627 → 10673（净删 954 行 CSS 冗余！）**
+ * 彻底退役 1,820 行 wechat-flat.css 补丁层，剥离 7 个历史切片中的 149 处重复 .ant-table 规则
+ * 与 50 处退役死样式块，收归唯一表格样式层 console-table.css 与精简 control-plane.css。
+ * **2026-12-08 多环境跨中间件联动 + SSE 实时遥测 + 侧栏/态势条精修（10673 → 10803，+130 行）**：
+ * 新增抽屉粘顶多环境上下文带/面包屑钻取栈/承载连接速览卡、云实时工作台实例胶囊/KPI/Lag 条/IP↔分区联动筛选条、
+ * 页头实时 SSE 胶囊、桌面侧栏分组发丝与 3px 钴蓝选中条、ScanTimeline 防右缘裁切覆写。
+ * **2026-12-08 2.0.442 全站横向列头表格重构 + 彻底清零左侧 K-V 布局回调（10803 → 10517，净删 286 行 CSS）**：
+ * 平台链接退役旧竖向分组卡片堆叠样式，detail-drawer/sources/mcp/polish 彻底退役旧左侧 K-V（88/120/160/84/64px）规则，
+ * 全站抽屉/约定/客户端接入/审计展开行统一收编为横向列头规格表。基线同步收回至 10517，维持 40 行真实余量护栏。 */
+const STYLE_LINE_BASELINE = 10517;
 /* 2026-12-01 +76：表格架构统一（2026-12-01）——表头整格拖拽/禁选字/手柄锚列缘/排序三角悬停显影/抽屉表头同底色，
    全部并入共享样式层（ConsoleTable 单源），有意识的交互语言统一，非静默膨胀。
    +65：实例聚合改共享列头列表（产品/实例/端点/环境/配置）、MCP 审计真实数据列宽与单行截断、
@@ -696,9 +706,8 @@ test('二百七十二批：更多筛选弹层摘要条守卫（265 深化定稿�
 });
 
 test('二百七十三批：密度三档 !important 回潮守卫（260 根治防退化）', () => {
-  // 260 批 CDP getMatchedStylesForNode 实证：antd small 基线 padding 规则经 :where
-  // 归零后仍以 (0,4,1) 特异度压过密度规则 (0,2,1)——缺 !important 即「三钮无效」回归。
-  const css = styleSource('polish.css');
+  // 2026-12-07：所有表格样式单源收编至 console-table.css，密度三档同迁于此。
+  const css = styleSource('console-table.css');
   for (const tier of ['compact', 'standard', 'loose']) {
     const rule = css.match(new RegExp(`\\.connection-density-${tier} [^{]+\\{[^}]*\\}`));
     assert.ok(rule, `密度 ${tier} 档规则缺失——260 根治的载体被拆`);
@@ -707,7 +716,6 @@ test('二百七十三批：密度三档 !important 回潮守卫（260 根治防�
       `密度 ${tier} 档缺 !important——antd small 基线 (0,4,1) 将再次压过密度规则（260 用户实报「三钮无效」回归）`,
     );
   }
-  // 266 架构裁决：密度是跨页共用规则，住共享切片 polish.css，不得回流单页切片
   assert.ok(
     !styleSource('connections.css').includes('.connection-density-compact'),
     '密度规则回流 connections.css 单页切片——266 架构裁决被拆',
@@ -835,17 +843,24 @@ test('表格区 min-height 必须按视口比例钳制（裸 240px 会让短视�
  * 连接页表头规则必须同时满足：`position: sticky` + 不透明底色 + `!important`
  * （不 `!important` 就会被那条全局透明规则压掉，已实测）。
  */
-test('连接页 sticky 表头必须用 !important 的不透明底色（否则数据行会透出来）', () => {
-  const css = readFileSync(path.join(here, '..', 'src', 'styles', 'connections.css'), 'utf8');
-  const block = /\.infrastructure-connections-page \.connection-table-region \.ant-table-thead > tr > th\s*\{[\s\S]{0,900}?\n\}/.exec(css);
-  assert.ok(block, '找不到连接页表头规则块');
+test('全站表格 sticky 表头仅作用于自带纵向滚动的列表容器，且表头底色必须用 !important 不透明令牌', () => {
+  const css = readFileSync(path.join(here, '..', 'src', 'styles', 'console-table.css'), 'utf8');
+  const block = /\.console-table \.ant-table-thead > tr > th\s*\{[\s\S]{0,900}?\n\}/.exec(css);
+  assert.ok(block, '找不到统一表格表头规则块');
   const rule = block[0].replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(rule, /position:\s*sticky/, '表头必须仍是 sticky（冻结表头）');
+  assert.match(rule, /position:\s*relative/, '通用表头默认应为 relative（避免抽屉/卡片内嵌表格表头悬浮重叠）');
   const bg = /background-color:\s*([^;]+);/.exec(rule);
   assert.ok(bg, '表头规则缺少 background-color —— 透明表头在冻结时会被数据行穿透');
   assert.match(
     bg[1].trim(),
     /var\(--[\w-]+\)\s*!important$/,
-    '底色必须是「令牌 + !important」：polish.css 有一条同特异性的全局透明规则会压掉它',
+    '底色必须是「令牌 + !important」：确保滚动时数据行不透底',
   );
+  const stickyBlock = /\.infra-list-region \.console-table \.ant-table-thead > tr > th,[\s\S]{0,600}?\.console-table\.is-sticky-header \.ant-table-thead > tr > th\s*\{[\s\S]{0,200}?\n\}/.exec(css);
+  assert.ok(stickyBlock, '缺少列表容器作用域的 sticky 表头规则块');
+  const stickyRule = stickyBlock[0].replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(stickyRule, /position:\s*sticky;/, '列表容器作用域表头必须启用 sticky');
+  assert.match(stickyRule, /\.connection-table-region \.console-table \.ant-table-thead > tr > th/, '连接主表必须启用 sticky 表头');
+  assert.match(stickyRule, /\.connection-instances-panel \.console-table \.ant-table-thead > tr > th/, '实例视图表必须启用 sticky 表头');
+  assert.match(stickyRule, /\.infra-resource-table-wrap \.console-table \.ant-table-thead > tr > th/, '资源表必须启用 sticky 表头');
 });

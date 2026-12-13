@@ -43,6 +43,8 @@ package io.github.dengmeiluan.infra.catalog;
  *   <li>{@link #PRODUCTION_ROLLBACK_FORBIDDEN}：生产命名空间默认拒回滚——与发布**同门开关**
  *       {@code infrastructure.config-center.allow-publish-production}（回滚就是覆盖写，
  *       风险同级，不另设第三开关）；分码只为报文文案与审计流水可区分「拒的是回滚」。</li>
+ *   <li>{@link #MASKED_CONFIG_WRITE_FORBIDDEN}（2026-12-08 W3）：含脱敏密钥的配置文件在控制台与
+ *       MCP 面统一只读写锁，拒绝覆盖发布、回滚或删除，防止真实凭据被 {@code ******} 覆盖或误删。</li>
  * </ul>
  */
 public enum InfrastructureConfigCenterErrorCode {
@@ -59,7 +61,8 @@ public enum InfrastructureConfigCenterErrorCode {
     PRODUCTION_DELETE_FORBIDDEN("PRODUCTION_DELETE_FORBIDDEN"),
     DELETE_REJECTED("DELETE_REJECTED"),
     ROLLBACK_CONFLICT("ROLLBACK_CONFLICT"),
-    PRODUCTION_ROLLBACK_FORBIDDEN("PRODUCTION_ROLLBACK_FORBIDDEN");
+    PRODUCTION_ROLLBACK_FORBIDDEN("PRODUCTION_ROLLBACK_FORBIDDEN"),
+    MASKED_CONFIG_WRITE_FORBIDDEN("MASKED_CONFIG_WRITE_FORBIDDEN");
 
     private final String code;
 

@@ -11,20 +11,18 @@ import test from 'node:test';
  * 每一个都必须带：统一 caret（sortIcon: consoleSortIcon）、三态（sortDirections 含
  * null）、单源文案（sortCycleLabel）。任何新表只要写了 sorter 就逃不掉。
  */
-// 2026-12-01 合并：sorter 标记统一由 tableKit 的 consoleSortColumnProps 产出。
-// 连接/资源列工厂已改为展开工厂（不再有 sorter: 字面量），因此不在本名单。
+// 2026-12-07 彻底收编：全站所有页面与列工厂只需给 ConsoleTable 列声明 `sortKind`，
+// `sorter:` 标记只允许存在于唯一表格引擎 `ConsoleTable.tsx` 与 `tableKit.tsx` 内。
 const SORTER_FILES = [
   'components/console/tableKit.tsx',
   'components/table/ConsoleTable.tsx',
-  'pages/ResourceLocatorPage.tsx',
-  'pages/PipelinePage.tsx',
 ];
 
 const readSrc = (file: string) => stripComments(
   readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-test('普查面自证：sorter 列集非空，且所有 sorter 文件都在名单里', () => {
+test('普查面自证：全站只有 ConsoleTable / tableKit 允许产出 sorter 标记，宿主零手写', () => {
   const files: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(new URL(`../src/${dir}`, import.meta.url), { withFileTypes: true })) {
@@ -41,11 +39,11 @@ test('普查面自证：sorter 列集非空，且所有 sorter 文件都在名�
   walk('.');
   const discovered = files.sort();
   const listed = [...SORTER_FILES].sort();
-  assert.ok(discovered.length >= 3, `普查面异常：只发现 ${discovered.length} 个 sorter 文件`);
+  assert.ok(discovered.length >= 2, `普查面异常：只发现 ${discovered.length} 个 sorter 文件`);
   assert.deepEqual(
     discovered,
     listed,
-    '出现名单外的可排序表格——把它加进 SORTER_FILES，并按统一契约改造（caret/三态/文案）',
+    '出现引擎外的裸 sorter 列——改为在 ConsoleTableColumn 上声明 sortKind 即可',
   );
 });
 
@@ -53,38 +51,25 @@ test('每一个 sorter 列都带统一 caret 与三态', () => {
   const offenders: string[] = [];
   for (const file of SORTER_FILES) {
     const source = readSrc(file);
-    // 列定义允许 `...sortProps` 这样把 caret 收进助手——但助手本体必须真有 sortIcon。
-    const helpers = [...source.matchAll(/const\s+(\w*[sS]ortProps\w*)\s*=/g)]
-      .map((match) => match[1])
-      .filter((name) => {
-        const at = source.indexOf(`const ${name}`);
-        return at >= 0 && source.slice(at, at + 1400).includes('sortIcon: consoleSortIcon');
-      });
     for (const match of source.matchAll(/\bsorter:\s/g)) {
       const index = match.index ?? 0;
       const around = source.slice(Math.max(0, index - 1200), index + 1200);
       const line = source.slice(0, index).split('\n').length;
-      // 2026-12-01 合并：允许直接字面写法，也允许收敛到统一工厂 consoleSortColumnProps。
       const direct = around.includes('sortIcon: consoleSortIcon')
         || around.includes('consoleSortColumnProps(');
-      const viaHelper = helpers.some((name) => around.includes(`...${name}`));
-      // 2026-12-01 合并后：列可以经 sortPropsOf/fieldSortProps 这类页面助手取属性，
-      // 窗口 1200 字看不到助手定义——此时要求该文件整体走统一工厂。
-      const fileUsesFactory = /consoleSortColumnProps\(/.test(source);
-      if (!direct && !viaHelper && !fileUsesFactory) {
+      if (!direct) {
         offenders.push(`${file}:${line} 缺 sortIcon: consoleSortIcon`);
       }
     }
-    // 三态：任何显式 sortDirections 都必须含 null（默认序）
-    for (const match of source.matchAll(/sortDirections:\s*\[([^\]]*)\]/g)) {
+    // 三态：所有 sortDirections 序列都必须包含 null（默认序）
+    for (const match of source.matchAll(/sortDirections:\s*([\s\S]{0,180}?\])/g)) {
       if (!match[1].includes('null')) {
         offenders.push(`${file}: sortDirections 缺「默认序」第三态`);
       }
     }
     assert.ok(
-      /sortCycleLabel\(/.test(source) || /firstSortDirection\(/.test(source)
-        || /consoleSortColumnProps\(/.test(source),
-      `${file}: 排序文案/首点方向未走 tableKit 单源`,
+      /sortCycleLabel\(/.test(source) && /firstSortDirection\(/.test(source),
+      `${file}: 排序文案/首点方向未走 tableSort 单源`,
     );
   }
   assert.deepEqual(offenders, [], '可排序表头未统一 caret/三态');

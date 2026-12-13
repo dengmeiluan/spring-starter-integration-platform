@@ -10,6 +10,7 @@ import {
   connectionConnectivityLabel,
   connectionHealthReasonText,
   connectionProviderLabel,
+  isWritableSecretUiBlocked,
 } from './connectionCapabilities.ts';
 import { isProductionDomain } from './environmentDomains.ts';
 import { formatDateTime } from '../../utils/datetime.ts';
@@ -932,6 +933,13 @@ export const connectionCredentialPresentation = (record: InfrastructureConnectio
       status: 'POLICY_BLOCKED',
       label: '策略禁止',
       description: '已检测到写权限：生产写凭据永不展示、复制或导出',
+    };
+  }
+  if (isWritableSecretUiBlocked(record)) {
+    return {
+      status: 'POLICY_BLOCKED',
+      label: '生产可写隔离',
+      description: '生产环境可写连接受安全隔离保护：控制台（含超级管理员）永不展示明文密码，仅允许已登记生产服务器通过受控通道使用',
     };
   }
   if (

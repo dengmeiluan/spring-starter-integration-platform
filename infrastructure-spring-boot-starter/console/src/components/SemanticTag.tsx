@@ -1,13 +1,14 @@
 import React from 'react';
-import { Tag } from 'antd';
+import { Tag, Tooltip } from 'antd';
+import { connectionEnvironmentLabel, isProductionEnvironment } from '../features/connections/connectionCapabilities';
+import { scanStatusPresentation, type ScanStatusTone } from '../features/resource-locator/scanTimelineView';
+import { scanNextAttemptText } from '../features/resource-locator/resourceLocatorView';
+import { StatusDot } from './StatusDot';
 
 /**
  * 语义色调：与自研色板一一对应，不接受任意字符串。
  *
- * 2026-11-19 刀1 追加**分类色三档**（cyan / violet / purple）：承载「身份」而非「状态」
- * ——产品族/资源类型标签扫一眼分清哪家产品（同值恒同色，映射见 productFamilyTone /
- * resourceTypeTone 纯函数）。与语义五档正交：分类档不得用于 success/warning/error
- * 表达的状态（含「生产」红线——生产语义仍由 warning 琥珀独占，分类色不参与）。
+ * 分类色三档（cyan / violet / purple）承载「身份」而非「状态」，与语义五档正交。
  */
 export type SemanticTagTone =
   | 'success'
@@ -20,55 +21,50 @@ export type SemanticTagTone =
   | 'purple';
 
 /**
- * **语义徽标（2026-11-14 v3）** —— 替代 `<Tag color="warning|success|error|processing">`。
+ * **语义徽标单源（2026-12-07 收编 EnvTag / ScanStatusBadge / DraftBadge / 裸 antd Tag）**。
  *
- * <h3>为什么必须替换</h3>
- * antd 的预设色名会让组件走 **antd 调色板**：它给的背景是「主色 10% 透明」，
- * 叠加到表格行底后变成浑浊的中间灰，而文字是「主色深 6 档」——两者叠出来的
- * 真实对比度只有 **2.68:1**（success）/ **3.45:1**（warning），
- * 低于 WCAG AA 对小字要求的 4.5:1。
- *
- * 这不是审美偏好，是可访问性缺陷：低视力用户在浅色表格里读不清
- * 「结构一致 / 结构漂移 / 只读观测」这些判断依据。
- *
- * 量化审计实测：全站 170 处不达标 → 改用本组件的不透明淡底后降到 29 处。
- *
- * <h3>用法</h3>
- * ```tsx
- * <SemanticTag tone="warning" title="...">旧快照</SemanticTag>
- * ```
- * 色值由 `.infra-semantic-tag--<tone>` 决定（见 polish.css），全部是
- * `--qh-*` 变量 + 不透明背景，实测对比度均 ≥ 4.5:1。
+ * 全站唯一允许导入 antd `Tag` 的文件：所有状态/分类/环境/扫描/草稿标签统一经此出口，
+ * 使用 `--qh-*` 不透明淡底 + ≥4.5:1 对比度文字，彻底杜绝 `<Tag color="warning">` 的
+ * 浑浊半透明底与多套自绘 `span` 漂移。
  */
-export default function SemanticTag({
-  tone,
-  title,
-  className,
-  role,
-  tabIndex,
-  onClick,
-  onKeyDown,
-  ariaLabel,
-  children,
-}: {
+export interface SemanticTagProps {
   tone: SemanticTagTone;
   title?: string;
-  /** 布局类透传（语义色仍由 tone 决定，防宿主持有调色板类）。 */
   className?: string;
-  /** 可交互徽标（如「结构漂移」可点进抽屉）：透传读屏/键盘语义，避免宿主手拼调色板类。 */
+  style?: React.CSSProperties;
   role?: string;
   tabIndex?: number;
   onClick?: React.MouseEventHandler<HTMLElement>;
   onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+  closable?: boolean;
+  onClose?: (e: React.MouseEvent<HTMLElement>) => void;
   ariaLabel?: string;
   children: React.ReactNode;
-}) {
+}
+
+export function SemanticTag({
+  tone,
+  title,
+  className,
+  style,
+  role,
+  tabIndex,
+  onClick,
+  onKeyDown,
+  closable,
+  onClose,
+  ariaLabel,
+  children,
+}: SemanticTagProps) {
   return (
     <Tag
-      bordered={false}
+      variant="filled"
       title={title}
+      style={style}
       role={role}
       tabIndex={tabIndex}
+      closable={closable}
+      onClose={onClose}
       onClick={onClick as React.MouseEventHandler<HTMLSpanElement> | undefined}
       onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement> | undefined}
       aria-label={ariaLabel}
@@ -78,3 +74,101 @@ export default function SemanticTag({
     </Tag>
   );
 }
+
+/** 环境徽标预设（生产=琥珀 warning，测试=中性 neutral；统一走 SemanticTag）。 */
+export function EnvTag({ environment, className }: { environment: string | null | undefined; className?: string }) {
+  const production = isProductionEnvironment(environment ?? undefined);
+  return (
+    <SemanticTag
+      tone={production ? 'warning' : 'neutral'}
+      className={`infra-env-tag ${production ? 'infra-env-tag--production' : 'infra-env-tag--test'}${className ? ` ${className}` : ''}`}
+    >
+      {connectionEnvironmentLabel(environment)}
+    </SemanticTag>
+  );
+}
+
+/** 扫描状态点档位映射。 */
+export function scanBadgeDotTone(tone: ScanStatusTone): string {
+  return tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
+}
+
+function failureTooltipTitle(
+  errorCode: string | null,
+  errorSummary: string | null,
+  consecutiveFailures: number | null,
+  nextAttemptAt: string | null,
+): React.ReactNode {
+  const lines: React.ReactNode[] = [];
+  if (errorSummary) lines.push(<div key="summary">{errorSummary}</div>);
+  if (errorCode) lines.push(<div key="code">错误码：{errorCode}</div>);
+  if (consecutiveFailures !== null && consecutiveFailures > 0) {
+    lines.push(
+      <div key="failures">
+        已连续失败 {consecutiveFailures} 次，按退避策略自动降频重试
+      </div>,
+    );
+  }
+  const retryText = scanNextAttemptText(nextAttemptAt);
+  if (retryText) lines.push(<div key="retry">{retryText}</div>);
+  return lines.length ? <>{lines}</> : null;
+}
+
+export interface ScanStatusBadgeProps {
+  status?: string | null;
+  errorCode?: string | null;
+  errorSummary?: string | null;
+  consecutiveFailures?: number | null;
+  nextAttemptAt?: string | null;
+  withLabel?: boolean;
+}
+
+/** 扫描状态徽标预设（点 + 词面 + 失败退避细节悬停）。 */
+export function ScanStatusBadge({
+  status,
+  errorCode = null,
+  errorSummary = null,
+  consecutiveFailures = null,
+  nextAttemptAt = null,
+  withLabel = true,
+}: ScanStatusBadgeProps) {
+  const presentation = scanStatusPresentation(status);
+  const detail = (status === 'FAILED' || status === 'PARTIAL')
+    ? failureTooltipTitle(errorCode, errorSummary, consecutiveFailures, nextAttemptAt)
+    : null;
+  const body = (
+    <>
+      <StatusDot tone={scanBadgeDotTone(presentation.tone)} />
+      {withLabel ? <span>{presentation.label}</span> : null}
+    </>
+  );
+  if (!detail) {
+    return <span className="scan-status-badge">{body}</span>;
+  }
+  return (
+    <Tooltip trigger={['hover', 'focus']} title={detail}>
+      <span className="scan-status-badge" tabIndex={0}>{body}</span>
+    </Tooltip>
+  );
+}
+
+/** 草稿恢复徽标预设（提示恢复了上次筛选，带清除出口）。 */
+export function DraftBadge({ restored, onClear }: { restored: boolean; onClear: () => void }) {
+  if (!restored) return null;
+  return (
+    <SemanticTag tone="neutral" className="infra-draft-badge">
+      <span>已恢复上次筛选</span>
+      <button
+        type="button"
+        className="infra-draft-badge-clear"
+        aria-label="丢弃恢复的筛选，回到默认"
+        title="丢弃恢复的筛选，回到默认"
+        onClick={onClear}
+      >
+        ✕
+      </button>
+    </SemanticTag>
+  );
+}
+
+export default SemanticTag;

@@ -42,15 +42,18 @@ const STREAM = 'ConfigPublishStreamDrawer.tsx';
  * 三处原手写按钮的字面量不再是本族成员——表中的数已相应减 1。
  * 处数对不上先回这张表核对是谁多了/少了，再改表。
  */
-const ROW_FAMILY = [
-  // 2026-12-02：ConfigHistoryPanel 迁到 ConsoleTableSurface，行内距由引擎控制，移出本族。
-
-  // 2026-12-02：ConfigListenersPanel 迁到 ConsoleTableSurface，行内距由引擎控制，移出本族。
-  ['ConfigEnvOverviewDrawer.tsx', 1, 0],
-  // 2026-12-02：ConfigReferencingResourcesPanel 迁 ConsoleTableSurface，移出本族。
-  // 2026-12-02：ConfigPublishStreamDrawer 迁 ConsoleTableSurface（原 8 列 grid 模板），移出本族。
-  // 2026-12-02：ConfigPublishAuditPanel 迁 ConsoleTableSurface，移出本族。
+const SIX_PANELS = [
+  'ConfigHistoryPanel.tsx',
+  'ConfigListenersPanel.tsx',
+  'ConfigEnvOverviewDrawer.tsx',
+  'ConfigReferencingResourcesPanel.tsx',
+  'ConfigPublishStreamDrawer.tsx',
+  'ConfigPublishAuditPanel.tsx',
 ] as const;
+
+const ROW_FAMILY: ReadonlyArray<readonly [string, number, number]> = [
+  // 2026-12-07：六面板全部迁入唯一 ConsoleTable（density="compact"），行内距由 console-table.css 统一控制。
+];
 
 /** 标尺：INFRA_SPACE_SCALE（design/tokens.ts）4/8/12/16/24/32/40 + 清零 0 + tag/描边微档 2。 */
 const ON_SCALE = new Set([0, 2, 4, 8, 12, 16, 24, 32, 40]);
@@ -153,12 +156,10 @@ function mustBeNumber(value: number | null, what: string): number {
   return value;
 }
 
-test('哨兵行节奏：当前版哨兵与历史条目同入一张引擎表，行高由 tbody 统一（不再手拼两套行）', () => {
-  // 2026-12-02 收编引擎：历史面板从「哨兵 div + 条目 div + 内层 button」自绘两套行，
-  // 迁到同一张 ConsoleTableSurface。等高/左右缘由 antd tbody 统一单元格保证，不再靠
-  // 两处内距手算对齐。守卫意图不变：哨兵与条目必须同表同行模型。
+test('哨兵行节奏：当前版哨兵与历史条目同入一张 ConsoleTable，行高由 tbody 统一（不再手拼两套行）', () => {
+  // 2026-12-07 收编唯一表格组件 ConsoleTable：哨兵与条目同表同行模型，等高/左右缘由统一单元格保证。
   const history = read(HISTORY);
-  assert.match(history, /<ConsoleTableSurface</, '历史列表必须走统一表格引擎（第二套自绘行回潮）');
+  assert.match(history, /<ConsoleTable</, '历史列表必须走唯一表格引擎 ConsoleTable（第二套自绘行回潮）');
   assert.match(history, /const historyRows:[\s\S]{0,160}?historyRows\.push\(\{ kind: 'current' \}\)/, '当前版哨兵必须并入行数据（与条目同表）');
   assert.match(history, /for \(const entry of entries\) \{\s*historyRows\.push\(\{ kind: 'entry', entry \}\);/, '历史条目必须并入同一行数组');
   // 唯一分派点：对比列对 current 取 CURRENT_NID、对条目取 entry.nid——两行同列同控件
@@ -169,17 +170,10 @@ test('哨兵行节奏：当前版哨兵与历史条目同入一张引擎表，�
   );
 });
 
-test('族值契约①：六面板行内距 8px 8px、头部口径句 4px 8px；旧档 7px 6px / 6px 6px / 4px 6px / 6px 0 零残留', () => {
-  for (const [file, rowSites, hintSites] of ROW_FAMILY) {
+test('族值契约①：六面板全部收敛至 ConsoleTable(compact) 统一行节奏，旧档 7px 6px / 6px 6px / 4px 6px / 6px 0 零残留', () => {
+  for (const file of SIX_PANELS) {
     const source = read(file);
-    assert.equal(
-      occurrences(source, "padding: '8px 8px'"), rowSites,
-      `${file}：行内距 8px 8px 应 ${rowSites} 处（都是谁见本文件 ROW_FAMILY 表）`,
-    );
-    assert.equal(
-      occurrences(source, "padding: '4px 8px'"), hintSites,
-      `${file}：头部口径句 4px 8px 应 ${hintSites} 处（左缘随行文本 8px；DetailDrawer 同节协同值）`,
-    );
+    assert.match(source, /<ConsoleTable[\s\S]{0,200}?density="compact"/, `${file}：未走 ConsoleTable(density="compact") 统一行节奏`);
     assert.doesNotMatch(
       source, /'7px 6px'|'6px 6px'|'4px 6px'|'6px 0'/,
       `${file}：离标尺半格的旧档内距回潮`,

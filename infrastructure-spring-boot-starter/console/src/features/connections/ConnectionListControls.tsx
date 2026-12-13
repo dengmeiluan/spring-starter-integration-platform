@@ -1,9 +1,10 @@
-import { Button, Checkbox, Dropdown, Input, Modal, Popover, Space, Tooltip, Typography } from 'antd';
+import { Button, Dropdown, Input, Modal, Space, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
+import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import { deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
 import { DensitySwitch } from '../tableDensitySwitch.tsx';
+import { ColumnSettingsPopover } from '../../components/table/ColumnSettingsPopover';
 // 2026-11-19 R37：删除布局的反馈走 notify 单源。为什么直接 import 而不经页面注入：
 // notify 是模块级函数（window 事件派发），不依赖 React 上下文——哑组件可用且这是
 // 最小接线（CopyViewLinkButton 先例）；「应用」的反馈因走页面 applyColumnPreset
@@ -39,6 +40,7 @@ export interface ConnectionListControlsProps {
   exportTable: (fmt: 'csv' | 'json' | 'md' | 'xlsx') => void;
   /* 2026-11-24：DBX 一键导入配置（全部去重连接；生产只读；文件不含密码）。 */
   exportDbxConfig: (scope?: 'all' | 'non-production') => void;
+  dbxExportIpAllowed?: boolean;
   autoRefreshSec: number;
   setAutoRefreshSec: (sec: number) => void;
 }
@@ -50,6 +52,7 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
     dispatchSelection,
     exportTable,
     exportDbxConfig,
+    dbxExportIpAllowed = true,
     autoRefreshSec,
     setAutoRefreshSec,
     frozenFilterChanged,
@@ -130,37 +133,18 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                 控件组宽度降到 ~200px，1440/1280 查询与动作回到同一行。 */}
             {/* 2026-12-02 密度切换单源：选项映射/Tooltip/aria 收进 DensitySwitch（icon 形态） */}
             <DensitySwitch variant="icon" value={tablePrefs.density} onChange={applyTableDensity} />
-            <Popover
-              trigger="click"
-              placement="bottomRight"
-              content={(
-                <div className="connection-column-settings">
-                  <Checkbox.Group
-                    aria-label="表格列"
-                    value={visibleColumnKeys}
-                    onChange={(values) => toggleColumnVisibility(values as string[])}
-                    options={tablePrefs.columns.map((column: any) => ({
-                      label: column.title,
-                      value: column.key,
-                      // 冻结列（环境/连接名）不可隐藏：sticky 定位依赖列存在，也是行身份的最小集。
-                      disabled: column.fixed === 'left',
-                    }))}
-                  />
-                  <Button size="small" onClick={resetTablePrefs}>
-                    重置列
-                  </Button>
-                  {tablePrefs.widths && Object.keys(tablePrefs.widths).length ? (
-                    <Button size="small" onClick={resetColumnWidths}>
-                      恢复默认列宽
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-            >
-              <Tooltip title="列设置">
-                <Button icon={<SettingOutlined />} aria-label="列设置" />
-              </Tooltip>
-            </Popover>
+            <ColumnSettingsPopover
+              columns={tablePrefs.columns.map((column: any) => ({
+                key: column.key,
+                title: column.title,
+                locked: column.fixed === 'left',
+              }))}
+              visibleKeys={visibleColumnKeys}
+              onChangeVisible={toggleColumnVisibility}
+              onResetColumns={resetTablePrefs}
+              hasCustomWidths={Boolean(tablePrefs.widths && Object.keys(tablePrefs.widths).length)}
+              onResetWidths={resetColumnWidths}
+            />
             {/* 2026-11-19 CMP R6-UI：「视图」聚合菜单（列布局 preset，救急出口）。
                 打开时重读名册——另一个页签/手改 storage 后不渲染陈旧列表；
                 应用动作经页面注入的 applyColumnPreset（readPreset→applyPreset→
@@ -198,9 +182,21 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                   { key: 'xlsx', label: '导出 XLSX' },
                   { type: 'divider' },
                   // 全部去重连接 → DBX 原生可直导；不是当前筛选页、不含密码。
-                  // 生产行需超管授权（OAuth 自动完成）；仅测试环境是显式降级入口。
-                  { key: 'dbx-config', label: 'DBX 连接配置（全部连接）' },
-                  { key: 'dbx-config-test', label: 'DBX 连接配置（仅测试环境）' },
+                  // 口径 1：含生产导出仅限已登记生产服务器 IP（!dbxExportIpAllowed 时仅置灰全部连接项）；
+                  // 「仅测试环境」导出对办公网有权限研发始终可用，不受生产导出 IP 白名单置灰影响。
+                  {
+                    key: 'dbx-config',
+                    disabled: !dbxExportIpAllowed,
+                    label: !dbxExportIpAllowed ? (
+                      <Tooltip title="含生产连接的 DBX 导出仅限已登记生产服务器 IP 调用，可改用「仅测试环境」导出">
+                        <span>DBX 连接配置（全部连接）</span>
+                      </Tooltip>
+                    ) : 'DBX 连接配置（全部连接）',
+                  },
+                  {
+                    key: 'dbx-config-test',
+                    label: 'DBX 连接配置（仅测试环境）',
+                  },
                 ],
                 onClick: (info) => {
                   if (info.key === 'dbx-config') {

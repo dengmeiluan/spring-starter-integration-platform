@@ -1,10 +1,12 @@
 package io.github.dengmeiluan.infra.scanner;
 
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.EnvironmentDomains;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.MilvusCatalogDataPlane;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -179,11 +181,18 @@ public class InfrastructureMilvusResourceScanner implements InfrastructureResour
                                     source.getSourceKey(), fields.keySet());
                             return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
                         }
-                        String username = fields.get("rwUser");
-                        String passwordField = "rw_passwd";
+                        // 红线收口：一律优先只读账号 roUser/ro_passwd；生产及保护域绝不回退 rwUser/rw_passwd
+                        boolean productionDomain = EnvironmentDomains.isProductionDomain(source.getEnvironment());
+                        String username = fields.get("roUser");
+                        String passwordField = "ro_passwd";
                         if (!hasText(username)) {
-                            username = fields.get("roUser");
-                            passwordField = "ro_passwd";
+                            if (productionDomain) {
+                                log.warn("[MILVUS-DEEP-SCAN] production read-only account required sourceKey={} env={}",
+                                        source.getSourceKey(), source.getEnvironment());
+                                return InfrastructureCatalogErrorCode.READONLY_CREDENTIAL_REQUIRED;
+                            }
+                            username = fields.get("rwUser");
+                            passwordField = "rw_passwd";
                         }
                         if (!hasText(username)) {
                             log.warn("[MILVUS-DEEP-SCAN] no account sourceKey={}",
@@ -191,9 +200,9 @@ public class InfrastructureMilvusResourceScanner implements InfrastructureResour
                             return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
                         }
                         final String credentialField = passwordField;
-                        char[] password = connection.supportsReveal(credentialField)
-                                ? connection.reveal(credentialField).toCharArray()
-                                : new char[0];
+                        String revealed = connection.supportsReveal(credentialField)
+                                ? connection.reveal(credentialField) : null;
+                        char[] password = revealed == null ? new char[0] : revealed.toCharArray();
                         log.info("[MILVUS-DEEP-SCAN] starting enumeration sourceKey={} base={} "
                                         + "username={} deep={} passwordPresent={}",
                                 source.getSourceKey(), baseUri, username, deep,
@@ -383,20 +392,26 @@ public class InfrastructureMilvusResourceScanner implements InfrastructureResour
                             throw new InfrastructureCatalogException(
                                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
                         }
-                        String username = fields.get("rwUser");
-                        String passwordField = "rw_passwd";
+                        // 红线收口：一律优先只读账号 roUser/ro_passwd；生产及保护域绝不回退 rwUser/rw_passwd
+                        boolean productionDomain = EnvironmentDomains.isProductionDomain(source.getEnvironment());
+                        String username = fields.get("roUser");
+                        String passwordField = "ro_passwd";
                         if (!hasText(username)) {
-                            username = fields.get("roUser");
-                            passwordField = "ro_passwd";
+                            if (productionDomain) {
+                                throw new InfrastructureCatalogException(
+                                        InfrastructureCatalogErrorCode.READONLY_CREDENTIAL_REQUIRED);
+                            }
+                            username = fields.get("rwUser");
+                            passwordField = "rw_passwd";
                         }
                         if (!hasText(username)) {
                             throw new InfrastructureCatalogException(
                                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
                         }
                         final String credentialField = passwordField;
-                        char[] password = connection.supportsReveal(credentialField)
-                                ? connection.reveal(credentialField).toCharArray()
-                                : new char[0];
+                        String revealed = connection.supportsReveal(credentialField)
+                                ? connection.reveal(credentialField) : null;
+                        char[] password = revealed == null ? new char[0] : revealed.toCharArray();
                         try {
                             int timeout = properties.getVerification()
                                     .getOperationTimeoutSeconds();
@@ -445,7 +460,8 @@ public class InfrastructureMilvusResourceScanner implements InfrastructureResour
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                source.getEnvironment(), source.getRegionId(),
+                InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                source.getRegionId(),
                 InfrastructureProductType.MILVUS, source.getInstanceId());
         if (found == null) {
             throw sourcePartial();

@@ -313,12 +313,46 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.catalogRuntime = catalogRuntime;
     }
 
+    private io.github.dengmeiluan.infra.export.ProductionExportGuard productionExportGuard;
+    private io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger auditLogger;
+    private io.github.dengmeiluan.infra.audit.InfraSecurityAuditService securityAuditService;
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setProductionExportGateway(
             io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService exportAuthorizationService,
             io.github.dengmeiluan.infra.export.ProductionExportProperties productionExportProperties) {
         this.exportAuthorizationService = exportAuthorizationService;
         this.productionExportProperties = productionExportProperties;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProductionExportGuard(
+            io.github.dengmeiluan.infra.export.ProductionExportGuard productionExportGuard) {
+        this.productionExportGuard = productionExportGuard;
+        if (productionExportGuard != null && this.productionExportProperties == null) {
+            this.productionExportProperties = productionExportGuard.getProperties();
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogger(
+            io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger auditLogger) {
+        this.auditLogger = auditLogger;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSecurityAuditService(
+            io.github.dengmeiluan.infra.audit.InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setObjectMapper(com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        if (objectMapper != null) {
+            this.objectMapper = objectMapper;
+        }
     }
 
     /** 软注入（判例同 related）：单测手工构造 invoker 时不装配 → verify 动作诚实降级。 */
@@ -486,20 +520,25 @@ public class McpToolInvoker implements McpToolDispatcher {
                                 allowNs == null ? null : new ArrayList<String>(allowNs),
                                 allowEnv == null ? null : new ArrayList<String>(allowEnv));
                 if (result != null && result.getInstances() != null) {
+                    McpCredentialPolicy policy = principal.getCredentialPolicy();
                     java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO> scopedInstances =
                             new ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO>();
                     for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO group : result.getInstances()) {
                         java.util.List<InfrastructureConnectionVO> scopedRows = new ArrayList<InfrastructureConnectionVO>();
-                        for (InfrastructureConnectionVO row : group.getRecords()) {
-                            scopedRows.add(principal.getCredentialPolicy().applyTo(
-                                    row, "infra_connections", "instances"));
+                        if (group.getRecords() != null) {
+                            for (InfrastructureConnectionVO row : group.getRecords()) {
+                                scopedRows.add(policy.applyTo(
+                                        row, "infra_connections", "instances"));
+                            }
                         }
+                        String safeEndpointSummary = redactInstanceEndpointSummary(
+                                policy, group, "infra_connections", "instances");
                         scopedInstances.add(io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO.builder()
                                 .instanceKey(group.getInstanceKey())
                                 .instanceId(group.getInstanceId())
                                 .productType(group.getProductType())
                                 .instanceName(group.getInstanceName())
-                                .endpointSummary(group.getEndpointSummary())
+                                .endpointSummary(safeEndpointSummary)
                                 .environments(group.getEnvironments())
                                 .connectionCount(group.getConnectionCount())
                                 .healthyCount(group.getHealthyCount())
@@ -588,46 +627,49 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (connectionId == null || connectionId.trim().isEmpty()) {
                     throw McpException.invalidParams("参数 \"connectionId\" 必填（来自 list/get 回执）");
                 }
+                // P0 作用域前置校验：受限 key 在触达反查服务前必须先确认该连接处于可见域内
+                if (principal.getCredentialPolicy().hasConnectionScopeRestriction()) {
+                    findConnectionRow(principal, connectionId);
+                }
+                int limit = Math.min(Math.max(integer(args, "limit", 200), 1), 500);
                 java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
                 payload.put("connectionId", connectionId);
                 boolean maySeeResources = principal.hasPermission(RESOURCE_VIEW);
                 payload.put("resourceAccessible", Boolean.valueOf(maySeeResources));
                 java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO> relatedResources = null;
                 java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO> relatedConfigs = null;
+                int resourceTotal = -1;
+                boolean resourcesTruncated = false;
                 if (relationService == null) {
                     payload.put("relationAvailable", Boolean.FALSE);
                     payload.put("note", "连接→资源反查未装配（宿主未提供 relationService）：不是「没有资源」");
                 } else {
                     try {
                         if (maySeeResources) {
-                            // 传 allowResourceDetails=true：不走宿主会话判权（MCP 无会话，
-                            // 无参重载在生产恒 null，214/214 resourceCount=-1 实测）。
-                            relatedResources = relationService.relatedResources(connectionId, true);
+                            // 优先走 SQL LIMIT 下推分页（避免单库数万资源 OOM）；未 stub 分页方法时回落列表。
+                            io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO pageVo =
+                                    relationService.relatedResourcesPage(connectionId, limit, true);
+                            if (pageVo != null) {
+                                relatedResources = pageVo.getRows();
+                                resourceTotal = pageVo.getTotal();
+                                resourcesTruncated = pageVo.isTruncated();
+                            }
                         }
                         relatedConfigs = relationService.relatedConfigs(connectionId);
                         payload.put("relationAvailable", Boolean.TRUE);
                     } catch (io.github.dengmeiluan.infra.common.BizException biz) {
-                        // 数据面故障 ≠ 连接不存在（2026-11-26，生产实测）：存在性检查读库超时
-                        // 曾被翻成 INVALID_PARAMS，AI 客户端据此改参数而非等待重试。
                         if (io.github.dengmeiluan.infra.core.InfrastructureConnectionServiceImpl
                                 .isStoreFailure(biz)) {
                             throw McpException.internal("DATA_STORE_UNAVAILABLE "
                                     + "连接反查依赖的快照存储暂不可用（超时/中断），"
                                     + "本次未执行；请按 data.reasonCode 的节奏重试同一请求");
                         }
-                        // 连接不存在（requirePublishedConnection）：按参数问题报，与 get 同判例。
                         throw McpException.invalidParams("connectionId 不存在或已过期：" + connectionId);
                     }
                 }
-                // 回包必须有界（2026-11-25 实测）：不设上限时 214 条连接合计 273MB，
-                // 单条大库连接数千资源——桥/客户端会被单次响应打爆，且远超 2s 软预算。
-                // 默认 200、上限 500；总数与截断位如实回传，调用方据此翻页/收敛。
-                int limit = Math.min(Math.max(integer(args, "limit", 200), 1), 500);
-                int resourceTotal = relatedResources == null ? -1 : relatedResources.size();
-                boolean resourcesTruncated = resourceTotal > limit;
                 java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO> page =
                         relatedResources == null ? null
-                                : (resourcesTruncated
+                                : (relatedResources.size() > limit
                                         ? new ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO>(
                                                 relatedResources.subList(0, limit))
                                         : relatedResources);
@@ -638,13 +680,6 @@ public class McpToolInvoker implements McpToolDispatcher {
                 payload.put("resourcesTruncated", Boolean.valueOf(resourcesTruncated));
                 payload.put("limit", Integer.valueOf(limit));
                 payload.put("configCount", Integer.valueOf(relatedConfigs == null ? -1 : relatedConfigs.size()));
-                /*
-                 * 可达性语义单列（2026-11-25）：connectivityStatus 是**最近一次连通校验**
-                 * 的结果，healthState 是目录健康（解析/凭据/证明的派生值）——两者答的不是
-                 * 同一个问题。生产实测 329/329 lastVerifiedAt 为空（从未跑过校验）却有人把
-                 * healthState=HEALTHY 读成「连接可达」。这里把三个事实分开给：
-                 * reachable=true/false 只在确实校验过时才有值，null=从未校验（不是不可达）。
-                 */
                 InfrastructureConnectionVO row = findConnectionRow(principal, connectionId);
                 String connectivity = row.getConnectivityStatus();
                 boolean verified = row.getLastVerifiedAt() != null;
@@ -717,6 +752,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (connectionId == null || connectionId.isEmpty()) {
                     throw McpException.invalidParams("connectionId 必填");
                 }
+                if (principal.getCredentialPolicy().hasConnectionScopeRestriction()) {
+                    findConnectionRow(principal, connectionId);
+                }
                 return connectionService.verificationHistory(connectionId);
             }
             /*
@@ -756,82 +794,54 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("redis-key-probe".equals(action)) {
                 requirePermission(principal, CONNECTION_VIEW);
                 if (redisKeyProbeService == null) {
-                    // 与 infra_config_center 的 null 检查同判例：不能把「核心未装配」
-                    // 报成「工具没实现」，排查方向会跑偏。
                     throw McpException.forbidden(
                             "Redis 单 key 探活未装配：infrastructure.enabled=false 时核心组件"
                                     + "（InfrastructureRedisKeyProbeService）不装配，该动作不可用；"
                                     + "如需使用请开启基础设施核心装配");
                 }
-                final String connectionId = requireText(args, "connectionId");
                 final String key = requireText(args, "key");
-                return redisKeyProbeService.probe(connectionId, key).toVO();
+                String connectionId = str(args, "connectionId");
+                if (connectionId != null && !connectionId.trim().isEmpty()) {
+                    connectionId = connectionId.trim();
+                    // P0 作用域硬校验：先过可见域判定，再触达探活服务，绝不探查圈外连接
+                    if (principal.getCredentialPolicy().hasConnectionScopeRestriction()) {
+                        findConnectionRow(principal, connectionId);
+                    } else {
+                        InfrastructureConnectionVO direct = connectionService.findById(connectionId);
+                        if (direct != null && !principal.getCredentialPolicy().connectionVisible(direct)) {
+                            throw McpException.invalidParams("connectionId=\"" + connectionId
+                                    + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
+                                    + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
+                        }
+                    }
+                    return redisKeyProbeService.probe(connectionId, key).toVO();
+                }
+                // 便捷查找：省略 connectionId 时允许按可选 (environment, keyword) 在可见 REDIS 连接中定位
+                String env = str(args, "environment");
+                String keyword = str(args, "keyword");
+                if ((env == null || env.trim().isEmpty()) && (keyword == null || keyword.trim().isEmpty())) {
+                    throw McpException.invalidParams(
+                            "connectionId 必填（或提供 environment/keyword 定位可见 Redis 连接）");
+                }
+                return probeRedisByLookup(principal, key, env, keyword);
             }
             /*
-             * 2026-11-24：DBX 一键导入配置（只读）。与 REST GET /connections/dbx-config
-             * 同一条导出器（去重+环境标签+生产只读三件套；文件永不含密码）。
-             * 行必须过与 list 相同的 credentialPolicy.applyTo 裁剪——受限 key 拿到的
-             * 导出里，端点不可见的连接会进 skipped 并说明，不是「没有」。
+             * 2026-11-24 + P0 生产导出安全加固：DBX 一键导入配置（只读）。
+             * 生产行放行必须同时满足：
+             *   1. superAdmin 权限（infra:connection:export-production）；
+             *   2. ProductionExportGuard 已装配且 enabled=true；
+             *   3. 具备 clientIp 时必须命中 allowedCidrs（allowMcpProductionExport 无有效 IP 一律 fail-closed）；
+             *   4. OAuth 一次性 exportToken 或 allowMcpProductionExport=true；
+             *   5. 可选 encryptForKeyId 用授权机器 RSA 公钥做 RSA-OAEP-256 + AES-256-GCM 混合加密；
+             *   6. 生产导出尝试（成败均）落 InfrastructureAuditLogger 审计。
              */
             if ("dbx-config".equals(action)) {
                 requirePermission(principal, CONNECTION_VIEW);
-                InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
-                applyConnectionNamespaceScope(principal, query);
-                // 2.0.179：页大小 200（目录 329 行 → 2 页）——负载期 dbx-config 曾在 2s 边界
-                // 被转异步（闭包门禁实测 2024ms），减半数据库往返。
-                query.setPageSize(200);
-                java.util.List<InfrastructureConnectionVO> all = new ArrayList<InfrastructureConnectionVO>();
-                long total = 0;
-                for (int page = 1; page <= 25; page++) {
-                    query.setPageNum(page);
-                    InfrastructureConnectionListVO voPage = connectionService.list(query);
-                    if (voPage == null || voPage.getRecords() == null || voPage.getRecords().isEmpty()) {
-                        break;
-                    }
-                    for (InfrastructureConnectionVO row : voPage.getRecords()) {
-                        all.add(principal.getCredentialPolicy().applyTo(row, tool, action));
-                    }
-                    total = Math.max(total, voPage.getTotal());
-                    if (all.size() >= total) {
-                        break;
-                    }
-                }
-                /*
-                 * 2026-11-24 生产行授权（用户点名）：默认只出测试域行，并在载荷里写明
-                 * 省略了多少生产/未标环境行。要生产坐标必须二选一并同时持有超管权限：
-                 *   ① 宿主显式 allow-mcp-production-export=true；
-                 *   ② 控制台签发的一次性 exportToken（audience=mcp，120s）。
-                 * 两条都不是「加个参数就放行」——默认行为永远是安全的那一边。
-                 */
-                java.util.List<InfrastructureConnectionVO> testOnly = new ArrayList<InfrastructureConnectionVO>();
-                int omittedProduction = 0;
-                for (InfrastructureConnectionVO row : all) {
-                    if (io.github.dengmeiluan.infra.core.EnvironmentDomains.isTestEnvironment(row.getEnvironment())) {
-                        testOnly.add(row);
-                    } else {
-                        omittedProduction++;
-                    }
-                }
-                boolean superAdmin = principal.hasPermission(
-                        io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION);
-                boolean allowProduction = omittedProduction == 0;
-                if (!allowProduction && superAdmin) {
-                    boolean contractEnabled = productionExportProperties != null
-                            && productionExportProperties.isAllowMcpProductionExport();
-                    boolean ticketAccepted = exportAuthorizationService != null
-                            && exportAuthorizationService.consumeMachineTicket(str(args, "exportToken"));
-                    allowProduction = contractEnabled || ticketAccepted;
-                }
-                java.util.List<InfrastructureConnectionVO> exportRows = allowProduction ? all : testOnly;
-                String note = allowProduction ? null
-                        : "本次导出仅含测试域连接：另有 " + omittedProduction
-                        + " 条生产/未标环境连接未导出。需要生产坐标：由超级管理员在控制台签发一次性导出令牌"
-                        + "（audience=mcp，120s）后作为 exportToken 传入，或宿主开启 allow-mcp-production-export"
-                        + " 并授予 " + io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION + "。";
-                return io.github.dengmeiluan.infra.export.DbxExportPayloads.payload(
-                        InfrastructureDbxConfigExporter.export(exportRows, null),
-                        allowProduction ? "all" : "non-production",
-                        allowProduction ? 0 : omittedProduction, note);
+                return invokeDbxConfig(principal, tool, action, args);
+            }
+            if ("connection-impact".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                return invokeConnectionImpact(principal, args);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -1026,15 +1036,10 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("table-metadata".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 String resourceKey = requireResourceKeyArg(args);
-                String structureVariantId = str(args, "structureVariantId");
-                if (structureVariantId == null || structureVariantId.isEmpty()) {
-                    throw McpException.invalidParams(
-                            "structureVariantId 必填（来自 get 返回的 structureVariants[]."
-                                    + "structureVariantId，占位值 unfingerprinted）");
-                }
+                String rawVariant = str(args, "structureVariantId");
+                final String variant = (rawVariant == null || rawVariant.trim().isEmpty())
+                        ? null : rawVariant.trim();
                 final String key = resourceKey;
-                final String variant = structureVariantId;
-                // 2026-11-27：可选环境维（跨环境定位）——null/空 = 族内 fail-over 原行为。
                 final String environment = str(args, "environment");
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
@@ -1043,6 +1048,30 @@ public class McpToolInvoker implements McpToolDispatcher {
                                 key, variant, environment, resourceScope(principal));
                     }
                 });
+            }
+            if ("table-inspect".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeTableInspect(principal, args);
+            }
+            if ("topic-health".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeTopicHealth(principal, args);
+            }
+            if ("consumer-group-inspect".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeConsumerGroupInspect(principal, args);
+            }
+            if ("table-schema-diff".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeTableSchemaDiff(principal, args);
+            }
+            if ("database-inspect".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeDatabaseInspect(principal, args);
+            }
+            if ("index-inspect".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return invokeIndexInspect(principal, args);
             }
             if ("topic-config".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
@@ -1083,17 +1112,25 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("index-mapping".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 final String resourceKey = requireResourceKeyArg(args);
+                final String environment = str(args, "environment");
+                final String normalizedEnv = environment == null ? "" : environment.trim().toLowerCase(java.util.Locale.ROOT);
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return definitionCached(principal, "INDEX_MAPPING", resourceKey,
+                        String kind = normalizedEnv.isEmpty() ? "INDEX_MAPPING" : "INDEX_MAPPING|env=" + normalizedEnv;
+                        Object raw = definitionCached(principal, kind, resourceKey,
                                 new java.util.function.Supplier<Object>() {
                                     @Override
                                     public Object get() {
+                                        if (normalizedEnv.isEmpty()) {
+                                            return resourceLocatorService.indexMapping(
+                                                    resourceKey, resourceScope(principal));
+                                        }
                                         return resourceLocatorService.indexMapping(
-                                                resourceKey, resourceScope(principal));
+                                                resourceKey, environment.trim(), resourceScope(principal));
                                     }
                                 });
+                        return enrichIndexMappingWithSettings(raw, normalizedEnv.isEmpty() ? null : environment.trim());
                     }
                 });
             }
@@ -1122,10 +1159,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 requirePermission(principal, RESOURCE_VIEW);
                 final String resourceKey = requireResourceKeyArg(args);
                 final String environment = str(args, "environment");
+                final boolean refresh = bool(args, "refresh", false);
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return detailPanelsCached(principal, resourceKey, environment);
+                        return detailPanelsCached(principal, resourceKey, environment, refresh);
                     }
                 });
             }
@@ -1335,6 +1373,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 String baseMd5 = requireText(args, "baseMd5");
                 requireConfigNamespaceAllowed(principal, namespaceId);
                 requireConfirm(args);
+                // P0 绝对红线：无论宿主配置如何，MCP 永远禁止向生产/public/未知命名空间写入配置
+                McpProductionGuard.requireNonProductionConfigWrite(namespaceId, configCenterService);
                 InfrastructureConfigPublishRequest request = new InfrastructureConfigPublishRequest();
                 request.setNamespaceId(namespaceId);
                 request.setGroup(str(args, "group"));
@@ -1383,6 +1423,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 String expectedMd5 = requireText(args, "expectedMd5");
                 requireConfigNamespaceAllowed(principal, namespaceId);
                 requireConfirm(args);
+                // P0 绝对红线：无论宿主配置如何，MCP 永远禁止删除生产/public/未知命名空间配置
+                McpProductionGuard.requireNonProductionConfigWrite(namespaceId, configCenterService);
                 InfrastructureConfigDeleteRequest request = new InfrastructureConfigDeleteRequest();
                 request.setNamespaceId(namespaceId);
                 request.setGroup(str(args, "group"));
@@ -1430,6 +1472,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 requireConfigNamespaceAllowed(principal, namespaceId);
                 requireConfirm(args);
+                // P0 绝对红线：无论宿主配置如何，MCP 永远禁止回滚生产/public/未知命名空间配置
+                McpProductionGuard.requireNonProductionConfigWrite(namespaceId, configCenterService);
                 InfrastructureConfigRollbackRequest request = new InfrastructureConfigRollbackRequest();
                 request.setNamespaceId(namespaceId);
                 request.setGroup(str(args, "group"));
@@ -1526,6 +1570,10 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("referencing-resources".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return configCenterReferencingResources(principal, args);
+            }
+            if ("namespace-drift".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return invokeNamespaceDrift(principal, args);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -1695,6 +1743,66 @@ public class McpToolInvoker implements McpToolDispatcher {
                         ? 0 : policy.getNamespaces().size()));
                 session.put("scopeOverrideCount", Integer.valueOf(policy.getScopeOverrideCount()));
                 return session;
+            }
+            if ("security-audit".equals(action)) {
+                requirePermission(principal, McpKeyPermissions.OVERVIEW);
+                if (securityAuditService == null) {
+                    Map<String, Object> unavailable = new LinkedHashMap<String, Object>();
+                    unavailable.put("available", Boolean.FALSE);
+                    unavailable.put("summary", new LinkedHashMap<String, Object>());
+                    unavailable.put("records", Collections.emptyList());
+                    unavailable.put("total", Long.valueOf(0L));
+                    unavailable.put("pageNum", Integer.valueOf(1));
+                    unavailable.put("pageSize", Integer.valueOf(20));
+                    return unavailable;
+                }
+                io.github.dengmeiluan.infra.audit.InfraSecurityAuditFilter filter =
+                        new io.github.dengmeiluan.infra.audit.InfraSecurityAuditFilter();
+                filter.setChannel(str(args, "channel"));
+                filter.setDomain(str(args, "domain"));
+                filter.setOutcome(str(args, "outcome"));
+                filter.setRiskLevel(str(args, "riskLevel"));
+                filter.setEnvironment(str(args, "environment"));
+                filter.setActor(str(args, "actor"));
+                filter.setKeyword(str(args, "keyword"));
+                filter.setGuardOnly(bool(args, "guardOnly", false));
+                int pageNum = integer(args, "pageNum", 1);
+                if (pageNum < 1) {
+                    throw McpException.invalidParams("参数 \"pageNum\" 必须 >= 1，实际收到:" + pageNum);
+                }
+                Integer explicitLimit = optionalInteger(args, "limit");
+                Integer explicitPageSize = optionalInteger(args, "pageSize");
+                int effectiveSize = explicitPageSize != null ? explicitPageSize.intValue()
+                        : (explicitLimit != null ? explicitLimit.intValue() : 20);
+                if (effectiveSize < 1 || effectiveSize > io.github.dengmeiluan.infra.audit.InfraSecurityAuditFilter.MAX_PAGE_SIZE) {
+                    throw McpException.invalidParams("参数 \"limit\"/\"pageSize\" 必须在 [1,"
+                            + io.github.dengmeiluan.infra.audit.InfraSecurityAuditFilter.MAX_PAGE_SIZE
+                            + "]，实际收到:" + effectiveSize);
+                }
+                filter.setPageNum(pageNum);
+                filter.setPageSize(effectiveSize);
+
+                List<io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord> matched =
+                        securityAuditService.query(filter);
+                long total = securityAuditService.count(filter);
+                io.github.dengmeiluan.infra.audit.InfraSecurityAuditSummary sum =
+                        securityAuditService.summary(null, null);
+                List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>(matched.size());
+                for (io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord rec : matched) {
+                    rows.add(rec.toMap());
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("available", Boolean.TRUE);
+                result.put("summary", sum.toMap(
+                        securityAuditService.isHmacEnabled(),
+                        securityAuditService.isDurable(),
+                        securityAuditService.source(),
+                        securityAuditService.retentionDays()));
+                result.put("records", rows);
+                result.put("total", Long.valueOf(total));
+                result.put("pageNum", Integer.valueOf(filter.normalizedPageNum()));
+                result.put("pageSize", Integer.valueOf(filter.normalizedPageSize()));
+                return result;
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -2601,9 +2709,23 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 对中间件压力的直接削减（agent 并发轮询同一 topic 时不再各打一遍 describe）。</p>
      */
     private Object detailPanelsCached(McpPrincipal principal, String resourceKey, String environment) {
-        // 环境维必须进键（2.0.232 同类教训：漏过滤维会让「指定 qa」与「指定 prod」串用缓存）。
+        return detailPanelsCached(principal, resourceKey, environment, false);
+    }
+
+    private Object detailPanelsCached(McpPrincipal principal, String resourceKey,
+                                      String environment, boolean refresh) {
         final String key = scopeFingerprint(principal) + "|rk=" + resourceKey
                 + "|env=" + (environment == null ? "" : environment.trim().toLowerCase(java.util.Locale.ROOT));
+        if (refresh) {
+            Object fresh = resourceLocatorService.detailPanels(
+                    resourceKey, environment, true, resourceScope(principal));
+            long ttlMs = detailPanelCacheTtlMs;
+            if (ttlMs > 0L && fresh != null) {
+                long created = System.currentTimeMillis();
+                detailPanelCache.put(key, new CachedPanel(fresh, created, created + ttlMs));
+            }
+            return fresh;
+        }
         return cachedByKey(key, new java.util.function.Supplier<Object>() {
             @Override
             public Object get() {
@@ -3364,6 +3486,13 @@ public class McpToolInvoker implements McpToolDispatcher {
          */
         InfrastructureConnectionVO direct = connectionService.findById(connectionId);
         if (direct != null) {
+            // P0 防旁路：点查命中后必须按调用方 namespace/environment 策略校验可见性，
+            // 越权一律返回与「不存在」完全相同的报文（零存在性侧信道）。
+            if (!principal.getCredentialPolicy().connectionVisible(direct)) {
+                throw McpException.invalidParams("connectionId=\"" + connectionId
+                        + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
+                        + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
+            }
             java.util.List<InfrastructureConnectionVO> single =
                     new java.util.ArrayList<InfrastructureConnectionVO>();
             single.add(direct);
@@ -3380,10 +3509,22 @@ public class McpToolInvoker implements McpToolDispatcher {
         applyConnectionNamespaceScope(principal, query);
         InfrastructureConnectionListVO page = connectionService.list(query);
         if (page != null && page.getRecords() != null) {
+            McpCredentialPolicy policy = principal.getCredentialPolicy();
             for (InfrastructureConnectionVO record : page.getRecords()) {
-                if (connectionId.equals(record.getConnectionId())) {
-                    return page;
+                if (!connectionId.equals(record.getConnectionId())) {
+                    continue;
                 }
+                // list(query) 已通过 applyConnectionNamespaceScope 下推命名空间与环境；
+                // 若返回行携带明确 namespace / environment，再做纵深防御复核。
+                if (record.getNamespace() != null
+                        && !policy.namespaceAllowed(record.getNamespace().trim())) {
+                    continue;
+                }
+                if (record.getEnvironment() != null
+                        && !policy.environmentAllowed(record.getEnvironment())) {
+                    continue;
+                }
+                return page;
             }
         }
         throw McpException.invalidParams("connectionId=\"" + connectionId
@@ -3847,26 +3988,28 @@ public class McpToolInvoker implements McpToolDispatcher {
     /** diff 行文本（left/right）的口径脱敏——行文本是内容出参，与 get-config 同一条封堵线。 */
     private static InfrastructureConfigDiffVO maskedDiff(
             McpPrincipal principal, InfrastructureConfigDiffVO vo) {
-        if (vo == null || !restrictedConfigScope(principal) || vo.getLines() == null) {
+        if (vo == null || !restrictedConfigScope(principal)
+                || (vo.getLines() == null && vo.getKeyDiff() == null)) {
             return vo;
         }
-        List<InfrastructureConfigDiffVO.DiffLineVO> lines =
-                new ArrayList<InfrastructureConfigDiffVO.DiffLineVO>(vo.getLines().size());
-        for (InfrastructureConfigDiffVO.DiffLineVO line : vo.getLines()) {
-            if (line == null) {
-                lines.add(null);
-                continue;
+        List<InfrastructureConfigDiffVO.DiffLineVO> lines = null;
+        if (vo.getLines() != null) {
+            lines = new ArrayList<InfrastructureConfigDiffVO.DiffLineVO>(vo.getLines().size());
+            for (InfrastructureConfigDiffVO.DiffLineVO line : vo.getLines()) {
+                if (line == null) {
+                    lines.add(null);
+                    continue;
+                }
+                lines.add(InfrastructureConfigDiffVO.DiffLineVO.builder()
+                        .kind(line.getKind())
+                        .leftNumber(line.getLeftNumber())
+                        .rightNumber(line.getRightNumber())
+                        .left(maskConfigBodyIfRestricted(principal, line.getLeft()))
+                        .right(maskConfigBodyIfRestricted(principal, line.getRight()))
+                        .build());
             }
-            lines.add(InfrastructureConfigDiffVO.DiffLineVO.builder()
-                    .kind(line.getKind())
-                    .leftNumber(line.getLeftNumber())
-                    .rightNumber(line.getRightNumber())
-                    .left(maskConfigBodyIfRestricted(principal, line.getLeft()))
-                    .right(maskConfigBodyIfRestricted(principal, line.getRight()))
-                    .build());
         }
-        // identical/计数保留服务端对**原文**的判定：打码可能让两侧密钥值都变 ******，
-        // 但「原文有差异」是事实，按打码后文本重算会把 CHANGED 谎报成 identical。
+        InfrastructureConfigDiffVO.KeyDiffVO maskedKeyDiff = maskKeyDiff(principal, vo.getKeyDiff());
         return InfrastructureConfigDiffVO.builder()
                 .paired(vo.isPaired())
                 .pairingRule(vo.getPairingRule())
@@ -3884,7 +4027,74 @@ public class McpToolInvoker implements McpToolDispatcher {
                 .identical(vo.isIdentical())
                 .truncated(vo.isTruncated())
                 .lines(lines)
+                .keyDiff(maskedKeyDiff)
                 .build();
+    }
+
+    private static InfrastructureConfigDiffVO.KeyDiffVO maskKeyDiff(
+            McpPrincipal principal, InfrastructureConfigDiffVO.KeyDiffVO keyDiff) {
+        if (keyDiff == null) {
+            return null;
+        }
+        List<InfrastructureConfigDiffVO.KeyValueEntryVO> onlyLeft = maskKeyValueEntries(
+                principal, keyDiff.getOnlyInLeft());
+        List<InfrastructureConfigDiffVO.KeyValueEntryVO> onlyRight = maskKeyValueEntries(
+                principal, keyDiff.getOnlyInRight());
+        List<InfrastructureConfigDiffVO.ChangedKeyEntryVO> changed =
+                new ArrayList<InfrastructureConfigDiffVO.ChangedKeyEntryVO>();
+        if (keyDiff.getChanged() != null) {
+            for (InfrastructureConfigDiffVO.ChangedKeyEntryVO item : keyDiff.getChanged()) {
+                if (item == null) {
+                    continue;
+                }
+                String maskedLeft = maskKeyDiffValue(principal, item.getKey(), item.getLeftValue());
+                String maskedRight = maskKeyDiffValue(principal, item.getKey(), item.getRightValue());
+                boolean diffMasked = item.isValueDiffMasked()
+                        || (maskedLeft != null && maskedLeft.equals(maskedRight));
+                changed.add(InfrastructureConfigDiffVO.ChangedKeyEntryVO.builder()
+                        .key(item.getKey())
+                        .leftValue(maskedLeft)
+                        .rightValue(maskedRight)
+                        .valueDiffMasked(diffMasked)
+                        .build());
+            }
+        }
+        return InfrastructureConfigDiffVO.KeyDiffVO.builder()
+                .onlyInLeft(onlyLeft)
+                .onlyInRight(onlyRight)
+                .changed(changed)
+                .sameCount(keyDiff.getSameCount())
+                .build();
+    }
+
+    private static List<InfrastructureConfigDiffVO.KeyValueEntryVO> maskKeyValueEntries(
+            McpPrincipal principal, List<InfrastructureConfigDiffVO.KeyValueEntryVO> entries) {
+        if (entries == null) {
+            return null;
+        }
+        List<InfrastructureConfigDiffVO.KeyValueEntryVO> out =
+                new ArrayList<InfrastructureConfigDiffVO.KeyValueEntryVO>(entries.size());
+        for (InfrastructureConfigDiffVO.KeyValueEntryVO item : entries) {
+            if (item == null) {
+                continue;
+            }
+            out.add(InfrastructureConfigDiffVO.KeyValueEntryVO.builder()
+                    .key(item.getKey())
+                    .value(maskKeyDiffValue(principal, item.getKey(), item.getValue()))
+                    .build());
+        }
+        return out;
+    }
+
+    private static String maskKeyDiffValue(McpPrincipal principal, String key, String rawValue) {
+        if (rawValue == null || rawValue.isEmpty() || "******".equals(rawValue.trim())) {
+            return rawValue;
+        }
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
+        if (ConfigSecretMasker.isMaskedKey(key, policy.getCredentialScope(), policy.getFieldAllowlist())) {
+            return "******";
+        }
+        return ConfigSecretMasker.maskValue(key, rawValue);
     }
 
     /**
@@ -4033,6 +4243,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "（生产命名空间默认拒发；MCP 面与 REST /config-center/publish 同一条服务层链，"
                     + "infrastructure.config-center.allow-publish-production 由宿主运维决策）");
         }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（该配置文件包含脱敏密钥，在控制台与 MCP 面均为只读保护，禁止覆盖发布以防真实凭据被 ****** 覆盖；"
+                    + "如需变更请走数据面原生控制台或授权运维流程）");
+        }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT) {
             return McpException.internal(ex.getCode()
                     + "——远端内容已被他人修改，请重新 get-config 取新 md5 作 baseMd5 再试（不是事故，重试可自愈）");
@@ -4063,6 +4278,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "infrastructure.config-center.allow-delete-production 由宿主运维决策——"
                     + "与发布开关刻意分开：删除恢复只能去数据面控制台捞 history）");
         }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（该配置文件包含脱敏密钥，在控制台与 MCP 面均为只读保护，禁止删除以防误删真实凭据；"
+                    + "如需下线请走数据面原生控制台或授权运维流程）");
+        }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.DELETE_CONFLICT) {
             return McpException.internal(ex.getCode()
                     + "——想删的版本已被他人修改，请重新 get-config 取新 md5 作 expectedMd5 再试"
@@ -4092,6 +4312,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "（生产命名空间默认拒回滚；MCP 面与 REST /config-center/rollback 同一条"
                     + "服务层链，与发布同门开关 infrastructure.config-center.allow-publish-production"
                     + " 由宿主运维决策——回滚是覆盖写，风险同级，一体决策）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（该配置文件包含脱敏密钥，在控制台与 MCP 面均为只读保护，禁止回滚以防覆盖真实凭据；"
+                    + "如需回滚请走数据面原生控制台或授权运维流程）");
         }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.ROLLBACK_CONFLICT) {
             return McpException.internal(ex.getCode()
@@ -4670,6 +4895,11 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 错误码保持 -32603（翻译前的落点就是 handler 的 INTERNAL_ERROR 家族，语义不变）。</p>
      */
     private static McpException configCenterFailureToRpc(InfrastructureConfigCenterException ex) {
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（该配置文件包含脱敏密钥，受写保护禁止通过控制台/MCP 修改、回滚或删除；"
+                    + "如需变更请走数据面原生控制台或授权运维流程）");
+        }
         return McpException.internal(ex.getCode() + "：配置中心读取失败（稳定码见前；"
                 + "报文原文留服务端日志，不透 MCP 面）");
     }
@@ -5164,15 +5394,17 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-21 波9：Redis 单 key 探活（只读；与 REST /{connectionId}/redis-key/probe
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",
-                "connectionId", "key");
+                "connectionId", "key", "environment", "keyword");
         registerKnownArguments(known, "infra_connections.cloud-api",
                 "operation", "provider", "product", "region", "instanceId", "virtualHost",
                 "topic", "groupId", "workspace", "namespace", "deploymentId", "jobId",
                 "limit", "offset", "environment");
-        // 2026-11-24：DBX 一键导入配置（只读）。默认只导出测试域行；
-        // exportToken 是控制台签发的 MCP 一次性授权令牌（audience=mcp，120s）。
+        // 2026-11-24 + P0 加固：DBX 一键导入配置（只读；支持 exportToken 与 encryptForKeyId RSA 加密）。
         registerKnownArguments(known, "infra_connections.dbx-config",
-                "exportToken");
+                "exportToken", "encryptForKeyId");
+        // 一站式连接逆向影响面分析（托管资源分布 + 定义配置 + 有界脱敏业务 Nacos 引用反查）。
+        registerKnownArguments(known, "infra_connections.connection-impact",
+                "connectionId", "includeConfigRefs", "limit");
         // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
         // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
         // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。
@@ -5198,14 +5430,27 @@ public class McpToolInvoker implements McpToolDispatcher {
         // resourceKey。confirm 一概不收：只读动作收 confirm 说明调用端拼错了动作）。
         registerKnownArguments(known, "infra_resources.table-metadata",
                 "resourceKey", "structureVariantId", "environment");
+        registerKnownArguments(known, "infra_resources.table-inspect",
+                "resourceKey", "tableName", "environment", "database", "structureVariantId");
+        registerKnownArguments(known, "infra_resources.topic-health",
+                "resourceKey", "topicName", "environment", "refresh");
+        registerKnownArguments(known, "infra_resources.consumer-group-inspect",
+                "resourceKey", "groupId", "environment", "refresh");
+        registerKnownArguments(known, "infra_resources.table-schema-diff",
+                "resourceKey", "tableName", "database",
+                "leftEnvironment", "rightEnvironment", "leftVariantId", "rightVariantId");
+        registerKnownArguments(known, "infra_resources.database-inspect",
+                "resourceKey", "databaseName", "environment", "keyword", "pageNum", "pageSize", "refresh");
+        registerKnownArguments(known, "infra_resources.index-inspect",
+                "resourceKey", "indexName", "collectionName", "environment", "refresh");
         registerKnownArguments(known, "infra_resources.topic-config",
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.consumer-group-detail",
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.index-mapping",
-                "resourceKey");
-        registerKnownArguments(known, "infra_resources.detail-panels",
                 "resourceKey", "environment");
+        registerKnownArguments(known, "infra_resources.detail-panels",
+                "resourceKey", "environment", "refresh");
         registerKnownArguments(known, "infra_resources.cloud-detail",
                 "resourceKey", "operation", "topic", "groupId", "provider", "product", "environment");
         // 2026-11-21 波9 W-J2（registry 欠账回收）：资源只读探针族三支——与 REST
@@ -5272,7 +5517,13 @@ public class McpToolInvoker implements McpToolDispatcher {
         // namespaceId/group 可选收窄，limit 默认 20 上限 50——超限 -32602）。
         registerKnownArguments(known, "infra_config_center.referencing-resources",
                 "namespaceId", "group", "dataId", "limit");
+        // 跨命名空间配置漂移扫描（只读；并行对比两侧目录存在性与 MD5，零明文凭据）。
+        registerKnownArguments(known, "infra_config_center.namespace-drift",
+                "leftNamespaceId", "rightNamespaceId", "group", "keyword", "limit");
         registerKnownArguments(known, "infra_session.session");
+        registerKnownArguments(known, "infra_session.security-audit",
+                "channel", "domain", "outcome", "riskLevel", "environment", "actor",
+                "keyword", "guardOnly", "limit", "pageNum", "pageSize");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
                 "q", "limit", "offset");
@@ -5640,5 +5891,3709 @@ public class McpToolInvoker implements McpToolDispatcher {
         envelope.put("items", safe);
         envelope.put("count", Integer.valueOf(safe.size()));
         return envelope;
+    }
+
+    // ───────────────────────── P0/P1 新增与加固辅助方法 ─────────────────────────
+
+    /** 便捷查找可见 Redis 连接并探活：唯一命中即探活，多条命中返回安全候选列表（不含凭据）。 */
+    private Object probeRedisByLookup(McpPrincipal principal, String key,
+                                      String environment, String keyword) {
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        query.setProductTypes(Collections.singletonList("REDIS"));
+        if (environment != null && !environment.trim().isEmpty()) {
+            query.setEnvironments(Collections.singletonList(environment.trim()));
+        }
+        if (keyword != null && !keyword.trim().isEmpty()) {
+            query.setKeyword(keyword.trim());
+        }
+        query.setPageNum(1);
+        query.setPageSize(20);
+        applyConnectionNamespaceScope(principal, query);
+        InfrastructureConnectionListVO listVo = connectionService.list(query);
+        List<InfrastructureConnectionVO> visible = new ArrayList<InfrastructureConnectionVO>();
+        if (listVo != null && listVo.getRecords() != null) {
+            for (InfrastructureConnectionVO row : listVo.getRecords()) {
+                if (row == null) {
+                    continue;
+                }
+                if (!principal.getCredentialPolicy().connectionVisible(row)) {
+                    continue;
+                }
+                if (row.getProductType() != null
+                        && !"REDIS".equalsIgnoreCase(row.getProductType().trim())) {
+                    continue;
+                }
+                visible.add(row);
+            }
+        }
+        if (visible.isEmpty()) {
+            throw McpException.invalidParams(
+                    "未找到匹配的可见 Redis 连接（environment=" + environment + ", keyword=" + keyword
+                            + "）；请显式传入 connectionId 或调整筛选条件");
+        }
+        if (visible.size() == 1) {
+            return redisKeyProbeService.probe(visible.get(0).getConnectionId(), key).toVO();
+        }
+        List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>(visible.size());
+        for (InfrastructureConnectionVO row : visible) {
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("connectionId", row.getConnectionId());
+            item.put("displayName", row.getDisplayName());
+            item.put("environment", row.getEnvironment());
+            item.put("productType", row.getProductType());
+            item.put("namespace", row.getNamespace());
+            candidates.add(item);
+        }
+        Map<String, Object> ambiguous = new LinkedHashMap<String, Object>();
+        ambiguous.put("outcome", "AMBIGUOUS_CONNECTION");
+        ambiguous.put("key", key);
+        ambiguous.put("candidateCount", Integer.valueOf(candidates.size()));
+        ambiguous.put("candidates", candidates);
+        ambiguous.put("message", "匹配到 " + candidates.size()
+                + " 条可见 Redis 连接，请指定 connectionId 或补充 environment/keyword 缩小范围");
+        return ambiguous;
+    }
+
+    /** DBX 导出全链：ProductionExportGuard.enabled + CIDR 白名单 + 可选 RSA 混合加密 + 审计落账。 */
+    private Object invokeDbxConfig(McpPrincipal principal, String tool, String action,
+                                   Map<String, Object> args) {
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        applyConnectionNamespaceScope(principal, query);
+        query.setPageSize(200);
+        List<InfrastructureConnectionVO> all = new ArrayList<InfrastructureConnectionVO>();
+        long total = 0;
+        for (int page = 1; page <= 25; page++) {
+            query.setPageNum(page);
+            InfrastructureConnectionListVO voPage = connectionService.list(query);
+            if (voPage == null || voPage.getRecords() == null || voPage.getRecords().isEmpty()) {
+                break;
+            }
+            for (InfrastructureConnectionVO row : voPage.getRecords()) {
+                all.add(principal.getCredentialPolicy().applyTo(row, tool, action));
+            }
+            total = Math.max(total, voPage.getTotal());
+            if (all.size() >= total) {
+                break;
+            }
+        }
+        List<InfrastructureConnectionVO> testOnly = new ArrayList<InfrastructureConnectionVO>();
+        int omittedProduction = 0;
+        for (InfrastructureConnectionVO row : all) {
+            if (io.github.dengmeiluan.infra.core.EnvironmentDomains.isTestEnvironment(row.getEnvironment())) {
+                testOnly.add(row);
+            } else {
+                omittedProduction++;
+            }
+        }
+        String exportToken = str(args, "exportToken");
+        String encryptForKeyId = str(args, "encryptForKeyId");
+        boolean hasExportToken = exportToken != null && !exportToken.trim().isEmpty();
+        boolean hasEncryptKey = encryptForKeyId != null && !encryptForKeyId.trim().isEmpty();
+        io.github.dengmeiluan.infra.export.ProductionExportProperties effectiveProps =
+                productionExportGuard != null ? productionExportGuard.getProperties() : productionExportProperties;
+        boolean trustForwarded = effectiveProps != null && effectiveProps.isTrustForwardedFor();
+        McpCallContext callContext = McpCallContext.current();
+        String clientIp = callContext == null ? null : callContext.effectiveClientIp(trustForwarded);
+
+        boolean superAdmin = principal.hasPermission(
+                io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION);
+        boolean contractRequested = effectiveProps != null && effectiveProps.isAllowMcpProductionExport();
+        boolean allowProduction = omittedProduction == 0;
+        String denyReason = null;
+
+        if (!allowProduction) {
+            boolean attemptedProduction = hasExportToken || (superAdmin && contractRequested);
+            if (!superAdmin) {
+                if (hasExportToken) {
+                    denyReason = "PERMISSION_DENIED";
+                }
+            } else if (attemptedProduction) {
+                if (productionExportGuard == null
+                        || productionExportGuard.getProperties() == null
+                        || !productionExportGuard.getProperties().isEnabled()) {
+                    denyReason = io.github.dengmeiluan.infra.export.ProductionExportGuard.REASON_DISABLED;
+                } else {
+                    boolean hasClientIp = clientIp != null && !clientIp.isEmpty();
+                    boolean httpTransport = callContext != null && callContext.getHttp() != null;
+                    boolean ipOk = httpTransport
+                            ? (hasClientIp && productionExportGuard.ipAllowed(clientIp))
+                            : (!hasClientIp || productionExportGuard.ipAllowed(clientIp));
+                    if (!ipOk) {
+                        denyReason = io.github.dengmeiluan.infra.export.ProductionExportGuard.REASON_IP_NOT_ALLOWED;
+                    } else {
+                        boolean ticketAccepted = hasExportToken
+                                && exportAuthorizationService != null
+                                && exportAuthorizationService.consumeMachineTicket(exportToken.trim());
+                        boolean contractAccepted = contractRequested && hasClientIp && ipOk;
+                        if (ticketAccepted || contractAccepted) {
+                            allowProduction = true;
+                        } else if (contractRequested && !hasClientIp) {
+                            denyReason = io.github.dengmeiluan.infra.export.ProductionExportGuard.REASON_IP_NOT_ALLOWED;
+                        } else if (hasExportToken) {
+                            denyReason = "EXPORT_TICKET_INVALID";
+                        }
+                    }
+                }
+            }
+            if (!allowProduction && denyReason != null) {
+                auditMcpDbxProductionExport(principal, clientIp, false, denyReason,
+                        hasEncryptKey ? encryptForKeyId.trim() : null, 0);
+            }
+        }
+
+        List<InfrastructureConnectionVO> exportRows = allowProduction ? all : testOnly;
+        String note = null;
+        if (!allowProduction) {
+            String baseNote = "本次导出仅含测试域连接：另有 " + omittedProduction
+                    + " 条生产/未标环境连接未导出。需要生产坐标：需开启 production-export.enabled 且命中 IP 白名单，"
+                    + "由超级管理员签发一次性导出令牌（audience=mcp，120s）作为 exportToken 传入，或开启 allow-mcp-production-export"
+                    + " 并授予 " + io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION + "。";
+            note = denyReason == null ? baseNote : baseNote + "（拒绝原因=" + denyReason + "）";
+        }
+        Map<String, Object> payload = io.github.dengmeiluan.infra.export.DbxExportPayloads.payload(
+                InfrastructureDbxConfigExporter.export(exportRows, null),
+                allowProduction ? "all" : "non-production",
+                allowProduction ? 0 : omittedProduction, note);
+
+        if (hasEncryptKey) {
+            String keyId = encryptForKeyId.trim();
+            if (productionExportGuard == null) {
+                auditMcpDbxProductionExport(principal, clientIp, false, "EXPORT_GUARD_UNAVAILABLE", keyId, 0);
+                throw McpException.forbidden(
+                        "生产导出加密守卫未装配（encryptForKeyId 不可用），按 fail-closed 拒绝返回明文");
+            }
+            byte[] jsonBytes;
+            try {
+                jsonBytes = objectMapper.writeValueAsBytes(payload);
+            } catch (Exception ex) {
+                throw McpException.internal("DBX 导出载荷序列化失败");
+            }
+            try {
+                Map<String, Object> envelope = productionExportGuard.encryptForPartner(keyId, jsonBytes);
+                if (omittedProduction > 0 && allowProduction) {
+                    auditMcpDbxProductionExport(principal, clientIp, true, null, keyId, exportRows.size());
+                }
+                return envelope;
+            } catch (io.github.dengmeiluan.infra.export.ProductionExportGuard.PartnerKeyNotFoundException ex) {
+                auditMcpDbxProductionExport(principal, clientIp, false, "PARTNER_KEY_NOT_FOUND", keyId, 0);
+                throw McpException.invalidParams("PARTNER_KEY_NOT_FOUND: " + ex.getMessage());
+            }
+        }
+
+        if (omittedProduction > 0 && allowProduction) {
+            auditMcpDbxProductionExport(principal, clientIp, true, null, null, exportRows.size());
+        }
+        return payload;
+    }
+
+    private void auditMcpDbxProductionExport(McpPrincipal principal, String clientIp, boolean success,
+                                             String errorCode, String keyId, int rowCount) {
+        if (auditLogger == null) {
+            return;
+        }
+        try {
+            StringBuilder resource = new StringBuilder();
+            resource.append("encrypted=").append(keyId != null);
+            if (keyId != null) {
+                resource.append(",keyId=").append(keyId);
+            }
+            if (clientIp != null && !clientIp.isEmpty()) {
+                resource.append(",ip=").append(clientIp);
+            }
+            resource.append(",rows=").append(rowCount);
+            auditLogger.audit(io.github.dengmeiluan.infra.spi.InfraAuditEvent.builder()
+                    .module("infrastructure-mcp")
+                    .action("DBX_PRODUCTION_EXPORT")
+                    .username(principal == null ? "anonymous" : principal.getName())
+                    .method("MCP")
+                    .url("/mcp#infra_connections.dbx-config")
+                    .success(success)
+                    .errorMsg(errorCode)
+                    .resource(resource.toString())
+                    .build());
+        } catch (RuntimeException ignored) {
+            // 审计失败不改变业务结果
+        }
+    }
+
+    /** ES index-mapping 含 _settings 时显式抽出 number_of_shards / number_of_replicas 等结构化摘要；无 settings 原样透传 VO。 */
+    private Object enrichIndexMappingWithSettings(Object raw, String environment) {
+        if (!(raw instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO)) {
+            return raw;
+        }
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO vo =
+                (io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO) raw;
+        String text = vo.getDefinitionText();
+        if (text == null || text.trim().isEmpty() || !text.trim().startsWith("{")) {
+            return raw;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(text);
+            if (root == null || !root.isObject() || !root.has("settings")) {
+                return raw;
+            }
+            com.fasterxml.jackson.databind.JsonNode settingsNode = root.get("settings");
+            com.fasterxml.jackson.databind.JsonNode indexSettings =
+                    settingsNode != null && settingsNode.has("index") && settingsNode.get("index").isObject()
+                            ? settingsNode.get("index") : settingsNode;
+            Map<String, Object> extracted = new LinkedHashMap<String, Object>();
+            if (indexSettings != null && indexSettings.isObject()) {
+                copyJsonScalar(indexSettings, "number_of_shards", extracted);
+                copyJsonScalar(indexSettings, "number_of_replicas", extracted);
+                copyJsonScalar(indexSettings, "refresh_interval", extracted);
+            }
+            if (extracted.isEmpty() && environment == null) {
+                return raw;
+            }
+            Map<String, Object> enriched = new LinkedHashMap<String, Object>();
+            enriched.put("definitionText", text);
+            if (!extracted.isEmpty()) {
+                enriched.put("settings", extracted);
+            }
+            if (environment != null) {
+                enriched.put("environment", environment);
+            }
+            return enriched;
+        } catch (Exception ignored) {
+            return raw;
+        }
+    }
+
+    private static void copyJsonScalar(com.fasterxml.jackson.databind.JsonNode node,
+                                       String field, Map<String, Object> target) {
+        com.fasterxml.jackson.databind.JsonNode value = node.get(field);
+        if (value != null && !value.isNull() && value.isValueNode()) {
+            target.put(field, value.asText());
+        }
+    }
+
+    /**
+     * P1 一站式表排障（infra_resources.table-inspect）：一次调用拿齐表定位、托管实例、安全脱敏连接摘要、
+     * 估算行数、存储字节（dataBytes/indexBytes/totalBytes）、列、索引与 DDL。绝不暴露生产写凭据。
+     */
+    private Object invokeTableInspect(McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = str(args, "resourceKey");
+        String tableName = str(args, "tableName");
+        String environment = str(args, "environment");
+        String database = str(args, "database");
+        String rawVariant = str(args, "structureVariantId");
+        final String variant = (rawVariant == null || rawVariant.trim().isEmpty())
+                ? null : rawVariant.trim();
+        final String envFilter = (environment == null || environment.trim().isEmpty())
+                ? null : environment.trim();
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if ((resourceKey == null || resourceKey.trim().isEmpty())
+                && (tableName == null || tableName.trim().isEmpty())) {
+            throw McpException.invalidParams("请至少提供 resourceKey 或 tableName");
+        }
+        String resolvedKey = resourceKey == null ? null : resourceKey.trim();
+        if (resolvedKey == null || resolvedKey.isEmpty()) {
+            Object resolution = resolveResourceByName(
+                    tableName.trim(), InfrastructureResourceType.TABLE, envFilter, database, scope);
+            if (resolution instanceof Map) {
+                return resolution;
+            }
+            resolvedKey = String.valueOf(resolution);
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                InfrastructureResourceDetailVO detail = resourceLocatorService.detail(finalKey, scope);
+                io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO meta =
+                        resourceLocatorService.tableMetadata(finalKey, variant, envFilter, scope);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("resourceKey", finalKey);
+                String resolvedName = detail != null && detail.getResource() != null
+                        ? detail.getResource().getResourceName()
+                        : (tableName == null ? null : tableName.trim());
+                out.put("tableName", resolvedName);
+                out.put("productType", detail != null && detail.getResource() != null
+                        && detail.getResource().getProductType() != null
+                        ? detail.getResource().getProductType().name() : null);
+                out.put("environment", envFilter != null ? envFilter : firstEnvironmentOf(detail));
+                out.put("database", database != null && !database.trim().isEmpty()
+                        ? database.trim() : firstParentPathOf(detail, envFilter));
+                out.put("hosting", safeHostingSummary(detail, envFilter));
+                out.put("connections", safeRelatedConnections(principal, detail, "table-inspect"));
+                String resolvedVariant = variant;
+                if (resolvedVariant == null && detail != null && detail.getStructureVariants() != null
+                        && !detail.getStructureVariants().isEmpty()
+                        && detail.getStructureVariants().get(0) != null) {
+                    resolvedVariant = detail.getStructureVariants().get(0).getStructureVariantId();
+                }
+                if (meta != null) {
+                    out.put("structureVariantId", resolvedVariant);
+                    out.put("tableComment", meta.getTableComment());
+                    out.put("estimatedRows", meta.getEstimatedRows());
+                    out.put("estimatedRowsSource", meta.getEstimatedRowsSource());
+                    out.put("statisticsUpdatedAt", meta.getStatisticsUpdatedAt());
+                    out.put("dataBytes", meta.getDataBytes());
+                    out.put("indexBytes", meta.getIndexBytes());
+                    out.put("totalBytes", meta.getTotalBytes());
+                    out.put("columns", meta.getColumns());
+                    out.put("indexes", meta.getIndexes());
+                    out.put("ddl", meta.getDdl());
+                    out.put("ddlTruncated", Boolean.valueOf(meta.isDdlTruncated()));
+                    out.put("ddlSections", meta.getDdlSections());
+                }
+                return out;
+            }
+        });
+    }
+
+    /**
+     * P1 一站式 Topic 健康诊断（infra_resources.topic-health）：一次调用拿齐分区数、关联/在线消费组数、
+     * 总堆积、归一化健康状态、托管实例、安全脱敏连接摘要与消费组明细。
+     */
+    private Object invokeTopicHealth(McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = str(args, "resourceKey");
+        String topicName = str(args, "topicName");
+        String environment = str(args, "environment");
+        final boolean refresh = bool(args, "refresh", false);
+        final String envFilter = (environment == null || environment.trim().isEmpty())
+                ? null : environment.trim();
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if ((resourceKey == null || resourceKey.trim().isEmpty())
+                && (topicName == null || topicName.trim().isEmpty())) {
+            throw McpException.invalidParams("请至少提供 resourceKey 或 topicName");
+        }
+        String resolvedKey = resourceKey == null ? null : resourceKey.trim();
+        if (resolvedKey == null || resolvedKey.isEmpty()) {
+            Object resolution = resolveResourceByName(
+                    topicName.trim(), InfrastructureResourceType.TOPIC, envFilter, null, scope);
+            if (resolution instanceof Map) {
+                return resolution;
+            }
+            resolvedKey = String.valueOf(resolution);
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                InfrastructureResourceDetailVO detail = resourceLocatorService.detail(finalKey, scope);
+                String resolvedTopic = detail != null && detail.getResource() != null
+                        ? detail.getResource().getResourceName()
+                        : (topicName == null ? null : topicName.trim());
+                String productType = detail != null && detail.getResource() != null
+                        && detail.getResource().getProductType() != null
+                        ? detail.getResource().getProductType().name() : null;
+                String resolvedEnv = envFilter != null ? envFilter : firstEnvironmentOf(detail);
+
+                List<String> notes = new ArrayList<String>();
+                io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel = null;
+                try {
+                    Object panelObj = detailPanelsCached(principal, finalKey, envFilter, refresh);
+                    if (panelObj instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) {
+                        panel = (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) panelObj;
+                    }
+                } catch (RuntimeException ex) {
+                    notes.add("实时面板暂不可用（" + ex.getClass().getSimpleName() + "），已尝试降级汇总");
+                }
+
+                Integer primaryPartitionCount = null;
+                Integer fallbackPartitionCount = null;
+                Integer partitionCount = null;
+                Integer consumerGroupCount = null;
+                Integer onlineConsumerCount = null;
+                Long totalLag = null;
+                String healthDetail = null;
+                List<Map<String, Object>> consumerGroups = new ArrayList<Map<String, Object>>();
+
+                if (panel != null && panel.getSections() != null) {
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section
+                            : panel.getSections()) {
+                        if (section == null) {
+                            continue;
+                        }
+                        if (section.getEntries() != null) {
+                            for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Entry entry
+                                    : section.getEntries()) {
+                                if (entry == null || entry.getLabel() == null) {
+                                    continue;
+                                }
+                                String lbl = entry.getLabel().trim();
+                                String val = entry.getValue();
+                                if (primaryPartitionCount == null
+                                        && ("分区/队列总数".equals(lbl) || "分区/队列数".equals(lbl)
+                                                || "分区数".equals(lbl))) {
+                                    primaryPartitionCount = parseFirstInteger(val);
+                                } else if (fallbackPartitionCount == null
+                                        && ("写队列数".equals(lbl) || "队列数".equals(lbl) || "读队列数".equals(lbl))) {
+                                    fallbackPartitionCount = parseFirstInteger(val);
+                                } else if (consumerGroupCount == null
+                                        && ("关联消费组数".equals(lbl) || "消费组数".equals(lbl))) {
+                                    consumerGroupCount = parseFirstInteger(val);
+                                } else if (onlineConsumerCount == null
+                                        && ("在线消费组数".equals(lbl) || "在线消费者数".equals(lbl))) {
+                                    onlineConsumerCount = parseFirstInteger(val);
+                                } else if (totalLag == null
+                                        && ("消费总堆积".equals(lbl) || "总堆积".equals(lbl))) {
+                                    totalLag = parseCountLong(val);
+                                } else if ("消费健康状态".equals(lbl) || "健康状态".equals(lbl)) {
+                                    healthDetail = val;
+                                }
+                            }
+                        }
+                        if ("partitions".equals(section.getKey()) && primaryPartitionCount == null
+                                && section.getRows() != null && !section.getRows().isEmpty()) {
+                            primaryPartitionCount = Integer.valueOf(section.getRows().size());
+                        }
+                        if (("groups".equals(section.getKey()) || "subscriptions".equals(section.getKey())
+                                || "consumerGroups".equals(section.getKey()))
+                                && section.getRows() != null && !section.getRows().isEmpty()) {
+                            consumerGroups.addAll(parseConsumerGroupTable(section));
+                        }
+                    }
+                }
+                partitionCount = primaryPartitionCount != null ? primaryPartitionCount : fallbackPartitionCount;
+                if (partitionCount == null && detail != null && detail.getLocations() != null) {
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO loc : detail.getLocations()) {
+                        if (loc == null || loc.getSafeAttributes() == null) {
+                            continue;
+                        }
+                        if (envFilter != null && (loc.getEnvironment() == null
+                                || !envFilter.equalsIgnoreCase(loc.getEnvironment().trim()))) {
+                            continue;
+                        }
+                        String attrPart = firstNonBlankString(
+                                loc.getSafeAttributes().get("partitionCount"),
+                                loc.getSafeAttributes().get("queueCount"),
+                                loc.getSafeAttributes().get("writeQueueNums"));
+                        if (attrPart != null) {
+                            partitionCount = parseFirstInteger(attrPart);
+                            if (partitionCount != null) {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // 若面板未给出消费组明细且云实时服务已装配，安全尝试云 OpenAPI 补全消费组
+                if (consumerGroups.isEmpty() && resourceCloudDetailService != null && resolvedTopic != null) {
+                    try {
+                        Object cloudObj = resourceCloudDetailService.detail(
+                                finalKey, "consumer-groups", resolvedTopic, null, null, null, envFilter, scope);
+                        if (cloudObj instanceof Map) {
+                            Map<?, ?> cloudMap = (Map<?, ?>) cloudObj;
+                            Map<?, ?> viewMap = cloudMap.get("view") instanceof Map
+                                    ? (Map<?, ?>) cloudMap.get("view") : null;
+                            if (partitionCount == null && viewMap != null
+                                    && viewMap.get("topicInfo") instanceof Map) {
+                                Map<?, ?> topicInfo = (Map<?, ?>) viewMap.get("topicInfo");
+                                partitionCount = firstIntegerFromMap(topicInfo,
+                                        "PartitionNum", "QueueNum", "PartitionCount", "partitionCount");
+                            }
+                            List<?> rawGroups = extractCloudConsumerGroupsList(cloudMap, viewMap);
+                            if (rawGroups != null && !rawGroups.isEmpty()) {
+                                for (Object item : rawGroups) {
+                                    if (item instanceof Map) {
+                                        consumerGroups.add(normalizeCloudConsumerGroup((Map<?, ?>) item));
+                                    }
+                                }
+                                if (!consumerGroups.isEmpty()) {
+                                    notes.add("消费组明细补充自云 OpenAPI 实时探测");
+                                }
+                            }
+                            if (viewMap != null && viewMap.get("groupSummary") instanceof Map) {
+                                Map<?, ?> summary = (Map<?, ?>) viewMap.get("groupSummary");
+                                if (consumerGroupCount == null) {
+                                    consumerGroupCount = firstIntegerFromMap(summary, "TotalCount", "totalCount");
+                                }
+                                if (onlineConsumerCount == null) {
+                                    onlineConsumerCount = firstIntegerFromMap(summary, "OnlineCount", "onlineCount");
+                                }
+                                if (totalLag == null) {
+                                    totalLag = firstLongFromMap(summary, "TotalLag", "totalLag");
+                                }
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 云探测失败不阻断健康摘要
+                    }
+                }
+
+                if (consumerGroupCount == null && !consumerGroups.isEmpty()) {
+                    consumerGroupCount = Integer.valueOf(consumerGroups.size());
+                }
+                if (onlineConsumerCount == null && !consumerGroups.isEmpty()) {
+                    int online = 0;
+                    for (Map<String, Object> grp : consumerGroups) {
+                        if (Boolean.TRUE.equals(grp.get("online"))) {
+                            online++;
+                        }
+                    }
+                    onlineConsumerCount = Integer.valueOf(online);
+                }
+                if (totalLag == null && !consumerGroups.isEmpty()) {
+                    long sum = 0L;
+                    boolean anyLag = false;
+                    for (Map<String, Object> grp : consumerGroups) {
+                        Object lagObj = grp.get("lag");
+                        if (lagObj instanceof Number) {
+                            sum += Math.max(0L, ((Number) lagObj).longValue());
+                            anyLag = true;
+                        }
+                    }
+                    if (anyLag) {
+                        totalLag = Long.valueOf(sum);
+                    }
+                }
+
+                String healthStatus = deriveTopicHealthStatus(
+                        panel, consumerGroupCount, onlineConsumerCount, totalLag, healthDetail);
+
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("resourceKey", finalKey);
+                out.put("topicName", resolvedTopic);
+                out.put("productType", productType);
+                out.put("environment", resolvedEnv);
+                out.put("partitionCount", partitionCount);
+                out.put("consumerGroupCount", consumerGroupCount);
+                out.put("onlineConsumerCount", onlineConsumerCount);
+                out.put("totalLag", totalLag);
+                out.put("healthStatus", healthStatus);
+                if (healthDetail != null) {
+                    out.put("healthDetail", healthDetail);
+                }
+                out.put("hosting", safeHostingSummary(detail, envFilter));
+                out.put("connections", safeRelatedConnections(principal, detail, "topic-health"));
+                out.put("consumerGroups", consumerGroups);
+                out.put("panelSource", panel == null ? null : panel.getPanelKind());
+                if (!notes.isEmpty()) {
+                    out.put("notes", notes);
+                }
+                return out;
+            }
+        });
+    }
+
+    /** 按名称解析 TABLE / TOPIC 资源 key：精确优先，0 命中报错，多命中返回结构化候选清单。 */
+    private Object resolveResourceByName(String name, InfrastructureResourceType type,
+                                         String environment, String parentPath,
+                                         InfrastructureAccessScope scope) {
+        InfrastructureResourceQuery query = new InfrastructureResourceQuery();
+        query.setKeyword(name);
+        query.setResourceTypes(Collections.singletonList(type));
+        if (environment != null && !environment.isEmpty()) {
+            query.setEnvironments(Collections.singletonList(environment));
+        }
+        if (parentPath != null && !parentPath.trim().isEmpty()) {
+            query.setParentPath(parentPath.trim());
+        }
+        query.setPageNum(1);
+        query.setPageSize(20);
+        io.github.dengmeiluan.infra.common.PageResult<InfrastructureResourceGroupVO> page =
+                resourceLocatorService.search(query, scope);
+        List<InfrastructureResourceGroupVO> records = page == null || page.getRecords() == null
+                ? Collections.<InfrastructureResourceGroupVO>emptyList() : page.getRecords();
+        List<InfrastructureResourceGroupVO> exact = new ArrayList<InfrastructureResourceGroupVO>();
+        for (InfrastructureResourceGroupVO item : records) {
+            if (item == null) {
+                continue;
+            }
+            if (name.equalsIgnoreCase(item.getResourceName())
+                    || name.equalsIgnoreCase(item.getLogicalResourceName())) {
+                exact.add(item);
+            }
+        }
+        List<InfrastructureResourceGroupVO> matched = exact.isEmpty() ? records : exact;
+        if (matched.isEmpty()) {
+            throw McpException.invalidParams("未找到类型为 " + type.name() + " 的资源 \"" + name
+                    + "\"（environment=" + environment + "）；请检查名称或先调用 infra_resources.search");
+        }
+        if (matched.size() == 1) {
+            return matched.get(0).getResourceKey();
+        }
+        List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>(matched.size());
+        for (InfrastructureResourceGroupVO item : matched) {
+            Map<String, Object> c = new LinkedHashMap<String, Object>();
+            c.put("resourceKey", item.getResourceKey());
+            c.put("resourceName", item.getResourceName());
+            c.put("productType", item.getProductType() == null ? null : item.getProductType().name());
+            c.put("environments", item.getEnvironments());
+            c.put("parentPaths", item.getParentPaths());
+            candidates.add(c);
+        }
+        Map<String, Object> ambiguous = new LinkedHashMap<String, Object>();
+        ambiguous.put("outcome", "AMBIGUOUS_RESOURCE");
+        ambiguous.put("resourceType", type.name());
+        ambiguous.put("name", name);
+        ambiguous.put("candidateCount", Integer.valueOf(candidates.size()));
+        ambiguous.put("candidates", candidates);
+        ambiguous.put("message", "匹配到 " + candidates.size() + " 个同名资源，请传入精确 resourceKey 或补充 environment/database");
+        return ambiguous;
+    }
+
+    private static String firstEnvironmentOf(InfrastructureResourceDetailVO detail) {
+        if (detail == null) {
+            return null;
+        }
+        if (detail.getLocations() != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO loc : detail.getLocations()) {
+                if (loc != null && loc.getEnvironment() != null && !loc.getEnvironment().trim().isEmpty()) {
+                    return loc.getEnvironment();
+                }
+            }
+        }
+        if (detail.getResource() != null && detail.getResource().getEnvironments() != null
+                && !detail.getResource().getEnvironments().isEmpty()) {
+            return detail.getResource().getEnvironments().get(0);
+        }
+        return null;
+    }
+
+    private static String firstParentPathOf(InfrastructureResourceDetailVO detail, String envFilter) {
+        if (detail == null) {
+            return null;
+        }
+        if (detail.getLocations() != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO loc : detail.getLocations()) {
+                if (loc == null || loc.getParentPath() == null || loc.getParentPath().trim().isEmpty()) {
+                    continue;
+                }
+                if (envFilter == null || envFilter.equalsIgnoreCase(loc.getEnvironment())) {
+                    return loc.getParentPath();
+                }
+            }
+        }
+        if (detail.getResource() != null && detail.getResource().getParentPaths() != null
+                && !detail.getResource().getParentPaths().isEmpty()) {
+            return detail.getResource().getParentPaths().get(0);
+        }
+        return null;
+    }
+
+    private static List<Map<String, Object>> safeHostingSummary(
+            InfrastructureResourceDetailVO detail, String envFilter) {
+        List<Map<String, Object>> hosting = new ArrayList<Map<String, Object>>();
+        if (detail == null || detail.getLocations() == null) {
+            return hosting;
+        }
+        for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO loc : detail.getLocations()) {
+            if (loc == null) {
+                continue;
+            }
+            if (envFilter != null && (loc.getEnvironment() == null
+                    || !envFilter.equalsIgnoreCase(loc.getEnvironment().trim()))) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("environment", loc.getEnvironment());
+            item.put("productType", loc.getProductType() == null ? null : loc.getProductType().name());
+            item.put("providerType", loc.getProviderType() == null ? null : loc.getProviderType().name());
+            item.put("instanceName", loc.getInstanceName());
+            item.put("instanceId", loc.getInstanceId());
+            item.put("regionId", loc.getRegionId());
+            item.put("parentPath", loc.getParentPath());
+            item.put("physicalResourceName", loc.getPhysicalResourceName());
+            item.put("namespace", loc.getNamespace());
+            hosting.add(item);
+        }
+        return hosting;
+    }
+
+    /**
+     * 安全脱敏连接摘要：严格经由 principal.getCredentialPolicy().connectionVisible + applyTo 裁剪，
+     * 绝不外泄密码/密钥或生产写凭据（仅展示脱敏后的只读摘要坐标）。
+     */
+    private List<Map<String, Object>> safeRelatedConnections(
+            McpPrincipal principal, InfrastructureResourceDetailVO detail, String actionName) {
+        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
+        if (detail == null || detail.getRelatedConnections() == null) {
+            return list;
+        }
+        boolean maySeeConnections = principal != null && principal.hasPermission(CONNECTION_VIEW);
+        for (io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO ref
+                : detail.getRelatedConnections()) {
+            if (ref == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("connectionId", ref.getId());
+            item.put("displayName", ref.getName());
+            item.put("provider", ref.getProvider());
+            if (maySeeConnections && ref.getId() != null && connectionService != null) {
+                try {
+                    InfrastructureConnectionVO raw = connectionService.findById(ref.getId());
+                    if (raw != null && principal.getCredentialPolicy().connectionVisible(raw)) {
+                        InfrastructureConnectionVO redacted = principal.getCredentialPolicy()
+                                .applyTo(raw, "infra_resources", actionName);
+                        item.put("environment", redacted.getEnvironment());
+                        item.put("productType", redacted.getProductType());
+                        item.put("endpointSummary", redacted.getEndpointSummary());
+                        // 绝对红线：生产连接绝不通过一站式摘要暴露写账号/写模式，只回只读安全口径
+                        boolean isProd = McpProductionGuard.isProduction(redacted.getEnvironment());
+                        item.put("readOnly", Boolean.valueOf(isProd || "READ_ONLY".equalsIgnoreCase(redacted.getAccessMode())));
+                        if (!isProd) {
+                            item.put("principalSummary", redacted.getPrincipalSummary());
+                        }
+                        item.put("healthState", redacted.getHealthState());
+                    }
+                } catch (RuntimeException ignored) {
+                    // 单条连接查询失败不阻断整体诊断
+                }
+            }
+            list.add(item);
+        }
+        return list;
+    }
+
+    /**
+     * 按 McpCredentialPolicy 裁剪实例聚合组顶层的 endpointSummary（P0-4 旁路封堵）：
+     * meta 档、不含任何坐标族字段的 fieldAllowlist、或命中该实例任一连接行的收窄 scopeOverride
+     * 都必须将组级 endpointSummary 置 null，避免逐行裁剪后又由组级字段旁路泄露端点。
+     */
+    private static String redactInstanceEndpointSummary(
+            McpCredentialPolicy policy,
+            io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO group,
+            String tool, String action) {
+        if (group == null || group.getEndpointSummary() == null || policy == null) {
+            return group == null ? null : group.getEndpointSummary();
+        }
+        if (!policy.getCredentialScope().revealsEndpoint()) {
+            return null;
+        }
+        Set<String> baseAllowlist = policy.getFieldAllowlist();
+        if (baseAllowlist != null && !containsAnyEndpointField(baseAllowlist)) {
+            return null;
+        }
+        String rawEndpoint = group.getEndpointSummary();
+        List<InfrastructureConnectionVO> rows = group.getRecords();
+        if (rows != null && !rows.isEmpty()) {
+            for (InfrastructureConnectionVO row : rows) {
+                if (row == null) {
+                    continue;
+                }
+                InfrastructureConnectionVO probe = row.toBuilder()
+                        .endpointSummary(rawEndpoint)
+                        .build();
+                if (policy.applyTo(probe, tool, action).getEndpointSummary() == null) {
+                    return null;
+                }
+            }
+            return rawEndpoint;
+        }
+        String firstEnv = group.getEnvironments() != null && !group.getEnvironments().isEmpty()
+                ? group.getEnvironments().get(0) : null;
+        InfrastructureConnectionVO probe = InfrastructureConnectionVO.builder()
+                .productType(group.getProductType())
+                .environment(firstEnv)
+                .endpointSummary(rawEndpoint)
+                .build();
+        return policy.applyTo(probe, tool, action).getEndpointSummary();
+    }
+
+    private static boolean containsAnyEndpointField(Set<String> allowlist) {
+        for (String field : allowlist) {
+            if (io.github.dengmeiluan.infra.mcp.key.McpKeyFieldCatalog.ENDPOINT_FIELDS.contains(field)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<?> extractCloudConsumerGroupsList(Map<?, ?> cloudMap, Map<?, ?> viewMap) {
+        if (viewMap != null) {
+            Object groups = viewMap.get("groups");
+            if (groups instanceof List && !((List<?>) groups).isEmpty()) {
+                return (List<?>) groups;
+            }
+            Object subs = viewMap.get("subscriptions");
+            if (subs instanceof List && !((List<?>) subs).isEmpty()) {
+                return (List<?>) subs;
+            }
+        }
+        if (cloudMap != null) {
+            Object groups = cloudMap.get("groups");
+            if (groups instanceof List && !((List<?>) groups).isEmpty()) {
+                return (List<?>) groups;
+            }
+            Object subs = cloudMap.get("subscriptions");
+            if (subs instanceof List && !((List<?>) subs).isEmpty()) {
+                return (List<?>) subs;
+            }
+            Object items = cloudMap.get("items");
+            if (items instanceof List && !((List<?>) items).isEmpty()) {
+                return (List<?>) items;
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> normalizeCloudConsumerGroup(Map<?, ?> raw) {
+        Map<String, Object> item = new LinkedHashMap<String, Object>();
+        String groupId = firstStringFromMap(raw,
+                "ConsumerGroup", "groupId", "consumerGroupId", "ConsumerGroupName",
+                "Group", "GroupId", "consumerId");
+        String state = firstStringFromMap(raw, "State", "state", "Status", "status", "OnlineStatus");
+        Integer memberCount = firstIntegerFromMap(raw,
+                "ConsumerNum", "consumerNum", "memberCount", "MemberCount");
+        Long lag = firstLongFromMap(raw,
+                "ConsumerLag", "consumerLag", "lag", "totalLag", "readyCount", "totalDiff");
+        List<String> onlineClients = extractClientIps(raw);
+        if (memberCount == null && !onlineClients.isEmpty()) {
+            memberCount = Integer.valueOf(onlineClients.size());
+        }
+        Boolean online = parseBooleanFromMap(raw, "IsOnline", "isOnline", "online", "Online");
+        if (online == null) {
+            if ("ONLINE".equalsIgnoreCase(state) || (state != null
+                    && (state.contains("Stable") || state.contains("在线") || state.contains("正常")))) {
+                online = Boolean.TRUE;
+            } else if ("OFFLINE".equalsIgnoreCase(state) || "Empty".equalsIgnoreCase(state)
+                    || "Dead".equalsIgnoreCase(state)) {
+                online = Boolean.FALSE;
+            } else if (memberCount != null) {
+                online = Boolean.valueOf(memberCount.intValue() > 0);
+            } else {
+                online = Boolean.valueOf(!onlineClients.isEmpty());
+            }
+        }
+        if (state == null) {
+            state = Boolean.TRUE.equals(online) ? "ONLINE" : "OFFLINE";
+        }
+        item.put("groupId", groupId);
+        item.put("state", state);
+        item.put("online", online);
+        if (memberCount != null) {
+            item.put("memberCount", memberCount);
+        }
+        item.put("lag", lag);
+        item.put("onlineClients", onlineClients);
+        String consumeType = firstStringFromMap(raw, "ConsumeType", "consumeType");
+        if (consumeType != null) {
+            item.put("consumeType", consumeType);
+        }
+        String consumeModel = firstStringFromMap(raw, "ConsumeModel", "consumeModel", "MessageModel");
+        if (consumeModel != null) {
+            item.put("consumeModel", consumeModel);
+        }
+        String subString = firstStringFromMap(raw, "SubString", "subString");
+        if (subString != null) {
+            item.put("subString", subString);
+        }
+        String tps = firstStringFromMap(raw, "Tps", "tps", "consumeTps");
+        if (tps != null) {
+            item.put("consumeTps", tps);
+        }
+        return item;
+    }
+
+    private static List<String> extractClientIps(Map<?, ?> raw) {
+        Set<String> ips = new LinkedHashSet<String>();
+        if (raw == null) {
+            return new ArrayList<String>();
+        }
+        String[] listKeys = {
+                "onlineClients", "OnlineClients",
+                "clientIps", "ClientIps",
+                "clients", "Clients",
+                "members", "Members",
+                "connections", "Connections"
+        };
+        for (String key : listKeys) {
+            Object val = raw.get(key);
+            if (val instanceof List) {
+                for (Object elem : (List<?>) val) {
+                    if (elem instanceof Map) {
+                        String addr = firstStringFromMap((Map<?, ?>) elem,
+                                "ClientIp", "clientIp", "ClientAddr", "clientAddr",
+                                "ClientHost", "clientHost", "hostname", "ip", "address");
+                        addNormalizedClientIp(ips, addr);
+                    } else if (elem != null) {
+                        addNormalizedClientIp(ips, String.valueOf(elem));
+                    }
+                }
+            } else if (val instanceof String) {
+                parseClientIpsFromCell((String) val, ips);
+            }
+        }
+        String directIp = firstStringFromMap(raw, "ClientIp", "clientIp", "ClientAddr", "ClientHost");
+        addNormalizedClientIp(ips, directIp);
+        return new ArrayList<String>(ips);
+    }
+
+    private static void parseClientIpsFromCell(String cell, Set<String> target) {
+        if (cell == null) {
+            return;
+        }
+        String trimmed = cell.trim();
+        if (trimmed.isEmpty() || "—".equals(trimmed) || "-".equals(trimmed) || "无".equals(trimmed)) {
+            return;
+        }
+        String[] parts = trimmed.split("[,;\\s]+");
+        for (String part : parts) {
+            addNormalizedClientIp(target, part);
+        }
+    }
+
+    private static void addNormalizedClientIp(Set<String> target, String raw) {
+        if (raw == null) {
+            return;
+        }
+        String s = raw.trim();
+        if (s.startsWith("/")) {
+            s = s.substring(1).trim();
+        }
+        if (!s.isEmpty() && !"—".equals(s) && !"-".equals(s) && !"null".equalsIgnoreCase(s)) {
+            target.add(s);
+        }
+    }
+
+    private static String firstNonBlankString(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String firstStringFromMap(Map<?, ?> map, String... keys) {
+        if (map == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val != null) {
+                String text = String.valueOf(val).trim();
+                if (!text.isEmpty() && !"null".equalsIgnoreCase(text)) {
+                    return text;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Integer firstIntegerFromMap(Map<?, ?> map, String... keys) {
+        Long val = firstLongFromMap(map, keys);
+        if (val == null) {
+            return null;
+        }
+        return val.longValue() > Integer.MAX_VALUE
+                ? Integer.valueOf(Integer.MAX_VALUE) : Integer.valueOf(val.intValue());
+    }
+
+    private static Long firstLongFromMap(Map<?, ?> map, String... keys) {
+        if (map == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val instanceof Number) {
+                return Long.valueOf(((Number) val).longValue());
+            }
+            if (val != null) {
+                Long parsed = parseCountLong(String.valueOf(val));
+                if (parsed != null) {
+                    return parsed;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Boolean parseBooleanFromMap(Map<?, ?> map, String... keys) {
+        if (map == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val instanceof Boolean) {
+                return (Boolean) val;
+            }
+            if (val instanceof String) {
+                String s = ((String) val).trim();
+                if ("true".equalsIgnoreCase(s)) {
+                    return Boolean.TRUE;
+                }
+                if ("false".equalsIgnoreCase(s)) {
+                    return Boolean.FALSE;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<Map<String, Object>> parseConsumerGroupTable(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section) {
+        List<Map<String, Object>> groups = new ArrayList<Map<String, Object>>();
+        List<String> cols = section.getColumns();
+        List<List<String>> rows = section.getRows();
+        if (rows == null) {
+            return groups;
+        }
+        for (List<String> row : rows) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            String groupId = row.get(0);
+            item.put("groupId", groupId);
+            String state = null;
+            Integer memberCount = null;
+            Long lag = null;
+            String consumeTps = null;
+            String lastTime = null;
+            Set<String> onlineClients = new LinkedHashSet<String>();
+            for (int i = 0; i < row.size(); i++) {
+                String col = cols != null && i < cols.size() ? cols.get(i) : null;
+                String cell = row.get(i);
+                if (col == null) {
+                    continue;
+                }
+                String lowerCol = col.toLowerCase(java.util.Locale.ROOT);
+                if (col.contains("状态")) {
+                    state = cell;
+                } else if (col.contains("客户端") || col.contains("实例地址")
+                        || lowerCol.contains("client") || lowerCol.contains("ip")
+                        || lowerCol.contains("host")) {
+                    parseClientIpsFromCell(cell, onlineClients);
+                } else if (col.contains("成员") || col.contains("在线")) {
+                    memberCount = parseFirstInteger(cell);
+                } else if (col.contains("堆积") || lowerCol.contains("lag")) {
+                    lag = parseCountLong(cell);
+                } else if (col.contains("分区") || col.contains("队列")) {
+                    item.put("committedPartitions", parseFirstInteger(cell));
+                } else if (lowerCol.contains("tps")) {
+                    consumeTps = cell;
+                    item.put("consumeTps", cell);
+                } else if (col.contains("时间")) {
+                    lastTime = cell;
+                }
+            }
+            if (memberCount == null && !onlineClients.isEmpty()) {
+                memberCount = Integer.valueOf(onlineClients.size());
+            }
+            boolean activeTps = false;
+            if (consumeTps != null && !consumeTps.trim().isEmpty()) {
+                try {
+                    String num = consumeTps.replaceAll("[^0-9.]", "");
+                    activeTps = !num.isEmpty() && Double.parseDouble(num) > 0.0;
+                } catch (NumberFormatException ignored) {
+                    activeTps = false;
+                }
+            }
+            boolean online;
+            if (memberCount != null) {
+                online = memberCount.intValue() > 0;
+            } else if (state != null) {
+                online = state.contains("Stable") || state.contains("在线")
+                        || state.contains("正常") || "ONLINE".equalsIgnoreCase(state.trim());
+            } else if (!onlineClients.isEmpty() || activeTps) {
+                online = true;
+            } else {
+                online = lastTime != null && !lastTime.trim().isEmpty()
+                        && !"—".equals(lastTime.trim()) && !"-".equals(lastTime.trim());
+            }
+            if (state == null) {
+                state = online ? "ONLINE" : "OFFLINE";
+            }
+            item.put("state", state);
+            if (memberCount != null) {
+                item.put("memberCount", memberCount);
+            }
+            item.put("lag", lag);
+            item.put("online", Boolean.valueOf(online));
+            item.put("onlineClients", new ArrayList<String>(onlineClients));
+            groups.add(item);
+        }
+        return groups;
+    }
+
+    private static String deriveTopicHealthStatus(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel,
+            Integer groupCount, Integer onlineCount, Long totalLag, String healthDetail) {
+        if (panel == null && groupCount == null && onlineCount == null
+                && totalLag == null && healthDetail == null) {
+            return "UNKNOWN";
+        }
+        if (healthDetail != null && healthDetail.contains("不可达")) {
+            return "DEGRADED";
+        }
+        if (groupCount != null && groupCount.intValue() == 0) {
+            return "NO_CONSUMERS";
+        }
+        if (onlineCount != null && groupCount != null && groupCount.intValue() > 0 && onlineCount.intValue() == 0) {
+            return "NO_ONLINE_CONSUMERS";
+        }
+        if (totalLag != null && totalLag.longValue() > 0L) {
+            return "LAGGING";
+        }
+        if (groupCount != null && groupCount.intValue() > 0) {
+            return "HEALTHY";
+        }
+        return "UNKNOWN";
+    }
+
+    private static Integer parseFirstInteger(String text) {
+        Long val = parseCountLong(text);
+        if (val == null) {
+            return null;
+        }
+        return val.longValue() > Integer.MAX_VALUE ? Integer.valueOf(Integer.MAX_VALUE)
+                : Integer.valueOf(val.intValue());
+    }
+
+    private static Long parseCountLong(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        String cleaned = text.trim().replace(",", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(cleaned);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(Long.parseLong(m.group(1)));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    // ───────────────────────── 6 个一站式 SRE / AI-Agent 只读动作 ─────────────────────────
+
+    /** 并行扇出专用守护线程池（table-schema-diff / namespace-drift / connection-impact 共用）。 */
+    private static final java.util.concurrent.ExecutorService MCP_FANOUT_EXECUTOR =
+            java.util.concurrent.Executors.newFixedThreadPool(8,
+                    new java.util.concurrent.ThreadFactory() {
+                        private final java.util.concurrent.atomic.AtomicInteger seq =
+                                new java.util.concurrent.atomic.AtomicInteger(1);
+
+                        @Override
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r, "infra-mcp-fanout-" + seq.getAndIncrement());
+                            t.setDaemon(true);
+                            return t;
+                        }
+                    });
+
+    /** connection-impact 业务配置逆向引用扫描的严格时间预算（毫秒）。 */
+    static final long CONNECTION_IMPACT_CONFIG_REF_BUDGET_MS = 1_500L;
+    private static final int CONNECTION_IMPACT_MAX_SCAN_CONFIGS = 120;
+    private static final int CONNECTION_IMPACT_SNIPPET_CHARS = 40;
+    private static final int MAX_DDL_DIFF_LINES = 200;
+    private static final int MAX_DDL_DIFF_CHARS = 16 * 1024;
+    private static final int MAX_DDL_LCS_SIDE_LINES = 400;
+    private static final int MAX_MAPPING_FIELDS = 100;
+    private static final int MAX_TOP_LAGGING_PARTITIONS = 20;
+    private static final int NAMESPACE_DRIFT_DEFAULT_LIMIT = 100;
+    private static final int NAMESPACE_DRIFT_MAX_LIMIT = 200;
+    private static final List<String> IMPACT_SECRET_MARKERS = Collections.unmodifiableList(
+            Arrays.asList("password", "passwd", "pwd", "secret", "token", "tokenkey",
+                    "apikey", "api-key", "api_key", "accesskey", "access-key", "access_key",
+                    "credential", "credentials", "authorization", "privatekey",
+                    "private-key", "private_key"));
+
+    /**
+     * 1) 一站式消费组健康诊断（infra_resources.consumer-group-inspect）：
+     * 统一自建 Kafka/RocketMQ 实时面板、消费组定义与云 OpenAPI 视图，返回消费组健康状态、
+     * 在线客户端 IP、订阅 Topic 清单、总堆积、Top 堆积分区/队列与安全脱敏托管连接。
+     */
+    private Object invokeConsumerGroupInspect(final McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = trimToNullText(str(args, "resourceKey"));
+        final String groupIdArg = trimToNullText(str(args, "groupId"));
+        final String envFilter = trimToNullText(str(args, "environment"));
+        final boolean refresh = bool(args, "refresh", false);
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if (resourceKey == null && groupIdArg == null) {
+            throw McpException.invalidParams("请至少提供 resourceKey 或 groupId");
+        }
+        String resolvedKey = resourceKey;
+        if (resolvedKey == null) {
+            Object resolution = resolveResourceByName(
+                    groupIdArg, InfrastructureResourceType.CONSUMER_GROUP, envFilter, null, scope);
+            if (resolution instanceof Map) {
+                return resolution;
+            }
+            resolvedKey = String.valueOf(resolution);
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                InfrastructureResourceDetailVO detail = resourceLocatorService.detail(finalKey, scope);
+                String resolvedGroupId = detail != null && detail.getResource() != null
+                        && detail.getResource().getResourceName() != null
+                        ? detail.getResource().getResourceName() : groupIdArg;
+                String productType = detail != null && detail.getResource() != null
+                        && detail.getResource().getProductType() != null
+                        ? detail.getResource().getProductType().name() : null;
+                String resolvedEnv = envFilter != null ? envFilter : firstEnvironmentOf(detail);
+
+                List<String> notes = new ArrayList<String>();
+                io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel = null;
+                try {
+                    Object panelObj = detailPanelsCached(principal, finalKey, envFilter, refresh);
+                    if (panelObj instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) {
+                        panel = (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) panelObj;
+                    }
+                } catch (RuntimeException ex) {
+                    notes.add("实时面板暂不可用（" + ex.getClass().getSimpleName() + "），已尝试定义与云视图补全");
+                }
+
+                String state = null;
+                Integer memberCount = null;
+                Long totalLag = null;
+                String healthDetail = null;
+                String consumeTps = null;
+                Boolean onlineExplicit = null;
+                Set<String> onlineClients = new LinkedHashSet<String>();
+                Set<String> subscribedTopics = new LinkedHashSet<String>();
+                List<Map<String, Object>> partitionLags = new ArrayList<Map<String, Object>>();
+
+                if (panel != null && panel.getSections() != null) {
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section
+                            : panel.getSections()) {
+                        if (section == null) {
+                            continue;
+                        }
+                        if (section.getEntries() != null) {
+                            for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Entry entry
+                                    : section.getEntries()) {
+                                if (entry == null || entry.getLabel() == null) {
+                                    continue;
+                                }
+                                String lbl = entry.getLabel().trim();
+                                String val = entry.getValue();
+                                if (state == null && ("状态".equals(lbl) || "消费组状态".equals(lbl)
+                                        || "在线状态".equals(lbl))) {
+                                    state = trimToNullText(val);
+                                } else if (memberCount == null && ("成员数".equals(lbl) || "在线成员".equals(lbl)
+                                        || "在线成员数".equals(lbl) || "在线客户端数".equals(lbl)
+                                        || "在线实例数".equals(lbl))) {
+                                    memberCount = parseFirstInteger(val);
+                                } else if (totalLag == null && ("总堆积".equals(lbl) || "消费总堆积".equals(lbl)
+                                        || "堆积总数".equals(lbl) || "总延迟".equals(lbl))) {
+                                    totalLag = parseCountLong(val);
+                                } else if (consumeTps == null && (lbl.toLowerCase(Locale.ROOT).contains("tps"))) {
+                                    consumeTps = trimToNullText(val);
+                                } else if ("健康状态".equals(lbl) || "消费健康状态".equals(lbl)) {
+                                    healthDetail = trimToNullText(val);
+                                } else if ("在线客户端".equals(lbl) || "客户端 IP".equals(lbl)) {
+                                    parseClientIpsFromCell(val, onlineClients);
+                                } else if ("订阅 Topic".equals(lbl) || "订阅主题".equals(lbl)) {
+                                    parseCommaTokens(val, subscribedTopics);
+                                }
+                            }
+                        }
+                        String secKey = section.getKey() == null ? "" : section.getKey().toLowerCase(Locale.ROOT);
+                        if (section.getRows() != null && !section.getRows().isEmpty()) {
+                            if ("members".equals(secKey) || "connections".equals(secKey) || "clients".equals(secKey)) {
+                                parseConsumerMembersTable(section, onlineClients);
+                            } else if ("topics".equals(secKey) || "subscriptions".equals(secKey)) {
+                                parseConsumerTopicsTable(section, subscribedTopics);
+                            } else if ("partitions".equals(secKey) || "queues".equals(secKey)
+                                    || "offsets".equals(secKey)) {
+                                parsePartitionLagTable(section, partitionLags, subscribedTopics, onlineClients);
+                            }
+                        }
+                    }
+                }
+
+                // 消费组定义兜底（Kafka describeConsumerGroups 文本）
+                boolean hasDefinition = false;
+                if (panel == null || (state == null && totalLag == null && onlineClients.isEmpty())) {
+                    try {
+                        Object defObj = definitionCached(principal, "CONSUMER_GROUP_DETAIL", finalKey,
+                                new java.util.function.Supplier<Object>() {
+                                    @Override
+                                    public Object get() {
+                                        return resourceLocatorService.consumerGroupDetails(finalKey, scope);
+                                    }
+                                });
+                        if (defObj instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO) {
+                            String text = ((io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO) defObj)
+                                    .getDefinitionText();
+                            if (text != null && !text.trim().isEmpty()) {
+                                hasDefinition = true;
+                                for (String rawLine : text.split("\\r?\\n")) {
+                                    int sep = rawLine.indexOf('=');
+                                    if (sep < 0) {
+                                        sep = rawLine.indexOf(':');
+                                    }
+                                    if (sep <= 0) {
+                                        continue;
+                                    }
+                                    String k = rawLine.substring(0, sep).trim().toLowerCase(Locale.ROOT);
+                                    String v = rawLine.substring(sep + 1).trim();
+                                    if (v.isEmpty()) {
+                                        continue;
+                                    }
+                                    if (state == null && (k.equals("state") || k.contains("状态"))) {
+                                        state = v;
+                                    } else if (memberCount == null && (k.contains("member") || k.contains("成员"))) {
+                                        memberCount = parseFirstInteger(v);
+                                    } else if (totalLag == null && (k.contains("lag") || k.contains("堆积"))) {
+                                        totalLag = parseCountLong(v);
+                                    } else if (k.contains("client") || k.contains("host") || k.contains("ip")) {
+                                        parseClientIpsFromCell(v, onlineClients);
+                                    } else if (k.contains("topic")) {
+                                        parseCommaTokens(v, subscribedTopics);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 定义端点非必填，静默降级
+                    }
+                }
+
+                // 云 OpenAPI 消费组实时视图补全
+                boolean cloudAvailable = false;
+                if (resourceCloudDetailService != null && resolvedGroupId != null
+                        && (panel == null || onlineClients.isEmpty() || subscribedTopics.isEmpty()
+                                || partitionLags.isEmpty() || totalLag == null)) {
+                    try {
+                        Object cloudObj = resourceCloudDetailService.detail(
+                                finalKey, "consumer-detail", null, resolvedGroupId, null, null, envFilter, scope);
+                        if (cloudObj instanceof Map) {
+                            Map<?, ?> cloudMap = (Map<?, ?>) cloudObj;
+                            Object avail = cloudMap.get("available");
+                            Map<?, ?> viewMap = cloudMap.get("view") instanceof Map
+                                    ? (Map<?, ?>) cloudMap.get("view") : null;
+                            if (Boolean.TRUE.equals(avail) || viewMap != null) {
+                                cloudAvailable = true;
+                            }
+                            if (viewMap != null) {
+                                if (viewMap.get("groupInfo") instanceof Map) {
+                                    Map<?, ?> gi = (Map<?, ?>) viewMap.get("groupInfo");
+                                    if (state == null) {
+                                        state = firstStringFromMap(gi, "State", "state", "Status", "status", "OnlineStatus");
+                                    }
+                                    if (onlineExplicit == null) {
+                                        onlineExplicit = parseBooleanFromMap(gi, "Online", "online", "IsOnline");
+                                    }
+                                    if (memberCount == null) {
+                                        memberCount = firstIntegerFromMap(gi, "MemberCount", "memberCount",
+                                                "ConsumerNum", "OnlineCount", "onlineCount", "ClientCount");
+                                    }
+                                    if (totalLag == null) {
+                                        totalLag = firstLongFromMap(gi, "TotalLag", "totalLag", "ConsumerLag",
+                                                "TotalReadyCount", "DiffTotal", "lag");
+                                    }
+                                    if (consumeTps == null) {
+                                        consumeTps = firstStringFromMap(gi, "ConsumeTps", "Tps", "tps");
+                                    }
+                                }
+                                extractCloudMembersIps(viewMap.get("members"), onlineClients);
+                                extractCloudMembersIps(viewMap.get("clients"), onlineClients);
+                                extractCloudMembersIps(viewMap.get("connections"), onlineClients);
+                                extractCloudSubscribedTopics(viewMap.get("subscribedTopics"), subscribedTopics);
+                                extractCloudSubscribedTopics(viewMap.get("topics"), subscribedTopics);
+                                extractCloudSubscribedTopics(viewMap.get("topicLag"), subscribedTopics);
+                                extractCloudSubscribedTopics(viewMap.get("subscriptions"), subscribedTopics);
+                                if (partitionLags.isEmpty()) {
+                                    extractCloudPartitionLags(viewMap.get("partitionLag"), partitionLags,
+                                            subscribedTopics, onlineClients);
+                                    extractCloudPartitionLags(viewMap.get("queueLag"), partitionLags,
+                                            subscribedTopics, onlineClients);
+                                    extractCloudPartitionLags(viewMap.get("offsets"), partitionLags,
+                                            subscribedTopics, onlineClients);
+                                }
+                                if (cloudAvailable) {
+                                    notes.add("部分消费组指标补充自云 OpenAPI 实时视图");
+                                }
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 云视图失败不阻断诊断
+                    }
+                }
+
+                // 汇总 Top 堆积分区/队列
+                Collections.sort(partitionLags, new Comparator<Map<String, Object>>() {
+                    @Override
+                    public int compare(Map<String, Object> a, Map<String, Object> b) {
+                        long la = a.get("lag") instanceof Number ? ((Number) a.get("lag")).longValue() : -1L;
+                        long lb = b.get("lag") instanceof Number ? ((Number) b.get("lag")).longValue() : -1L;
+                        if (lb != la) {
+                            return lb > la ? 1 : -1;
+                        }
+                        String ta = a.get("topic") == null ? "" : String.valueOf(a.get("topic"));
+                        String tb = b.get("topic") == null ? "" : String.valueOf(b.get("topic"));
+                        return ta.compareTo(tb);
+                    }
+                });
+                List<Map<String, Object>> topLagging = partitionLags.size() > MAX_TOP_LAGGING_PARTITIONS
+                        ? new ArrayList<Map<String, Object>>(partitionLags.subList(0, MAX_TOP_LAGGING_PARTITIONS))
+                        : partitionLags;
+
+                if (totalLag == null && !partitionLags.isEmpty()) {
+                    long sum = 0L;
+                    boolean any = false;
+                    for (Map<String, Object> row : partitionLags) {
+                        if (row.get("lag") instanceof Number) {
+                            sum += Math.max(0L, ((Number) row.get("lag")).longValue());
+                            any = true;
+                        }
+                    }
+                    if (any) {
+                        totalLag = Long.valueOf(sum);
+                    }
+                }
+                if (memberCount == null && !onlineClients.isEmpty()) {
+                    memberCount = Integer.valueOf(onlineClients.size());
+                }
+                boolean online;
+                if (onlineExplicit != null) {
+                    online = onlineExplicit.booleanValue();
+                } else if (memberCount != null) {
+                    online = memberCount.intValue() > 0;
+                } else if (!onlineClients.isEmpty()) {
+                    online = true;
+                } else if (state != null) {
+                    String upper = state.toUpperCase(Locale.ROOT);
+                    online = upper.contains("STABLE") || upper.contains("ONLINE")
+                            || state.contains("在线") || state.contains("正常");
+                } else {
+                    online = false;
+                }
+                if (state == null && (panel != null || cloudAvailable || hasDefinition)) {
+                    state = online ? "ONLINE" : "OFFLINE";
+                }
+                String healthStatus;
+                if (panel == null && !cloudAvailable && !hasDefinition && state == null && totalLag == null) {
+                    healthStatus = "UNKNOWN";
+                } else if (healthDetail != null && healthDetail.contains("不可达")) {
+                    healthStatus = "DEGRADED";
+                } else if (!online) {
+                    healthStatus = "OFFLINE";
+                } else if (totalLag != null && totalLag.longValue() > 0L) {
+                    healthStatus = "LAGGING";
+                } else {
+                    healthStatus = "HEALTHY";
+                }
+
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("resourceKey", finalKey);
+                out.put("groupId", resolvedGroupId);
+                out.put("productType", productType);
+                out.put("environment", resolvedEnv);
+                out.put("healthStatus", healthStatus);
+                out.put("state", state);
+                out.put("online", Boolean.valueOf(online));
+                out.put("memberCount", memberCount);
+                out.put("onlineClients", new ArrayList<String>(onlineClients));
+                List<String> topicList = new ArrayList<String>(subscribedTopics);
+                out.put("subscribedTopics", topicList);
+                out.put("subscribedTopicCount", Integer.valueOf(topicList.size()));
+                out.put("totalLag", totalLag);
+                out.put("topLaggingPartitions", topLagging);
+                out.put("totalPartitionCount", Integer.valueOf(partitionLags.size()));
+                out.put("hosting", safeHostingSummary(detail, envFilter));
+                out.put("connections", safeRelatedConnections(principal, detail, "consumer-group-inspect"));
+                out.put("panelSource", panel == null ? null : panel.getPanelKind());
+                out.put("cloudAvailable", Boolean.valueOf(cloudAvailable));
+                if (healthDetail != null) {
+                    out.put("healthDetail", healthDetail);
+                }
+                if (consumeTps != null) {
+                    out.put("consumeTps", consumeTps);
+                }
+                if (!notes.isEmpty()) {
+                    out.put("notes", notes);
+                }
+                return out;
+            }
+        });
+    }
+
+    /**
+     * 2) 跨环境 / 跨结构变体表结构并行 Diff（infra_resources.table-schema-diff）：
+     * 严格只读，透传 InfrastructureCancelContext 并行拉取左右两侧 tableMetadata，
+     * 返回 columnDiff/indexDiff/rowCountDiff/storageBytesDiff/identical 与有界 ddlDiff。
+     */
+    private Object invokeTableSchemaDiff(final McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = trimToNullText(str(args, "resourceKey"));
+        final String tableName = trimToNullText(str(args, "tableName"));
+        final String database = trimToNullText(str(args, "database"));
+        final String leftEnv = trimToNullText(str(args, "leftEnvironment"));
+        final String rightEnv = trimToNullText(str(args, "rightEnvironment"));
+        final String leftVariant = trimToNullText(str(args, "leftVariantId"));
+        final String rightVariant = trimToNullText(str(args, "rightVariantId"));
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if (resourceKey == null && tableName == null) {
+            throw McpException.invalidParams("请至少提供 resourceKey 或 tableName");
+        }
+        boolean hasBothEnvs = leftEnv != null && rightEnv != null;
+        boolean hasBothVariants = leftVariant != null && rightVariant != null;
+        if (!hasBothEnvs && !hasBothVariants) {
+            if ((leftEnv != null) != (rightEnv != null)) {
+                throw McpException.invalidParams("跨环境对比必须同时提供 leftEnvironment 与 rightEnvironment");
+            }
+            if ((leftVariant != null) != (rightVariant != null)) {
+                throw McpException.invalidParams("跨结构变体对比必须同时提供 leftVariantId 与 rightVariantId");
+            }
+            throw McpException.invalidParams(
+                    "请指定对比两侧：提供 leftEnvironment + rightEnvironment，或提供 leftVariantId + rightVariantId");
+        }
+        boolean sameEnv = (leftEnv == null && rightEnv == null)
+                || (leftEnv != null && rightEnv != null && leftEnv.equalsIgnoreCase(rightEnv));
+        boolean sameVariant = (leftVariant == null && rightVariant == null)
+                || (leftVariant != null && rightVariant != null && leftVariant.equals(rightVariant));
+        if (sameEnv && sameVariant) {
+            throw McpException.invalidParams("左右对比坐标完全相同，请指定不同的环境或结构变体");
+        }
+
+        String resolvedKey = resourceKey;
+        if (resolvedKey == null) {
+            Object resolution = resolveResourceByName(
+                    tableName, InfrastructureResourceType.TABLE, null, database, scope);
+            if (resolution instanceof Map) {
+                return resolution;
+            }
+            resolvedKey = String.valueOf(resolution);
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+                McpTaskStore.reportProgress("fetching_table_metadata", 0, 2, null, null);
+                final io.github.dengmeiluan.infra.core.InfrastructureCancelContext.CancelToken cancelToken =
+                        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.current();
+
+                java.util.concurrent.Callable<io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO> leftTask =
+                        new java.util.concurrent.Callable<io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO>() {
+                            @Override
+                            public io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO call() {
+                                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.Scope s =
+                                        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.enter(cancelToken);
+                                try {
+                                    io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+                                    return resourceLocatorService.tableMetadata(finalKey, leftVariant, leftEnv, scope);
+                                } finally {
+                                    s.close();
+                                }
+                            }
+                        };
+                java.util.concurrent.Callable<io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO> rightTask =
+                        new java.util.concurrent.Callable<io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO>() {
+                            @Override
+                            public io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO call() {
+                                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.Scope s =
+                                        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.enter(cancelToken);
+                                try {
+                                    io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+                                    return resourceLocatorService.tableMetadata(finalKey, rightVariant, rightEnv, scope);
+                                } finally {
+                                    s.close();
+                                }
+                            }
+                        };
+
+                List<io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO> pair =
+                        runParallelPair(leftTask, rightTask);
+                io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO leftMeta = pair.get(0);
+                io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO rightMeta = pair.get(1);
+                if (leftMeta == null || rightMeta == null) {
+                    throw McpException.invalidParams("未能同时获取左右两侧表元数据（left="
+                            + (leftMeta != null) + ", right=" + (rightMeta != null) + "）");
+                }
+                McpTaskStore.reportProgress("computing_schema_diff", 2, 2, null, null);
+
+                Map<String, Object> columnDiff = diffTableColumns(leftMeta.getColumns(), rightMeta.getColumns());
+                Map<String, Object> indexDiff = diffTableIndexes(leftMeta.getIndexes(), rightMeta.getIndexes());
+                Map<String, Object> rowCountDiff = diffRowCount(leftMeta, rightMeta);
+                Map<String, Object> storageBytesDiff = diffStorageBytes(leftMeta, rightMeta);
+                Map<String, Object> ddlDiff = diffTableDdl(leftMeta.getDdl(), rightMeta.getDdl());
+
+                boolean columnsIdentical = Boolean.TRUE.equals(columnDiff.get("identical"));
+                boolean indexesIdentical = Boolean.TRUE.equals(indexDiff.get("identical"));
+                boolean identical = columnsIdentical && indexesIdentical;
+
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("resourceKey", finalKey);
+                out.put("tableName", firstNonBlankString(
+                        leftMeta.getPhysicalResourceName(), rightMeta.getPhysicalResourceName(), tableName));
+                out.put("identical", Boolean.valueOf(identical));
+                out.put("left", tableDiffSideSummary(leftMeta, leftEnv, leftVariant));
+                out.put("right", tableDiffSideSummary(rightMeta, rightEnv, rightVariant));
+                out.put("columnDiff", columnDiff);
+                out.put("indexDiff", indexDiff);
+                out.put("rowCountDiff", rowCountDiff);
+                out.put("storageBytesDiff", storageBytesDiff);
+                out.put("ddlDiff", ddlDiff);
+                return out;
+            }
+        });
+    }
+
+    /**
+     * 3) 一站式数据库巡检（infra_resources.database-inspect）：
+     * 返回库状态与面板摘要、经 McpCredentialPolicy 裁剪的托管连接以及归属该库的分页表清单。
+     */
+    private Object invokeDatabaseInspect(final McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = trimToNullText(str(args, "resourceKey"));
+        final String dbNameArg = trimToNullText(str(args, "databaseName"));
+        final String envFilter = trimToNullText(str(args, "environment"));
+        final String keyword = trimToNullText(str(args, "keyword"));
+        final int pageNum = boundedIntArg(args, "pageNum", 1, 1, 10000);
+        final int pageSize = boundedIntArg(args, "pageSize", 20, 1, 100);
+        final boolean refresh = bool(args, "refresh", false);
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if (resourceKey == null && dbNameArg == null) {
+            throw McpException.invalidParams("请至少提供 resourceKey 或 databaseName");
+        }
+        String resolvedKey = resourceKey;
+        if (resolvedKey == null) {
+            try {
+                Object resolution = resolveResourceByName(
+                        dbNameArg, InfrastructureResourceType.DATABASE, envFilter, null, scope);
+                if (resolution instanceof Map) {
+                    return resolution;
+                }
+                resolvedKey = String.valueOf(resolution);
+            } catch (McpException notFoundInDb) {
+                Object schemaResolution = resolveResourceByName(
+                        dbNameArg, InfrastructureResourceType.SCHEMA, envFilter, null, scope);
+                if (schemaResolution instanceof Map) {
+                    return schemaResolution;
+                }
+                resolvedKey = String.valueOf(schemaResolution);
+            }
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                InfrastructureResourceDetailVO detail = resourceLocatorService.detail(finalKey, scope);
+                String resolvedDbName = detail != null && detail.getResource() != null
+                        && detail.getResource().getResourceName() != null
+                        ? detail.getResource().getResourceName() : dbNameArg;
+                InfrastructureProductType productEnum = detail != null && detail.getResource() != null
+                        ? detail.getResource().getProductType() : null;
+                String resourceTypeName = detail != null && detail.getResource() != null
+                        && detail.getResource().getResourceType() != null
+                        ? detail.getResource().getResourceType().name() : "DATABASE";
+                String resolvedEnv = envFilter != null ? envFilter : firstEnvironmentOf(detail);
+
+                List<String> notes = new ArrayList<String>();
+                io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel = null;
+                try {
+                    Object panelObj = detailPanelsCached(principal, finalKey, envFilter, refresh);
+                    if (panelObj instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) {
+                        panel = (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) panelObj;
+                    }
+                } catch (RuntimeException ex) {
+                    notes.add("实时面板暂不可用（" + ex.getClass().getSimpleName() + "），仅返回目录与表清单");
+                }
+
+                Map<String, Object> panelSummary = extractFlatPanelSummary(panel);
+                String status = firstStringFromMap(panelSummary, "状态", "健康状态", "运行状态", "status", "health");
+                if (status == null) {
+                    status = panel != null ? "AVAILABLE" : "CATALOG_ONLY";
+                }
+
+                // 分页查询归属该数据库的表清单
+                InfrastructureResourceQuery tableQuery = new InfrastructureResourceQuery();
+                tableQuery.setResourceTypes(Collections.singletonList(InfrastructureResourceType.TABLE));
+                if (resolvedDbName != null) {
+                    tableQuery.setParentPath(resolvedDbName);
+                }
+                if (envFilter != null) {
+                    tableQuery.setEnvironments(Collections.singletonList(envFilter));
+                }
+                if (productEnum != null) {
+                    tableQuery.setProductTypes(Collections.singletonList(productEnum));
+                }
+                if (keyword != null) {
+                    tableQuery.setKeyword(keyword);
+                }
+                tableQuery.setPageNum(pageNum);
+                tableQuery.setPageSize(pageSize);
+
+                PageResult<InfrastructureResourceGroupVO> tablePage =
+                        resourceLocatorService.search(tableQuery, scope);
+                List<Map<String, Object>> tables = new ArrayList<Map<String, Object>>();
+                long tableTotal = 0L;
+                if (tablePage != null) {
+                    tableTotal = tablePage.getTotal();
+                    if (tablePage.getRecords() != null) {
+                        for (InfrastructureResourceGroupVO item : tablePage.getRecords()) {
+                            if (item == null) {
+                                continue;
+                            }
+                            Map<String, Object> row = new LinkedHashMap<String, Object>();
+                            row.put("resourceKey", item.getResourceKey());
+                            row.put("tableName", item.getResourceName());
+                            row.put("logicalResourceName", item.getLogicalResourceName());
+                            row.put("productType", item.getProductType() == null ? null : item.getProductType().name());
+                            row.put("parentPaths", item.getParentPaths());
+                            row.put("environments", item.getEnvironments());
+                            row.put("structureStatus", item.getStructureStatus() == null
+                                    ? null : item.getStructureStatus().name());
+                            row.put("instanceCount", Integer.valueOf(item.getInstanceCount()));
+                            row.put("physicalResourceCount", Integer.valueOf(item.getPhysicalResourceCount()));
+                            tables.add(row);
+                        }
+                    }
+                }
+                boolean hasMore = ((long) pageNum * (long) pageSize) < tableTotal;
+
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("resourceKey", finalKey);
+                out.put("databaseName", resolvedDbName);
+                out.put("resourceType", resourceTypeName);
+                out.put("productType", productEnum == null ? null : productEnum.name());
+                out.put("environment", resolvedEnv);
+                out.put("status", status);
+                out.put("panelSummary", panelSummary);
+                out.put("panelSource", panel == null ? null : panel.getPanelKind());
+                out.put("hosting", safeHostingSummary(detail, envFilter));
+                out.put("connections", safeRelatedConnections(principal, detail, "database-inspect"));
+                out.put("tables", tables);
+                out.put("tableTotal", Long.valueOf(tableTotal));
+                out.put("pageNum", Integer.valueOf(pageNum));
+                out.put("pageSize", Integer.valueOf(pageSize));
+                out.put("hasMore", Boolean.valueOf(hasMore));
+                if (!notes.isEmpty()) {
+                    out.put("notes", notes);
+                }
+                return out;
+            }
+        });
+    }
+
+    /**
+     * 4) 一站式索引 / 向量集合诊断（infra_resources.index-inspect）：
+     * 同时兼容 Elasticsearch INDEX（健康、分片、文档数、存储字节、settings、mapping 字段摘要、别名）
+     * 与 Milvus COLLECTION（loadState、entityCount、vectorDimension、metricType、indexType、schema、分区）。
+     */
+    private Object invokeIndexInspect(final McpPrincipal principal, Map<String, Object> args) {
+        String resourceKey = trimToNullText(str(args, "resourceKey"));
+        final String indexNameArg = trimToNullText(str(args, "indexName"));
+        final String collectionNameArg = trimToNullText(str(args, "collectionName"));
+        final String envFilter = trimToNullText(str(args, "environment"));
+        final boolean refresh = bool(args, "refresh", false);
+        final InfrastructureAccessScope scope = resourceScope(principal);
+
+        if (resourceKey == null && indexNameArg == null && collectionNameArg == null) {
+            throw McpException.invalidParams("请至少提供 resourceKey、indexName 或 collectionName");
+        }
+        String resolvedKey = resourceKey;
+        if (resolvedKey == null) {
+            if (collectionNameArg != null && indexNameArg == null) {
+                Object resolution = resolveResourceByName(
+                        collectionNameArg, InfrastructureResourceType.COLLECTION, envFilter, null, scope);
+                if (resolution instanceof Map) {
+                    return resolution;
+                }
+                resolvedKey = String.valueOf(resolution);
+            } else {
+                String lookupName = indexNameArg != null ? indexNameArg : collectionNameArg;
+                try {
+                    Object resolution = resolveResourceByName(
+                            lookupName, InfrastructureResourceType.INDEX, envFilter, null, scope);
+                    if (resolution instanceof Map) {
+                        return resolution;
+                    }
+                    resolvedKey = String.valueOf(resolution);
+                } catch (McpException notFoundIndex) {
+                    Object resolution = resolveResourceByName(
+                            lookupName, InfrastructureResourceType.COLLECTION, envFilter, null, scope);
+                    if (resolution instanceof Map) {
+                        return resolution;
+                    }
+                    resolvedKey = String.valueOf(resolution);
+                }
+            }
+        }
+        final String finalKey = resolvedKey;
+        return translateCatalogException(finalKey, new java.util.function.Supplier<Object>() {
+            @Override
+            public Object get() {
+                InfrastructureResourceDetailVO detail = resourceLocatorService.detail(finalKey, scope);
+                InfrastructureResourceType rType = detail != null && detail.getResource() != null
+                        ? detail.getResource().getResourceType() : null;
+                InfrastructureProductType pType = detail != null && detail.getResource() != null
+                        ? detail.getResource().getProductType() : null;
+                String resolvedName = detail != null && detail.getResource() != null
+                        && detail.getResource().getResourceName() != null
+                        ? detail.getResource().getResourceName()
+                        : firstNonBlankString(collectionNameArg, indexNameArg);
+                String resolvedEnv = envFilter != null ? envFilter : firstEnvironmentOf(detail);
+
+                List<String> notes = new ArrayList<String>();
+                io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel = null;
+                try {
+                    Object panelObj = detailPanelsCached(principal, finalKey, envFilter, refresh);
+                    if (panelObj instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) {
+                        panel = (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO) panelObj;
+                    }
+                } catch (RuntimeException ex) {
+                    notes.add("实时面板暂不可用（" + ex.getClass().getSimpleName() + "），已尝试元信息补全");
+                }
+
+                boolean isMilvus = rType == InfrastructureResourceType.COLLECTION
+                        || pType == InfrastructureProductType.MILVUS
+                        || (panel != null && "MILVUS_COLLECTION".equalsIgnoreCase(panel.getPanelKind()));
+
+                if (isMilvus) {
+                    return buildMilvusCollectionInspect(
+                            principal, detail, panel, finalKey, resolvedName,
+                            pType == null ? "MILVUS" : pType.name(), resolvedEnv, envFilter, notes);
+                }
+                return buildElasticsearchIndexInspect(
+                        principal, scope, detail, panel, finalKey, resolvedName,
+                        pType == null ? "ELASTICSEARCH" : pType.name(), resolvedEnv, envFilter, notes);
+            }
+        });
+    }
+
+    private Map<String, Object> buildElasticsearchIndexInspect(
+            McpPrincipal principal, InfrastructureAccessScope scope,
+            InfrastructureResourceDetailVO detail,
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel,
+            String finalKey, String indexName, String productType,
+            String resolvedEnv, final String envFilter, List<String> notes) {
+        String health = null;
+        String status = null;
+        Integer primaryShards = null;
+        Integer replicaShards = null;
+        Long docsCount = null;
+        Long deletedDocs = null;
+        String storeSize = null;
+        Long storeBytes = null;
+        String refreshInterval = null;
+        Set<String> aliases = new LinkedHashSet<String>();
+        Map<String, Object> shardsSummary = new LinkedHashMap<String, Object>();
+
+        if (panel != null && panel.getSections() != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section : panel.getSections()) {
+                if (section == null) {
+                    continue;
+                }
+                if (section.getEntries() != null) {
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Entry entry
+                            : section.getEntries()) {
+                        if (entry == null || entry.getLabel() == null) {
+                            continue;
+                        }
+                        String lbl = entry.getLabel().trim();
+                        String val = trimToNullText(entry.getValue());
+                        if (val == null) {
+                            continue;
+                        }
+                        if (health == null && ("健康".equals(lbl) || "健康状态".equals(lbl) || "health".equalsIgnoreCase(lbl))) {
+                            health = val;
+                        } else if (status == null && ("状态".equals(lbl) || "索引状态".equals(lbl) || "status".equalsIgnoreCase(lbl))) {
+                            status = val;
+                        } else if (primaryShards == null && ("主分片".equals(lbl) || "主分片数".equals(lbl))) {
+                            primaryShards = parseFirstInteger(val);
+                        } else if (replicaShards == null && ("副本分片".equals(lbl) || "副本数".equals(lbl) || "副本分片数".equals(lbl))) {
+                            replicaShards = parseFirstInteger(val);
+                        } else if (docsCount == null && ("文档数".equals(lbl) || "总文档数".equals(lbl))) {
+                            docsCount = parseCountLong(val);
+                        } else if (deletedDocs == null && ("已删除文档".equals(lbl) || "删除文档数".equals(lbl))) {
+                            deletedDocs = parseCountLong(val);
+                        } else if (storeSize == null && ("存储".equals(lbl) || "存储大小".equals(lbl) || "占用空间".equals(lbl))) {
+                            storeSize = val;
+                            storeBytes = parseHumanBytes(val);
+                        } else if (refreshInterval == null && ("刷新间隔".equals(lbl) || "refresh_interval".equalsIgnoreCase(lbl))) {
+                            refreshInterval = val;
+                        }
+                    }
+                }
+                String secKey = section.getKey() == null ? "" : section.getKey().toLowerCase(Locale.ROOT);
+                if ("aliases".equals(secKey) && section.getRows() != null) {
+                    for (List<String> row : section.getRows()) {
+                        if (row != null && !row.isEmpty() && trimToNullText(row.get(0)) != null) {
+                            aliases.add(row.get(0).trim());
+                        }
+                    }
+                } else if ("shards".equals(secKey) && section.getRows() != null) {
+                    int total = 0;
+                    int started = 0;
+                    int unassigned = 0;
+                    List<String> cols = section.getColumns();
+                    for (List<String> row : section.getRows()) {
+                        if (row == null || row.isEmpty()) {
+                            continue;
+                        }
+                        total++;
+                        for (int i = 0; i < row.size(); i++) {
+                            String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                            String cell = row.get(i);
+                            if (cell != null && (col.contains("状态") || col.toLowerCase(Locale.ROOT).contains("state"))) {
+                                if ("STARTED".equalsIgnoreCase(cell.trim())) {
+                                    started++;
+                                } else if ("UNASSIGNED".equalsIgnoreCase(cell.trim())) {
+                                    unassigned++;
+                                }
+                            }
+                        }
+                    }
+                    shardsSummary.put("totalShards", Integer.valueOf(total));
+                    shardsSummary.put("startedShards", Integer.valueOf(started));
+                    shardsSummary.put("unassignedShards", Integer.valueOf(unassigned));
+                }
+            }
+        }
+
+        // 解析 indexMapping JSON（settings + mappings.properties + aliases）
+        Map<String, Object> settings = new LinkedHashMap<String, Object>();
+        List<Map<String, Object>> mappingFields = new ArrayList<Map<String, Object>>();
+        boolean mappingTruncated = false;
+        try {
+            final String normalizedEnv = envFilter == null ? "" : envFilter.toLowerCase(Locale.ROOT);
+            String cacheKind = normalizedEnv.isEmpty() ? "INDEX_MAPPING" : "INDEX_MAPPING|env=" + normalizedEnv;
+            Object rawDef = definitionCached(principal, cacheKind, finalKey,
+                    new java.util.function.Supplier<Object>() {
+                        @Override
+                        public Object get() {
+                            if (normalizedEnv.isEmpty()) {
+                                return resourceLocatorService.indexMapping(finalKey, scope);
+                            }
+                            return resourceLocatorService.indexMapping(finalKey, envFilter, scope);
+                        }
+                    });
+            if (rawDef instanceof io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO) {
+                String defText = ((io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO) rawDef)
+                        .getDefinitionText();
+                if (defText != null && defText.trim().startsWith("{")) {
+                    com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(defText);
+                    if (root != null && root.isObject()) {
+                        // ES 原始响应可能是 { "<indexName>": { mappings: ..., settings: ..., aliases: ... } }
+                        com.fasterxml.jackson.databind.JsonNode container = root;
+                        if (!root.has("mappings") && !root.has("settings") && !root.has("properties")
+                                && root.size() == 1) {
+                            com.fasterxml.jackson.databind.JsonNode first = root.elements().next();
+                            if (first != null && first.isObject()) {
+                                container = first;
+                            }
+                        }
+                        com.fasterxml.jackson.databind.JsonNode settingsNode = container.get("settings");
+                        if (settingsNode != null && settingsNode.isObject()) {
+                            com.fasterxml.jackson.databind.JsonNode idxSettings =
+                                    settingsNode.has("index") && settingsNode.get("index").isObject()
+                                            ? settingsNode.get("index") : settingsNode;
+                            copyJsonScalar(idxSettings, "number_of_shards", settings);
+                            copyJsonScalar(idxSettings, "number_of_replicas", settings);
+                            copyJsonScalar(idxSettings, "refresh_interval", settings);
+                            copyJsonScalar(idxSettings, "creation_date", settings);
+                            copyJsonScalar(idxSettings, "provided_name", settings);
+                            if (primaryShards == null && settings.get("number_of_shards") != null) {
+                                primaryShards = parseFirstInteger(String.valueOf(settings.get("number_of_shards")));
+                            }
+                            if (replicaShards == null && settings.get("number_of_replicas") != null) {
+                                replicaShards = parseFirstInteger(String.valueOf(settings.get("number_of_replicas")));
+                            }
+                            if (refreshInterval == null && settings.get("refresh_interval") != null) {
+                                refreshInterval = String.valueOf(settings.get("refresh_interval"));
+                            }
+                        }
+                        com.fasterxml.jackson.databind.JsonNode aliasesNode = container.get("aliases");
+                        if (aliasesNode != null && aliasesNode.isObject()) {
+                            java.util.Iterator<String> names = aliasesNode.fieldNames();
+                            while (names.hasNext()) {
+                                aliases.add(names.next());
+                            }
+                        }
+                        com.fasterxml.jackson.databind.JsonNode propsNode = null;
+                        if (container.has("mappings") && container.get("mappings").isObject()) {
+                            propsNode = container.get("mappings").get("properties");
+                        } else if (container.has("properties") && container.get("properties").isObject()) {
+                            propsNode = container.get("properties");
+                        }
+                        if (propsNode != null && propsNode.isObject()) {
+                            int[] totalSeen = new int[]{0};
+                            collectEsMappingFields("", propsNode, 0, mappingFields, totalSeen);
+                            mappingTruncated = totalSeen[0] > mappingFields.size();
+                        }
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            notes.add("index-mapping 详情暂不可用（" + ex.getClass().getSimpleName() + "）");
+        }
+
+        if (refreshInterval != null && !settings.containsKey("refresh_interval")) {
+            settings.put("refresh_interval", refreshInterval);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("resourceKey", finalKey);
+        out.put("kind", "ELASTICSEARCH_INDEX");
+        out.put("indexName", indexName);
+        out.put("productType", productType);
+        out.put("environment", resolvedEnv);
+        out.put("health", health);
+        out.put("status", status);
+        out.put("primaryShards", primaryShards);
+        out.put("replicaShards", replicaShards);
+        out.put("docsCount", docsCount);
+        if (deletedDocs != null) {
+            out.put("deletedDocs", deletedDocs);
+        }
+        out.put("storeSize", storeSize);
+        out.put("storeBytes", storeBytes);
+        out.put("settings", settings);
+        out.put("mappingFieldCount", Integer.valueOf(mappingFields.size()));
+        out.put("mappingFields", mappingFields);
+        out.put("mappingTruncated", Boolean.valueOf(mappingTruncated));
+        out.put("aliases", new ArrayList<String>(aliases));
+        if (!shardsSummary.isEmpty()) {
+            out.put("shards", shardsSummary);
+        }
+        out.put("hosting", safeHostingSummary(detail, envFilter));
+        out.put("connections", safeRelatedConnections(principal, detail, "index-inspect"));
+        out.put("panelSource", panel == null ? null : panel.getPanelKind());
+        if (!notes.isEmpty()) {
+            out.put("notes", notes);
+        }
+        return out;
+    }
+
+    private Map<String, Object> buildMilvusCollectionInspect(
+            McpPrincipal principal,
+            InfrastructureResourceDetailVO detail,
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel,
+            String finalKey, String collectionName, String productType,
+            String resolvedEnv, String envFilter, List<String> notes) {
+        String loadState = null;
+        Long entityCount = null;
+        Integer vectorDimension = null;
+        String metricType = null;
+        String indexType = null;
+        Integer partitionCount = null;
+        Integer shardsNum = null;
+        String consistencyLevel = null;
+        Set<String> partitions = new LinkedHashSet<String>();
+        List<Map<String, Object>> schemaFields = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> indexes = new ArrayList<Map<String, Object>>();
+
+        if (panel != null && panel.getSections() != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section : panel.getSections()) {
+                if (section == null) {
+                    continue;
+                }
+                if (section.getEntries() != null) {
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Entry entry
+                            : section.getEntries()) {
+                        if (entry == null || entry.getLabel() == null) {
+                            continue;
+                        }
+                        String lbl = entry.getLabel().trim();
+                        String lower = lbl.toLowerCase(Locale.ROOT);
+                        String val = trimToNullText(entry.getValue());
+                        if (val == null) {
+                            continue;
+                        }
+                        if (loadState == null && ("加载状态".equals(lbl) || "状态".equals(lbl) || lower.contains("load"))) {
+                            loadState = val;
+                        } else if (entityCount == null && ("行数".equals(lbl) || "实体数".equals(lbl)
+                                || "向量数".equals(lbl) || lower.contains("entity") || lower.contains("row"))) {
+                            entityCount = parseCountLong(val);
+                        } else if (vectorDimension == null && ("向量维度".equals(lbl) || "维度".equals(lbl)
+                                || lower.contains("dim"))) {
+                            vectorDimension = parseFirstInteger(val);
+                        } else if (indexType == null && ("向量索引".equals(lbl) || "索引类型".equals(lbl)
+                                || lower.contains("index_type") || lower.contains("indextype"))) {
+                            indexType = val;
+                        } else if (metricType == null && ("度量类型".equals(lbl) || "距离度量".equals(lbl)
+                                || lower.contains("metric"))) {
+                            metricType = val;
+                        } else if (partitionCount == null && ("分区数".equals(lbl) || lower.contains("partition_count"))) {
+                            partitionCount = parseFirstInteger(val);
+                        } else if ("分区列表".equals(lbl) || "分区".equals(lbl)) {
+                            parseCommaTokens(val, partitions);
+                        } else if (shardsNum == null && ("分片数".equals(lbl) || lower.contains("shard"))) {
+                            shardsNum = parseFirstInteger(val);
+                        } else if (consistencyLevel == null && ("一致性级别".equals(lbl) || lower.contains("consistency"))) {
+                            consistencyLevel = val;
+                        }
+                    }
+                }
+                String secKey = section.getKey() == null ? "" : section.getKey().toLowerCase(Locale.ROOT);
+                List<String> cols = section.getColumns();
+                if (section.getRows() != null && !section.getRows().isEmpty()) {
+                    if ("schema".equals(secKey) || "fields".equals(secKey)) {
+                        for (List<String> row : section.getRows()) {
+                            if (row == null || row.isEmpty()) {
+                                continue;
+                            }
+                            Map<String, Object> field = new LinkedHashMap<String, Object>();
+                            field.put("name", row.get(0));
+                            for (int i = 0; i < row.size(); i++) {
+                                String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                                String cell = trimToNullText(row.get(i));
+                                if (cell == null) {
+                                    continue;
+                                }
+                                String lc = col.toLowerCase(Locale.ROOT);
+                                if (col.contains("类型") || lc.contains("type")) {
+                                    field.put("dataType", cell);
+                                } else if (col.contains("维度") || lc.contains("dim")) {
+                                    Integer dim = parseFirstInteger(cell);
+                                    if (dim != null) {
+                                        field.put("dimension", dim);
+                                        if (vectorDimension == null) {
+                                            vectorDimension = dim;
+                                        }
+                                    }
+                                } else if (col.contains("主键") || lc.contains("primary")) {
+                                    field.put("primaryKey", Boolean.valueOf(
+                                            "true".equalsIgnoreCase(cell) || "是".equals(cell) || "PK".equalsIgnoreCase(cell)));
+                                } else if (col.contains("描述") || lc.contains("desc")) {
+                                    field.put("description", cell);
+                                }
+                            }
+                            schemaFields.add(field);
+                        }
+                    } else if ("indexes".equals(secKey) || "index".equals(secKey)) {
+                        for (List<String> row : section.getRows()) {
+                            if (row == null || row.isEmpty()) {
+                                continue;
+                            }
+                            Map<String, Object> idx = new LinkedHashMap<String, Object>();
+                            for (int i = 0; i < row.size(); i++) {
+                                String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                                String cell = trimToNullText(row.get(i));
+                                if (cell == null) {
+                                    continue;
+                                }
+                                String lc = col.toLowerCase(Locale.ROOT);
+                                if (col.contains("索引名") || lc.equals("name")) {
+                                    idx.put("indexName", cell);
+                                } else if (col.contains("字段") || lc.contains("field")) {
+                                    idx.put("fieldName", cell);
+                                } else if (col.contains("索引类型") || lc.contains("index_type") || lc.contains("indextype")) {
+                                    idx.put("indexType", cell);
+                                    if (indexType == null) {
+                                        indexType = cell;
+                                    }
+                                } else if (col.contains("度量") || lc.contains("metric")) {
+                                    idx.put("metricType", cell);
+                                    if (metricType == null) {
+                                        metricType = cell;
+                                    }
+                                } else if (col.contains("参数") || lc.contains("param")) {
+                                    idx.put("params", cell);
+                                }
+                            }
+                            if (!idx.isEmpty()) {
+                                indexes.add(idx);
+                            }
+                        }
+                    } else if ("partitions".equals(secKey)) {
+                        for (List<String> row : section.getRows()) {
+                            if (row != null && !row.isEmpty() && trimToNullText(row.get(0)) != null) {
+                                partitions.add(row.get(0).trim());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 目录 safeAttributes 兜底
+        if (detail != null && detail.getLocations() != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO loc : detail.getLocations()) {
+                if (loc == null || loc.getSafeAttributes() == null) {
+                    continue;
+                }
+                if (envFilter != null && (loc.getEnvironment() == null
+                        || !envFilter.equalsIgnoreCase(loc.getEnvironment().trim()))) {
+                    continue;
+                }
+                Map<String, String> attrs = loc.getSafeAttributes();
+                if (loadState == null) {
+                    loadState = firstNonBlankString(attrs.get("loadState"), attrs.get("status"));
+                }
+                if (entityCount == null) {
+                    entityCount = parseCountLong(firstNonBlankString(attrs.get("entityCount"), attrs.get("rowCount")));
+                }
+                if (vectorDimension == null) {
+                    vectorDimension = parseFirstInteger(firstNonBlankString(attrs.get("vectorDimension"), attrs.get("dimension")));
+                }
+                if (metricType == null) {
+                    metricType = firstNonBlankString(attrs.get("metricType"), attrs.get("metric_type"));
+                }
+                if (indexType == null) {
+                    indexType = firstNonBlankString(attrs.get("indexType"), attrs.get("index_type"));
+                }
+                if (partitions.isEmpty() && attrs.get("partitions") != null) {
+                    parseCommaTokens(attrs.get("partitions"), partitions);
+                }
+            }
+        }
+        if (partitionCount == null && !partitions.isEmpty()) {
+            partitionCount = Integer.valueOf(partitions.size());
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("resourceKey", finalKey);
+        out.put("kind", "MILVUS_COLLECTION");
+        out.put("collectionName", collectionName);
+        out.put("productType", productType);
+        out.put("environment", resolvedEnv);
+        out.put("loadState", loadState);
+        out.put("entityCount", entityCount);
+        out.put("vectorDimension", vectorDimension);
+        out.put("metricType", metricType);
+        out.put("indexType", indexType);
+        out.put("schemaFields", schemaFields);
+        if (!indexes.isEmpty()) {
+            out.put("indexes", indexes);
+        }
+        out.put("partitionCount", partitionCount);
+        out.put("partitions", new ArrayList<String>(partitions));
+        if (shardsNum != null) {
+            out.put("shardsNum", shardsNum);
+        }
+        if (consistencyLevel != null) {
+            out.put("consistencyLevel", consistencyLevel);
+        }
+        out.put("hosting", safeHostingSummary(detail, envFilter));
+        out.put("connections", safeRelatedConnections(principal, detail, "index-inspect"));
+        out.put("panelSource", panel == null ? null : panel.getPanelKind());
+        if (!notes.isEmpty()) {
+            out.put("notes", notes);
+        }
+        return out;
+    }
+
+    /**
+     * 5) 一站式连接逆向影响面分析（infra_connections.connection-impact）：
+     * 按类型/环境聚合托管资源、返回定义 Nacos 配置坐标，并在严格 1,500ms 预算内脱敏反查引用该连接的
+     * 业务 Nacos DataId（绝不越权、绝不泄露隐藏端点或明文密码）。
+     */
+    private Object invokeConnectionImpact(McpPrincipal principal, Map<String, Object> args) {
+        String connectionId = requireText(args, "connectionId");
+        boolean includeConfigRefs = bool(args, "includeConfigRefs", true);
+        int limit = boundedIntArg(args, "limit", 50, 1, 200);
+
+        InfrastructureConnectionVO rawConn = findConnectionRow(principal, connectionId);
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
+        InfrastructureConnectionVO redactedConn =
+                policy.applyTo(rawConn, "infra_connections", "connection-impact");
+
+        // Part A: 托管资源分布 + 定义配置坐标
+        boolean relationAvailable = false;
+        boolean resourcesAccessible = principal.hasPermission(RESOURCE_VIEW);
+        int resourcesTotal = 0;
+        boolean resourcesTruncated = false;
+        List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO> relatedResources = null;
+        List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO> definingConfigs = null;
+        List<String> notes = new ArrayList<String>();
+
+        if (relationService != null) {
+            try {
+                if (resourcesAccessible) {
+                    io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO pageVo =
+                            relationService.relatedResourcesPage(connectionId, limit, true);
+                    if (pageVo != null) {
+                        relatedResources = pageVo.getRows();
+                        resourcesTotal = pageVo.getTotal();
+                        resourcesTruncated = pageVo.isTruncated();
+                    }
+                } else {
+                    notes.add("当前 API-key 缺少 " + RESOURCE_VIEW + "，托管资源明细未返回");
+                }
+                definingConfigs = relationService.relatedConfigs(connectionId);
+                relationAvailable = true;
+            } catch (io.github.dengmeiluan.infra.common.BizException biz) {
+                if (io.github.dengmeiluan.infra.core.InfrastructureConnectionServiceImpl.isStoreFailure(biz)) {
+                    throw McpException.internal("DATA_STORE_UNAVAILABLE 连接影响面依赖的快照存储暂不可用");
+                }
+                throw McpException.invalidParams("connectionId 不存在或已过期：" + connectionId);
+            }
+        } else {
+            notes.add("关系反查服务未装配（relationService=null）");
+        }
+
+        Map<String, Integer> byProductType = new LinkedHashMap<String, Integer>();
+        Map<String, Integer> byEnvironment = new LinkedHashMap<String, Integer>();
+        List<Map<String, Object>> resourceItems = new ArrayList<Map<String, Object>>();
+        if (relatedResources != null) {
+            int count = 0;
+            for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO r : relatedResources) {
+                if (r == null) {
+                    continue;
+                }
+                String pt = trimToNullText(r.getProductType());
+                if (pt == null) {
+                    pt = "UNKNOWN";
+                }
+                incrementCounter(byProductType, pt);
+                if (r.getEnvironments() != null && !r.getEnvironments().isEmpty()) {
+                    for (String env : r.getEnvironments()) {
+                        if (trimToNullText(env) != null) {
+                            incrementCounter(byEnvironment, env.trim());
+                        }
+                    }
+                }
+                if (count < limit) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("resourceKey", r.getResourceKey());
+                    item.put("displayName", firstNonBlankString(r.getDisplayName(), r.getLogicalResourceName()));
+                    item.put("productType", r.getProductType());
+                    item.put("environments", r.getEnvironments());
+                    item.put("locationCount", Integer.valueOf(r.getLocationCount()));
+                    resourceItems.add(item);
+                    count++;
+                }
+            }
+        }
+
+        Map<String, Object> hostedResources = new LinkedHashMap<String, Object>();
+        hostedResources.put("accessible", Boolean.valueOf(relationAvailable && resourcesAccessible));
+        hostedResources.put("total", Integer.valueOf(resourcesTotal));
+        hostedResources.put("returned", Integer.valueOf(resourceItems.size()));
+        hostedResources.put("truncated", Boolean.valueOf(resourcesTruncated));
+        hostedResources.put("byProductType", byProductType);
+        hostedResources.put("byEnvironment", byEnvironment);
+        hostedResources.put("items", resourceItems);
+
+        // Part B: 1,500ms 有界脱敏业务 Nacos DataId 引用反查
+        Map<String, Object> businessConfigRefs;
+        if (!includeConfigRefs) {
+            businessConfigRefs = new LinkedHashMap<String, Object>();
+            businessConfigRefs.put("status", "SKIPPED");
+            businessConfigRefs.put("items", Collections.<Object>emptyList());
+            businessConfigRefs.put("matchedCount", Integer.valueOf(0));
+            businessConfigRefs.put("truncated", Boolean.FALSE);
+        } else if (configCenterService == null) {
+            businessConfigRefs = new LinkedHashMap<String, Object>();
+            businessConfigRefs.put("status", "CONFIG_CENTER_NOT_ENABLED");
+            businessConfigRefs.put("items", Collections.<Object>emptyList());
+            businessConfigRefs.put("matchedCount", Integer.valueOf(0));
+            businessConfigRefs.put("truncated", Boolean.FALSE);
+        } else if (!principal.hasPermission(CONFIG_CENTER_VIEW)) {
+            businessConfigRefs = new LinkedHashMap<String, Object>();
+            businessConfigRefs.put("status", "PERMISSION_DENIED");
+            businessConfigRefs.put("hint", "需要 " + CONFIG_CENTER_VIEW + " 权限才可反查业务 Nacos 配置引用");
+            businessConfigRefs.put("items", Collections.<Object>emptyList());
+            businessConfigRefs.put("matchedCount", Integer.valueOf(0));
+            businessConfigRefs.put("truncated", Boolean.FALSE);
+        } else {
+            businessConfigRefs = scanBusinessConfigRefsBounded(
+                    principal, rawConn, redactedConn, definingConfigs, Math.min(limit, 50));
+        }
+
+        boolean isProd = McpProductionGuard.isProduction(redactedConn.getEnvironment());
+        Map<String, Object> connSummary = new LinkedHashMap<String, Object>();
+        connSummary.put("connectionId", redactedConn.getConnectionId());
+        connSummary.put("displayName", redactedConn.getDisplayName());
+        connSummary.put("productType", redactedConn.getProductType());
+        connSummary.put("environment", redactedConn.getEnvironment());
+        connSummary.put("endpointSummary", redactedConn.getEndpointSummary());
+        connSummary.put("healthState", redactedConn.getHealthState());
+        connSummary.put("connectivityStatus", redactedConn.getConnectivityStatus());
+        connSummary.put("readOnly", Boolean.valueOf(isProd || "READ_ONLY".equalsIgnoreCase(redactedConn.getAccessMode())));
+
+        int refCount = businessConfigRefs.get("matchedCount") instanceof Number
+                ? ((Number) businessConfigRefs.get("matchedCount")).intValue() : 0;
+        String impactLevel;
+        if (isProd && (resourcesTotal > 0 || refCount > 0)) {
+            impactLevel = "HIGH";
+        } else if (isProd || resourcesTotal >= 10 || refCount >= 5) {
+            impactLevel = "HIGH";
+        } else if (resourcesTotal > 0 || refCount > 0) {
+            impactLevel = "MEDIUM";
+        } else if (!relationAvailable) {
+            impactLevel = "UNKNOWN";
+        } else {
+            impactLevel = "LOW";
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("connectionId", connectionId);
+        out.put("connection", connSummary);
+        out.put("credentialScope", policy.getCredentialScope().wireName());
+        out.put("relationAvailable", Boolean.valueOf(relationAvailable));
+        out.put("impactLevel", impactLevel);
+        out.put("hostedResources", hostedResources);
+        out.put("definingConfigs", definingConfigs == null ? Collections.<Object>emptyList() : definingConfigs);
+        out.put("businessConfigRefs", businessConfigRefs);
+        if (!notes.isEmpty()) {
+            out.put("notes", notes);
+        }
+        return out;
+    }
+
+    /**
+     * 6) 跨命名空间配置漂移扫描（infra_config_center.namespace-drift）：
+     * 并行拉取左右命名空间目录，基于存在性与 MD5 对比输出 onlyInLeft / onlyInRight / contentChanged /
+     * identicalCount / truncated，严格只读且零明文凭据。
+     */
+    private Object invokeNamespaceDrift(McpPrincipal principal, Map<String, Object> args) {
+        final String leftNs = requireText(args, "leftNamespaceId");
+        final String rightNs = requireText(args, "rightNamespaceId");
+        requireConfigNamespaceAllowed(principal, leftNs);
+        requireConfigNamespaceAllowed(principal, rightNs);
+        if (leftNs.equals(rightNs)) {
+            throw McpException.invalidParams("leftNamespaceId 与 rightNamespaceId 不能相同");
+        }
+        final String group = trimToNullText(str(args, "group"));
+        final String keyword = trimToNullText(str(args, "keyword"));
+        final int limit = boundedIntArg(args, "limit", NAMESPACE_DRIFT_DEFAULT_LIMIT, 1, NAMESPACE_DRIFT_MAX_LIMIT);
+
+        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+        McpTaskStore.reportProgress("listing_namespaces", 0, 2, null, null);
+        final io.github.dengmeiluan.infra.core.InfrastructureCancelContext.CancelToken cancelToken =
+                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.current();
+
+        java.util.concurrent.Callable<ConfigCatalog> leftTask = new java.util.concurrent.Callable<ConfigCatalog>() {
+            @Override
+            public ConfigCatalog call() {
+                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.Scope s =
+                        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.enter(cancelToken);
+                try {
+                    io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+                    return listConfigCatalogFiltered(leftNs, group, keyword);
+                } finally {
+                    s.close();
+                }
+            }
+        };
+        java.util.concurrent.Callable<ConfigCatalog> rightTask = new java.util.concurrent.Callable<ConfigCatalog>() {
+            @Override
+            public ConfigCatalog call() {
+                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.Scope s =
+                        io.github.dengmeiluan.infra.core.InfrastructureCancelContext.enter(cancelToken);
+                try {
+                    io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+                    return listConfigCatalogFiltered(rightNs, group, keyword);
+                } finally {
+                    s.close();
+                }
+            }
+        };
+
+        List<ConfigCatalog> catalogs = runParallelPair(leftTask, rightTask);
+        ConfigCatalog leftCatalog = catalogs.get(0);
+        ConfigCatalog rightCatalog = catalogs.get(1);
+        McpTaskStore.reportProgress("comparing_md5", 2, 2, null, null);
+
+        Map<String, InfrastructureConfigEntryVO> leftMap = indexConfigCatalog(leftCatalog);
+        Map<String, InfrastructureConfigEntryVO> rightMap = indexConfigCatalog(rightCatalog);
+
+        Set<String> allKeys = new LinkedHashSet<String>();
+        allKeys.addAll(leftMap.keySet());
+        allKeys.addAll(rightMap.keySet());
+        List<String> sortedKeys = new ArrayList<String>(allKeys);
+        Collections.sort(sortedKeys);
+
+        List<Map<String, Object>> onlyInLeftAll = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> onlyInRightAll = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> contentChangedAll = new ArrayList<Map<String, Object>>();
+        int identicalCount = 0;
+        int md5UnknownCount = 0;
+
+        for (String key : sortedKeys) {
+            InfrastructureConfigEntryVO l = leftMap.get(key);
+            InfrastructureConfigEntryVO r = rightMap.get(key);
+            if (l != null && r == null) {
+                onlyInLeftAll.add(driftSideEntry(l));
+            } else if (l == null && r != null) {
+                onlyInRightAll.add(driftSideEntry(r));
+            } else if (l != null && r != null) {
+                String lMd5 = trimToNullText(l.getMd5());
+                String rMd5 = trimToNullText(r.getMd5());
+                if (lMd5 != null && rMd5 != null) {
+                    if (lMd5.equalsIgnoreCase(rMd5)) {
+                        identicalCount++;
+                    } else {
+                        contentChangedAll.add(driftChangedEntry(l, r, "MD5"));
+                    }
+                } else if (l.getSizeBytes() != null && r.getSizeBytes() != null
+                        && !l.getSizeBytes().equals(r.getSizeBytes())) {
+                    contentChangedAll.add(driftChangedEntry(l, r, "SIZE_BYTES"));
+                } else {
+                    md5UnknownCount++;
+                }
+            }
+        }
+
+        List<Map<String, Object>> onlyInLeft = capList(onlyInLeftAll, limit);
+        List<Map<String, Object>> onlyInRight = capList(onlyInRightAll, limit);
+        List<Map<String, Object>> contentChanged = capList(contentChangedAll, limit);
+
+        boolean truncated = !leftCatalog.complete || !rightCatalog.complete
+                || onlyInLeftAll.size() > limit
+                || onlyInRightAll.size() > limit
+                || contentChangedAll.size() > limit;
+
+        StringBuilder hint = new StringBuilder();
+        if (onlyInLeftAll.size() > limit || onlyInRightAll.size() > limit || contentChangedAll.size() > limit) {
+            hint.append("各差异列表已按字典序截断至前 ").append(limit).append(" 条（计数为全量真值），可用 group/keyword 收窄范围。");
+        }
+        if (!leftCatalog.complete || !rightCatalog.complete) {
+            hint.append("某侧目录超过分页护栏（").append(CONFIG_LIST_MAX_PAGES).append("×")
+                    .append(CONFIG_LIST_PAGE_SIZE).append("），漂移结论仅对已拉回目录成立。");
+        }
+        if (md5UnknownCount > 0) {
+            hint.append("有 ").append(md5UnknownCount)
+                    .append(" 份双侧同名配置未返回 MD5，未计入 identicalCount，可按需用 diff 逐份核对。");
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("leftNamespaceId", leftNs);
+        out.put("rightNamespaceId", rightNs);
+        if (group != null) {
+            out.put("group", group);
+        }
+        if (keyword != null) {
+            out.put("keyword", keyword);
+        }
+        out.put("limit", Integer.valueOf(limit));
+        out.put("leftTotal", Integer.valueOf(leftMap.size()));
+        out.put("rightTotal", Integer.valueOf(rightMap.size()));
+        out.put("onlyInLeftCount", Integer.valueOf(onlyInLeftAll.size()));
+        out.put("onlyInRightCount", Integer.valueOf(onlyInRightAll.size()));
+        out.put("contentChangedCount", Integer.valueOf(contentChangedAll.size()));
+        out.put("identicalCount", Integer.valueOf(identicalCount));
+        out.put("md5UnknownCount", Integer.valueOf(md5UnknownCount));
+        out.put("onlyInLeft", onlyInLeft);
+        out.put("onlyInRight", onlyInRight);
+        out.put("contentChanged", contentChanged);
+        out.put("drifted", Boolean.valueOf(
+                !onlyInLeftAll.isEmpty() || !onlyInRightAll.isEmpty() || !contentChangedAll.isEmpty()));
+        out.put("truncated", Boolean.valueOf(truncated));
+        if (hint.length() > 0) {
+            out.put("hint", hint.toString().trim());
+        }
+        return out;
+    }
+
+    // ───────────────────────── 新增动作私有辅助方法 ─────────────────────────
+
+    private static String trimToNullText(String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    private static int boundedIntArg(Map<String, Object> args, String key, int fallback, int min, int max) {
+        int val = integer(args, key, fallback);
+        if (val < min || val > max) {
+            throw McpException.invalidParams(
+                    "参数 \"" + key + "\" 超出范围 [" + min + ", " + max + "]，实际收到: " + val);
+        }
+        return val;
+    }
+
+    private static <T> List<T> runParallelPair(
+            java.util.concurrent.Callable<T> leftTask,
+            java.util.concurrent.Callable<T> rightTask) {
+        java.util.concurrent.Future<T> leftFuture = MCP_FANOUT_EXECUTOR.submit(leftTask);
+        java.util.concurrent.Future<T> rightFuture = MCP_FANOUT_EXECUTOR.submit(rightTask);
+        long deadline = io.github.dengmeiluan.infra.core.InfrastructureCancelContext.deadlineMillis();
+        try {
+            long rem1 = Math.max(1L, deadline - System.currentTimeMillis());
+            T leftVal = leftFuture.get(rem1, java.util.concurrent.TimeUnit.MILLISECONDS);
+            long rem2 = Math.max(1L, deadline - System.currentTimeMillis());
+            T rightVal = rightFuture.get(rem2, java.util.concurrent.TimeUnit.MILLISECONDS);
+            List<T> pair = new ArrayList<T>(2);
+            pair.add(leftVal);
+            pair.add(rightVal);
+            return pair;
+        } catch (java.util.concurrent.ExecutionException ex) {
+            leftFuture.cancel(true);
+            rightFuture.cancel(true);
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            throw McpException.internal("并行查询失败：" + (cause == null ? ex.getMessage() : cause.getMessage()));
+        } catch (java.util.concurrent.TimeoutException ex) {
+            leftFuture.cancel(true);
+            rightFuture.cancel(true);
+            throw new java.util.concurrent.CancellationException("并行查询超过取消上下文截止时间");
+        } catch (InterruptedException ex) {
+            leftFuture.cancel(true);
+            rightFuture.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("并行查询被中断");
+        } catch (RuntimeException ex) {
+            leftFuture.cancel(true);
+            rightFuture.cancel(true);
+            throw ex;
+        }
+    }
+
+    private static void parseCommaTokens(String text, Set<String> target) {
+        if (text == null || text.trim().isEmpty()) {
+            return;
+        }
+        String[] parts = text.split("[,;、\\s]+");
+        for (String p : parts) {
+            String t = trimToNullText(p);
+            if (t != null && !"—".equals(t) && !"-".equals(t)) {
+                target.add(t);
+            }
+        }
+    }
+
+    private static void parseConsumerMembersTable(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section,
+            Set<String> onlineClients) {
+        List<String> cols = section.getColumns();
+        for (List<String> row : section.getRows()) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            boolean foundIp = false;
+            for (int i = 0; i < row.size(); i++) {
+                String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                String lc = col == null ? "" : col.toLowerCase(Locale.ROOT);
+                String cell = row.get(i);
+                if (col != null && (col.contains("地址") || col.contains("客户端") || col.contains("主机")
+                        || lc.contains("ip") || lc.contains("host") || lc.contains("addr"))) {
+                    int before = onlineClients.size();
+                    parseClientIpsFromCell(cell, onlineClients);
+                    if (onlineClients.size() > before) {
+                        foundIp = true;
+                    }
+                }
+            }
+            if (!foundIp && row.size() == 1) {
+                parseClientIpsFromCell(row.get(0), onlineClients);
+            }
+        }
+    }
+
+    private static void parseConsumerTopicsTable(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section,
+            Set<String> subscribedTopics) {
+        List<String> cols = section.getColumns();
+        for (List<String> row : section.getRows()) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            String topic = null;
+            for (int i = 0; i < row.size(); i++) {
+                String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                String lc = col == null ? "" : col.toLowerCase(Locale.ROOT);
+                if (col != null && (col.contains("主题") || lc.contains("topic"))) {
+                    topic = trimToNullText(row.get(i));
+                    break;
+                }
+            }
+            if (topic == null) {
+                topic = trimToNullText(row.get(0));
+            }
+            if (topic != null && !"—".equals(topic) && !"-".equals(topic)) {
+                subscribedTopics.add(topic);
+            }
+        }
+    }
+
+    private static void parsePartitionLagTable(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section,
+            List<Map<String, Object>> partitionLags,
+            Set<String> subscribedTopics,
+            Set<String> onlineClients) {
+        List<String> cols = section.getColumns();
+        for (List<String> row : section.getRows()) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            String topic = null;
+            String partition = null;
+            Long brokerOffset = null;
+            Long consumerOffset = null;
+            Long lag = null;
+            String clientIp = null;
+            for (int i = 0; i < row.size(); i++) {
+                String col = cols != null && i < cols.size() ? cols.get(i) : "";
+                String lc = col == null ? "" : col.toLowerCase(Locale.ROOT);
+                String cell = trimToNullText(row.get(i));
+                if (cell == null) {
+                    continue;
+                }
+                if (topic == null && (col.contains("主题") || lc.contains("topic"))) {
+                    topic = cell;
+                } else if (partition == null && (col.contains("分区") || col.contains("队列")
+                        || lc.contains("partition") || lc.contains("queue"))) {
+                    partition = cell;
+                } else if (lag == null && (col.contains("堆积") || lc.contains("lag") || lc.contains("diff"))) {
+                    lag = parseCountLong(cell);
+                } else if (brokerOffset == null && (col.contains("最新") || col.contains("最大")
+                        || lc.contains("broker") || lc.contains("end") || lc.contains("log"))) {
+                    brokerOffset = parseCountLong(cell);
+                } else if (consumerOffset == null && (col.contains("消费位点") || col.contains("提交")
+                        || lc.contains("consumer") || lc.contains("current") || lc.contains("commit"))) {
+                    consumerOffset = parseCountLong(cell);
+                } else if (clientIp == null && (col.contains("客户端") || col.contains("地址")
+                        || lc.contains("client") || lc.contains("ip") || lc.contains("host"))) {
+                    clientIp = cell.startsWith("/") ? cell.substring(1).trim() : cell;
+                }
+            }
+            if (topic != null) {
+                subscribedTopics.add(topic);
+            }
+            if (clientIp != null) {
+                parseClientIpsFromCell(clientIp, onlineClients);
+            }
+            if (topic != null || partition != null || lag != null) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                if (topic != null) {
+                    item.put("topic", topic);
+                }
+                if (partition != null) {
+                    item.put("partition", partition);
+                }
+                if (consumerOffset != null) {
+                    item.put("consumerOffset", consumerOffset);
+                }
+                if (brokerOffset != null) {
+                    item.put("brokerOffset", brokerOffset);
+                }
+                item.put("lag", lag);
+                if (clientIp != null) {
+                    item.put("clientIp", clientIp);
+                }
+                partitionLags.add(item);
+            }
+        }
+    }
+
+    private static void extractCloudMembersIps(Object rawMembers, Set<String> target) {
+        if (!(rawMembers instanceof List)) {
+            return;
+        }
+        for (Object item : (List<?>) rawMembers) {
+            if (item instanceof Map) {
+                Map<?, ?> m = (Map<?, ?>) item;
+                String ip = firstStringFromMap(m, "ClientIp", "clientIp", "ClientAddr", "clientAddr",
+                        "ClientHost", "clientHost", "Host", "host", "Ip", "ip", "Address", "address");
+                if (ip != null) {
+                    addNormalizedClientIp(target, ip);
+                }
+            } else if (item != null) {
+                addNormalizedClientIp(target, String.valueOf(item));
+            }
+        }
+    }
+
+    private static void extractCloudSubscribedTopics(Object rawTopics, Set<String> target) {
+        if (!(rawTopics instanceof List)) {
+            return;
+        }
+        for (Object item : (List<?>) rawTopics) {
+            if (item instanceof Map) {
+                Map<?, ?> m = (Map<?, ?>) item;
+                String topic = firstStringFromMap(m, "TopicName", "topicName", "Topic", "topic");
+                if (topic != null) {
+                    target.add(topic);
+                }
+            } else if (item != null) {
+                String t = trimToNullText(String.valueOf(item));
+                if (t != null) {
+                    target.add(t);
+                }
+            }
+        }
+    }
+
+    private static void extractCloudPartitionLags(
+            Object rawList,
+            List<Map<String, Object>> partitionLags,
+            Set<String> subscribedTopics,
+            Set<String> onlineClients) {
+        if (!(rawList instanceof List)) {
+            return;
+        }
+        for (Object item : (List<?>) rawList) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            String topic = firstStringFromMap(m, "TopicName", "topicName", "Topic", "topic");
+            String partition = firstStringFromMap(m, "Partition", "partition", "QueueId", "queueId", "BrokerQueue");
+            Long lag = firstLongFromMap(m, "ConsumerLag", "lag", "Lag", "Diff", "ReadyCount", "InflightCount");
+            Long brokerOffset = firstLongFromMap(m, "BrokerOffset", "brokerOffset", "LogEndOffset", "MaxOffset");
+            Long consumerOffset = firstLongFromMap(m, "ConsumerOffset", "consumerOffset", "CommittedOffset");
+            String clientIp = firstStringFromMap(m, "ClientIp", "clientIp", "ClientHost", "Host");
+            if (topic != null) {
+                subscribedTopics.add(topic);
+            }
+            if (clientIp != null) {
+                addNormalizedClientIp(onlineClients, clientIp);
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            if (topic != null) {
+                row.put("topic", topic);
+            }
+            if (partition != null) {
+                row.put("partition", partition);
+            }
+            if (consumerOffset != null) {
+                row.put("consumerOffset", consumerOffset);
+            }
+            if (brokerOffset != null) {
+                row.put("brokerOffset", brokerOffset);
+            }
+            row.put("lag", lag);
+            if (clientIp != null) {
+                row.put("clientIp", clientIp.startsWith("/") ? clientIp.substring(1).trim() : clientIp);
+            }
+            partitionLags.add(row);
+        }
+    }
+
+    private static Map<String, Object> tableDiffSideSummary(
+            io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO meta,
+            String requestedEnv, String requestedVariant) {
+        Map<String, Object> side = new LinkedHashMap<String, Object>();
+        side.put("environment", firstNonBlankString(meta.getEnvironment(), requestedEnv));
+        if (requestedVariant != null) {
+            side.put("structureVariantId", requestedVariant);
+        }
+        side.put("instanceName", meta.getInstanceName());
+        side.put("parentPath", meta.getParentPath());
+        side.put("tableComment", meta.getTableComment());
+        side.put("columnCount", Integer.valueOf(meta.getColumns() == null ? 0 : meta.getColumns().size()));
+        side.put("indexCount", Integer.valueOf(meta.getIndexes() == null ? 0 : meta.getIndexes().size()));
+        side.put("estimatedRows", meta.getEstimatedRows());
+        side.put("dataBytes", meta.getDataBytes());
+        side.put("indexBytes", meta.getIndexBytes());
+        side.put("totalBytes", meta.getTotalBytes());
+        return side;
+    }
+
+    private static Map<String, Object> diffTableColumns(
+            List<io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> leftCols,
+            List<io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> rightCols) {
+        Map<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> leftByKey =
+                new LinkedHashMap<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO>();
+        if (leftCols != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO c : leftCols) {
+                if (c != null && c.getName() != null) {
+                    leftByKey.put(c.getName().toLowerCase(Locale.ROOT), c);
+                }
+            }
+        }
+        Map<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> rightByKey =
+                new LinkedHashMap<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO>();
+        if (rightCols != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO c : rightCols) {
+                if (c != null && c.getName() != null) {
+                    rightByKey.put(c.getName().toLowerCase(Locale.ROOT), c);
+                }
+            }
+        }
+        List<Map<String, Object>> added = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> removed = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> changed = new ArrayList<Map<String, Object>>();
+
+        for (Map.Entry<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> entry : rightByKey.entrySet()) {
+            if (!leftByKey.containsKey(entry.getKey())) {
+                added.add(columnSummary(entry.getValue()));
+            }
+        }
+        for (Map.Entry<String, io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO> entry : leftByKey.entrySet()) {
+            io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO l = entry.getValue();
+            io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO r = rightByKey.get(entry.getKey());
+            if (r == null) {
+                removed.add(columnSummary(l));
+                continue;
+            }
+            List<Map<String, Object>> fieldChanges = new ArrayList<Map<String, Object>>();
+            compareAttr(fieldChanges, "type", l.getType(), r.getType());
+            compareAttr(fieldChanges, "length", l.getLength(), r.getLength());
+            compareAttr(fieldChanges, "precision", l.getPrecision(), r.getPrecision());
+            compareAttr(fieldChanges, "scale", l.getScale(), r.getScale());
+            compareAttr(fieldChanges, "nullable", Boolean.valueOf(l.isNullable()), Boolean.valueOf(r.isNullable()));
+            compareAttr(fieldChanges, "defaultValue", l.getDefaultValue(), r.getDefaultValue());
+            compareAttr(fieldChanges, "primaryKeyPosition", l.getPrimaryKeyPosition(), r.getPrimaryKeyPosition());
+            compareAttr(fieldChanges, "autoIncrement", Boolean.valueOf(l.isAutoIncrement()), Boolean.valueOf(r.isAutoIncrement()));
+            compareAttr(fieldChanges, "generated", Boolean.valueOf(l.isGenerated()), Boolean.valueOf(r.isGenerated()));
+            compareAttr(fieldChanges, "comment", l.getComment(), r.getComment());
+            if (!fieldChanges.isEmpty()) {
+                Map<String, Object> diff = new LinkedHashMap<String, Object>();
+                diff.put("name", l.getName());
+                diff.put("changes", fieldChanges);
+                diff.put("left", columnSummary(l));
+                diff.put("right", columnSummary(r));
+                changed.add(diff);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("identical", Boolean.valueOf(added.isEmpty() && removed.isEmpty() && changed.isEmpty()));
+        out.put("added", added);
+        out.put("removed", removed);
+        out.put("changed", changed);
+        return out;
+    }
+
+    private static Map<String, Object> columnSummary(io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO c) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("name", c.getName());
+        m.put("type", c.getType());
+        if (c.getLength() != null) {
+            m.put("length", c.getLength());
+        }
+        if (c.getPrecision() != null) {
+            m.put("precision", c.getPrecision());
+        }
+        if (c.getScale() != null) {
+            m.put("scale", c.getScale());
+        }
+        m.put("nullable", Boolean.valueOf(c.isNullable()));
+        if (c.getDefaultValue() != null) {
+            m.put("defaultValue", c.getDefaultValue());
+        }
+        if (c.getPrimaryKeyPosition() != null) {
+            m.put("primaryKeyPosition", c.getPrimaryKeyPosition());
+        }
+        if (c.isAutoIncrement()) {
+            m.put("autoIncrement", Boolean.TRUE);
+        }
+        if (c.getComment() != null) {
+            m.put("comment", c.getComment());
+        }
+        return m;
+    }
+
+    private static Map<String, Object> diffTableIndexes(
+            List<io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> leftIdxs,
+            List<io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> rightIdxs) {
+        Map<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> leftByKey =
+                new LinkedHashMap<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO>();
+        if (leftIdxs != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO idx : leftIdxs) {
+                if (idx != null && idx.getName() != null) {
+                    leftByKey.put(idx.getName().toLowerCase(Locale.ROOT), idx);
+                }
+            }
+        }
+        Map<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> rightByKey =
+                new LinkedHashMap<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO>();
+        if (rightIdxs != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO idx : rightIdxs) {
+                if (idx != null && idx.getName() != null) {
+                    rightByKey.put(idx.getName().toLowerCase(Locale.ROOT), idx);
+                }
+            }
+        }
+        List<Map<String, Object>> added = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> removed = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> changed = new ArrayList<Map<String, Object>>();
+
+        for (Map.Entry<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> entry : rightByKey.entrySet()) {
+            if (!leftByKey.containsKey(entry.getKey())) {
+                added.add(indexSummary(entry.getValue()));
+            }
+        }
+        for (Map.Entry<String, io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO> entry : leftByKey.entrySet()) {
+            io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO l = entry.getValue();
+            io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO r = rightByKey.get(entry.getKey());
+            if (r == null) {
+                removed.add(indexSummary(l));
+                continue;
+            }
+            List<Map<String, Object>> fieldChanges = new ArrayList<Map<String, Object>>();
+            compareAttr(fieldChanges, "primary", Boolean.valueOf(l.isPrimary()), Boolean.valueOf(r.isPrimary()));
+            compareAttr(fieldChanges, "unique", Boolean.valueOf(l.isUnique()), Boolean.valueOf(r.isUnique()));
+            compareAttr(fieldChanges, "columns", l.getColumns(), r.getColumns());
+            compareAttr(fieldChanges, "prefixLengths", l.getPrefixLengths(), r.getPrefixLengths());
+            if (!fieldChanges.isEmpty()) {
+                Map<String, Object> diff = new LinkedHashMap<String, Object>();
+                diff.put("name", l.getName());
+                diff.put("changes", fieldChanges);
+                diff.put("left", indexSummary(l));
+                diff.put("right", indexSummary(r));
+                changed.add(diff);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("identical", Boolean.valueOf(added.isEmpty() && removed.isEmpty() && changed.isEmpty()));
+        out.put("added", added);
+        out.put("removed", removed);
+        out.put("changed", changed);
+        return out;
+    }
+
+    private static Map<String, Object> indexSummary(io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO idx) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("name", idx.getName());
+        m.put("primary", Boolean.valueOf(idx.isPrimary()));
+        m.put("unique", Boolean.valueOf(idx.isUnique()));
+        m.put("columns", idx.getColumns());
+        if (idx.getPrefixLengths() != null && !idx.getPrefixLengths().isEmpty()) {
+            m.put("prefixLengths", idx.getPrefixLengths());
+        }
+        return m;
+    }
+
+    private static void compareAttr(List<Map<String, Object>> changes, String field, Object left, Object right) {
+        boolean eq;
+        if (left == null && right == null) {
+            eq = true;
+        } else if (left instanceof String && right instanceof String) {
+            eq = ((String) left).equalsIgnoreCase((String) right);
+        } else {
+            eq = left != null && left.equals(right);
+        }
+        if (!eq) {
+            Map<String, Object> c = new LinkedHashMap<String, Object>();
+            c.put("field", field);
+            c.put("left", left);
+            c.put("right", right);
+            changes.add(c);
+        }
+    }
+
+    private static Map<String, Object> diffRowCount(
+            io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO left,
+            io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO right) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        Long l = left.getEstimatedRows();
+        Long r = right.getEstimatedRows();
+        out.put("leftEstimatedRows", l);
+        out.put("rightEstimatedRows", r);
+        out.put("delta", (l != null && r != null) ? Long.valueOf(r.longValue() - l.longValue()) : null);
+        return out;
+    }
+
+    private static Map<String, Object> diffStorageBytes(
+            io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO left,
+            io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO right) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("leftDataBytes", left.getDataBytes());
+        out.put("rightDataBytes", right.getDataBytes());
+        out.put("dataBytesDelta", diffLong(left.getDataBytes(), right.getDataBytes()));
+        out.put("leftIndexBytes", left.getIndexBytes());
+        out.put("rightIndexBytes", right.getIndexBytes());
+        out.put("indexBytesDelta", diffLong(left.getIndexBytes(), right.getIndexBytes()));
+        out.put("leftTotalBytes", left.getTotalBytes());
+        out.put("rightTotalBytes", right.getTotalBytes());
+        out.put("totalBytesDelta", diffLong(left.getTotalBytes(), right.getTotalBytes()));
+        return out;
+    }
+
+    private static Long diffLong(Long left, Long right) {
+        return (left != null && right != null) ? Long.valueOf(right.longValue() - left.longValue()) : null;
+    }
+
+    /** 有界 DDL 逐行 Diff（支持 LCS 精准比对，大 DDL 自动降级线性比对，严格限制行数与字符数）。 */
+    private static Map<String, Object> diffTableDdl(String leftDdl, String rightDdl) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        if (leftDdl == null && rightDdl == null) {
+            out.put("available", Boolean.FALSE);
+            out.put("identical", Boolean.TRUE);
+            out.put("addedLineCount", Integer.valueOf(0));
+            out.put("removedLineCount", Integer.valueOf(0));
+            out.put("truncated", Boolean.FALSE);
+            return out;
+        }
+        String normLeft = leftDdl == null ? "" : leftDdl.replace("\r\n", "\n").trim();
+        String normRight = rightDdl == null ? "" : rightDdl.replace("\r\n", "\n").trim();
+        out.put("available", Boolean.TRUE);
+        if (normLeft.equals(normRight)) {
+            out.put("identical", Boolean.TRUE);
+            out.put("addedLineCount", Integer.valueOf(0));
+            out.put("removedLineCount", Integer.valueOf(0));
+            out.put("truncated", Boolean.FALSE);
+            out.put("unified", "");
+            return out;
+        }
+
+        String[] a = normLeft.isEmpty() ? new String[0] : normLeft.split("\n", -1);
+        String[] b = normRight.isEmpty() ? new String[0] : normRight.split("\n", -1);
+        List<String> diffLines = new ArrayList<String>();
+        int addedCount = 0;
+        int removedCount = 0;
+
+        if (a.length <= MAX_DDL_LCS_SIDE_LINES && b.length <= MAX_DDL_LCS_SIDE_LINES) {
+            int n = a.length;
+            int m = b.length;
+            int[][] dp = new int[n + 1][m + 1];
+            for (int i = n - 1; i >= 0; i--) {
+                for (int j = m - 1; j >= 0; j--) {
+                    if (a[i].equals(b[j])) {
+                        dp[i][j] = dp[i + 1][j + 1] + 1;
+                    } else {
+                        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+                    }
+                }
+            }
+            int i = 0;
+            int j = 0;
+            while (i < n || j < m) {
+                if (i < n && j < m && a[i].equals(b[j])) {
+                    i++;
+                    j++;
+                } else if (j < m && (i == n || dp[i][j + 1] >= dp[i + 1][j])) {
+                    diffLines.add("+ " + b[j]);
+                    addedCount++;
+                    j++;
+                } else {
+                    diffLines.add("- " + a[i]);
+                    removedCount++;
+                    i++;
+                }
+            }
+        } else {
+            int maxLen = Math.max(a.length, b.length);
+            for (int i = 0; i < maxLen; i++) {
+                String la = i < a.length ? a[i] : null;
+                String lb = i < b.length ? b[i] : null;
+                if (la != null && la.equals(lb)) {
+                    continue;
+                }
+                if (la != null) {
+                    diffLines.add("- " + la);
+                    removedCount++;
+                }
+                if (lb != null) {
+                    diffLines.add("+ " + lb);
+                    addedCount++;
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        boolean truncated = false;
+        int emitted = 0;
+        for (String line : diffLines) {
+            if (emitted >= MAX_DDL_DIFF_LINES || sb.length() + line.length() + 1 > MAX_DDL_DIFF_CHARS) {
+                truncated = true;
+                break;
+            }
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(line);
+            emitted++;
+        }
+
+        out.put("identical", Boolean.FALSE);
+        out.put("addedLineCount", Integer.valueOf(addedCount));
+        out.put("removedLineCount", Integer.valueOf(removedCount));
+        out.put("truncated", Boolean.valueOf(truncated));
+        out.put("unified", sb.toString());
+        return out;
+    }
+
+    private static Map<String, Object> extractFlatPanelSummary(
+            io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO panel) {
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        if (panel == null || panel.getSections() == null) {
+            return summary;
+        }
+        for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Section section : panel.getSections()) {
+            if (section == null || section.getEntries() == null) {
+                continue;
+            }
+            for (io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO.Entry entry : section.getEntries()) {
+                if (entry == null || trimToNullText(entry.getLabel()) == null) {
+                    continue;
+                }
+                String k = entry.getLabel().trim();
+                if (!summary.containsKey(k)) {
+                    summary.put(k, entry.getValue());
+                }
+            }
+        }
+        return summary;
+    }
+
+    private static void collectEsMappingFields(
+            String prefix, com.fasterxml.jackson.databind.JsonNode propsNode, int depth,
+            List<Map<String, Object>> out, int[] totalSeen) {
+        if (propsNode == null || !propsNode.isObject() || depth > 3) {
+            return;
+        }
+        java.util.Iterator<Map.Entry<String, com.fasterxml.jackson.databind.JsonNode>> it = propsNode.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, com.fasterxml.jackson.databind.JsonNode> e = it.next();
+            String fieldName = prefix.isEmpty() ? e.getKey() : prefix + "." + e.getKey();
+            com.fasterxml.jackson.databind.JsonNode def = e.getValue();
+            if (def == null || !def.isObject()) {
+                continue;
+            }
+            totalSeen[0]++;
+            if (out.size() < MAX_MAPPING_FIELDS) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("field", fieldName);
+                String type = def.has("type") && def.get("type").isValueNode()
+                        ? def.get("type").asText()
+                        : (def.has("properties") ? "object" : null);
+                item.put("type", type);
+                if (def.has("analyzer") && def.get("analyzer").isValueNode()) {
+                    item.put("analyzer", def.get("analyzer").asText());
+                }
+                if (def.has("fields") && def.get("fields").isObject()) {
+                    item.put("multiFieldsCount", Integer.valueOf(def.get("fields").size()));
+                }
+                out.add(item);
+            }
+            if (def.has("properties") && def.get("properties").isObject()) {
+                collectEsMappingFields(fieldName, def.get("properties"), depth + 1, out, totalSeen);
+            }
+        }
+    }
+
+    private static Long parseHumanBytes(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        String cleaned = text.trim().replace(",", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([0-9]+(?:\\.[0-9]+)?)\\s*(tb|tib|gb|gib|mb|mib|kb|kib|b)?",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(cleaned);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            double num = Double.parseDouble(m.group(1));
+            String unit = m.group(2) == null ? "b" : m.group(2).toLowerCase(Locale.ROOT);
+            double mult = 1.0;
+            if (unit.startsWith("k")) {
+                mult = 1024.0;
+            } else if (unit.startsWith("m")) {
+                mult = 1024.0 * 1024.0;
+            } else if (unit.startsWith("g")) {
+                mult = 1024.0 * 1024.0 * 1024.0;
+            } else if (unit.startsWith("t")) {
+                mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+            }
+            return Long.valueOf(Math.round(num * mult));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static void incrementCounter(Map<String, Integer> map, String key) {
+        Integer cur = map.get(key);
+        map.put(key, Integer.valueOf(cur == null ? 1 : cur.intValue() + 1));
+    }
+
+    /**
+     * connection-impact 专用：严格 1,500ms 预算内的业务 Nacos DataId 逆向引用扫描。
+     * 安全硬约束：
+     *  1) 仅从 redactedConn（已经过 McpCredentialPolicy 裁剪）提取端点 host 搜索词，meta 档绝不泄漏隐藏端点；
+     *  2) 仅扫描调用方允许访问的命名空间；
+     *  3) 疑似密钥行只回坐标 + redacted=true + snippet=null；普通行仍经 ConfigSecretMasker 按调用方口径打码。
+     */
+    private Map<String, Object> scanBusinessConfigRefsBounded(
+            McpPrincipal principal,
+            InfrastructureConnectionVO rawConn,
+            InfrastructureConnectionVO redactedConn,
+            List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO> definingConfigs,
+            int maxMatches) {
+        long startMs = System.currentTimeMillis();
+        long budgetMs = Math.min(
+                CONNECTION_IMPACT_CONFIG_REF_BUDGET_MS,
+                Math.max(1L, io.github.dengmeiluan.infra.core.InfrastructureCancelContext.remainingMillis()));
+        final long deadlineMs = startMs + budgetMs;
+
+        // 收集定义配置坐标（既作搜索词也作 isDefiningConfig 标记）
+        Set<String> definingCoordSet = new HashSet<String>();
+        Set<String> termsSet = new LinkedHashSet<String>();
+        if (definingConfigs != null) {
+            for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO cfg : definingConfigs) {
+                if (cfg == null) {
+                    continue;
+                }
+                if (trimToNullText(cfg.getDataId()) != null) {
+                    String dataId = cfg.getDataId().trim();
+                    definingCoordSet.add(configCoordKey(cfg.getNamespaceId(), cfg.getGroup(), dataId));
+                    if (dataId.length() >= 4 && termsSet.size() < 3) {
+                        termsSet.add(dataId);
+                    }
+                }
+            }
+        }
+        // 仅从脱敏后的 redactedConn 提取 host（META 档 redactedConn.endpointSummary==null，零隐藏端点泄露）
+        if (redactedConn.getEndpointSummary() != null) {
+            for (String host : extractSafeHostTokens(redactedConn.getEndpointSummary())) {
+                if (termsSet.size() < 3) {
+                    termsSet.add(host);
+                }
+            }
+        }
+        if (termsSet.size() < 3 && trimToNullText(redactedConn.getDisplayName()) != null
+                && redactedConn.getDisplayName().trim().length() >= 6) {
+            termsSet.add(redactedConn.getDisplayName().trim());
+        }
+        if (termsSet.isEmpty() && trimToNullText(rawConn.getConnectionId()) != null
+                && rawConn.getConnectionId().trim().length() >= 4) {
+            termsSet.add(rawConn.getConnectionId().trim());
+        }
+        final List<String> searchTerms = new ArrayList<String>(termsSet);
+        final List<String> lowerTerms = new ArrayList<String>(searchTerms.size());
+        for (String t : searchTerms) {
+            lowerTerms.add(t.toLowerCase(Locale.ROOT));
+        }
+
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("searchTerms", searchTerms);
+        if (searchTerms.isEmpty()) {
+            result.put("status", "NO_SAFE_SEARCH_TERMS");
+            result.put("scannedConfigs", Integer.valueOf(0));
+            result.put("matchedCount", Integer.valueOf(0));
+            result.put("truncated", Boolean.FALSE);
+            result.put("budgetExhausted", Boolean.FALSE);
+            result.put("durationMs", Long.valueOf(System.currentTimeMillis() - startMs));
+            result.put("items", Collections.<Object>emptyList());
+            return result;
+        }
+
+        final McpCredentialPolicy policy = principal.getCredentialPolicy();
+        List<String> targetNamespaces = new ArrayList<String>();
+        try {
+            List<InfrastructureConfigNamespaceVO> nsList = configCenterService.listNamespaces();
+            if (nsList != null) {
+                for (InfrastructureConfigNamespaceVO ns : nsList) {
+                    if (ns != null && trimToNullText(ns.getNamespaceId()) != null
+                            && policy.namespaceAllowed(ns.getNamespaceId().trim())) {
+                        targetNamespaces.add(ns.getNamespaceId().trim());
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            result.put("status", "SCAN_ERROR");
+            result.put("hint", "列举命名空间失败：" + ex.getClass().getSimpleName());
+            result.put("scannedConfigs", Integer.valueOf(0));
+            result.put("matchedCount", Integer.valueOf(0));
+            result.put("truncated", Boolean.TRUE);
+            result.put("budgetExhausted", Boolean.FALSE);
+            result.put("durationMs", Long.valueOf(System.currentTimeMillis() - startMs));
+            result.put("items", Collections.<Object>emptyList());
+            return result;
+        }
+
+        // 收集候选配置坐标（上限 CONNECTION_IMPACT_MAX_SCAN_CONFIGS）
+        List<String[]> candidates = new ArrayList<String[]>();
+        boolean truncated = false;
+        boolean budgetExhausted = false;
+        outerNs:
+        for (String ns : targetNamespaces) {
+            if (System.currentTimeMillis() >= deadlineMs
+                    || io.github.dengmeiluan.infra.core.InfrastructureCancelContext.isCancelled()) {
+                budgetExhausted = true;
+                truncated = true;
+                break;
+            }
+            try {
+                PageResult<InfrastructureConfigEntryVO> page =
+                        configCenterService.listConfigs(ns, null, null, 1, CONFIG_LIST_PAGE_SIZE);
+                List<InfrastructureConfigEntryVO> records = page == null ? null : page.getRecords();
+                if (records == null) {
+                    continue;
+                }
+                for (InfrastructureConfigEntryVO entry : records) {
+                    if (entry == null || trimToNullText(entry.getDataId()) == null) {
+                        continue;
+                    }
+                    if (candidates.size() >= CONNECTION_IMPACT_MAX_SCAN_CONFIGS) {
+                        truncated = true;
+                        break outerNs;
+                    }
+                    String grp = trimToNullText(entry.getGroup());
+                    candidates.add(new String[]{ns, grp == null ? "DEFAULT_GROUP" : grp, entry.getDataId().trim()});
+                }
+                if (records.size() >= CONFIG_LIST_PAGE_SIZE) {
+                    truncated = true;
+                }
+            } catch (RuntimeException ignored) {
+                // 单命名空间列表失败跳过，不阻断其余空间
+            }
+        }
+
+        final io.github.dengmeiluan.infra.core.InfrastructureCancelContext.CancelToken cancelToken =
+                io.github.dengmeiluan.infra.core.InfrastructureCancelContext.current();
+        java.util.concurrent.CompletionService<Map<String, Object>> cs =
+                new java.util.concurrent.ExecutorCompletionService<Map<String, Object>>(MCP_FANOUT_EXECUTOR);
+        List<java.util.concurrent.Future<Map<String, Object>>> submitted =
+                new ArrayList<java.util.concurrent.Future<Map<String, Object>>>(candidates.size());
+
+        for (final String[] coord : candidates) {
+            if (System.currentTimeMillis() >= deadlineMs) {
+                budgetExhausted = true;
+                truncated = true;
+                break;
+            }
+            submitted.add(cs.submit(new java.util.concurrent.Callable<Map<String, Object>>() {
+                @Override
+                public Map<String, Object> call() {
+                    io.github.dengmeiluan.infra.core.InfrastructureCancelContext.Scope s =
+                            io.github.dengmeiluan.infra.core.InfrastructureCancelContext.enter(cancelToken);
+                    try {
+                        if (System.currentTimeMillis() >= deadlineMs
+                                || io.github.dengmeiluan.infra.core.InfrastructureCancelContext.isCancelled()) {
+                            return null;
+                        }
+                        InfrastructureConfigContentVO contentVo =
+                                configCenterService.getConfig(coord[0], coord[1], coord[2]);
+                        if (contentVo == null || contentVo.getContent() == null) {
+                            return null;
+                        }
+                        return matchConnectionRefInContent(
+                                coord[0], coord[1], coord[2], contentVo.getContent(),
+                                searchTerms, lowerTerms, policy, definingCoordSet);
+                    } catch (RuntimeException ignored) {
+                        return null;
+                    } finally {
+                        s.close();
+                    }
+                }
+            }));
+        }
+
+        List<Map<String, Object>> matches = new ArrayList<Map<String, Object>>();
+        int scanned = 0;
+        for (int i = 0; i < submitted.size(); i++) {
+            long rem = deadlineMs - System.currentTimeMillis();
+            if (rem <= 0L || io.github.dengmeiluan.infra.core.InfrastructureCancelContext.isCancelled()) {
+                budgetExhausted = true;
+                truncated = true;
+                break;
+            }
+            try {
+                java.util.concurrent.Future<Map<String, Object>> done =
+                        cs.poll(rem, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (done == null) {
+                    budgetExhausted = true;
+                    truncated = true;
+                    break;
+                }
+                scanned++;
+                Map<String, Object> hit = done.get();
+                if (hit != null) {
+                    if (matches.size() < maxMatches) {
+                        matches.add(hit);
+                    } else {
+                        truncated = true;
+                        break;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                budgetExhausted = true;
+                truncated = true;
+                break;
+            } catch (java.util.concurrent.ExecutionException ignored) {
+                scanned++;
+            }
+        }
+        for (java.util.concurrent.Future<Map<String, Object>> f : submitted) {
+            if (!f.isDone()) {
+                f.cancel(true);
+            }
+        }
+
+        result.put("status", budgetExhausted ? "PARTIAL_TIMEOUT" : "OK");
+        result.put("scannedConfigs", Integer.valueOf(scanned));
+        result.put("matchedCount", Integer.valueOf(matches.size()));
+        result.put("truncated", Boolean.valueOf(truncated));
+        result.put("budgetExhausted", Boolean.valueOf(budgetExhausted));
+        result.put("budgetMs", Long.valueOf(CONNECTION_IMPACT_CONFIG_REF_BUDGET_MS));
+        result.put("durationMs", Long.valueOf(System.currentTimeMillis() - startMs));
+        result.put("items", matches);
+        return result;
+    }
+
+    private static Map<String, Object> matchConnectionRefInContent(
+            String namespaceId, String group, String dataId, String content,
+            List<String> searchTerms, List<String> lowerTerms,
+            McpCredentialPolicy policy, Set<String> definingCoordSet) {
+        String[] lines = content.split("\\r?\\n", -1);
+        for (int idx = 0; idx < lines.length; idx++) {
+            String line = lines[idx];
+            if (line == null || line.isEmpty()) {
+                continue;
+            }
+            String lowerLine = line.toLowerCase(Locale.ROOT);
+            for (int t = 0; t < lowerTerms.size(); t++) {
+                int pos = lowerLine.indexOf(lowerTerms.get(t));
+                if (pos < 0) {
+                    continue;
+                }
+                Map<String, Object> hit = new LinkedHashMap<String, Object>();
+                hit.put("namespaceId", namespaceId);
+                hit.put("group", group);
+                hit.put("dataId", dataId);
+                hit.put("matchedTerm", searchTerms.get(t));
+                hit.put("lineNumber", Integer.valueOf(idx + 1));
+                hit.put("isDefiningConfig", Boolean.valueOf(
+                        definingCoordSet.contains(configCoordKey(namespaceId, group, dataId))));
+                if (isSecretConfigLine(line)) {
+                    hit.put("redacted", Boolean.TRUE);
+                    hit.put("snippet", null);
+                } else {
+                    String maskedLine = ConfigSecretMasker.mask(
+                            line, policy.getCredentialScope(), policy.getFieldAllowlist());
+                    boolean wasMasked = !maskedLine.equals(line);
+                    int start = Math.max(0, Math.min(pos, maskedLine.length()) - CONNECTION_IMPACT_SNIPPET_CHARS);
+                    int end = Math.min(maskedLine.length(),
+                            Math.min(pos + searchTerms.get(t).length(), maskedLine.length()) + CONNECTION_IMPACT_SNIPPET_CHARS);
+                    String snippet = maskedLine.substring(start, end).trim();
+                    hit.put("redacted", Boolean.valueOf(wasMasked));
+                    hit.put("snippet", snippet);
+                }
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSecretConfigLine(String line) {
+        if (line == null) {
+            return false;
+        }
+        String lower = line.toLowerCase(Locale.ROOT);
+        for (String marker : IMPACT_SECRET_MARKERS) {
+            if (lower.contains(marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> extractSafeHostTokens(String endpointSummary) {
+        List<String> hosts = new ArrayList<String>();
+        if (endpointSummary == null || endpointSummary.trim().isEmpty()) {
+            return hosts;
+        }
+        String cleaned = endpointSummary
+                .replaceAll("^[a-zA-Z][a-zA-Z0-9+.-]*://", "")
+                .replaceAll("[^@\\s]+@", "");
+        for (String seg : cleaned.split("[,;\\s]+")) {
+            String s = seg.trim();
+            int slash = s.indexOf('/');
+            if (slash > 0) {
+                s = s.substring(0, slash);
+            }
+            int colon = s.indexOf(':');
+            if (colon > 0) {
+                s = s.substring(0, colon);
+            }
+            if (s.length() >= 4 && !"localhost".equalsIgnoreCase(s) && !"127.0.0.1".equals(s)
+                    && !hosts.contains(s)) {
+                hosts.add(s);
+            }
+        }
+        return hosts;
+    }
+
+    private static String configCoordKey(String ns, String grp, String dataId) {
+        return (ns == null ? "" : ns.trim()) + "\0"
+                + (grp == null ? "" : grp.trim()) + "\0"
+                + (dataId == null ? "" : dataId.trim());
+    }
+
+    private ConfigCatalog listConfigCatalogFiltered(String namespaceId, String group, String keyword) {
+        ConfigCatalog catalog = new ConfigCatalog();
+        String lowerKw = keyword == null ? null : keyword.toLowerCase(Locale.ROOT);
+        int pageNum = 1;
+        while (true) {
+            io.github.dengmeiluan.infra.core.InfrastructureCancelContext.checkCancelled();
+            PageResult<InfrastructureConfigEntryVO> page = configCenterService.listConfigs(
+                    namespaceId, group, keyword, pageNum, CONFIG_LIST_PAGE_SIZE);
+            List<InfrastructureConfigEntryVO> records = page == null ? null : page.getRecords();
+            if (records == null || records.isEmpty()) {
+                return catalog;
+            }
+            for (InfrastructureConfigEntryVO entry : records) {
+                if (entry == null || entry.getDataId() == null) {
+                    continue;
+                }
+                if (lowerKw != null) {
+                    String did = entry.getDataId().toLowerCase(Locale.ROOT);
+                    String grp = entry.getGroup() == null ? "" : entry.getGroup().toLowerCase(Locale.ROOT);
+                    if (!did.contains(lowerKw) && !grp.contains(lowerKw)) {
+                        continue;
+                    }
+                }
+                catalog.entries.add(entry);
+            }
+            if (records.size() < CONFIG_LIST_PAGE_SIZE) {
+                return catalog;
+            }
+            if (pageNum >= CONFIG_LIST_MAX_PAGES) {
+                catalog.complete = false;
+                return catalog;
+            }
+            pageNum++;
+        }
+    }
+
+    private static Map<String, InfrastructureConfigEntryVO> indexConfigCatalog(ConfigCatalog catalog) {
+        Map<String, InfrastructureConfigEntryVO> map = new LinkedHashMap<String, InfrastructureConfigEntryVO>();
+        if (catalog == null) {
+            return map;
+        }
+        for (InfrastructureConfigEntryVO e : catalog.entries) {
+            if (e == null || e.getDataId() == null) {
+                continue;
+            }
+            String grp = trimToNullText(e.getGroup());
+            String key = (grp == null ? "DEFAULT_GROUP" : grp) + "\0" + e.getDataId();
+            if (!map.containsKey(key)) {
+                map.put(key, e);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, Object> driftSideEntry(InfrastructureConfigEntryVO e) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("group", trimToNullText(e.getGroup()) == null ? "DEFAULT_GROUP" : e.getGroup());
+        row.put("dataId", e.getDataId());
+        if (e.getFormat() != null) {
+            row.put("format", e.getFormat());
+        }
+        if (e.getMd5() != null) {
+            row.put("md5", e.getMd5());
+        }
+        if (e.getSizeBytes() != null) {
+            row.put("sizeBytes", e.getSizeBytes());
+        }
+        if (e.getLastModifiedMillis() != null) {
+            row.put("lastModifiedMillis", e.getLastModifiedMillis());
+        }
+        return row;
+    }
+
+    private static Map<String, Object> driftChangedEntry(
+            InfrastructureConfigEntryVO left, InfrastructureConfigEntryVO right, String basis) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("group", trimToNullText(left.getGroup()) == null ? "DEFAULT_GROUP" : left.getGroup());
+        row.put("dataId", left.getDataId());
+        row.put("comparisonBasis", basis);
+        row.put("leftMd5", left.getMd5());
+        row.put("rightMd5", right.getMd5());
+        if (left.getSizeBytes() != null) {
+            row.put("leftSizeBytes", left.getSizeBytes());
+        }
+        if (right.getSizeBytes() != null) {
+            row.put("rightSizeBytes", right.getSizeBytes());
+        }
+        if (left.getLastModifiedMillis() != null) {
+            row.put("leftLastModifiedMillis", left.getLastModifiedMillis());
+        }
+        if (right.getLastModifiedMillis() != null) {
+            row.put("rightLastModifiedMillis", right.getLastModifiedMillis());
+        }
+        return row;
+    }
+
+    private static List<Map<String, Object>> capList(List<Map<String, Object>> list, int limit) {
+        if (list.size() <= limit) {
+            return list;
+        }
+        return new ArrayList<Map<String, Object>>(list.subList(0, limit));
     }
 }

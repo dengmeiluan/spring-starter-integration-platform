@@ -235,6 +235,103 @@ public final class ConfigCenterDiffTests {
             assertTrue(ignored.isIdentical(), "ignoreComments=true 透传到引擎：注释差异消解");
         }
 
+        @Test
+        void diffConfigComputesStructuredKeyDiffWithPreMaskSecretComparisonAndNeverLeaksSecrets() {
+            props.setNamespaces(Arrays.asList(ns("qa", "qa"), ns("intl-prd", "intl-prd")));
+            InfrastructureModuleProperties module = new InfrastructureModuleProperties();
+            Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> insts = instances();
+            InfrastructureModuleProperties.NacosDataPlaneInstance prd =
+                    new InfrastructureModuleProperties.NacosDataPlaneInstance();
+            prd.setEnabled(true);
+            prd.setEnvironment("prod");
+            prd.setInstanceId("mse-intl-prd");
+            prd.setRegionId("cn-hangzhou");
+            prd.setServerAddress("mse-prd.example.com:8848");
+            insts.put("prod", prd);
+            module.setNacosDataPlaneInstances(insts);
+            service = new DefaultInfrastructureConfigCenterService(props, module, gateway, client);
+
+            when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
+                    eq("DEFAULT_GROUP"), eq("app.properties")))
+                    .thenReturn("app.name=quote\napp.timeout=3000\ndb.password=qa-pass-1\n"
+                            + "redis.url=redis://:qa-redis@10.0.0.1:6379/0\nonly.qa.token=qa-tok\n");
+            when(client.readConfig(any(), anyString(), anyString(), eq("intl-prd"),
+                    eq("DEFAULT_GROUP"), eq("app.properties")))
+                    .thenReturn("app.name=quote\napp.timeout=5000\ndb.password=prd-pass-2\n"
+                            + "redis.url=redis://:prd-redis@10.0.0.1:6379/0\nonly.prd.secret=prd-sec\n");
+
+            InfrastructureConfigDiffVO result = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "app.properties",
+                    "intl-prd", "DEFAULT_GROUP", "app.properties");
+
+            assertTrue(result.isPaired());
+            // 生产域（intl-prd）触发两侧行级脱敏
+            for (InfrastructureConfigDiffVO.DiffLineVO line : result.getLines()) {
+                if (line.getLeft() != null) {
+                    assertFalse(line.getLeft().contains("qa-pass-1"));
+                    assertFalse(line.getLeft().contains("qa-redis"));
+                }
+                if (line.getRight() != null) {
+                    assertFalse(line.getRight().contains("prd-pass-2"));
+                    assertFalse(line.getRight().contains("prd-redis"));
+                }
+            }
+            InfrastructureConfigDiffVO.KeyDiffVO keyDiff = result.getKeyDiff();
+            org.junit.jupiter.api.Assertions.assertNotNull(keyDiff, "properties 必须提供结构化 keyDiff");
+            assertEquals(1, keyDiff.getSameCount(), "仅 app.name 相同；不同密文绝不能误判 SAME");
+            assertEquals(1, keyDiff.getOnlyInLeft().size());
+            assertEquals("only.qa.token", keyDiff.getOnlyInLeft().get(0).getKey());
+            assertEquals(ConfigSecretMasker.MASK, keyDiff.getOnlyInLeft().get(0).getValue());
+            assertEquals(1, keyDiff.getOnlyInRight().size());
+            assertEquals("only.prd.secret", keyDiff.getOnlyInRight().get(0).getKey());
+            assertEquals(ConfigSecretMasker.MASK, keyDiff.getOnlyInRight().get(0).getValue());
+
+            assertEquals(3, keyDiff.getChanged().size(), "timeout + db.password + redis.url 均为变更");
+            Map<String, InfrastructureConfigDiffVO.ChangedKeyEntryVO> byKey =
+                    new LinkedHashMap<String, InfrastructureConfigDiffVO.ChangedKeyEntryVO>();
+            for (InfrastructureConfigDiffVO.ChangedKeyEntryVO item : keyDiff.getChanged()) {
+                byKey.put(item.getKey(), item);
+            }
+            InfrastructureConfigDiffVO.ChangedKeyEntryVO timeout = byKey.get("app.timeout");
+            assertEquals("3000", timeout.getLeftValue());
+            assertEquals("5000", timeout.getRightValue());
+            assertFalse(timeout.isValueDiffMasked());
+
+            InfrastructureConfigDiffVO.ChangedKeyEntryVO pwd = byKey.get("db.password");
+            assertEquals(ConfigSecretMasker.MASK, pwd.getLeftValue());
+            assertEquals(ConfigSecretMasker.MASK, pwd.getRightValue());
+            assertTrue(pwd.isValueDiffMasked(), "两侧不同口令同被打码为 ****** 时必须标 valueDiffMasked=true");
+
+            InfrastructureConfigDiffVO.ChangedKeyEntryVO redis = byKey.get("redis.url");
+            assertEquals(ConfigSecretMasker.MASK, redis.getLeftValue());
+            assertEquals(ConfigSecretMasker.MASK, redis.getRightValue());
+            assertTrue(redis.isValueDiffMasked(), "内嵌不同密码的 URL 必须标 valueDiffMasked=true");
+        }
+
+        @Test
+        void diffConfigFetchesBothSidesInParallelWithinBudget() {
+            when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
+                    eq("DEFAULT_GROUP"), eq("slow.properties"))).thenAnswer(inv -> {
+                        Thread.sleep(220);
+                        return "k=1";
+                    });
+            when(client.readConfig(any(), anyString(), anyString(), eq("uat"),
+                    eq("DEFAULT_GROUP"), eq("slow.properties"))).thenAnswer(inv -> {
+                        Thread.sleep(220);
+                        return "k=2";
+                    });
+
+            long start = System.currentTimeMillis();
+            InfrastructureConfigDiffVO result = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "slow.properties",
+                    "uat", "DEFAULT_GROUP", "slow.properties");
+            long elapsed = System.currentTimeMillis() - start;
+
+            assertTrue(result.isPaired());
+            assertEquals(1, result.getChangedLines());
+            assertTrue(elapsed < 400, "双侧应并发拉取（期望 <400ms 而非串行 >=440ms），实际=" + elapsed + "ms");
+        }
+
         private static InfrastructureConfigCenterProperties.Namespace ns(String id, String env) {
             InfrastructureConfigCenterProperties.Namespace namespace =
                     new InfrastructureConfigCenterProperties.Namespace();
@@ -450,6 +547,64 @@ public final class ConfigCenterDiffTests {
         void missingEnvironmentLeavesDataIdUntouched() {
             assertEquals("order.properties", ConfigDiffEngine.normalizeDataId("order.properties", null));
             assertEquals("order.properties", ConfigDiffEngine.normalizeDataId("order.properties", "  "));
+        }
+
+        @Test
+        void myersDiffHandlesLargeConfigFastWithoutQuadraticBlowup() {
+            StringBuilder left = new StringBuilder();
+            StringBuilder right = new StringBuilder();
+            for (int i = 0; i < 3000; i++) {
+                left.append("key.").append(i).append('=').append(i).append('\n');
+                if (i == 1500) {
+                    right.append("key.1500=CHANGED\n");
+                } else {
+                    right.append("key.").append(i).append('=').append(i).append('\n');
+                }
+            }
+            long start = System.currentTimeMillis();
+            List<DiffLine> lines = ConfigDiffEngine.diff(left.toString(), right.toString());
+            long elapsed = System.currentTimeMillis() - start;
+
+            Summary summary = ConfigDiffEngine.summarize(lines);
+            assertEquals(1, summary.changed);
+            assertEquals(0, summary.added);
+            assertEquals(0, summary.removed);
+            assertTrue(elapsed < 500, "3000 行配置单点 diff 应在 500ms 内完成，实际=" + elapsed + "ms");
+        }
+
+        @Test
+        void structuredKeyDiffSupportsYamlAndJsonWithMaskedSecretComparison() {
+            String leftYaml = "spring:\n  datasource:\n    url: jdbc:mysql://u:qa-pw@h:3306/db\n    password: p1\n"
+                    + "  threads: 8\n  onlyLeft: abc\n";
+            String rightYaml = "spring:\n  datasource:\n    url: jdbc:mysql://u:prd-pw@h:3306/db\n    password: p1\n"
+                    + "  threads: 16\n  onlyRight: xyz\n";
+
+            InfrastructureConfigDiffVO.KeyDiffVO yamlDiff =
+                    ConfigDiffEngine.diffKeys("YAML", leftYaml, "YML", rightYaml);
+            org.junit.jupiter.api.Assertions.assertNotNull(yamlDiff);
+            assertEquals(1, yamlDiff.getSameCount(), "相同 password（p1==p1）归入 sameCount");
+            assertEquals(1, yamlDiff.getOnlyInLeft().size());
+            assertEquals("spring.onlyLeft", yamlDiff.getOnlyInLeft().get(0).getKey());
+            assertEquals(1, yamlDiff.getOnlyInRight().size());
+            assertEquals("spring.onlyRight", yamlDiff.getOnlyInRight().get(0).getKey());
+            assertEquals(2, yamlDiff.getChanged().size());
+            assertTrue(yamlDiff.getChanged().stream().anyMatch(item ->
+                    "spring.datasource.url".equals(item.getKey())
+                            && ConfigSecretMasker.MASK.equals(item.getLeftValue())
+                            && ConfigSecretMasker.MASK.equals(item.getRightValue())
+                            && item.isValueDiffMasked()));
+
+            String leftJson = "{\"apiKey\":\"k-left\",\"pool\":{\"size\":10}}";
+            String rightJson = "{\"apiKey\":\"k-right\",\"pool\":{\"size\":10}}";
+            InfrastructureConfigDiffVO.KeyDiffVO jsonDiff =
+                    ConfigDiffEngine.diffKeys("JSON", leftJson, "JSON", rightJson);
+            org.junit.jupiter.api.Assertions.assertNotNull(jsonDiff);
+            assertEquals(1, jsonDiff.getSameCount());
+            assertEquals(1, jsonDiff.getChanged().size());
+            assertEquals("apiKey", jsonDiff.getChanged().get(0).getKey());
+            assertEquals(ConfigSecretMasker.MASK, jsonDiff.getChanged().get(0).getLeftValue());
+            assertEquals(ConfigSecretMasker.MASK, jsonDiff.getChanged().get(0).getRightValue());
+            assertTrue(jsonDiff.getChanged().get(0).isValueDiffMasked());
         }
     }
 

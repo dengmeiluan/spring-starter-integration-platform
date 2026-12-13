@@ -72,6 +72,22 @@ public interface InfrastructureConnectionSnapshotMapper {
                     @Param("connectionId") String connectionId);
 
     /**
+     * 有界连接→资源反查（SQL 下推 {@code LIMIT #{limit}}），避免单连接 4 万行全量物化进 JVM。
+     */
+    List<InfrastructureConnectionResourceLocationProjection>
+            selectResourceLocationsByConnectionIdLimited(
+                    @Param("catalogOrigin") String catalogOrigin,
+                    @Param("connectionId") String connectionId,
+                    @Param("limit") int limit);
+
+    /**
+     * 连接关联资源快速去重计数（跳过逻辑组表 JOIN 与排序），供有界分页返回精确总数。
+     */
+    long countDistinctResourcesByConnectionId(
+            @Param("catalogOrigin") String catalogOrigin,
+            @Param("connectionId") String connectionId);
+
+    /**
      * 2026-11-22 波14 P0-2 连接→配置坐标反查：PUBLISHED 快照内该连接全部记录行
      * 的来源配置坐标强类型列（namespace/group/dataId）——「这条连接的定义文件」。
      * 坐标可能部分为 null（连接无配置坐标来源），由服务层过滤空 dataId 行。

@@ -1,5 +1,6 @@
 .infrastructure-drawer .ant-drawer-body {
   padding: 16px 24px 10px;
+  scrollbar-gutter: stable;
 }
 
 /* 坐标台（2026-11-13）：抽屉头 = 身份块。标题在左（等宽连接名 + 徽标行），关闭钮在右——
@@ -19,8 +20,8 @@
 }
 
 .infrastructure-drawer .ant-drawer-content {
-  background: var(--qh-panel-bg);
-  backdrop-filter: blur(8px);
+  background: var(--infra-panel-bg);
+  border-left: 1px solid var(--infra-border);
 }
 
 .infrastructure-drawer .ant-drawer-header,
@@ -152,84 +153,8 @@
   color: var(--qh-text);
 }
 
-/* 扁平语言 v2（2026-11-17）：键值栅格从「描边框」改为「底色差 + 留白」——
-   容器描边归零（审计 R1：卡片零边框，深度只靠 画布→表面→发丝 三层底色差），
-   逐格行线/列线一并归零（审计维度 4 分组 B 点名的 detail-drawer.css:166）。
-   结构由 dt 的 muted-bg 标签槽 + 8px/10px 单元格内边距承担；
-   border-radius + overflow:hidden 保留，让标签槽的四个外角跟容器一起收圆。 */
-.infrastructure-detail-grid,
-.infrastructure-detail-list {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--infra-radius-lg);
-}
-
-.infrastructure-detail-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.infrastructure-detail-grid > div,
-.infrastructure-detail-list > div {
-  display: grid;
-  min-width: 0;
-  border-bottom: 0;
-}
-
-.infrastructure-detail-grid > div {
-  grid-template-columns: 88px minmax(0, 1fr);
-}
-
-.infrastructure-detail-grid > div:nth-last-child(-n + 2),
-.infrastructure-detail-list > div:last-child {
-  border-bottom: 0;
-}
-
-/* 两列栅格的中间竖线也归零：行线都撤了之后，孤零零一条竖线会把标签槽切成两半，
-   读成「半个表格」。两列的分组由 8px 列间距语境（dt 底色槽左右各 10px 内边距）
-   与内容对位表达。 */
-.infrastructure-detail-grid > div:nth-child(odd) {
-  border-right: 0;
-}
-
-.infrastructure-detail-list > div {
-  grid-template-columns: 160px minmax(0, 1fr);
-}
-
-.infrastructure-detail-grid dt,
-.infrastructure-detail-grid dd,
-.infrastructure-detail-list dt,
-.infrastructure-detail-list dd {
-  min-width: 0;
-  margin: 0;
-  padding: 8px 10px;
-  overflow-wrap: anywhere;
-}
-
-/* 键灰值亮（2026-11-19，对标 ES 控制台 SettingsGrid 键/值两档范式）：此前 dt 与 dd
-   同为 --qh-text 主色，键只靠 muted-bg 底槽区分，一屏 kv「一片灰」（用户实报：扁平化
-   不代表没有高亮区分）。键降为次色（与 infra-panel-kv 标签、资源定位页元信息 kv 同源），
-   值维持主色并加 500 轻强调——扫读时值先跳出来、键只作定位。扁平 v2 纪律：不做
-   ES 的右对齐大改，只在灰阶与字重里做区分。 */
-.infrastructure-detail-grid dt,
-.infrastructure-detail-list dt {
-  color: var(--qh-text-secondary);
-  background: var(--qh-muted-bg);
-}
-
-.infrastructure-detail-grid dd,
-.infrastructure-detail-list dd {
-  color: var(--qh-text);
-  font-weight: 500;
-  /* 数字值（计数/耗时/TTL）等宽对齐（2026-11-20，对齐 .infra-panel-cell 判例）：比例数字 1 比 4 窄，轮询刷新会横向跳字 */
-  font-variant-numeric: tabular-nums;
-}
-
-/* kv 值里的机器值（Nacos 坐标/实例名/host:port/账号）走等宽——它们是可复制、可逐字符
-   核对的标识而非散文（与 infra-detail-kv code 同源；<code> 由 renderSafeDetailValue
-   的 mono 参数按行注入，人读标签如「配置格式」不包）。 */
+/* 2026-12-08：连接抽屉/探活抽屉详情已全面收编为 KeyValueList 横向列头表格（列头在上、数值在下，
+   零左侧 K-V 窄列），旧 `.infrastructure-detail-grid/.infrastructure-detail-list` 的 88px/160px 左栏覆写已彻底退役。 */
 .infrastructure-detail-grid code,
 .infrastructure-detail-list code {
   font-family: var(--qh-mono);
@@ -240,7 +165,7 @@
    ——与 .infra-type-tag[data-tone='number']（polish.css）同一 token，量值在 kv 里
    有了第三档（键灰 / 值亮 / 数值青）。克制边界：坐标类已走 code 等宽档不重复挂色，
    "true"/"false"/"-"等非数字串不染（判定在页面出口，宁可少标不可错标）。 */
-.connection-detail-copy .connection-detail-number {
+.infra-kv-value .connection-detail-number {
   color: var(--infra-type-number);
 }
 
@@ -586,25 +511,6 @@
     max-width: 100vw;
   }
 
-  .infrastructure-detail-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .infrastructure-detail-grid > div:nth-child(odd) {
-    border-right: 0;
-  }
-
-  .infrastructure-detail-grid > div:nth-last-child(2) {
-    /* 扁平语言 v2（2026-11-17）：单列降级后这条补线没有意义了——逐格行线已整体
-       归零（审计维度 4 分组 B 点名的 detail-drawer.css:533），格子靠 dt 标签槽
-       底色与 8px 内边距分组。 */
-    border-bottom: 0;
-  }
-
-  .infrastructure-detail-list > div {
-    grid-template-columns: 120px minmax(0, 1fr);
-  }
-
   .infrastructure-secret-row {
     align-items: stretch;
     flex-direction: column;
@@ -614,7 +520,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
 
 /* 2.0.53 折叠头摘要：折叠区全收起时头部即带该区关键值（坐标/最近验证/资源数），
    用户不必逐个展开扫值。hint 弱化、随头文字基线对齐。 */
@@ -662,12 +567,8 @@
 }
 
 /* 2026-09-04 元信息面板（ResourceDetailPanels 渲染器）：三型 section 紧凑规格 */
-.infra-panel-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
+.infra-panel-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.infra-panel-toolbar-meta, .infra-panel-toolbar-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 /* 折叠头布局在 FoldSection（.infra-fold-summary）；这里只留分节身份装饰，
    右端 note 由内层 .infra-panel-section-head-inner 两端分布（caret 是 summary::before，
    不能再让 summary 自身 space-between，否则标题会被挤到中间）。 */
@@ -684,7 +585,6 @@
   min-width: 0;
 }
 .infra-panel-note { font-size: var(--infra-font-size-group); }
-.infra-panel-kv .ant-descriptions-item { padding-bottom: 4px; }
 /* 抽屉键值区：坐标台（2026-11-13）——不再是一块灰底圆角卡（抽屉里每段都是卡，
    整页读成表单）。改为「定义列表」：透明底、行间一道发丝、标签是 10.5px 标签板。
    扁平语言 v2（2026-11-17）：那道行间发丝也归零（审计维度 4 分组 A 点名的
@@ -695,37 +595,6 @@
   border-radius: 0;
   background: transparent;
 }
-.infra-detail-kv .ant-descriptions-view { border-radius: 0; }
-.infra-detail-kv .ant-descriptions-view table { table-layout: fixed; }
-.infra-detail-kv .ant-descriptions-item { padding: 8px 0; }
-.infra-detail-kv .ant-descriptions-row:not(:last-child) > .ant-descriptions-item {
-  border-bottom: 0;
-}
-.infra-detail-kv .ant-descriptions-item-label {
-  width: 96px;
-  color: var(--qh-text-tertiary);
-  font-size: var(--infra-font-size-group);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-.infra-detail-kv .ant-descriptions-item-content {
-  min-width: 0;
-  color: var(--qh-text);
-  font-size: var(--infra-font-size-group);
-}
-/* 键值区里的机器值（实例名/路径/坐标）走等宽——它们是可复制的标识，不是散文 */
-.infra-detail-kv .ant-descriptions-item-content code,
-.infra-detail-kv .ant-typography code {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-group);
-}
-/* 面板 KV 标签：antd 暗色默认白 45%（小字 AA 边缘）——统一自研 secondary，亮暗同源 */
-.infra-panel-kv .ant-descriptions-item-label { color: var(--qh-text-secondary); }
-/* 面板 KV 值数字等宽（波9 B1）：概览里连接数/QPS/存储/超时比例大量数字竖读对比，
-   proportional 数字在同列上下抖动；tabular-nums 继承进内层 Typography 值。
-   只管数字宽度不动字体族——机器串值（endpoint/version）的 mono 走渲染器
-   纯函数按键名注入，散文值不裹 code（见 ResourceDetailPanels machineValueKeyOf）。 */
-.infra-panel-kv .ant-descriptions-item-content { font-variant-numeric: tabular-nums; }
 .infra-panel-hint-icon { margin-left: 4px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
 .infra-panel-cell { font-variant-numeric: tabular-nums; }
 /* 第二十六轮：面板值/单元格点击复制（八面通用，onCopy 页面注入） */
@@ -761,6 +630,13 @@
 }
 .infra-drawer-resize-handle:hover {
   background: var(--qh-border);
+}
+html.infra-drawer-resizing .ant-drawer-content-wrapper {
+  transition: none !important;
+  will-change: width;
+}
+html.infra-drawer-resizing * {
+  user-select: none !important;
 }
 
 /* 第三十九轮（2026-09-06）：窄视口溢出防护——storage 记忆宽可能大于当前视口
@@ -830,37 +706,6 @@
   opacity: 0.2;
 }
 
-/* 第四十三轮（2026-09-07）：抽屉内表格质感统一层——用户反馈「弹窗里的表格
-   简陋」，面板子表/字段表/索引表/扫描状态表对齐主表格规格：表头滚动吸附
-   （实底防透行）+ 行 hover 反馈。颜色全走 token，亮/暗主题自动适配；前缀用两抽屉
-   自身 className（Drawer portal 到 body 时页域前缀不可靠）。
-   注：本轮的「+ 斑马纹」已被 2026-11-13 坐标台与扁平语言 v2 两轮先后推翻
-   （见下一条注释），这里只保留仍然成立的「吸附表头 + hover」。 */
-/* 抽屉内表格与主表同一套皮肤：表头透明 + sticky 时不透明底。
-   扁平语言 v2（2026-11-17）：行间那条「1px 刻度线」是 inset 阴影画的（审计维度 1
-   点名的 detail-drawer.css:763），已归零——抽屉里两列数据被切成色带是最难看的形态，
-   所以这里连斑马也不铺（全局斑马已在本轮撤掉，分隔交给单元格纵向留白）。 */
-.infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th,
-.infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--qh-table-fixed-bg);
-  border-bottom: 1px solid var(--qh-border-secondary);
-}
-.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td,
-.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td {
-  background: transparent;
-}
-.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr > td,
-.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr > td {
-  box-shadow: none;
-}
-.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td,
-.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td {
-  background: var(--qh-row-hover-bg);
-}
-
 /* 第四十四轮（2026-09-07 可视化轴第三批）：存储分布占比条——数据/索引双色
    堆叠（数据=品牌青、索引=琥珀可关注语义），底槽用斑马色收容量；图例色点
    与段同色，值用服务端格式化原文。 */
@@ -921,31 +766,15 @@ th[data-panel-resizable]:hover::after {
   background: var(--qh-warning);
 }
 
-/* 第四十六轮（2026-09-07 美感微动效）：可视化元素出现的轻过渡——180ms 淡入。
-   条形/占比段的 width 过渡 2026-11-20 W21 删除（布局属性过渡是抖动放大器，
-   「禁 animate 布局属性」立法清存量；数据刷新宽度即跳变）；reduced-motion
-   用户全部禁用（前庭友好，AA 纪律）。 */
-.infra-panel-bar-cell,
-.infra-panel-sparkline,
-.infra-storage-split {
-  animation: infra-fade-in 0.18s ease-out;
-}
-@keyframes infra-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+/* 2026-12-07：移除可视化元素 opacity:0→1 淡入闪屏（轮询/切换时频繁闪烁）；保留 reduced-motion 兜底。 */
 @media (prefers-reduced-motion: reduce) {
   .infra-panel-bar,
   .infra-storage-split-data,
-  .infra-storage-split-index,
-  .infra-panel-bar-cell,
-  .infra-panel-sparkline,
-  .infra-storage-split {
+  .infra-storage-split-index {
     transition: none;
     animation: none;
   }
 }
-
 
 /* 2026-11-24（用户生产截图）：宿主全局 `code` 样式（白底 + 黑色 dashed 边框）穿透进
    抽屉，把坐标等宽值画成一块块白砖。本仓 code 的语义只有「等宽标识」，在抽屉/面板
@@ -955,10 +784,96 @@ th[data-panel-resizable]:hover::after {
 .infrastructure-detail-grid code,
 .infra-detail-kv code,
 .infra-panel-kv code,
-.infra-panel-section code {
+.infra-panel-section code,
+.infra-hosting-card code {
   background: transparent !important;
   border: 0 !important;
   padding: 0 !important;
   color: inherit;
   font-family: var(--qh-mono);
 }
+
+/* ── 2026-12-08 抽屉粘顶多环境上下文带 + 抽屉内钻取面包屑 + 承载连接速览 + KPI 指标带 + 云实时联动工作台 ── */
+.infra-drawer-sticky-ctx { position: sticky; top: -16px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; margin: -16px -16px 12px; background: var(--infra-panel-bg); border: 0; border-bottom: 1px solid var(--infra-border); border-left: 3px solid transparent; border-radius: 0; }
+.infra-drawer-sticky-ctx.is-env-prod { border-left-color: var(--infra-error); background: color-mix(in srgb, var(--infra-error-bg) 55%, var(--infra-panel-bg)); }
+.infra-drawer-sticky-ctx.is-env-uat { border-left-color: var(--infra-warning); }
+.infra-drawer-sticky-ctx.is-env-qa { border-left-color: var(--infra-primary); }
+.infra-drawer-breadcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--infra-border); }
+.infra-drawer-crumb-list { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; font-size: var(--infra-font-size-group); }
+.infra-drawer-crumb-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 240px; }
+.infra-drawer-crumb-item.is-current { font-weight: 600; color: var(--infra-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-drawer-crumb-btn { border: 0; background: transparent; padding: 2px 4px; border-radius: var(--infra-radius-sm); color: var(--infra-primary); font-size: var(--infra-font-size-group); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-drawer-crumb-btn:hover { background: var(--infra-primary-bg); }
+.infra-drawer-crumb-sep { color: var(--infra-text-tertiary); }
+.infra-drawer-env-ribbon { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.infra-drawer-env-controls, .infra-drawer-instance-ribbon { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.infra-drawer-env-caption { font-size: var(--infra-font-size-tag); font-weight: 500; color: var(--infra-text-tertiary); white-space: nowrap; }
+.infra-drawer-env-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-pill); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-group); font-weight: 500; cursor: pointer; transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback), background var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-drawer-env-pill.is-static { cursor: default; }
+.infra-drawer-env-pill:not(.is-static):hover { border-color: var(--infra-border-secondary); color: var(--infra-text); }
+.infra-drawer-env-pill.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); font-weight: 600; }
+.infra-drawer-env-pill.is-prod.is-active, .infra-drawer-env-pill.is-env-prod.is-active { border-color: var(--infra-error); background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-drawer-env-pill.is-env-uat.is-active { border-color: var(--infra-warning); background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-drawer-env-pill.is-env-qa.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-drawer-env-pill.is-env-dev.is-active { border-color: var(--infra-border-secondary); background: var(--infra-muted-bg); color: var(--infra-text); }
+.infra-drawer-env-count { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-tag); font-variant-numeric: tabular-nums; color: var(--infra-text-tertiary); }
+.infra-drawer-env-pill.is-active .infra-drawer-env-count { color: inherit; }
+.infra-drawer-env-shield { padding: 0 4px; border-radius: var(--infra-radius-sm); background: var(--infra-error-bg); color: var(--infra-error); font-size: var(--infra-font-size-tag); font-weight: 600; }
+.infra-drawer-active-scope { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; font-size: var(--infra-font-size-group); }
+.infra-drawer-scope-caption { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); white-space: nowrap; }
+.infra-drawer-scope-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: var(--infra-radius-md); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-tag); font-weight: 600; white-space: nowrap; }
+.infra-drawer-scope-badge.is-env-prod { background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-drawer-scope-badge.is-env-uat { background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-drawer-scope-badge.is-env-qa { background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-drawer-scope-instance { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); color: var(--infra-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+.infra-resource-env-tag--clickable { cursor: pointer; }
+.infra-resource-env-tag--clickable.is-active { outline: 2px solid var(--infra-primary); outline-offset: 1px; }
+.infra-hosting-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); background: var(--infra-muted-bg); }
+.infra-hosting-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.infra-hosting-card-title { font-size: var(--infra-font-size-muted); font-weight: 600; color: var(--infra-text); }
+.infra-panel-kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 0; margin-bottom: 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); overflow: hidden; background: var(--infra-muted-bg); }
+.infra-panel-kpi-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; border-right: 1px solid var(--infra-border); }
+.infra-panel-kpi-item:last-child { border-right: 0; }
+.infra-panel-kpi-label { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.infra-panel-kpi-value { font-size: var(--infra-font-size-strong); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--infra-text); line-height: 1.35; }
+.infra-panel-kpi-item.is-ok .infra-panel-kpi-value { color: var(--infra-success); }
+.infra-panel-kpi-item.is-warn .infra-panel-kpi-value { color: var(--infra-warning); }
+.infra-panel-kpi-item.is-err .infra-panel-kpi-value { color: var(--infra-error); }
+.infra-panel-kv-attr-label { color: var(--infra-text-secondary); font-weight: 500; }
+.infra-hkv-bands { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.infra-panel-kv-copy { flex: 0 0 auto; }
+@media (hover: hover) and (pointer: fine) {
+  .infra-panel-kv-copy { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
+  .console-table-row:hover .infra-panel-kv-copy, .console-table-row:focus-within .infra-panel-kv-copy { opacity: 1; }
+}
+.infra-cloud-head-count { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--infra-radius-pill); background: var(--infra-primary-bg); color: var(--infra-primary); font-size: var(--infra-font-size-tag); font-variant-numeric: tabular-nums; }
+.infra-cloud-head-count strong { font-weight: 600; }
+.infra-cloud-instance-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.infra-cloud-instance-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.infra-cloud-instance-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); background: var(--infra-panel-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-group); cursor: pointer; transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback), background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-cloud-instance-pill:hover { border-color: var(--infra-border-secondary); color: var(--infra-text); }
+.infra-cloud-instance-pill.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); font-weight: 600; }
+.infra-env-mini { padding: 0 4px; border-radius: var(--infra-radius-sm); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-family: var(--infra-font-mono); font-size: var(--infra-font-size-tag); font-weight: 600; }
+.infra-env-mini.is-prod { background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-env-mini.is-uat { background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-env-mini.is-qa { background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-cloud-instance-name { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); }
+.infra-cloud-instance-provider { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); }
+.infra-cloud-kpi-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.infra-cloud-kpi-item { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-md); background: var(--infra-muted-bg); }
+.infra-cloud-kpi-label { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); }
+.infra-cloud-kpi-value { display: inline-flex; align-items: center; gap: 4px; font-size: var(--infra-font-size-strong); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--infra-text); }
+.infra-cloud-kpi-item.is-ok .infra-cloud-kpi-value { color: var(--infra-success); }
+.infra-cloud-kpi-item.is-warn .infra-cloud-kpi-value { color: var(--infra-warning); }
+.infra-cloud-kpi-item.is-err .infra-cloud-kpi-value { color: var(--infra-error); }
+.infra-cloud-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.infra-lag-zero { display: inline-flex; align-items: center; gap: 4px; color: var(--infra-success); font-size: var(--infra-font-size-group); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.infra-lag-meter { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 68px; font-variant-numeric: tabular-nums; }
+.infra-lag-num { font-weight: 600; font-size: var(--infra-font-size-group); line-height: 1.2; }
+.infra-lag-meter.is-warn .infra-lag-num { color: var(--infra-warning); }
+.infra-lag-meter.is-err .infra-lag-num { color: var(--infra-error); }
+.infra-lag-bar { display: block; width: 64px; height: 4px; border-radius: var(--infra-radius-pill); background: var(--infra-fill); overflow: hidden; }
+.infra-lag-fill { display: block; height: 100%; border-radius: var(--infra-radius-pill); background: var(--infra-warning); }
+.infra-lag-meter.is-err .infra-lag-fill { background: var(--infra-error); }
+.infra-live-link-btn { border: 0; background: transparent; padding: 0; color: var(--infra-primary); font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.infra-live-filter-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 6px 10px; border: 1px solid var(--infra-primary); border-radius: var(--infra-radius-md); background: var(--infra-primary-bg); color: var(--infra-primary); font-size: var(--infra-font-size-group); }

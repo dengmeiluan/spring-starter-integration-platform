@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.cloud;
 
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class InfrastructureCloudTopicLocator {
 
-    static final long DEADLINE_MS = 2200L;
+    static final long DEADLINE_MS = 1750L;
     private static final long INSTANCE_TTL_MS = 300_000L;
     private static final long HIT_TTL_MS = 120_000L;
     private static final long MISS_TTL_MS = 30_000L;
@@ -132,35 +133,47 @@ public class InfrastructureCloudTopicLocator {
             return cached.toMap();
         }
         long started = System.currentTimeMillis();
-        long deadline = started + DEADLINE_MS;
+        long deadline = Math.min(started + DEADLINE_MS, InfrastructureCancelContext.deadlineMillis());
         int scanned = 0;
         boolean timedOut = false;
         String env = environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT);
         for (String[] target : targets(preferredRegion)) {
+            InfrastructureCancelContext.checkCancelled();
             final String provider = target[0];
             final String region = target[1];
             for (String product : products(provider, productFamily)) {
+                InfrastructureCancelContext.checkCancelled();
                 List<String> instances = environmentScoped(cloud, provider, region, product, env, deadline);
                 List<Future<Map<String, Object>>> futures = new ArrayList<Future<Map<String, Object>>>();
                 for (final String instanceId : instances) {
-                    futures.add(pool.submit(() -> tryOne(cloud, provider, region, product, instanceId, name, operation)));
+                    futures.add(pool.submit(InfrastructureCancelContext.wrapCallable(
+                            () -> tryOne(cloud, provider, region, product, instanceId, name, operation))));
                 }
-                for (Future<Map<String, Object>> future : futures) {
-                    long remaining = deadline - System.currentTimeMillis();
-                    if (remaining <= 0) {
-                        timedOut = true;
-                        break;
-                    }
-                    scanned++;
-                    try {
-                        Map<String, Object> hit = future.get(remaining, TimeUnit.MILLISECONDS);
-                        if (hit != null) {
-                            Map<String, Object> result = success(hit, provider, region, product, name, scanned, started);
-                            hitCache.put(cacheKey, new Hit(result, System.currentTimeMillis() + HIT_TTL_MS));
-                            return result;
+                try {
+                    for (Future<Map<String, Object>> future : futures) {
+                        InfrastructureCancelContext.checkCancelled();
+                        long remaining = deadline - System.currentTimeMillis();
+                        if (remaining <= 0) {
+                            timedOut = true;
+                            break;
                         }
-                    } catch (Exception ignored) {
-                        // 单个实例超时/报错不致命：继续下一个
+                        scanned++;
+                        try {
+                            Map<String, Object> hit = future.get(remaining, TimeUnit.MILLISECONDS);
+                            if (hit != null) {
+                                Map<String, Object> result = success(hit, provider, region, product, name, scanned, started);
+                                hitCache.put(cacheKey, new Hit(result, System.currentTimeMillis() + HIT_TTL_MS));
+                                return result;
+                            }
+                        } catch (Exception ignored) {
+                            // 单个实例超时/报错不致命：继续下一个
+                        }
+                    }
+                } finally {
+                    for (Future<Map<String, Object>> future : futures) {
+                        if (!future.isDone()) {
+                            future.cancel(true);
+                        }
                     }
                 }
                 if (timedOut) {

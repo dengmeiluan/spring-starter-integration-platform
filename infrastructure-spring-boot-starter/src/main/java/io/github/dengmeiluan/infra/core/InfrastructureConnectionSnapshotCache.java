@@ -293,6 +293,76 @@ public class InfrastructureConnectionSnapshotCache {
         snapshots.clear();
     }
 
+    /**
+     * 轻量内存态连接快照摘要（供 SSE 首帧 snapshot 使用，零 DB 查询、永不阻塞）。
+     * 仅返回聚合计数与快照元信息，绝不含凭据或端点明细。
+     */
+    public Map<String, Object> cachedSummary() {
+        CachedSnapshot best = pickLargestCachedSnapshot(snapshots);
+        boolean staleFallback = false;
+        if (best == null) {
+            best = pickLargestCachedSnapshot(staleBackups);
+            staleFallback = best != null;
+        }
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        if (best == null || best.getList() == null) {
+            summary.put("available", Boolean.FALSE);
+            return summary;
+        }
+        InfrastructureConnectionListVO list = best.getList();
+        List<InfrastructureConnectionVO> records = list.getRecords() == null
+                ? Collections.<InfrastructureConnectionVO>emptyList()
+                : list.getRecords();
+        int reachable = 0;
+        int unreachable = 0;
+        int notVerified = 0;
+        for (InfrastructureConnectionVO record : records) {
+            if (record == null) {
+                continue;
+            }
+            String status = record.getConnectivityStatus();
+            if ("REACHABLE".equals(status)) {
+                reachable++;
+            } else if ("UNREACHABLE".equals(status)) {
+                unreachable++;
+            } else {
+                notVerified++;
+            }
+        }
+        summary.put("available", Boolean.TRUE);
+        summary.put("staleFallback", Boolean.valueOf(staleFallback));
+        summary.put("snapshotVersion", list.getSnapshotVersion());
+        summary.put("total", Integer.valueOf(records.size()));
+        summary.put("reachable", Integer.valueOf(reachable));
+        summary.put("unreachable", Integer.valueOf(unreachable));
+        summary.put("notVerified", Integer.valueOf(notVerified));
+        if (list.getLastAttemptAt() != null) {
+            summary.put("lastAttemptAt", list.getLastAttemptAt().toString());
+        }
+        if (list.getLastSuccessfulRefreshAt() != null) {
+            summary.put("lastSuccessfulRefreshAt", list.getLastSuccessfulRefreshAt().toString());
+        }
+        return summary;
+    }
+
+    private static CachedSnapshot pickLargestCachedSnapshot(
+            ConcurrentHashMap<DiscoveryKey, CachedSnapshot> source) {
+        CachedSnapshot best = null;
+        int bestSize = -1;
+        for (CachedSnapshot candidate : source.values()) {
+            if (candidate == null || candidate.getList() == null) {
+                continue;
+            }
+            int size = candidate.getList().getRecords() == null
+                    ? 0 : candidate.getList().getRecords().size();
+            if (size > bestSize) {
+                best = candidate;
+                bestSize = size;
+            }
+        }
+        return best;
+    }
+
     static final class DiscoveryKey {
         private final List<String> regions;
         private final List<String> instances;

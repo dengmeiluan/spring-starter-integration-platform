@@ -55,12 +55,13 @@ test('SplitterHandle 语义壳：separator + 纵向 + 可聚焦 + 值域 + 事�
   assert.match(source, /data-testid=\{testId\}/, 'diff 双栏的测试锚需透传');
 });
 
-test('11 处宿主全部使用 SplitterHandle 且保留各自几何类', () => {
+test('剩余分栏宿主全部使用 SplitterHandle 且保留各自几何类', () => {
+  // 2026-12-08：MCP 接入页重构为顶部单行水平工作台栏、平台链接页重构为全宽横向 ConsoleTable、
+  // 服务配置页（ConfigCenterPage）彻底拆除左侧 240px 双侧栏改全宽单列，
+  // mcp-rail-handle、platform-links-group-handle 与 cc-rail-handle 均随纵向死栏退役。
   const hosts: Array<[string, string[]]> = [
-    ['pages/ConfigCenterPage.tsx', ['cc-rail-handle']],
-    ['pages/McpAccessPage.tsx', ['mcp-rail-handle', 'mcp-inspector-handle']],
+    ['pages/McpAccessPage.tsx', ['mcp-inspector-handle']],
     ['pages/SourcesPage.tsx', ['sources-rail-handle']],
-    ['pages/PlatformLinksPage.tsx', ['platform-links-group-handle']],
     ['features/config-center/ConfigDiffDrawer.tsx', ['cc-diff-split-handle']],
     ['features/config-center/ConfigEditDrawer.tsx', ['cc-diff-split-handle']],
   ];
@@ -74,5 +75,7 @@ test('11 处宿主全部使用 SplitterHandle 且保留各自几何类', () => {
       assert.ok(source.includes(`className="${cls}"`), `${file}：几何类 ${cls} 丢失`);
     }
   }
-  assert.ok(total >= 11, `SplitterHandle 使用点只有 ${total}（迁移时应为 11）`);
+  const configCenterSource = stripComments(readFileSync(new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url), 'utf8'));
+  assert.doesNotMatch(configCenterSource, /cc-rail-handle|<SplitterHandle/, 'ConfigCenterPage 已拆除左侧双侧栏，不应再使用 cc-rail-handle / SplitterHandle');
+  assert.ok(total >= 6, `SplitterHandle 使用点只有 ${total}（服务配置左栏与 MCP 冗余分栏退役后应 ≥ 6）`);
 });

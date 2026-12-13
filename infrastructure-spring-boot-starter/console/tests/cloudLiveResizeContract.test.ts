@@ -24,19 +24,21 @@ test('实时卡接入统一表格组件（列宽/让位/键盘/记忆一处提�
     'createHeaderResizeCell(',
     'beginTableColumnResize(',
     'beginHeaderDragResize(',
-    'yieldedPanelWidths(',
+    'event.shiftKey ? 24 : 8',
   ]) {
     assert.ok(kit.includes(needle), `ConsoleTable 缺 ${needle}`);
   }
   assert.ok(kit.includes("'data-resizable': widthKey"), 'th 未挂 data-resizable（拖拽列序锚）');
-  assert.match(source, /useColumnWidths\(LIVE_COL_WIDTHS_KEY\)/, '列宽未持久化');
-  assert.match(source, /data=\{visibleRows\}[\s\S]{0,200}widths=\{widths\}/, '受控宽度未注入');
-  assert.match(source, /onWidthsChange=\{onWidthsChange\}/, '批量写入未接');
+  assert.ok(kit.includes('useColumnWidths(storageKey ??'), 'ConsoleTable 缺内置列宽持久化');
+  // 2026-12-08：LiveInfoTable 升级为按均衡列带排布的横向列头表（单行无检索/共享列宽污染），
+  // 队列 / 消费组 / 6 张子表三族多行表均传 LIVE_COL_WIDTHS_KEY 持久化列宽。
+  const storageUses = source.match(/storageKey=\{LIVE_COL_WIDTHS_KEY\}/g) ?? [];
+  assert.equal(storageUses.length, 3, `实时卡三族多行表（队列/消费组/子表）均应传 LIVE_COL_WIDTHS_KEY 持久化列宽，实际 ${storageUses.length}`);
 });
 
-test('三族表都用统一表格组件（队列/消费组/子表）', () => {
+test('四族表都用统一表格组件（队列/消费组/子表/属性表）', () => {
   const uses = source.match(/<ConsoleTable</g) ?? [];
-  assert.equal(uses.length, 3, `队列/消费组/子表三处表格，实际 ${uses.length}`);
+  assert.equal(uses.length, 4, `队列/消费组/子表/属性表四处表格，实际 ${uses.length}`);
   assert.doesNotMatch(source, /<Table\b/, '仍有裸 antd Table（未收编）');
 });
 
@@ -58,38 +60,35 @@ test('全部 LiveChildTable 调用都带分区键', () => {
   assert.ok(source.includes("sectionKey={isGroup ? 'groupTopics' : 'topicLag'}"), 'Topic 堆积/订阅 Topic 未传分区键');
 });
 
-test('子表/组列表/队列列表共用同一筛选分页钩子（2026-12-02 单源）', () => {
+test('子表/组列表/队列列表共用同一筛选分页钩子（2026-12-07 ConsoleTable 单源）', () => {
   // 操作 bug：6 张子表共用父组件一份 childPage——翻「订阅 Group」其余表跟着跳页。
-  // 现每张表由 useLocalTableFilter 自持页码/检索词；组列表与队列列表同享（几百行可定位）。
+  // 2026-12-07 表格统一：三族表均由 ConsoleTable 内置 useTableSearch + 自持 ownPage 承载独立筛选与分页。
   assert.doesNotMatch(source, /const \[childPage, setChildPage\]/, '父组件仍持有共享 childPage 状态');
   assert.doesNotMatch(source, /setChildPage\(/, '仍有共享页码写入');
-  assert.match(source, /import \{ useLocalTableFilter \} from '\.\.\/features\/table-align\/useLocalTableFilter'/, '未引入共享筛选分页钩子');
-  const hookUses = source.match(/useLocalTableFilter\(/g) ?? [];
-  assert.equal(hookUses.length, 3, `子表/组列表/队列列表三处应共用钩子，实际 ${hookUses.length}`);
   assert.match(source, /function LiveGroupList\(/, '组列表未独立成组件');
   assert.match(source, /function LiveQueueList\(/, '队列表未独立成组件');
-  assert.match(source, /data=\{visibleRows\}/, '筛选后行未注入表格');
-  assert.match(source, /data=\{filter\.visibleRows\}/, '组/队列列表筛选后行未注入表格');
-  for (const label of ['在消费组列表里检索', '在队列列表里检索']) {
-    assert.ok(source.includes(label), `缺检索框 ${label}`);
-  }
-  // 钩子本体：单一实现（过滤 + 回第 1 页 + 钳制页码）
-  const hook = stripComments(readFileSync(
-    new URL('../src/features/table-align/useLocalTableFilter.ts', import.meta.url), 'utf8',
+  const searchAutoUses = source.match(/search="auto"/g) ?? [];
+  assert.equal(searchAutoUses.length, 3, `子表/组列表/队列列表三族多行表均应启用 search="auto"，实际 ${searchAutoUses.length}`);
+  const paginationUses = source.match(/pagination=\{\{\s*pageSize:\s*CHILD_PAGE_SIZE\s*\}\}/g) ?? [];
+  assert.equal(paginationUses.length, 3, `子表/组列表/队列列表三处均应独立分页，实际 ${paginationUses.length}`);
+  const findTextUses = source.match(/findTextOf=\{\(row\)/g) ?? [];
+  assert.equal(findTextUses.length, 3, `三族多行表均应提供 findTextOf 检索取值器，实际 ${findTextUses.length}`);
+  // 单源实现在 ConsoleTable + useTableSearch：过滤 + 检索词变化回第 1 页 + 钳制页码
+  assert.ok(kit.includes('useTableSearch<Row>('), 'ConsoleTable 未接入 useTableSearch');
+  assert.ok(kit.includes('setOwnPage(1);'), '筛选后未回第 1 页');
+  assert.ok(kit.includes('Math.min(pageNum, pageCount)'), '页码未钳制（数据变少会越界）');
+  const searchHook = stripComments(readFileSync(
+    new URL('../src/components/table/useTableSearch.ts', import.meta.url), 'utf8',
   )).replace(/\r\n/g, '\n');
-  assert.match(hook, /export function useLocalTableFilter</, '钩子定义缺失');
-  assert.match(hook, /setRawPage\(1\);/, '筛选后未回第 1 页');
-  assert.match(hook, /Math\.min\(rawPage, pageCount\)/, '页码未钳制（数据变少会越界）');
-  assert.match(hook, /toLowerCase\(\)\.includes\(lowerNeedle\)/, '过滤语义缺失');
+  assert.match(searchHook, /export function normalizeTableMatch\(/, '单源匹配函数缺失');
+  assert.match(searchHook, /base\.includes\(q\)/, '过滤语义缺失');
 });
 
 test('ConsoleTable 键列取值兜底（2026-12-01 实测：消费组名列整列空白）', () => {
   // 调用方只声明 key（无 dataIndex、无 render）时，rc-table 取不到值 → td 空。
   // 契约：key 即数据键；显式 render 优先，不被兜底覆盖。
-  // 2026-12-02：dataIndex 改经 columnDataIndexOf 读取（联合类型 ColumnGroupType
-  // 没有该字段，直接访问过不了 tsc）；契约本身不变。
-  assert.ok(kit.includes('const resolvedDataIndex = columnDataIndexOf(column) ?? column.key;'), 'ConsoleTable 缺 key→dataIndex 兜底');
-  assert.ok(kit.includes('const columnDataIndexOf = (column: unknown): unknown =>'), '缺分组列安全的 dataIndex 读取器');
+  assert.ok(kit.includes('dataIndex: column.dataIndex ?? column.key,'), 'ConsoleTable 缺 key→dataIndex 兜底');
+  assert.ok(kit.includes('const dataKeyOf = <Row,>(column: ConsoleTableColumn<Row>): string =>'), '缺安全的 dataIndex 读取器');
   assert.ok(kit.includes('column.render === undefined'), '兜底 render 必须先判显式 render（不得覆盖调用方渲染）');
 });
 

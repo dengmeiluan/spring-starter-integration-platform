@@ -1,6 +1,11 @@
-import { Drawer, Input, Typography, type InputRef } from 'antd';
+import { Typography, type InputRef } from 'antd';
 import { EmptyState } from './EmptyState';
-import React, { useEffect, useMemo, useState } from 'react';
+import { ConsoleDrawer } from './ConsoleDrawer';
+import { SearchInput } from './SearchInput';
+import { paletteScore } from '../utils/paletteScore';
+import { usePageHotkeys } from '../hooks/usePageHotkeys';
+import { PaletteExpandButton, PALETTE_LIST_MAX_COLLAPSED, PALETTE_LIST_MAX_EXPANDED } from './console/PaletteExpandButton';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   listRecentObjects,
@@ -282,18 +287,10 @@ export function CommandPalette(props: CommandPaletteProps) {
   });
 
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       placement="top"
-      /* 2026-11-20 W-P2#2：height 数值实际被 connections.css 的浮卡化规则
-         （.ant-drawer-content-wrapper:has(> .command-palette-drawer) 的
-         height:auto!important + max-height:min(480px,…)）压制成死值——面板高度
-         由内容自适应、封顶在 max-height。结果多只能小窗滚的真实约束在那行
-         max-height（480 上限），而 CSS 文件不在本组件所有权内；这里经 styles.wrapper
-         的**内联** max-height 覆盖它（内联样式胜过类选择器的非 important 属性），
-         放宽到 min(70vh, 560px, 100vh-128px)：结果多时面板可撑更高，小视口仍收口、
-         不吞全屏（top 偏移 64px + 底缘余量由 100vh-128px 兜住）。height 字符串仅作
-         :has() 兜底场景（老浏览器浮卡 CSS 失效）时的一致回退，与钳制上限同构。 */
+      resizable={false}
       height="min(70vh, 560px)"
       open={props.open}
       onClose={close}
@@ -315,16 +312,18 @@ export function CommandPalette(props: CommandPaletteProps) {
       {/* 审计#7：kbd 底栏曾与结果同层滚动——二级态（最长分支）里 Esc 退回提示
           恰恰最需要常驻却被滚走。scroll 层包住输入/提示/结果，footer 固定面板底 */}
       <div className="command-palette-scroll">
-      <Input
-        ref={inputRef}
-        aria-label="命令面板搜索"
+      <SearchInput
+        inputRef={inputRef}
+        ariaLabel="命令面板搜索"
         placeholder={props.placeholder ?? '搜索连接 / 平台链接，或输入条件值（~ 容错 · * 通配 · 空格 AND）'}
         value={keyword}
-        onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-          setKeyword(event.target.value);
+        size="middle"
+        width="100%"
+        marginBottom={0}
+        onChange={(next) => {
+          setKeyword(next);
           setSelected(null);
         }}
-        allowClear
       />
       <div className="command-palette-hints" aria-label="搜索语法提示">
         {(props.syntaxHints ?? PALETTE_SYNTAX_HINTS).map((hint) => (
@@ -496,6 +495,210 @@ export function CommandPalette(props: CommandPaletteProps) {
         <span><kbd>Esc</kbd> {state === 'secondary' ? '返回结果' : '关闭'}</span>
       </div>
       </div>
-    </Drawer>
+    </ConsoleDrawer>
+  );
+}
+
+/**
+ * 快速动作 / 条目跳转面板（2026-12-07 收编 PageQuickPalette + ConfigCenterPage 内联面板）。
+ * 与 CommandPalette 共用同一顶部浮卡外壳（ConsoleDrawer + SearchInput + EmptyState +
+ * 键盘 ↑↓/↵/Esc + kbd 底栏），不再有「两套命令面板（Modal vs 顶抽屉）」的割裂。
+ */
+export type QuickAction = {
+  id: string;
+  label: string;
+  hint?: string;
+  /** 可选徽标（如配置中心条目上的格式/分组标识）。 */
+  badge?: string;
+  /** 可选额外语料（参与打分但不直接显示）。 */
+  keywords?: string[];
+  run: () => void;
+};
+
+const QUICK_NAV_ACTIONS: QuickAction[] = [
+  { id: 'nav/connections', label: '打开 连接中心', hint: 'lj zx', run: () => { window.location.hash = '#/connections'; } },
+  { id: 'nav/resource-locator', label: '打开 资源中心', hint: 'zy', run: () => { window.location.hash = '#/resource-locator'; } },
+  { id: 'nav/platform-links', label: '打开 平台链接', hint: 'pt', run: () => { window.location.hash = '#/platform-links'; } },
+  { id: 'nav/sources', label: '打开 接入与规则', hint: 'jr', run: () => { window.location.hash = '#/sources'; } },
+  { id: 'nav/config-center', label: '打开 服务配置', hint: 'fw', run: () => { window.location.hash = '#/config-center'; } },
+  { id: 'nav/mcp', label: '打开 MCP 接入', hint: 'mcp', run: () => { window.location.hash = '#/mcp'; } },
+];
+
+export interface QuickCommandPaletteProps {
+  actions: QuickAction[];
+  /** 是否附赠六页导航动作（缺省提供）。 */
+  navActions?: QuickAction[];
+  /** 受控打开（配置中心等页面带工具栏按钮触发时传）；不传则由组件自管 ⌘K 开关。 */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  emptyText?: string;
+  maxResults?: number;
+  expandTestId?: string;
+}
+
+export function QuickCommandPalette({
+  actions,
+  navActions = QUICK_NAV_ACTIONS,
+  open: openProp,
+  onOpenChange,
+  placeholder = '输入动作名，回车执行选中项',
+  ariaLabel = '快速动作搜索',
+  emptyText = '没有匹配的动作——换个更短的关键词试试',
+  maxResults = 14,
+  expandTestId = 'page-quick-palette-expand',
+}: QuickCommandPaletteProps) {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const inputRef = useRef<InputRef>(null);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp ?? internalOpen;
+  const setOpen = useCallback((next: boolean) => {
+    if (onOpenChange) onOpenChange(next);
+    else setInternalOpen(next);
+  }, [onOpenChange]);
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  usePageHotkeys('.infra-quick-palette-host', [
+    {
+      key: 'k',
+      onTrigger: () => {
+        setOpen(!open);
+        setQuery('');
+        setActiveIndex(0);
+      },
+    },
+  ]);
+
+  const all = useMemo(() => [...actions, ...navActions], [actions, navActions]);
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return all.slice(0, maxResults);
+    return all
+      .map((action) => ({
+        action,
+        score: paletteScore([action.label, action.hint, action.badge, ...(action.keywords ?? [])], needle),
+      }))
+      .filter((item) => item.score >= 0)
+      .sort((left, right) => right.score - left.score || left.action.label.localeCompare(right.action.label))
+      .map((item) => item.action)
+      .slice(0, maxResults);
+  }, [all, query, maxResults]);
+
+  const clampedIndex = matches.length ? Math.min(activeIndex, matches.length - 1) : 0;
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+    setExpanded(false);
+    setActiveIndex(0);
+  }, [setOpen]);
+
+  const runAction = useCallback((action: QuickAction) => {
+    close();
+    action.run();
+  }, [close]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (!matches.length) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveIndex((clampedIndex + 1) % matches.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveIndex((clampedIndex - 1 + matches.length) % matches.length);
+    } else if (event.key === 'Enter' && (event.target as HTMLElement | null)?.tagName === 'INPUT') {
+      event.preventDefault();
+      const target = matches[clampedIndex];
+      if (target) runAction(target);
+    }
+  };
+
+  return (
+    <>
+      <span ref={hostRef} className="infra-quick-palette-host" aria-hidden="true" style={{ display: 'none' }} />
+      <ConsoleDrawer
+        rootClassName="infra-console-layer"
+        placement="top"
+        resizable={false}
+        height="min(70vh, 560px)"
+        open={open}
+        onClose={close}
+        afterOpenChange={(opened) => {
+          if (opened) inputRef.current?.focus();
+        }}
+        className="command-palette-drawer"
+        title={null}
+        styles={{
+          body: { padding: '12px 16px' },
+          wrapper: { maxHeight: 'min(70vh, 560px, calc(100vh - 128px))' },
+        }}
+      >
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <div className="command-palette-panel-body" onKeyDown={handleKeyDown}>
+          <div className="command-palette-scroll">
+            <SearchInput
+              inputRef={inputRef}
+              ariaLabel={ariaLabel}
+              placeholder={placeholder}
+              value={query}
+              size="middle"
+              width="100%"
+              marginBottom={8}
+              onChange={(next) => {
+                setQuery(next);
+                setActiveIndex(0);
+              }}
+            />
+            <div
+              className="command-palette-section"
+              style={{ maxHeight: expanded ? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED, overflowY: 'auto' }}
+            >
+              {matches.length === 0 ? (
+                <EmptyState compact description={emptyText} />
+              ) : matches.map((action, idx) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`command-palette-item${idx === clampedIndex ? ' is-active' : ''}`}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onFocus={() => setActiveIndex(idx)}
+                  onClick={() => runAction(action)}
+                >
+                  <span>
+                    {action.badge ? <SemanticTag tone="neutral">{action.badge}</SemanticTag> : null}
+                    {action.label}
+                  </span>
+                  {action.hint ? (
+                    <Typography.Text type="secondary" className="command-palette-hint">
+                      {action.hint}
+                    </Typography.Text>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            <PaletteExpandButton
+              expanded={expanded}
+              count={matches.length}
+              onToggle={() => setExpanded((prev) => !prev)}
+              testId={expandTestId}
+              style={{ padding: '4px 10px' }}
+            />
+          </div>
+          <div className="command-palette-footer" aria-hidden="true">
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span><kbd>↵</kbd> 执行</span>
+            <span><kbd>Esc</kbd> 关闭</span>
+          </div>
+        </div>
+      </ConsoleDrawer>
+    </>
   );
 }

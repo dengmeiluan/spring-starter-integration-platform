@@ -8,17 +8,30 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequest;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Milvus REST API read-only enumerator.
@@ -37,9 +50,20 @@ public class DefaultInfrastructureMilvusCatalogDataPlane implements MilvusCatalo
     private static final String DESCRIBE_PATH = "/v2/vectordb/collections/describe";
     private static final String STATS_PATH = "/v2/vectordb/collections/get_stats";
     private static final String LOAD_STATE_PATH = "/v2/vectordb/collections/get_load_state";
+    private static final String INDEX_LIST_PATH = "/v2/vectordb/indexes/list";
+    private static final String INDEX_DESCRIBE_PATH = "/v2/vectordb/indexes/describe";
+    private static final String PARTITIONS_LIST_PATH = "/v2/vectordb/partitions/list";
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private static final int MAX_ITEMS = 2000;
     private static final int MAX_ITEM_LENGTH = 256;
+    private static final int MAX_DETAILED_PROBES = 50;
+    private static final int MAX_INDEX_PROBES = 16;
+    static final long DETAILED_BUDGET_MS = 1500L;
+    private static final ExecutorService PROBE_POOL = Executors.newFixedThreadPool(6, runnable -> {
+        Thread thread = new Thread(runnable, "infra-milvus-probe");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -83,6 +107,183 @@ public class DefaultInfrastructureMilvusCatalogDataPlane implements MilvusCatalo
     }
 
     @Override
+    public boolean supportsSingleCollectionLookup() {
+        return true;
+    }
+
+    @Override
+    public String getCollectionRowCount(
+            String baseUri,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String collectionName) {
+        if (collectionName == null || !safeChars(collectionName.trim())) {
+            return null;
+        }
+        return statsRowCount(baseUri, username, password, collectionName.trim());
+    }
+
+    @Override
+    public List<Map<String, String>> describeCollectionIndexes(
+            String baseUri,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String collectionName) {
+        if (collectionName == null || !safeChars(collectionName.trim())) {
+            return Collections.emptyList();
+        }
+        String name = collectionName.trim();
+        String listBody = postJson(baseUri, INDEX_LIST_PATH, username, password,
+                "{\"collectionName\":\"" + name + "\"}");
+        if (listBody == null) {
+            return Collections.emptyList();
+        }
+        List<String> indexNames = parseStringList(listBody);
+        if (indexNames.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int cap = Math.min(indexNames.size(), MAX_INDEX_PROBES);
+        long deadline = Math.min(
+                System.currentTimeMillis() + DETAILED_BUDGET_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        List<Future<Map<String, String>>> futures = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            final String indexName = indexNames.get(i);
+            futures.add(PROBE_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                    new Callable<Map<String, String>>() {
+                        @Override
+                        public Map<String, String> call() {
+                            return describeSingleIndex(baseUri, username, password, name, indexName);
+                        }
+                    })));
+        }
+        List<Map<String, String>> rows = new ArrayList<>();
+        try {
+            for (int i = 0; i < futures.size(); i++) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0L) {
+                    break;
+                }
+                try {
+                    Map<String, String> row = futures.get(i).get(remaining, TimeUnit.MILLISECONDS);
+                    if (row != null && !row.isEmpty()) {
+                        rows.add(row);
+                    }
+                } catch (Exception ignored) {
+                    Map<String, String> fallback = new LinkedHashMap<>();
+                    fallback.put("indexName", indexNames.get(i));
+                    rows.add(fallback);
+                }
+            }
+        } finally {
+            for (Future<Map<String, String>> future : futures) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
+        }
+        return rows;
+    }
+
+    @Override
+    public List<String> listPartitions(
+            String baseUri,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String collectionName) {
+        if (collectionName == null || !safeChars(collectionName.trim())) {
+            return Collections.emptyList();
+        }
+        String body = postJson(baseUri, PARTITIONS_LIST_PATH, username, password,
+                "{\"collectionName\":\"" + collectionName.trim() + "\"}");
+        if (body == null) {
+            return Collections.emptyList();
+        }
+        return parseStringList(body);
+    }
+
+    private Map<String, String> describeSingleIndex(
+            String baseUri, String username, char[] password,
+            String collectionName, String indexName) {
+        Map<String, String> row = new LinkedHashMap<>();
+        row.put("indexName", indexName);
+        if (!safeChars(indexName)) {
+            return row;
+        }
+        String body = postJson(baseUri, INDEX_DESCRIBE_PATH, username, password,
+                "{\"collectionName\":\"" + collectionName + "\",\"indexName\":\"" + indexName + "\"}");
+        if (body == null) {
+            return row;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || root.path("code").asInt(-1) != 0) {
+                return row;
+            }
+            JsonNode data = root.path("data");
+            JsonNode item = data.isArray() && data.size() > 0 ? data.get(0) : data;
+            if (item == null || !item.isObject()) {
+                return row;
+            }
+            putIfText(row, "fieldName", firstText(item, "fieldName", "field_name"));
+            putIfText(row, "indexType", firstText(item, "indexType", "index_type"));
+            putIfText(row, "metricType", firstText(item, "metricType", "metric_type"));
+            putIfText(row, "indexState", firstText(item, "indexState", "index_state"));
+        } catch (IOException ignored) {
+            // ignore parse error, keep indexName
+        }
+        return row;
+    }
+
+    private List<String> parseStringList(String body) {
+        if (body == null || body.length() > MAX_RESPONSE_BYTES) {
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || root.path("code").asInt(-1) != 0) {
+                return Collections.emptyList();
+            }
+            JsonNode data = root.get("data");
+            if (data == null || !data.isArray()) {
+                return Collections.emptyList();
+            }
+            List<String> items = new ArrayList<>();
+            for (JsonNode node : data) {
+                if (items.size() >= MAX_ITEMS) {
+                    break;
+                }
+                String text = node.isTextual() ? node.asText().trim() : null;
+                if (text != null && !text.isEmpty() && text.length() <= MAX_ITEM_LENGTH) {
+                    items.add(text);
+                }
+            }
+            return items;
+        } catch (IOException | RuntimeException ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static String firstText(JsonNode node, String... keys) {
+        for (String key : keys) {
+            JsonNode child = node.get(key);
+            if (child != null && child.isTextual() && !child.asText().trim().isEmpty()) {
+                return child.asText().trim();
+            }
+        }
+        return null;
+    }
+
+    private static void putIfText(Map<String, String> target, String key, String value) {
+        if (value != null && !value.isEmpty()) {
+            target.put(key, value);
+        }
+    }
+
+    @Override
     public List<java.util.Map<String, String>> listCollectionsDetailed(
             String baseUri,
             String username,
@@ -92,23 +293,72 @@ public class DefaultInfrastructureMilvusCatalogDataPlane implements MilvusCatalo
         if (names.isEmpty()) {
             return Collections.emptyList();
         }
-        // describe（向量维度）+ get_stats（行数）各一次轻量只读调用；
-        // 单 collection 失败仅缺对应属性，行不丢。
-        List<java.util.Map<String, String>> result = new ArrayList<>();
-        for (String name : names) {
-            java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
-            row.put("name", name);
-            String dimension = describeDimension(baseUri, username, password, name);
-            if (dimension != null) {
-                row.put("dimension", dimension);
+        // 有界并行 + 1.5s 预算（消除 N+1 串行 HTTP 风暴）：预算外集合保留名称行、不再继续扇出
+        final char[] pwdCopy = password == null ? new char[0] : password.clone();
+        long deadline = Math.min(
+                System.currentTimeMillis() + DETAILED_BUDGET_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        int probeCount = Math.min(names.size(), MAX_DETAILED_PROBES);
+        List<Future<Map<String, String>>> futures = new ArrayList<>(probeCount);
+        try {
+            for (int i = 0; i < probeCount; i++) {
+                final String name = names.get(i);
+                futures.add(PROBE_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                        new Callable<Map<String, String>>() {
+                            @Override
+                            public Map<String, String> call() {
+                                InfrastructureCancelContext.checkCancelled();
+                                Map<String, String> row = new LinkedHashMap<>();
+                                row.put("name", name);
+                                String dimension = describeDimension(baseUri, username, pwdCopy, name);
+                                if (dimension != null) {
+                                    row.put("dimension", dimension);
+                                }
+                                String rowCount = statsRowCount(baseUri, username, pwdCopy, name);
+                                if (rowCount != null) {
+                                    row.put("rowCount", rowCount);
+                                }
+                                return row;
+                            }
+                        })));
             }
-            String rowCount = statsRowCount(baseUri, username, password, name);
-            if (rowCount != null) {
-                row.put("rowCount", rowCount);
+            List<Map<String, String>> result = new ArrayList<>(names.size());
+            boolean budgetExceeded = false;
+            for (int i = 0; i < probeCount; i++) {
+                String name = names.get(i);
+                if (!budgetExceeded) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0L) {
+                        budgetExceeded = true;
+                    } else {
+                        try {
+                            result.add(futures.get(i).get(remaining, TimeUnit.MILLISECONDS));
+                            continue;
+                        } catch (Exception ignored) {
+                            if (System.currentTimeMillis() >= deadline) {
+                                budgetExceeded = true;
+                            }
+                        }
+                    }
+                }
+                Map<String, String> minimal = new LinkedHashMap<>();
+                minimal.put("name", name);
+                result.add(minimal);
             }
-            result.add(row);
+            for (int i = probeCount; i < names.size(); i++) {
+                Map<String, String> minimal = new LinkedHashMap<>();
+                minimal.put("name", names.get(i));
+                result.add(minimal);
+            }
+            return result;
+        } finally {
+            for (Future<Map<String, String>> future : futures) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
+            java.util.Arrays.fill(pwdCopy, '\0');
         }
-        return result;
     }
 
     /** 2026-09-04 面板：collection schema 字段行（describe 全量 fields，非仅向量维）。 */
@@ -375,9 +625,68 @@ public class DefaultInfrastructureMilvusCatalogDataPlane implements MilvusCatalo
     }
 
     static final class NoRedirectRequestFactory extends SimpleClientHttpRequestFactory {
+        private static final int DEFAULT_TIMEOUT_MS = 3_000;
+        private final ThreadLocal<HttpURLConnection> currentConnection =
+                new ThreadLocal<HttpURLConnection>();
+
         NoRedirectRequestFactory() {
-            setConnectTimeout(3_000);
-            setReadTimeout(3_000);
+            setConnectTimeout(DEFAULT_TIMEOUT_MS);
+            setReadTimeout(DEFAULT_TIMEOUT_MS);
+        }
+
+        @Override
+        protected void prepareConnection(HttpURLConnection connection, String httpMethod)
+                throws IOException {
+            super.prepareConnection(connection, httpMethod);
+            connection.setInstanceFollowRedirects(false);
+            int bounded = InfrastructureCancelContext.boundTimeoutMillis(DEFAULT_TIMEOUT_MS);
+            connection.setConnectTimeout(bounded);
+            connection.setReadTimeout(bounded);
+            currentConnection.set(connection);
+        }
+
+        @Override
+        public ClientHttpRequest createRequest(URI uri, HttpMethod httpMethod) throws IOException {
+            InfrastructureCancelContext.checkCancelled();
+            currentConnection.remove();
+            final ClientHttpRequest delegate = super.createRequest(uri, httpMethod);
+            final HttpURLConnection conn = currentConnection.get();
+            currentConnection.remove();
+            return new ClientHttpRequest() {
+                @Override
+                public ClientHttpResponse execute() throws IOException {
+                    try (InfrastructureCancelContext.Scope ignored =
+                            InfrastructureCancelContext.registerHttpConnection(conn)) {
+                        InfrastructureCancelContext.checkCancelled();
+                        return delegate.execute();
+                    }
+                }
+
+                @Override
+                public OutputStream getBody() throws IOException {
+                    return delegate.getBody();
+                }
+
+                @Override
+                public HttpMethod getMethod() {
+                    return delegate.getMethod();
+                }
+
+                @Override
+                public String getMethodValue() {
+                    return delegate.getMethodValue();
+                }
+
+                @Override
+                public URI getURI() {
+                    return delegate.getURI();
+                }
+
+                @Override
+                public HttpHeaders getHeaders() {
+                    return delegate.getHeaders();
+                }
+            };
         }
     }
 }

@@ -22,6 +22,9 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConnectionJobVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionProgressVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureExportPreflightVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
+import io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub;
+import io.github.dengmeiluan.infra.web.ws.InfraEventMessage;
+import io.github.dengmeiluan.infra.web.ws.InfraEventType;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -60,6 +63,8 @@ public class InfrastructureConnectionCoordinator {
     private final InfrastructureVerificationAuditService verificationAuditService;
     @Autowired(required = false)
     private InfrastructurePermissionProofService permissionProofService;
+    @Autowired(required = false)
+    private InfrastructureStatusSseHub statusSseHub;
     private final InfrastructureConnectionSnapshotCache snapshotCache;
     private final InfrastructureConnectionJobRegistry jobs;
     private final Executor executor;
@@ -237,6 +242,7 @@ public class InfrastructureConnectionCoordinator {
                     "Read-only verification returned no result");
         }
         snapshotCache.updateVerification(snapshotVersion, connectionId, result, clock.instant());
+        publishConnectionUpdated("VERIFY_SINGLE", snapshotVersion, connectionId, result.getConnectivityStatus());
         return result;
     }
 
@@ -325,6 +331,7 @@ public class InfrastructureConnectionCoordinator {
                         elapsed(started), null, progressMessage(stage)));
             }
             jobs.complete(jobId, ownerUserId);
+            publishConnectionUpdated("REFRESH_COMPLETED", null, null, "COMPLETED");
         } catch (RuntimeException exception) {
             InfrastructureConnectionJobVO failed = jobs.fail(
                     jobId, ownerUserId, "REFRESH_FAILED");
@@ -390,6 +397,7 @@ public class InfrastructureConnectionCoordinator {
             InfrastructureConnectionJobVO completedJob = jobs.complete(jobId, ownerUserId);
             progressSink.accept(progress(completedJob, "VERIFY", "COMPLETED",
                     elapsed(started), null, "Read-only verification completed"));
+            publishConnectionUpdated("VERIFY_COMPLETED", snapshotVersion, null, "COMPLETED");
         } catch (RuntimeException exception) {
             InfrastructureConnectionJobVO failed = jobs.fail(
                     jobId, ownerUserId, "VERIFICATION_FAILED");
@@ -789,6 +797,33 @@ public class InfrastructureConnectionCoordinator {
     private String currentStage(int completed) {
         int index = Math.max(0, Math.min(completed, REFRESH_STAGES.size() - 1));
         return REFRESH_STAGES.get(index);
+    }
+
+    public void setStatusSseHub(InfrastructureStatusSseHub statusSseHub) {
+        this.statusSseHub = statusSseHub;
+    }
+
+    private void publishConnectionUpdated(
+            String trigger, String snapshotVersion, String connectionId, String status) {
+        if (statusSseHub == null) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("trigger", trigger);
+        data.put("status", status);
+        data.put("updatedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
+        if (snapshotVersion != null) {
+            data.put("snapshotVersion", snapshotVersion);
+        }
+        if (connectionId != null) {
+            data.put("connectionId", connectionId);
+        }
+        if (snapshotCache != null) {
+            data.put("summary", snapshotCache.cachedSummary());
+        }
+        statusSseHub.publish(
+                InfraEventType.INFRA_CONNECTION_UPDATED,
+                new InfraEventMessage(InfraEventType.INFRA_CONNECTION_UPDATED, null, null, data));
     }
 
     private String progressMessage(String stage) {

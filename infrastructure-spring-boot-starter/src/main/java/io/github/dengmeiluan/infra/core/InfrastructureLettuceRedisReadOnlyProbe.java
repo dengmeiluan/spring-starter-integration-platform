@@ -7,11 +7,19 @@ import io.lettuce.core.RedisURI;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.resource.ClientResources;
+import io.lettuce.core.resource.DefaultClientResources;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Lettuce backed read-only Redis probe.
@@ -24,6 +32,32 @@ import java.util.Map;
 @Component
 public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRedisConnectionVerifier.Probe, RedisKeyInspector, RedisCatalogDataPlane {
 
+    /**
+     * 进程级共享 Lettuce ClientResources（延迟初始化、固定 3 I/O + 3 计算守护线程）：
+     * 消除每次探针/面板重建 Netty EventLoopGroup 造成的线程创建开销与 2s 静默期延迟。
+     */
+    private static final class SharedResourcesHolder {
+        private static final AtomicInteger THREAD_SEQ = new AtomicInteger(0);
+        static final ClientResources INSTANCE = DefaultClientResources.builder()
+                .ioThreadPoolSize(3)
+                .computationThreadPoolSize(3)
+                .threadFactoryProvider(poolName -> new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable,
+                                "infra-redis-" + poolName + "-" + THREAD_SEQ.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                })
+                .build();
+    }
+
+    /** 供 Redis 探针与详情面板复用的共享只读 Lettuce ClientResources 单例。 */
+    public static ClientResources sharedClientResources() {
+        return SharedResourcesHolder.INSTANCE;
+    }
+
     @Override
     public InfrastructureRedisConnectionVerifier.ProbeOutcome ping(
             String host,
@@ -34,15 +68,25 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             char[] password,
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
         try (ProbeSession session = open(host, port, database, ssl, username, password,
                 connectTimeoutSeconds, operationTimeoutSeconds)) {
+            InfrastructureCancelContext.checkCancelled();
             String response = session.commands.ping();
             return "PONG".equalsIgnoreCase(response)
                     ? InfrastructureRedisConnectionVerifier.ProbeOutcome.REACHABLE
                     : InfrastructureRedisConnectionVerifier.ProbeOutcome.UNREACHABLE;
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RedisCommandExecutionException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return commandFailure(exception);
         } catch (RuntimeException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return commandFailure(exception);
         }
     }
@@ -58,36 +102,126 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             String key,
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
+        // 默认 fail-closed：未显式声明 readValue=true 时绝不发送取值命令。
+        return inspect(host, port, database, ssl, username, password, key,
+                false, connectTimeoutSeconds, operationTimeoutSeconds);
+    }
+
+    @Override
+    public RedisKeyInspection inspect(
+            String host,
+            int port,
+            int database,
+            boolean ssl,
+            String username,
+            char[] password,
+            String key,
+            boolean readValue,
+            int connectTimeoutSeconds,
+            int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
         if (key == null || key.trim().isEmpty()) {
             return RedisKeyInspection.outcome(RedisKeyProbeOutcome.POLICY_BLOCKED)
                     .message("key is required").build();
         }
         try (ProbeSession session = open(host, port, database, ssl, username, password,
                 connectTimeoutSeconds, operationTimeoutSeconds)) {
-            long exists = session.commands.exists(key);
-            if (exists <= 0L) {
-                return RedisKeyInspection.outcome(RedisKeyProbeOutcome.NOT_FOUND).build();
-            }
-            String type = session.commands.type(key);
-            long ttl = session.commands.ttl(key);
-            Long ttlSeconds = ttl < 0L ? null : Long.valueOf(ttl);
-            RedisKeyInspection.Builder inspection = RedisKeyInspection
-                    .outcome(RedisKeyProbeOutcome.FOUND)
-                    .type(type)
-                    .ttlSeconds(ttlSeconds);
-            // 2026-11-29（用户裁决「REDIS 仅仅提供 key-value 查询即可」）：string 键读一次值，
-            // 按 RedisValueMasker 截断/打码。非 string 不给 value——单键多字段读取不在本轮范围，
-            // 如实缺席好过返回半截结构让人误读。
-            if ("string".equalsIgnoreCase(type)) {
-                String raw = session.commands.get(key);
-                RedisValueMasker.Masked masked = RedisValueMasker.mask(raw);
-                inspection.value(masked.getValue(), masked.isTruncated());
-            }
-            return inspection.build();
+            InfrastructureCancelContext.checkCancelled();
+            return inspectCommands(session.commands, key, readValue);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RedisCommandExecutionException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return commandInspectionFailure(exception);
         } catch (RuntimeException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return commandInspectionFailure(exception);
+        }
+    }
+
+    /**
+     * 包内纯命令执行入口（便于单测用 mock RedisCommands 直接验证发出的命令集）。
+     *
+     * <p>{@code readValue == false}（生产/预发/未知环境）：仅执行 EXISTS/TYPE/PTTL
+     * （以及 string 键可选的 STRLEN 字节数），绝不发送取值命令，保证零字节键值离开 Redis。
+     * {@code readValue == true}（仅测试域）：string 键读值后经 {@link RedisValueMasker}
+     * 截断打码，集合类型（hash/list/set/zset）补充 O(1) 基数（HLEN/LLEN/SCARD/ZCARD）。</p>
+     */
+    static RedisKeyInspection inspectCommands(
+            RedisCommands<String, String> commands,
+            String key,
+            boolean readValue) {
+        InfrastructureCancelContext.checkCancelled();
+        Long exists = commands.exists(key);
+        if (exists == null || exists.longValue() <= 0L) {
+            return RedisKeyInspection.outcome(RedisKeyProbeOutcome.NOT_FOUND).build();
+        }
+        InfrastructureCancelContext.checkCancelled();
+        String type = commands.type(key);
+        InfrastructureCancelContext.checkCancelled();
+        Long ttlSeconds = resolveTtlSeconds(commands, key);
+        RedisKeyInspection.Builder inspection = RedisKeyInspection
+                .outcome(RedisKeyProbeOutcome.FOUND)
+                .type(type)
+                .ttlSeconds(ttlSeconds);
+
+        if (!readValue) {
+            // 生产/非测试域：绝不调用 commands.get(...)；仅可选读 string 的 STRLEN 字节数（零值字节外泄）。
+            if ("string".equalsIgnoreCase(type)) {
+                Long byteLen = safeLongCommand(() -> commands.strlen(key));
+                if (byteLen != null && byteLen.longValue() >= 0L) {
+                    inspection.message("string 字节长度 " + byteLen);
+                }
+            }
+            return inspection.build();
+        }
+
+        // 测试域（readValue == true）：string 读值并经 RedisValueMasker 截断打码；集合类型补 O(1) 基数。
+        if ("string".equalsIgnoreCase(type)) {
+            String raw = commands.get(key);
+            RedisValueMasker.Masked masked = RedisValueMasker.mask(raw);
+            inspection.value(masked.getValue(), masked.isTruncated());
+        } else if ("hash".equalsIgnoreCase(type)) {
+            inspection.cardinality(safeLongCommand(() -> commands.hlen(key)));
+        } else if ("list".equalsIgnoreCase(type)) {
+            inspection.cardinality(safeLongCommand(() -> commands.llen(key)));
+        } else if ("set".equalsIgnoreCase(type)) {
+            inspection.cardinality(safeLongCommand(() -> commands.scard(key)));
+        } else if ("zset".equalsIgnoreCase(type)) {
+            inspection.cardinality(safeLongCommand(() -> commands.zcard(key)));
+        }
+        return inspection.build();
+    }
+
+    private static Long resolveTtlSeconds(RedisCommands<String, String> commands, String key) {
+        try {
+            Long pttl = commands.pttl(key);
+            if (pttl != null) {
+                if (pttl.longValue() < 0L) {
+                    return null;
+                }
+                if (pttl.longValue() == 0L) {
+                    return Long.valueOf(0L);
+                }
+                return Long.valueOf((pttl.longValue() + 999L) / 1000L);
+            }
+        } catch (RedisCommandExecutionException ignored) {
+            // 部分代理不支持 PTTL 时回退到 TTL（仍属只读元数据命令）
+        }
+        Long ttl = commands.ttl(key);
+        return ttl == null || ttl.longValue() < 0L ? null : ttl;
+    }
+
+    private static Long safeLongCommand(java.util.function.Supplier<Long> supplier) {
+        try {
+            return supplier.get();
+        } catch (RedisCommandExecutionException ignored) {
+            // 某些受限 ACL 账号可能仅放行 EXISTS/TYPE/TTL，基数/长度命令被拒时诚实留 null
+            return null;
         }
     }
 
@@ -100,12 +234,17 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             char[] password,
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
+        int connectMs = InfrastructureCancelContext.boundTimeoutMillis(
+                Math.max(1, connectTimeoutSeconds) * 1000);
+        int operationMs = InfrastructureCancelContext.boundTimeoutMillis(
+                Math.max(1, operationTimeoutSeconds) * 1000);
         RedisURI uri = new RedisURI();
         uri.setHost(host);
         uri.setPort(port);
         uri.setDatabase(database);
         uri.setSsl(ssl);
-        uri.setTimeout(Duration.ofSeconds(operationTimeoutSeconds));
+        uri.setTimeout(Duration.ofMillis(operationMs));
         if (username != null && !username.trim().isEmpty()) {
             uri.setUsername(username);
         }
@@ -113,23 +252,54 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             uri.setPassword(password);
         }
 
-        RedisClient client = RedisClient.create(uri);
+        final RedisClient client = RedisClient.create(sharedClientResources(), uri);
         client.setOptions(ClientOptions.builder()
                 .autoReconnect(false)
                 .socketOptions(SocketOptions.builder()
-                        .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
+                        .connectTimeout(Duration.ofMillis(connectMs))
                         .build())
                 .build());
-        // 2026-09-15 线程泄漏根治：connect 失败（不可达/超时/鉴权失败）时 client 尚未
-        // 进入 ProbeSession 的 try-with-resources，必须就地 shutdown——否则其私有
-        // DefaultClientResources（netty 事件循环+定时器+执行器线程组）永久泄漏。
-        // 产线实证：失败源每轮扫描重试，17h 泄漏 47 组 epoll/timer/eventExecutor
-        // 线程（共 144 线程、FD 782），是背景 CPU 与句柄增长的真凶。
+        final AtomicReference<StatefulRedisConnection<String, String>> connRef =
+                new AtomicReference<StatefulRedisConnection<String, String>>();
+        final AtomicBoolean shutdownOnce = new AtomicBoolean(false);
+        final Runnable cleanup = new Runnable() {
+            @Override
+            public void run() {
+                if (!shutdownOnce.compareAndSet(false, true)) {
+                    return;
+                }
+                StatefulRedisConnection<String, String> active = connRef.get();
+                if (active != null) {
+                    try {
+                        active.close();
+                    } catch (Throwable ignored) {
+                        // ignore close failure on cancel
+                    }
+                }
+                try {
+                    client.shutdown(0, 0, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignored) {
+                    // ignore shutdown failure
+                }
+            }
+        };
+        InfrastructureCancelContext.Scope cancelHook = InfrastructureCancelContext.register(cleanup);
         try {
+            InfrastructureCancelContext.checkCancelled();
             StatefulRedisConnection<String, String> connection = client.connect();
-            return new ProbeSession(client, connection);
+            connRef.set(connection);
+            if (InfrastructureCancelContext.isCancelled()) {
+                cleanup.run();
+                cancelHook.close();
+                InfrastructureCancelContext.checkCancelled();
+            }
+            return new ProbeSession(connection, cleanup, cancelHook);
         } catch (RuntimeException exception) {
-            client.shutdown();
+            cancelHook.close();
+            cleanup.run();
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             throw exception;
         }
     }
@@ -182,14 +352,17 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             char[] password,
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
         try (ProbeSession session = open(host, port, 0, ssl, username, password,
                 connectTimeoutSeconds, operationTimeoutSeconds)) {
+            InfrastructureCancelContext.checkCancelled();
             java.util.Map<String, String> result = new java.util.LinkedHashMap<>();
             String server = session.commands.info("server");
             String version = infoValue(server, "redis_version");
             if (version != null) {
                 result.put("version", version);
             }
+            InfrastructureCancelContext.checkCancelled();
             String keyspace = session.commands.info("keyspace");
             long[] totals = keyspaceTotals(keyspace);
             if (totals[0] >= 0) {
@@ -197,7 +370,12 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
                 result.put("dbCount", String.valueOf(totals[1]));
             }
             return result;
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return java.util.Collections.emptyMap();
         }
     }
@@ -212,11 +390,18 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
             char[] password,
             int connectTimeoutSeconds,
             int operationTimeoutSeconds) {
+        InfrastructureCancelContext.checkCancelled();
         try (ProbeSession session = open(host, port, 0, ssl, username, password,
                 connectTimeoutSeconds, operationTimeoutSeconds)) {
+            InfrastructureCancelContext.checkCancelled();
             String info = session.commands.info();
             return parseInfoSections(info);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException exception) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return java.util.Collections.emptyMap();
         }
     }
@@ -297,22 +482,26 @@ public class InfrastructureLettuceRedisReadOnlyProbe implements InfrastructureRe
     }
 
     private static final class ProbeSession implements AutoCloseable {
-        private final RedisClient client;
-        private final StatefulRedisConnection<String, String> connection;
         private final RedisCommands<String, String> commands;
+        private final Runnable cleanup;
+        private final InfrastructureCancelContext.Scope cancelHook;
 
         private ProbeSession(
-                RedisClient client,
-                StatefulRedisConnection<String, String> connection) {
-            this.client = client;
-            this.connection = connection;
+                StatefulRedisConnection<String, String> connection,
+                Runnable cleanup,
+                InfrastructureCancelContext.Scope cancelHook) {
             this.commands = connection.sync();
+            this.cleanup = cleanup;
+            this.cancelHook = cancelHook;
         }
 
         @Override
         public void close() {
-            connection.close();
-            client.shutdown();
+            try {
+                cancelHook.close();
+            } finally {
+                cleanup.run();
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-import request from './request';
+import request, { LONG_TASK_CONFIG } from './request';
 
 /**
  * MCP 接入面的数据层（2026-11-17 五工作台重做）。
@@ -80,6 +80,13 @@ export interface McpPromptRow {
   arguments?: Array<{ name: string; description?: string; required?: boolean }>;
 }
 
+export interface McpIpAllowlistStatus {
+  enabled: boolean;
+  mode: 'ENFORCED' | 'FAIL_CLOSED_EMPTY' | 'DISABLED' | string;
+  allowedCount: number;
+  failClosed: boolean;
+}
+
 export interface McpOverview {
   enabled: boolean;
   transport: string;
@@ -89,6 +96,8 @@ export interface McpOverview {
   serverVersion?: string | null;
   /** 生产写口径：恒为 BLOCKED_BY_POLICY（硬不变量，不是配置）。 */
   productionWrite: 'BLOCKED_BY_POLICY';
+  /** IP 白名单边界态势（只传状态与计数，绝不下发原始 CIDR/IP 明文）。 */
+  ipAllowlist?: McpIpAllowlistStatus;
   keys: McpKeyRow[];
   tools: McpToolRow[];
   /**
@@ -384,12 +393,15 @@ const quiet = { suppressGlobalError: true } as const;
 
 const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
-export async function getMcpOverview(): Promise<McpOverview> {
-  return request.get<unknown, McpOverview>(`${BASE}/overview`, quiet);
+export async function getMcpOverview(signal?: AbortSignal): Promise<McpOverview> {
+  return request.get<unknown, McpOverview>(`${BASE}/overview`, { ...quiet, ...(signal ? { signal } : {}) });
 }
 
-export async function listMcpKeys(): Promise<McpKeysEnvelope> {
-  const data = await request.get<unknown, Partial<McpKeysEnvelope> | null>(`${BASE}/keys`, quiet);
+export async function listMcpKeys(signal?: AbortSignal): Promise<McpKeysEnvelope> {
+  const data = await request.get<unknown, Partial<McpKeysEnvelope> | null>(`${BASE}/keys`, {
+    ...quiet,
+    ...(signal ? { signal } : {}),
+  });
   const body = data ?? {};
   return {
     keys: asArray<McpKeyRecord>(body.keys),
@@ -425,10 +437,13 @@ export async function exportMcpCallsCsv(
     minMs?: number;
     /** detail（默认）= 明细；summary = 按 key + 按工具的聚合。 */
     format?: 'detail' | 'summary';
+    signal?: AbortSignal;
   } = {},
 ): Promise<string> {
   const data = await request.get<unknown, string>(`${BASE}/keys/calls/export`, {
     ...quiet,
+    ...LONG_TASK_CONFIG,
+    ...(params.signal ? { signal: params.signal } : {}),
     // 把面板当前筛选原样传过去：两边必须用同一套规则，否则会出现
     // 「面板显示 3 条、导出 47 条」——不会报错，只会让人开始不信任这两个数字。
     params: {
@@ -459,9 +474,11 @@ export async function listMcpKeyCalls(params: {
   status?: string;
   /** 耗时下限（毫秒）：只看慢调用。 */
   minMs?: number;
+  signal?: AbortSignal;
 } = {}): Promise<McpCallsEnvelope> {
   const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
     ...quiet,
+    ...(params.signal ? { signal: params.signal } : {}),
     params: {
       ...(params.keyId ? { keyId: params.keyId } : {}),
       limit: params.limit ?? 500,
@@ -514,8 +531,12 @@ export async function scopePreview(body: {
   fieldAllowlist?: string[];
   namespaces?: string[];
   scopeOverrides?: Array<{ match: Record<string, string>; fieldAllowlist?: string[]; expiresAt?: string }>;
-}): Promise<McpScopePreview> {
-  const data = await request.post<unknown, Partial<McpScopePreview> | null>(`${BASE}/keys/scope-preview`, body, quiet);
+}, options?: { signal?: AbortSignal }): Promise<McpScopePreview> {
+  const data = await request.post<unknown, Partial<McpScopePreview> | null>(`${BASE}/keys/scope-preview`, body, {
+    ...quiet,
+    readOnlyPost: true,
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
   const raw = data ?? {};
   const asFields = (value: unknown): Array<{ field: string; value: string }> => {
     if (Array.isArray(value)) {

@@ -36,7 +36,8 @@ const CSS_FILES = [
   'platform-links.css',
   'config-center.css',
   'mcp-tools.css',
-  'wechat-flat.css',
+  'console-table.css',
+  'control-plane.css',
 ];
 
 const style = (name: string) =>
@@ -129,22 +130,22 @@ test('F2 投影只允许出现在浮层（或控件焦点环）', () => {
   assert.equal(nonTokenShadows('a { box-shadow: 0 0 0 3px var(--qh-primary-bg); }').length, 1, '3px 聚焦软晕已退役，重新出现必须红');
 });
 
-// ── F3 行线归零，分隔交给斑马底 ──────────────────────────────────────
-test('F3 表格单元格不画线，偶行由斑马底承担分隔', () => {
-  const polish = style('polish.css');
-  const td = lastBlock(stripComments(polish), '.ant-table-wrapper .ant-table .ant-table-tbody > tr > td');
-  assert.ok(td, '找不到 tbody td 规则');
-  assert.match(td, /border-bottom:\s*0;/, 'td 仍在画底边线');
-  assert.match(td, /box-shadow:\s*none;/, 'td 又用 inset 阴影画行线（这就是上一版的病灶）');
+// ── F3 精密控制面 v4 表格分隔纪律：统一发丝行线、零假阴影画线、窗口化表禁 nth-child 斑马 ──
+test('F3 表格单元格不用假阴影画线、零列竖线，且窗口化主表不接 nth-child 斑马', () => {
+  const tableCss = style('console-table.css');
+  const td = lastBlock(stripComments(tableCss), '.console-table .ant-table-tbody > tr > td');
+  assert.ok(td, '找不到统一 tbody td 规则');
+  assert.match(td, /border-bottom:\s*1px solid var\(--infra-border\);/, 'v4 精密控制面表格应使用统一发丝水平行分隔');
+  assert.match(td, /box-shadow:\s*none;/, 'td 不得用 inset 阴影画行线');
+  const thBefore = lastBlock(stripComments(tableCss), '.console-table .ant-table-thead > tr > th::before');
+  assert.ok(thBefore && /display:\s*none;/.test(thBefore), '表头列间竖线必须隐藏，避免密集报表网格感');
   // 斑马不许铺在窗口化主表上：DOM 奇偶随滚动窗口漂移，色带会跟着「爬」。
-  // 这两个大表实测出现过「固定列 --row-bg / 滚动列斑马」被切成白|灰|白三块的形态。
-  // 逐块判：选择器里同时出现「表格行」与 `:nth-child(even)`，且规则体用了斑马令牌。
   const stripedRowSelector = (css: string): string[] =>
     [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
       .filter((m) => /:nth-child\(even\)/.test(m[1]) && /(^|[\s>,])tr\b|\.ant-table-row/.test(m[1]))
       .filter((m) => m[2].includes('var(--qh-row-stripe-bg)'))
       .map((m) => m[1].trim().replace(/\s+/g, ' '));
-  for (const name of ['connections.css', 'resource-locator.css']) {
+  for (const name of ['connections.css', 'resource-locator.css', 'console-table.css']) {
     assert.deepEqual(
       stripedRowSelector(stripComments(style(name))),
       [],
@@ -154,51 +155,21 @@ test('F3 表格单元格不画线，偶行由斑马底承担分隔', () => {
   // 守卫自证：合成样例必须被抓住
   assert.equal(stripedRowSelector('.x tr:nth-child(even) { background: var(--qh-row-stripe-bg); }').length, 1);
   assert.equal(stripedRowSelector('.x:hover { color: red; }').length, 0);
-  // 但非窗口化列表必须有斑马这条分隔信号（行线已归零，不能再没有替代）：
-  // 整表渲染、奇偶稳定，斑马是唯一承担「一行到哪结束」的通道。
-  const striped = ['sources.css', 'resource-locator.css', 'platform-links.css', 'config-center.css', 'mcp-tools.css']
-    .filter((name) => /:nth-child\(even\)[^{]*\{[^}]*var\(--qh-row-stripe-bg\)/.test(stripComments(style(name))));
-  assert.ok(striped.length >= 3, `非窗口化列表没有斑马（只有 ${striped.join('/')}）——分隔信号整体丢失`);
-  // 窗口化主表不许用 nth-child 斑马：DOM 奇偶随滚动窗口漂移，色带会「爬」
-  const connections = style('connections.css');
-  assert.match(
-    connections,
-    /tr\.ant-table-row:nth-child\(even\) \{ --row-bg: var\(--qh-card-bg\); \}/,
-    '窗口化主表接了 nth-child 斑马——滚动时色带会随窗口起点漂移',
-  );
 });
 
-// ── F3-豁免 抽屉 kv 长列表的 dashed 行分隔（2026-11-19 刀2）────────────
-/**
- * 「行线归零」立法的**唯一一处 kv 豁免**，必须钉住三件事：
- * 1. 只落在 `.infrastructure-detail-list`（抽屉单列长 kv 链）——缺行线时十几行
- *    键值灰成一坨、逐行扫读会串行；dashed 比实线轻、比无线有节奏（ES SettingsGrid 同款）；
- * 2. 排除紧凑元数据变体（.infra-metadata-location 内 2px 行距，虚线会糊死）；
- * 3. 豁免必须留注释引用立法——没有「为什么豁免」的豁免会被下一个人当成回潮删掉（或抄走）。
- */
-test('F3-豁免 抽屉 kv 行 dashed 分隔：只此一处、排除紧凑变体、注释引用立法', () => {
+// ── F3-收口 抽屉 kv 已全面收编为 KeyValueList 横向列头表格（2026-12-08）──────
+test('F3-收口 polish.css 不再保留旧单列长 kv 链虚线豁免（零 dashed 边框、行线彻底归零）', () => {
   const polish = style('polish.css');
-  // 规则本体：dashed + 次级结构线令牌（不许实线、不许裸色值）
-  assert.match(
+  assert.doesNotMatch(
     polish,
-    /\.infrastructure-detail-list:not\(\.infra-metadata-location \*\) > div \+ div \{\s*border-top: 1px dashed var\(--qh-border-secondary\);/,
-    '抽屉 kv 行的 dashed 豁免规则缺失或被改形态（应为 border-top dashed + 次级结构线令牌）',
+    /\.infrastructure-detail-list:not\(\.infra-metadata-location \*\)/,
+    '旧单列 kv 链虚线豁免已随 KeyValueList 横向列头表格退役，不得回潮',
   );
-  // 豁免注释必须点名立法出处——否则它读起来像「有人偷偷画了条线」
-  const ruleAt = polish.indexOf('.infrastructure-detail-list:not(.infra-metadata-location *)');
-  const commentBefore = polish.slice(Math.max(0, ruleAt - 600), ruleAt);
-  assert.match(
-    commentBefore,
-    /行线归零/,
-    'dashed 豁免上方缺少引用「行线归零」立法的注释——豁免必须写清为什么',
-  );
-  // 豁免不许扩散：polish.css 里 dashed 边框只允许这一条 kv 规则
-  // （ant-btn 的 .ant-btn-dashed 排除选择器不是边框声明，不计入）
   const dashedBorders = [...stripComments(polish).matchAll(/border-(top|bottom|left|right):\s*[^;]*dashed/g)];
   assert.equal(
     dashedBorders.length,
-    1,
-    `polish.css 出现了 ${dashedBorders.length} 条 dashed 边框（应只有 kv 豁免这一条）——豁免在扩散`,
+    0,
+    `polish.css 出现了 ${dashedBorders.length} 条 dashed 边框（旧 kv 豁免已退役，应为 0）`,
   );
 });
 
@@ -280,22 +251,17 @@ test('F5b 徽标族圆角统一走 md 档', () => {
   assert.deepEqual(offenders, [], '徽标族圆角不一（应全部 md 档）');
 });
 
-// ── F6 选中态只有两种语言 ─────────────────────────────────────────
-test('F6 导航/目录选中态 = 透明底 + 2×16px 品牌短竖条（不许投影、不许随圆角弯曲）', () => {
+// ── F6 导航选中态单一语言（v4 精密控制面：柔钴蓝胶囊底 + 主色字/图标，无投影、无廉价侧竖条） ──
+test('F6 导航选中态 = 淡主色柔底 + 主色图标与 600 字重（不许投影）', () => {
   const shell = style('shell.css');
   const active = lastBlock(shell, '.infra-spine-item.active');
   assert.ok(active, '找不到左轨当前项规则');
   assert.match(active, /box-shadow:\s*none;/, '左轨当前项又有投影');
-  // 取该选择器的**全部**规则体再合并判据：窄视口媒体查询里只覆盖 `left`，
-  // 「最后一条胜」会把那条增量规则误判成完整规则。
-  const barBlocks = [...stripComments(shell).matchAll(/([^{}]*)\{([^{}]*)\}/g)]
-    .filter((m) => m[1].trim().replace(/\s+/g, ' ') === '.infra-spine-item.active::before')
-    .map((m) => m[2]);
-  assert.ok(barBlocks.length > 0, '左轨当前项缺独立短竖条');
-  const bar = barBlocks.join('\n');
-  assert.match(bar, /width:\s*2px;/, '短竖条宽度不是 2px');
-  assert.match(bar, /height:\s*16px;/, '短竖条高度不是 16px（会随行高拉成通栏色带）');
-  assert.match(bar, /background:\s*var\(--qh-primary\)/, '短竖条不是品牌色');
+  assert.match(active, /background:\s*var\(--infra-primary-bg\);/, '左轨当前项未走主色柔底令牌');
+  const activeIcon = lastBlock(shell, '.infra-spine-item.active .infra-spine-icon');
+  assert.ok(activeIcon && /color:\s*var\(--infra-primary\);/.test(activeIcon), '左轨当前项图标未走主色令牌');
+  const activeLabel = lastBlock(shell, '.infra-spine-item.active .infra-spine-label');
+  assert.ok(activeLabel && /font-weight:\s*600;/.test(activeLabel), '左轨当前项标签未提 600 字重');
 });
 
 // ── F7 全站正体 + 焦点环单点 ──────────────────────────────────────
@@ -327,7 +293,7 @@ test('F7 `<i>/<em>` 正体写在全局重置处（单源），不许逐处缝补
 
 test('F7b 焦点可见性有全局兜底（元素 outline 单点）', () => {
   const theme = source('theme.css');
-  assert.match(theme, /:focus-visible \{[\s\S]{0,120}?outline: 2px solid var\(--qh-primary\)/);
+  assert.match(theme, /:focus-visible \{[\s\S]{0,120}?outline: 2px solid var\(--infra-primary\)/);
 });
 
 // ── F8 斑马令牌存在且两套主题都定义 ────────────────────────────────

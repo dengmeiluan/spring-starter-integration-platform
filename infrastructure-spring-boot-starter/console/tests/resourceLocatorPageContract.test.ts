@@ -24,6 +24,8 @@ const cols = stripComments(fs.readFileSync(
 const combinedSource = [source, drawerSource].join(String.fromCharCode(10));
 // A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
 const styles = [
+  'console-table.css',
+  'control-plane.css',
   'connections.css',
   'detail-drawer.css',
   'resource-locator.css',
@@ -36,7 +38,7 @@ const styles = [
 // Task 14：搜索框行为（防抖/斜杠聚焦/Escape 守卫/建议下拉）内建于共享 SearchBox，
 // 行为断言读组件源码；页面契约只锁接线。
 const searchBoxSource = stripComments(fs.readFileSync(
-  path.resolve(here, '../src/components/SearchBox.tsx'),
+  path.resolve(here, '../src/components/SearchInput.tsx'),
   'utf8',
 ));
 
@@ -118,7 +120,7 @@ test('logical resources drill into structure variants, fields, indexes, and phys
   assert.match(source, /scroll=\{\{[\s\S]*?y:/s);
   // 2.0.53 纪律正向锁：x 必须由列定义求和（「库/Schema」条件列不脱节）——
   // 上面的宽松匹配只保证 scroll 对象存在，x 缺失也绿
-  assert.match(source, /x: \(columns \?\? \[\]\)\.reduce\(\(sum, column\) => sum \+ \(Number\(column\.width\) \|\| 0\), 0\)/);
+  assert.match(source, /x: visibleColumns\.reduce\(\(sum, column\) => sum \+ \(typeof column\.width === 'number' \? column\.width : 0\), 0\)/);
   assert.doesNotMatch(source, /structureFingerprint/);
 });
 
@@ -161,8 +163,9 @@ test('structure status filters the full server result before pagination', () => 
     /updateFilter\(\s*'structureStatuses',\s*values\.length\s*\?\s*values\s*:\s*undefined,?\s*\)/,
   );
   assert.doesNotMatch(source, /records\.filter\([\s\S]{0,160}structureStatus/);
-  // 68 轮窗口化：dataSource 只喂窗口切片（服务端结果不在前端二次过滤的语义不变）
-  assert.match(source, /dataSource=\{windowedRecords\}/);
+  // 2026-12-07：主表窗口化收编进 ConsoleTable（virtual 开关 + data={records}），服务端结果不在前端二次过滤
+  assert.match(source, /data=\{records\}/);
+  assert.match(source, /virtual=\{\{ estimatedRowHeight: 65 \}\}/);
 });
 
 test('locationHealth filter rides the server search (波9 W-F6：四态服务端过滤)', () => {
@@ -185,8 +188,13 @@ test('locationHealth filter rides the server search (波9 W-F6：四态服务端
 });
 
 test('resource detail footer offers find-connection as the primary next step', () => {
-  // 2.0.53 第六轮：主操作从头部 extra 沉底 DrawerFooter（连接侧五抽屉同款语言）
-  assert.match(source, /<DrawerFooter>/);
+  // 2026-12-07：抽屉底栏收编进 ConsoleDrawer 的 footer prop（内部自动包 .infra-drawer-footer）
+  assert.match(source, /<ConsoleDrawer[\s\S]{0,200}storageKey="infra\.locator\.drawerWidth\.v1"/);
+  const consoleDrawerSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/ConsoleDrawer.tsx'),
+    'utf8',
+  ));
+  assert.match(consoleDrawerSource, /infra-drawer-footer/);
   assert.match(source, /buildResourceToConnectionUrl\(/);
   assert.match(source, />\s*查找连接\s*<\/Button>/);
   assert.match(source, /type="primary"/);
@@ -242,22 +250,26 @@ test('catalog-not-ready state labels the retained timestamp as a previous catalo
 });
 
 test('fixed resource columns are opaque so scrolled headers cannot show through', () => {
-  // 2.0.53：拆两条独立断言——原单正则锚定类首现位置，虚拟滚动 div 兼容选择器
-  // 插入后距离漂移超窗导致误报。意图不变：固定列不透明。
-  assert.match(styles, /\.ant-table-thead > tr > th\.ant-table-cell\[class\*='ant-table-cell-fix-'\][^}]*background-color:\s*var\(--row-bg,\s*var\(--qh-table-fixed-bg\)\)\s*!important;/);
+  // 2026-12-07：固定列表头与表体不透明规则收编进唯一表格样式层 console-table.css
+  assert.match(styles, /\.console-table \.ant-table-thead > tr > th\.ant-table-cell\[class\*='ant-table-cell-fix-'\][^}]*background-color:\s*var\(--infra-muted-bg\)\s*!important;/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr > td\.ant-table-cell\[class\*='ant-table-cell-fix-'\][^}]*background-color:\s*var\(--row-bg,\s*var\(--infra-table-fixed-bg\)\)\s*!important;/);
   assert.match(styles, /\.infrastructure-resource-locator/);
 });
 
 test('empty resource tables close the reserved scrollbar gutter beside the fixed action', () => {
   assert.match(
     source,
-    // 2026-09-04 表格交互轮：追加 is-refetching 在途反馈类（表头降透明度）
-    // 记忆性 #6 轮：追加 connection-density-${tablePrefs.density} 密度类（与连接中心同款 CSS 档位）
-    /className=\{`infrastructure-table infra-resource-table connection-density-\$\{tablePrefs\.density\}\$\{records\.length\s*\?\s*''\s*:\s*' infra-resource-table-empty'\}\$\{loading && records\.length \? ' is-refetching' : ''\}`\}/,
+    /className=\{`infrastructure-table infra-resource-table connection-density-\$\{tablePrefs\.density\}\$\{records\.length\s*\?\s*''\s*:\s*' infra-resource-table-empty'\}`\}/,
   );
+  // is-refetching 在途反馈类由 ConsoleTable 统一挂在容器上
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /loading && hasRows \? 'is-refetching' : ''/);
   assert.match(
     styles,
-    /\.infra-resource-table-empty[\s\S]{0,260}\.ant-table-cell-fix-end-shadow[\s\S]{0,140}inset-inline-end:\s*0\s*!important;/,
+    /\.console-table \.ant-table-thead > tr > th\.ant-table-cell-scrollbar\s*\{[^}]*display:\s*none;[^}]*width:\s*0;/,
   );
 });
 
@@ -314,11 +326,19 @@ test('locator table height is measured so pagination stays reachable', () => {
 });
 
 test('二百四十六批：测量行按列宽签名重挂——表头 colgroup 随宽度变更收敛（横滚割裂根治）', () => {
-  // antd 6 MeasureCell 只在挂载时上报列宽；列填充/列宽拖拽是挂载后变更，
-  // 表头 colgroup 停在挂载宽导致表头/表体逐列错位（用户实报横滚割裂）。
-  // 2026-12-02：装配下沉 features/windowedTableTbody（与连接中心共用）。
-  assert.match(source, /const declaredWidthSignature = useMemo\(/);
-  assert.match(source, /useWindowedTbodyComponents<InfrastructureResourceGroupVO>\(/);
+  // 2026-12-07：列宽签名与测量行重挂收编进 ConsoleTable + useTableWindow + windowedTableTbody
+  assert.match(source, /<ConsoleTable<InfrastructureResourceGroupVO>/);
+  assert.match(source, /virtual=\{\{ estimatedRowHeight: 65 \}\}/);
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  const tableWindowSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/useTableWindow.ts'),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /const widthSignature = useMemo\(/);
+  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(spacers, widthSignature\)/);
   assert.ok(
     stripComments(fs.readFileSync(new URL('../src/features/windowedTableTbody.tsx', import.meta.url), 'utf8'))
       .includes('mapMeasureRowKey(children, signatureRef.current)'),
@@ -404,8 +424,8 @@ test('empty state is a guided hero backed by real catalog data instead of a warn
 
 test('resource locator adopts the shared SearchBox with live backend suggestions (Task 14)', () => {
   // 资源侧 suggest 端点已上线（/suggest?keyword&limit，phrase_prefix + BM25）：
-  // 建议下拉接真数据而非降级空；防抖/斜杠聚焦/Escape 守卫由 SearchBox 内建。
-  assert.match(source, /<SearchBox/);
+  // 建议下拉接真数据而非降级空；防抖/斜杠聚焦/Escape 守卫由 SearchInput 内建。
+  assert.match(source, /<SearchInput/);
   assert.match(source, /value=\{query\.keyword \|\| ''\}/);
   assert.match(source, /onDebouncedChange=\{applyKeyword\}/);
   assert.match(source, /fetchSuggestions=\{fetchSuggestions\}/);
@@ -451,7 +471,7 @@ test('enter semantics move into the shared SearchBox, page drops the private ent
   assert.match(searchBoxSource, /shouldSubmitKeywordOnEnter\(/);
   // Task 15 审查 I1：改词必须弃旧导航态——非空输入分支同样重置，否则「输入 → ↓ 导航 →
   // 改词 → Enter」被当作已导航而放行 rc-select 回显首项选中（守卫原始痛点回归）。
-  const inputBranch = searchBoxSource.match(/if \(query\) \{[\s\S]*?\} else \{/);
+  const inputBranch = searchBoxSource.match(/if \(query && fetchSuggestionsRef\.current\) \{[\s\S]*?\} else \{/);
   assert.ok(inputBranch, 'handleInput non-empty branch should exist');
   assert.match(inputBranch[0], /suggestNavigatedRef\.current = false/);
   // Task 15 审查 I2：clearSuggestions 翻代，在途建议响应代际不符即丢弃——Enter 拦截后
@@ -626,8 +646,9 @@ test('empty guidance lives in the table empty state (1.0.10)', () => {
   // 空态叙事唯一位：emptyResultGuidance 迁入表格 emptyText（原表外引导条与 antd
   // 默认「暂无数据」双重并存的视觉重复消除）；错误态独占文案位；loading 时 antd
   // 天然以骨架/spinning 覆盖 emptyText，无需显式守卫
-  assert.match(source, /emptyText: listError/);
-  // 坐标台（2026-11-13）：失败不再让表格空着（null）——表体给「资源配置未加载 + 重试」`n  assert.match(source, /emptyText: listError[\s\S]{0,400}?资源配置未加载/);
+  assert.match(source, /emptyText=\{listError \?/);
+  // 坐标台（2026-11-13）：失败不再让表格空着（null）——表体给「资源配置未加载 + 重试」
+  assert.match(source, /emptyText=\{listError \?[\s\S]{0,400}?资源配置未加载/);
   assert.match(source, /infra-resource-empty-state/);
   assert.match(source, /emptyResultGuidance\(guidanceBreakdown/);
   // 表外引导条已移除
@@ -642,7 +663,7 @@ test('窄档列折叠：≤640 只留身份与状态四列，操作列不再右�
   assert.match(cols, /let columns = compact\s*\n?\s*\? base\.filter/);
   // 操作列不再 fixed:right——固定 110px 在 390 下吃掉近三分之一视口
   assert.doesNotMatch(cols, /title: '操作', key: 'actions', width: \d+, fixed: 'right'/);
-  assert.match(cols, /title: '操作', key: 'actions', width: 96,/);
+  assert.match(cols, /key: 'actions',\s*title: '操作',\s*width: 96,/);
   // 页面侧按 640 断点下发（2026-12-02 单源：订阅机制在 hooks/useMediaQuery，
   // 页面只声明查询串；compact 值随断点变化重算——见 mediaQuerySingleton 契约）
   assert.match(source, /const compactViewport = useMediaQuery\('\(max-width: 640px\)'\);/);
@@ -674,9 +695,9 @@ test('mount consumes the cross-page url query instead of leaving a dead end', ()
   );
   // 带关键词/筛选进入时 Hero 空态不出现：showLocatorHero 条件已排除 query.keyword 与 activeChips
   assert.match(source, /showLocatorHero = records\.length === 0 && !listError && !hasActiveFilters && !query\.keyword/);
-  // Task 14：关键词回显改由 SearchBox 受控 value 承担（草稿内化于组件），
+  // Task 14：关键词回显改由 SearchInput 受控 value 承担（草稿内化于组件），
   // 页面不再自持 keywordInput 镜像 state
-  assert.match(source, /<SearchBox/);
+  assert.match(source, /<SearchInput/);
   assert.doesNotMatch(source, /useState\(\(\) => query\.keyword \|\| ''\)/);
 });
 
@@ -702,7 +723,7 @@ test('resource refresh completed modal offers a primary view-updated-catalog act
 });
 
 test('resource refresh drawer renders every job status honestly', () => {
-  const modal = drawerSource.match(/<Drawer[\s\S]*?title=\{INFRA_TERMS\.refreshSources\}[\s\S]*?<\/Drawer>/);
+  const modal = drawerSource.match(/<ConsoleDrawer[\s\S]*?title=\{INFRA_TERMS\.refreshSources\}[\s\S]*?<\/ConsoleDrawer>/);
   assert.ok(modal, 'refresh drawer should exist');
   // QUEUED 是进行态：发现文案（阶段一静默发现中）+ 不出现假百分比，绝不落入「任务结束」兜底
   assert.match(modal[0], /任务已受理，正在发现来源…/);
@@ -805,10 +826,10 @@ test('detail and table-metadata failures both offer in-place retry', () => {
 });
 
 test('locator search box wires slash-focus binding and mount autofocus', () => {
-  // Task 14：/ 聚焦与挂载自动聚焦内建于共享 SearchBox，页面不再自持 inputRef
+  // Task 14 / 2026-12-07：/ 聚焦与挂载自动聚焦内建于共享 SearchInput，页面不再自持 inputRef
   assert.match(searchBoxSource, /bindSlashFocus/);
   assert.match(searchBoxSource, /shouldAutoSelectKeyword/);
-  assert.match(source, /<SearchBox/);
+  assert.match(source, /<SearchInput/);
   assert.doesNotMatch(source, /searchInputRef/);
 });
 
@@ -897,15 +918,15 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
   assert.ok(blockEnd > blockStart, '依赖块未正确闭合');
   const depsBlock = sourceLf.slice(blockStart, blockEnd);
   const required = [
-    'actionLoading', 'columnKeyword', 'copySafeIdentifier',
+    'actionLoading', 'copySafeIdentifier',
     'databaseTables', 'databaseTablesError', 'databaseTablesLoading',
     'definitionErrorCode', 'definitionLoading', 'definitionText', 'loadDefinition',
-    'detailTabKey', 'structureView',
+    'detailTabKey',
     'tableMetadata', 'tableMetadataErrorCode', 'tableMetadataLoading',
-    // 2026-11-18 补齐：这些漏项会让元信息/扫描状态 tab 显示旧值
-    // 2026-12-01：四张抽屉子表已迁到统一引擎，def/idx 列宽 plumbing 已删，依赖表随之收敛。
+    // 2026-12-07：字段结构检索与表格视图收编为单一 ConsoleTable（resources|columns），
+    // columnKeyword / structureView 状态随旧双视图退役，其余状态全部仍在依赖中。
     'definitionLoadedKey', 'goConnections',
-    'loadTableMetadata', 'navigatePanelTarget', 'openDetail',
+    'loadTableMetadata', 'drillDrawerResource', 'openDetail',
     'refreshAffordance.disabled', 'refreshAffordance.hint',
     'refreshSingleLoading', 'refreshStarting', 'runRefreshSingle', 'selectedResourceKey',
   ];
@@ -1014,9 +1035,9 @@ test('list error alert always offers retry except forbidden, and catalog status 
 });
 
 test('queued refresh modal close asks for confirmation instead of silently dropping tracking', () => {
-  // M10：QUEUED 关弹窗二次确认——RESET 后事件被丢弃、A2 自动刷新断链，必须明示
+  // M10 / 2026-12-07：QUEUED 关弹窗二次确认走唯一确认原语 confirmAction，必须明示后果
   assert.match(source, /if \(progress\.status === 'QUEUED'\) \{/);
-  assert.match(source, /Modal\.confirm\(\{/);
+  assert.match(source, /confirmAction\(\{/);
   assert.match(source, /关闭不等于取消，任务将在后台继续/);
 });
 
@@ -1086,7 +1107,7 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
   // 坐标台（2026-11-13）曾改纯文字（.infra-resource-kind）；2026-11-19 刀1立法
   // 「分类档=身份可上色」后产品升为 SemanticTag（productFamilyTone，与连接中心
   // 同 hash 口径）。span 外壳保留（字号/截断兜底 + 死样式守卫），HighlightText 链不动。
-  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}[^>]*><HighlightText text=\{productTypeLabel\(value\)\} keyword=\{searchAppliedKw\} literal active=\{searchActive\} \/>/);
+  assert.match(cols, /<span className="infra-resource-kind">\s*<SemanticTag tone=\{productFamilyTone\(value\)\}[^>]*>\s*\{productTypeLabel\(value\)\}/);
   // 动作禁用提示同因合并（同 blockReason 只念一遍）
   assert.match(source, /disabledActionSummary\(actionAffordances\)/);
   // 1.0.19：位置按真实物理位置归并（同位置多配置重复声明的聚合错误修复），prod 组排最前+生产徽标；
@@ -1101,8 +1122,8 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
 });
 
 test('location cards compact coordinates and collapse long lists (1.0.9)', () => {
-  // 位置卡 Descriptions 两列化（920px 抽屉），无框软底（2026-11-12 去 bordered 网格）
-  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv"[^>]*>/);;
+  // 2026-12-07：位置卡键值收编为 KeyValueList（双列紧凑，无 bordered 网格，替换 antd Descriptions）
+  assert.match(source, /<KeyValueList[\s\S]{0,120}className="infra-detail-kv"[\s\S]{0,120}columns=\{2\}[\s\S]{0,120}density="compact"/);
   assert.doesNotMatch(source, /<Descriptions bordered/);
   assert.doesNotMatch(source, /label="Nacos 坐标">\{\[location\.group/);
   // >4 处默认展示 3 处 + 展开/收起按钮；切换资源复位（1.0.19 起按归并组计数）
@@ -1144,13 +1165,14 @@ test('database detail exposes contained tables and parent-database chip navigate
 });
 
 test('table row keyboard opens detail only from the row itself (2.0.53)', () => {
-  // 行 onKeyDown 必须带 target 守卫：行内可聚焦子元素（复制资源名/查看定位/结构漂移 Tag）
-  // 的 Enter/Space 冒泡上来不能被劫持成开抽屉——此前 Tab 到复制钮回车，复制没执行
-  // 反而打开了详情抽屉。
-  // 2026-12-02 行键盘分派单源：Enter/Space 判定收进 rowKeyAction（纯函数有单测），
-  // 本表只保留 target 让位 + activate 分支的动作接线。
-  const rowHandler = source.match(/onKeyDown: \(event\) => \{[\s\S]{0,600}?openDetail\(record\)/);
-  assert.ok(rowHandler, '行 onKeyDown 处理器缺失');
+  // 2026-12-07：行键盘分派收编进 ConsoleTable（带 target 守卫 + rowKeyAction），页面接线 onRowActivate
+  assert.match(source, /onRowActivate=\{\(record\) => openDetail\(record\)\}/);
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  const rowHandler = consoleTableSource.match(/onKeyDown: \(event: ReactKeyboardEvent<HTMLElement>\) => \{[\s\S]{0,700}?onRowActivate\(row\)/);
+  assert.ok(rowHandler, 'ConsoleTable 行 onKeyDown 处理器缺失');
   assert.match(rowHandler[0], /event\.target !== event\.currentTarget/);
   assert.match(rowHandler[0], /rowKeyAction\(event\)/);
   assert.match(rowHandler[0], /action === 'activate'/);
@@ -1170,19 +1192,15 @@ test('scan state table fills drawer width and duration reads with unit (1.0.10)'
   assert.doesNotMatch(source, /scroll=\{\{ x: 720 \}\}/);
   // 耗时列头不背英文括号单位；213 批审计#11 进位格式（<1s=ms，≥1s=秒两位）；
   // 214 批审计#13c 资源数/耗时列内归一化条形（复用面板 .infra-panel-bar 范式）
-  assert.match(source, /title: '耗时', dataIndex: 'durationMillis'/);
+  assert.match(source, /title: '耗时',[\s\S]{0,160}?dataIndex: 'durationMillis'/);
   assert.match(source, /render: \(value: number \| null\) => scanBarCell\(value, scanDurationMax, formatDuration\(value\)\)/);
   assert.match(source, /scanBarCell\(value, scanResourceMax,/);
 });
 
-test('detail overview uses two-column descriptions with name spanning full row (1.0.13)', () => {
-  // 发现位置概览与位置卡同为双列（比例统一）；资源名称长值 span=2 独占一行
-  // 2026-11-18：元数据改成语义分组（身份 / 环境与分片 / 状态与定位），每个分组仍是两列、无边框；
-  // 断言放宽为允许 title 属性，但「两列 + colon=false + 无 bordered + 名称 span=2」的原意不变。
-  // 原正则末尾要求紧跟 `{/* 资源名称长值`——那是在断言注释存在。
-  // 双列结构本身才是契约，注释不是。
-  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv"[^>]*>/);;
-  assert.match(source, /<Descriptions.Item label="资源名称" span=\{2\}>/);
+test('detail overview uses horizontal column-header table with monospace resource name (2.0.442)', () => {
+  // 2026-12-08：合并身份/环境与分片/状态与定位为单一 4 列横向列头 KeyValueList（零左侧 K-V，紧凑无堆叠）
+  assert.match(source, /<KeyValueList[\s\S]{0,120}className="infra-detail-kv"[\s\S]{0,120}columns=\{4\}[\s\S]{0,120}density="compact"/);
+  assert.match(source, /\{ key: 'name', label: '资源名称', value: <code>\{detail\.resource\.resourceName\}<\/code>, mono: true \}/);
 });
 
 test('search box surfaces a connection-config intent and links to the connection center', () => {
@@ -1252,34 +1270,39 @@ test('UAT 一个失败一条出口：同一次检索失败只顶一条横幅', (
 });
 
 test('第三十三轮：资源页列宽拖拽上量——引擎接线+widths 持久化+页域 CSS', () => {
-  // 2026-12-01：表头手势统一由 ConsoleTableSurface 注入（用户实报「造轮子」），
-  // 页面只保留偏好单口（applyColumnWidth→tablePrefs.widths）。
-  assert.match(source, /<ConsoleTableSurface<InfrastructureResourceGroupVO>/);
+  // 2026-12-07：全站表格收编为 ConsoleTable，列宽拖拽、窗口化（useTableWindow）与手柄 CSS 统一在引擎
+  assert.match(source, /<ConsoleTable<InfrastructureResourceGroupVO>/);
   assert.match(source, /onWidthsChange=\{\(widths\) => \{/, '引擎提交需并入页面偏好');
-  // 深拆：列装配在 resourceColumns.tsx；默认列宽合计仍须一屏放下。
   assert.match(cols, /width: widthFor\('resourceName', 220\)/);
-  assert.match(source, /widths: next\.widths,/);
-  // 68 轮（2026-09-08 卡顿根治）：rc-virtual-list 每滚轮事件全量重渲 Body
-  // （6×CPU 实测 p95 180ms）——替换为窗口化渲染（原生滚动+窗口切片+占位行），
-  // 拖拽与窗口化并存前提不变。
-  assert.doesNotMatch(source, /virtual=\{/);
-  assert.match(source, /dataSource=\{windowedRecords\}/);
-  assert.match(source, /components=\{windowTbodyComponents\}/);
-  // 页域手柄 affordance CSS（styles 是按级联序拼接的切片字符串）
-  assert.ok(styles.includes('.infrastructure-resource-locator .ant-table-thead th[data-resizable]'));
+  assert.match(source, /applyTablePrefs\(\{ \.\.\.tablePrefs, widths: next \}\)/);
+  assert.match(source, /data=\{records\}/);
+  assert.match(source, /virtual=\{\{ estimatedRowHeight: 65 \}\}/);
+  // 手柄 affordance CSS 收编在唯一表格样式层 console-table.css
+  assert.ok(styles.includes('.console-table th[data-resizable]'));
 });
 
 test('第三十四轮：资源页恢复默认列宽入口（连接中心同款，实现收进 useColumnPrefs）', () => {
-  // 2026-12-02 合并重复实现：两页同一钩子，语义单源。
+  // 2026-12-07：列设置弹层收编为 ColumnSettingsPopover，两页共享恢复默认列宽出口
   assert.match(source, /resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs \} = useColumnPrefs/);
   assert.doesNotMatch(source, /const resetColumnWidths = useCallback/);
-  assert.match(source, /tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length \? \(/);
-  assert.match(source, /恢复默认列宽/);
+  assert.match(source, /<ColumnSettingsPopover/);
+  assert.match(source, /hasCustomWidths=\{Boolean\(tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length\)\}/);
+  assert.match(source, /onResetWidths=\{resetColumnWidths\}/);
+  const colSettingsSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ColumnSettingsPopover.tsx'),
+    'utf8',
+  ));
+  assert.match(colSettingsSource, /恢复默认列宽/);
 });
 
 test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（连接中心同款）', () => {
-  // 2026-11-27 统一 <DrawerResizeHandle />：两处理器接线在此，aria 文案在组件内单源
-  assert.match(source, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  // 2026-12-07：详情抽屉收编为 ConsoleDrawer，左缘拖拽与双击复位由 ConsoleDrawer 统一挂载
+  assert.match(source, /<ConsoleDrawer[\s\S]{0,160}storageKey="infra\.locator\.drawerWidth\.v1"/);
+  const consoleDrawerSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/ConsoleDrawer.tsx'),
+    'utf8',
+  ));
+  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
@@ -1312,83 +1335,73 @@ test('位置卡同构折叠：结构相同的多环境位置只渲染一次，�
   // 同构族只渲染一次（其余环境已并入头部徽标）
   assert.match(source, /\.filter\(\(group, index, list\) => list\.findIndex\(\(candidate\) => \(/);
   // 同构族里随环境变化的坐标值标记为「代表」
-  assert.match(source, /label=\{collapsed \? '代表 Region' : 'Region'\}/);
-  assert.match(source, /label=\{collapsed \? '代表实例' : '实例'\}/);
+  assert.match(source, /label: collapsed \? '代表 Region' : 'Region'/);
+  assert.match(source, /label: collapsed \? '代表实例' : '实例'/);
 });
 
-// ═══ R5/R7/R9 三件上量资源中心主表（2026-11-19，CMP es 法则 15/16/8/19；
-// 连接中心 A1 同款交互，契约与 tableFindContract.test.ts 的连接侧对读）═══
+// ═══ R5/R7/R9 三件上量资源中心主表（2026-12-07 收编进唯一表格组件 ConsoleTable）═══
 
 test('R25 筛选回声：条件数 + shown/total 行数（ES 法则 24）', () => {
   // 筛掉九成数据时必须一眼看出"看到的是子集"——chips 条带上补计数回声
-  assert.match(source, /当前筛选 · \{activeChips\.length\} 项 · \{visibleSource\.length\}\/\{total\} 行/, '缺条件数+shown/total 回声');
+  assert.match(source, /当前筛选 · \{activeChips\.length\} 项 · \{records\.length\}\/\{total\} 行/, '缺条件数+shown/total 回声');
   assert.match(source, /aria-label="当前筛选条件"/, '回声区语义标签丢失');
 });
 
-test('R5 表内查找：useTableFind 接线吃 rowState，rows=所见集、cellText=页面列文本器（2026-11-19）', () => {
-  // rows 吃筛选/分页后的 visibleSource（所见即所搜），不是整页 records 也不是窗口切片
-  assert.match(source, /useTableFind<InfrastructureResourceGroupVO>\(\{[\s\S]*?rows: visibleSource,/);
-  assert.match(source, /rowKey: \(row\) => row\.resourceKey/);
-  // cellText 拼列文本（searchCols × searchGetText → RESOURCE_COLUMN_SEARCH_TEXT
-  // 中文类型标签），非整行 JSON——连接区域壳拿不到列文本器只能 JSON 兜底，本页不许回退
-  const findCellTextBlock = source.match(/const findCellText = useCallback\([\s\S]*?\n  \}, \[/);
+test('R5 表内查找：ConsoleTable + useTableSearch 接线吃 rowState，cellText=页面列文本器', () => {
+  // 页面喂全页 records 与列文本器 findCellText 给 ConsoleTable（抽屉打开时让出 Ctrl+F）
+  assert.match(source, /search=\{drawerOpen \? false : 'hotkey'\}/);
+  assert.match(source, /findTextOf=\{findCellText\}/);
+  assert.match(source, /rowKey="resourceKey"/);
+  const findCellTextBlock = source.match(/const findCellText = useCallback\([\s\S]*?\n  \);/);
   assert.ok(findCellTextBlock, 'findCellText 回调缺失');
   assert.match(findCellTextBlock[0], /searchCols\s*\.map\(\(col\) => String\(searchGetText\(row, col\) \?\? ''\)\)/);
   assert.doesNotMatch(findCellTextBlock[0], /JSON\.stringify/);
-  // rowClassName 吃 rowState 染 find-hit/find-hit-current；index 是窗口切片内序，
-  // +renderWindow.start 还原成 visibleSource 序（与 hook 的 rows 同源）
-  assert.match(source, /tableFind\.rowState\(renderWindow\.start \+ index\)/);
-  assert.match(source, /findState === 'hit-current' \? 'find-hit-current' : 'find-hit'/);
-  assert.match(styles, /tr\.ant-table-row\.find-hit \{/);
-  assert.match(styles, /tr\.ant-table-row\.find-hit-current \{/);
-  // 窗口化补偿（R29 已改接 hook 的 onCursorOutOfView 回调，旧私有 effect 特征
-  // rowH*hitRow 不再在场——形态由 tableFindContract R29 ④ 锁定，此处只锁接线存在）
-  assert.match(source, /onCursorOutOfView: \(rowIndex\) =>/);
+  // 命中态渲染与窗外游标补偿收编进 ConsoleTable + console-table.css
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /searchState\.rowState\(row, fullIndex\)/);
+  assert.match(consoleTableSource, /state === 'hit-current' \? 'find-hit-current' : state === 'hit' \? 'find-hit' : ''/);
+  assert.match(consoleTableSource, /onCursorOutOfView: \(displayIndex\) => scrollToIndexRef\.current\(displayIndex\)/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row\.find-hit \{/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row\.find-hit-current \{/);
 });
 
-test('R5 表内查找：查找条走共用 TableSearchBar 挂表头行右端，Ctrl+F 捕获接管由 hook 承担', () => {
-  /* 2026-12-02 用户令「代码只用保留一套」：此处曾是连接中心查找条的第二份拷贝
-     （手写 input + 手写 ↑↓✕），与共用 TableSearchBar 两个实现。现在必须复用共用条。 */
-  assert.match(source, /<TableSearchBar/);
+test('R5 表内查找：查找条走共用 TableSearchBar 挂表头工具条，Ctrl+F 捕获接管由 useTableSearch 承担', () => {
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  const tableSearchSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/useTableSearch.ts'),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /<TableSearchBar/);
   assert.doesNotMatch(source, /aria-label="表内查找"/, '不得再有自绘查找条（共用条自带 aria）');
-  assert.match(source, /onPrev=\{tableFind\.prev\}/);
-  assert.match(source, /onNext=\{tableFind\.next\}/);
-  assert.match(source, /onClose=\{tableFind\.close\}/);
-  // 挂 Table title 槽右端（连接中心 headerExtra 同款落位，marginLeft:auto 右靠）
-  assert.match(source, /title=\{findBar \? \(\) => \(/);
-  assert.match(source, /marginLeft: 'auto'/);
-  // Ctrl+F 捕获级接管在 useTableFind（hook 侧由 tableFindContract 锁 capture:true +
-  // stopPropagation）；页面侧接线 = hook 挂载 + 滚动容器 + 空数据让出
-  assert.match(source, /import \{ hitRowDataAttr, useTableFind \} from '\.\.\/hooks\/useTableFind';/);
-  assert.match(source, /containerRef: findContainerRef/);
-  assert.match(source, /findContainerRef\.current = pageRef\.current\s*\n?\s*\?\.querySelector<HTMLElement>\('\.infra-resource-table \.ant-table-body'\)/);
-  assert.match(source, /enabled: visibleSource\.length > 0/);
+  assert.match(consoleTableSource, /onPrev=\{searchState\.onlyMatches \? undefined : searchState\.prev\}/);
+  assert.match(consoleTableSource, /onNext=\{searchState\.onlyMatches \? undefined : searchState\.next\}/);
+  assert.match(consoleTableSource, /onClose=\{searchState\.close\}/);
+  assert.match(tableSearchSource, /document\.addEventListener\('keydown', onKeyDown, true\)/);
 });
 
-test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±96) 与排序列 Enter/Space 走排序下推单口（2026-11-19）', () => {
-  assert.match(source, /const columnsKeyboard = useMemo/);
-  assert.match(source, /columns=\{columnsKeyboard\}/);
-  // th 键盘可达（tabIndex + 排序列 role=button）
-  assert.match(source, /tabIndex: 0/);
-  assert.match(source, /role: 'button' as const/);
-  // R7：←/→ ±8（Shift ±24、Home 复位），与列宽手柄同一 handleResizeKeydown 语义；
-  // 非排序列 Enter=fit 钳 40..1200。
-  assert.match(source, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight' \|\| event\.key === 'Home'/);
-  assert.match(source, /handleResizeKeydown\(event, \{/);
-  assert.match(source, /step: 8,/);
-  assert.match(source, /shiftStep: 24,/);
-  assert.match(source, /onChange: \(width\) => applyColumnPreference\(key, width\)/);
-  assert.match(source, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
-  // R9：Enter/Space 走 applyResourceSort 单口（服务端排序周期 descend 起步，随本表
-  // sortDirections:['descend','ascend'] 的点击循环）；Table onChange 同口复用
-  assert.match(source, /const applyResourceSort = useCallback/);
-  assert.match(source, /applyResourceSort\(key, curOrder === 'descend' \? 'ascend' : curOrder === 'ascend' \? undefined : 'descend'\)/);
-  assert.match(source, /applyResourceSort\(String\(info\?\.field \?\? ''\), info\?\.order \?\? undefined\)/);
-  // 2026-11-26：首点方向按列 kind（tableKit）——时间/数值降序、文本升序；
-  // sortOrder 由 direction 变量承载，三态与方向语义收在共享组件。
-  assert.match(source, /const direction: SortDirection = firstOnColumn/);
-  assert.match(source, /firstSortDirection\(RESOURCE_SORT_KIND\[key\] \?\? 'text'\)/);
-  assert.match(source, /sortBy: key, sortOrder: direction, pageNum: 1/);
+test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±24)/Home 与服务端排序下推单口（ConsoleTable 统一承载）', () => {
+  const consoleTableSource = stripComments(fs.readFileSync(
+    path.resolve(here, '../src/components/table/ConsoleTable.tsx'),
+    'utf8',
+  ));
+  // 列宽键盘调宽（←/→ ±8、Shift ±24、Home 复位）由 ConsoleTable 统一提供
+  assert.match(consoleTableSource, /const step = event\.shiftKey \? 24 : 8;/);
+  assert.match(consoleTableSource, /event\.key === 'Home'/);
+  assert.match(consoleTableSource, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/);
+  assert.match(consoleTableSource, /firstSortDirection\(column\.sortKind\)/);
+  // 资源页服务端排序单口接线：ConsoleTable sort={{ value, onChange }} → handleResourceSortChange
+  assert.match(source, /sort=\{\{ value: resourceSortState, onChange: handleResourceSortChange \}\}/);
+  assert.match(source, /const handleResourceSortChange = useCallback/);
+  assert.match(source, /setQuery\(\(current\) => \(\{ \.\.\.current, sortBy, sortOrder: next\.direction, pageNum: 1 \}\)\)/);
+  assert.match(cols, /key: 'instanceCount'[\s\S]{0,220}sortKind: 'number'/);
+  assert.match(cols, /key: 'physicalResourceCount'[\s\S]{0,220}sortKind: 'number'/);
+  assert.match(cols, /key: 'lastSeenAt'[\s\S]{0,220}sortKind: 'time'/);
 });
 
 test('R13 stale 判定三态：无结果 / 无成功快照 / 输入未变都不算，变了才算（2026-11-19）', () => {
@@ -1440,7 +1453,7 @@ test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTyp
   // hash 口径保证「同产品在连接中心与资源中心恒同色」，两处各写一份映射就会漂移。
   assert.match(
     cols,
-    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}[^>]*><HighlightText text=\{resourceTypeLabel\(record\.resourceType\)\} keyword=\{searchAppliedKw\} literal active=\{searchActive\} \/>/,
+    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}[^>]*>\s*\{resourceTypeLabel\(record\.resourceType\)\}/,
     '资源类型列必须以 resourceTypeTone(record.resourceType) 为 tone——字面量锚点',
   );
   assert.match(
@@ -1518,13 +1531,12 @@ test('detail panels host the owner/note section with permission-gated inline edi
 
 // ── 波14 W-A7（资源中心域四小刀）源码契约 ──────────────────────────────────
 
-test('structure preview offers an expand outlet keyed to a persisted preference (W-A7 任务3)', () => {
-  // 几十列字段挤 300px 小窗滚——展开解除高度上限随抽屉整体滚；键沿分布抽屉
-  // useListExpandedPreference 族（infra.locator.structureExpanded.v1 已登记 prefsKeys）
-  assert.match(source, /useListExpandedPreference\('infra\.locator\.structureExpanded\.v1'\)/, '结构预览未接展开偏好键');
-  assert.match(source, /aria-expanded=\{structureExpanded\}/, '展开钮缺 aria-expanded');
-  // 展开态用内联 maxHeight:'none' 覆盖类里 300px（不动 CSS 基线的展开出口形态）
-  assert.match(source, /maxHeight: structureExpanded \? 'none' : undefined/, '展开态未解除 300px 高度上限');
+test('structure columns table uses single canonical ConsoleTable with pinned search and unified pagination', () => {
+  // 2026-12-07：字段结构统一收编为单一 ConsoleTable（resources|columns），移除嵌套 scroll.y 双滚陷阱，接入真分页
+  assert.match(source, /tableId="resources\|columns"/, '字段结构表应使用统一 ConsoleTable（resources|columns）');
+  assert.match(source, /search="pinned"/, '字段结构表应常驻查找条');
+  assert.match(source, /tableId="resources\|columns"[\s\S]{0,420}?pagination=\{\{ pageSize: 20, pageSizeOptions: \[20, 50, 100\], showSizeChanger: true, visibility: 'overflow' \}\}/, '字段结构表应使用统一 ConsoleTable 分页');
+  assert.doesNotMatch(source, /scroll=\{\{ y: 360 \}\}/, '字段结构表不得残留嵌套 scroll={{ y: 360 }} 双滚陷阱');
 });
 
 test('variant B selector matches variant A search affordance (W-A7 任务5)', () => {
@@ -1563,24 +1575,15 @@ test('metadata values render typed via metadataValueKind with the coordinate cop
 // ── 2026-11-22 波14 W-F11 任务2：资源详情「首次发现」与「最近发现」成对 ──
 
 test('detail firstSeenAt renders as RelativeTime next to lastSeenAt, absent fields drop the row (W-F11 任务2)', () => {
-  // 后端契约（InfrastructureResourceGroupVO 波14 W-J4）：firstSeenAt=组聚合 min，
-  // 旧后端缺席=undefined、存量组无值=null。两个语义都不渲染整行——RelativeTime 对
-  // 空值会落 '-' 占位，与「缺席不渲染」相反，所以条件必须在外层把关。
+  // 2026-12-07：收编进 KeyValueList items 条件展开——缺席（undefined/null）整项省略，不落 '-' 占位
   assert.match(
     source,
-    /detail\.resource\.firstSeenAt \? \(/,
-    '首次发现行缺外层缺席门控（undefined/null 必须整行不渲染，不能落 RelativeTime 的 - 占位）',
+    /\.\.\.\(detail\.resource\.firstSeenAt\s*\?\s*\[\{ key: 'firstSeen', label: '首次发现', value: <RelativeTime value=\{detail\.resource\.firstSeenAt\} \/> \}\]\s*:\s*\[\]\)/,
+    '首次发现项必须受外层 firstSeenAt 门控并走 RelativeTime',
   );
-  assert.match(source, /<Descriptions\.Item label="首次发现">/, '缺「首次发现」行');
-  assert.match(
-    source,
-    /<RelativeTime value=\{detail\.resource\.firstSeenAt\} \/>/,
-    '首次发现未走 RelativeTime（相对主文案 + title 绝对）',
-  );
-  // 相邻成对：首次发现紧跟「最近发现」之后（同一 Descriptions 组内，两个时间
-  // 回答「何时第一次进目录 / 最近一轮何时确认还在」）
-  const pair = source.indexOf('<Descriptions.Item label="最近发现">');
-  const first = source.indexOf('<Descriptions.Item label="首次发现">');
+  // 相邻成对：首次发现紧跟「最近发现」之后
+  const pair = source.indexOf("label: '最近发现'");
+  const first = source.indexOf("label: '首次发现'");
   assert.ok(pair >= 0 && first > pair, '「首次发现」不在「最近发现」之后（成对展示被打散）');
   // 表格不加「首次发现」列（列已密，排序/紧凑键/列宽偏好面都要跟着动）
   assert.doesNotMatch(cols, /firstSeenAt/, '资源表出现了 firstSeenAt 列——本批裁决不加列');

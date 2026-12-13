@@ -309,6 +309,42 @@
         WHERE s.status = 'PUBLISHED'
           AND r.connection_id = #{connectionId}
         ORDER BY c.resource_key, c.environment
+        LIMIT 201
+    </select>
+
+    <select id="selectResourceLocationsByConnectionIdLimited"
+            resultMap="ConnectionResourceLocationProjectionMap">
+        SELECT c.resource_key AS resource_key,
+               c.resource_name AS resource_name,
+               c.logical_resource_name AS logical_resource_name,
+               COALESCE(g.logical_resource_name, g.resource_name) AS display_name,
+               c.product_type AS product_type,
+               c.environment AS environment
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        INNER JOIN infra_resource_catalog c
+                ON c.catalog_origin = #{catalogOrigin}
+               AND c.source_key = r.connection_source_key
+               AND c.active = true
+        LEFT JOIN infra_resource_logical_group g
+               ON g.catalog_origin = c.catalog_origin
+              AND g.logical_identity = c.logical_identity
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_id = #{connectionId}
+        ORDER BY c.resource_key, c.environment
+        LIMIT #{limit}
+    </select>
+
+    <select id="countDistinctResourcesByConnectionId" resultType="long">
+        SELECT COUNT(DISTINCT c.resource_key)
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        INNER JOIN infra_resource_catalog c
+                ON c.catalog_origin = #{catalogOrigin}
+               AND c.source_key = r.connection_source_key
+               AND c.active = true
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_id = #{connectionId}
     </select>
 
     <!-- 2026-11-22 波14 P0-2 连接→配置坐标反查：该连接 PUBLISHED 快照记录行的来源

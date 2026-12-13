@@ -149,8 +149,8 @@ const CASES = [
   {
     name: '开关命令文案反映后果',
     file: 'src/features/connections/ConnectionCommandPalette.tsx',
-    find: "          label: searchOnlyMatches ? '显示全部行（关闭只看命中行）' : '只看命中行',",
-    replace: "          label: searchOnlyMatches ? '只看命中行' : '显示全部行（关闭只看命中行）',",
+    find: "          label: autoRefreshSec === 30 ? '关闭自动刷新（当前每 30 秒）' : '自动刷新：每 30 秒',",
+    replace: "          label: autoRefreshSec === 30 ? '自动刷新：每 30 秒' : '关闭自动刷新（当前每 30 秒）',",
     guard: 'tests/connectionCommandPaletteContract.test.ts',
   },
   {
@@ -163,8 +163,8 @@ const CASES = [
   {
     name: '多行面板不进横幅插槽',
     file: 'src/features/connections/ConnectionPageChrome.tsx',
-    find: '      </div>\n\n      {/* 2.0.53 第八轮',
-    replace: '      {/* 2.0.53 第八轮',
+    find: '      </div>\n\n      {/* 2026-12-08：验证面板',
+    replace: '      {/* 2026-12-08：验证面板',
     guard: 'tests/connectionPageChromeContract.test.ts',
   },
   {

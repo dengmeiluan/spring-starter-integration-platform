@@ -102,11 +102,17 @@ test('detail-drawer.css：双档 token 对与 platform-links.css 逐字一致（
   assert.ok(toneOf(plain) && toneOf(masked), '抽屉双档规则必须同时在册');
 });
 
-test('快照版本走 renderSafeDetailValue 三件套（mono code + 复制钮），不再裸渲染', () => {
+test('快照版本走 safeDetailKvItem 三件套（mono 等宽 + 复制钮），不再裸渲染', () => {
+  // 2026-12-07：抽屉键值迁入统一 KeyValueList，safeDetailKvItem 承担等宽 + 复制钮三件套。
   assert.match(
     page,
-    /renderSafeDetailValue\(selected\.snapshotVersion \|\| snapshotVersion, '快照版本', '-', true\)/,
-    '快照版本是机器值（坐标串），必须 mono=true 走三件套——与 nacos/client tab 判例同款',
+    /safeDetailKvItem\('snapshotVersion', '快照版本', selected\.snapshotVersion \|\| snapshotVersion, \{ mono: true \}\)/,
+    '快照版本是机器值（坐标串），必须 mono: true 走 safeDetailKvItem——与 nacos/client tab 判例同款',
+  );
+  assert.match(
+    page,
+    /const safeDetailKvItem = \([\s\S]{0,700}?mono,[\s\S]{0,250}?copyText: copyable \? rendered : null,/,
+    'safeDetailKvItem 必须同时输出 mono 与 copyText 交 KeyValueList 渲染等宽+复制钮',
   );
 });
 

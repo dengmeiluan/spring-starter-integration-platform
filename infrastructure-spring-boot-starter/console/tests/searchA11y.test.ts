@@ -14,17 +14,17 @@ import test from 'node:test';
  * 更稳的做法。
  */
 
-const COMPONENT = new URL('../src/components/SearchBox.tsx', import.meta.url);
+const COMPONENT = new URL('../src/components/SearchInput.tsx', import.meta.url);
 const CONFIG_PAGE = new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url);
 
-test('SearchBox 的 Input 一定带 aria-label（不传时退回 placeholder）', () => {
+test('SearchInput 的 Input 一定带必填 aria-label（不靠 placeholder 充当名字）', () => {
   const source = readFileSync(COMPONENT, 'utf8');
   assert.match(
     source,
-    /aria-label=\{ariaLabel \?\? placeholder/,
-    'SearchBox 没有给内层 Input 设 aria-label（读屏拿不到名字）',
+    /aria-label=\{ariaLabel\}/,
+    'SearchInput 没有给内层 Input 设 aria-label（读屏拿不到名字）',
   );
-  assert.match(source, /ariaLabel\?: string;/, 'SearchBox 没有暴露 ariaLabel 参数供调用点精确命名');
+  assert.match(source, /ariaLabel: string;/, 'SearchInput 必须把 ariaLabel 设为必填参数供调用点精确命名');
 });
 
 test('服务配置的 Data ID 搜索框有 aria-label', () => {

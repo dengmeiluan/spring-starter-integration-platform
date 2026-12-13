@@ -28,6 +28,8 @@ const prefsKeys = read('../src/features/prefsKeys.ts');
 const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
 const contentCss = read('../src/styles/config-center.css');
 const centerPage = read('../src/pages/ConfigCenterPage.tsx');
+const commandPalette = read('../src/components/CommandPalette.tsx');
+const paletteExpandBtn = read('../src/components/console/PaletteExpandButton.tsx');
 
 test('契约①：diff 单元格走 classifyConfigLine，并保留 cc-key/cc-val 语义类名', () => {
   assert.match(diffDrawer, /classifyConfigLine\(/, 'diff 抽屉必须复用同一分词器，不得另写行判断');
@@ -195,10 +197,10 @@ test('契约⑩：校验门问题列表与导入清单预览 maxHeight 展开切
  * 被压成 0 宽竖排。v3.2 改为树整体退场——顶部命名空间/分组/排序三选择器已
  * 承担同一过滤面，列表全宽成为首屏。
  */
-test('契约⑪：≤720 分组树退场（顶部三选择器接管过滤），列表全宽', () => {
-  const narrow = /@media \(max-width: 720px\)[\s\S]*?\.config-center-tree \{[\s\S]*?\}/.exec(contentCss)?.[0] ?? '';
-  assert.match(narrow, /display:\s*none/, '≤720 树必须退场（display:none），否则与主列表上下堆叠把列表推出首屏');
-  assert.doesNotMatch(narrow, /max-height:/, '树已退场，不应再保留窄档高度钳制（那是旧「树变首屏」形态）');
+test('契约⑪：全视口彻底拆除左侧分组树（顶部命名空间分段条 + 工具栏下拉接管过滤），主列表全宽', () => {
+  assert.doesNotMatch(contentCss, /\.config-center-tree\b/, '旧左侧分组树 CSS .config-center-tree 不得残留');
+  assert.doesNotMatch(centerPage, /config-center-tree/, '旧左侧分组树 DOM 类名不得残留');
+  assert.match(contentCss, /\.config-center-body\s*\{[\s\S]{0,160}grid-template-columns:\s*minmax\(0,\s*1fr\);/, '主体容器必须为单列 100% 全宽');
 });
 
 /*
@@ -209,20 +211,23 @@ test('契约⑪：≤720 分组树退场（顶部三选择器接管过滤），�
  * 六个展开态变量全量负面断言（不许再挂回 aria-pressed——含既有基准 cc-issues-expand）。
  * 折行开关/树视图/体检开关等真 toggle（wrapDraft/viewMode/validateOpen）不在禁列。
  */
-test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含页面两弹窗），展开态变量不得回 aria-pressed', () => {
-  // 2026-12-03 收编：palette 展开钮由共享 PaletteExpandButton 渲染（aria-expanded 在
-  // 组件内），页面只接线 expanded/计数/testId。
-  assert.match(centerPage, /<PaletteExpandButton[\s\S]{0,220}expanded=\{paletteExpanded\}[\s\S]{0,160}testId="cc-palette-expand"/, 'palette 展开钮缺 expanded/testId 接线');
+test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含 QuickCommandPalette 与克隆清单），展开态变量不得回 aria-pressed', () => {
+  // 2026-12-07 收编：配置中心 ⌘K 面板已统一走 QuickCommandPalette（传 expandTestId="cc-palette-expand"），
+  // QuickCommandPalette 内部渲染 PaletteExpandButton（aria-expanded 在组件内单源）。
+  assert.match(centerPage, /<QuickCommandPalette[\s\S]{0,400}?expandTestId="cc-palette-expand"/, '配置中心 QuickCommandPalette 缺 expandTestId="cc-palette-expand" 接线');
+  assert.match(commandPalette, /<PaletteExpandButton[\s\S]{0,220}expanded=\{expanded\}[\s\S]{0,160}testId=\{expandTestId\}/, 'QuickCommandPalette 缺 PaletteExpandButton 接线');
+  assert.match(paletteExpandBtn, /aria-expanded=\{expanded\}/, 'PaletteExpandButton 缺 aria-expanded');
   assert.match(centerPage, /data-testid="cc-clone-plan-expand"[\s\S]{0,120}aria-expanded=\{clonePlanExpanded\}/, '克隆清单展开钮缺 aria-expanded');
   for (const [name, source] of [
     ['编辑抽屉', editDrawer],
     ['原文抽屉', contentDrawer],
     ['导入弹窗', importModal],
     ['页面', centerPage],
+    ['命令面板', commandPalette],
   ] as const) {
     assert.doesNotMatch(
       source,
-      /aria-pressed=\{(?:diffExpanded|editIssuesExpanded|issuesExpanded|previewExpanded|paletteExpanded|clonePlanExpanded)\}/,
+      /aria-pressed=\{(?:diffExpanded|editIssuesExpanded|issuesExpanded|previewExpanded|paletteExpanded|clonePlanExpanded|expanded)\}/,
       `${name}展开钮还在用 aria-pressed（pressed 是选中态语义，展开钮=expanded）`,
     );
   }
@@ -231,22 +236,26 @@ test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含页面
 /*
  * 契约⑬（2026-11-22 波15 W-B3·滚动区出口常驻视野）：palette 结果区与克隆清单的
  * maxHeight 内滚容器，展开出口必须在容器**外**、列表之下——放进滚动区得先滚到底
- * 才看得见（McpAccessPage 资源清单同判例）。锁法：展开钮锚与其滚动容器锚之间
- * 必须先出现容器关闭（源码顺序=DOM 顺序），且 padding 归一 4px 0（两档 4px 6px
- * vs 4px 0 已并档）。
+ * 才看得见（McpAccessPage 资源清单同判例）。
  */
-test('契约⑬：palette/克隆清单展开钮在滚动容器外常驻视野，padding 归一 4px 0', () => {
-  for (const [name, containerAnchor, buttonAnchor] of [
-    ['palette 结果区', 'data-testid="cc-palette-results"', 'testId="cc-palette-expand"'],
-    ['克隆清单', 'data-testid="cc-clone-plan"', 'data-testid="cc-clone-plan-expand"'],
-  ] as const) {
-    const containerAt = centerPage.indexOf(containerAnchor);
-    const buttonAt = centerPage.indexOf(buttonAnchor);
-    assert.ok(containerAt > 0 && buttonAt > 0, `${name}缺容器/展开钮锚`);
-    // 按钮在容器锚之后出现，且两者之间必有容器的 </div> 关闭（两容器当前均无嵌套
-    // div 子元素，首个 </div> 即容器自身关闭——按钮在滚动容器外）
-    const between = centerPage.slice(containerAt, buttonAt);
-    assert.match(between, /<\/div>/, `${name}展开钮仍在滚动容器内（出口必须常驻视野）`);
-  }
+test('契约⑬：QuickCommandPalette 与克隆清单展开钮在滚动容器外常驻视野，padding 归一 4px 0', () => {
+  // 1. 克隆清单（ConfigCenterPage）：展开钮在 cc-clone-plan 滚动容器关闭之后
+  const cloneContainerAt = centerPage.indexOf('data-testid="cc-clone-plan"');
+  const cloneButtonAt = centerPage.indexOf('data-testid="cc-clone-plan-expand"');
+  assert.ok(cloneContainerAt > 0 && cloneButtonAt > 0, '克隆清单缺容器/展开钮锚');
+  assert.match(centerPage.slice(cloneContainerAt, cloneButtonAt), /<\/div>/, '克隆清单展开钮仍在滚动容器内（出口必须常驻视野）');
   assert.doesNotMatch(centerPage, /padding: '4px 6px'/, '展开出口 padding 4px 6px 旧档不得回潮（已归一 4px 0）');
+
+  // 2. QuickCommandPalette（CommandPalette.tsx）：<PaletteExpandButton 必须在带 overflowY:'auto' 的滚动列表容器关闭 </div> 之外
+  const quickAt = commandPalette.indexOf('export function QuickCommandPalette');
+  assert.ok(quickAt > 0, '缺 QuickCommandPalette');
+  const quickBody = commandPalette.slice(quickAt);
+  const scrollListAt = quickBody.indexOf("overflowY: 'auto'");
+  const expandBtnAt = quickBody.indexOf('<PaletteExpandButton');
+  assert.ok(scrollListAt > 0 && expandBtnAt > 0, 'QuickCommandPalette 缺滚动结果区或 PaletteExpandButton');
+  assert.match(
+    quickBody.slice(scrollListAt, expandBtnAt),
+    /<\/div>/,
+    'QuickCommandPalette 的 PaletteExpandButton 仍在 overflowY:auto 滚动容器内——长列表下必须滚到底才看得见（出口应移到列表容器外常驻视野）',
+  );
 });

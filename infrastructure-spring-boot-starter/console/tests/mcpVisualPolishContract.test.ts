@@ -52,25 +52,34 @@ test('审计排障包标签/值分色：奇数子项（标签）降 tertiary，�
   );
 });
 
-test('元数据告警档：阈值 7 天钉死为常量，到期与失败两条件各自挂 is-warn', () => {
+test('元数据告警档：阈值 7 天钉死为常量，到期与失败两条件各自挂 is-warn 且 CSS 命中 KeyValueList 容器', () => {
   assert.match(page, /const KEY_EXPIRY_WARN_MS = 7 \* 24 \* 60 \* 60 \* 1000;/, '缺 7 天阈值常量（魔法数字会漂移）');
-  // 卡片视图与检查器 lifecycle 两处同条件（含已过期的负差值）
+  // 2026-12-07 密钥卡片视图退役并收编至统一 ConsoleTable；检查器改走 KeyValueList 渲染到期与错误计数
   const expiryWarns = page.match(/expiresAt !== null && \w+\.expiresAt - Date\.now\(\) <= KEY_EXPIRY_WARN_MS/g) ?? [];
-  assert.ok(expiryWarns.length >= 2, `到期告警条件只有 ${expiryWarns.length} 处，卡片 mcp-key-foot 与检查器 mcp-lifecycle 应各一处`);
-  assert.match(page, /key\.errorCount > 0 \? 'is-warn'/, '卡片失败计数没有挂告警档');
+  assert.ok(expiryWarns.length >= 1, `检查器缺少到期 ≤7 天告警条件`);
   assert.match(page, /activeKey\.errorCount > 0 \? 'is-warn'/, '检查器错误计数没有挂告警档');
-  assert.match(
+  const allCss = [
     css,
-    /\.mcp-key-foot > \.is-warn, \.mcp-lifecycle > \.is-warn \{ color: var\(--qh-warning\); font-weight: 600; \}/,
-    '告警档没有对齐 mcp-kpi.is-warn 的 warning 色 + 600 字重范式',
+    readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+    readFileSync(new URL('../src/styles/console-table.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+  ].join('\n');
+  assert.match(
+    allCss,
+    /(?:\.infra-kv-value|\.mcp-inspector)[^{]*\.is-warn[^{]*\{[^}]*color:\s*var\(--(?:qh|infra)-warning\)[^}]*font-weight:\s*600/,
+    '检查器 KeyValueList 内的 .is-warn 没有匹配的 warning 色 + 600 字重 CSS 规则（当前只匹配 .mcp-lifecycle > .is-warn，导致到期/错误告警无色）',
   );
 });
 
 test('机器串 mono 锚点：白名单/权限串 chip 必须有 mono（要粘进宿主 yml 的值）', () => {
+  const scopeAt = page.indexOf("inspectorTab === 'scope'");
+  assert.ok(scopeAt > 0, '找不到 scope 页签');
+  const scopeSlice = page.slice(scopeAt, scopeAt + 3200);
+  const monoTags = scopeSlice.match(/<SemanticTag[\s\S]{0,80}?className="mcp-cell-mono"/g) ?? [];
+  assert.ok(monoTags.length >= 2, `scope 页签的白名单与权限串 chip 应均挂 mcp-cell-mono，实际 ${monoTags.length} 处`);
   assert.match(
     css,
-    /\.mcp-key-scope \.mcp-flag, \.mcp-scope-list \.mcp-flag \{ font-family: var\(--qh-mono\); \}/,
-    '白名单 chip（mcp-key-scope）与 scope 页签 chip（mcp-scope-list）缺 mono 阅读锚点',
+    /\.mcp-cell-mono \{[^}]*font-family: var\(--qh-mono\);/,
+    '.mcp-cell-mono 缺 font-family: var(--qh-mono) 声明',
   );
 });
 
@@ -105,5 +114,5 @@ test('密钥表格视图角色列有 title（裸角色 token 是黑话，悬停�
   const roleCell = page.indexOf("key: 'role'");
   assert.ok(roleCell > 0, '找不到表格视图角色列');
   const roleSlice = page.slice(roleCell, roleCell + 500);
-  assert.match(roleSlice, /<span className="mcp-flag" title=\{/, '角色 chip 没有挂 title');
+  assert.match(roleSlice, /<SemanticTag tone="neutral" title=\{/, '角色 chip 没有挂 title');
 });

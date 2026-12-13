@@ -196,12 +196,14 @@ test('接线⑤：etag 拉取失败诚实降级 + epoch 防串台', () => {
   assert.match(panel, /etagEpochRef\.current !== epoch/, '晚到的 etag 回包必须被 epoch 作废');
 });
 
-test('接线⑥：reveal 分批渲染——首屏步长与历史面板同值 + slice 渲染 + 「显示更多」追加', () => {
-  assert.match(panel, /const LISTENERS_REVEAL_STEP = 10;/, 'reveal 步长常量必须是 10（与历史面板 HISTORY_PAGE_SIZE 同值）');
-  assert.match(panel, /listeners\.slice\(0, revealed\)/, '渲染必须走 slice(0, revealed) 分批（全量 map 会拖慢大实例群首屏）');
-  assert.match(panel, /setRevealed\(\(current\) => current \+ LISTENERS_REVEAL_STEP\)/, '「显示更多」必须按步长追加');
-  assert.match(panel, /revealed < listeners\.length \? \(/, '没有剩余时不得渲染「显示更多」钮');
-  assert.match(panel, /setRevealed\(LISTENERS_REVEAL_STEP\);/, 'load 重试/换坐标必须重置回首屏步长');
-  // 零新 localStorage 键（任务纪律）：reveal 步长是会话态常量，不得落盘
-  assert.ok(!panel.includes('localStorage'), 'reveal 偏好不得落盘（会话态常量，零新键）');
+test('接线⑥：监听者表统一走 ConsoleTable 真分页（全量数据入表 + 20/页 + 切页长 + 零 localStorage）', () => {
+  assert.match(panel, /const listenerRows = listeners\.map\(\(listener, index\) => \(\{ listener, index \}\)\);/, '监听者表应将全量监听者交给 ConsoleTable 以支持全集排序与检索');
+  assert.match(
+    panel,
+    /tableId="config\|listeners"[\s\S]{0,420}?pagination=\{\{ pageSize: 20, pageSizeOptions: \[10, 20, 50\], showSizeChanger: true, visibility: 'always' \}\}/,
+    '监听者表未接入统一 ConsoleTable 分页（20/页 + [10,20,50] + always）',
+  );
+  assert.doesNotMatch(panel, /<ShowMoreRow\b/, '数据表分页已统一到 ConsoleTable，不应残留 ShowMoreRow');
+  // 零新 localStorage 键（任务纪律）
+  assert.ok(!panel.includes('localStorage'), '监听者面板不得落盘新 localStorage 键');
 });

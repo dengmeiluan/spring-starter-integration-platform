@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
+
 import javax.servlet.http.HttpServletRequest;
 import java.util.UUID;
 
@@ -31,6 +33,8 @@ public class McpCallContext {
     /** 精简面开关：{@code ?surface=compact} 或请求头 {@code X-MCP-Surface: compact}。 */
     public static final String SURFACE_HEADER = "X-MCP-Surface";
 
+    private static final ThreadLocal<McpCallContext> CURRENT = new ThreadLocal<McpCallContext>();
+
     private String requestId;
     private String ip;
     private String remoteIp;
@@ -40,22 +44,71 @@ public class McpCallContext {
     private String transport = "streamable-http";
     /** discovery 的精简面：只保留工具面（GUI 客户端的人不想要一屏资源/提示词）。 */
     private boolean compact;
+    /** 当前请求是否经由可信反代接入（用于决定是否可采信 XFF 首跳）。 */
+    private boolean viaTrustedProxy;
+    /** 认证通过后的 MCP Key ID（bootstrap yml key 时可为 null）。 */
+    private String actorKeyId;
+    /** 认证通过后的 MCP Key 名称（用于安全审计还原真实操作者）。 */
+    private String actorKeyName;
 
     public McpCallContext() {
     }
 
-    /** 从 Servlet 请求抽取（只读，不修改请求）。 */
+    /** 当前线程绑定的 MCP 传输层上下文（供 invoker 读取调用方 IP 等安全事实，测试未绑定时为 null）。 */
+    public static McpCallContext current() {
+        return CURRENT.get();
+    }
+
+    /** 绑定当前线程上下文并返回先前值，调用方必须在 {@code finally} 中用 {@link #restore} 归还。 */
+    public static McpCallContext enter(McpCallContext context) {
+        McpCallContext previous = CURRENT.get();
+        if (context == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(context);
+        }
+        return previous;
+    }
+
+    public static void restore(McpCallContext previous) {
+        if (previous == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(previous);
+        }
+    }
+
+    /**
+     * 按宿主 {@code trustForwardedFor} 策略解析调用方有效 IP：
+     * 仅当 {@code trustForwardedFor} 为真且经由可信反代（{@code viaTrustedProxy}）时才采信解析出的
+     * {@code ip}（若畸形 XFF 导致 {@code ip == null} 则按 fail-closed 返回 null，绝不回落到 {@code remoteIp}）；
+     * 否则只认 TCP 直连 {@code remoteIp}（防伪造 X-Forwarded-For）。
+     */
+    public String effectiveClientIp(boolean trustForwardedFor) {
+        if (trustForwardedFor && viaTrustedProxy) {
+            return ip != null && !ip.isEmpty() ? ip : null;
+        }
+        return remoteIp != null && !remoteIp.isEmpty() ? remoteIp : null;
+    }
+
+    /** 从 Servlet 请求抽取（默认仅信任本机环回反代的抗伪造 IP 解析）。 */
     public static McpCallContext of(HttpServletRequest request) {
+        return of(request, TrustedClientIpResolver.defaultLocalProxy());
+    }
+
+    /** 从 Servlet 请求抽取（使用指定 {@link TrustedClientIpResolver} 从右向左解析可信来源 IP）。 */
+    public static McpCallContext of(HttpServletRequest request, TrustedClientIpResolver resolver) {
         McpCallContext context = new McpCallContext();
         if (request == null) {
             return context;
         }
+        TrustedClientIpResolver effectiveResolver = resolver == null
+                ? TrustedClientIpResolver.defaultLocalProxy() : resolver;
+        TrustedClientIpResolver.ResolvedClientIp resolved = effectiveResolver.resolve(request);
         context.requestId = trimToNull(request.getHeader(REQUEST_ID_HEADER));
-        context.remoteIp = trimToNull(request.getRemoteAddr());
-        context.ip = firstHop(request.getHeader("X-Forwarded-For"));
-        if (context.ip == null) {
-            context.ip = context.remoteIp;
-        }
+        context.remoteIp = trimToNull(resolved.getRemoteIp());
+        context.ip = trimToNull(resolved.getClientIp());
+        context.viaTrustedProxy = resolved.isViaTrustedProxy();
         context.ua = trimToNull(request.getHeader("User-Agent"));
         context.origin = trimToNull(request.getHeader("Origin"));
         context.http = request.getMethod() + " " + request.getRequestURI();
@@ -80,15 +133,6 @@ public class McpCallContext {
     static boolean isCompact(String surfaceParam, String surfaceHeader) {
         return "compact".equalsIgnoreCase(trimToNull(surfaceParam))
                 || "compact".equalsIgnoreCase(trimToNull(surfaceHeader));
-    }
-
-    static String firstHop(String forwardedFor) {
-        String value = trimToNull(forwardedFor);
-        if (value == null) {
-            return null;
-        }
-        int comma = value.indexOf(',');
-        return trimToNull(comma < 0 ? value : value.substring(0, comma));
     }
 
     static String trimToNull(String value) {
@@ -164,5 +208,29 @@ public class McpCallContext {
 
     public void setCompact(boolean compact) {
         this.compact = compact;
+    }
+
+    public boolean isViaTrustedProxy() {
+        return viaTrustedProxy;
+    }
+
+    public void setViaTrustedProxy(boolean viaTrustedProxy) {
+        this.viaTrustedProxy = viaTrustedProxy;
+    }
+
+    public String getActorKeyId() {
+        return actorKeyId;
+    }
+
+    public void setActorKeyId(String actorKeyId) {
+        this.actorKeyId = actorKeyId;
+    }
+
+    public String getActorKeyName() {
+        return actorKeyName;
+    }
+
+    public void setActorKeyName(String actorKeyName) {
+        this.actorKeyName = actorKeyName;
     }
 }

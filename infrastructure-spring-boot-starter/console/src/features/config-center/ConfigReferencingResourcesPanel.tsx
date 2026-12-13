@@ -6,14 +6,16 @@ import {
   fetchConfigReferencingResources,
   type ConfigReferencingResource,
 } from '../../api/configCenter';
-import SemanticTag from '../../components/SemanticTag';
+import SemanticTag, { EnvTag } from '../../components/SemanticTag';
 // 资源域既有标签器（HEALTHY→健康 等，LOCATION_HEALTH_FILTER_OPTIONS 单源）——
 // 跨 features import 纯视图助手（ResourceLocatorPage 引 connections 域同款先例）。
-import { locationHealthLabel } from '../resource-locator/resourceLocatorView';
+import { locationHealthLabel, resourceTypeLabel, resourceTypeTone } from '../resource-locator/resourceLocatorView';
+import { connectionProductLabel } from '../connections/connectionsView';
+import { productFamilyTone } from '../connections/connectionPagePresentation';
 // 行跳转出口：资源中心名称检索 + from 返回条 + postMessage 双轨（crossModuleNav 收口）。
 import { goResourceLocatorFromConfigCenter } from '../../pages/crossModuleNav';
 import { useNavigate } from '../../shell/reactRouterShim';
-import { ConsoleTableSurface, type ConsoleSurfaceColumn } from '../../components/table/ConsoleTable';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { SectionHint } from '../../components/SectionHint';
 
 /*
@@ -56,6 +58,12 @@ export default function ConfigReferencingResourcesPanel({
   const [unauthorized, setUnauthorized] = React.useState(false);
   const [truncated, setTruncated] = React.useState(false);
   const navigateConsoleRoute = useNavigate();
+  const openResourceDetail = React.useCallback((row: ConfigReferencingResource) => {
+    goResourceLocatorFromConfigCenter(row.resourceName, navigateConsoleRoute, {
+      openKey: row.resourceKey,
+      env: row.environment ?? undefined,
+    });
+  }, [navigateConsoleRoute]);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -93,7 +101,7 @@ export default function ConfigReferencingResourcesPanel({
       <Alert
         type="info"
         showIcon
-        message="无资源读权限"
+        title="无资源读权限"
         description="查看引用资源需要资源中心读权限（infra:resource-locator:view），当前账号未授予——这不是「没有引用」，配置原文与历史不受影响。"
       />
     );
@@ -112,7 +120,7 @@ export default function ConfigReferencingResourcesPanel({
       <Alert
         type="info"
         showIcon
-        message="无资源位置引用此配置"
+        title="无资源位置引用此配置"
         description="资源目录的活跃位置行中没有以该 Data ID 为坐标的记录（dataId 精确匹配）。非连接类配置命不中属预期。"
       />
     );
@@ -123,25 +131,26 @@ export default function ConfigReferencingResourcesPanel({
       <SectionHint>
         以该 Data ID 为坐标的活跃资源位置（资源目录事实表，dataId 精确匹配）——共 {resources.length} 条
         {truncated ? '，命中超上限被截断（默认 20 上限 50，收窄 group/namespace 可精确定位）' : ''}。
-        行可点，跳资源中心检索该资源名。
+        点击任意行直达资源中心详情抽屉。
       </SectionHint>
       {/*
         2026-12-02 收编引擎：引用资源列表此前是自绘 flex 行（第二套列表渲染）。
-        现与历史/监听者同一张 ConsoleTableSurface。资源名列可点跳资源中心检索。
+        现与历史/监听者同一张 ConsoleTableSurface。整行可点直开资源详情抽屉。
       */}
-      <ConsoleTableSurface<ConfigReferencingResource>
+      <ConsoleTable<ConfigReferencingResource>
         tableId="config|referencing"
         density="compact"
         rowKey={(row) => row.resourceKey}
         storageKey="infra.configCenter.referencingColWidths.v1"
-        widthKeyOf={(key) => `config|referencing|${key}`}
-        defaultWidthOf={(key) => (key === 'name' ? 220 : key === 'type' ? 110 : key === 'product' ? 110 : key === 'env' ? 90 : key === 'family' ? 110 : 110)}
         fitToContainer
-        findTextOf={(row) => `${row.resourceName} ${row.resourceType} ${row.productType} ${row.environment ?? ''} ${row.locationHealth ?? ''}`}
+        onRowActivate={openResourceDetail}
+        findTextOf={(row) => `${row.resourceName} ${row.resourceType} ${resourceTypeLabel(row.resourceType)} ${row.productType} ${connectionProductLabel(row.productType)} ${row.environment ?? ''} ${row.locationHealth ?? ''}`}
         data={resources}
+        pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
         columns={[
           {
             key: 'name',
+            widthKey: 'config|referencing|name',
             title: '资源',
             width: 220,
             sortKind: 'text',
@@ -149,7 +158,10 @@ export default function ConfigReferencingResourcesPanel({
             render: (_value: unknown, row) => (
               <button
                 type="button"
-                onClick={() => goResourceLocatorFromConfigCenter(row.resourceName, navigateConsoleRoute)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openResourceDetail(row);
+                }}
                 title={`在资源中心检索 ${row.resourceName}（resourceKey ${row.resourceKey}）`}
                 style={{
                   border: 0, background: 'transparent', padding: 0, cursor: 'pointer', textAlign: 'left',
@@ -163,28 +175,44 @@ export default function ConfigReferencingResourcesPanel({
           },
           {
             key: 'type',
+            widthKey: 'config|referencing|type',
             title: '资源类型',
             width: 110,
-            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`resourceType ${row.resourceType}`}>{row.resourceType}</SemanticTag>,
+            sortKind: 'text',
+            sortValue: (row) => resourceTypeLabel(row.resourceType),
+            render: (_value: unknown, row) => (
+              <SemanticTag tone={resourceTypeTone(row.resourceType)} title={`resourceType ${row.resourceType}`}>
+                {resourceTypeLabel(row.resourceType)}
+              </SemanticTag>
+            ),
           },
           {
             key: 'product',
+            widthKey: 'config|referencing|product',
             title: '产品',
-            width: 110,
-            render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>,
+            width: 120,
+            sortKind: 'text',
+            sortValue: (row) => connectionProductLabel(row.productType),
+            render: (_value: unknown, row) => (
+              <SemanticTag tone={productFamilyTone(row.productType)} title={`productType ${row.productType}`}>
+                {connectionProductLabel(row.productType)}
+              </SemanticTag>
+            ),
           },
           {
             key: 'env',
+            widthKey: 'config|referencing|env',
             title: '环境',
             width: 90,
             sortKind: 'text',
             sortValue: (row) => row.environment ?? '',
             render: (_value: unknown, row) => (row.environment
-              ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag>
+              ? <EnvTag environment={row.environment} />
               : null),
           },
           {
             key: 'family',
+            widthKey: 'config|referencing|family',
             title: '族键',
             width: 110,
             render: (_value: unknown, row) => (row.logicalFamilyKey ? (
@@ -199,6 +227,7 @@ export default function ConfigReferencingResourcesPanel({
           },
           {
             key: 'health',
+            widthKey: 'config|referencing|health',
             title: '健康',
             width: 110,
             render: (_value: unknown, row) => (row.locationHealth ? (
@@ -214,7 +243,7 @@ export default function ConfigReferencingResourcesPanel({
               <SemanticTag tone="neutral" title="该位置 dataId 上没有 PUBLISHED 快照记录（未做过连接验证）">未验证</SemanticTag>
             )),
           },
-        ] satisfies ConsoleSurfaceColumn<ConfigReferencingResource>[]}
+        ] satisfies ConsoleTableColumn<ConfigReferencingResource>[]}
       />
     </div>
   );

@@ -1,26 +1,23 @@
-/* 平台链接页：壳 body 定高 overflow:hidden，页面根必须自管滚动，否则列表超一屏被永久裁剪。
-   坐标台（2026-11-13）：padding 与另两页纸面同源（26/30），不再是一张浮起的卡片。 */
+/* 平台链接页：壳 body 定高 overflow:hidden，页面根自管纵向滚动并封住横向溢出。 */
 .platform-links-page {
   box-sizing: border-box;
   height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 24px 32px 12px;
 }
 .platform-links-search {
   width: 280px;
   max-width: 100%;
 }
-/* SearchBox（AutoComplete 形态）在定宽容器内撑满 */
 .platform-links-search .ant-select {
   width: 100%;
 }
-/* 搜索框：软底无边框，聚焦翻白底 + 3px 软信号环。 */
 .platform-links-search .ant-select-selector {
   background: var(--qh-muted-bg) !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
-/* 2026-11-25：身份条搜索压到 34px 高（默认 Input 42/45px 把页头抬到 63-73）。 */
 .platform-links-header .platform-links-search .ant-input-affix-wrapper {
   height: 34px;
   padding-top: 4px;
@@ -31,7 +28,6 @@
   background: var(--qh-card-bg) !important;
   box-shadow: 0 0 0 1px var(--qh-primary) !important;
 }
-/* 页头副描述 12px muted（对齐资源侧页头口径） */
 .platform-links-subtitle {
   font-size: var(--infra-font-size-muted) !important;
   margin-bottom: 0 !important;
@@ -43,132 +39,101 @@
   gap: 16px;
   flex-wrap: wrap;
 }
-/* 页头动作组：桌面/平板允许折行（内容完整），≤640 恒单行（见文件尾窄档段）。
-   Space 的 wrap prop 会写内联 flex-wrap，已从 JSX 去掉，统一由 CSS 决定。 */
 .platform-links-header .ant-space { flex-wrap: wrap; gap: 6px; }
 .platform-links-header .ant-space-item { min-width: 0; }
-/* 目录式分组：组名占左列（148px 起步的标签列），条目行在右列——
-   分组是索引轴，不是一个「标题 + 卡片栅格」。
-   R159-P1：标签列死宽 148px 变量化（--platform-links-group-col，由页面拖拽手柄
-   写入，长组名如「数据同步中间件组」此前只能被截断），变量挂分组容器。 */
-.platform-link-group {
-  display: grid;
-  grid-template-columns: var(--platform-links-group-col, 148px) minmax(0, 1fr);
-  column-gap: 16px;
-  align-items: start;
-  /* 扁平语言 v2（2026-11-17）：分组间不再靠上缘发丝线划分，靠留白——间距令牌
-     --infra-space-3（12px）替代原来那条 border-top（见 .platform-links-grid）。 */
-  margin-top: var(--infra-space-3);
-}
-/* R159-P1：分组列表容器（手柄定位锚）+ 标签列右缘拖宽手柄——配方照抄
-   config-center.css 的 .cc-col-handle（cc 左树拖宽判例）：14px 热区、
-   ::before 2px 中线（常态分隔暗示，hover 品牌色）。绝对定位放在 gap 中心
-   （列宽 + gap/2 - 热区半宽），top/bottom 拉满容器即跨全部分组。 */
-.platform-links-groups {
-  position: relative;
-  /* 标签列宽默认值声明点（var() 守卫要求，cc 左树 --cc-col-w-* 同判例）：页面
-     inline style 写入的同名变量在本元素上优先级更高，拖拽值恒盖过这里的 148px。 */
-  --platform-links-group-col: 148px;
-}
-.platform-links-group-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--platform-links-group-col, 148px) + 1px);
-  width: 14px;
-  cursor: col-resize;
-  z-index: 1;
-}
-.platform-links-group-handle::before {
-  content: '';
-  display: block;
-  width: 2px;
-  height: 100%;
-  margin: 0 auto;
-  background: var(--qh-border-secondary);
-  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-.platform-links-group-handle:hover {
-  background: var(--qh-border);
-}
-.platform-links-group-handle:hover::before {
-  background: var(--qh-primary);
-}
-.platform-links-group-handle:focus-visible {
-  outline: 2px solid var(--qh-primary);
-  outline-offset: -2px;
-}
-/* 2026-11-19：标题外面多包一层 group-head（折叠头按钮落点），选择器跟一步 */ .platform-link-group-head > .ant-typography {
-  margin: 12px 0 0;
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--qh-text-tertiary);
-}
-/* 2026-11-19：分组折叠头按钮视觉（原内联入 CSS；字号 group 档、圆角 md 档令牌同值） */
-.platform-link-group-head .infra-chrome-toggle{border:0;background:transparent;color:var(--qh-text-tertiary);cursor:pointer;font-size:var(--infra-font-size-group);padding:2px 6px;border-radius:var(--infra-radius-md)}
-/* 扁平语言 v2（2026-11-17）：网格上缘发丝线删除——分组由组名（左列标签）与留白
-   承担，一条横贯整组的上缘线只会让每组看起来像一张「表格框」。 */
-.platform-links-grid {
+
+/* 顶部分组胶囊筛选条（替代旧 148px 左侧分组标签列，释放整行全宽给横向列头表格） */
+.platform-links-group-bar {
   display: flex;
-  flex-direction: column;
-  /* W20 行卡化：卡间 8px gap（.mcp-key-list 同款），分组内条目由留白分节 */
-  gap: 8px;
-  min-width: 0;
-}
-/* 条目行：身份列（头）+ 目标列（体）+ 动作列（脚），三列一行。
-   W20 行卡化（斥候G 双证审计 TOP5-5，配方照抄 mcp-tools.css 的 .mcp-key-card）：
-   偶数行斑马退役，条目行改 muted 底 + lg 圆角 + 卡间 8px gap——与 MCP 密钥台账
-   同一卡片语言；零投影纪律不变（F2），hover 走 row-hover-bg 同款底色过渡。 */
-.platform-link-card {
-  border-radius: var(--infra-radius-lg);
-  box-shadow: none;
-  background: var(--qh-muted-bg);
-}
-.platform-link-card:hover {
-  background: var(--qh-row-hover-bg);
-  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-.platform-link-card .ant-card-body {
-  display: flex;
-  align-items: center;
-  gap: 6px 12px;
-  padding: 8px 12px 6px;
-  border-bottom: 0;
-}
-.platform-link-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-/* 身份列顶部对齐：行是两到三行内容（地址/凭据/备注）时，名称贴着第一行，
-   垂直居中会让左列「浮」在两行之间，扫读时找不到锚点。 */
-.platform-link-card .infra-card-head {
-  flex: 0 0 180px;
-  min-width: 0;
-  align-self: flex-start;
-}
-.platform-link-field {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  /* 2026-11-23 v3.3：地址行固定单行——373px 主列里「地址+打开+连接+资源+复制」
-     曾折成 3 行（字段 66px、整卡 170px）。次级动作已收进悬停组，链接文本可收缩
-     走 ellipsis。⚠ nowrap 只能作用于**地址行**：凭据行同样挂 .platform-link-field，
-     一刀切会把「账号/密码」压成竖排（实拍回归）→ 见 .platform-link-credential-row。 */
-  flex-wrap: nowrap;
-  min-height: 30px;
-  font-size: var(--infra-font-size-muted);
-  color: var(--qh-text-secondary);
+  margin: 8px 0 10px;
+  padding: 4px 6px;
+  background: var(--qh-muted-bg);
+  border-radius: var(--infra-radius-lg);
 }
-.platform-link-field > .ant-btn {
+.platform-links-group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--infra-radius-md);
+  background: transparent;
+  color: var(--qh-text-secondary);
+  font: inherit;
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+  cursor: pointer;
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.platform-links-group-pill:hover {
+  background: var(--qh-row-hover-bg);
+  color: var(--qh-text);
+}
+.platform-links-group-pill.is-active {
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  font-weight: 600;
+}
+.platform-links-group-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.platform-links-group-pill-count {
   flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.platform-links-table-wrap {
+  margin-top: 8px;
+  min-width: 0;
+}
+.platform-link-match-count {
+  display: block;
+  margin: 6px 0 0;
+}
+.platform-link-title-text {
+  display: block;
+  max-width: 100%;
+}
+
+/* 访问地址列：完整可读等宽坐标 + 悬停复制钮 */
+.platform-link-url-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.platform-link-url-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--qh-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.platform-link-url-icon {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-tertiary);
 }
 .platform-link-url {
-  /* 2026-11-23 密度收口：地址是单行坐标，超长走 ellipsis + tooltip（Typography
-     已带 tooltip），不再 break-all 折成两三行把整张卡撑高。 */
   word-break: normal;
   white-space: nowrap;
   flex: 0 1 auto;
@@ -179,152 +144,136 @@
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-group);
   color: var(--qh-text);
-  /* W20 code-chip 套用（配方 = polish.css .infra-code-chip）：地址是等宽坐标，
-     列密集处的统一 chip 读法；flex 0 1 auto 已保证底色贴内容不铺满列。 */
   background: var(--qh-bg-code);
   padding: 1px 6px;
   border-radius: var(--infra-radius-md);
 }
-/* 账号与密码同一行：凭据是同一类信息，拆两行只是把卡片撑高。
-   2026-11-23 v3.2：1280 实测凭证行 244 > 主列 237（7px 横向裁切），
-   行内 gap 12→8、字段内 gap 4→2 后收回容器内。 */
-.platform-link-credential-row {
-  gap: 2px 8px;
-  min-height: 20px;
-  row-gap: 4px;
-  /* 凭据行必须可换行：账号+密码+两个按钮在窄档放不下时换行，而不是把
-     「账号」压成两字竖排（2026-11-23 实拍回归）。 */
-  flex-wrap: wrap;
+.platform-link-url-link:hover .platform-link-url {
+  color: var(--qh-primary);
+}
+.platform-link-url-copy {
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.platform-link-row:hover .platform-link-url-copy,
+.platform-link-row:focus-within .platform-link-url-copy,
+.platform-link-url-cell:hover .platform-link-url-copy {
+  opacity: 1;
+}
+@media (hover: none) {
+  .platform-link-url-copy { opacity: 1; }
+}
+
+/* 账号 / 凭据列：账号 + 密文双档语言（明文 warning 对 / 掩码 opacity .55） */
+.platform-link-credential-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
 }
 .platform-link-account,
 .platform-link-secret {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
-/* 1280 实测：密码字段 + 显示/复制两钮的 min-content 仍比主列宽 6px。
-   密码字段允许内部换行（按钮掉到第二行）比横向裁掉「复制」更符合操作优先级。 */
 .platform-link-secret {
   flex-wrap: wrap;
   row-gap: 2px;
 }
-/* 2026-12-02 1280 实测：凭据行溢 2px（212/214）——Space 自身不理会容器宽，且全局
-   .ant-space-item{min-width:0} 把「显示/复制」压到 64 装 66；钳 100% + 子项 auto 让它 wrap。 */
-.platform-link-secret-row, .platform-link-secret > .ant-space { max-width: 100%; }
-.platform-link-card .platform-link-secret > .ant-space .ant-space-item { min-width: auto; }
-
-/* 2.0.53：截断收缩链路——长条目名单行 ellipsis、256 字符密码软断行，都不再撑破
-   minmax(360px,1fr) 卡片（min-width:0 逐层解锁 flex/Space 的自动最小宽度）。
-   实测补：inline-flex Space 的 fit-content 不理会容器宽（title sw 612 > 卡 342，
-   文本在自身宽度截断直接溢出卡片）——Space 必须显式钳到容器 100%。 */
-.platform-link-card .infra-card-title {
-  min-width: 0;
+.platform-link-cred-label {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
 }
-.platform-link-card .infra-card-title .ant-space {
+.platform-link-account-code {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
 }
-.platform-link-card .ant-space-item {
-  min-width: 0;
-}
-.platform-link-title-text {
+.platform-link-secret-row {
   max-width: 100%;
 }
 .platform-link-secret-value {
   white-space: normal;
   word-break: break-all;
 }
-/* 2026-11-21 波9 W-F3 凭据双档（另半在 detail-drawer.css，两处一次收口）：
-   明文=警示档 warning 对（凭据=琥珀不用 error——对齐 .sources-rule-origin.is-off
-   判例与连接页凭据 SemanticTag tone="warning" 族；此前明文/账号/掩码同底同色，
-   唯一敏感时段反而无识别档）；掩码=降权档 opacity .55（对齐 .cc-val.is-masked——
-   全星占位不是真实值，只降透明度）。账号保持 bg-code 常显档（非临时揭示物）。 */
 .platform-link-field .ant-typography.platform-link-secret-value code{color:var(--qh-warning);background:var(--qh-warning-bg)}
 .platform-link-field .ant-typography.platform-link-secret-masked{opacity:.55}
 .platform-link-secret-countdown {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
 }
-/* W20 密码脱敏浅底（斥候G 双证审计 TOP5-5）：antd Text code 自带的深灰底
-   （rgba(150,150,150,.1)）在行卡的 muted 底上是一块突兀深块——降为 bg-code
-   浅底 + md 圆角，与 .infra-code-chip 同语言。账号/密文/掩码三处同径（antd 的
-   code 是 .ant-typography span 内部的裸元素，此选择器与 detail-drawer 同款）。 */
 .platform-link-field .ant-typography code {
   background: var(--qh-bg-code);
   padding: 1px 6px;
   border-radius: var(--infra-radius-md);
 }
-.platform-link-match-count {
-  display: block;
-  margin: 8px 0 0;
-}
 
-/* 1.0.10：卡片内容 clamp——URL 单行/备注两行，同行卡片不再被长内容撑出大留白 */
+/* 备注 / 更新信息 / 操作列 */
 .platform-link-remark-text {
   margin-bottom: 0;
   display: block;
   max-width: 100%;
-  font-size: var(--infra-font-size-tag);
+  font-size: var(--infra-font-size-group);
   line-height: 18px;
 }
-
-/* 坐标台：编辑/删除是「管理动作」，不是目录内容——行悬停或键盘进入时才出现；
-   打开（主操作）常显。触屏没有 hover，一律常显。 */
-.platform-link-footer > .ant-space {
-  opacity: 0;
-  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-.platform-link-card:hover .platform-link-footer > .ant-space,
-.platform-link-card:focus-within .platform-link-footer > .ant-space {
-  opacity: 1;
-}
-@media (hover: none) {
-  .platform-link-footer > .ant-space { opacity: 1; }
-}
-/* 动作列：2026-11-23 密度收口——更新人/时间与动作同一行，更新人最长 150px
-   单行截断（绝对时间仍在 title）。原先「时间一行 + 动作一行」让每张卡至少高 53px，
-   动作还是 hover 才出现的；目录条目不该为隐藏动作预留一整行高度。
-   2026-12-02：210 → 260px——「最近由 演示用户 更新 · 1 天前」在 210 处被截成
-   「…更新 · 1…」，时间恰好丢掉，等于没给出信息（1440 实拍）。 */
-.platform-link-footer {
+.platform-link-updated {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex: 0 0 auto;
-  max-width: 440px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 18px;
 }
-.platform-link-footer > .ant-typography {
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.platform-link-updated-time {
   font-size: var(--infra-font-size-group);
-  color: var(--qh-text-tertiary);
+  color: var(--qh-text-secondary);
   white-space: nowrap;
 }
-
-/* 窄档：组名回到上方（目录轴竖直），条目行三段纵向堆叠，动作列靠右第二行 */
-@media (max-width: 900px) {
-  .platform-link-group { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
-  .platform-link-group-head > .ant-typography { margin: 8px 0 0; }
-  .platform-link-card .ant-card-body { flex-wrap: wrap; gap: 8px 12px; }
-  .platform-link-card .infra-card-head { flex: 1 1 100%; }
-  .platform-link-main { flex: 1 1 100%; }
-  .platform-link-footer { flex: 1 1 100%; flex-direction: row; justify-content: space-between; align-items: center; }
+.platform-link-updated-by {
+  max-width: 100%;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.platform-link-actions-primary,
+.platform-link-actions-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+.platform-link-action-btn.ant-btn {
+  padding-inline: 4px;
+  height: 22px;
+  font-size: var(--infra-font-size-group);
+}
+.platform-link-nav-btn.ant-btn {
+  padding-inline: 4px;
+  height: 20px;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-nav-btn.ant-btn:hover {
+  color: var(--qh-primary);
 }
 
-/* 2026-11-18 实测（390×844）：页脚整行 291px 而组宽 257 —— .platform-link-footer 在 ≤900
-   被固定成 row 且不换行，里面的 antd Space + 两个按钮把整组撑宽，结果整页出现横向滚动
-   （page-panel overflow:auto，右侧按钮要横拉才看得全）。
-   「一行放得下」是宽屏假设：窄档必须允许折行，否则宁可换行也不要横滚。 */
+/* 窄档页头收缩链：单行保持标题 + 搜索 + 新增钮不溢出视口 */
 @media (max-width: 640px) {
-  /* 2026-11-25 v3.17（390 实测）：页头改回单行——标题（~160）+ 搜索（弹性）+ 加号钮（40）
-     在 351 内可容；原「纵向堆叠」是 280 定宽搜索时代的结论，页头因此固定双行 100px。 */
   .platform-links-header { min-width: 0; flex-direction: row; align-items: center; gap: 8px; }
   .platform-links-header > * { min-width: 0; }
-  /* 2026-11-23 手机页头：搜索与「新增链接」同一行，新增收成 + 图标钮
-     （文字进 aria-label/title），不再让动作独占一行。 */
   body .infra-console-shell .platform-links-header .page-masthead-aside {
     width: auto;
     flex: 1 1 0;
@@ -332,21 +281,14 @@
     flex-wrap: nowrap;
     gap: 8px;
   }
-  /* 2026-12-03（390 实测）：aside 的内层 antd Space 也要可收缩——它作为 flex 项
-     min-width:auto，会把宽度顶成搜索框的 max-content（~253px），「+」被推到 393
-     （视口外）。放开这一层，下层的 ant-space-item / 搜索框才有机会吃到剩余宽度。 */
   body .infra-console-shell .platform-links-header .page-masthead-aside > .ant-space {
     flex: 1 1 0;
     min-width: 0;
     width: auto;
   }
-  /* 筛选态清除入口在窄档隐藏：页头恒单行，优先保证搜索与「+」在视口内；
-     关键词 allowClear / 环境胶囊关闭 / 空态清除仍覆盖全部筛选维度。 */
   .platform-links-header .platform-links-reset-quiet {
     display: none;
   }
-  /* 共享 SearchBox 的窄档规则是 220px 定宽（wechat-flat ≤640 段），在身份条里
-     改为吃满剩余宽度，否则「搜索框 + 加号」放不进 aside。 */
   body .infra-console-shell .platform-links-header .platform-links-search {
     flex: 1 1 0;
     width: auto;
@@ -372,24 +314,11 @@
   body .infra-console-shell .platform-links-add.ant-btn .anticon {
     font-size: var(--infra-font-size-body);
   }
-  .platform-link-group { min-width: 0; }
-  .platform-link-card,
-  .platform-link-card .ant-card-body,
-  .platform-link-main,
-  .platform-link-footer { min-width: 0; }
-  .platform-link-footer { flex-wrap: wrap; row-gap: 6px; max-width: 100%; }
-  .platform-link-footer > .ant-typography { max-width: none; }
-  .platform-link-footer .ant-space { flex-wrap: wrap; }
-  /* 页头右侧动作组是 antd Space：必须 nowrap + 子项可缩——搜索框 min-content
-     约 211px，允许折行时会把「+」挤到第二行，页头反而 112px（390 实测）。 */
   .platform-links-header .ant-space { flex-wrap: nowrap; gap: 6px; }
-  /* antd 的 `.ant-space .ant-space-item{flex:none}` 与本规则同特异性但后注入，
-     会把搜索项钉在 211px 并把「+」推出 183px 的身份条右区——提高特异性压过它。 */
   body .infra-console-shell .platform-links-header .ant-space .ant-space-item {
     flex: 0 1 auto;
     min-width: 0;
   }
-  /* 「+」图标钮是 40px 定宽动作，不许被搜索项挤小（实测被压到 28px）。 */
   body .infra-console-shell .platform-links-header .ant-space .ant-space-item:last-child {
     flex: 0 0 auto;
   }
@@ -398,10 +327,9 @@
   body .infra-console-shell .platform-links-header .platform-links-search .ant-input {
     min-width: 0;
   }
-  .infra-card-footer { min-width: 0; flex-wrap: wrap; }
 }
 
-/* 1.0.5 DDL 卡片：等宽高亮块（Navicat 风格软换行，无横向滚动） */
+/* 1.0.5 DDL 卡片：等宽高亮块（全站 DDL 预览共用） */
 .infra-ddl-card {
   display: grid;
   gap: 8px;
@@ -424,9 +352,6 @@
   overflow-y: auto;
 }
 
-/* 2026-11-22 波14 W-A5：420px 写死的展开出口（ExportDrawer 模板内容预览切换
-   is-expanded，偏好键 infra.conn.ddlExpanded.v1）。可选修饰类：不挂则维持 420 内滚，
-   平台链接/资源页的 DDL 卡片等其它 .infra-ddl-text 消费点行为零变化。 */
 .infra-ddl-text.is-expanded {
   max-height: none;
   overflow-y: visible;
@@ -436,8 +361,6 @@
 .infra-ddl-token-type { color: var(--qh-code-type); }
 .infra-ddl-token-string { color: var(--qh-code-string); }
 .infra-ddl-token-comment { color: var(--qh-text-tertiary); font-style: italic; }
-/* 2026-09-01 语法高亮增强：反引号字段名（信息蓝）与数字字面量（警示金）——
-   与 keyword 主色/type 青色形成四层视觉分层 */
 .infra-ddl-token-identifier { color: var(--qh-info); }
 .infra-ddl-token-number { color: var(--qh-warning); }
 
@@ -446,18 +369,7 @@
   gap: 8px;
 }
 
-/* 环境徽标（v3）：旧实现用 antd 预设色名 volcano/geekblue/gold，
-   实测 UAT 底色是 antd 默认暖黄 rgb(255,251,230)，在一屏墨绿里是外来色。
-   新实现走语义色，色值由 --qh-* 决定，亮暗自动跟随。
-   production 用琥珀不用大红——红是错误色，生产 ≠ 错误。
-
-   扁平语言 v2（2026-11-17）：三个变体原来都是**空心小签**——基类用
-   `box-shadow: inset 0 0 0 1px currentcolor` 冒充描边，变体再各自描一条
-   `--qh-border`/`--qh-border-secondary` 环（test/neutral 甚至连底色都没有）。
-   「用阴影画边界」与「空心小签」是审计点名清零的两种形态，现在语义只由
-   柔底 + 词面承担：基类下沉底，三个变体各自一档语义淡底，环全部删除。
-   圆角归徽标档 md——旧写法 `var(--infra-radius-sm, 4px)` 是**死 fallback**
-   （INFRA_RADIUS_SCALE.sm 已定义为 2px，fallback 永不生效：源码读 4px、渲染 2px）。 */
+/* 环境徽标（v3 / W20 统一：production 琥珀对，test/uat/neutral 中性对） */
 .platform-link-env.ant-tag {
   margin-inline-end: 0;
   font-size: var(--infra-font-size-tag);
@@ -467,13 +379,6 @@
   background: var(--qh-muted-bg);
   box-shadow: none;
 }
-/* W20 环境徽标口径统一（斥候G 双证审计 TOP5-3，裁决「以 connections 页现值为准」）：
-   此前 links 的 UAT 走品牌墨绿（primary-bg），而 connections 的 EnvTag 对 uat 按
-   测试域渲染中性灰——同一环境两页两色。统一后四档 tone 的类名保留（组件零改、
-   筛选/统计口径不变），色值全部对齐 polish.css 的 .infra-env-tag 家族：
-   production=琥珀对（同 --production），test/uat/neutral=中性对（同 --test——
-   connections 的测试白名单 dev/qa/uat 整族同色）。注意：分类色三族
-   （cyan/violet/purple，产品/资源身份）不在本次统一范围，保持原裁决不降灰。 */
 .platform-link-env--production.ant-tag {
   color: var(--qh-warning);
   background: var(--qh-warning-bg);
@@ -489,21 +394,4 @@
 .platform-link-env--neutral.ant-tag {
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
-}
-/* v3.3 地址行单行：次级动作（连接/资源/复制）改悬停组，与 footer 管理动作同档 */
-.platform-link-field .platform-link-secondary-actions {
-  opacity: 0;
-  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.platform-link-card:hover .platform-link-secondary-actions,
-.platform-link-card:focus-within .platform-link-secondary-actions,
-.platform-link-field:hover .platform-link-secondary-actions {
-  opacity: 1;
-}
-@media (hover: none) {
-  .platform-link-field .platform-link-secondary-actions { opacity: 1; }
 }

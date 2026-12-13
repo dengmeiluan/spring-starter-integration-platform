@@ -49,6 +49,16 @@ public final class InfrastructureConnectionCapabilityClassifier {
             InfrastructureSourceMetadata sourceMetadata,
             InfrastructureSecretCapabilities secretCapabilities,
             PermissionProofFact permissionProof) {
+        return classify(connection, sourceMetadata, secretCapabilities, permissionProof, Instant.now());
+    }
+
+    public InfrastructureConnectionCapabilities classify(
+            ResolvedInfrastructureConnection connection,
+            InfrastructureSourceMetadata sourceMetadata,
+            InfrastructureSecretCapabilities secretCapabilities,
+            PermissionProofFact permissionProof,
+            Instant now) {
+        Instant effectiveNow = now == null ? Instant.now() : now;
         Objects.requireNonNull(connection, "Infrastructure connection is required");
         Objects.requireNonNull(sourceMetadata, "Infrastructure source metadata is required");
         InfrastructureSecretCapabilities effectiveSecretCapabilities = secretCapabilities == null
@@ -90,62 +100,71 @@ public final class InfrastructureConnectionCapabilityClassifier {
                         || !effectiveSecretCapabilities.getAllowedCopyFormats().isEmpty();
         String credentialMode = connection.getSafeFields().get("credentialMode");
         boolean readOnly = "READ_ONLY_PREFIX".equals(credentialMode);
+        boolean writeAnnotated = "READ_WRITE_PREFIX".equals(credentialMode);
+        boolean provenReadWrite = PermissionProofFact.PROVEN_READ_WRITE.equals(proof.getProofStatus());
+        boolean provenObserveOnly = isProvenObserveOnly(proof, effectiveNow);
+        InfrastructureProductDescriptor descriptor =
+                productRegistry.describeOrUnknown(connection.getProductType());
+        boolean readOnlyChannel = (readOnly && InfrastructureSecretAccessPolicy.supportsReadOnlyPrefix(descriptor))
+                || (descriptor.isDatabase() && !writeAnnotated && provenObserveOnly);
 
-        if (!hasBackendSecretCapability) {
-            String accessMode = connection.getState() == SecretState.AVAILABLE
-                    ? "RESTRICTED" : "METADATA_ONLY";
-            return capabilities(architectureType, accessMode, proof, "NONE",
+        if (!hasBackendSecretCapability
+                && connection.getState() != SecretState.AVAILABLE
+                && !provenReadWrite) {
+            return capabilities(architectureType, "METADATA_ONLY", proof, "NONE",
                     verificationAvailable
                             ? "CREDENTIAL_CAPABILITY_NOT_AVAILABLE"
                             : "VERIFICATION_NOT_APPLICABLE",
                     allowedFormats, allowedActions);
         }
 
-        String accessMode = readOnly ? "READ_ONLY" : "READ_WRITE";
         if (isTestEnvironment(sourceMetadata.getEnvironment())) {
+            if (!hasBackendSecretCapability) {
+                return capabilities(architectureType, "METADATA_ONLY", proof, "NONE",
+                        verificationAvailable
+                                ? "CREDENTIAL_CAPABILITY_NOT_AVAILABLE"
+                                : "VERIFICATION_NOT_APPLICABLE",
+                        allowedFormats, allowedActions);
+            }
             allowedActions.add("REVEAL_SECRET");
             allowedActions.add("COPY_CONNECTION");
             allowedActions.add("EXPORT_CREDENTIALS");
-            return capabilities(architectureType, accessMode, proof,
-                    readOnly ? "TEST_READ_ONLY" : "TEST_READ_WRITE",
+            if (readOnly && !provenReadWrite) {
+                return capabilities(architectureType, "READ_ONLY", proof,
+                        "TEST_READ_ONLY",
+                        verificationAvailable ? null : "VERIFICATION_NOT_APPLICABLE",
+                        allowedFormats, allowedActions);
+            }
+            return capabilities(architectureType, "READ_WRITE", proof,
+                    "TEST_READ_WRITE",
                     verificationAvailable ? null : "VERIFICATION_NOT_APPLICABLE",
                     allowedFormats, allowedActions);
         }
 
-        // 生产环境只读账号（如 ops_readonly, credentialMode=READ_ONLY_PREFIX）：
-        // 凭据可安全揭示用于本地调试，不需要额外审批。
-        // 但如果 proof 证明该账号实际有写权限（PROVEN_READ_WRITE），仍需阻断——
-        // credentialMode 标注只读不代表实际权限只读，以 proof 为准。
-        boolean provenReadWrite = PermissionProofFact.PROVEN_READ_WRITE.equals(proof.getProofStatus());
-        // 2.0.21（用户决策）：生产只读凭证可显示/复制——准入 = ro_ 标注或已证只读，
-        // 二者任一且未被证实写权限即放行；写入凭证不交付（红线不变）。
-        if (!provenReadWrite && (readOnly || isProvenObserveOnly(proof))) {
+        boolean readOnlyAllowed = hasBackendSecretCapability && !provenReadWrite && readOnlyChannel;
+        // 生产环境（及 null/空/未知环境，Fail-Closed）只读账号（如 ops_readonly,
+        // credentialMode=READ_ONLY_PREFIX 或已证只读）：凭据可安全揭示用于本地调试，不需要额外审批；
+        // 若 proof 证明有写权限（PROVEN_READ_WRITE），一票否决。
+        if (readOnlyAllowed) {
             allowedActions.add("REVEAL_SECRET");
             allowedActions.add("COPY_CONNECTION");
             allowedActions.add("EXPORT_CREDENTIALS");
-            // 有新鲜只读证明时如实标注“已验证”；仅凭标注交付时用专属 profile，
-            // 避免前端把“可交付”与“已阻断”两种矛盾状态同时呈现。
-            String handoffProfile = isProvenObserveOnly(proof)
+            String handoffProfile = provenObserveOnly
                     ? "PROD_OBSERVE_PROVEN" : "PROD_READ_ONLY_ANNOTATED";
             return capabilities(architectureType, "READ_ONLY", proof,
                     handoffProfile, null,
                     allowedFormats, allowedActions);
         }
-        // 2.0.21 终支三分：已证实写/显式写标注（未被只读证明推翻）→ 红线阻断交付；
-        // 其余未证明（无标注或未知）→ 验证解锁通道。
-        boolean writeAnnotated = "READ_WRITE_PREFIX".equals(
-                connection.getSafeFields().get("credentialMode"));
-        String handoffProfile = "BLOCKED";
-        String reasonCode = (provenReadWrite || (writeAnnotated && !isProvenObserveOnly(proof)))
+        String reasonCode = (provenReadWrite || writeAnnotated || !readOnly)
                 ? "PRODUCTION_SECRET_BLOCKED"
                 : "PRODUCTION_READ_ONLY_APPROVAL_REQUIRED";
-        return capabilities(architectureType, readOnly ? "READ_ONLY" : "RESTRICTED",
-                proof, handoffProfile, reasonCode, allowedFormats, allowedActions);
+        return capabilities(architectureType, "RESTRICTED",
+                proof, "BLOCKED", reasonCode, allowedFormats, allowedActions);
     }
 
-    private static boolean isProvenObserveOnly(PermissionProofFact proof) {
+    private static boolean isProvenObserveOnly(PermissionProofFact proof, Instant now) {
         return PermissionProofFact.PROVEN_OBSERVE_ONLY.equals(proof.getProofStatus())
-                && !proof.isExpired(Instant.now());
+                && !proof.isExpired(now);
     }
 
     private static InfrastructureConnectionCapabilities capabilities(

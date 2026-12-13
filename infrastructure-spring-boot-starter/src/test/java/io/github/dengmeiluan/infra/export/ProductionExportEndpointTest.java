@@ -253,4 +253,93 @@ class ProductionExportEndpointTest {
         assertEquals(0, payload.get("omittedProduction"));
         assertFalse(payload.containsKey("note"));
     }
+
+    @Test
+    void encryptForKeyIdWrapsProductionDbxPayloadInHybridRsaAesGcmEnvelopeAndAudits() throws Exception {
+        rows();
+        InfraUser superAdmin = new InfraUser(77L, "OpsSuperAdmin", SUPER_ADMIN);
+        when(securityContext.currentUser()).thenReturn(superAdmin);
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair partnerPair = generator.generateKeyPair();
+        KeyPair wrongPair = generator.generateKeyPair();
+
+        ProductionExportProperties properties = enabledProps();
+        properties.setTrustedKeys(Collections.singletonMap("bastion-prod-01",
+                Base64.getEncoder().encodeToString(partnerPair.getPublic().getEncoded())));
+        InMemoryInfrastructureCache cache = new InMemoryInfrastructureCache();
+        ProductionExportGuard guard = new ProductionExportGuard(properties, cache, mapper);
+        ConnectionExportAuthorizationService auth = new ConnectionExportAuthorizationService(guard, cache, mapper);
+
+        List<io.github.dengmeiluan.infra.spi.InfraAuditEvent> auditEvents =
+                new ArrayList<io.github.dengmeiluan.infra.spi.InfraAuditEvent>();
+        InfrastructureConnectionController ctrl = controller(guard, auth);
+        ctrl.setAuditLogger(auditEvents::add);
+
+        // 1) 未注册 keyId 必须 fail-closed 400（绝不静默降级返回明文），且不得提前消耗一次性 exportToken
+        Map<String, Object> code1 = auth.authorize(superAdmin, "10.20.1.2");
+        String token1 = String.valueOf(auth.exchange(String.valueOf(code1.get("code")),
+                superAdmin, "10.20.1.2", null).get("token"));
+        ResponseEntity<?> missingKeyResp = ctrl.dbxConfig("all", token1, "non-existent-key", request());
+        assertEquals(400, missingKeyResp.getStatusCodeValue());
+        assertEquals("PARTNER_KEY_NOT_FOUND", body(missingKeyResp).get("code"));
+
+        // 2) 使用同一枚未消耗的 token1 换用已注册 partner keyId：一次成功，返回 RSA-OAEP-256 + AES-256-GCM 混合密文信封
+        ResponseEntity<?> encryptedResp = ctrl.dbxConfig("all", token1, "bastion-prod-01", request());
+        assertEquals(200, encryptedResp.getStatusCodeValue());
+        assertEquals("true", encryptedResp.getHeaders().getFirst("X-Infra-Export-Encrypted"));
+        assertEquals("bastion-prod-01", encryptedResp.getHeaders().getFirst("X-Infra-Export-Key-Id"));
+
+        // 2b) 非生产导出也必须落审计（DBX_NON_PRODUCTION_EXPORT）
+        ResponseEntity<?> nonProdResp = ctrl.dbxConfig("non-production", null, null, request());
+        assertEquals(200, nonProdResp.getStatusCodeValue());
+        assertTrue(auditEvents.stream().anyMatch(e ->
+                "DBX_NON_PRODUCTION_EXPORT".equals(e.getAction()) && e.isSuccess()));
+
+        Map<String, Object> envelope = body(encryptedResp);
+        assertEquals(Boolean.TRUE, envelope.get("encrypted"));
+        assertEquals(ProductionExportGuard.ENVELOPE_ALGORITHM, envelope.get("algorithm"));
+        assertEquals("bastion-prod-01", envelope.get("keyId"));
+        assertFalse(envelope.containsKey("connections"), "加密响应不得附带明文 connections");
+
+        // 3) 用授权机器私钥标准 JCA 解密回环，验证明文即为完整 dbx-config JSON
+        byte[] wrappedKey = Base64.getDecoder().decode(String.valueOf(envelope.get("encryptedKeyBase64")));
+        byte[] iv = Base64.getDecoder().decode(String.valueOf(envelope.get("ivBase64")));
+        byte[] ciphertext = Base64.getDecoder().decode(String.valueOf(envelope.get("ciphertextBase64")));
+
+        javax.crypto.Cipher rsaDecrypt = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding");
+        javax.crypto.spec.OAEPParameterSpec oaepParams = new javax.crypto.spec.OAEPParameterSpec(
+                "SHA-256", "MGF1", java.security.spec.MGF1ParameterSpec.SHA256,
+                javax.crypto.spec.PSource.PSpecified.DEFAULT);
+        rsaDecrypt.init(javax.crypto.Cipher.DECRYPT_MODE, partnerPair.getPrivate(), oaepParams);
+        byte[] aesKeyBytes = rsaDecrypt.doFinal(wrappedKey);
+
+        javax.crypto.Cipher aesDecrypt = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        aesDecrypt.init(javax.crypto.Cipher.DECRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(aesKeyBytes, "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, iv));
+        byte[] plaintext = aesDecrypt.doFinal(ciphertext);
+
+        Map<String, Object> decryptedPayload = mapper.readValue(plaintext,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        assertEquals("dbx-config", decryptedPayload.get("format"));
+        assertEquals("all", decryptedPayload.get("scope"));
+        assertEquals(0, decryptedPayload.get("omittedProduction"));
+        assertEquals(1, ((List<?>) decryptedPayload.get("connections")).size());
+
+        // 4) 另一台机器的私钥无法解开
+        javax.crypto.Cipher wrongDecrypt = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding");
+        wrongDecrypt.init(javax.crypto.Cipher.DECRYPT_MODE, wrongPair.getPrivate(), oaepParams);
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> wrongDecrypt.doFinal(wrappedKey));
+
+        // 5) 审计记录落库（成功 + 失败）
+        assertTrue(auditEvents.stream().anyMatch(e ->
+                "DBX_PRODUCTION_EXPORT".equals(e.getAction()) && e.isSuccess()
+                        && e.getResource().contains("encrypted=true")
+                        && e.getResource().contains("bastion-prod-01")));
+        assertTrue(auditEvents.stream().anyMatch(e ->
+                "DBX_PRODUCTION_EXPORT".equals(e.getAction()) && !e.isSuccess()
+                        && "PARTNER_KEY_NOT_FOUND".equals(e.getErrorMsg())));
+    }
 }

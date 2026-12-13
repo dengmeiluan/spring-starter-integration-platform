@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
@@ -54,6 +55,8 @@ public class McpCallAuditRecorder {
     private final AtomicLong lastPruneAt = new AtomicLong(0L);
     /** WARN 只打一次：配置错误是「一次性事实」，不是「每次请求都要喊的事故」。 */
     private volatile boolean retentionWarned;
+    /** 可选统一安全审计服务：挂载后每次 MCP 调用与安全拒绝均同步进入统一安全审计账本。 */
+    private volatile InfraSecurityAuditService securityAuditService;
 
     public McpCallAuditRecorder(McpCallAuditStore store, McpProperties properties) {
         this(store, properties, new LongSupplier() {
@@ -66,10 +69,19 @@ public class McpCallAuditRecorder {
 
     /** 时钟可注入：小时级 prune 闸门要能在测试里推进，而不是 {@code Thread.sleep(3_600_000)}。 */
     public McpCallAuditRecorder(McpCallAuditStore store, McpProperties properties, LongSupplier clock) {
+        this(store, properties, clock, null);
+    }
+
+    /** 统一安全审计闭环构造：挂载后同步推送 MCP 调用与安全拒绝至统一安全审计底座。 */
+    public McpCallAuditRecorder(McpCallAuditStore store,
+                                McpProperties properties,
+                                LongSupplier clock,
+                                InfraSecurityAuditService securityAuditService) {
         this.store = store == null ? new InMemoryMcpCallAuditStore() : store;
         this.properties = properties == null ? new McpProperties() : properties;
         this.durable = store instanceof JdbcMcpCallAuditStore;
         this.clock = clock;
+        setSecurityAuditService(securityAuditService);
         // 构造期就把「配置被夹」喊出来，而不是等到第一条审计写进来：
         // 审计可能一整天都没有（服务刚上线、客户端还没接），而配置错误越早暴露越便宜。
         if (this.properties.rawAuditRetentionDays() < MIN_RETENTION_DAYS) {
@@ -79,6 +91,18 @@ public class McpCallAuditRecorder {
                     Integer.valueOf(this.properties.rawAuditRetentionDays()),
                     Integer.valueOf(MIN_RETENTION_DAYS), Integer.valueOf(MIN_RETENTION_DAYS));
         }
+    }
+
+    /** 挂载统一安全审计服务（向后兼容所有既有构造器；null 表示解绑）。 */
+    public void setSecurityAuditService(InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
+        if (securityAuditService != null) {
+            securityAuditService.markMcpRecorderAttached();
+        }
+    }
+
+    public InfraSecurityAuditService getSecurityAuditService() {
+        return securityAuditService;
     }
 
     // ───────────────────────── argsDigest（调用参数留档） ─────────────────────────
@@ -240,6 +264,14 @@ public class McpCallAuditRecorder {
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] MCP 调用审计写入失败（不影响本次调用结果）：{}", ex.getMessage());
         }
+        InfraSecurityAuditService unified = this.securityAuditService;
+        if (unified != null) {
+            try {
+                unified.recordFromMcpCall(audit);
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] 统一安全审计 MCP 调用写入失败（不影响本次调用结果）：{}", ex.getMessage());
+            }
+        }
         maybePrune();
     }
 
@@ -389,6 +421,14 @@ public class McpCallAuditRecorder {
                 method == null ? "-" : method,
                 path == null ? "-" : path,
                 view == null ? "-" : view.ua);
+        InfraSecurityAuditService unified = this.securityAuditService;
+        if (unified != null) {
+            try {
+                unified.recordFromMcpDenied(status, code, keyPrefix, view, method, path);
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] 统一安全审计 MCP 拒绝记录失败（不影响主控流）：{}", ex.getMessage());
+            }
+        }
     }
 
     /**

@@ -97,17 +97,12 @@ test('消费者实例列统一（Topic 点组不再丢客户端地址）且空�
   assert.match(source, /\(isGroup \|\| detailName\) && liveView\.membersNote/, '空态说明只对 CONSUMER_GROUP 显示');
 });
 
-test('环境标签与实例名不符时必须警示（uat2-rmq-5-tx 被登记 prod 的实报）', () => {
-  assert.match(source, /envNameMismatch/, '缺环境/实例名一致性判据');
-  assert.match(source, /data-note="location-env-name-mismatch"/, '缺警示锚点');
-  assert.match(source, /实例名判定/, '警示必须用实例名推断环境');
-  assert.match(source, /请核对来源配置/, '警示必须给出下一步');
-  // 2026-12-01 用户实报「这个好奇怪啊」：三个候选逐条平铺重复同一矛盾 + 直接印
-  // environment+provider / locationCandidates 这类内部字段名，读者读不出结论。
-  // 改为一句结论 + 总数 + 悬停完整名单；断言不得回到平铺 join('；') 与字段名泄漏。
-  assert.match(source, /mismatched\.length > 1 \? `（共 \$\{mismatched\.length\} 个位置如此）`/, '多候选应折叠为总数');
-  assert.match(source, /title=\{detail\}/, '完整名单应在悬停里');
-  assert.doesNotMatch(source, /environment\+provider/, '警示文案不得泄漏内部参数名');
+test('2026-12-08 彻底消除「疑似登记环境写错」噪音条，用 effectiveEnvironment 静默归类到正确环境胶囊', () => {
+  assert.doesNotMatch(source, /location-env-name-mismatch/, '旧版「疑似登记环境写错」噪音条必须移除');
+  assert.doesNotMatch(source, /疑似登记环境写错/, '禁止再渲染「疑似登记环境写错」文案噪音');
+  assert.match(source, /candidate\.effectiveEnvironment/, '必须读取后端 effectiveEnvironment 静默归类环境');
+  assert.match(source, /const trueEnv = effective \|\| hint \|\| declared;/, '真实环境优先级应为 effective > hint > declared');
+  assert.match(source, /envToneOf\(opt\.environment\)/, '实例切换胶囊必须按环境语义着色');
 });
 
 test('消费组用 topicLag 展示订阅 Topic（阿里云 RocketMQ5 接口自带按 Topic 堆积）', () => {

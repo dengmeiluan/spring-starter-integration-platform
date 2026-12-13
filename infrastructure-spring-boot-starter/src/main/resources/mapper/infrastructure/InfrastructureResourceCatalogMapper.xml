@@ -633,7 +633,7 @@
          （qa2-config-nacos）。本查询用**已入库资源行**的 instance_name 反推：
          每个 source_key 下出现过哪些实例名（active 行，空名不计）。 -->
     <select id="selectInstanceNamesBySourceKeys" resultType="map">
-        select distinct source_key as "sourceKey", instance_name as "instanceName"
+        select source_key as "sourceKey", instance_name as "instanceName"
         from infra_resource_catalog
         where catalog_origin = #{origin}
           and active = true
@@ -643,6 +643,7 @@
         <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
             #{sourceKey}
         </foreach>
+        group by source_key, instance_name
         order by source_key asc, instance_name asc
     </select>
 
@@ -808,5 +809,55 @@
         </foreach>
         order by c.resource_name asc, c.resource_key asc
         limit #{limit}
+    </select>
+
+    <!-- ══ 云资源多环境存量自愈（PostgreSQL 方言，幂等毫秒级）═══
+         先从源注册表（百行级）定位云厂商 source_key，再走 (catalog_origin, source_key)
+         索引探查 environment='prod' 的活跃行，避免扫描大表海量 NACOS prod 行。 -->
+    <select id="selectActiveCloudSourcesForEnvHeal" resultType="map">
+        select distinct on (c.source_key)
+               c.source_key as "sourceKey",
+               c.instance_name as "instanceName",
+               c.safe_attributes::text as "safeAttributes"
+        from infra_resource_catalog c
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.provider_type in ('ALIYUN', 'TENCENT')
+          and c.environment = 'prod'
+          and c.source_key in (
+              select distinct r.source_key
+              from infra_resource_source_registry r
+              where r.catalog_origin = #{origin}
+                and r.provider_type in ('ALIYUN', 'TENCENT')
+          )
+        order by c.source_key asc,
+                 case when c.resource_type = 'INSTANCE' then 0 else 1 end asc,
+                 c.id asc
+    </select>
+
+    <update id="updateCloudSourceEnvironment">
+        update infra_resource_catalog
+        set environment = #{targetEnv},
+            safe_attributes = coalesce(safe_attributes, '{}'::jsonb)
+                || jsonb_build_object('cloudAccountEnv', cast(#{accountEnv} as text)),
+            update_time = CURRENT_TIMESTAMP
+        where catalog_origin = #{origin}
+          and source_key = #{sourceKey}
+    </update>
+
+    <update id="updateSourceRegistryEnvironment">
+        update infra_resource_source_registry
+        set environment = #{targetEnv},
+            update_time = CURRENT_TIMESTAMP
+        where catalog_origin = #{origin}
+          and source_key = #{sourceKey}
+    </update>
+
+    <select id="selectActiveIdentitiesBySourceKey" resultType="string">
+        select distinct logical_identity
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and source_key = #{sourceKey}
     </select>
 </mapper>

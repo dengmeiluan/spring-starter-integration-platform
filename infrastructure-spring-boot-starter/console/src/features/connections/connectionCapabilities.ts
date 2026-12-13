@@ -66,6 +66,24 @@ const EXPORT_FORMAT_LABELS: Record<string, string> = {
   CLIENT_PROPERTIES: '客户端 Properties',
 };
 
+export const WRITABLE_SECRET_UI_FORBIDDEN_CODE = 'WRITABLE_SECRET_UI_FORBIDDEN';
+export const WRITABLE_UI_BLOCKED_PROFILE = 'WRITABLE_UI_BLOCKED';
+export const PRODUCTION_SECRET_BLOCKED_CODE = 'PRODUCTION_SECRET_BLOCKED';
+export const WRITABLE_SECRET_UI_FORBIDDEN_REASON = '生产可写凭据隔离：仅导出安全元数据，不含密码';
+
+export const isWritableSecretUiBlocked = (
+  record: Pick<InfrastructureConnectionVO, 'credentialHandoffProfile' | 'reasonCode'> | null | undefined,
+): boolean => Boolean(
+  record && (
+    record.credentialHandoffProfile === WRITABLE_UI_BLOCKED_PROFILE
+    || record.reasonCode === WRITABLE_SECRET_UI_FORBIDDEN_CODE
+    || (
+      record.credentialHandoffProfile === 'BLOCKED'
+      && record.reasonCode === PRODUCTION_SECRET_BLOCKED_CODE
+    )
+  ),
+);
+
 // Plan2-B1 分域：连接健康域文案（ENVIRONMENT_*/SOURCE_METADATA_*/TARGET_*/AUTH_* 等
 // 讲「这条连接现在能不能用」的码）已退役——唯一来源是后端 InfrastructureHealthNarrative，
 // 经 record.healthReasonText / sourceStatus.reasonText / preflightItem.reasonText 随行下发，
@@ -77,6 +95,7 @@ const FLOW_REASON_TEXT: Record<string, string> = {
   JOB_CANCELLED: '任务已取消，未开始的来源不会继续执行',
   JOB_TIMEOUT: '任务已超时，可缩小范围后重试',
   EXPORT_FORMAT_UNSUPPORTED: '当前连接不支持所选导出格式，请改用安全元数据',
+  WRITABLE_SECRET_UI_FORBIDDEN: WRITABLE_SECRET_UI_FORBIDDEN_REASON,
   VERIFICATION_SELECTION_NOT_ELIGIBLE: '所选连接均不可自动验证，请排除旧快照、解析失败或暂不支持的类型',
   SOURCE_REFRESH_FAILED: '本次来源刷新失败，当前保留最近成功快照；请按来源状态排查，不属于配置适配问题',
 };
@@ -287,6 +306,10 @@ export const redisProbeFailureText = (error: unknown): string => {
 // specific field, or accept that the type is not verifiable -- into one silent gap.
 // This keeps the record's own reason reachable wherever the action cannot be offered.
 export const connectionClientConfigBlockedReason = (record: InfrastructureConnectionVO) => {
+  if (record.healthReasonText) return record.healthReasonText;
+  if (isWritableSecretUiBlocked(record)) {
+    return '生产环境可写连接凭据受安全隔离保护：控制台（含超级管理员）永不展示、复制或导出明文密码，仅允许已登记生产服务器通过受控通道使用';
+  }
   const backendReason = connectionHealthReasonText(record);
   if (backendReason) return backendReason;
   if (record.stale) return '快照已过期，刷新来源后才能复制客户端配置';
@@ -353,6 +376,7 @@ const HANDOFF_PROFILE_LINES: Record<string, string> = {
   TEST_READ_ONLY: '该外部工具凭据为只读（仅测试环境交付）',
   PROD_OBSERVE_PROVEN: '已验证为只读观察账号',
   PROD_READ_ONLY_ANNOTATED: '该外部工具凭据标注为只读（生产环境交付）',
+  WRITABLE_UI_BLOCKED: '生产环境可写连接受安全隔离保护（控制台含超级管理员永不展示明文，仅允许已登记生产服务器通过受控通道使用）',
   NONE: '暂无可交付凭据',
 };
 

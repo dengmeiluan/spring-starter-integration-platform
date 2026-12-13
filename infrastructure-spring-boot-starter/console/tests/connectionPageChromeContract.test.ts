@@ -21,23 +21,39 @@ const source = stripComments(readFileSync(
   'utf8',
 )).replace(/\r\n/g, '\n');
 
-test('横幅进常驻插槽，多行面板走文档流', () => {
+const connectionsPageSource = stripComments(readFileSync(
+  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
+  'utf8',
+)).replace(/\r\n/g, '\n');
+
+test('横幅进常驻插槽，多行面板走文档流且验证面板下沉至健康带正下方', () => {
   assert.match(source, /<div className="infra-notice-strip">/);
-  // 插槽在这两个面板之前闭合：面板必须在插槽之外
+  // 插槽在任务进度面板之前闭合：多行面板必须在插槽之外
   const stripOpen = source.indexOf('<div className="infra-notice-strip">');
   const stripClose = source.indexOf('</div>', source.indexOf('connection-source-health-detail'));
-  const verifyPanel = source.indexOf('infra-connection-verify-panel');
   const jobProgress = source.indexOf('connection-job-progress');
   assert.ok(stripOpen >= 0 && stripClose > stripOpen, '找不到横幅插槽的闭合位置');
-  assert.ok(verifyPanel > stripClose, '验证面板被塞进了横幅插槽——会被压至 min-height 后叠压 KPI 行');
   assert.ok(jobProgress > stripClose, '任务面板被塞进了横幅插槽');
+  // 2026-12-08：验证面板不再悬停在 KPI 卡片上方的 ConnectionPageChrome 中
+  assert.doesNotMatch(source, /infra-connection-verify-panel/, '验证面板不得回潮到 KPI 上方的页头区域');
+  // 必须紧跟在 ConnectionsPage 的 ConnectionHealthBand 正下方
+  const healthBandAt = connectionsPageSource.indexOf('<ConnectionHealthBand');
+  const verifyPanelAt = connectionsPageSource.indexOf('className="infra-connection-verify-panel"');
+  assert.ok(healthBandAt > 0 && verifyPanelAt > healthBandAt, '验证面板必须渲染在 ConnectionHealthBand 正下方');
+  assert.ok(verifyPanelAt - healthBandAt < 1800, '验证面板与 ConnectionHealthBand 间距过大，未紧贴其正下方');
 });
 
-test('禁用可解释：Tooltip + span 包装，禁用时可聚焦', () => {
-  assert.match(source, /className="connection-quick-action-guard"/);
-  assert.match(source, /tabIndex=\{filterVerifyBlockedReason \? 0 : -1\}/);
-  assert.match(source, /tabIndex=\{pageVerifyBlockedReason \? 0 : -1\}/);
-  assert.match(source, /只读验证不可用：\$\{filterVerifyBlockedReason\}/);
+test('禁用可解释：Tooltip + span 包装，禁用时可聚焦且向下弹出', () => {
+  const panelAt = connectionsPageSource.indexOf('className="infra-connection-verify-panel"');
+  assert.ok(panelAt > 0, 'ConnectionsPage 缺少 infra-connection-verify-panel');
+  const panelSlice = connectionsPageSource.slice(panelAt, panelAt + 2400);
+  assert.match(panelSlice, /showInfo=\{false\}/, '验证面板 Progress 必须隐藏内置 info 避免撑爆横向条');
+  assert.match(panelSlice, /style=\{\{ width: 160 \}\}/, '验证面板 Progress 必须具备有界宽度 160px');
+  assert.match(panelSlice, /className="connection-quick-action-guard"/);
+  assert.match(panelSlice, /placement="bottom"/, '验证面板禁用提示 Tooltip 应向下弹出');
+  assert.match(panelSlice, /tabIndex=\{filterVerifyBlockedReason \? 0 : -1\}/);
+  assert.match(panelSlice, /tabIndex=\{pageVerifyBlockedReason \? 0 : -1\}/);
+  assert.match(panelSlice, /只读验证不可用：\$\{filterVerifyBlockedReason\}/);
 });
 
 test('无权限不装作坏了：给归因而不是空动作区', () => {

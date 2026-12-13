@@ -58,14 +58,18 @@ test('排序符号：双三角与 antd 表头一致（未排序双淡、当前�
   assert.ok(kit.includes("direction === 'desc' ? 'is-active'"));
 });
 
-test('列表页必须使用共享分页条/排序语义（不再各自实现）', () => {
-  // 2026-12-02 收编：分页条只在统一引擎外壳渲染；页面经 pagination 通路表达分页，
-  // 不再各自挂 <ConsolePager>。排序语义仍由 tableKit 单口提供。
-  const files = [
-    ['pages/McpAccessPage.tsx', ['pagination={{', 'nextSortDirection', 'AUDIT_SORT_KIND']],
-    ['features/connections/ConnectionTableRegion.tsx', ['pagination={{']],
-    ['pages/ResourceLocatorPage.tsx', ['pagination={{', 'firstSortDirection']],
-    ['pages/ConnectionsPage.tsx', ['firstSortDirection']],
+test('列表页必须使用共享分页条/排序语义（走 ConsoleTable 单源，不再各自实现）', () => {
+  // 2026-12-07 收编：分页条与三态排序都收进 ConsoleTable 单源；页面只需传
+  // pagination={{ ... }} 与列级 sortKind，不再各自挂 <ConsolePager> 或手拼排序属性。
+  const engine = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
+  for (const needle of ['ConsolePager', 'consoleSortIcon', 'firstSortDirection', 'sortCycleLabel']) {
+    assert.ok(engine.includes(needle), `ConsoleTable 缺失共享原语：${needle}`);
+  }
+  const files: Array<[string, string[]]> = [
+    ['pages/McpAccessPage.tsx', ['<ConsoleTable', 'pagination={{', 'sortKind:']],
+    ['features/connections/ConnectionTableRegion.tsx', ['<ConnectionsTable', 'pagination={{']],
+    ['pages/ResourceLocatorPage.tsx', ['<ConsoleTable', 'pagination={{', 'sortKind:']],
+    ['pages/ConnectionsPage.tsx', ['firstSortDirection', 'sortKind:']],
   ];
   for (const [file, needles] of files) {
     const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
@@ -75,12 +79,16 @@ test('列表页必须使用共享分页条/排序语义（不再各自实现）'
   }
 });
 
-test('行悬停统一：antd 表格与自定义行同一令牌（亮色不再无反馈）', () => {
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
-  assert.ok(
-    /html:not\(\[data-theme='dark'\]\) body \.infra-console-shell \[class\*='css-var-'\] \{ --ant-table-row-hover-bg: var\(--qh-row-hover-bg\)/.test(css),
-    'antd 表格亮色悬停未对齐 --qh-row-hover-bg（同类数据两种反馈）',
+test('行悬停统一：全站 ConsoleTable 共享同一 --infra-row-hover-bg 令牌', () => {
+  const css = readFileSync(new URL('../src/styles/console-table.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.console-table \.ant-table-tbody > tr\.console-table-row:hover\s*\{\s*--row-bg:\s*var\(--infra-row-hover-bg\);/,
+    'ConsoleTable 行悬停未绑定 --infra-row-hover-bg',
   );
-  assert.match(css, /\.mcp-table-row:not\(\.is-head\):not\(\.is-picked\):hover \{ background: var\(--qh-row-hover-bg\); \}/,
-    '审计网格行缺悬停反馈');
+  assert.match(
+    css,
+    /background-color:\s*var\(--row-bg,\s*var\(--infra-panel-bg\)\)/,
+    'ConsoleTable 单元格底色未消费 --row-bg 级联变量',
+  );
 });

@@ -221,13 +221,16 @@ export const CONNECTION_MOCK = {
   },
 };
 
-export const CONNECTION_SUGGEST_FACETS = {
-  dimensions: [
-    { dimension: 'environment', dimensionLabel: '环境', values: [{ value: 'prd', label: '生产', count: 7 }, { value: 'uat', label: 'UAT', count: 6 }, { value: 'qa', label: 'QA', count: 9 }] },
-    { dimension: 'productType', dimensionLabel: '产品', values: PRODUCTS.slice(0, 5).map((p, i) => ({ value: p, label: p, count: 4 - (i % 4) })) },
-    { dimension: 'architectureType', dimensionLabel: '架构族', values: [{ value: 'DATABASE', label: '数据库', count: 9 }, { value: 'MESSAGING', label: '消息队列', count: 6 }] },
-  ],
-};
+export const CONNECTION_SUGGEST_FACETS = [
+  { dimension: 'environment', dimensionLabel: '环境', value: 'prd', label: '生产', count: 7, share: 0.32 },
+  { dimension: 'environment', dimensionLabel: '环境', value: 'uat', label: 'UAT', count: 6, share: 0.27 },
+  { dimension: 'environment', dimensionLabel: '环境', value: 'qa', label: 'QA', count: 9, share: 0.41 },
+  { dimension: 'productType', dimensionLabel: '产品', value: 'MYSQL', label: 'MySQL', count: 4, share: 0.18 },
+  { dimension: 'productType', dimensionLabel: '产品', value: 'POLARDB_POSTGRESQL', label: 'PolarDB PostgreSQL', count: 3, share: 0.14 },
+  { dimension: 'productType', dimensionLabel: '产品', value: 'REDIS', label: 'Redis', count: 3, share: 0.14 },
+  { dimension: 'architectureType', dimensionLabel: '架构族', value: 'DATABASE', label: '数据库', count: 9, share: 0.41 },
+  { dimension: 'architectureType', dimensionLabel: '架构族', value: 'MESSAGING', label: '消息队列', count: 6, share: 0.27 },
+];
 
 const RESOURCE_SEEDS = [
   ['quote_trade_order', 'MYSQL', 'DATABASE', 'CONSISTENT', ['prd', 'qa'], 3, 42],
@@ -248,9 +251,19 @@ const RESOURCE_SEEDS = [
   // 2026-11-24：消费组行（追加在尾部，保持既有 res-00x 键不漂移）——否则「消费组」
   // 在预览站没有任何一行，其详情/滞后能力不可复现。
   ['quote_notify_group', 'ROCKETMQ', 'CONSUMER_GROUP', 'NOT_APPLICABLE', ['qa'], 1, 2],
+  // 2026-12-08：追加跨中间件钻取演示种子（严格追加在尾部，不改变 res-001..res-016 索引）
+  ['quote_csci_consumer_group', 'KAFKA', 'CONSUMER_GROUP', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 4],
+  ['quote_mq_retry_group', 'ROCKETMQ', 'CONSUMER_GROUP', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 4],
+  ['quote_notify_dlq', 'RABBITMQ', 'QUEUE', 'NOT_APPLICABLE', ['qa'], 1, 2],
+  ['quote_order_dispatch_queue', 'RABBITMQ', 'QUEUE', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 4],
+  ['quote_notify_exchange', 'RABBITMQ', 'EXCHANGE', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 2],
+  ['quote_trade_order_detail', 'MYSQL', 'TABLE', 'STRUCTURE_DRIFT', ['prd', 'uat', 'qa'], 3, 36, ['quote_trade_order']],
+  ['quote_trade_order_log', 'MYSQL', 'TABLE', 'CONSISTENT', ['prd', 'qa'], 2, 24, ['quote_trade_order']],
+  ['quote_trade_order_fee', 'MYSQL', 'TABLE', 'CONSISTENT', ['prd', 'qa'], 2, 12, ['quote_trade_order']],
+  ['quote_settlement_ledger', 'POLARDB_POSTGRESQL', 'TABLE', 'STRUCTURE_DRIFT', ['uat', 'qa'], 2, 18, ['quote_settlement_bill']],
 ];
 
-const resourceRow = ([name, product, type, structure, envs, instances, physical], index) => ({
+const resourceRow = ([name, product, type, structure, envs, instances, physical, explicitParents], index) => ({
   resourceKey: `res-${String(index + 1).padStart(3, '0')}`,
   resourceName: name,
   logicalResourceName: name,
@@ -263,8 +276,8 @@ const resourceRow = ([name, product, type, structure, envs, instances, physical]
   structureStatus: structure,
   shardPatterns: structure === 'STRUCTURE_DRIFT' ? ['PHYSICAL_ONLY', 'NUMERIC_SLOT'] : ['PHYSICAL_ONLY'],
   databaseCount: type === 'DATABASE' ? 1 : 0,
-  parentPaths: type === 'TABLE' ? ['quote_core'] : [],
-  catalogStatus: 'OK',
+  parentPaths: Array.isArray(explicitParents) ? explicitParents : (type === 'TABLE' ? ['quote_core'] : []),
+  catalogStatus: 'ACTIVE',
   lastSeenAt: at(-((index % 3) * HOUR + (10 + (index * 3) % 45) * MIN)),
 });
 
@@ -278,7 +291,7 @@ export const RESOURCE_SEARCH_MOCK = {
 export const RESOURCE_OPTIONS_MOCK = {
   environments: ['prd', 'uat', 'qa'],
   productTypes: PRODUCTS,
-  resourceTypes: ['INSTANCE', 'DATABASE', 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'INDEX', 'COLLECTION'],
+  resourceTypes: ['INSTANCE', 'DATABASE', 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'QUEUE', 'EXCHANGE', 'INDEX', 'COLLECTION'],
   refreshSources: [
     { environment: 'qa', providerType: 'NACOS', productType: 'MYSQL', registrationAlias: 'nacos-qa', allowedResourceTypes: ['DATABASE', 'TABLE'] },
     { environment: 'uat', providerType: 'ALIYUN', productType: 'POLARDB_POSTGRESQL', registrationAlias: 'aliyun-uat', allowedResourceTypes: ['DATABASE', 'TABLE'] },
@@ -302,7 +315,7 @@ export const RESOURCE_OPTIONS_MOCK = {
 export const RESOURCE_CATALOG_STATS_MOCK = {
   logicalCount: ALL_RESOURCES.length,
   physicalCount: ALL_RESOURCES.reduce((sum, row) => sum + row.physicalResourceCount, 0),
-  typeCounts: ['DATABASE', 'TABLE', 'TOPIC', 'INDEX', 'INSTANCE', 'COLLECTION'].map((type) => ({
+  typeCounts: ['DATABASE', 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'QUEUE', 'EXCHANGE', 'INDEX', 'INSTANCE', 'COLLECTION'].map((type) => ({
     resourceType: type,
     logicalCount: ALL_RESOURCES.filter((row) => row.resourceType === type).length,
   })),
@@ -445,25 +458,29 @@ export const SESSION_MOCK = {
 
 export const UNIFIED_SEARCH_MOCK = [
   {
-    groupType: 'CONNECTION',
-    groupLabel: '连接',
-    items: ALL_CONNECTIONS.slice(0, 3).map((row) => ({
+    objectType: 'CONNECTION',
+    label: '连接',
+    items: ALL_CONNECTIONS.slice(0, 4).map((row) => ({
+      objectType: 'CONNECTION',
       objectKey: row.connectionId,
       title: row.displayName,
       subtitle: row.endpointSummary || '',
       environment: row.environment,
       productType: row.productType,
+      healthState: row.healthState,
     })),
   },
   {
-    groupType: 'RESOURCE',
-    groupLabel: '资源',
-    items: ALL_RESOURCES.slice(0, 3).map((row) => ({
+    objectType: 'RESOURCE',
+    label: '资源',
+    items: ALL_RESOURCES.slice(0, 4).map((row) => ({
+      objectType: 'RESOURCE',
       objectKey: row.resourceKey,
       title: row.resourceName,
       subtitle: `${row.productType} · ${row.resourceType}`,
       environment: row.environments[0],
       productType: row.productType,
+      healthState: null,
     })),
   },
 ];
@@ -492,37 +509,73 @@ export const NOW_ISO = NOW;
 export function resourceDetailMock(resourceKey) {
   const group = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey) || ALL_RESOURCES[0];
   const aliasFor = (env) => (env === 'prd'
-    ? 'prd-nacos-mysql-2'
-    : env === 'uat' ? 'uat-aliyun-polardb-pg' : 'qa-nacos-mysql-3');
+    ? `prd-nacos-${String(group.productType).toLowerCase()}-2`
+    : env === 'uat' ? `uat-aliyun-${String(group.productType).toLowerCase()}` : `qa-nacos-${String(group.productType).toLowerCase()}-3`);
   const environments = group.environments && group.environments.length ? group.environments : ['qa'];
-  const locations = environments.map((env) => ({
+  const isDrift = group.structureStatus === 'STRUCTURE_DRIFT';
+  const milvusSafeAttributes = group.productType === 'MILVUS'
+    ? {
+      owner: 'infra-team',
+      tier: 'P1',
+      dimension: '1536',
+      metricType: 'COSINE',
+      indexType: 'HNSW',
+      vectorField: 'embedding',
+      rowCount: '1284500',
+      shardsNum: '4',
+      consistencyLevel: 'Bounded',
+      schemaFields: JSON.stringify([
+        { name: 'doc_id', dataType: 'INT64', primaryKey: true, autoId: false },
+        { name: 'symbol', dataType: 'VARCHAR', maxLength: 64 },
+        { name: 'embedding', dataType: 'FLOAT_VECTOR', dimension: 1536, indexType: 'HNSW', metricType: 'COSINE' },
+        { name: 'updated_at', dataType: 'INT64' },
+      ]),
+    }
+    : { owner: 'infra-team', tier: 'P1' };
+  const locations = environments.map((env, idx) => ({
     resourceKey: `${group.resourceKey}#${env}`,
     physicalResourceName: group.resourceName,
     logicalResourceName: group.logicalResourceName,
-    structureVariantId: 'v1',
-    shardPattern: 'PHYSICAL_ONLY',
+    structureVariantId: isDrift && idx > 0 ? 'v2' : 'v1',
+    shardPattern: isDrift && idx > 0 ? 'NUMERIC_SLOT' : 'PHYSICAL_ONLY',
     environment: env,
-    providerType: env === 'uat' ? 'ALIYUN' : 'NACOS',
+    effectiveEnvironment: env,
+    providerType: env === 'uat' ? 'ALIYUN' : (group.productType === 'ROCKETMQ' && env === 'qa' ? 'TENCENT' : 'NACOS'),
     productType: group.productType,
     registrationAlias: aliasFor(env),
-    regionId: env === 'uat' ? 'cn-hangzhou' : 'hz-inner',
-    instanceId: `inst-${env}-1`,
+    regionId: env === 'uat' ? 'cn-hangzhou' : (group.productType === 'ROCKETMQ' ? 'ap-shanghai' : 'hz-inner'),
+    instanceId: `inst-${env}-${String(group.productType).toLowerCase()}-1`,
     instanceName: `${env}-${String(group.productType).toLowerCase()}-1`,
-    parentPath: String(group.productType).includes('SQL') ? 'quote_core' : null,
+    parentPath: (group.parentPaths && group.parentPaths[0])
+      || (String(group.productType).includes('SQL') ? 'quote_core' : null),
     namespaceId: `ns-${env}`,
     namespace: env,
     group: env === 'qa' ? 'DATABASE_GROUP' : null,
     dataId: `${env}-${group.resourceName}.properties`,
-    safeAttributes: { owner: 'infra-team', tier: 'P1' },
+    safeAttributes: milvusSafeAttributes,
     lastVerifiedAt: at(-3 * HOUR),
   }));
-  return {
-    resource: group,
-    structureVariants: [{
+  const structureVariants = isDrift
+    ? [
+      {
+        structureVariantId: 'v1',
+        physicalResourceCount: Math.max(1, Math.ceil(group.physicalResourceCount / 2)),
+        environments: [environments[0]],
+      },
+      {
+        structureVariantId: 'v2',
+        physicalResourceCount: Math.max(1, Math.floor(group.physicalResourceCount / 2)),
+        environments: environments.length > 1 ? environments.slice(1) : ['qa'],
+      },
+    ]
+    : [{
       structureVariantId: 'v1',
       physicalResourceCount: group.physicalResourceCount,
       environments,
-    }],
+    }];
+  return {
+    resource: group,
+    structureVariants,
     locations,
     // 波10 终审守卫锚：relatedConnections 三态都要在预览站可演示——REDIS 组恒 null
     //（模拟旧宿主没回这字段：反查不可得，整节不渲染，不冒充「无连接」）；MILVUS 组
@@ -578,9 +631,16 @@ export function resourceDetailMock(resourceKey) {
   };
 }
 
-/** 表元信息 mock（`/{resourceKey}/table-metadata`）：列、索引、DDL 三段，形状与 VO 一致。 */
-export function tableMetadataMock(resourceKey) {
-  const columns = [
+/** 表元信息 mock（`/{resourceKey}/table-metadata`）：支持多变体/多环境差异（v1 prd 基线 vs v2 qa/uat 漂移）。 */
+export function tableMetadataMock(resourceKey, structureVariantId, environment) {
+  const resource = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey);
+  const tableName = resource?.resourceName || String(resourceKey || 'quote_trade_order');
+  const parentPath = (resource?.parentPaths && resource.parentPaths[0]) || 'quote_core';
+  const envNorm = String(environment || '').trim().toLowerCase();
+  const isV2 = structureVariantId === 'v2'
+    || (envNorm && envNorm !== 'prd' && envNorm !== 'prod' && (resource?.structureStatus === 'STRUCTURE_DRIFT' || structureVariantId !== 'v1'));
+  const resolvedEnv = envNorm || (isV2 ? 'qa' : 'prd');
+  const columnsV1 = [
     ['id', 'bigint', null, null, null, false, 1, false, true, '主键'],
     ['symbol', 'varchar', 32, null, null, false, null, false, false, '标的代码'],
     ['trade_time', 'timestamp', null, 3, null, false, null, false, false, '成交时间'],
@@ -589,43 +649,102 @@ export function tableMetadataMock(resourceKey) {
     ['quantity', 'decimal', null, 18, 4, false, null, false, false, '成交量'],
     ['account_id', 'varchar', 64, null, null, true, null, false, false, '账户'],
     ['created_at', 'timestamp', null, 0, null, false, null, false, false, '写入时间'],
-  ].map(([name, type, length, precision, scale, nullable, pk, generated, autoIncrement, comment]) => ({
-    name, type, length, precision, scale, nullable, primaryKeyPosition: pk, generated, autoIncrement, comment,
-  }));
-  const ddl = [
-    'CREATE TABLE `quote_trade_order` (',
-    '  `id` bigint NOT NULL AUTO_INCREMENT,',
-    '  `symbol` varchar(32) NOT NULL,',
-    '  `trade_time` timestamp(3) NOT NULL,',
-    '  `side` varchar(8) NOT NULL,',
-    '  `price` decimal(18,6) NOT NULL,',
-    '  `quantity` decimal(18,4) NOT NULL,',
-    '  `account_id` varchar(64) DEFAULT NULL,',
-    '  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,',
-    '  PRIMARY KEY (`id`),',
-    '  KEY `idx_symbol_time` (`symbol`,`trade_time`)',
-    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;',
-  ].join('\\n');
-  return {
-    physicalResourceName: String(resourceKey || 'quote_trade_order'),
-    environment: 'prd',
-    providerType: 'NACOS',
-    instanceId: 'inst-prd-1',
-    instanceName: 'prd-mysql-1',
-    parentPath: 'quote_core',
-    inspectedAt: at(-2 * HOUR),
-    tableComment: '成交流水（合成数据）',
-    columns,
-    indexes: [
+  ];
+  const columnsV2 = [
+    ['id', 'bigint', null, null, null, false, 1, false, true, '主键'],
+    ['symbol', 'varchar(64)', 64, null, null, false, null, false, false, '标的代码（扩展至 64 位）'],
+    ['trade_time', 'timestamp', null, 3, null, false, null, false, false, '成交时间'],
+    ['price', 'decimal', null, 18, 6, false, null, false, false, '成交价'],
+    ['quantity', 'decimal', null, 18, 4, false, null, false, false, '成交量'],
+    ['account_id', 'varchar', 64, null, null, false, null, false, false, '账户（非空约束）'],
+    ['venue_code', 'varchar(16)', 16, null, null, false, null, false, false, '交易场所编码'],
+    ['settlement_flag', 'tinyint', null, null, null, false, null, false, false, '清算标志'],
+    ['created_at', 'timestamp', null, 0, null, false, null, false, false, '写入时间'],
+  ];
+  const columns = (isV2 ? columnsV2 : columnsV1).map(
+    ([name, type, length, precision, scale, nullable, pk, generated, autoIncrement, comment]) => ({
+      name, type, length, precision, scale, nullable, primaryKeyPosition: pk, generated, autoIncrement, comment,
+    }),
+  );
+  const indexes = isV2
+    ? [
+      { name: 'PRIMARY', primary: true, unique: true, columns: ['id'], prefixLengths: [null] },
+      { name: 'idx_symbol_time', primary: false, unique: true, columns: ['symbol', 'trade_time', 'venue_code'], prefixLengths: [null, null, null] },
+      { name: 'idx_account_created', primary: false, unique: false, columns: ['account_id', 'created_at'], prefixLengths: [null, null] },
+    ]
+    : [
       { name: 'PRIMARY', primary: true, unique: true, columns: ['id'], prefixLengths: [null] },
       { name: 'idx_symbol_time', primary: false, unique: false, columns: ['symbol', 'trade_time'], prefixLengths: [null, null] },
-    ],
+    ];
+  const ddl = isV2
+    ? [
+      `CREATE TABLE \`${tableName}\` (`,
+      '  `id` bigint NOT NULL AUTO_INCREMENT,',
+      '  `symbol` varchar(64) NOT NULL COMMENT \'标的代码（扩展至 64 位）\',',
+      '  `trade_time` timestamp(3) NOT NULL,',
+      '  `price` decimal(18,6) NOT NULL,',
+      '  `quantity` decimal(18,4) NOT NULL,',
+      '  `account_id` varchar(64) NOT NULL,',
+      '  `venue_code` varchar(16) NOT NULL COMMENT \'交易场所编码\',',
+      '  `settlement_flag` tinyint NOT NULL DEFAULT 0,',
+      '  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,',
+      '  PRIMARY KEY (`id`),',
+      '  UNIQUE KEY `idx_symbol_time` (`symbol`,`trade_time`,`venue_code`),',
+      '  KEY `idx_account_created` (`account_id`,`created_at`)',
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;',
+    ].join('\n')
+    : [
+      `CREATE TABLE \`${tableName}\` (`,
+      '  `id` bigint NOT NULL AUTO_INCREMENT,',
+      '  `symbol` varchar(32) NOT NULL,',
+      '  `trade_time` timestamp(3) NOT NULL,',
+      '  `side` varchar(8) NOT NULL,',
+      '  `price` decimal(18,6) NOT NULL,',
+      '  `quantity` decimal(18,4) NOT NULL,',
+      '  `account_id` varchar(64) DEFAULT NULL,',
+      '  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,',
+      '  PRIMARY KEY (`id`),',
+      '  KEY `idx_symbol_time` (`symbol`,`trade_time`)',
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;',
+    ].join('\n');
+  return {
+    physicalResourceName: tableName,
+    environment: resolvedEnv,
+    providerType: resolvedEnv === 'uat' ? 'ALIYUN' : 'NACOS',
+    instanceId: `inst-${resolvedEnv}-1`,
+    instanceName: `${resolvedEnv}-mysql-1`,
+    parentPath,
+    inspectedAt: at(-2 * HOUR),
+    tableComment: isV2 ? '成交流水 · 测试新结构（合成数据）' : '成交流水（合成数据）',
+    columns,
+    indexes,
     // v3.3：数据量估算样例（合成数据；真实后端来自 statistics 目录而非 COUNT(*)）
-    estimatedRows: 48213,
+    estimatedRows: isV2 ? 12480 : 482130,
     estimatedRowsSource: 'information_schema.tables.TABLE_ROWS',
+    dataSizeBytes: isV2 ? 2_516_582 : 44_669_337,
+    indexSizeBytes: isV2 ? 983_040 : 19_084_083,
     ddl,
     ddlSections: null,
     ddlTruncated: false,
+  };
+}
+
+/** 多环境表结构对比 mock（`/{resourceKey}/table-schema-diff`）：复用 tableMetadataMock 输出双侧真实差异。 */
+export function tableSchemaDiffMock(resourceKey, search) {
+  const get = (key) => (search && typeof search.get === 'function' ? search.get(key) : (search ? search[key] : null));
+  const leftEnvironment = get('leftEnvironment') || 'prd';
+  const rightEnvironment = get('rightEnvironment') || 'qa';
+  const leftVariantId = get('leftVariantId') || 'v1';
+  const rightVariantId = get('rightVariantId') || (rightEnvironment !== leftEnvironment ? 'v2' : 'v1');
+  return {
+    resourceKey,
+    endpoint: 'table-schema-diff',
+    leftEnvironment,
+    rightEnvironment,
+    leftVariantId,
+    rightVariantId,
+    left: tableMetadataMock(resourceKey, leftVariantId, leftEnvironment),
+    right: tableMetadataMock(resourceKey, rightVariantId, rightEnvironment),
   };
 }
 
@@ -1348,23 +1467,409 @@ export function connectionTemplatePreviewMock(connectionId, templateKey) {
   };
 }
 
-export function connectionRelatedResourcesMock(connectionId) {
+export function connectionRelatedResourcesMock(connectionId, limit = 200) {
   const conn = ALL_CONNECTIONS.find((row) => row.connectionId === connectionId);
-  if (!conn) return null;
+  if (!conn) return { total: 0, truncated: false, rows: [] };
   const sameProduct = ALL_RESOURCES.filter(
     (row) => row.productType === conn.productType && row.environments.includes(conn.environment),
   );
-  const picked = (sameProduct.length ? sameProduct : ALL_RESOURCES.filter(
+  const matched = sameProduct.length ? sameProduct : ALL_RESOURCES.filter(
     (row) => row.environments.includes(conn.environment),
-  )).slice(0, 4);
-  return picked.map((row) => ({
-    resourceKey: row.resourceKey,
-    logicalResourceName: row.logicalResourceName,
-    displayName: row.resourceName,
-    productType: row.productType,
-    environments: row.environments,
-    locationCount: row.instanceCount,
+  );
+  const cap = Math.max(1, Number(limit) || 200);
+  const picked = matched.slice(0, Math.min(cap, 8));
+  return {
+    total: matched.length,
+    truncated: matched.length > picked.length,
+    rows: picked.map((row) => ({
+      resourceKey: row.resourceKey,
+      logicalResourceName: row.logicalResourceName,
+      displayName: row.resourceName,
+      productType: row.productType,
+      environments: row.environments,
+      locationCount: row.instanceCount,
+    })),
+  };
+}
+
+/** 连接实例聚合视图 mock（`GET /infrastructure/connections/instances`）：按 (productType, instanceId) 聚合。 */
+export function connectionInstancesMock(search) {
+  const get = (key) => (search && typeof search.get === 'function' ? search.get(key) : null);
+  const getAll = (key) => {
+    if (!search || typeof search.getAll !== 'function') return [];
+    return search.getAll(key).flatMap((v) => String(v).split(',')).map((s) => s.trim()).filter(Boolean);
+  };
+  const keyword = (get('keyword') || '').trim().toLowerCase();
+  const productTypes = new Set(getAll('productTypes').map((v) => v.toUpperCase()));
+  const environments = new Set(getAll('environments').map((v) => v.toLowerCase()));
+  const pageNum = Math.max(1, Number(get('pageNum') || 1));
+  const pageSize = Math.max(1, Math.min(200, Number(get('pageSize') || 20)));
+
+  const filtered = ALL_CONNECTIONS.filter((row) => {
+    if (productTypes.size && !productTypes.has(String(row.productType || '').toUpperCase())) return false;
+    if (environments.size) {
+      const env = String(row.environment || '').toLowerCase();
+      const envMatch = environments.has(env) || (env === 'prd' && environments.has('prod')) || (env === 'prod' && environments.has('prd'));
+      if (!envMatch) return false;
+    }
+    if (keyword) {
+      const hay = [row.displayName, row.instanceName, row.instanceId, row.endpointSummary, row.dataId, row.productType]
+        .filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(keyword)) return false;
+    }
+    return true;
+  });
+
+  const groups = new Map();
+  for (const row of filtered) {
+    const key = `${row.productType || 'UNKNOWN'}|${row.instanceId || row.connectionId}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        instanceKey: key,
+        instanceId: row.instanceId || null,
+        productType: row.productType || null,
+        instanceName: row.instanceName || row.displayName,
+        endpointSummary: row.endpointSummary || null,
+        environments: [],
+        connectionCount: 0,
+        healthyCount: 0,
+        unassigned: !row.instanceId,
+        records: [],
+      };
+      groups.set(key, group);
+    }
+    group.records.push(row);
+    group.connectionCount += 1;
+    if (row.healthState === 'HEALTHY') group.healthyCount += 1;
+    if (row.environment && !group.environments.includes(row.environment)) {
+      group.environments.push(row.environment);
+    }
+  }
+  const allInstances = [...groups.values()];
+  const start = (pageNum - 1) * pageSize;
+  return {
+    instances: allInstances.slice(start, start + pageSize),
+    total: allInstances.length,
+    totalConnections: filtered.length,
+    snapshotVersion: CONNECTION_MOCK.snapshotVersion,
+    fromCache: false,
+    cacheExpiresAt: CONNECTION_MOCK.cacheExpiresAt,
+    warnings: [],
+    sourceStatuses: CONNECTION_MOCK.sourceStatuses,
+  };
+}
+
+/** 资源目录条件检索 mock（`POST /infrastructure/resource-locator/search`）：真实过滤 keyword/types/envs/products/parentPath。 */
+export function searchResourcesMock(payload = {}) {
+  const req = payload && typeof payload === 'object' ? payload : {};
+  const keyword = String(req.keyword || '').trim().toLowerCase();
+  const matchMode = String(req.matchMode || 'CONTAINS').toUpperCase();
+  const resourceTypes = Array.isArray(req.resourceTypes) && req.resourceTypes.length
+    ? new Set(req.resourceTypes.map((v) => String(v).toUpperCase())) : null;
+  const productTypes = Array.isArray(req.productTypes) && req.productTypes.length
+    ? new Set(req.productTypes.map((v) => String(v).toUpperCase())) : null;
+  const structureStatuses = Array.isArray(req.structureStatuses) && req.structureStatuses.length
+    ? new Set(req.structureStatuses.map((v) => String(v).toUpperCase())) : null;
+  const normEnv = (env) => {
+    const s = String(env || '').trim().toLowerCase();
+    return s === 'prd' || s === 'production' ? 'prod' : s;
+  };
+  const environments = Array.isArray(req.environments) && req.environments.length
+    ? new Set(req.environments.map(normEnv)) : null;
+  const parentPath = String(req.parentPath || '').trim().toLowerCase();
+  const pageNum = Math.max(1, Number(req.pageNum || 1));
+  const pageSize = Math.max(1, Math.min(200, Number(req.pageSize || 50)));
+
+  const matched = ALL_RESOURCES.filter((row) => {
+    if (resourceTypes && !resourceTypes.has(String(row.resourceType || '').toUpperCase())) return false;
+    if (productTypes && !productTypes.has(String(row.productType || '').toUpperCase())) return false;
+    if (structureStatuses && !structureStatuses.has(String(row.structureStatus || '').toUpperCase())) return false;
+    if (environments && !(row.environments || []).some((e) => environments.has(normEnv(e)))) return false;
+    if (parentPath) {
+      const parents = (row.parentPaths || []).map((p) => String(p).toLowerCase());
+      if (!parents.includes(parentPath)) return false;
+    }
+    if (keyword) {
+      const names = [row.resourceName, row.logicalResourceName, row.resourceKey].map((v) => String(v || '').toLowerCase());
+      if (matchMode === 'EXACT') {
+        if (!names.some((n) => n === keyword)) return false;
+      } else if (matchMode === 'PREFIX') {
+        if (!names.some((n) => n.startsWith(keyword))) return false;
+      } else {
+        const hay = [...names, String(row.productType || '').toLowerCase(), ...(row.parentPaths || []).map((p) => String(p).toLowerCase())];
+        if (!hay.some((h) => h.includes(keyword))) return false;
+      }
+    }
+    return true;
+  });
+
+  const start = (pageNum - 1) * pageSize;
+  return {
+    total: matched.length,
+    totalReliable: true,
+    records: matched.slice(start, start + pageSize),
+  };
+}
+
+/** 安全只读 Redis Key 探活 mock（`POST /infrastructure/connections/{id}/redis-key/probe`）。 */
+export function redisKeyProbeMock(connectionId, rawKey) {
+  const key = String(rawKey || '').trim();
+  const notFound = !key || /missing|notfound|none|empty/i.test(key);
+  if (notFound) {
+    return {
+      connectionId,
+      key,
+      outcome: 'NOT_FOUND',
+      type: null,
+      ttlSeconds: null,
+      message: '连接可达，Key 不存在（演示合成数据）',
+    };
+  }
+  return {
+    connectionId,
+    key,
+    outcome: 'FOUND',
+    type: 'string',
+    ttlSeconds: 1800,
+    value: JSON.stringify({ demo: true, key, status: 'ACTIVE', ttl: 1800, note: '合成演示值（测试环境只读脱敏）' }, null, 2),
+    valueTruncated: false,
+    message: '连接可达，Key 存在（演示合成数据）',
+  };
+}
+
+/** 云 OpenAPI 实时卡 mock（`GET /infrastructure/cloud/resource-detail`）：支持 RocketMQ 5 / Kafka / RabbitMQ 全视图与 IP 联动。 */
+export function cloudResourceDetailMock(search) {
+  const get = (key) => (search && typeof search.get === 'function' ? search.get(key) : null);
+  const resourceKey = get('resourceKey') || 'res-005';
+  const operation = get('operation') || 'consumer-groups';
+  const envParam = get('environment') || '';
+  const groupIdParam = get('groupId') || '';
+  const resource = ALL_RESOURCES.find((r) => r.resourceKey === resourceKey) || ALL_RESOURCES[4];
+  const envs = resource.environments?.length ? resource.environments : ['qa'];
+  const activeEnv = envParam || envs[0];
+  const isRocket = resource.productType === 'ROCKETMQ';
+  const isRabbit = resource.productType === 'RABBITMQ';
+  const provider = isRocket ? 'TENCENT' : (isRabbit ? 'TENCENT' : 'ALIYUN');
+  const product = isRocket ? 'ROCKETMQ5' : (isRabbit ? 'TRABBIT' : 'CKAFKA');
+  const locationCandidates = envs.map((env) => ({
+    environment: env,
+    effectiveEnvironment: env,
+    providerType: provider,
+    instanceId: `${env}-${product.toLowerCase()}-01`,
+    instanceName: `${env}-${product.toLowerCase()}-01`,
+    regionId: provider === 'TENCENT' ? 'ap-shanghai' : 'cn-hangzhou',
   }));
+  const base = {
+    available: true,
+    provider,
+    product,
+    region: provider === 'TENCENT' ? 'ap-shanghai' : 'cn-hangzhou',
+    topic: resource.resourceName,
+    groupId: groupIdParam || (resource.resourceType === 'CONSUMER_GROUP' ? resource.resourceName : (isRocket ? 'quote_mq_retry_group' : 'quote_csci_consumer_group')),
+    location: locationCandidates.find((c) => c.environment === activeEnv) || locationCandidates[0],
+    locationCandidates,
+  };
+
+  if (operation === 'queues' || resource.resourceType === 'QUEUE') {
+    if (operation === 'queue-metrics') {
+      return {
+        ...base,
+        result: {
+          metrics: {
+            quote_order_dispatch_queue: { messages: 14, consumers: 3 },
+            quote_notify_dlq: { messages: 3, consumers: 1 },
+          },
+        },
+      };
+    }
+    return {
+      ...base,
+      product: 'TRABBIT',
+      result: {
+        Response: {
+          TotalCount: 2,
+          QueueInfoList: [
+            {
+              QueueName: 'quote_order_dispatch_queue',
+              MessageHeapCount: 14,
+              ConsumerDetail: { ConsumersNumber: 3 },
+              VirtualHost: '/quote',
+              QueueType: 'quorum',
+              Durable: true,
+              AutoDelete: false,
+              Exclusive: false,
+              MessageRateIn: '42/s',
+              MessageRateOut: '41/s',
+              Remark: '订单派发主队列（合成数据）',
+            },
+            {
+              QueueName: 'quote_notify_dlq',
+              MessageHeapCount: 3,
+              ConsumerDetail: { ConsumersNumber: 1 },
+              VirtualHost: '/quote',
+              QueueType: 'classic',
+              Durable: true,
+              AutoDelete: false,
+              Exclusive: false,
+              MessageRateIn: '1/s',
+              MessageRateOut: '1/s',
+              Remark: '通知死信队列（合成数据）',
+            },
+          ],
+        },
+      },
+    };
+  }
+
+  if (operation === 'consumer-groups') {
+    const groups = isRocket
+      ? [
+        { consumerGroupId: 'quote_mq_retry_group' },
+        { consumerGroupId: 'quote_notify_group' },
+      ]
+      : [
+        { consumerGroupId: 'quote_csci_consumer_group' },
+        { consumerGroupId: 'quote_market_sink_group' },
+      ];
+    return { ...base, result: { GroupList: groups } };
+  }
+
+  if (operation === 'topic-detail') {
+    const subGroup = isRocket ? 'quote_mq_retry_group' : 'quote_csci_consumer_group';
+    return {
+      ...base,
+      view: {
+        topicInfo: {
+          TopicName: resource.resourceName,
+          TopicType: isRocket ? 'NORMAL' : 'TOPIC',
+          PartitionNum: 6,
+          QueueNum: 6,
+          ReplicaNum: 2,
+          MsgTTL: 72,
+          SubscriptionCount: 2,
+          Status: 'RUNNING',
+          Remark: `${resource.productType} 演示 Topic 实时详情`,
+        },
+        subscriptions: [
+          { ConsumerGroup: subGroup, IsOnline: true, ConsumeType: 'PUSH', SubString: '*', ExpressionType: 'TAG', ConsumerLag: mockLagSample('consumer') },
+          { ConsumerGroup: isRocket ? 'quote_notify_group' : 'quote_market_sink_group', IsOnline: true, ConsumeType: 'PUSH', SubString: 'TRADE||ALERT', ExpressionType: 'TAG', ConsumerLag: 12 },
+        ],
+        topicPartitions: [0, 1, 2, 3, 4, 5].map((p) => ({
+          TopicName: resource.resourceName,
+          Partition: p,
+          MinOffset: 10000 + p * 500,
+          MaxOffset: 24500 + p * 820,
+          MessageCount: 14500 + p * 320,
+          LastUpdateTimestamp: Date.now() - p * 12000,
+        })),
+      },
+      result: { topic: resource.resourceName, partitions: 6 },
+    };
+  }
+
+  if (operation === 'consumer-connections' || operation === 'consumer-members') {
+    return {
+      ...base,
+      view: {
+        members: [
+          { ClientId: `${base.groupId}@10.20.31.101#18421`, ClientAddr: '10.20.31.101:51234', Language: 'JAVA', Version: '5.1.4', MessageModel: 'CLUSTERING' },
+          { ClientId: `${base.groupId}@10.20.31.102#19012`, ClientAddr: '10.20.31.102:51890', Language: 'JAVA', Version: '5.1.4', MessageModel: 'CLUSTERING' },
+          { ClientId: `${base.groupId}@10.20.31.103#17605`, ClientAddr: '10.20.31.103:52011', Language: 'JAVA', Version: '5.1.4', MessageModel: 'CLUSTERING' },
+        ],
+      },
+    };
+  }
+
+  if (operation === 'consumer-client-topics') {
+    const mainTopic = isRocket ? 'quote_mq_retry' : 'quote_csci_notify';
+    return {
+      ...base,
+      view: {
+        topicLag: [
+          { TopicName: mainTopic, PartitionCount: 6, ReadyCount: 42, InflightCount: 8, DeliveryDuration: 18, ConsumerLag: 50, QueueNum: 6, SubString: '*', LastUpdateTime: Date.now() - 8000 },
+        ],
+        topicLagSource: 'demo-cloud-openapi',
+      },
+    };
+  }
+
+  // 默认 consumer-lag：带完整 groupInfo + topicLag + partitionLag（含 ClientId/ClientIp，支持点击实例 IP 联动筛选！）
+  const targetTopic = resource.resourceType === 'TOPIC'
+    ? resource.resourceName
+    : (isRocket ? 'quote_mq_retry' : 'quote_csci_notify');
+  const hosts = ['10.20.31.101', '10.20.31.102', '10.20.31.103'];
+  const partitionLag = [0, 1, 2, 3, 4, 5].map((p) => {
+    const ip = hosts[p % hosts.length];
+    const lag = p === 1 ? 86 : (p === 4 ? 24 : 0);
+    const brokerOffset = 24500 + p * 820;
+    return {
+      TopicName: targetTopic,
+      Partition: p,
+      BrokerOffset: brokerOffset,
+      ConsumerOffset: brokerOffset - lag,
+      ConsumerLag: lag,
+      ClientId: `${base.groupId}@${ip}#${18421 + (p % 3) * 100}`,
+      ClientIp: `${ip}:51${234 + (p % 3) * 300}`,
+    };
+  });
+  const totalLag = partitionLag.reduce((sum, r) => sum + r.ConsumerLag, 0);
+  return {
+    ...base,
+    view: {
+      groupInfo: {
+        ConsumerGroup: base.groupId,
+        State: 'Stable',
+        ConsumeType: 'PUSH',
+        MessageModel: 'CLUSTERING',
+        TotalLag: totalLag,
+        TotalTopic: 1,
+        TotalPartition: partitionLag.length,
+        memberCount: hosts.length,
+        MaxRetryTimes: 16,
+      },
+      topicLag: [
+        {
+          TopicName: targetTopic,
+          PartitionCount: partitionLag.length,
+          ReadyCount: totalLag,
+          InflightCount: 6,
+          DeliveryDuration: 14,
+          ConsumerLag: totalLag,
+          QueueNum: partitionLag.length,
+          SubString: '*',
+          LastConsumeTimestamp: Date.now() - 5000,
+        },
+      ],
+      partitionLag,
+    },
+    result: { groupId: base.groupId, totalLag },
+  };
+}
+
+/** 配置引用资源反查 mock（`GET /infrastructure/config-center/referencing-resources`）。 */
+export function configReferencingResourcesMock(dataId) {
+  const needle = String(dataId || '').toLowerCase();
+  const picked = ALL_RESOURCES.filter((r) => {
+    if (needle.includes('mysql') || needle.includes('trade')) return r.productType === 'MYSQL';
+    if (needle.includes('kafka')) return r.productType === 'KAFKA';
+    if (needle.includes('redis')) return r.productType === 'REDIS';
+    return r.productType === 'MYSQL' || r.productType === 'KAFKA';
+  }).slice(0, 5);
+  return {
+    accessible: true,
+    truncated: false,
+    errorCode: null,
+    resources: picked.map((r) => ({
+      resourceKey: r.resourceKey,
+      resourceName: r.resourceName,
+      resourceType: r.resourceType,
+      productType: r.productType,
+      environment: r.environments[0] || 'qa',
+      logicalFamilyKey: r.structureStatus === 'STRUCTURE_DRIFT' ? 'f4a91c82b0e1' : null,
+      locationHealth: r.environments[0] === 'uat' ? 'DEGRADED' : 'HEALTHY',
+    })),
+  };
 }
 
 export function connectionRelatedConfigsMock(connectionId) {
@@ -1392,51 +1897,472 @@ function mockLagSample(kind) {
   return base + Math.round(swing * Math.abs(Math.sin(bucket / 3)));
 }
 
-export function resourcePanelsMock(resourceKey) {
+export function resourcePanelsMock(resourceKey, environment) {
   const resource = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey);
   const name = resource?.resourceName ?? resourceKey;
-  const env = resource?.environments?.[0] ?? 'qa';
+  const env = environment || resource?.environments?.[0] || 'qa';
+  const product = resource?.productType || 'MYSQL';
+  const type = resource?.resourceType || 'TABLE';
+  const lagConsumer = String(mockLagSample('consumer'));
+  const lagIndex = String(mockLagSample('index'));
+
+  if (product === 'KAFKA' && type === 'TOPIC') {
+    return {
+      panelKind: 'KAFKA_TOPIC',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'Kafka Topic 概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '分区数', value: '6', unit: '个', hint: '在线 ISR 完整', state: 'OK' },
+            { label: '副本因子', value: '2', unit: '份', hint: null, state: 'OK' },
+            { label: '活跃消费组', value: '2', unit: '组', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'topic',
+          title: 'Topic 关键属性',
+          type: 'KV_TABLE',
+          entries: [
+            { label: 'Topic 名称', value: name, hint: null, state: 'OK' },
+            { label: '保留时长', value: '72 小时', hint: 'retention.ms=259200000', state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: '近 5 分钟累计未确认消息', state: 'OK' },
+          ],
+        },
+        {
+          key: 'groups',
+          title: '关联消费组',
+          type: 'CHILD_TABLE',
+          columns: ['消费组', '状态', '成员数', '总堆积'],
+          rows: [
+            ['quote_csci_consumer_group', 'STABLE', '3', lagConsumer],
+            ['quote_market_sink_group', 'STABLE', '2', '12'],
+          ],
+          note: '点击消费组名可在抽屉内直钻详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'KAFKA' && type === 'CONSUMER_GROUP') {
+    return {
+      panelKind: 'KAFKA_CONSUMER_GROUP',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'Kafka 消费组概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '状态', value: 'STABLE', unit: null, hint: '消费稳定', state: 'OK' },
+            { label: '在线成员', value: '3', unit: '个', hint: null, state: 'OK' },
+            { label: '总堆积', value: lagConsumer, unit: '条', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'group',
+          title: '消费组元信息',
+          type: 'KV_TABLE',
+          entries: [
+            { label: '消费组', value: name, hint: null, state: 'OK' },
+            { label: '分区分配策略', value: 'cooperative-sticky', hint: null, state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: '实时位点差', state: 'OK' },
+          ],
+        },
+        {
+          key: 'partitions',
+          title: '订阅 Topic 与分区位点',
+          type: 'CHILD_TABLE',
+          columns: ['Topic', '分区', '提交位点', '堆积量'],
+          rows: [
+            ['quote_csci_notify', '0', '24,500', '0'],
+            ['quote_csci_notify', '1', '25,234', '86'],
+            ['quote_market_depth', '0', '18,920', '24'],
+          ],
+          note: '点击 Topic 名可在抽屉内直钻详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'ROCKETMQ' && type === 'TOPIC') {
+    return {
+      panelKind: 'ROCKETMQ_TOPIC',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'RocketMQ Topic 概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '队列数', value: '8', unit: '个', hint: '写 8 / 读 8', state: 'OK' },
+            { label: '消息类型', value: '普通消息', unit: null, hint: null, state: 'OK' },
+            { label: '订阅组', value: '2', unit: '组', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'topic',
+          title: '路由与属性',
+          type: 'KV_TABLE',
+          entries: [
+            { label: 'Topic', value: name, hint: null, state: 'OK' },
+            { label: '权限', value: '6 (读写)', hint: null, state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: '各订阅组堆积汇总', state: 'OK' },
+          ],
+        },
+        {
+          key: 'groups',
+          title: '订阅消费组',
+          type: 'CHILD_TABLE',
+          columns: ['消费组', '消费模式', '在线实例', '堆积量'],
+          rows: [
+            ['quote_mq_retry_group', 'CLUSTERING', '3', lagConsumer],
+            ['quote_notify_group', 'CLUSTERING', '2', '8'],
+          ],
+          note: '点击消费组名可在抽屉内直钻详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'ROCKETMQ' && type === 'CONSUMER_GROUP') {
+    return {
+      panelKind: 'ROCKETMQ_CONSUMER_GROUP',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'RocketMQ 消费组概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '在线客户端', value: '3', unit: '台', hint: null, state: 'OK' },
+            { label: '消费 TPS', value: '264', unit: '/s', hint: null, state: 'OK' },
+            { label: '总堆积', value: lagConsumer, unit: '条', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'group',
+          title: '消费组配置',
+          type: 'KV_TABLE',
+          entries: [
+            { label: '消费组', value: name, hint: null, state: 'OK' },
+            { label: '消费模式', value: 'CLUSTERING', hint: null, state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: '所有队列未确认消息总计', state: 'OK' },
+          ],
+        },
+        {
+          key: 'queues',
+          title: '队列位点明细',
+          type: 'CHILD_TABLE',
+          columns: ['Topic', '队列数', '堆积量', '消费 TPS'],
+          rows: [
+            ['quote_mq_retry', '8', lagConsumer, '264'],
+          ],
+          note: '点击 Topic 名可在抽屉内直钻详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'RABBITMQ' && type === 'EXCHANGE') {
+    return {
+      panelKind: 'RABBITMQ_EXCHANGE',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'RabbitMQ 交换机概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '类型', value: 'topic', unit: null, hint: '持久化', state: 'OK' },
+            { label: '绑定队列', value: '2', unit: '个', hint: null, state: 'OK' },
+            { label: '入站速率', value: '43', unit: '/s', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '交换机属性',
+          type: 'KV_TABLE',
+          entries: [
+            { label: 'VHost', value: '/quote', hint: null, state: 'OK' },
+            { label: '持久化', value: '是', hint: null, state: 'OK' },
+            { label: '消息堆积', value: lagConsumer, hint: '下游绑定队列堆积总和', state: 'OK' },
+          ],
+        },
+        {
+          key: 'bindings',
+          title: '下游绑定队列',
+          type: 'CHILD_TABLE',
+          columns: ['目标队列', 'Routing Key', '队列类型', '消息堆积'],
+          rows: [
+            ['quote_order_dispatch_queue', 'order.dispatch.*', 'quorum', '14'],
+            ['quote_notify_dlq', 'order.dlq.#', 'classic', '3'],
+          ],
+          note: '点击队列名可在抽屉内直钻队列详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'RABBITMQ' && type === 'QUEUE') {
+    return {
+      panelKind: 'RABBITMQ_QUEUE',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'RabbitMQ 队列概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '队列消息', value: '14', unit: '条', hint: null, state: 'OK' },
+            { label: '在线消费者', value: '3', unit: '个', hint: null, state: 'OK' },
+            { label: '出队速率', value: '41', unit: '/s', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '队列属性',
+          type: 'KV_TABLE',
+          entries: [
+            { label: 'VHost', value: '/quote', hint: null, state: 'OK' },
+            { label: '队列类型', value: 'quorum', hint: '高可用仲裁队列', state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: '未确认与待投递消息', state: 'OK' },
+          ],
+        },
+        {
+          key: 'bindings',
+          title: '上游绑定交换机',
+          type: 'CHILD_TABLE',
+          columns: ['上游交换机', 'Routing Key', '类型'],
+          rows: [
+            ['quote_notify_exchange', 'order.dispatch.*', 'topic'],
+          ],
+          note: '点击交换机名可在抽屉内直钻交换机详情',
+        },
+      ],
+    };
+  }
+
+  if (product === 'REDIS') {
+    return {
+      panelKind: 'REDIS_INSTANCE',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'Redis 实例概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '已用内存', value: '1.42', unit: 'GB', hint: '上限 4.0 GB', state: 'OK' },
+            { label: '命中率', value: '98.6', unit: '%', hint: null, state: 'OK' },
+            { label: 'QPS', value: '3,840', unit: '/s', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '运行参数',
+          type: 'KV_TABLE',
+          entries: [
+            { label: 'Redis 版本', value: '7.0.12', hint: null, state: 'OK' },
+            { label: '淘汰策略', value: 'allkeys-lru', hint: null, state: 'OK' },
+            { label: '连接客户端', value: '64', hint: null, state: 'OK' },
+            { label: '复制堆积', value: lagIndex, hint: '主从复制偏移差（字节）', state: 'OK' },
+          ],
+        },
+        {
+          key: 'keyspace',
+          title: 'DB Keyspace 分布',
+          type: 'CHILD_TABLE',
+          columns: ['DB', 'Key 数量', '带过期 Key', '平均 TTL'],
+          rows: [
+            ['db0', '184,220', '162,100', '3,600s'],
+            ['db1', '12,040', '12,040', '600s'],
+          ],
+          note: null,
+        },
+      ],
+    };
+  }
+
+  if (product === 'ELASTICSEARCH') {
+    return {
+      panelKind: 'ELASTICSEARCH_INDEX',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'Elasticsearch 索引概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '健康状态', value: 'GREEN', unit: null, hint: '所有分片已分配', state: 'OK' },
+            { label: '文档数', value: '4.82M', unit: '条', hint: null, state: 'OK' },
+            { label: '存储大小', value: '6.4', unit: 'GB', hint: '主+副本总计', state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '分片与刷新',
+          type: 'KV_TABLE',
+          entries: [
+            { label: '主分片 / 副本', value: '3 / 1', hint: null, state: 'OK' },
+            { label: '刷新间隔', value: '1s', hint: null, state: 'OK' },
+            { label: '索引堆积', value: lagIndex, hint: '待刷新文档数', state: 'OK' },
+          ],
+        },
+        {
+          key: 'aliases',
+          title: '关联别名',
+          type: 'CHILD_TABLE',
+          columns: ['别名', '写索引', '路由'],
+          rows: [
+            [`${name}_read`, '否', '-'],
+            [`${name}_write`, '是', '-'],
+          ],
+          note: null,
+        },
+      ],
+    };
+  }
+
+  if (product === 'MILVUS') {
+    return {
+      panelKind: 'MILVUS_COLLECTION',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: 'Milvus 向量集合概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '向量维度', value: '1536', unit: 'dim', hint: 'FLOAT_VECTOR', state: 'OK' },
+            { label: '实体总数', value: '1.28M', unit: '条', hint: null, state: 'OK' },
+            { label: '加载状态', value: 'Loaded', unit: null, hint: '100% 驻留内存', state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '向量索引配置',
+          type: 'KV_TABLE',
+          entries: [
+            { label: '索引类型', value: 'HNSW', hint: 'M=16, efConstruction=200', state: 'OK' },
+            { label: '距离度量', value: 'COSINE', hint: null, state: 'OK' },
+            { label: '索引堆积', value: lagIndex, hint: '待构索引段数', state: 'OK' },
+          ],
+        },
+        {
+          key: 'partitions',
+          title: '集合分区',
+          type: 'CHILD_TABLE',
+          columns: ['分区名', '行数', '状态'],
+          rows: [
+            ['_default', '984,500', '已加载'],
+            ['p_2026_q4', '300,000', '已加载'],
+          ],
+          note: null,
+        },
+      ],
+    };
+  }
+
+  if (type === 'DATABASE' || type === 'SCHEMA') {
+    return {
+      panelKind: 'DATABASE',
+      generatedAtEpochMs: Date.now(),
+      ttlSeconds: 60,
+      sections: [
+        {
+          key: 'overview',
+          title: '数据库概览',
+          type: 'METRICS',
+          metrics: [
+            { label: '活跃连接', value: '24', unit: '个', hint: '最大连接 500', state: 'OK' },
+            { label: 'QPS', value: '612', unit: '/s', hint: '近 1 分钟均值', state: 'OK' },
+            { label: '复制延迟', value: '0', unit: 'ms', hint: null, state: 'OK' },
+          ],
+          note: `合成数据 · ${env.toUpperCase()}`,
+        },
+        {
+          key: 'detail',
+          title: '库级属性',
+          type: 'KV_TABLE',
+          entries: [
+            { label: '引擎版本', value: product === 'POLARDB_POSTGRESQL' ? 'PostgreSQL 14.9' : 'MySQL 8.0.32', hint: null, state: 'OK' },
+            { label: '字符集', value: 'utf8mb4', hint: null, state: 'OK' },
+            { label: '消费堆积', value: lagConsumer, hint: 'Binlog 同步待应用事件', state: 'OK' },
+            { label: '索引堆积', value: lagIndex, hint: '待分析统计表数', state: 'OK' },
+          ],
+        },
+        {
+          key: 'tables',
+          title: '高体量表 Top',
+          type: 'CHILD_TABLE',
+          columns: ['表名', '估算行数', '数据大小', '索引大小'],
+          rows: [
+            ['quote_trade_order_detail', '482,130', '42.6 MB', '18.2 MB'],
+            ['quote_trade_order_log', '196,420', '21.4 MB', '8.6 MB'],
+            ['quote_trade_order_fee', '84,110', '9.2 MB', '3.1 MB'],
+          ],
+          note: null,
+        },
+      ],
+    };
+  }
+
   return {
-    panelKind: 'LIVE_SNAPSHOT',
+    panelKind: 'DATABASE_TABLE',
     generatedAtEpochMs: Date.now(),
     ttlSeconds: 60,
     sections: [
       {
         key: 'overview',
-        title: '实时概览',
+        title: '表实时概览',
         type: 'METRICS',
         metrics: [
-          { label: '连接数', value: '18', unit: '个', hint: '当前活跃连接', state: 'OK' },
-          { label: 'QPS', value: '432', unit: '/s', hint: '近 1 分钟均值', state: 'OK' },
-          { label: '复制延迟', value: '0', unit: 'ms', hint: null, state: 'OK' },
+          { label: '估算行数', value: '482,130', unit: '行', hint: '统计目录采样', state: 'OK' },
+          { label: '数据大小', value: '42.6', unit: 'MB', hint: null, state: 'OK' },
+          { label: '索引大小', value: '18.2', unit: 'MB', hint: null, state: 'OK' },
         ],
-        note: '合成数据 · 只读',
+        note: `合成数据 · ${env.toUpperCase()}`,
       },
       {
         key: 'detail',
-        title: '关键指标',
+        title: '表级指标',
         type: 'KV_TABLE',
         entries: [
-          { label: '实例版本', value: '8.0.32', hint: null, state: 'OK' },
+          { label: '存储引擎', value: product === 'POLARDB_POSTGRESQL' ? 'PostgreSQL Heap' : 'InnoDB', hint: null, state: 'OK' },
           { label: '字符集', value: 'utf8mb4', hint: null, state: 'OK' },
-          { label: '采集延迟', value: '2', hint: '秒', state: 'OK' },
-          /* 2026-11-25 演示保真缺口：堆积条目（label 含「堆积」的 KV）此前一条都没有，
-             于是面板 sparkline 在演示站**永不渲染**——该能力既无法被审视，也无法被
-             门禁量到（verify:all-elements 的图表判据恒为 0 命中）。
-             取值按请求时间做小幅波动：sparkline 需要 ≥2 次采样才画线，固定值虽然
-             也能画出，但「趋势」图必须真的有趋势才看得出它画得对不对。 */
-          { label: '消费堆积', value: String(mockLagSample('consumer')), hint: '近 5 分钟累计未确认消息', state: 'OK' },
-          { label: '索引堆积', value: String(mockLagSample('index')), hint: '待刷新文档数', state: 'OK' },
+          { label: '消费堆积', value: lagConsumer, hint: 'CDC 同步待确认事件', state: 'OK' },
+          { label: '索引堆积', value: lagIndex, hint: '待刷新缓冲页', state: 'OK' },
         ],
       },
       {
         key: 'members',
-        title: '分片 / 成员',
+        title: '分片 / 副本',
         type: 'CHILD_TABLE',
-        columns: ['成员', '环境', '状态', '延迟'],
+        columns: ['分片', '环境', '状态', '复制延迟'],
         rows: [
-          [`${name}-0`, env, '在线', '0ms'],
-          [`${name}-1`, 'uat', '在线', '2ms'],
+          [`${name}_0`, env, '在线', '0ms'],
+          [`${name}_1`, 'uat', '在线', '2ms'],
         ],
         note: null,
       },
@@ -1482,4 +2408,361 @@ export function resourceDefinitionMock(resourceKey, kind) {
     ].join('\n'),
   };
   return { definitionText: texts[kind] ?? '' };
+}
+
+/** 统一安全审计演示数据集（合成数据：覆盖 UI / MCP / WS 全通道与守卫拦截，绝不含真实凭据）。 */
+export const SECURITY_AUDIT_EVENTS_MOCK = [
+  {
+    id: 'sec-audit-001',
+    occurredAt: minutesAgo(2 * MIN),
+    channel: 'MCP',
+    actorType: 'AI_AGENT',
+    actorId: 'kb-opswrite1',
+    actorName: 'ops-bot',
+    actorOwner: 'admin',
+    keyId: 'kb-opswrite1',
+    domain: 'CONFIG_CENTER',
+    module: 'infrastructure-mcp',
+    action: 'infra_config_center.publish-config',
+    resource: 'method=tools/call;tool=infra_config_center;action=publish-config;scope=endpoint-account',
+    environment: 'prod',
+    method: 'MCP',
+    path: '/quotehub/infra/mcp',
+    outcome: 'DENIED',
+    riskLevel: 'CRITICAL',
+    guardTriggered: 'PROD_WRITE_BAN',
+    clientIp: '10.20.31.90',
+    remoteIp: '10.20.9.4',
+    requestId: 'req-sec-901',
+    durationMs: 12,
+    credentialScope: 'endpoint-account',
+    argsDigest: '{"action":"publish-config","namespaceId":"prod","dataId":"quote-trade.properties","content":"***"}',
+    errorCode: 'PROD_WRITE_BAN',
+    errorSummary: 'MCP 生产写红线硬拦截',
+    integrityHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  },
+  {
+    id: 'sec-audit-002',
+    occurredAt: minutesAgo(8 * MIN),
+    channel: 'UI',
+    actorType: 'HUMAN',
+    actorId: '1001',
+    actorName: 'admin',
+    keyId: null,
+    domain: 'DBX_EXPORT',
+    module: 'infrastructure',
+    action: 'DBX_PRODUCTION_EXPORT',
+    resource: 'scope=all,connections=28,encrypted=true,keyId=ops-mac-01,ip=10.20.31.12',
+    environment: 'prod',
+    method: 'GET',
+    path: '/api/infrastructure/connections/dbx-config',
+    outcome: 'SUCCESS',
+    riskLevel: 'CRITICAL',
+    guardTriggered: null,
+    clientIp: '10.20.31.12',
+    remoteIp: '10.20.31.12',
+    requestId: 'req-ui-772',
+    durationMs: 145,
+    credentialScope: null,
+    argsDigest: null,
+    errorCode: null,
+    errorSummary: null,
+    integrityHash: 'b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1',
+  },
+  {
+    id: 'sec-audit-003',
+    occurredAt: minutesAgo(14 * MIN),
+    channel: 'UI',
+    actorType: 'HUMAN',
+    actorId: '1002',
+    actorName: 'lisi',
+    keyId: null,
+    domain: 'CONFIG_CENTER',
+    module: '基础设施',
+    action: 'CONFIG_PUBLISH',
+    resource: 'config-publish ns=qa group=DEFAULT_GROUP dataId=9f2c1a0b3e4d',
+    environment: 'qa',
+    method: 'INTERNAL',
+    path: '/api/infrastructure/config-center/publish',
+    outcome: 'SUCCESS',
+    riskLevel: 'HIGH',
+    guardTriggered: null,
+    clientIp: '10.20.31.45',
+    remoteIp: '10.20.31.45',
+    requestId: 'req-ui-651',
+    durationMs: 88,
+    credentialScope: null,
+    argsDigest: null,
+    errorCode: null,
+    errorSummary: null,
+    integrityHash: 'c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2',
+  },
+  {
+    id: 'sec-audit-004',
+    occurredAt: minutesAgo(26 * MIN),
+    channel: 'UI',
+    actorType: 'HUMAN',
+    actorId: '1009',
+    actorName: 'guest-dev',
+    keyId: null,
+    domain: 'MCP_ACCESS',
+    module: '基础设施安全门禁',
+    action: 'HTTP_403_POST',
+    resource: 'httpStatus=403;path=/api/infrastructure/mcp/keys',
+    environment: null,
+    method: 'POST',
+    path: '/api/infrastructure/mcp/keys',
+    outcome: 'DENIED',
+    riskLevel: 'HIGH',
+    guardTriggered: 'PERMISSION_DENIED',
+    clientIp: '10.20.31.88',
+    remoteIp: '10.20.31.88',
+    requestId: 'req-ui-510',
+    durationMs: 5,
+    credentialScope: null,
+    argsDigest: null,
+    errorCode: 'HTTP_403',
+    errorSummary: '无权访问目标接口',
+    integrityHash: 'd4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3',
+  },
+  {
+    id: 'sec-audit-005',
+    occurredAt: minutesAgo(40 * MIN),
+    channel: 'WS',
+    actorType: 'HUMAN',
+    actorId: '1001',
+    actorName: 'admin',
+    keyId: null,
+    domain: 'CONNECTIONS',
+    module: '基础设施',
+    action: 'VERIFY',
+    resource: 'receipt=infra-ws-102;request=a1c2e3f4b5d6;job=job-verify-12',
+    environment: 'qa',
+    method: 'WS',
+    path: '/ws/infrastructure#VERIFY',
+    outcome: 'SUCCESS',
+    riskLevel: 'MEDIUM',
+    guardTriggered: null,
+    clientIp: '10.20.31.12',
+    remoteIp: '10.20.31.12',
+    requestId: 'req-ws-320',
+    durationMs: 312,
+    credentialScope: null,
+    argsDigest: null,
+    errorCode: null,
+    errorSummary: null,
+    integrityHash: 'e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4',
+  },
+  {
+    id: 'sec-audit-006',
+    occurredAt: minutesAgo(58 * MIN),
+    channel: 'MCP',
+    actorType: 'AI_AGENT',
+    actorId: 'kb-readonly01',
+    actorName: 'cursor-readonly',
+    actorOwner: 'lisi',
+    keyId: 'kb-readonly01',
+    domain: 'CONNECTIONS',
+    module: 'infrastructure-mcp',
+    action: 'infra_connections.list',
+    resource: 'method=tools/call;tool=infra_connections;action=list;scope=endpoint',
+    environment: 'prod',
+    method: 'MCP',
+    path: '/quotehub/infra/mcp',
+    outcome: 'SUCCESS',
+    riskLevel: 'LOW',
+    guardTriggered: null,
+    clientIp: '10.20.31.7',
+    remoteIp: '10.20.31.7',
+    requestId: 'req-9f2c1a',
+    durationMs: 38,
+    credentialScope: 'endpoint',
+    argsDigest: '{"action":"list","environments":["prod"]}',
+    errorCode: null,
+    errorSummary: null,
+    integrityHash: 'f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5',
+  },
+  {
+    id: 'sec-audit-007',
+    occurredAt: minutesAgo(75 * MIN),
+    channel: 'SYSTEM',
+    actorType: 'MACHINE',
+    actorId: null,
+    actorName: 'internal-sync',
+    actorOwner: null,
+    keyId: null,
+    domain: 'CONNECTIONS',
+    module: '基础设施',
+    action: 'INTERNAL_SYNC_ES_CONNECTIONS',
+    resource: 'synced=12;skipped=0',
+    environment: null,
+    method: 'INTERNAL',
+    path: '/internal/sync/es-connections',
+    outcome: 'SUCCESS',
+    riskLevel: 'LOW',
+    guardTriggered: null,
+    clientIp: '127.0.0.1',
+    remoteIp: '127.0.0.1',
+    requestId: 'req-sys-001',
+    durationMs: 22,
+    credentialScope: null,
+    argsDigest: null,
+    errorCode: null,
+    errorSummary: null,
+    integrityHash: '0718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6',
+  },
+];
+
+export function filterSecurityAuditMock(params) {
+  const get = (key) => (params && typeof params.get === 'function' ? params.get(key) : null);
+  const channel = (get('channel') || '').trim().toUpperCase();
+  const actorType = (get('actorType') || '').trim().toUpperCase();
+  const domain = (get('domain') || '').trim().toUpperCase();
+  const outcome = (get('outcome') || '').trim().toUpperCase();
+  const riskLevel = (get('riskLevel') || '').trim().toUpperCase();
+  const environment = (get('environment') || '').trim().toLowerCase();
+  const actor = (get('actor') || '').trim().toLowerCase();
+  const keyword = (get('keyword') || '').trim().toLowerCase();
+  const guardOnly = get('guardOnly') === 'true';
+
+  return SECURITY_AUDIT_EVENTS_MOCK.filter((row) => {
+    if (channel && channel !== 'ALL' && row.channel !== channel) return false;
+    if (actorType && actorType !== 'ALL' && row.actorType !== actorType) return false;
+    if (domain && domain !== 'ALL' && row.domain !== domain) return false;
+    if (outcome && outcome !== 'ALL' && row.outcome !== outcome) return false;
+    if (riskLevel && riskLevel !== 'ALL') {
+      const allowed = riskLevel === 'HIGH_CRITICAL' ? ['HIGH', 'CRITICAL'] : riskLevel.split(',');
+      if (!allowed.includes(row.riskLevel)) return false;
+    }
+    if (environment && environment !== 'all' && (row.environment || '').toLowerCase() !== environment) return false;
+    if (guardOnly && !row.guardTriggered) return false;
+    if (actor && ![row.actorName, row.actorId, row.actorOwner, row.keyId].some((v) => String(v || '').toLowerCase().includes(actor))) {
+      return false;
+    }
+    if (keyword) {
+      const hay = [
+        row.action, row.resource, row.path, row.actorName, row.actorOwner, row.requestId,
+        row.clientIp, row.guardTriggered, row.errorCode, row.errorSummary, row.argsDigest,
+      ];
+      if (!hay.some((v) => String(v || '').toLowerCase().includes(keyword))) return false;
+    }
+    return true;
+  });
+}
+
+export function securityAuditPageMock(params) {
+  const matched = filterSecurityAuditMock(params);
+  const get = (key) => (params && typeof params.get === 'function' ? params.get(key) : null);
+  const pageNum = Math.max(1, Number(get('pageNum') || 1));
+  const pageSize = Math.max(1, Math.min(200, Number(get('pageSize') || 50)));
+  const start = (pageNum - 1) * pageSize;
+  return {
+    records: matched.slice(start, start + pageSize),
+    total: matched.length,
+    pageNum,
+    pageSize,
+    source: 'persistent',
+    durable: true,
+    retentionDays: 30,
+    hmacEnabled: true,
+  };
+}
+
+export function securityAuditSummaryMock() {
+  const byDomain = {};
+  const byChannel = {};
+  const actorBuckets = new Map();
+  const humanSet = new Set();
+  let uiCount = 0;
+  let mcpCount = 0;
+  let wsCount = 0;
+  let systemCount = 0;
+  let humanCount = 0;
+  let aiCount = 0;
+  let machineCount = 0;
+  let deniedCount = 0;
+  let failedCount = 0;
+  let highRiskCount = 0;
+  let prodGuardCount = 0;
+  for (const row of SECURITY_AUDIT_EVENTS_MOCK) {
+    byDomain[row.domain] = (byDomain[row.domain] || 0) + 1;
+    byChannel[row.channel] = (byChannel[row.channel] || 0) + 1;
+    if (row.channel === 'UI') uiCount += 1;
+    else if (row.channel === 'MCP') mcpCount += 1;
+    else if (row.channel === 'WS') wsCount += 1;
+    else systemCount += 1;
+    if (row.actorType === 'HUMAN') {
+      humanCount += 1;
+      if (row.actorName) humanSet.add(row.actorName);
+    } else if (row.actorType === 'AI_AGENT') {
+      aiCount += 1;
+      if (row.actorOwner) humanSet.add(row.actorOwner);
+    } else {
+      machineCount += 1;
+    }
+    if (row.outcome === 'DENIED') deniedCount += 1;
+    if (row.outcome === 'FAILED') failedCount += 1;
+    if (row.riskLevel === 'HIGH' || row.riskLevel === 'CRITICAL') highRiskCount += 1;
+    if (['PROD_WRITE_BAN', 'EXPORT_GUARD', 'IP_NOT_ALLOWED'].includes(row.guardTriggered || '')) prodGuardCount += 1;
+    const key = `${row.actorType}|${row.actorName || ''}`;
+    const existing = actorBuckets.get(key) || {
+      actorName: row.actorName || 'anonymous',
+      actorType: row.actorType,
+      actorOwner: row.actorOwner || null,
+      totalCount: 0,
+      deniedCount: 0,
+      highRiskCount: 0,
+      lastOccurredAt: 0,
+    };
+    existing.totalCount += 1;
+    if (row.outcome === 'DENIED') existing.deniedCount += 1;
+    if (row.riskLevel === 'HIGH' || row.riskLevel === 'CRITICAL') existing.highRiskCount += 1;
+    if (row.occurredAt > existing.lastOccurredAt) existing.lastOccurredAt = row.occurredAt;
+    if (!existing.actorOwner && row.actorOwner) existing.actorOwner = row.actorOwner;
+    actorBuckets.set(key, existing);
+  }
+  const topActors = [...actorBuckets.values()].sort((a, b) => b.totalCount - a.totalCount);
+  return {
+    total: SECURITY_AUDIT_EVENTS_MOCK.length,
+    uiCount,
+    mcpCount,
+    wsCount,
+    systemCount,
+    humanCount,
+    aiCount,
+    machineCount,
+    distinctHumanCount: humanSet.size,
+    deniedCount,
+    failedCount,
+    highRiskCount,
+    prodGuardCount,
+    hmacEnabled: true,
+    durable: true,
+    source: 'persistent',
+    retentionDays: 30,
+    byDomain,
+    byChannel,
+    topActors,
+  };
+}
+
+export function securityAuditCsvMock(params) {
+  const rows = filterSecurityAuditMock(params);
+  const escapeCell = (raw) => {
+    const text = raw == null ? '' : String(raw);
+    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const header = 'occurredAt,id,channel,actorType,actorId,actorName,keyId,domain,module,action,resource,environment,method,path,outcome,riskLevel,guardTriggered,clientIp,remoteIp,requestId,durationMs,credentialScope,argsDigest,errorCode,errorSummary,integrityHash';
+  const lines = rows.map((r) => [
+    new Date(r.occurredAt).toISOString(), r.id, r.channel, r.actorType, r.actorId, r.actorName, r.keyId,
+    r.domain, r.module, r.action, r.resource, r.environment, r.method, r.path, r.outcome, r.riskLevel,
+    r.guardTriggered, r.clientIp, r.remoteIp, r.requestId, r.durationMs, r.credentialScope, r.argsDigest,
+    r.errorCode, r.errorSummary, r.integrityHash,
+  ].map(escapeCell).join(','));
+  return {
+    __csv: `\uFEFF${header}\r\n${lines.join('\r\n')}${lines.length ? '\r\n' : ''}`,
+    __rows: rows.length,
+    __scanned: SECURITY_AUDIT_EVENTS_MOCK.length,
+  };
 }

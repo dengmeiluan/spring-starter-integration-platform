@@ -19,7 +19,7 @@ const read = (rel: string) => stripComments(
 const vite = read('../vite.config.ts');
 const buildInfo = read('../src/lib/buildInfo.ts');
 const app = read('../src/ConsoleApp.tsx');
-const css = read('../src/styles/wechat-flat.css');
+const css = read('../src/styles/shell.css');
 
 test('版本来源：vite 构建期从 starter pom 读取 project version 并注入', () => {
   assert.match(vite, /readFileSync\(fileURLToPath\(new URL\('\.\.\/pom\.xml', import\.meta\.url\)\), 'utf8'\)/,

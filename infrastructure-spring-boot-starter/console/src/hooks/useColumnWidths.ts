@@ -101,5 +101,15 @@ export function useColumnWidths(storageKey: string) {
     [storageKey],
   );
 
-  return { colWidths, startColumnResize, resetColumnWidth, nudgeColumnWidth, setColumnWidths };
+  const resetAllColumnWidths = useCallback(() => {
+    colWidthsRef.current = {};
+    setColWidths({});
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      /* 非浏览器环境/隐私模式 */
+    }
+  }, [storageKey]);
+
+  return { colWidths, startColumnResize, resetColumnWidth, resetAllColumnWidths, nudgeColumnWidth, setColumnWidths };
 }

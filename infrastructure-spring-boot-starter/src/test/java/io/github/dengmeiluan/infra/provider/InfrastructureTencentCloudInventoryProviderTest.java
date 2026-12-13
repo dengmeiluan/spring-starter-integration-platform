@@ -1,9 +1,11 @@
 package io.github.dengmeiluan.infra.provider;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureScanScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSourceDiscovery;
 import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +32,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -72,33 +78,95 @@ class InfrastructureTencentCloudInventoryProviderTest {
     }
 
     @Test
-    void discoversTencentInstancesAsSources() {
+    void discoversTencentInstancesSplitByTrueEnvironmentWithAccountCacheAndZeroFalseEmpty() {
         InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
         when(cloud.query(eq("tencent"), eq("TROCKET"), eq("instances"), anyMap()))
                 .thenReturn(instancesResponse());
+        AtomicReference<Instant> now = new AtomicReference<Instant>(Instant.parse("2026-11-30T00:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        InfrastructureTencentCloudInventoryProvider provider =
+                new InfrastructureTencentCloudInventoryProvider(cloud, props(), mutableClock);
+
+        // prod 轮次只认领 prd-rmq-5-tx
+        InfrastructureSourceDiscovery prodDiscovery = provider.discoverSources(scope("prod"));
+        assertEquals(InfrastructureScanStatus.SUCCESS, prodDiscovery.getStatus());
+        assertEquals(1, prodDiscovery.getSources().size());
+        InfrastructureSource prodSource = prodDiscovery.getSources().get(0);
+        assertEquals(InfrastructureProviderType.TENCENT, prodSource.getProviderType());
+        assertEquals("tencent-prod-rocketmq", prodSource.getRegistrationAlias());
+        assertEquals("prod", prodSource.getEnvironment());
+        assertEquals("prod", prodSource.getSafeAttributes().get("cloudAccountEnv"));
+        assertEquals("rmq-482gqe327", prodSource.getInstanceId());
+        assertTrue(prodSource.getSourceKey() != null && prodSource.getSourceKey().length() == 64);
+
+        // uat 轮次从同一个 prod 账号认领 uat2-rmq-5-tx，并保留 cloudAccountEnv=prod
+        InfrastructureSourceDiscovery uatDiscovery = provider.discoverSources(scope("uat"));
+        assertEquals(InfrastructureScanStatus.SUCCESS, uatDiscovery.getStatus());
+        assertEquals(1, uatDiscovery.getSources().size());
+        InfrastructureSource uatSource = uatDiscovery.getSources().get(0);
+        assertEquals("uat", uatSource.getEnvironment());
+        assertEquals("prod", uatSource.getSafeAttributes().get("cloudAccountEnv"));
+        assertEquals("rmq-4zpzjzpoe", uatSource.getInstanceId());
+
+        // dev 轮次过滤后 0 实例，因云 API 返回了实例，应返 SUCCESS（零虚假 SOURCE_DISCOVERY_EMPTY）
+        InfrastructureSourceDiscovery devDiscovery = provider.discoverSources(scope("dev"));
+        assertEquals(InfrastructureScanStatus.SUCCESS, devDiscovery.getStatus());
+        assertTrue(devDiscovery.getSources().isEmpty());
+
+        // 15 秒 TTL 内跨 3 个环境轮次仅调用 1 次云 DescribeInstances API
+        verify(cloud, times(1)).query(eq("tencent"), eq("TROCKET"), eq("instances"), anyMap());
+
+        // 推进时钟 15 秒后缓存失效，再次调用触发新一轮云查询
+        now.set(now.get().plusSeconds(15));
+        InfrastructureSourceDiscovery refreshed = provider.discoverSources(scope("uat"));
+        assertEquals(1, refreshed.getSources().size());
+        verify(cloud, times(2)).query(eq("tencent"), eq("TROCKET"), eq("instances"), anyMap());
+    }
+
+    @Test
+    void emptyCloudResponseStillReportsSourceDiscoveryEmpty() {
+        InfrastructureCloudMetadataService cloud = mock(InfrastructureCloudMetadataService.class);
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("TotalCount", 0);
+        response.put("Data", Collections.emptyList());
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("available", Boolean.TRUE);
+        out.put("result", Collections.singletonMap("Response", response));
+        when(cloud.query(eq("tencent"), eq("TROCKET"), eq("instances"), anyMap()))
+                .thenReturn(out);
         InfrastructureTencentCloudInventoryProvider provider =
                 new InfrastructureTencentCloudInventoryProvider(cloud, props(),
                         Clock.fixed(Instant.parse("2026-11-30T00:00:00Z"), ZoneOffset.UTC));
 
-        InfrastructureScanScope scope = InfrastructureScanScope.builder()
-                .environment("prod")
+        InfrastructureSourceDiscovery discovery = provider.discoverSources(scope("prod"));
+        assertEquals(InfrastructureScanStatus.PARTIAL, discovery.getStatus());
+        assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_EMPTY, discovery.getErrorCode());
+    }
+
+    private static InfrastructureScanScope scope(String env) {
+        return InfrastructureScanScope.builder()
+                .environment(env)
                 .providerTypes(Collections.singleton(InfrastructureProviderType.TENCENT))
                 .productTypes(Collections.singleton(InfrastructureProductType.ROCKETMQ))
                 .requestedResourceTypes(Collections.singleton(InfrastructureResourceType.INSTANCE))
                 .regionIds(Collections.singleton("ap-shanghai"))
                 .registrationAliases(Collections.emptySet())
                 .build();
-        InfrastructureSourceDiscovery discovery = provider.discoverSources(scope);
-
-        assertEquals(2, discovery.getSources().size());
-        List<String> ids = new ArrayList<String>();
-        for (InfrastructureSource source : discovery.getSources()) {
-            assertEquals(InfrastructureProviderType.TENCENT, source.getProviderType());
-            assertEquals("tencent-prod-rocketmq", source.getRegistrationAlias());
-            assertTrue(source.getSourceKey() != null && source.getSourceKey().length() == 64);
-            ids.add(source.getInstanceId());
-        }
-        assertTrue(ids.contains("rmq-4zpzjzpoe") && ids.contains("rmq-482gqe327"));
     }
 
     @Test

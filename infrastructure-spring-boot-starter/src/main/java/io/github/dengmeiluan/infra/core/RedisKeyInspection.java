@@ -15,6 +15,7 @@ public final class RedisKeyInspection {
     private final String message;
     private final String value;
     private final boolean valueTruncated;
+    private final Long cardinality;
 
     private RedisKeyInspection(
             RedisKeyProbeOutcome outcome,
@@ -22,13 +23,15 @@ public final class RedisKeyInspection {
             Long ttlSeconds,
             String message,
             String value,
-            boolean valueTruncated) {
+            boolean valueTruncated,
+            Long cardinality) {
         this.outcome = outcome;
         this.type = type;
         this.ttlSeconds = ttlSeconds;
         this.message = message;
         this.value = value;
         this.valueTruncated = valueTruncated;
+        this.cardinality = cardinality;
     }
 
     public static Builder outcome(RedisKeyProbeOutcome outcome) {
@@ -64,6 +67,11 @@ public final class RedisKeyInspection {
         return valueTruncated;
     }
 
+    /** 非生产环境下集合类型（hash/list/set/zset）的元素基数；生产或非集合类型为 null。 */
+    public Long getCardinality() {
+        return cardinality;
+    }
+
     public static final class Builder {
         private final RedisKeyProbeOutcome outcome;
         private String type;
@@ -71,6 +79,7 @@ public final class RedisKeyInspection {
         private String message;
         private String value;
         private boolean valueTruncated;
+        private Long cardinality;
 
         private Builder(RedisKeyProbeOutcome outcome) {
             this.outcome = outcome;
@@ -97,8 +106,13 @@ public final class RedisKeyInspection {
             return this;
         }
 
+        public Builder cardinality(Long value) {
+            this.cardinality = value;
+            return this;
+        }
+
         public RedisKeyInspection build() {
-            return new RedisKeyInspection(outcome, type, ttlSeconds, message, value, valueTruncated);
+            return new RedisKeyInspection(outcome, type, ttlSeconds, message, value, valueTruncated, cardinality);
         }
     }
 }

@@ -58,11 +58,10 @@ test('MCP 工作台标题是 h2，不是 h5', () => {
   assert.ok(!/level=\{5\} className="mcp-stage-title"/.test(source), '工作台标题又退回 h5');
 });
 
-test('平台链接的分组标题是 h2，不是 h5', () => {
+test('平台链接页无 h5 跳级标题（已重构为横向列头 ConsoleTable + 顶部分组胶囊条）', () => {
   const source = read(join(PAGES, 'PlatformLinksPage.tsx'));
-  // R159-P1 随迁：分组标题挂了 title={group.group || '未分组'}（截断兜底），
-  // 断言只认 level={2} 的语义，属性段用 [^>]* 放行（同 mcc 工作台断言的宽口径）。
-  assert.match(source, /<Typography\.Title level=\{2\}[^>]*>\s*\n\s*\{group\.group/, '分组标题不是 h2');
+  assert.doesNotMatch(source, /<Typography\.Title level=\{5\}/, '平台链接页不得回退到 h5 跳级标题');
+  assert.match(source, /<ConsoleTable<InfrastructurePlatformLinkVO>/, '平台链接页应走横向列头 ConsoleTable');
 });
 
 test('页头骨架（page-masthead-main / title-row / subtitle）只在 PageMasthead 一处渲染', () => {

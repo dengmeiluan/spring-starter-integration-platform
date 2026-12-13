@@ -491,4 +491,33 @@ public final class McpCredentialPolicy {
         }
         return namespaceId != null && namespaces.contains(namespaceId);
     }
+
+    /**
+     * 环境判定：作用域 null/空 = 不限制（真）；非空 = environment 必须在所列集合（小写归一）。
+     * environment 为 null/空白的行不属于任何所列环境 → false（fail-closed）。
+     */
+    public boolean environmentAllowed(String environment) {
+        if (environments == null) {
+            return true;
+        }
+        if (environment == null) {
+            return false;
+        }
+        String trimmed = environment.trim().toLowerCase(java.util.Locale.ROOT);
+        return !trimmed.isEmpty() && environments.contains(trimmed);
+    }
+
+    /** 当前策略是否对连接可见性设置了命名空间或环境约束。 */
+    public boolean hasConnectionScopeRestriction() {
+        return namespaces != null || environments != null;
+    }
+
+    /** 单条连接行是否落在该 key 的命名空间与环境可见域内（用于按 id 点查防旁路）。 */
+    public boolean connectionVisible(InfrastructureConnectionVO row) {
+        if (row == null) {
+            return false;
+        }
+        String ns = row.getNamespace() == null ? null : row.getNamespace().trim();
+        return namespaceAllowed(ns) && environmentAllowed(row.getEnvironment());
+    }
 }

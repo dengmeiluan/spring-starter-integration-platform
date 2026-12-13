@@ -13,25 +13,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
-import { Alert, Button, Result, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
+import { Button, Result, Select, Space, Switch, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import PageFamilyTabs from '../components/PageFamilyTabs';
 import { PageMasthead } from '../components/PageMasthead';
+import { LiveTelemetryPill } from '../components/LiveTelemetryPill';
+import { isCatalogRefreshSignal, isConnectionRefreshSignal, useInfraStatusStream } from '../utils/infraStatusStream';
 import { fetchConnectionsPage, getLocatorSourcesWithPolicy } from '../api/infrastructure';
 import type { InfrastructureConnectionVO } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { PermissionStateResult } from '../components/PermissionStateResult';
+import { LoadFailureAlert } from '../components/LoadFailureAlert';
 import { notify } from '../components/NoticeHost';
 import SemanticTag, { type SemanticTagTone } from '../components/SemanticTag';
 import EmptyState from '../components/EmptyState';
-import { consoleSortColumnProps, type SortKind } from '../components/console/tableKit';
-import { ConsoleTableSurface } from '../components/table/ConsoleTable';
+import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';
 import { buildSourcesUrl } from './crossModuleNav';
 import { formatDateTime, formatEpochMillis } from '../utils/datetime.ts';
-import { InlineSearch } from '../components/InlineSearch.tsx';
+import { SearchInput } from '../components/SearchInput';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import {
   STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, scanContextOf, summarizeStages, toPipelineRow, userListCounts,
   type PipelineRow, type StageKey, type StageStatus, type TriageKey, type UserListKey,
@@ -55,15 +58,9 @@ const STAGE_DOT_GLYPH: Record<StageStatus, string> = {
 
 /** 列表语言统一（2026-11-27）：列宽注册表 + 排序 kind + 语义色调映射。 */
 const PIPELINE_COL_DEFAULT_WIDTHS: Record<string, number> = {
-  /* 2026-12-01：1440 内容宽实测 1184，旧默认合计 1366 → 末两列被推出视口（截图实报
-     「最近验证」整列不可见）。按内容密度重排到 1116：连接名 200（双行身份仍在），
-     五段链路 160（5×24 圆点 + 4×6 间距），其余列按 84–132 收敛。 */
-  /* 2026-12-01：连通列 120 装不下「未验证 · POLICY_BLOCKED」（实测两行挤高整行 22px）；
-     扩到 168 保住单行。合计 1164 仍在 1440 内容宽 1184 之内，末两列不被推出视口。 */
-  name: 180, stages: 140, lifecycle: 84, triage: 96, parse: 116, connectivity: 168, scan: 96, resource: 72, verifiedAt: 132, actions: 112,
-};
-const PIPELINE_SORT_KIND: Record<string, SortKind> = {
-  name: 'text', lifecycle: 'text', triage: 'text', parse: 'text', resource: 'number', verifiedAt: 'time',
+  /* 2026-12-08：1280 档关闭等比挤压，按每列完整展示徽标/时间/五段圆点定宽（合计 1314）；
+     1280 档表内平滑横滚零截字，1440+ 档启用 fitToContainer 贴合容器。 */
+  name: 210, stages: 152, lifecycle: 86, triage: 98, parse: 126, connectivity: 184, scan: 96, resource: 94, verifiedAt: 152, actions: 116,
 };
 const lifecycleTone = (state: string): SemanticTagTone => (
   state === 'offline' ? 'error' : state === 'degraded' ? 'warning' : state === 'unreachable' ? 'warning' : state === 'ok' ? 'success' : 'neutral'
@@ -113,29 +110,14 @@ const PipelinePage: React.FC = () => {
   const [attributions, setAttributions] = useState<TriageKey[]>([]);
   const [userList, setUserList] = useState<UserListKey | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  /* 列表语言统一（2026-11-27）：受控三态排序 + 列宽记忆（可见手柄/右侧让位/键盘）+ 统一分页/空态。 */
-  const [sortState, setSortState] = useState<{ key: string; order: 'ascend' | 'descend' } | null>(null);
+  /* 列表语言统一（2026-12-07）：三态本地排序、本地分页、列宽记忆与表内查找全由 ConsoleTable 托管。 */
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
-  /* 2026-12-02：只宽档做等比收缩（≥1200 视口）。1024 档容器装不下声明宽时，
-     继续收缩会把表头压成「聚合解…/最近验…」不可读——窄档保留可读列宽、表内横滚，
-     这才是数据密集表的正确让位方式（与连接表同判例）。 */
-  const fitColumnWidths = useMediaQuery('(min-width: 1200px)');
-  /* 2026-12-01 收编：主表迁到统一表格引擎，列宽记忆/让位/键盘/表内查找由引擎托管。
-     2026-12-02：撤掉 widthsFromColumns——它让引擎跳过 widthOf 注入，fitToContainer/
-     列宽偏好都落不到列上（645 宽实测仍渲染 1204px 表宽）。注册表仍是默认宽来源，
-     偏好与等比收缩由引擎统一接管。 */
-  const colWidthOf = useCallback(
-    (key: string) => PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120,
-    [],
-  );
-  const sortPropsOf = (key: string, label: string) => consoleSortColumnProps({
-    kind: PIPELINE_SORT_KIND[key] ?? 'text',
-    current: sortState?.key === key
-      ? (sortState.order === 'ascend' ? 'asc' : 'desc')
-      : null,
-    label,
-  });
+  const { collapsed: overviewCollapsed, toggle: toggleOverview } =
+    useChromeCollapse('infra.pipeline.overviewCollapsed.v1');
+  /* 2026-12-08：仅 ≥1440 宽视口启用容器等比收口；1280 档十列强行等比收缩会把徽标/日期/表头
+     压成「未.../METADA.../2026/12/08 0...」不可读——1280 及以下保留完整列宽 + 表内平滑横滚。 */
+  const fitColumnWidths = useMediaQuery('(min-width: 1440px)');
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
@@ -194,6 +176,29 @@ const PipelinePage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [autoRefresh, canView, load]);
 
+  const sseRefreshTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (sseRefreshTimerRef.current !== null) {
+      window.clearTimeout(sseRefreshTimerRef.current);
+      sseRefreshTimerRef.current = null;
+    }
+  }, []);
+  const sseStream = useInfraStatusStream({
+    enabled: hasToken && !sessionExpired && canView,
+    onEvent: (event) => {
+      if (!isConnectionRefreshSignal(event) && !isCatalogRefreshSignal(event)) {
+        return;
+      }
+      if (sseRefreshTimerRef.current !== null) {
+        window.clearTimeout(sseRefreshTimerRef.current);
+      }
+      sseRefreshTimerRef.current = window.setTimeout(() => {
+        sseRefreshTimerRef.current = null;
+        void load();
+      }, 600);
+    },
+  });
+
   const summary = useMemo(() => summarizeStages(rows), [rows]);
   const envOptions = useMemo(() => [...new Set(rows.map((r) => r.env).filter(Boolean))].sort(), [rows]);
   const productOptions = useMemo(() => [...new Set(rows.map((r) => r.product).filter(Boolean))].sort(), [rows]);
@@ -204,10 +209,6 @@ const PipelinePage: React.FC = () => {
   useEffect(() => {
     setPage(1);
   }, [keyword, envFilter, productFilter, onlyGaps, stageFilter, attributions, includeOffline, userList]);
-  const paged = useMemo(
-    () => filtered.slice((page - 1) * pageSize, page * pageSize),
-    [filtered, page, pageSize],
-  );
   const gapTotal = useMemo(
     () => rows.filter((r) => STAGE_ORDER.some(({ key }) => {
       const s = r.stages[key].status;
@@ -241,14 +242,14 @@ const PipelinePage: React.FC = () => {
   };
   const activeFilterCount = envFilter.length + productFilter.length + (keyword.trim() ? 1 : 0) + (onlyGaps ? 1 : 0) + (stageFilter ? 1 : 0) + (attributions.length ? 1 : 0) + (userList ? 1 : 0);
 
-  const columns = [
+  const columns: ConsoleTableColumn<PipelineRow>[] = [
     {
       title: '连接',
       dataIndex: 'name',
       key: 'name',
-      width: colWidthOf('name'),
-      ...sortPropsOf('name', '连接'),
-      sorter: (a: PipelineRow, b: PipelineRow) => String(a.name).localeCompare(String(b.name)),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.name,
+      sortKind: 'text',
+      sortValue: (row) => row.name,
       render: (_: unknown, row: PipelineRow) => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span style={{ fontFamily: 'var(--qh-mono, monospace)', fontSize: 12 }}>{row.name}</span>
@@ -259,9 +260,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '五段链路',
       key: 'stages',
-      width: colWidthOf('stages'),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.stages,
       render: (_: unknown, row: PipelineRow) => (
-        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }} aria-label="五段链路状态">
+        <span style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }} aria-label="五段链路状态">
           {STAGE_ORDER.map(({ key, label }) => {
             const v = row.stages[key];
             return (
@@ -296,9 +297,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '链路状态',
       key: 'lifecycle',
-      width: colWidthOf('lifecycle'),
-      ...sortPropsOf('lifecycle', '链路状态'),
-      sorter: (a: PipelineRow, b: PipelineRow) => String(a.lifecycle.label).localeCompare(String(b.lifecycle.label)),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.lifecycle,
+      sortKind: 'status',
+      sortValue: (row) => row.lifecycle.label,
       render: (_: unknown, row: PipelineRow) => {
         const lc = row.lifecycle;
         return (
@@ -311,9 +312,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '归因',
       key: 'triage',
-      width: colWidthOf('triage'),
-      ...sortPropsOf('triage', '归因'),
-      sorter: (a: PipelineRow, b: PipelineRow) => a.triage.label.localeCompare(b.triage.label),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.triage,
+      sortKind: 'status',
+      sortValue: (row) => row.triage.label,
       render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.triage.detail}>
           <SemanticTag tone={triageTone(row.triage.key)}>{row.triage.label}</SemanticTag>
@@ -323,9 +324,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '聚合解析',
       key: 'parse',
-      width: colWidthOf('parse'),
-      ...sortPropsOf('parse', '聚合解析'),
-      sorter: (a: PipelineRow, b: PipelineRow) => String(a.parseStatus || '').localeCompare(String(b.parseStatus || '')),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.parse,
+      sortKind: 'status',
+      sortValue: (row) => row.parseStatus || '',
       render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.stages.config.detail}>
           <SemanticTag tone={stageTone(row.stages.config.status)} className="pipeline-parse-tag">
@@ -338,10 +339,10 @@ const PipelinePage: React.FC = () => {
       title: '连通',
       dataIndex: 'connectivityStatus',
       key: 'connectivity',
-      width: colWidthOf('connectivity'),
-      ...sortPropsOf('connectivity', '连通'),
-      sorter: (a: PipelineRow, b: PipelineRow) => String(a.stages.connect.label).localeCompare(String(b.stages.connect.label)),
-      render: (value: string, row: PipelineRow) => (
+      width: PIPELINE_COL_DEFAULT_WIDTHS.connectivity,
+      sortKind: 'status',
+      sortValue: (row) => row.stages.connect.label,
+      render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.stages.connect.detail}>
           <span className="pipeline-connectivity-cell" style={{ color: STATUS_COLOR[row.stages.connect.status], fontSize: 12 }}>
             {row.stages.connect.label}{row.reasonCode ? ` · ${row.reasonCode}` : ''}
@@ -352,7 +353,7 @@ const PipelinePage: React.FC = () => {
     {
       title: '扫描',
       key: 'scan',
-      width: colWidthOf('scan'),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.scan,
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ fontSize: 12, color: row.scan ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.stages.resource.label}
@@ -366,10 +367,10 @@ const PipelinePage: React.FC = () => {
     {
       title: '归属资源',
       key: 'resource',
-      width: colWidthOf('resource'),
-      ...sortPropsOf('resource', '归属资源'),
-      sorter: (a: PipelineRow, b: PipelineRow) => (a.resourceCount ?? -1) - (b.resourceCount ?? -1),
-      align: 'right' as const,
+      width: PIPELINE_COL_DEFAULT_WIDTHS.resource,
+      sortKind: 'number',
+      sortValue: (row) => row.resourceCount ?? -1,
+      align: 'right',
       render: (_: unknown, row: PipelineRow) => (
         <Tooltip title={row.stages.resource.detail}>
           <span style={{ fontVariantNumeric: 'tabular-nums', color: STATUS_COLOR[row.stages.resource.status] }}>
@@ -381,11 +382,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '最近验证',
       key: 'verifiedAt',
-      width: colWidthOf('verifiedAt'),
-      ...sortPropsOf('verifiedAt', '最近验证'),
-      sorter: (a: PipelineRow, b: PipelineRow) => (
-        (a.lastVerifiedAt ? Date.parse(a.lastVerifiedAt) : 0) - (b.lastVerifiedAt ? Date.parse(b.lastVerifiedAt) : 0)
-      ),
+      width: PIPELINE_COL_DEFAULT_WIDTHS.verifiedAt,
+      sortKind: 'time',
+      sortValue: (row) => (row.lastVerifiedAt ? (Date.parse(row.lastVerifiedAt) || 0) : 0),
       render: (_: unknown, row: PipelineRow) => (
         <span style={{ fontSize: 12, color: row.lastVerifiedAt ? 'var(--qh-text)' : 'var(--qh-text-tertiary)' }}>
           {row.lastVerifiedAt ? formatDateTime(row.lastVerifiedAt) : '未验证'}
@@ -395,7 +394,9 @@ const PipelinePage: React.FC = () => {
     {
       title: '动作',
       key: 'actions',
-      width: 120,
+      width: PIPELINE_COL_DEFAULT_WIDTHS.actions,
+      resizable: false,
+      searchable: false,
       render: (_: unknown, row: PipelineRow) => {
         // 2026-11-28：扫描失败/持续失败的行，处置入口应直达**该来源**，而不是把用户
         // 丢回连接中心自己找。sourceId 来自来源目录（scan 上下文已有）。
@@ -429,6 +430,21 @@ const PipelinePage: React.FC = () => {
       <PageMasthead
         title="接入链路"
         subtitle="实例 → 命名空间 → 连接（聚合）→ 连通 → 资源；每 60 秒自动刷新"
+        titleExtras={(
+          <>
+            <LiveTelemetryPill stream={sseStream} />
+            <Button
+              type="text"
+              size="small"
+              className="infra-chrome-toggle"
+              onClick={toggleOverview}
+              aria-expanded={!overviewCollapsed}
+              title={overviewCollapsed ? '展开概览（五段链路漏斗）' : '收起概览，给接入链路表让出高度'}
+            >
+              {overviewCollapsed ? '展开概览' : '收起概览'}
+            </Button>
+          </>
+        )}
         aside={(
           <>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -443,53 +459,62 @@ const PipelinePage: React.FC = () => {
       />
       <PageFamilyTabs active="pipeline" />
 
-      {loadError ? <Alert type="error" showIcon style={{ marginTop: 8 }} message="加载失败" description={loadError} /> : null}
+      {loadError ? (
+        <LoadFailureAlert
+          style={{ marginTop: 8 }}
+          title="加载失败"
+          description={loadError}
+          onRetry={() => { void load(); }}
+        />
+      ) : null}
 
-      {/* 五段漏斗：每格显示 已解析/告警/失败/未知 计数，点击下钻 */}
-      <section className="pipeline-funnel" aria-label="五段链路漏斗" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 8, flex: '0 0 auto' }}>
-        {summary.map((stage) => {
-          const active = stageFilter === stage.key;
-          const fixed = stage.ok + stage.warn + stage.fail;
-          return (
-            <button
-              key={stage.key}
-              type="button"
-              onClick={() => setStageFilter(active ? null : stage.key)}
-              aria-pressed={active}
-              title={stage.total
-                ? `${stage.label}：${stage.ok}/${stage.total} 适用连接正常${stage.na ? `；${stage.na} 条不适用（不计入分母）` : ''}`
-                : `${stage.label}：当前连接类型均不适用（不计入分母）`}
-              style={{
-                textAlign: 'left', cursor: 'pointer', padding: '8px 10px',
-                border: `1px solid ${active ? 'var(--qh-primary)' : 'var(--qh-border)'}`,
-                borderRadius: 8, background: active ? 'var(--qh-primary-bg, rgba(53,116,240,0.08))' : 'var(--qh-panel-bg)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                <span style={{ fontSize: 12, color: 'var(--qh-text-secondary)' }}>{stage.label}</span>
-                <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                  <strong>{stage.ok}</strong><span style={{ color: 'var(--qh-text-tertiary)' }}>/{stage.total}</span>
-                </span>
-              </div>
-              <div aria-hidden="true" style={{ height: 4, borderRadius: 2, background: 'var(--qh-border)', margin: '6px 0', overflow: 'hidden', display: 'flex' }}>
-                <i style={{ width: `${stage.total ? (stage.ok / stage.total) * 100 : 0}%`, background: 'var(--qh-success)' }} />
-                <i style={{ width: `${stage.total ? (stage.warn / stage.total) * 100 : 0}%`, background: 'var(--qh-warning)' }} />
-                <i style={{ width: `${stage.total ? (stage.fail / stage.total) * 100 : 0}%`, background: 'var(--qh-error)' }} />
-              </div>
-              <div style={{ display: 'flex', gap: 8, fontSize: 11, color: 'var(--qh-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-                {stage.warn ? <span style={{ color: 'var(--qh-warning)' }}>告警 {stage.warn}</span> : null}
-                {stage.fail ? <span style={{ color: 'var(--qh-error)' }}>失败 {stage.fail}</span> : null}
-                {stage.unknown ? <span>未知 {stage.unknown}</span> : null}
-                {stage.na ? <span title="产品/环境对该环节不适用，不计入分母">不适用 {stage.na}</span> : null}
-                {!fixed && !stage.unknown && !stage.na ? <span>无数据</span> : null}
-              </div>
-            </button>
-          );
-        })}
-      </section>
+      {/* 五段漏斗：每格显示 已解析/告警/失败/未知 计数，点击下钻；支持随概览一键收起 */}
+      {overviewCollapsed ? null : (
+        <section className="pipeline-funnel" aria-label="五段链路漏斗" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 6, marginTop: 6, flex: '0 0 auto' }}>
+          {summary.map((stage) => {
+            const active = stageFilter === stage.key;
+            const fixed = stage.ok + stage.warn + stage.fail;
+            return (
+              <button
+                key={stage.key}
+                type="button"
+                onClick={() => setStageFilter(active ? null : stage.key)}
+                aria-pressed={active}
+                title={stage.total
+                  ? `${stage.label}：${stage.ok}/${stage.total} 适用连接正常${stage.na ? `；${stage.na} 条不适用（不计入分母）` : ''}`
+                  : `${stage.label}：当前连接类型均不适用（不计入分母）`}
+                style={{
+                  textAlign: 'left', cursor: 'pointer', padding: '6px 10px',
+                  border: `1px solid ${active ? 'var(--qh-primary)' : 'var(--qh-border)'}`,
+                  borderRadius: 8, background: active ? 'var(--qh-primary-bg, rgba(53,116,240,0.08))' : 'var(--qh-panel-bg)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontSize: 12, color: 'var(--qh-text-secondary)' }}>{stage.label}</span>
+                  <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                    <strong>{stage.ok}</strong><span style={{ color: 'var(--qh-text-tertiary)' }}>/{stage.total}</span>
+                  </span>
+                </div>
+                <div aria-hidden="true" style={{ height: 4, borderRadius: 2, background: 'var(--qh-border)', margin: '4px 0', overflow: 'hidden', display: 'flex' }}>
+                  <i style={{ width: `${stage.total ? (stage.ok / stage.total) * 100 : 0}%`, background: 'var(--qh-success)' }} />
+                  <i style={{ width: `${stage.total ? (stage.warn / stage.total) * 100 : 0}%`, background: 'var(--qh-warning)' }} />
+                  <i style={{ width: `${stage.total ? (stage.fail / stage.total) * 100 : 0}%`, background: 'var(--qh-error)' }} />
+                </div>
+                <div style={{ display: 'flex', gap: 8, fontSize: 11, color: 'var(--qh-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                  {stage.warn ? <span style={{ color: 'var(--qh-warning)' }}>告警 {stage.warn}</span> : null}
+                  {stage.fail ? <span style={{ color: 'var(--qh-error)' }}>失败 {stage.fail}</span> : null}
+                  {stage.unknown ? <span>未知 {stage.unknown}</span> : null}
+                  {stage.na ? <span title="产品/环境对该环节不适用，不计入分母">不适用 {stage.na}</span> : null}
+                  {!fixed && !stage.unknown && !stage.na ? <span>无数据</span> : null}
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      )}
 
-      <div className="pipeline-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10, flex: '0 0 auto' }}>
-        <InlineSearch width={260} ariaLabel="按连接名 / 实例 / 命名空间筛选接入链路" placeholder="连接名 / 实例 / 命名空间" value={keyword} onChange={setKeyword} />
+      <div className="pipeline-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 6, flex: '0 0 auto' }}>
+        <SearchInput width={260} marginBottom={0} ariaLabel="按连接名 / 实例 / 命名空间筛选接入链路" placeholder="连接名 / 实例 / 命名空间" value={keyword} onChange={setKeyword} />
         <Select mode="multiple" allowClear placeholder="环境" style={{ minWidth: 140 }} value={envFilter} onChange={setEnvFilter} options={envOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select mode="multiple" allowClear placeholder="产品" style={{ minWidth: 180 }} value={productFilter} onChange={setProductFilter} options={productOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select
@@ -523,9 +548,9 @@ const PipelinePage: React.FC = () => {
           <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
         </label>
         {stageFilter ? (
-          <Tag closable onClose={() => setStageFilter(null)}>
+          <SemanticTag tone="info" closable onClose={() => setStageFilter(null)}>
             下钻：{STAGE_ORDER.find((s) => s.key === stageFilter)?.label}
-          </Tag>
+          </SemanticTag>
         ) : null}
         {activeFilterCount > 0 ? <ResetFiltersButton variant="quiet" onClick={resetFilters} /> : null}
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--qh-text-tertiary)' }}>
@@ -534,14 +559,13 @@ const PipelinePage: React.FC = () => {
       </div>
 
       <div className="infra-list-region" style={{ marginTop: 8 }}>
-        <ConsoleTableSurface<PipelineRow>
+        <ConsoleTable<PipelineRow>
           tableId="pipeline"
           className="infrastructure-table"
-          size="small"
           rowKey="id"
           loading={loading}
           storageKey="infra.pipeline.colWidths.v1"
-          defaultWidthOf={(key) => PIPELINE_COL_DEFAULT_WIDTHS[key] ?? 120}
+          search="hotkey"
           /* 2026-12-02：「五段链路」列只有 render、没有 dataIndex，列取值器取不到它的状态；
              表内查找若只靠列值，就只能匹配连接名（快速定位在排障场景恰好最需要看段状态）。
              显式给出全行文本口径：连接 + 环境/产品/实例/命名空间 + 各段状态与原因。 */
@@ -551,25 +575,18 @@ const PipelinePage: React.FC = () => {
             row.reasonCode ?? '',
           ].join(' ')}
           columns={columns}
-          data={paged}
-          /* 2026-12-02 收编：分页条并入引擎（此前在本组件外自渲染 ConsolePager，
-             与配置中心/连接表形成两套接入方式）。className 保留 .infra-list-pager
-             的粘底/分隔线样式，visibility=always 维持本页「始终给出总数与翻页」的旧行为。 */
+          data={filtered}
+          /* 2026-12-07：全量排序 + 本地分页由 ConsoleTable 统一托管；visibility=always 维持「始终给出总数与翻页」。 */
           pagination={{
-            total: filtered.length,
             page,
             pageSize,
             visibility: 'always',
+            showSizeChanger: true,
             className: 'infra-list-pager',
             onChange: (nextPage, nextSize) => {
               setPage(nextPage);
               setPageSize(nextSize);
             },
-          }}
-          onChange={(_pagination, _filters, sorter) => {
-            const single = Array.isArray(sorter) ? sorter[0] : sorter;
-            const order = single?.order;
-            setSortState(order ? { key: String(single.columnKey ?? ''), order } : null);
           }}
           /* 2026-12-01：max-content 会让「链路状态/聚合解析/连通」按内容最小宽反推，
              十列合计 1260 > 容器 1184，末两列被推出视口（截图实报）。改固定布局：
@@ -578,21 +595,24 @@ const PipelinePage: React.FC = () => {
              17px 的横向滚动条（截图实拍）。交回引擎 fitToContainer：按容器等比收缩
              （注册表仍是比例基数），用户手动调过列宽则让位偏好、允许横滚。 */
           tableLayout="fixed"
+          scroll={{ x: 'max-content' }}
           fitToContainer={fitColumnWidths}
           minWidthOf={(key) => (
-            key === 'connectivity' ? 158
-              : key === 'name' ? 150
-                : key === 'actions' ? 128
-                  : key === 'resource' ? 72
-                    : undefined
+            key === 'connectivity' ? 164
+              : key === 'stages' ? 146
+                : key === 'verifiedAt' ? 142
+                  : key === 'parse' ? 116
+                    : key === 'actions' ? 110
+                      : key === 'resource' ? 86
+                        : key === 'lifecycle' ? 80
+                          : key === 'triage' ? 90
+                            : undefined
           )}
-          locale={{
-            emptyText: (
-              <EmptyState description="没有匹配当前筛选的接入链路">
-                <ResetFiltersButton size="small" onClick={resetFilters} />
-              </EmptyState>
-            ),
-          }}
+          emptyText={(
+            <EmptyState description="没有匹配当前筛选的接入链路">
+              <ResetFiltersButton size="small" onClick={resetFilters} />
+            </EmptyState>
+          )}
         />
       </div>
 

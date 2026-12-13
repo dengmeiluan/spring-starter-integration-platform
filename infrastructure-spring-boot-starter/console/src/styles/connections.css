@@ -15,6 +15,10 @@
   min-width: 0;
 }
 
+.infrastructure-connections-page.page-panel.is-instances-view {
+  overflow-y: hidden;
+}
+
 /* 1.0.18：连接中心表格区 flex 链——表体 flex:1 自适应，分页器自然占位（替代删掉的 JS 量高）。
    2.0.53：无作用域的旧 `.connection-table-region` 块（flex:1 0 240px + overflow:clip）并入——
    其 flex 恒打不过本规则，唯一生效的 overflow:clip 是防表格把面板撑破的关键，一并收编 */
@@ -30,15 +34,6 @@
   overflow: clip;
   /* 2.0.19：回到顶部悬浮钮的定位锚（absolute 右下角） */
   position: relative;
-}
-
-/* 2.0.19 交互：行点击即开详情——行体指针态（按钮/复选框区域自有指针语义）。
-   ⚠ 第六十八轮（2026-09-08 卡顿根治）：此处曾有 66 轮加的「视口外行跳过渲染」类
-   优化属性，无头 6×CPU 实测为滚动卡顿真凶——滚动时每帧对进入视口的行做主线程
-   渲染（p95 410ms/longtask 9.7s；移除后 p95 10ms/longtask 0，909 td 静态表的原生
-   滚动本就是合成器直驱，零 JS 参与）。禁止以任何形态回加（契约测试有锁）。 */
-.infrastructure-connections-page .connection-table-region .ant-table-tbody > tr {
-  cursor: pointer;
 }
 
 /* 回到顶部悬浮钮：表区右下角、独立分页器上方（分页器高 ~46px + 间距），
@@ -67,49 +62,6 @@
   background: var(--qh-card-bg-hover);
 }
 
-.infrastructure-connections-page .connection-table-region .infrastructure-table.ant-table-wrapper,
-.infrastructure-connections-page .connection-table-region .ant-spin,
-/* 2026-12-02：统一表格引擎在 region 与 .ant-table 之间加了一层 div.console-table
-   （data-console-table 锚 + 表内查找条 + 分页器）。它与 antd 各层同样必须参与
-   flex 收缩链，否则表高 1558 撑破 611 的 region，分页器被挤出视口（实测 1831）。 */
-.infrastructure-connections-page .connection-table-region .console-table,
-.infrastructure-connections-page .connection-table-region .ant-spin-nested-loading,
-.infrastructure-connections-page .connection-table-region .ant-spin-container,
-.infrastructure-connections-page .connection-table-region .ant-table,
-.infrastructure-connections-page .connection-table-region .ant-table-container {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  /* overflow:hidden 是 flex 压缩的另一半：没有它内容 min-content 会把容器撑爆
-     （spin 被 20 行内容撑到 1011px、分页器挤出视口的实测根因）；滚动只发生在 content 层；
-     ant-spin 层不可漏（antd v6 Spin 根类是 .ant-spin——display:block flex:0 1 auto 会
-     被 20 行内容撑到 1011px、分页器挤出视口的实测断链点） */
-  min-height: 0;
-  overflow: hidden;
-}
-
-.infrastructure-connections-page .connection-table-region .ant-table-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  /* 2.0.17：rc-table 在仅传 scroll.x（无 y）时给 content 打内联 overflow-y:hidden——
-     内联样式压过本规则的 overflow:auto，垂直滚动被杀、50 行内容在 240px 盒子里被
-     静默裁掉（显示不全且无法滚动的根因）。!important 压回内联，纵向滚动回归
-     content 层（配合下方 sticky 表头），横向滚动仍由 rc-table 内联 overflowX:auto 承担。 */
-  overflow-y: auto !important;
-}
-
-/* ⚠ 2026-11-16 修复：表格横向多出「一个滚动条宽」的溢出。
-   rc-table 给 <table> 打 `min-width:100%`，其百分比基数是**含滚动条的内容盒**
-   （1600 视口 1452），而 clientWidth 只有 1437 —— 表格因此永远比可视区宽 15px，
-   横滚动条常显却只能滚它自己那 15px，末列右缘被裁。
-   填充基准已在 ConnectionsPage 改为 content.clientWidth（见该处注释），
-   这里把 min-width 压回 0，使「列宽合计 == clientWidth」真正生效。
-   只作用于连接页表格区；资源中心无固定列宽 + min-width:100% 的组合，不受影响。 */
-.infrastructure-connections-page .connection-table-region .ant-table-content > table {
-  min-width: 0 !important;
-}
-
 /* 68 轮：窗口占位行（撑滚动条高度）不承载任何交互语义。
    overflow-anchor:none 把占位行排除出滚动锚定候选——占位行高度随窗口滑移变化，
    若它当选锚节点，锚定会朝错误方向大幅调整（69 轮用户实证：拖滚动条「自动滚到
@@ -121,42 +73,6 @@
 .connection-table-region .infra-window-spacer > td {
   background: transparent !important;
   overflow-anchor: none;
-}
-
-/* 表头 sticky：scroll.y 删除后表头不再由 antd 分离固定，sticky 保持滚动时列语义可见 */
-.infrastructure-connections-page .connection-table-region .ant-table-thead > tr > th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  /* ⚠ !important 不是偷懒：polish.css 有一条全局
-     `.ant-table-wrapper .ant-table .ant-table-thead > tr > th { background: transparent }`
-     （特异性同为 0,3,2 但更靠后），会把这里的底色压成透明。
-     表头是 sticky——**透明 = 滚动时下面滚过的数据行从表头文字里透出来**，
-     视觉上就是「表头没冻住 / 行压表头」（宿主实况截图痛点，2026-11-16 定案）。
-     粘性表头的底色是正确性要求，不是装饰，所以压 !important；
-     深色模式由 --qh-table-fixed-bg 令牌跟随，无需第二套值。 */
-  background-color: var(--qh-table-fixed-bg) !important;
-  /* 2.0.53：sticky 表头滚动时与数据的分隔——antd 默认 1px #f0f0f0 在滚动中不可见，
-     表头「粘」在数据上（zcode 浏览器实测）。用令牌边框加强分隔。 */
-  border-bottom: 1px solid var(--qh-border);
-}
-/* 2.0.53：排序激活列头要可见。2026-12-03：整格主色底收编为 wechat-flat 的标题胶囊，
-   此处只留标题主色加粗（两处同一交互只留一套语言）。 */
-.infrastructure-connections-page .connection-table-region .ant-table-thead > tr > th.ant-table-column-sort .ant-table-column-title {
-  color: var(--qh-primary);
-  font-weight: 600;
-}
-.infrastructure-connections-page .connection-table-region .ant-table-thead .ant-table-column-sorter-down.active,
-.infrastructure-connections-page .connection-table-region .ant-table-thead .ant-table-column-sorter-up.active {
-  font-size: var(--infra-font-size-muted);
-}
-/* 2.0.53：antd6 fixed 列 z-index=calc(var(--z-offset-reverse)+2)≈列数+2 > 表头的 3，
-   表体纵滚时 fixed td 会整格盖住 sticky 表头（实测「连接名」列头被首行数据覆盖）。
-   特异性 (0,4,2) 压过 antd 的 .ant-table-cell-fix，统一压回表头之下；fixed 列间无
-   横向互叠，压到 2 不影响左右吸附。 */
-.infrastructure-connections-page .connection-table-region
-  .infrastructure-table.ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix {
-  z-index: 2;
 }
 
 /* ===== W3 服务端分页：密度自控 / 独立分页器 / 首载骨架 / 列设置 ===== */
@@ -271,6 +187,8 @@
   min-width: 0;
 }
 
+.infra-filter-chip-row > .infra-connection-health-band { flex: 1 0 100%; margin-left: 0; padding: 4px 0; border-left: 0; max-width: 100%; }
+
 /* 跨页跳转来源条：标识「来自哪个资源」，提供返回来源页入口。 */
 .infra-connection-from-banner {
   flex: 0 0 auto;
@@ -372,11 +290,13 @@
   /* 波15 W-B4：高度档归一 24px 小控件档（同带 pending/resource-lookup 两钮同批对齐） */
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 24px;
   padding: 0 10px;
   color: var(--qh-text);
   font-size: var(--infra-font-size-group);
   background: var(--qh-card-bg);
+  border: 1px solid var(--qh-border-secondary);
   border-radius: var(--infra-radius-lg);
   cursor: pointer;
 }
@@ -394,30 +314,46 @@
   border-radius: var(--infra-radius-lg);
 }
 
+/* 2026-12-08：验证面板锚定在 ConnectionHealthBand 正下方，定宽 Progress 不挤出操作按钮。 */
 .infra-connection-verify-panel {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin: -4px 0 10px;
-  padding: 12px;
-  border: 1px dashed var(--qh-border);
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
   border-radius: var(--infra-radius-lg);
 }
 
-.infra-connection-verify-panel .ant-progress {
-  flex: 1 1 auto;
-  min-width: 120px;
+.infra-connection-verify-panel .ant-progress.ant-progress {
+  width: 160px;
+  flex: 0 0 160px;
   margin: 0;
 }
 
 .infra-connection-verify-panel > .ant-typography {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 面板动作（含禁用解释的包装 span）不收缩，进度条吸收剩余宽度。 */
+.infra-connection-verify-panel-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 面板动作（含禁用解释的包装 span）不收缩，进度条定宽不挤出按钮。 */
 .infra-connection-verify-panel .connection-quick-action-guard,
+.infra-connection-verify-panel-actions > .ant-btn,
 .infra-connection-verify-panel > .ant-btn {
   flex: 0 0 auto;
 }
@@ -722,7 +658,6 @@
   background: var(--qh-muted-bg);
   border: 1px solid var(--qh-border);
   border-radius: var(--infra-radius-lg);
-  backdrop-filter: blur(8px);
 }
 
 /* 2026-11-20 W3：批量栏收起态——常驻 132px 最小高在收起时归零，只剩一行摘要；
@@ -924,10 +859,6 @@
   min-width: 0;
 }
 
-.connection-preflight-items .ant-table-wrapper {
-  min-width: 0;
-}
-
 .connection-preflight-reasons {
   display: grid;
   gap: 8px;
@@ -962,89 +893,6 @@
 
 .infrastructure-table {
   min-width: 0;
-}
-
-.infrastructure-table .ant-table-selection-column {
-  padding-inline: 12px;
-}
-
-/* 审计#5：small 密度下 checkbox 本体仅 16px——100-1000 条/页批量勾选误触/漏触率高。
-   padding 撑热区+负 margin 抵消布局位移（视觉尺寸与位置不变），表头全选同治 */
-.infrastructure-table .ant-table-selection-column .ant-checkbox-wrapper {
-  padding: 8px;
-  margin: -8px;
-}
-
-.infrastructure-table .ant-table-cell {
-  vertical-align: middle;
-}
-
-.infrastructure-table .ant-table-thead > tr > th {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 行底唯一来源（2026-11-12 收口）：--row-bg 在 tr 上声明一次，滚动格与固定格
-   同读。此前 fixed 常量底 + 分散在 td 上的 hover/异常/勾选覆写互不同步：实测
-   同一条行带被切成「白|灰|白」列块，勾选行的固定格是 7% 品牌色、滚动格却是
-   antd 默认选中蓝。状态优先级由声明顺序决定（hover > 选中 > 异常 > 斑马）。 */
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row { --row-bg: var(--qh-card-bg); }
-/* 扁平语言 v2（2026-11-17）：偶行**不铺斑马**——本表是窗口化渲染
-   （features/windowedTable.ts 只挂可视窗口内的行），DOM 奇偶随滚动起点漂移，
-   `:nth-child(even)` 会让色带随滚动「爬」。行分隔因此交给**密度留白 + 悬停实底**，
-   与资源中心主表同一口径（真正的斑马只用在非窗口化列表：抽屉表、来源目录、MCP 台账）。
-   偶行仍显式声明 --row-bg：斑马在别处可以由容器变量关掉，但这里必须是不透明实底，
-   固定列才不会透出滚动内容。 */
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:nth-child(even) { --row-bg: var(--qh-card-bg); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:hover { --row-bg: var(--qh-row-hover-bg); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 7%, transparent); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected:hover { --row-bg: var(--qh-primary-bg); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.07); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy:hover { --row-bg: rgba(207, 143, 3, 0.12); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected.connection-row-unhealthy { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
-/* R5 表内查找（游标模式）：命中行原地染色，仍走 --row-bg 单一来源（当前命中优先于悬停/勾选）；
-   色值引用引擎令牌 --console-find-hit-*，全站只此一处定义（polish.css）。 */
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: var(--console-find-hit-bg); }
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: var(--console-find-hit-current-bg); }
-[data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
-[data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected:hover { --row-bg: var(--qh-primary-bg); }
-[data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.16); }
-[data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy:hover { --row-bg: rgba(207, 143, 3, 0.24); }
-[data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected.connection-row-unhealthy { --row-bg: color-mix(in srgb, var(--qh-primary) 14%, transparent); }
-
-/* 数据格读行变量（含勾选/展开列）；固定格另有不透明要求，同样读变量兜底 */
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row > td {
-  background-color: var(--row-bg);
-}
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-thead > tr > th.ant-table-cell[class*='ant-table-cell-fix-'],
-.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row > td.ant-table-cell[class*='ant-table-cell-fix-'] {
-  background-color: var(--row-bg, var(--qh-table-fixed-bg)) !important;
-  background-image: none !important;
-}
-
-.infrastructure-table .ant-table-column-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 深色下滚动区与 fixed 列同色：fixed 列用 --qh-table-fixed-bg（#15142a 紫调），滚动区
-   此前透出 antd dark 默认 #141414 纯黑灰，两色并置形成明显分界（实测 computed 取证） */
-[data-theme='dark'] .infrastructure-table .ant-table {
-  background-color: var(--qh-table-fixed-bg);
-}
-
-/*
- * rc-table's aria-hidden measure row still renders a real select-all checkbox. It is 0px
- * tall so a mouse can never reach it, yet Tab lands on it and one keypress bulk-selects
- * the page straight into the export flow, with a focus ring nobody can see.
- * visibility:hidden takes the whole row out of the tab order while keeping its layout box,
- * which is all rc-table needs to measure the column widths.
- */
-.infrastructure-connections-page .ant-table-measure-row {
-  visibility: hidden;
 }
 
 .connection-empty-state {
@@ -1194,7 +1042,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0;
+  gap: 4px;
   width: 100%;
   min-width: 0;
 }
@@ -1202,9 +1050,9 @@
 .connection-quick-actions .ant-btn,
 .connection-quick-actions .connection-quick-action-guard,
 .connection-quick-actions .connection-quick-action-hint {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
   padding: 0;
 }
 
@@ -1212,11 +1060,11 @@
    reason a focusable target so it is reachable without a mouse. */
 .connection-quick-action-hint {
   display: inline-flex;
-  flex: 0 0 28px;
+  flex: 0 0 26px;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--infra-radius-lg);
   color: var(--qh-info);
   cursor: help;
@@ -1271,7 +1119,7 @@
 /* 2026-11-29：string 键取值展示（测试域 key-value 查询）。等宽 + 限高内滚——
    长 value 不得把抽屉撑开或挤出可视区；值本身已由服务端截断/打码。
    样式只走既有令牌（--qh-mono / --qh-bg-code / --infra-radius-md /
-   --infra-type-*/ ），不新增 CSS 变量、不写裸圆角与裸字号。 */
+   --infra-type-* 等），不新增 CSS 变量、不写裸圆角与裸字号。 */
 .infra-redis-value {
   margin: 0;
   max-height: 220px;
@@ -1348,13 +1196,6 @@
   }
 }
 
-
-
-/* Plan2-B3 异常就地显形：异常行留在原位，左侧 3px 色带；行底由 --row-bg 统一
-   供给（见表格区开头），勾选/异常/悬停不再各写一套 td 背景。 */
-.infrastructure-connections-page .ant-table-tbody > tr.connection-row-unhealthy > td:first-child {
-  box-shadow: inset 3px 0 0 var(--qh-warning);
-}
 .connection-health-cell {
   display: flex;
   align-items: center;
@@ -1380,8 +1221,6 @@
   font-weight: 400;
 }
 .connection-row-quiet-action { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
-.ant-table-row:hover .connection-row-quiet-action,
-.ant-table-row:focus-within .connection-row-quiet-action { opacity: 1; }
 /* 触屏无 hover：显形控件退化为常显（与抽屉复制钮兜底同款） */
 @media (hover: none) {
   .connection-row-quiet-action,
@@ -1710,9 +1549,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
 /* 行 hover 快捷动作：名称右侧浮现「复制连接名」，绝对定位不改行高/列宽 */
 .connection-name-cell { position: relative; padding-right: 24px; }
 .connection-name-hover-actions { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--qh-card-bg); transition: opacity 120ms var(--infra-ease-feedback, ease-out); }
-.ant-table-row:hover .connection-name-hover-actions,
-.ant-table-row:focus-within .connection-name-hover-actions,
-.connection-name-hover-actions:focus-visible { opacity: 1; }
 @media (hover: none) { .connection-name-hover-actions { display: none; } }
 
 /* 2026-09-02 空表格不占主视觉：0 行时区域封顶（Empty 卡成为主视觉），
@@ -1721,9 +1557,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
   flex: 0 0 auto;
   max-height: 420px;
   overflow: auto;
-}
-.connection-table-region.is-empty .ant-table-body {
-  max-height: 300px;
 }
 
 /* 2026-09-03 密度优化：全部控件自然靠左紧凑排列（margin-left:auto 的大留白
@@ -1738,7 +1571,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
   background: transparent;
 }
 
-/* 2026-09-02 主次重整+修正：KPI 五卡移入标题行右侧空白（独立 48px 行删除），
 /* 2026-11-13 坐标台：chips 行内的「窄版 KPI + 健康带」覆盖规则全部退役——读数已搬进
    .infra-readout-band（polish.css 单点定义量级），这里只保留键盘焦点环。 */
 /* 审计#3：KPI 卡与健康计数位键盘可达后的焦点环（同 .infra-column-title 范式） */
@@ -1750,17 +1582,7 @@ html[data-theme='dark'] .infra-saved-view-menu {
   border-radius: var(--infra-radius-lg);
 }
 
-
-/* 2026-09-03 批量条/任务结果横幅进场动画：勾选首行/任务完成不再硬推表格，
-   fade+上移 12px 进场（复用既有 feedback token；reduced-motion 全站豁免覆盖） */
-@keyframes infra-band-in {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: none; }
-}
-.connection-batch-bar,
-.connection-job-outcome {
-  animation: infra-band-in var(--infra-duration-feedback, 200ms) var(--infra-ease-feedback, ease-out);
-}
+/* 2026-12-07：移除批量条/任务结果横幅的 translateY(12px) 弹跳进场动画，避免勾选/切换抖动 */
 
 /* ===== 2026-09-03 审计轮：响应式与对比度 ===== */
 
@@ -1835,30 +1657,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
 /* 同族：UNKNOWN 弱化徽标 12px tertiary 亮色≈3.4:1——升 secondary 档 */
 [data-theme='light'] .connection-health-quiet-tag {
   color: var(--qh-text-secondary);
-}
-
-/* 第三十二轮（2026-09-06）：列宽拖拽记忆——表头右缘热区视觉（col-resize 光标+
-   竖条 affordance）；热区判定与宽度写入在页面 onHeaderCell（startColumnResize）。
-   二百四十六批：不得设 position:relative——会压过 antd 冻结列的 sticky 规则
-   （冻结失效、横滚割裂）；.ant-table-cell 自带 relative 已可锚定手柄。 */
-/* 2026-11-24 用户实报「表格伸缩位置和方向反人类」：本表手柄热区只有 5px 宽、
-   靠透明描边暗示，与其余表（12–14px）不成一档——抓不准也看不出可拖。
-   统一为 14px 命中区 + 2px 常显中线（边框实现，零额外渐变），hover 转品牌色。
-   ⚠ 不要设 position:relative——会压过 antd 冻结列的 sticky。
-   判定阈值仍为右缘 8px，行为不变，只放大可抓面。 */
-.infrastructure-connections-page .ant-table-thead th[data-resizable]::after {
-  content: '';
-  position: absolute;
-  right: -7px;
-  top: 0;
-  height: 100%;
-  width: 14px;
-  cursor: col-resize;
-  border-left: 1px solid var(--qh-border-secondary);
-  background: transparent;
-}
-.infrastructure-connections-page .ant-table-thead th[data-resizable]:hover::after {
-  background: var(--qh-border);
 }
 
 /* 第四十五轮（2026-09-07 可视化轴第四批）：KPI 卡内迷你占比条——与五卡同源
@@ -1990,32 +1788,27 @@ html[data-theme='dark'] .infra-saved-view-menu {
    身份条下的「连接 / 实例」切换 + 去重实例卡片。零新增垂直留白纪律：
    切换条 30px 与工具栏同基线；卡片一行一实例，展开才出现孩子行。 */
 .connection-view-switch {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 0 8px;
-  min-height: 32px;
-}
-.connection-view-switch .connection-view-switch-note {
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-tertiary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 0 auto;
 }
 .connection-instances-panel {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 .connection-instances-bar {
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
   border: 1px solid var(--qh-border);
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
@@ -2025,22 +1818,43 @@ html[data-theme='dark'] .infra-saved-view-menu {
   align-items: baseline;
   gap: 8px;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 .connection-instances-filters {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
   gap: 8px;
-  margin-left: auto;
   min-width: 0;
 }
 .connection-instances-search {
   flex: 0 1 260px;
-  min-width: 160px;
+  min-width: 150px;
+}
+body .infra-console-shell .connection-instances-search .infra-search-box {
+  flex: 1 1 auto;
+  max-width: none;
+  min-width: 0;
+}
+.connection-instances-search .infra-search-box-input {
+  min-width: 0;
+}
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-select-content,
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-input-affix-wrapper {
+  min-height: 24px;
+  height: 24px;
+  padding-block: 0;
+  font-size: var(--infra-font-size-group);
+}
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-input {
+  font-size: var(--infra-font-size-group);
+  line-height: 22px;
 }
 .connection-instances-select {
-  min-width: 110px;
-  max-width: 200px;
+  min-width: 104px;
+  max-width: 180px;
 }
 .connection-instances-error,
 .connection-instances-empty {
@@ -2053,20 +1867,20 @@ html[data-theme='dark'] .infra-saved-view-menu {
   padding: 12px;
   border: 1px dashed var(--qh-border);
 }
-/* 2026-12-01 实例聚合迁入统一表格引擎（[data-console-table='connections|instances']）：
-   旧自绘 grid 外壳（表头/卡片/chevron/action 悬停）已随组件删除——列宽、表头、
-   展开图标、键盘调宽全部由引擎提供。此块只保留单元格内的视觉件：
-   实例名、端点等宽文本、环境标签组、计数右对齐。 */
-.connection-instances-table .ant-table-tbody > tr > td {
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
 .connection-instance-name-cell {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
+}
+.connection-instance-name,
+.connection-instance-endpoint {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .connection-instances-empty-cell {
   color: var(--qh-text-tertiary);
@@ -2134,13 +1948,10 @@ html[data-theme='dark'] .infra-saved-view-menu {
   gap: 4px;
   flex: 0 0 auto;
 }
-.connection-instances-pager {
-  align-self: flex-end;
-}
 
 @media (max-width: 900px) {
   .connection-instances-filters {
-    margin-left: 0;
+    justify-content: flex-start;
     width: 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -2154,9 +1965,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
   }
 }
 @media (max-width: 640px) {
-  .connection-view-switch-note {
-    display: none;
-  }
   .connection-instance-children {
     padding-left: 10px;
   }

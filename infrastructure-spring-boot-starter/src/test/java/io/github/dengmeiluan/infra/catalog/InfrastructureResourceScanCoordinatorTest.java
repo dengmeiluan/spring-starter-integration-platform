@@ -1650,6 +1650,194 @@ class InfrastructureResourceScanCoordinatorTest {
         verify(catalog, times(1)).reconcile(eq(source), any());
     }
 
+    /**
+     * 2026-12-07 生产 OOM：过期批次只在「同源再扫」时惰性移除，轮转扫描下过期大批次
+     * 长期滞留（full GC 后仍 18,877 个资源 ≈400MB）。写入别的来源时必须顺手清掉过期条目。
+     */
+    @Test
+    void expiredReuseEntriesArePurgedWhenAnotherSourceIsCached() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> batchOf(src.getSourceKey(), 5);
+        MutableClock clock = new MutableClock(NOW);
+        InfrastructureResourceScanCoordinator coordinator = budgetedCoordinator(
+                scanner, mock(InfrastructureResourceCatalogService.class), clock, 1800L, 0, 0);
+        InfrastructureSource stale = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "purge-stale");
+        InfrastructureSource fresh = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "purge-fresh");
+
+        coordinator.scanAndReconcile(stale, Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertTrue(coordinator.hasBatchReuseEntry(stale));
+
+        clock.advanceSeconds(1801);
+        coordinator.scanAndReconcile(fresh, Collections.singleton(InfrastructureResourceType.INSTANCE));
+
+        assertFalse(coordinator.hasBatchReuseEntry(stale), "过期条目不得等同源再扫才移除");
+        assertTrue(coordinator.hasBatchReuseEntry(fresh));
+        assertEquals(1, coordinator.batchReuseCacheSize());
+        assertEquals(5L, coordinator.batchReuseCachedResourceCount());
+    }
+
+    /** 2026-12-07：没有任何写入（本轮批次失败不入缓存）时，扫描入口的节流清理也要放掉过期条目。 */
+    @Test
+    void expiredReuseEntriesArePurgedByScanEntrySweepEvenWithoutAnyPut() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> src.getSourceKey().startsWith("sweep-fail")
+                ? InfrastructureScanBatch.failed(InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, NOW)
+                : batchOf(src.getSourceKey(), 3);
+        MutableClock clock = new MutableClock(NOW);
+        InfrastructureResourceScanCoordinator coordinator = budgetedCoordinator(
+                scanner, mock(InfrastructureResourceCatalogService.class), clock, 1800L, 0, 0);
+        InfrastructureSource cachedSource = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "sweep-cached");
+        InfrastructureSource failing = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "sweep-fail");
+
+        coordinator.scanAndReconcile(cachedSource, Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(1, coordinator.batchReuseCacheSize());
+
+        clock.advanceSeconds(1801);
+        InfrastructureScanBatch failed = coordinator.scanAndReconcile(
+                failing, Collections.singleton(InfrastructureResourceType.INSTANCE));
+
+        assertEquals(InfrastructureScanStatus.FAILED, failed.getStatus());
+        assertEquals(0, coordinator.batchReuseCacheSize(), "扫描入口节流清理必须移除过期批次");
+        assertEquals(0L, coordinator.batchReuseCachedResourceCount());
+    }
+
+    /** 2026-12-07：资源总量预算——超出按 cachedAt 从旧到新淘汰，任何时刻都不超预算。 */
+    @Test
+    void totalResourceBudgetEvictsOldestFirstAndNeverExceedsBudget() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> batchOf(src.getSourceKey(),
+                "budget-huge".equals(src.getSourceKey()) ? 11 : 4);
+        MutableClock clock = new MutableClock(NOW);
+        InfrastructureResourceScanCoordinator coordinator = budgetedCoordinator(
+                scanner, mock(InfrastructureResourceCatalogService.class), clock, 1800L, 2000, 10);
+        List<InfrastructureSource> sources = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            sources.add(source(InfrastructureProviderType.ALIYUN,
+                    InfrastructureProductType.REDIS, "budget-" + i));
+        }
+
+        for (InfrastructureSource each : sources) {
+            coordinator.scanAndReconcile(each, Collections.singleton(InfrastructureResourceType.INSTANCE));
+            assertTrue(coordinator.batchReuseCachedResourceCount() <= 10L,
+                    "缓存资源总数任何时刻都不得超过预算");
+            clock.advanceSeconds(10);
+        }
+
+        // 4+4 已到 8，再来 4 就超 10：每次淘汰最旧的一条，最终只剩最新两条。
+        assertFalse(coordinator.hasBatchReuseEntry(sources.get(0)));
+        assertFalse(coordinator.hasBatchReuseEntry(sources.get(1)));
+        assertFalse(coordinator.hasBatchReuseEntry(sources.get(2)));
+        assertTrue(coordinator.hasBatchReuseEntry(sources.get(3)));
+        assertTrue(coordinator.hasBatchReuseEntry(sources.get(4)));
+        assertEquals(8L, coordinator.batchReuseCachedResourceCount());
+
+        // 单批就超过总预算：不缓存，也不为它挤掉别的来源。
+        InfrastructureSource huge = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "budget-huge");
+        coordinator.scanAndReconcile(huge, Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertFalse(coordinator.hasBatchReuseEntry(huge));
+        assertTrue(coordinator.hasBatchReuseEntry(sources.get(3)));
+        assertTrue(coordinator.hasBatchReuseEntry(sources.get(4)));
+        assertEquals(8L, coordinator.batchReuseCachedResourceCount());
+
+        // 留下来的条目照常命中复用，不重扫。
+        int callsBefore = scanner.scanCalls.get();
+        coordinator.scanAndReconcile(sources.get(4), Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(callsBefore, scanner.scanCalls.get());
+    }
+
+    /** 2026-12-07：条目数满 256 时改为淘汰最旧一条，不再整体 clear（clear 会让所有源同时退回全量）。 */
+    @Test
+    void entryCapEvictsOldestInsteadOfClearingEverything() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> batchOf(src.getSourceKey(), 1);
+        MutableClock clock = new MutableClock(NOW);
+        InfrastructureResourceScanCoordinator coordinator = budgetedCoordinator(
+                scanner, mock(InfrastructureResourceCatalogService.class), clock, 1800L, 0, 0);
+        InfrastructureSource first = null;
+        InfrastructureSource last = null;
+        for (int i = 0; i < 257; i++) {
+            last = source(InfrastructureProviderType.ALIYUN,
+                    InfrastructureProductType.REDIS, "cap-" + i);
+            if (first == null) {
+                first = last;
+            }
+            coordinator.scanAndReconcile(last, Collections.singleton(InfrastructureResourceType.INSTANCE));
+            clock.advanceSeconds(1);
+        }
+
+        assertEquals(256, coordinator.batchReuseCacheSize());
+        assertFalse(coordinator.hasBatchReuseEntry(first));
+        assertTrue(coordinator.hasBatchReuseEntry(last));
+    }
+
+    /** 2026-12-07：开启总量预算后，TTL 内同源复用命中行为不变（返回同一批次、不重扫）。 */
+    @Test
+    void reuseHitStillReturnsCachedBatchWithTotalBudgetEnabled() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> batchOf(src.getSourceKey(), 3);
+        MutableClock clock = new MutableClock(NOW);
+        InfrastructureResourceScanCoordinator coordinator = budgetedCoordinator(
+                scanner, mock(InfrastructureResourceCatalogService.class), clock, 1800L, 2000, 10_000);
+        InfrastructureSource source = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "budget-hit");
+
+        InfrastructureScanBatch first = coordinator.scanAndReconcile(
+                source, Collections.singleton(InfrastructureResourceType.INSTANCE));
+        clock.advanceSeconds(600);
+        InfrastructureScanBatch second = coordinator.scanAndReconcile(
+                source, Collections.singleton(InfrastructureResourceType.INSTANCE));
+
+        assertEquals(1, scanner.scanCalls.get(), "TTL 内必须复用缓存批次");
+        assertSame(first, second);
+        clock.advanceSeconds(1201);
+        coordinator.scanAndReconcile(source, Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(2, scanner.scanCalls.get(), "TTL 过期必须重扫");
+    }
+
+    private static InfrastructureScanBatch batchOf(String prefix, int count) {
+        List<ScannedInfrastructureResource> resources = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            resources.add(ScannedInfrastructureResource.builder()
+                    .resourceType(InfrastructureResourceType.INSTANCE)
+                    .resourceName(prefix + "-r" + i)
+                    .parentPath("")
+                    .safeAttributes(Collections.singletonMap("engine", "redis"))
+                    .build());
+        }
+        return InfrastructureScanBatch.success(resources, NOW, 1L);
+    }
+
+    private InfrastructureResourceScanCoordinator budgetedCoordinator(
+            RecordingScanner scanner,
+            InfrastructureResourceCatalogService catalog,
+            Clock clock,
+            long batchReuseTtlSeconds,
+            int maxResourcesPerBatch,
+            int maxTotalResources) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+        callers.add(executor);
+        InfrastructureResourceScanCoordinator coordinator =
+                new InfrastructureResourceScanCoordinator(
+                        new InfrastructureResourceScannerRegistry(
+                                Collections.singletonList(scanner)),
+                        catalog, executor, clock, 5_000L, null, null,
+                        batchReuseTtlSeconds, 2, maxResourcesPerBatch, maxTotalResources);
+        coordinators.add(coordinator);
+        return coordinator;
+    }
+
     /** 可推进的测试时钟：驱动复用缓存 TTL 过期。 */
     private static final class MutableClock extends Clock {
         private Instant now;

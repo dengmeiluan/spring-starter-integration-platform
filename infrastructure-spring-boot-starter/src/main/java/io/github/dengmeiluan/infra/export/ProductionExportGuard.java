@@ -3,24 +3,37 @@ package io.github.dengmeiluan.infra.export;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.github.dengmeiluan.infra.security.IpAllowlistMatcher;
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 import io.github.dengmeiluan.infra.spi.InfrastructureCache;
 
 import java.io.File;
-import java.net.InetAddress;
+import javax.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.KeyFactory;
 import java.security.MessageDigest;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.Signature;
+import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 
 /**
  * 生产导出守卫（2026-11-24）：超管权限 + 来源网段 + 可选 RSA 机器签名。
@@ -55,12 +68,20 @@ public class ProductionExportGuard {
     public static final String REASON_SIGNATURE_REQUIRED = "PRODUCTION_EXPORT_SIGNATURE_REQUIRED";
     public static final String REASON_SIGNATURE_INVALID = "PRODUCTION_EXPORT_SIGNATURE_INVALID";
 
+    public static final String ENVELOPE_ALGORITHM = "RSA-OAEP-256+AES-256-GCM";
+
     private final ProductionExportProperties properties;
     private final InfrastructureCache cache;
     private final ObjectMapper objectMapper;
+    private final SecureRandom secureRandom = new SecureRandom();
     /** 非 nonce 的签名重放窗口（进程内；多实例时另由共享 cache 兜一层）。 */
     private final ConcurrentHashMap<String, Long> seenNonces = new ConcurrentHashMap<String, Long>();
-    private volatile PartnerKeys partnerKeys = new PartnerKeys(0L, Collections.<String, String>emptyMap());
+    private volatile PartnerKeys partnerKeys = new PartnerKeys(-1L, Collections.<String, String>emptyMap());
+    private volatile List<String> cachedCidrsSnapshot;
+    private volatile IpAllowlistMatcher cachedAllowlistMatcher = IpAllowlistMatcher.empty();
+    private volatile boolean cachedTrustForwardedFor;
+    private volatile List<String> cachedTrustedProxiesSnapshot;
+    private volatile TrustedClientIpResolver cachedClientIpResolver = TrustedClientIpResolver.directOnly();
 
     public ProductionExportGuard(ProductionExportProperties properties,
                                  InfrastructureCache cache,
@@ -157,28 +178,34 @@ public class ProductionExportGuard {
 
     private boolean replay(String nonceKey) {
         long now = System.currentTimeMillis();
-        long ttl = Math.max(1, properties.getNonceTtlSeconds()) * 1000L;
-        // 先查共享 cache（多实例场景），再写进程内表；两侧都是「见过就拒」。
+        long ttlSeconds = Math.max(1L, properties.getNonceTtlSeconds());
+        long ttl = ttlSeconds * 1000L;
+        // 优先走共享 cache 的原子 putIfAbsent（SETNX + TTL），彻底消除多实例并发重放窗口
         if (cache != null) {
             try {
-                if (cache.get(nonceKey) != null) {
+                if (!cache.putIfAbsent(nonceKey, "1", ttlSeconds)) {
                     return true;
                 }
-                cache.set(nonceKey, "1", Math.max(1, properties.getNonceTtlSeconds()));
             } catch (RuntimeException ignored) {
-                // 缓存故障不阻断验签主链；进程内表仍是第二道闸。
+                // 缓存故障不阻断验签主链；进程内原子表仍是第二道闸。
             }
         }
-        Long previous = seenNonces.putIfAbsent(nonceKey, now);
-        if (previous != null && now - previous <= ttl) {
-            return true;
-        }
-        if (previous != null) {
-            seenNonces.put(nonceKey, now);
+        // 进程内原子占位（putIfAbsent + 过期 CAS replace），消除同实例并发重放窗口
+        while (true) {
+            Long previous = seenNonces.putIfAbsent(nonceKey, Long.valueOf(now));
+            if (previous == null) {
+                break;
+            }
+            if (now - previous.longValue() <= ttl) {
+                return true;
+            }
+            if (seenNonces.replace(nonceKey, previous, Long.valueOf(now))) {
+                break;
+            }
         }
         if (seenNonces.size() > 4096) {
             for (Map.Entry<String, Long> entry : seenNonces.entrySet()) {
-                if (now - entry.getValue() > ttl) {
+                if (now - entry.getValue().longValue() > ttl) {
                     seenNonces.remove(entry.getKey(), entry.getValue());
                 }
             }
@@ -186,65 +213,78 @@ public class ProductionExportGuard {
         return false;
     }
 
-    // ── 网段 ────────────────────────────────────────────────────────────────
+    // ── 网段与抗伪造来源 IP 解析 ────────────────────────────────────────────
+
+    public TrustedClientIpResolver.ResolvedClientIp resolveClientIp(HttpServletRequest request) {
+        return clientIpResolver().resolve(request);
+    }
+
+    public boolean isIpAllowed(String clientIp) {
+        return ipAllowed(clientIp);
+    }
+
+    public boolean isIpAllowlistEnforced() {
+        if (properties == null) {
+            return false;
+        }
+        if (properties.isEnabled()) {
+            return true;
+        }
+        List<String> cidrs = properties.getAllowedCidrs();
+        return cidrs != null && !cidrs.isEmpty();
+    }
+
+    public boolean isSpoofSuspected(TrustedClientIpResolver.ResolvedClientIp resolved) {
+        return resolved != null && resolved.isSpoofSuspected(allowlistMatcher());
+    }
 
     public boolean ipAllowed(String clientIp) {
         if (isBlank(clientIp)) {
             return false;
         }
-        for (String cidr : properties.getAllowedCidrs()) {
-            if (cidrMatches(clientIp, cidr)) {
-                return true;
-            }
-        }
-        return false;
+        return allowlistMatcher().matches(clientIp);
     }
 
-    /** IPv4/IPv6 CIDR 或精确 IP；永不触发 DNS（先做字面量校验）。 */
+    /** IPv4/IPv6 CIDR 或精确 IP；统一委托 {@link IpAllowlistMatcher}（零 DNS 阻塞）。 */
     static boolean cidrMatches(String clientIp, String cidr) {
-        if (isBlank(cidr)) {
+        if (isBlank(clientIp) || isBlank(cidr)) {
             return false;
         }
-        try {
-            String spec = cidr.trim();
-            int slash = spec.indexOf('/');
-            String network = slash < 0 ? spec : spec.substring(0, slash);
-            if (!isIpLiteral(network) || !isIpLiteral(clientIp)) {
-                return false;
-            }
-            byte[] net = InetAddress.getByName(network).getAddress();
-            byte[] client = InetAddress.getByName(clientIp.trim()).getAddress();
-            if (net.length != client.length) {
-                return false;
-            }
-            int prefix = slash < 0 ? net.length * 8 : Integer.parseInt(spec.substring(slash + 1));
-            if (prefix < 0 || prefix > net.length * 8) {
-                return false;
-            }
-            for (int i = 0; i < net.length && prefix > 0; i++) {
-                int bits = Math.min(8, prefix);
-                int mask = (0xFF << (8 - bits)) & 0xFF;
-                if ((net[i] & mask) != (client[i] & mask)) {
-                    return false;
-                }
-                prefix -= bits;
-            }
-            return true;
-        } catch (Exception ex) {
-            return false;
-        }
+        return IpAllowlistMatcher.of(Collections.singletonList(cidr)).matches(clientIp);
     }
 
-    /** 只接受字面量，避免把主机名送进 DNS。 */
-    static boolean isIpLiteral(String value) {
-        if (isBlank(value)) {
-            return false;
+    private IpAllowlistMatcher allowlistMatcher() {
+        List<String> raw = properties == null ? null : properties.getAllowedCidrs();
+        if (raw == null || raw.isEmpty()) {
+            return IpAllowlistMatcher.empty();
         }
-        String v = value.trim();
-        if (v.indexOf(':') >= 0) {
-            return v.matches("[0-9a-fA-F:.%]+");
+        List<String> current = new ArrayList<String>(raw);
+        List<String> prev = this.cachedCidrsSnapshot;
+        if (prev != null && prev.equals(current)) {
+            return this.cachedAllowlistMatcher;
         }
-        return v.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+        IpAllowlistMatcher built = IpAllowlistMatcher.of(current);
+        this.cachedAllowlistMatcher = built;
+        this.cachedCidrsSnapshot = current;
+        return built;
+    }
+
+    private TrustedClientIpResolver clientIpResolver() {
+        if (properties == null || !properties.isTrustForwardedFor()) {
+            return TrustedClientIpResolver.directOnly();
+        }
+        List<String> raw = properties.getTrustedProxies();
+        List<String> current = raw == null
+                ? Collections.<String>emptyList() : new ArrayList<String>(raw);
+        List<String> prev = this.cachedTrustedProxiesSnapshot;
+        if (this.cachedTrustForwardedFor && prev != null && prev.equals(current)) {
+            return this.cachedClientIpResolver;
+        }
+        TrustedClientIpResolver built = new TrustedClientIpResolver(current);
+        this.cachedClientIpResolver = built;
+        this.cachedTrustedProxiesSnapshot = current;
+        this.cachedTrustForwardedFor = true;
+        return built;
     }
 
     // ── 签发公钥（文件） ────────────────────────────────────────────────────
@@ -263,6 +303,9 @@ public class ProductionExportGuard {
         }
         File file = new File(path);
         if (!file.isFile()) {
+            if (partnerKeys.modified != -1L || !partnerKeys.keys.isEmpty()) {
+                partnerKeys = new PartnerKeys(-1L, Collections.<String, String>emptyMap());
+            }
             return partnerKeys;
         }
         long modified = file.lastModified();
@@ -273,12 +316,125 @@ public class ProductionExportGuard {
             byte[] raw = Files.readAllBytes(file.toPath());
             Map<String, String> keys = raw.length == 0 ? Collections.<String, String>emptyMap()
                     : objectMapper.readValue(raw, new TypeReference<Map<String, String>>() { });
-            partnerKeys = new PartnerKeys(modified, keys);
+            partnerKeys = new PartnerKeys(modified, keys == null ? Collections.<String, String>emptyMap() : keys);
         } catch (Exception ex) {
             // 读失败按「没有额外公钥」处理，绝不因为文件坏了放宽。
             partnerKeys = new PartnerKeys(modified, Collections.<String, String>emptyMap());
         }
         return partnerKeys;
+    }
+
+    /** 立即失效内存中的伙伴公钥缓存（签发/吊销落盘后由控制器调用，消除同秒 mtime 延迟）。 */
+    public void invalidatePartnerKeyCache() {
+        partnerKeys = new PartnerKeys(-1L, Collections.<String, String>emptyMap());
+    }
+
+    /** 检查指定 partner keyId 是否已登记公钥（用于在消费一次性 OAuth 票据前校验目标公钥存在）。 */
+    public boolean hasTrustedPartnerKey(String keyId) {
+        if (isBlank(keyId)) {
+            return false;
+        }
+        return !isBlank(trustedKeys().get(keyId.trim()));
+    }
+
+    /**
+     * 列出已登记的机器公钥摘要（名称 + SHA-256 指纹 + 来源），永不返回私钥。
+     */
+    public List<Map<String, Object>> listPartnerFingerprints() {
+        Map<String, String> configKeys = properties.getTrustedKeys();
+        Map<String, String> fileKeys = partnerKeys().keys;
+        Map<String, Map<String, Object>> ordered = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map.Entry<String, String> entry : configKeys.entrySet()) {
+            ordered.put(entry.getKey(), partnerEntry(entry.getKey(), entry.getValue(), "config", false));
+        }
+        for (Map.Entry<String, String> entry : fileKeys.entrySet()) {
+            ordered.put(entry.getKey(), partnerEntry(entry.getKey(), entry.getValue(), "partner-file", true));
+        }
+        return new ArrayList<Map<String, Object>>(ordered.values());
+    }
+
+    private static Map<String, Object> partnerEntry(
+            String name, String publicKeyMaterial, String source, boolean revocable) {
+        Map<String, Object> item = new LinkedHashMap<String, Object>();
+        item.put("name", name);
+        item.put("publicKeyFingerprint", fingerprintOf(publicKeyMaterial));
+        item.put("source", source);
+        item.put("revocable", revocable);
+        return item;
+    }
+
+    static String fingerprintOf(String publicKeyMaterial) {
+        if (isBlank(publicKeyMaterial)) {
+            return "";
+        }
+        try {
+            PublicKey key = parsePublicKey(publicKeyMaterial);
+            return sha256Hex(key.getEncoded()).substring(0, 16);
+        } catch (Exception ex) {
+            return sha256Hex(publicKeyMaterial.trim().getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+        }
+    }
+
+    /**
+     * 使用指定授权机器已登记的 RSA 公钥执行混合信封加密（RSA-OAEP-SHA256 + AES-256-GCM）：
+     * 载荷明文仅持有对应私钥的授权机器可解，杜绝传输/落盘明文外泄。
+     *
+     * @throws PartnerKeyNotFoundException 当 {@code keyId} 未登记时 fail-closed 拒绝
+     */
+    public Map<String, Object> encryptForPartner(String keyId, byte[] plaintext) {
+        if (isBlank(keyId)) {
+            throw new PartnerKeyNotFoundException("encryptForKeyId 不能为空");
+        }
+        String normalizedKeyId = keyId.trim();
+        String publicKeyMaterial = trustedKeys().get(normalizedKeyId);
+        if (isBlank(publicKeyMaterial)) {
+            throw new PartnerKeyNotFoundException("未找到已登记的机器公钥：" + normalizedKeyId);
+        }
+        byte[] aesKeyBytes = null;
+        try {
+            PublicKey publicKey = parsePublicKey(publicKeyMaterial);
+
+            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+            keyGen.init(256, secureRandom);
+            SecretKey aesKey = keyGen.generateKey();
+            aesKeyBytes = aesKey.getEncoded();
+
+            byte[] iv = new byte[12];
+            secureRandom.nextBytes(iv);
+
+            Cipher aesCipher = Cipher.getInstance("AES/GCM/NoPadding");
+            aesCipher.init(Cipher.ENCRYPT_MODE, aesKey, new GCMParameterSpec(128, iv));
+            byte[] ciphertext = aesCipher.doFinal(plaintext == null ? new byte[0] : plaintext);
+
+            Cipher rsaCipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+            OAEPParameterSpec oaepParams = new OAEPParameterSpec(
+                    "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
+            rsaCipher.init(Cipher.ENCRYPT_MODE, publicKey, oaepParams);
+            byte[] encryptedKey = rsaCipher.doFinal(aesKeyBytes);
+
+            Map<String, Object> envelope = new LinkedHashMap<String, Object>();
+            envelope.put("encrypted", Boolean.TRUE);
+            envelope.put("algorithm", ENVELOPE_ALGORITHM);
+            envelope.put("keyId", normalizedKeyId);
+            envelope.put("encryptedKeyBase64", Base64.getEncoder().encodeToString(encryptedKey));
+            envelope.put("ivBase64", Base64.getEncoder().encodeToString(iv));
+            envelope.put("ciphertextBase64", Base64.getEncoder().encodeToString(ciphertext));
+            return envelope;
+        } catch (PartnerKeyNotFoundException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("信封加密失败：" + ex.getClass().getSimpleName(), ex);
+        } finally {
+            if (aesKeyBytes != null) {
+                Arrays.fill(aesKeyBytes, (byte) 0);
+            }
+        }
+    }
+
+    public static final class PartnerKeyNotFoundException extends RuntimeException {
+        public PartnerKeyNotFoundException(String message) {
+            super(message);
+        }
     }
 
     String partnerKeyFile() {
@@ -293,18 +449,63 @@ public class ProductionExportGuard {
     // ── 供控制器展示的状态 ──────────────────────────────────────────────────
 
     public Map<String, Object> requirements(Set<String> permissions, String clientIp) {
+        Map<String, String> keys = trustedKeys();
         Map<String, Object> map = new LinkedHashMap<String, Object>();
         map.put("enabled", properties.isEnabled());
         map.put("permission", ProductionExportProperties.PERMISSION);
         map.put("permissionGranted",
                 permissions != null && permissions.contains(ProductionExportProperties.PERMISSION));
-        map.put("ipAllowed", ipAllowed(clientIp));
+        map.put("ipAllowed", !isIpAllowlistEnforced() || ipAllowed(clientIp));
+        map.put("clientIp", maskClientIp(clientIp));
         map.put("allowedCidrCount", properties.getAllowedCidrs().size());
         map.put("requireSignature", properties.isRequireSignature());
-        map.put("trustedKeyCount", trustedKeys().size());
+        map.put("trustedKeyCount", keys.size());
         map.put("ticketTtlSeconds", properties.getTicketTtlSeconds());
         map.put("allowMcpProductionExport", properties.isAllowMcpProductionExport());
+        map.put("availableFlows", availableFlows(keys.size()));
         return map;
+    }
+
+    private List<String> availableFlows(int trustedKeyCount) {
+        List<String> flows = new ArrayList<String>(4);
+        flows.add("non-production");
+        if (properties.isEnabled()) {
+            if (!properties.isRequireSignature()) {
+                flows.add("oauth-ticket");
+            }
+            if (properties.isRequireSignature() || trustedKeyCount > 0) {
+                flows.add("rsa-signature");
+            }
+            if (properties.isAllowMcpProductionExport()) {
+                flows.add("mcp-ticket");
+            }
+        }
+        return flows;
+    }
+
+    /** 脱敏展示来源 IP：IPv4 仅保留前两段（a.b.*.*），IPv6 保留前两段（环回 ::1 保持原样）。 */
+    static String maskClientIp(String clientIp) {
+        String normalized = normalizeIp(clientIp);
+        if (isBlank(normalized)) {
+            return null;
+        }
+        if ("::1".equals(normalized) || "127.0.0.1".equals(normalized)) {
+            return normalized;
+        }
+        if (normalized.indexOf(':') >= 0) {
+            String[] segments = normalized.split(":", -1);
+            if (segments.length >= 2) {
+                String p0 = segments[0].isEmpty() ? "0" : segments[0];
+                String p1 = segments[1].isEmpty() ? "0" : segments[1];
+                return p0 + ":" + p1 + ":*:*";
+            }
+            return "*:*:*:*";
+        }
+        String[] octets = normalized.split("\\.");
+        if (octets.length == 4) {
+            return octets[0] + "." + octets[1] + ".*.*";
+        }
+        return "***";
     }
 
     public ProductionExportProperties getProperties() {
@@ -344,6 +545,10 @@ public class ProductionExportGuard {
     static String normalizeIp(String ip) {
         if (ip == null) {
             return null;
+        }
+        String literal = IpAllowlistMatcher.normalizeLiteralIp(ip);
+        if (literal != null) {
+            return literal;
         }
         String v = ip.trim();
         int zone = v.indexOf('%');

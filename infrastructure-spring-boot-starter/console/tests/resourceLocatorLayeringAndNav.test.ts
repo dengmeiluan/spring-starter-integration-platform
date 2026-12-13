@@ -34,9 +34,10 @@ test('位置卡元数据：命名空间/Nacos 坐标机器值等宽呈现并复�
 
 // 刀2：资源抽屉「身份」kv 的资源名称与抽屉头部 .infra-resource-drawer-name 同一 mono 口径
 test('资源抽屉身份 kv：资源名称值包 <code> 归一等宽口径', () => {
+  // 2026-12-08：收编为单一 4 列横向列头概览表（KeyValueList columns={4}），资源名称条目仍包 <code> + mono: true。
   assert.match(
     source,
-    /<Descriptions\.Item label="资源名称" span=\{2\}><code>\{detail\.resource\.resourceName\}<\/code>/,
+    /\{\s*key: 'name',\s*label: '资源名称',\s*value: <code>\{detail\.resource\.resourceName\}<\/code>,\s*mono: true\s*\}/,
   );
 });
 
@@ -60,7 +61,7 @@ test('页头多源弹层：sourcePickerView 检索+分批对齐读数带入口�
 test('位置行声明配置：三坐标齐全才渲染「查看配置」，cc-* 深链复用 connectionConfigProfileUrl', () => {
   assert.match(
     source,
-    /import \{ connectionConfigProfileUrl \} from '\.\.\/features\/connections\/connectionColumnRenderers'/,
+    /import \{[^}]*\bconnectionConfigProfileUrl\b[^}]*\} from '\.\.\/features\/connections\/connectionColumnRenderers'/,
   );
   assert.match(source, /const locationConfigProfileUrl = \(location: \{/);
   // 缺任一坐标返回 null，调用方不渲染入口（W3「缺字段不降级成灰项」同一判例）

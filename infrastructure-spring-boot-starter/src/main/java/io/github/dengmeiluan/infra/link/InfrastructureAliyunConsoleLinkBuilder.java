@@ -1,10 +1,13 @@
 package io.github.dengmeiluan.infra.link;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConsolePageType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -26,6 +29,7 @@ public class InfrastructureAliyunConsoleLinkBuilder {
     private static final Pattern RESOURCE_KEY = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern REGION = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final InfrastructureModuleProperties properties;
     private final InfrastructureAliyunConsoleTemplateRegistry registry;
@@ -75,8 +79,9 @@ public class InfrastructureAliyunConsoleLinkBuilder {
         String region = requireRegion(resource.getRegionId());
         String instanceId = requireSegment(resource.getInstanceId(), 256);
         requireSegment(resource.getResourceName(), 512);
-        if (!containsCanonical(
-                registration.getInstanceIds(), resource.getInstanceId())) {
+        if (registration.getInstanceIds() != null && !registration.getInstanceIds().isEmpty()
+                && !containsCanonical(
+                        registration.getInstanceIds(), resource.getInstanceId())) {
             throw unavailable();
         }
 
@@ -108,13 +113,55 @@ public class InfrastructureAliyunConsoleLinkBuilder {
             }
         }
         if (registration == null || !registration.isEnabled()
-                || !resource.getEnvironment().equals(registration.getEnvironment())
+                || !environmentMatches(registration, resource)
                 || !resource.getRegionId().equals(canonical(registration.getRegionId()))
                 || resource.getProductType() != registration.getProductType()
                 || !productionAllowed(catalog, resource)) {
             throw unavailable();
         }
         return registration;
+    }
+
+    private static boolean environmentMatches(
+            AliyunCatalogSourceRegistration registration,
+            InfrastructureResourceCatalog resource) {
+        String resourceEnv = resource.getEnvironment();
+        String regEnv = registration.getEnvironment();
+        if (resourceEnv == null || regEnv == null) {
+            return false;
+        }
+        if (resourceEnv.equals(regEnv)) {
+            return true;
+        }
+        if (!"prod".equals(regEnv)
+                || !InfrastructureCloudEnvironmentResolver.isCanonicalCatalogEnvironment(resourceEnv)) {
+            return false;
+        }
+        if (InfrastructureCloudEnvironmentResolver.isMultiEnvironmentCloudAccount(
+                regEnv, registration.getInstanceIds())) {
+            return true;
+        }
+        String accountEnv = extractCloudAccountEnv(resource.getSafeAttributes());
+        return "prod".equals(accountEnv);
+    }
+
+    private static String extractCloudAccountEnv(String safeAttributesJson) {
+        if (safeAttributesJson == null || safeAttributesJson.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            JsonNode node = OBJECT_MAPPER.readTree(safeAttributesJson);
+            if (node == null || !node.isObject()) {
+                return null;
+            }
+            JsonNode value = node.get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+            if (value == null || value.isNull()) {
+                return null;
+            }
+            return InfrastructureCloudEnvironmentResolver.normalizeEnvironment(value.asText());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void validateCatalog(InfrastructureModuleProperties.ResourceCatalog catalog) {

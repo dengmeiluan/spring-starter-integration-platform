@@ -11,7 +11,6 @@ import {
 } from '../../api/configCenter';
 import { isRequestCancelled } from '../../api/apiError';
 import { shortMd5 } from './history';
-import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import SemanticTag from '../../components/SemanticTag';
 // 2026-11-21 W-F1：md5 自动比对（见 listenerMd5.ts——纯函数独立文件供 node:test 直测）。
 import { staleListenerIndexes } from './listenerMd5';
@@ -20,7 +19,7 @@ import { staleListenerIndexes } from './listenerMd5';
 // 同一条链）。useNavigate 经 reactRouterShim（闭包调用时才触碰 window/history）。
 import { goConnectionsFromConfigCenter } from '../../pages/crossModuleNav';
 import { useNavigate } from '../../shell/reactRouterShim';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 import { SectionHint } from '../../components/SectionHint';
 import { EmptyState } from '../../components/EmptyState';
 
@@ -63,9 +62,6 @@ import { EmptyState } from '../../components/EmptyState';
  * 用 div 而不是 button（不可点的东西不做按钮）。
  */
 
-/** 首屏渲染条数与「显示更多」步长（与历史面板 HISTORY_PAGE_SIZE 同值 10）。 */
-const LISTENERS_REVEAL_STEP = 10;
-
 export default function ConfigListenersPanel({
   namespaceId,
   group,
@@ -87,8 +83,6 @@ export default function ConfigListenersPanel({
   const [serverMd5, setServerMd5] = React.useState<string | null>(null);
   /** etag 后台拉取的防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换配置重开时作废在途回包。 */
   const etagEpochRef = React.useRef(0);
-  /** 已渲染条数（reveal）：换配置/重试时随 load 重置回首屏步长。 */
-  const [revealed, setRevealed] = React.useState(LISTENERS_REVEAL_STEP);
   // 2026-11-22 appName 可点：跳连接中心的导航闭包（shim 工厂，0 参调用）
   const navigateConsoleRoute = useNavigate();
 
@@ -102,7 +96,6 @@ export default function ConfigListenersPanel({
     setFailed(false);
     setUnavailable(false);
     setServerMd5(null);
-    setRevealed(LISTENERS_REVEAL_STEP);
     let result: ConfigListenersResult;
     try {
       result = await fetchConfigListeners({ namespaceId, group, dataId, signal: controller.signal });
@@ -193,7 +186,7 @@ export default function ConfigListenersPanel({
    */
   const stale = staleListenerIndexes(listeners, serverMd5);
   const comparable = listeners.filter((listener) => listener.md5?.trim()).length;
-  const visibleListeners = listeners.slice(0, revealed);
+  const listenerRows = listeners.map((listener, index) => ({ listener, index }));
   return (
     <div aria-label="配置监听者列表">
       {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
@@ -210,22 +203,21 @@ export default function ConfigListenersPanel({
         ) : null}
       </SectionHint>
       {/*
-        2026-12-02 收编引擎：监听者列表此前是自绘 flex 行（第二套列表渲染，无列宽/无表内查找）。
-        现与主列表/历史同一张 ConsoleTableSurface。行携带原始索引，stale 判定吃全量口径。
+        2026-12-07 统一真分页：全量监听者交给 ConsoleTable 托管排序、表内搜索与统一分页条（ConsolePager）。
       */}
-      <ConsoleTableSurface<{ listener: ConfigListener; index: number }>
+      <ConsoleTable<{ listener: ConfigListener; index: number }>
         tableId="config|listeners"
         density="compact"
         rowKey={(row) => `${row.listener.ip ?? 'no-ip'}-${row.index}`}
         storageKey="infra.configCenter.listenersColWidths.v1"
-        widthKeyOf={(key) => `config|listeners|${key}`}
-        defaultWidthOf={(key) => (key === 'ip' ? 160 : key === 'app' ? 220 : key === 'agent' ? 200 : key === 'status' ? 110 : 130)}
         fitToContainer
         findTextOf={(row) => `${row.listener.ip ?? ''} ${row.listener.appName ?? ''} ${row.listener.agent ?? ''} ${row.listener.status ?? ''} ${row.listener.md5 ?? ''}`}
-        data={visibleListeners.map((listener, index) => ({ listener, index }))}
+        data={listenerRows}
+        pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'always' }}
         columns={[
           {
             key: 'ip',
+            widthKey: 'config|listeners|ip',
             title: 'IP',
             width: 160,
             sortKind: 'text',
@@ -241,6 +233,7 @@ export default function ConfigListenersPanel({
           },
           {
             key: 'app',
+            widthKey: 'config|listeners|app',
             title: '应用',
             sortKind: 'text',
             sortValue: ({ listener }) => listener.appName ?? '',
@@ -264,6 +257,7 @@ export default function ConfigListenersPanel({
           },
           {
             key: 'agent',
+            widthKey: 'config|listeners|agent',
             title: 'Agent',
             width: 200,
             render: (_value: unknown, { listener }) => (listener.agent ? (
@@ -278,6 +272,7 @@ export default function ConfigListenersPanel({
           },
           {
             key: 'status',
+            widthKey: 'config|listeners|status',
             title: '状态',
             width: 110,
             sortKind: 'status',
@@ -288,6 +283,7 @@ export default function ConfigListenersPanel({
           },
           {
             key: 'md5',
+            widthKey: 'config|listeners|md5',
             title: 'md5',
             width: 130,
             render: (_value: unknown, { listener, index }) => (listener.md5 ? (
@@ -307,13 +303,6 @@ export default function ConfigListenersPanel({
           },
         ]}
       />
-      {revealed < listeners.length ? (
-        <ShowMoreRow
-          ariaLabel="显示更多监听者"
-          onClick={() => setRevealed((current) => current + LISTENERS_REVEAL_STEP)}
-          label={`显示更多（${revealed}/${listeners.length}）`}
-        />
-      ) : null}
     </div>
   );
 }

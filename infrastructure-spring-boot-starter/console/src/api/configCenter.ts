@@ -42,6 +42,8 @@ export interface ConfigEntry {
   md5?: string | null;
   /** 最近变更时间（epoch millis）；缺省 = 数据面没给。 */
   lastModifiedMillis?: number | null;
+  /** 列表通道若已知是否含脱敏密钥，直接标记以便锁定只读写入口。 */
+  masked?: boolean;
 }
 
 /** 单份配置原文。 */
@@ -96,14 +98,22 @@ export interface ConfigDiff {
   changedLines: number;
   identical: boolean;
   truncated: boolean;
+  masked?: boolean;
+  keyDiff?: {
+    added?: string[];
+    removed?: string[];
+    changed?: Array<{ key: string; valueDiffMasked?: boolean }>;
+  };
   lines: ConfigDiffLine[];
 }
 
-export async function listConfigNamespaces(): Promise<ConfigNamespace[]> {
+export async function listConfigNamespaces(options?: { signal?: AbortSignal }): Promise<ConfigNamespace[]> {
   // 响应拦截器已把 `{code,data}` 解包成 data 本身，所以这里用 `get<unknown, T>` 直接声明
   // 解包后的类型（与 api/infrastructure.ts 的写法一致）。此前的 `(data ?? []) as T`
   // 是把 AxiosResponse 硬转成数组——tsc 会报 TS2352，只是构建不跑类型检查所以一直没被拦。
-  const data = await request.get<unknown, ConfigNamespace[]>(`${BASE}/namespaces`);
+  const data = await request.get<unknown, ConfigNamespace[]>(`${BASE}/namespaces`, {
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
   return data ?? [];
 }
 
@@ -113,11 +123,12 @@ export async function listConfigNamespaces(): Promise<ConfigNamespace[]> {
  * 旧后端没有该端点时调用方可回退到逐空间 pageSize=1 的补齐链。
  */
 export async function listConfigNamespaceCounts(
-  options?: { refresh?: boolean },
+  options?: { refresh?: boolean; signal?: AbortSignal },
 ): Promise<Record<string, number>> {
   // refresh=true 穿透服务端 60s 条数缓存（页面「刷新」按钮专用）。
   const data = await request.get<unknown, Record<string, number>>(`${BASE}/namespace-counts`, {
     params: options?.refresh ? { refresh: true } : {},
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   return data ?? {};
 }
@@ -128,8 +139,10 @@ export async function listConfigEntries(params: {
   keyword?: string;
   pageNum: number;
   pageSize: number;
+  signal?: AbortSignal;
 }): Promise<{ records: ConfigEntry[]; total: number }> {
   const data = await request.get(`${BASE}/configs`, {
+    ...(params.signal ? { signal: params.signal } : {}),
     params: {
       namespaceId: params.namespaceId,
       ...(params.group ? { group: params.group } : {}),
@@ -156,15 +169,16 @@ export async function listConfigEntries(params: {
  */
 export async function listConfigGroups(
   keyword?: string,
-  options?: { refresh?: boolean },
+  options?: { refresh?: boolean; signal?: AbortSignal },
 ): Promise<ConfigGroupRef[]> {
   const data = await request.get<unknown, ConfigGroupRef[]>(`${BASE}/groups`, {
+    timeout: LONG_TASK_TIMEOUT_MS,
+    ...(options?.signal ? { signal: options.signal } : {}),
     params: {
       ...(keyword && keyword.trim() ? { keyword: keyword.trim() } : {}),
       // refresh=true 强制服务端重建索引（页面「刷新」按钮专用，穿透 60s 缓存）。
       ...(options?.refresh ? { refresh: true } : {}),
     },
-    timeout: LONG_TASK_TIMEOUT_MS,
   });
   return data ?? [];
 }
@@ -199,6 +213,7 @@ export async function getConfigContent(params: {
    * 全局 toast 就是风暴；失败语义由调用方（克隆弹层失败清单）承担。
    */
   suppressGlobalError?: boolean;
+  signal?: AbortSignal;
 }): Promise<ConfigContentWithEtag> {
   // 原文读取可能比普通列表慢：单独放宽超时。axios 全局默认 15s 先断的话，
   // 后端「数据面超时」的错误码永远到不了页面，用户看到的只是「网络异常」。
@@ -210,6 +225,7 @@ export async function getConfigContent(params: {
     timeout: LONG_TASK_TIMEOUT_MS,
     rawResponse: true,
     suppressGlobalError: params.suppressGlobalError,
+    ...(params.signal ? { signal: params.signal } : {}),
     params: {
       namespaceId: params.namespaceId,
       group: params.group,
@@ -263,6 +279,7 @@ export async function publishConfig(params: {
    * reason_code=PUBLISH_BETA（发布流水按它显示「灰度」徽标）。
    */
   betaIps?: string;
+  signal?: AbortSignal;
 }): Promise<ConfigPublishResult> {
   const data = await request.post<unknown, unknown>(`${BASE}/publish`, {
     namespaceId: params.namespaceId,
@@ -273,6 +290,7 @@ export async function publishConfig(params: {
     ...(params.betaIps ? { betaIps: params.betaIps } : {}),
   }, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
   });
   // 归一收口在纯函数 configPublishFlow（有单测）——api 层不复制第二套 null 容忍；
@@ -305,6 +323,14 @@ export function isProductionPublishForbidden(error: unknown): boolean {
  */
 export function isPublicWriteForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.domainCode === 'PUBLIC_WRITE_FORBIDDEN';
+}
+
+/**
+ * 403 + MASKED_CONFIG_WRITE_FORBIDDEN = 含已脱敏密钥配置在控制台全环境锁定只读
+ * （防 ****** 覆盖真实凭据或误删生产/非生产密钥文件）。
+ */
+export function isMaskedConfigWriteForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.domainCode === 'MASKED_CONFIG_WRITE_FORBIDDEN';
 }
 
 /*
@@ -347,6 +373,7 @@ export async function deleteConfig(params: {
   dataId: string;
   /** 列表通道已知的内容 md5；null = 无锁删除。 */
   expectedMd5?: string | null;
+  signal?: AbortSignal;
 }): Promise<ConfigDeleteResult> {
   const data = await request.post<unknown, unknown>(`${BASE}/delete`, {
     namespaceId: params.namespaceId,
@@ -355,6 +382,7 @@ export async function deleteConfig(params: {
     ...(params.expectedMd5 ? { expectedMd5: params.expectedMd5 } : {}),
   }, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
   }) as Partial<ConfigDeleteResult> | null;
   // 逐字段归一（normalizePublishReceipt 同款 null 容忍精神，删除回执字段少直接内联）：
@@ -395,6 +423,7 @@ export async function batchDeleteConfigs(
     dataId: string;
     expectedMd5?: string | null;
   }>,
+  options?: { signal?: AbortSignal },
 ): Promise<ConfigBatchResult> {
   const data = await request.post<unknown, unknown>(`${BASE}/batch-delete`, {
     items: items.map((item) => ({
@@ -405,6 +434,7 @@ export async function batchDeleteConfigs(
     })),
   }, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(options?.signal ? { signal: options.signal } : {}),
     suppressGlobalError: true,
   }) as Partial<ConfigBatchResult> | null;
   return normalizeConfigBatchResult(data);
@@ -419,6 +449,7 @@ export async function batchPublishConfigs(
     baseMd5: string;
     betaIps?: string;
   }>,
+  options?: { signal?: AbortSignal },
 ): Promise<ConfigBatchResult> {
   const data = await request.post<unknown, unknown>(`${BASE}/batch-publish`, {
     items: items.map((item) => ({
@@ -431,6 +462,7 @@ export async function batchPublishConfigs(
     })),
   }, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(options?.signal ? { signal: options.signal } : {}),
     suppressGlobalError: true,
   }) as Partial<ConfigBatchResult> | null;
   return normalizeConfigBatchResult(data);
@@ -516,7 +548,7 @@ export async function rollbackConfig(request: {
   nid: string;
   /** 调用方视角当前内容的 md5（GET /config 的 ETag，带引号形态可原样回传）；与远端不符 → 409。 */
   expectedMd5: string;
-}): Promise<{ md5: string }> {
+}, options?: { signal?: AbortSignal }): Promise<{ md5: string }> {
   const data = await axiosRequest.post<unknown, unknown>(`${BASE}/rollback`, {
     namespaceId: request.namespaceId,
     group: request.group,
@@ -527,6 +559,7 @@ export async function rollbackConfig(request: {
     expectedMd5: request.expectedMd5,
   }, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(options?.signal ? { signal: options.signal } : {}),
     suppressGlobalError: true,
   }) as Partial<{ md5: string }> | null;
   // md5 缺省容忍 = 服务端没回（不编造）：空串由调用方按「未知」降级
@@ -556,9 +589,11 @@ export async function diffConfig(params: {
   rightGroup?: string;
   /** 为空则让后端自动配对（严格同名 → 去环境前后缀） */
   rightDataId?: string;
+  signal?: AbortSignal;
 }): Promise<ConfigDiff> {
   return await request.get(`${BASE}/diff`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     params: {
       leftNamespaceId: params.leftNamespaceId,
       leftGroup: params.leftGroup,
@@ -627,11 +662,13 @@ export async function fetchPublishAudit(params: {
   dataId?: string;
   pageNum: number;
   pageSize: number;
+  signal?: AbortSignal;
 }): Promise<ConfigPublishAuditPage> {
   // suppressGlobalError：失败由面板内嵌呈现（failed 态 + 重试），不与全局 toast 双报
   // （历史/监听者端点同一裁决）。
   const data = await request.get(`${BASE}/publish-audit`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
     params: {
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
@@ -697,9 +734,11 @@ export async function listConfigHistory(params: {
   dataId: string;
   pageNum: number;
   pageSize: number;
+  signal?: AbortSignal;
 }): Promise<ConfigHistoryPage> {
   const data = await request.get(`${BASE}/history`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
     params: {
       namespaceId: params.namespaceId,
@@ -722,9 +761,11 @@ export async function getConfigHistoryContent(params: {
   namespaceId: string;
   group: string;
   dataId: string;
+  signal?: AbortSignal;
 }): Promise<ConfigContent> {
   return await request.get(`${BASE}/history-content`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
     params: {
       nid: params.nid,
@@ -1044,9 +1085,11 @@ export async function fetchConfigReferencingResources(params: {
   group?: string;
   dataId: string;
   limit?: number;
+  signal?: AbortSignal;
 }): Promise<ConfigReferencingResourcesResult> {
   const data = await request.get(`${BASE}/referencing-resources`, {
     timeout: LONG_TASK_TIMEOUT_MS,
+    ...(params.signal ? { signal: params.signal } : {}),
     suppressGlobalError: true,
     params: {
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),

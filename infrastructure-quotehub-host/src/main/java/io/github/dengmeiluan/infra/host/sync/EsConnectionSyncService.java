@@ -28,10 +28,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *       不触发 Nacos 全量刷新，零控制面压力；</li>
  *   <li>节点取 {@code detailFields.uris}，为空时回落 {@code endpointSummary}
  *       （PROD 未验证连接会剥掉 uris 但保留展示地址）；</li>
- *   <li>凭据走正门 {@code reveal}：服务级闸门（环境域/权限证明/交付画像）与审计落档是连接中心的
- *       既有安全设计，这里逐条尝试、被拒即记 {@code skipReason}，<b>绝不绕过、绝不吞审计</b>；</li>
- *   <li>用户态被拒后回落系统自动化通道（{@code InfrastructureAutomationSecretAccess}），
- *       该通道以系统管理员名义取用，审计随行；</li>
+ *   <li>凭据直连系统自动化通道（{@code InfrastructureAutomationSecretAccess#revealForAutomation}）：
+ *       ES 无只读账号形态，且 {@code /internal/sync/**} 已受双机精确 IP 白名单与服务令牌双重守卫，
+ *       直接走自动化通道交付，彻底消除先探调人类 UI {@code reveal()} 导致的假告警风暴；</li>
  *   <li>单条失败（不可交付、无节点、转换异常）只写 {@code skipReason}，不中断整轮。</li>
  * </ul>
  *
@@ -160,15 +159,19 @@ public class EsConnectionSyncService {
     }
 
     /**
-     * 凭据级联：用户态 reveal（password/BASIC、apiKey/API_KEY）→ 系统自动化通道。
-     * 每段成功即止；全部被拒时返回带 skipReason 的条目。
+     * 凭据直连系统自动化通道（password/BASIC、apiKey/API_KEY），不先探调人类 UI reveal()。
+     * 自动化通道未装配或全部字段失败时返回带 skipReason 的条目。
      */
     private EsConnectionSyncItem revealInto(InfrastructureConnectionService connectionService,
                                             InfrastructureConnectionVO connection,
                                             EsConnectionSyncItem item,
                                             List<String> nodes) {
         String connectionId = item.getConnectionId();
-        InfrastructureAutomationSecretAccess automation = automationProvider.getIfAvailable();
+        InfrastructureAutomationSecretAccess automation =
+                automationProvider == null ? null : automationProvider.getIfAvailable();
+        if (automation == null) {
+            return skip(connection, "自动化凭据通道未装配");
+        }
         String preferred = workingFieldCache.get(connectionId);
         List<String[]> attempts = new ArrayList<>();
         if ("apiKey".equals(preferred)) {
@@ -182,25 +185,13 @@ public class EsConnectionSyncService {
         BizException lastDenied = null;
         for (String[] attempt : attempts) {
             try {
-                InfrastructureSecretVO secret = connectionService.reveal(connectionId, attempt[0]);
+                InfrastructureSecretVO secret = automation.revealForAutomation(connectionId, attempt[0]);
                 item.setPassword(secret == null ? null : secret.getValue());
                 item.setAuthType(attempt[1]);
                 workingFieldCache.put(connectionId, attempt[0]);
                 return item;
-            } catch (BizException denied) {
-                lastDenied = denied;
-                if (automation == null) {
-                    continue;
-                }
-                try {
-                    InfrastructureSecretVO secret = automation.revealForAutomation(connectionId, attempt[0]);
-                    item.setPassword(secret == null ? null : secret.getValue());
-                    item.setAuthType(attempt[1]);
-                    workingFieldCache.put(connectionId, attempt[0]);
-                    return item;
-                } catch (BizException deniedByAutomation) {
-                    lastDenied = deniedByAutomation;
-                }
+            } catch (BizException deniedByAutomation) {
+                lastDenied = deniedByAutomation;
             }
         }
         return skip(connection, "凭据交付受限:" + (lastDenied == null ? "未知" : lastDenied.getMessage()));

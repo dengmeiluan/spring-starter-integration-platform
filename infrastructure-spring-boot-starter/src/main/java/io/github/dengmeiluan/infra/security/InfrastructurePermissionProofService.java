@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.security;
 
+import io.github.dengmeiluan.infra.config.InfrastructureConnectivityFailures;
 import io.github.dengmeiluan.infra.entity.InfraConnectionPermissionProof;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionPermissionProofMapper;
 import io.github.dengmeiluan.infra.core.ConnectionVerificationContext;
@@ -48,9 +49,14 @@ public class InfrastructurePermissionProofService {
     public static final String REASON_PROOF_LEGACY_UNATTRIBUTABLE =
             "PROOF_LEGACY_UNATTRIBUTABLE";
 
+    private static final long STORE_CIRCUIT_OPEN_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+
     private final InfrastructureConnectionPermissionProofMapper proofMapper;
     private final InfrastructureProductCapabilityRegistry registry;
     private final List<PermissionProofEvaluator> evaluators;
+    /** 2026-12-07 生产实测：PG 挂死时 discover() 循环 300+ 源逐条查证明，每条吃满 10s→持锁百分钟。
+     *  命中连通性故障后短熔断 10s，窗口内直接 fail-closed 返回 UNPROVEN(REASON_PROOF_STORE_UNAVAILABLE)。 */
+    private volatile long storeCircuitOpenUntilNanos;
 
     public InfrastructurePermissionProofService(InfrastructureConnectionPermissionProofMapper proofMapper,
                                   InfrastructureProductCapabilityRegistry registry,
@@ -140,10 +146,16 @@ public class InfrastructurePermissionProofService {
                                             String credentialDomain,
                                             String expectedPrincipal,
                                             Instant now) {
+        if (System.nanoTime() < storeCircuitOpenUntilNanos) {
+            return PermissionProofFact.unproven(REASON_PROOF_STORE_UNAVAILABLE);
+        }
         InfraConnectionPermissionProof row;
         try {
             row = proofMapper.selectByConnectionAndDomain(connectionId, credentialDomain);
         } catch (RuntimeException ex) {
+            if (InfrastructureConnectivityFailures.isConnectivity(ex)) {
+                storeCircuitOpenUntilNanos = System.nanoTime() + STORE_CIRCUIT_OPEN_NANOS;
+            }
             log.warn("Permission proof lookup failed for connection {} domain {}",
                     connectionId, credentialDomain, ex);
             return PermissionProofFact.unproven(REASON_PROOF_STORE_UNAVAILABLE);

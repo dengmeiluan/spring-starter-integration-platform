@@ -581,7 +581,7 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
     // 页面作用域必须收窄到连接页：全局 tbody tr.ant-table-row 会把同屏其它表
     //（配置中心分组行/审计展开行）混进来比右缘，2026-12-03 实测造成 22px 假差。
     ['连接表末列动作簇', '.infrastructure-connections-page tbody tr.ant-table-row', 'td:last-child button, td:last-child .ant-btn'],
-    ['平台卡 footer 动作簇', '.platform-link-card', '.platform-link-footer button'],
+    ['平台链接行尾动作簇', '.platform-link-row', '.platform-link-actions button'],
     ['MCP 密钥卡动作簇', '.mcp-key-card', '.mcp-key-actions button'],
     ['来源行尾簇', '.sources-row', null],
   ];
@@ -708,7 +708,7 @@ const runTheme = async (theme, viewport = 1440) => {
   for (const [route, ready] of [
     ['connections', 'tbody tr.ant-table-row'],
     ['resource-locator', 'tbody tr.ant-table-row'],
-    ['platform-links', '.platform-link-group, .platform-link-card, .ant-table-row'],
+    ['platform-links', '.platform-link-row, .ant-table-row'],
     ['sources', 'tbody tr.ant-table-row'],
     ['config-center', 'tbody tr.ant-table-row'],
     ['mcp', '[role=tab]'],
@@ -796,7 +796,7 @@ const runTheme = async (theme, viewport = 1440) => {
   }
   await dismiss();
 
-  await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+  await openRoute('platform-links', '.platform-link-row, .ant-table-row');
   await clickText('^编\\s*辑$'); await sleep(1000); await visit('平台编辑抽屉'); await dismiss();
 
   await openRoute('config-center', 'tbody tr.ant-table-row');

@@ -20,4 +20,20 @@ public interface InfrastructureCache {
     default String get(String key) {
         return null;
     }
+
+    /**
+     * 原子「仅不存在时写入」（SETNX + TTL），用于分布式防重放 nonce 等并发互斥场景。
+     * 返回 {@code true} 表示本次成功占位（此前不存在或已过期）；返回 {@code false} 表示键已存在。
+     *
+     * <p>向后兼容：以 default 方法加入，既有实现零改动可编译。</p>
+     */
+    default boolean putIfAbsent(String key, String value, long ttlSeconds) {
+        synchronized (this) {
+            if (get(key) != null) {
+                return false;
+            }
+            set(key, value, ttlSeconds);
+            return true;
+        }
+    }
 }

@@ -3,11 +3,14 @@ package io.github.dengmeiluan.infra.detail;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RocketMqTopicPanelProbe;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
@@ -33,6 +36,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * RocketMQ topic 元信息面板（2026-09-04）：与官方控制台对齐的 topic 状态 +
@@ -64,6 +72,12 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
     /** 消费组行数上限：单 topic 关联组数通常个位数，上限只防病态集群。 */
     private static final int MAX_GROUP_ROWS = 50;
     private static final long TTL_SECONDS = 60;
+    private static final long CLOUD_ENRICH_DEADLINE_MS = 1750L;
+    private static final ExecutorService CLOUD_PANEL_POOL = Executors.newFixedThreadPool(6, runnable -> {
+        Thread thread = new Thread(runnable, "infra-rmq-cloud-panel");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter
             .ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -76,11 +90,18 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
 
     /** 2026-11-30：腾讯云 TROCKET 读链（可选装配）。null 时 TENCENT 面板如实不可用。 */
     private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+    /** 云 OpenAPI 元数据服务（可选装配）：为阿里云 RocketMQ 4/5 与腾讯云 TROCKET 提供实时订阅、堆积与在线客户端 IP。 */
+    private InfrastructureCloudMetadataService cloudMetadataService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setTencentReader(
             io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
         this.tencentReader = reader;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudMetadataService(InfrastructureCloudMetadataService cloudMetadataService) {
+        this.cloudMetadataService = cloudMetadataService;
     }
 
     public InfrastructureRocketMqTopicDetailPanelProvider(
@@ -142,8 +163,7 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
             case TENCENT:
                 return tencentTopicPanels(source, target);
             default:
-                throw new UnsupportedOperationException(
-                        "RocketMQ panels require NACOS or ALIYUN source");
+                return degradedSelfHostedTopicPanels(source, target);
         }
     }
 
@@ -360,6 +380,7 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                     ? "是（顺序类型）" : "否（并发类型）");
             entry(entries, "sysFlag", config.get("topicSysFlag"));
         }
+        appendNacosTopicHealthSummary(entries, data);
         return new InfrastructureResourcePanelVO.Section(
                 "topic", "Topic 元信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
@@ -438,8 +459,130 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
         if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
             return tencentGroupPanels(source, target);
         }
-        throw new UnsupportedOperationException(
-                "RocketMQ group panels require NACOS, ALIYUN or TENCENT source");
+        return degradedSelfHostedGroupPanels(source, target);
+    }
+
+    /** 自建 Broker 未接入管理通道时的优雅降级面板（取代裸 UnsupportedOperationException 500）。 */
+    private InfrastructureResourcePanelVO degradedSelfHostedTopicPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "Topic", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "来源", providerText(source.getProviderType()), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实时面", "自建 RocketMQ Broker 未配置直连管理通道（NameServer 坐标缺失）",
+                "请在配置中心接入带 namesrvaddr 的连接以启用队列与消费位点面板",
+                InfrastructureResourcePanelVO.EntryState.WARN));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费健康状态", "不可用（自建 Broker 未配置管理通道）", null,
+                InfrastructureResourcePanelVO.EntryState.WARN));
+        return new InfrastructureResourcePanelVO(
+                "ROCKETMQ_TOPIC", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                        "topic", "Topic 元信息",
+                        InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                        entries, null, null, null,
+                        "自建来源未绑定 NameServer 连接，实时路由与消费堆积不可采集")));
+    }
+
+    private InfrastructureResourcePanelVO degradedSelfHostedGroupPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费组", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "来源", providerText(source.getProviderType()), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实时面", "自建 RocketMQ Broker 未配置直连管理通道（NameServer 坐标缺失）",
+                "请在配置中心接入带 namesrvaddr 的连接以启用消费组位点面板",
+                InfrastructureResourcePanelVO.EntryState.WARN));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费健康状态", "不可用（自建 Broker 未配置管理通道）", null,
+                InfrastructureResourcePanelVO.EntryState.WARN));
+        return new InfrastructureResourcePanelVO(
+                "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                        "group", "消费组概览",
+                        InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                        entries, null, null, null,
+                        "自建来源未绑定 NameServer 连接，消费组位点与在线实例不可采集")));
+    }
+
+    private static void appendNacosTopicHealthSummary(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            RocketMqTopicPanelProbe.TopicPanelData data) {
+        int totalQueues = 0;
+        if (data.getRouteRows() != null) {
+            for (Map<String, String> route : data.getRouteRows()) {
+                totalQueues += (int) parseLongOr(route.get("readQueues"), 0L);
+            }
+        }
+        if (totalQueues <= 0 && data.getConfig() != null) {
+            totalQueues = (int) parseLongOr(data.getConfig().get("readQueueNums"), 0L);
+        }
+        if (totalQueues > 0) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "分区/队列总数", String.valueOf(totalQueues), "Σ 各 Broker 读队列数",
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<Map<String, String>> groupRows = data.getGroupRows();
+        int groupCount = groupRows == null ? 0 : groupRows.size();
+        long totalLag = 0L;
+        int onlineCount = 0;
+        if (groupRows != null) {
+            for (Map<String, String> row : groupRows) {
+                long lag = parseLongOr(row.get("lag"), 0L);
+                totalLag += Math.max(0L, lag);
+                String tpsRaw = row.get("consumeTps");
+                boolean activeTps = false;
+                if (tpsRaw != null && !tpsRaw.trim().isEmpty()) {
+                    try {
+                        activeTps = Double.parseDouble(tpsRaw.trim()) > 0.0;
+                    } catch (NumberFormatException ignored) {
+                        activeTps = false;
+                    }
+                }
+                if (activeTps || lag == 0L || parseLongOr(row.get("lastTimestamp"), 0L) > 0L) {
+                    onlineCount++;
+                }
+            }
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "关联消费组数", String.valueOf(groupCount)
+                        + (data.isGroupsTruncated() ? "+" : ""), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "在线消费组数", String.valueOf(onlineCount), null,
+                onlineCount > 0 ? InfrastructureResourcePanelVO.EntryState.OK
+                        : (groupCount > 0 ? InfrastructureResourcePanelVO.EntryState.WARN
+                                : InfrastructureResourcePanelVO.EntryState.NEUTRAL)));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费总堆积", PanelTextFormats.formatCount(String.valueOf(totalLag)), null,
+                totalLag > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                        : InfrastructureResourcePanelVO.EntryState.OK));
+        String healthText;
+        InfrastructureResourcePanelVO.EntryState healthState;
+        if (data.isGroupsFailed()) {
+            healthText = "未知（消费组面不可达）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else if (groupCount == 0) {
+            healthText = "无关联消费组";
+            healthState = InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        } else if (totalLag > 0L) {
+            healthText = "存在堆积（" + groupCount + " 组，总堆积 "
+                    + PanelTextFormats.formatCount(String.valueOf(totalLag)) + "）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else {
+            healthText = "正常（" + onlineCount + " / " + groupCount + " 组正常，无堆积）";
+            healthState = InfrastructureResourcePanelVO.EntryState.OK;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费健康状态", healthText, null, healthState));
     }
 
     private InfrastructureResourcePanelVO nacosGroupPanels(
@@ -638,18 +781,63 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
 
     private InfrastructureResourcePanelVO aliyunGroupPanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (cloudMetadataService == null) {
+            List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "消费组", target.getResourceName(), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "云端来源暂未接入消费组位点/实例通道", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+            List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "group", "消费组元信息（云清单）",
+                    InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                    entries, null, null, null, null));
+            return new InfrastructureResourcePanelVO(
+                    "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.unmodifiableList(sections));
+        }
+        String product = resolveAliyunRocketMqProduct(source);
+        long deadline = Math.min(
+                System.currentTimeMillis() + CLOUD_ENRICH_DEADLINE_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        Future<Map<String, Object>> lagFuture = submitCloudQuery(
+                "aliyun", product, "consumer-lag", source, null, target.getResourceName());
+        Future<Map<String, Object>> connFuture = submitCloudQuery(
+                "aliyun", product, "consumer-connections", source, null, target.getResourceName());
+        Future<Map<String, Object>> detailFuture = "ROCKETMQ5".equals(product)
+                ? submitCloudQuery("aliyun", product, "consumer-detail", source, null, target.getResourceName())
+                : null;
+        Future<Map<String, Object>> subFuture = "ROCKETMQ5".equals(product)
+                ? submitCloudQuery("aliyun", product, "consumer-subscriptions", source, null, target.getResourceName())
+                : null;
+
+        Map<String, Object> lagResp = awaitCloudQuery(lagFuture, deadline);
+        Map<String, Object> connResp = awaitCloudQuery(connFuture, deadline);
+        Map<String, Object> detailResp = awaitCloudQuery(detailFuture, deadline);
+        Map<String, Object> subResp = awaitCloudQuery(subFuture, deadline);
+
+        List<Map<String, String>> topicLagRows = extractCloudGroupTopicLagRows(lagResp, subResp);
+        List<Map<String, String>> connectionRows = extractCloudConnectionRows(connResp);
+
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "消费组", target.getResourceName(), null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
-        entries.add(new InfrastructureResourcePanelVO.Entry(
-                "实时面", "云端来源暂未接入消费组位点/实例通道", null,
-                InfrastructureResourcePanelVO.EntryState.WARN));
+        entry(entries, "实例 ID", source.getInstanceId());
+        entry(entries, "产品形态", "ONS".equals(product) ? "阿里云 ONS (RocketMQ 4.x)" : "阿里云 RocketMQ 5.x");
+        appendAliyunGroupOverviewEntries(entries, lagResp, detailResp, connectionRows.size());
+
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(new InfrastructureResourcePanelVO.Section(
-                "group", "消费组元信息（云清单）",
+                "group", "消费组实时概览（阿里云 OpenAPI）",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
+        sections.add(cloudTopicLagSection(topicLagRows,
+                topicLagRows.isEmpty() ? "该消费组暂无实时订阅/堆积数据（或云 OpenAPI 未返回明细）" : null));
+        sections.add(cloudConnectionsSection(connectionRows,
+                connectionRows.isEmpty() ? "当前无在线消费客户端（组离线或未建立连接）" : null));
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
@@ -673,10 +861,11 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         Optional<CloudNamedResource> found;
         try {
             found = tencentReader.findRocketMqTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -694,28 +883,103 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 : sortAttributes(found.get().getAttributes())) {
             cloudEntry(entries, attribute.getKey(), attribute.getValue());
         }
+        List<Map<String, String>> subscriptionRows;
+        try {
+            subscriptionRows = tencentReader.listRocketMqTopicSubscriptions(
+                    credEnv, source.getRegionId(),
+                    source.getInstanceId(), target.getResourceName());
+        } catch (RuntimeException exception) {
+            subscriptionRows = Collections.emptyList();
+        }
+        if (subscriptionRows == null) {
+            subscriptionRows = Collections.emptyList();
+        }
+        appendTencentTopicHealthSummary(entries, found.get().getAttributes(), subscriptionRows);
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(new InfrastructureResourcePanelVO.Section(
                 "topic", "Topic 基础信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
-        sections.add(subscriptionGroupsSection(source, target));
+        sections.add(subscriptionGroupsSection(subscriptionRows));
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_TOPIC_TENCENT", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
     }
 
+    private static void appendTencentTopicHealthSummary(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            Map<String, String> attrs,
+            List<Map<String, String>> subscriptionRows) {
+        String queueNum = firstAttr(attrs, "QueueNum", "ReadQueueNum", "MessageQueueNum");
+        if (queueNum != null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "分区/队列数", queueNum, null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        int groupCount = subscriptionRows.size();
+        int onlineCount = 0;
+        long totalLag = 0L;
+        for (Map<String, String> row : subscriptionRows) {
+            if ("true".equalsIgnoreCase(text(row, "IsOnline"))) {
+                onlineCount++;
+            }
+            totalLag += Math.max(0L, parseLongOr(text(row, "ConsumerLag"), 0L));
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "关联消费组数", String.valueOf(groupCount), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "在线消费组数", onlineCount + " / " + groupCount, null,
+                onlineCount > 0 ? InfrastructureResourcePanelVO.EntryState.OK
+                        : (groupCount > 0 ? InfrastructureResourcePanelVO.EntryState.WARN
+                                : InfrastructureResourcePanelVO.EntryState.NEUTRAL)));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费总堆积", PanelTextFormats.formatCount(String.valueOf(totalLag)), null,
+                totalLag > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                        : InfrastructureResourcePanelVO.EntryState.OK));
+        String healthText;
+        InfrastructureResourcePanelVO.EntryState healthState;
+        if (groupCount == 0) {
+            healthText = "无关联消费组";
+            healthState = InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        } else if (onlineCount == 0) {
+            healthText = "告警（全部消费组离线，总堆积 "
+                    + PanelTextFormats.formatCount(String.valueOf(totalLag)) + "）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else if (totalLag > 0L) {
+            healthText = "存在堆积（" + onlineCount + " / " + groupCount + " 组在线，总堆积 "
+                    + PanelTextFormats.formatCount(String.valueOf(totalLag)) + "）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else {
+            healthText = "正常（" + onlineCount + " / " + groupCount + " 组在线，无堆积）";
+            healthState = InfrastructureResourcePanelVO.EntryState.OK;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费健康状态", healthText, null, healthState));
+    }
+
+    private static String firstAttr(Map<String, String> attrs, String... keys) {
+        if (attrs == null) {
+            return null;
+        }
+        for (String key : keys) {
+            String value = attrs.get(key);
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+            for (Map.Entry<String, String> entry : attrs.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().endsWith("." + key)
+                        && entry.getValue() != null && !entry.getValue().trim().isEmpty()) {
+                    return entry.getValue().trim();
+                }
+            }
+        }
+        return null;
+    }
+
     /** 控制台「订阅 Group」表：组名 / 在线 / 消费方式 / 订阅规则 / 堆积量。 */
     private InfrastructureResourcePanelVO.Section subscriptionGroupsSection(
-            InfrastructureSource source, InfrastructureVerificationTarget target) {
-        List<Map<String, String>> rows;
-        try {
-            rows = tencentReader.listRocketMqTopicSubscriptions(
-                    source.getEnvironment(), source.getRegionId(),
-                    source.getInstanceId(), target.getResourceName());
-        } catch (RuntimeException exception) {
-            rows = Collections.emptyList();
-        }
+            List<Map<String, String>> rows) {
         List<List<String>> rendered = new ArrayList<>();
         for (Map<String, String> row : rows) {
             rendered.add(Arrays.asList(
@@ -749,10 +1013,11 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         Optional<CloudNamedResource> found;
         try {
             found = tencentReader.findRocketMqConsumerGroup(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -773,14 +1038,41 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 : sortAttributes(found.get().getAttributes())) {
             cloudEntry(entries, attribute.getKey(), attribute.getValue());
         }
+        List<Map<String, String>> topicRows = Collections.emptyList();
+        List<Map<String, String>> connectionRows = Collections.emptyList();
+        boolean liveEnriched = false;
+        if (cloudMetadataService != null) {
+            long deadline = Math.min(
+                    System.currentTimeMillis() + CLOUD_ENRICH_DEADLINE_MS,
+                    InfrastructureCancelContext.deadlineMillis());
+            Future<Map<String, Object>> connFuture = submitCloudQuery(
+                    "tencent", "TROCKET", "consumer-connections", source, null, target.getResourceName());
+            Future<Map<String, Object>> topicsFuture = submitCloudQuery(
+                    "tencent", "TROCKET", "consumer-client-topics", source, null, target.getResourceName());
+            Map<String, Object> connResp = awaitCloudQuery(connFuture, deadline);
+            Map<String, Object> topicsResp = awaitCloudQuery(topicsFuture, deadline);
+            connectionRows = extractCloudConnectionRows(connResp);
+            topicRows = extractTrocketClientTopicRows(topicsResp);
+            liveEnriched = connResp != null || topicsResp != null;
+            if (!connectionRows.isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "在线客户端数", String.valueOf(connectionRows.size()), null,
+                        InfrastructureResourcePanelVO.EntryState.OK));
+            }
+        }
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(new InfrastructureResourcePanelVO.Section(
                 "group", "消费组基础信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null,
-                // 2026-11-30：TROCKET DescribeConsumerGroup 不回订阅面；反查需逐 Topic
-                // 扫描（实测 14.3s），超 2s 预算已撤。这里如实说明去哪看，不留空洞。
-                "订阅 Topic 不在本组读接口内：可在 Topic 面板的「订阅 Group」表里按组反查"));
+                !topicRows.isEmpty() ? null
+                        : "订阅 Topic 需存在在线客户端才可从 DescribeConsumerClient 聚合；离线组可在 Topic 面板的「订阅 Group」表里反查"));
+        if (liveEnriched) {
+            sections.add(cloudTopicLagSection(topicRows,
+                    topicRows.isEmpty() ? "当前无在线客户端上报订阅 Topic（组离线或未订阅）" : null));
+            sections.add(cloudConnectionsSection(connectionRows,
+                    connectionRows.isEmpty() ? "当前无在线消费客户端（组离线）" : null));
+        }
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
@@ -788,10 +1080,11 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
 
     private InfrastructureResourcePanelVO aliyunPanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         Optional<CloudNamedResource> found;
         try {
             found = cloudGateway.findRocketMqTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
@@ -814,16 +1107,477 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
                 "topic", "Topic 元信息（云清单属性）",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
-        sections.add(new InfrastructureResourcePanelVO.Section(
-                "groups", "关联消费组（堆积/位点）",
-                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
-                null, null,
-                Collections.singletonList("消费组"),
-                Collections.<List<String>>emptyList(),
-                "云端来源暂未接入堆积/位点通道"));
+        if (cloudMetadataService == null) {
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "groups", "关联消费组（堆积/位点）",
+                    InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                    null, null,
+                    Collections.singletonList("消费组"),
+                    Collections.<List<String>>emptyList(),
+                    "云端来源暂未接入堆积/位点通道"));
+        } else {
+            String product = resolveAliyunRocketMqProduct(source);
+            Map<String, Object> subResp = queryCloudSync(
+                    "aliyun", product, "topic-subscriptions", source, target.getResourceName(), null);
+            List<Map<String, String>> subRows = extractAliyunTopicSubscriptionRows(subResp);
+            List<List<String>> rendered = new ArrayList<>();
+            int onlineCount = 0;
+            for (Map<String, String> row : subRows) {
+                String statusText = row.getOrDefault("status", "—");
+                if ("在线".equals(statusText)) {
+                    onlineCount++;
+                }
+                rendered.add(Arrays.asList(
+                        row.getOrDefault("group", "—"),
+                        statusText,
+                        row.getOrDefault("messageModel", "—"),
+                        row.getOrDefault("subString", "—"),
+                        row.getOrDefault("expressionType", "—")));
+            }
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "关联消费组数", String.valueOf(subRows.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            if (!subRows.isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "在线消费组数", onlineCount + " / " + subRows.size(), null,
+                        onlineCount > 0 ? InfrastructureResourcePanelVO.EntryState.OK
+                                : InfrastructureResourcePanelVO.EntryState.WARN));
+            }
+            String note = subResp == null
+                    ? "云 OpenAPI 暂不可用或未配置凭据，未能拉取实时订阅消费组"
+                    : (rendered.isEmpty() ? "该 Topic 暂无订阅消费组" : null);
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "groups", "订阅消费组（" + rendered.size() + "）",
+                    InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                    null, null,
+                    Arrays.asList("消费组", "在线状态", "消费模式", "订阅规则", "过滤类型"),
+                    rendered, note));
+        }
         return new InfrastructureResourcePanelVO(
                 "ROCKETMQ_TOPIC_CLOUD", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
+    }
+
+    private static String resolveAliyunRocketMqProduct(InfrastructureSource source) {
+        String id = source == null || source.getInstanceId() == null ? "" : source.getInstanceId().trim();
+        if (id.toUpperCase(Locale.ROOT).startsWith("MQ_INST_")) {
+            return "ONS";
+        }
+        return "ROCKETMQ5";
+    }
+
+    private Future<Map<String, Object>> submitCloudQuery(
+            final String provider, final String product, final String operation,
+            final InfrastructureSource source, final String topic, final String groupId) {
+        return CLOUD_PANEL_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                new Callable<Map<String, Object>>() {
+                    @Override
+                    public Map<String, Object> call() {
+                        return queryCloudSync(provider, product, operation, source, topic, groupId);
+                    }
+                }));
+    }
+
+    private Map<String, Object> queryCloudSync(
+            String provider, String product, String operation,
+            InfrastructureSource source, String topic, String groupId) {
+        if (cloudMetadataService == null || source == null
+                || source.getRegionId() == null || source.getInstanceId() == null) {
+            return null;
+        }
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("region", source.getRegionId());
+        args.put("instanceId", source.getInstanceId());
+        args.put("environment", source.getEnvironment() == null ? "" : source.getEnvironment());
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
+        if (credEnv != null && !credEnv.isEmpty()) {
+            args.put("cloudAccountEnv", credEnv);
+        }
+        if (topic != null && !topic.isEmpty()) {
+            args.put("topic", topic);
+        }
+        if (groupId != null && !groupId.isEmpty()) {
+            args.put("groupId", groupId);
+        }
+        try {
+            Map<String, Object> resp = cloudMetadataService.query(provider, product, operation, args);
+            if (resp == null || resp.get("code") != null || !Boolean.TRUE.equals(resp.get("available"))) {
+                return null;
+            }
+            return resp;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static Map<String, Object> awaitCloudQuery(Future<Map<String, Object>> future, long deadline) {
+        if (future == null) {
+            return null;
+        }
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0L) {
+            future.cancel(true);
+            return null;
+        }
+        try {
+            return future.get(remaining, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            return null;
+        } catch (Exception ignored) {
+            future.cancel(true);
+            return null;
+        }
+    }
+
+    private static List<Map<String, String>> extractAliyunTopicSubscriptionRows(Map<String, Object> queryResp) {
+        List<Map<String, String>> rows = new ArrayList<>();
+        Map<?, ?> payload = unwrapCloudResult(queryResp);
+        if (payload == null) {
+            return rows;
+        }
+        // RocketMQ5 ListTopicSubscriptions: {data: [{consumerGroupId, subscriptionStatus, messageModel, filterExpression, filterExpressionType}]}
+        Object data = payload.get("data");
+        if (data instanceof List) {
+            for (Object item : (List<?>) data) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> m = (Map<?, ?>) item;
+                String group = objStr(m.get("consumerGroupId"));
+                if (group.isEmpty()) {
+                    continue;
+                }
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("group", group);
+                String status = objStr(m.get("subscriptionStatus"));
+                row.put("status", "ONLINE".equalsIgnoreCase(status) ? "在线"
+                        : ("OFFLINE".equalsIgnoreCase(status) ? "离线" : (status.isEmpty() ? "—" : status)));
+                row.put("messageModel", objStrOrDash(m.get("messageModel")));
+                row.put("subString", objStrOrDash(m.get("filterExpression")));
+                row.put("expressionType", objStrOrDash(m.get("filterExpressionType")));
+                rows.add(row);
+            }
+            return rows;
+        }
+        // ONS OnsTopicSubDetail: {data|Data: {subscriptionDataList|SubscriptionDataList: {subscriptionDataList|SubscriptionDataList: [...]}}}
+        Object subOuter = firstMapVal(payload, "subscriptionDataList", "SubscriptionDataList");
+        if (subOuter == null && payload.get("data") instanceof Map) {
+            subOuter = firstMapVal((Map<?, ?>) payload.get("data"), "subscriptionDataList", "SubscriptionDataList");
+        }
+        if (subOuter == null && payload.get("Data") instanceof Map) {
+            subOuter = firstMapVal((Map<?, ?>) payload.get("Data"), "SubscriptionDataList", "subscriptionDataList");
+        }
+        Object list = subOuter instanceof Map
+                ? firstMapVal((Map<?, ?>) subOuter, "subscriptionDataList", "SubscriptionDataList")
+                : subOuter;
+        if (list instanceof List) {
+            for (Object item : (List<?>) list) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> m = (Map<?, ?>) item;
+                String group = objStr(firstMapVal(m, "groupId", "GroupId"));
+                if (group.isEmpty()) {
+                    continue;
+                }
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("group", group);
+                String online = objStr(firstMapVal(m, "online", "Online"));
+                row.put("status", "true".equalsIgnoreCase(online) ? "在线"
+                        : ("false".equalsIgnoreCase(online) ? "离线" : "—"));
+                row.put("messageModel", objStrOrDash(firstMapVal(m, "messageModel", "MessageModel")));
+                row.put("subString", objStrOrDash(firstMapVal(m, "subString", "SubString")));
+                row.put("expressionType", "TAG");
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    private static void appendAliyunGroupOverviewEntries(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            Map<String, Object> lagResp, Map<String, Object> detailResp, int onlineClientCount) {
+        Map<?, ?> detail = unwrapCloudDataMap(detailResp);
+        if (detail != null) {
+            entry(entries, "状态", objStr(firstMapVal(detail, "status", "Status")));
+            entry(entries, "投递模式", objStr(firstMapVal(detail, "deliveryOrderType", "DeliveryOrderType")));
+            entry(entries, "备注", objStr(firstMapVal(detail, "remark", "Remark")));
+        }
+        Map<?, ?> lag = unwrapCloudDataMap(lagResp);
+        if (lag != null) {
+            Object totalLagObj = lag.get("totalLag");
+            if (totalLagObj instanceof Map) {
+                Map<?, ?> tl = (Map<?, ?>) totalLagObj;
+                String ready = objStr(tl.get("readyCount"));
+                if (!ready.isEmpty()) {
+                    long readyNum = parseLongOr(ready, 0L);
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            "消息堆积量", formatCount(ready), null,
+                            readyNum > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                                    : InfrastructureResourcePanelVO.EntryState.OK));
+                }
+                entry(entries, "处理中消息数", formatCount(objStr(tl.get("inflightCount"))));
+            } else {
+                Object online = firstMapVal(lag, "online", "Online");
+                if (online != null) {
+                    boolean isOnline = "true".equalsIgnoreCase(String.valueOf(online));
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            "在线状态", isOnline ? "在线" : "离线", null,
+                            isOnline ? InfrastructureResourcePanelVO.EntryState.OK
+                                    : InfrastructureResourcePanelVO.EntryState.WARN));
+                }
+                String totalDiff = objStr(firstMapVal(lag, "totalDiff", "TotalDiff"));
+                if (!totalDiff.isEmpty()) {
+                    long diffNum = parseLongOr(totalDiff, 0L);
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            "消息堆积量", formatCount(totalDiff), null,
+                            diffNum > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                                    : InfrastructureResourcePanelVO.EntryState.OK));
+                }
+                String consumeTps = objStr(firstMapVal(lag, "consumeTps", "ConsumeTps"));
+                if (!consumeTps.isEmpty()) {
+                    entry(entries, "消费 TPS", tps(consumeTps));
+                }
+            }
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "在线客户端数", String.valueOf(onlineClientCount), null,
+                onlineClientCount > 0 ? InfrastructureResourcePanelVO.EntryState.OK
+                        : InfrastructureResourcePanelVO.EntryState.WARN));
+    }
+
+    private static List<Map<String, String>> extractCloudGroupTopicLagRows(
+            Map<String, Object> lagResp, Map<String, Object> subResp) {
+        Map<String, Map<String, String>> byTopic = new LinkedHashMap<>();
+        Map<?, ?> lag = unwrapCloudDataMap(lagResp);
+        if (lag != null) {
+            Object topicLagMap = lag.get("topicLagMap");
+            if (topicLagMap instanceof Map) {
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) topicLagMap).entrySet()) {
+                    if (!(e.getValue() instanceof Map)) {
+                        continue;
+                    }
+                    String tName = objStr(e.getKey());
+                    if (tName.isEmpty()) {
+                        continue;
+                    }
+                    Map<?, ?> val = (Map<?, ?>) e.getValue();
+                    Map<String, String> row = new LinkedHashMap<>();
+                    row.put("topic", tName);
+                    row.put("lag", formatCount(objStr(val.get("readyCount"))));
+                    row.put("subString", "—");
+                    row.put("lastTime", lastTime(objStr(val.get("lastConsumeTimestamp")), objStr(val.get("readyCount"))));
+                    byTopic.put(tName, row);
+                }
+            }
+            Object detailOuter = firstMapVal(lag, "detailInTopicList", "DetailInTopicList");
+            Object detailList = detailOuter instanceof Map
+                    ? firstMapVal((Map<?, ?>) detailOuter, "detailInTopicDo", "DetailInTopicDo")
+                    : detailOuter;
+            if (detailList instanceof List) {
+                for (Object item : (List<?>) detailList) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> m = (Map<?, ?>) item;
+                    String tName = objStr(firstMapVal(m, "topic", "Topic"));
+                    if (tName.isEmpty()) {
+                        continue;
+                    }
+                    String lagStr = objStr(firstMapVal(m, "totalDiff", "TotalDiff"));
+                    Map<String, String> row = new LinkedHashMap<>();
+                    row.put("topic", tName);
+                    row.put("lag", formatCount(lagStr));
+                    row.put("subString", "—");
+                    row.put("lastTime", lastTime(objStr(firstMapVal(m, "lastTimestamp", "LastTimestamp")), lagStr));
+                    byTopic.put(tName, row);
+                }
+            }
+        }
+        Map<?, ?> subPayload = unwrapCloudResult(subResp);
+        if (subPayload != null && subPayload.get("data") instanceof List) {
+            for (Object item : (List<?>) subPayload.get("data")) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> m = (Map<?, ?>) item;
+                String tName = objStr(m.get("topicName"));
+                if (tName.isEmpty()) {
+                    continue;
+                }
+                Map<String, String> row = byTopic.get(tName);
+                if (row == null) {
+                    row = new LinkedHashMap<>();
+                    row.put("topic", tName);
+                    row.put("lag", "—");
+                    row.put("lastTime", "—");
+                    byTopic.put(tName, row);
+                }
+                String expr = objStr(m.get("filterExpression"));
+                if (!expr.isEmpty()) {
+                    row.put("subString", expr);
+                }
+            }
+        }
+        return new ArrayList<>(byTopic.values());
+    }
+
+    private static List<Map<String, String>> extractTrocketClientTopicRows(Map<String, Object> topicsResp) {
+        List<Map<String, String>> rows = new ArrayList<>();
+        Map<?, ?> payload = unwrapCloudResult(topicsResp);
+        if (payload == null || !(payload.get("topics") instanceof List)) {
+            return rows;
+        }
+        for (Object item : (List<?>) payload.get("topics")) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            String tName = objStr(firstMapVal(m, "TopicName", "Topic"));
+            if (tName.isEmpty()) {
+                continue;
+            }
+            String lagStr = objStr(m.get("ConsumerLag"));
+            Map<String, String> row = new LinkedHashMap<>();
+            row.put("topic", tName);
+            row.put("lag", formatCount(lagStr));
+            row.put("subString", objStrOrDash(m.get("SubString")));
+            row.put("lastTime", lastTime(objStr(m.get("LastUpdateTime")), lagStr));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static List<Map<String, String>> extractCloudConnectionRows(Map<String, Object> connResp) {
+        List<Map<String, String>> rows = new ArrayList<>();
+        Map<?, ?> payload = unwrapCloudResult(connResp);
+        if (payload == null) {
+            return rows;
+        }
+        Map<?, ?> body = payload.get("Response") instanceof Map ? (Map<?, ?>) payload.get("Response") : payload;
+        Object list = null;
+        if (body.get("Data") instanceof List) {
+            list = body.get("Data");
+        } else if (body.get("connections") instanceof List) {
+            list = body.get("connections");
+        } else if (body.get("data") instanceof Map) {
+            Map<?, ?> d = (Map<?, ?>) body.get("data");
+            list = d.get("connections");
+            if (!(list instanceof List)) {
+                Object cl = firstMapVal(d, "connectionList", "ConnectionList");
+                if (cl instanceof Map) {
+                    list = firstMapVal((Map<?, ?>) cl, "connectionDo", "ConnectionDo");
+                }
+            }
+        } else if (body.get("Data") instanceof Map) {
+            Object cl = firstMapVal((Map<?, ?>) body.get("Data"), "ConnectionList", "connectionList");
+            if (cl instanceof Map) {
+                list = firstMapVal((Map<?, ?>) cl, "ConnectionDo", "connectionDo");
+            }
+        }
+        if (!(list instanceof List)) {
+            return rows;
+        }
+        for (Object item : (List<?>) list) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            String addr = objStr(firstMapVal(m, "hostname", "ClientAddr", "clientAddr", "ClientIp", "clientIp"));
+            String clientId = objStr(firstMapVal(m, "clientId", "ClientId"));
+            if (addr.isEmpty() && clientId.isEmpty()) {
+                continue;
+            }
+            Map<String, String> row = new LinkedHashMap<>();
+            row.put("clientAddr", addr.isEmpty() ? "—" : addr);
+            row.put("clientId", clientId.isEmpty() ? "—" : clientId);
+            row.put("version", objStrOrDash(firstMapVal(m, "version", "Version")));
+            row.put("language", objStrOrDash(firstMapVal(m, "language", "Language")));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static InfrastructureResourcePanelVO.Section cloudTopicLagSection(
+            List<Map<String, String>> rows, String emptyNote) {
+        List<List<String>> rendered = new ArrayList<>();
+        for (Map<String, String> row : rows) {
+            rendered.add(Arrays.asList(
+                    row.getOrDefault("topic", "—"),
+                    row.getOrDefault("lag", "—"),
+                    row.getOrDefault("subString", "—"),
+                    row.getOrDefault("lastTime", "—")));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "topics", "订阅 Topic 与堆积（" + rendered.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "堆积量", "订阅规则", "最近消费/更新时间"),
+                rendered, rendered.isEmpty() ? emptyNote : null);
+    }
+
+    private static InfrastructureResourcePanelVO.Section cloudConnectionsSection(
+            List<Map<String, String>> rows, String emptyNote) {
+        List<List<String>> rendered = new ArrayList<>();
+        for (Map<String, String> row : rows) {
+            rendered.add(Arrays.asList(
+                    row.getOrDefault("clientAddr", "—"),
+                    row.getOrDefault("clientId", "—"),
+                    row.getOrDefault("version", "—"),
+                    row.getOrDefault("language", "—")));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "connections", "在线消费实例（" + rendered.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("客户端 IP / 地址", "客户端 ID", "版本", "语言"),
+                rendered, rendered.isEmpty() ? emptyNote : null);
+    }
+
+    private static Map<?, ?> unwrapCloudResult(Map<String, Object> queryResp) {
+        if (queryResp == null) {
+            return null;
+        }
+        Object result = queryResp.get("result");
+        return result instanceof Map ? (Map<?, ?>) result : null;
+    }
+
+    private static Map<?, ?> unwrapCloudDataMap(Map<String, Object> queryResp) {
+        Map<?, ?> payload = unwrapCloudResult(queryResp);
+        if (payload == null) {
+            return null;
+        }
+        if (payload.get("data") instanceof Map) {
+            return (Map<?, ?>) payload.get("data");
+        }
+        if (payload.get("Data") instanceof Map) {
+            return (Map<?, ?>) payload.get("Data");
+        }
+        return payload;
+    }
+
+    private static Object firstMapVal(Map<?, ?> map, String... keys) {
+        if (map == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val != null) {
+                return val;
+            }
+        }
+        return null;
+    }
+
+    private static String objStr(Object val) {
+        return val == null ? "" : String.valueOf(val).trim();
+    }
+
+    private static String objStrOrDash(Object val) {
+        String s = objStr(val);
+        return s.isEmpty() ? "—" : s;
     }
 
     private static List<Map.Entry<String, String>> sortAttributes(

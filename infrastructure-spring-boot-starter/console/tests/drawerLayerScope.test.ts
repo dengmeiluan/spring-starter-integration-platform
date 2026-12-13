@@ -6,17 +6,13 @@ import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
 
 /**
- * 抽屉 portal 作用域契约（2026-11-27）。
+ * 抽屉 portal 作用域契约（2026-11-27；2026-12-07 统一收编进 ConsoleDrawer）。
  *
  * 2026-11-27 实测：antd Drawer 内容走 portal 挂到 body，`.ant-drawer` 的祖先链是
- * body（**没有** `.infra-console-shell`）。于是 wechat-flat.css 里那批
- * `body .infra-console-shell .ant-drawer-*` 皮肤规则（圆角/发丝线头脚/遮罩）
- * 从未命中过任何抽屉——抽屉一直是 antd 原样；统一类（ShowMoreRow/PanelSkeleton）
- * 落进抽屉也退回 UA 默认。
- *
- * 修法：全部控制台抽屉挂 `rootClassName="infra-console-layer"`，皮肤规则与统一类
- * 一律写成双根 `:is(.infra-console-shell, .infra-console-layer)`。本契约同时钉住
- * 「抽屉数量 == 根类数量」——新增抽屉漏挂即红。
+ * body（**没有** `.infra-console-shell`）。于是控制面皮肤规则必须双根书写
+ * `:is(.infra-console-shell, .infra-console-layer)`，且全站唯一抽屉外壳
+ * `ConsoleDrawer` 必须无条件为底层 `<Drawer>` 挂上 `infra-console-layer` 根类
+ * （不允许宿主逐个手动传，防止新增抽屉漏挂导致 portal 内皮肤与统一类退回默认）。
  */
 const consoleRoot = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -31,27 +27,48 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-test('每个控制台抽屉都挂 infra-console-layer（数量对等）', () => {
-  let drawers = 0;
-  let layers = 0;
-  const missing: string[] = [];
+test('全站只允许 ConsoleDrawer 渲染裸 antd Drawer，且所有抽屉宿主都挂 infra-console-layer', () => {
+  const rawDrawerFiles: string[] = [];
+  const consoleDrawerHosts: string[] = [];
+  const missingLayerHosts: string[] = [];
+
+  const wrapperSource = stripComments(
+    readFileSync(new URL('../src/components/ConsoleDrawer.tsx', import.meta.url), 'utf8'),
+  ).replace(/\r\n/g, '\n');
+  const wrapperEnforcesLayer = /rootClassName\s*=[\s\S]{0,120}infra-console-layer/.test(wrapperSource);
+
   for (const file of walk(consoleRoot)) {
+    const rel = file.replace(/\\/g, '/').split('/src/')[1];
     const source = stripComments(readFileSync(file, 'utf8')).replace(/\r\n/g, '\n');
-    const open = source.match(/<Drawer\b/g) ?? [];
-    const root = source.match(/rootClassName="infra-console-layer"/g) ?? [];
-    drawers += open.length;
-    layers += root.length;
-    if (root.length < open.length) {
-      missing.push(`${file.replace(/\\/g, '/').split('/src/')[1]}（${open.length} 抽屉 / ${root.length} 根类）`);
+    if (/<Drawer\b/.test(source)) {
+      rawDrawerFiles.push(rel);
+    }
+    const opens = source.match(/<ConsoleDrawer\b/g) ?? [];
+    if (opens.length > 0) {
+      consoleDrawerHosts.push(rel);
+      if (!wrapperEnforcesLayer) {
+        const layers = source.match(/rootClassName="infra-console-layer"/g) ?? [];
+        if (layers.length < opens.length) {
+          missingLayerHosts.push(`${rel}（${opens.length} 抽屉 / ${layers.length} 根类）`);
+        }
+      }
     }
   }
-  assert.ok(drawers > 0, '一个 Drawer 都没扫到——普查入口错了');
-  assert.deepEqual(missing, [], `以下文件有抽屉未挂 infra-console-layer（抽屉皮肤与统一类在 portal 里会失效）：${missing.join('；')}`);
-  assert.equal(layers, drawers, `根类数量(${layers}) != 抽屉数量(${drawers})`);
+
+  assert.deepEqual(
+    rawDrawerFiles,
+    ['components/ConsoleDrawer.tsx'],
+    `全站只允许 ConsoleDrawer 渲染裸 <Drawer>，发现绕过外壳：${rawDrawerFiles.join('、')}`,
+  );
+  assert.ok(consoleDrawerHosts.length >= 15, `只扫到 ${consoleDrawerHosts.length} 个 ConsoleDrawer 宿主——普查异常`);
+  assert.ok(
+    wrapperEnforcesLayer,
+    `ConsoleDrawer.tsx 未默认注入 rootClassName="infra-console-layer"（导致以下宿主缺层类：${missingLayerHosts.join('；')}）`,
+  );
 });
 
-test('抽屉皮肤规则双根（壳 + 抽屉根类）', () => {
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+test('抽屉皮肤规则双根（壳 + 抽屉根类，落盘于 control-plane.css）', () => {
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
   for (const part of ['ant-drawer-content', 'ant-drawer-header', 'ant-drawer-title', 'ant-drawer-footer', 'ant-drawer-mask']) {
     assert.match(
       css,

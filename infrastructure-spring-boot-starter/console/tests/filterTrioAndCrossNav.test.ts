@@ -152,17 +152,19 @@ test('面板分节折叠：details/summary 头 + 记忆到 infra.locator.section
 
 // ── 4. 两抽屉拖宽接线 ───────────────────────────────────────────
 
-test('ExportDrawer 接 useResizableDrawer（预登记键 + 默认宽回退 + 左缘手柄）', () => {
-  assert.match(exportDrawer, /useResizableDrawer\('infra\.connections\.exportDrawer\.width\.v1'\)/);
-  assert.match(exportDrawer, /width=\{drawerWidth \?\? 'min\(1040px, 100vw\)'\}/);
-  // 2026-11-27：手柄统一 <DrawerResizeHandle />（两处理器一次接齐）
-  assert.match(exportDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+test('ExportDrawer 接 ConsoleDrawer 拖拽记忆（预登记键 + 默认宽回退 + 共享左缘手柄）', () => {
+  const consoleDrawer = read('../src/components/ConsoleDrawer.tsx');
+  assert.match(exportDrawer, /<ConsoleDrawer[\s\S]{0,160}storageKey="infra\.connections\.exportDrawer\.width\.v1"/);
+  assert.match(exportDrawer, /defaultWidth="min\(1040px, 100vw\)"/);
+  assert.match(consoleDrawer, /useResizableDrawer\(/);
+  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
-test('RefreshSourceDrawer 接 useResizableDrawer + 来源结果列表内滚', () => {
-  assert.match(refreshDrawer, /useResizableDrawer\('infra\.locator\.refreshDrawer\.width\.v1'\)/);
-  assert.match(refreshDrawer, /width=\{drawerWidth \?\? 'min\(720px, 100vw\)'\}/);
-  assert.match(refreshDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+test('RefreshSourceDrawer 接 ConsoleDrawer 拖拽记忆 + 来源结果列表内滚', () => {
+  const consoleDrawer = read('../src/components/ConsoleDrawer.tsx');
+  assert.match(refreshDrawer, /<ConsoleDrawer[\s\S]{0,160}storageKey="infra\.locator\.refreshDrawer\.width\.v1"/);
+  assert.match(refreshDrawer, /defaultWidth="min\(720px, 100vw\)"/);
+  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
   assert.match(locatorCss, /\.infra-refresh-outcomes \{[^}]*max-height: 240px;[^}]*overflow-y: auto;/);
 });
 

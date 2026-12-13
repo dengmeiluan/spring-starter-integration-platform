@@ -2,6 +2,7 @@ import { Alert, Tooltip } from 'antd';
 import { WarningFilled } from '@ant-design/icons';
 import React, { useState } from 'react';
 import { useAuthStore } from '../store/auth';
+import { resolveLoginUrl } from '../utils/hostLogin.ts';
 
 /**
  * D1：门户会话失效位（两页共用）。
@@ -37,6 +38,8 @@ const SessionExpiredNotice: React.FC = () => {
       </Tooltip>
     );
   }
+  // 2026-12-03：自动跳转被防抖/宿主识别拦住时的手动入口——不允许「只报错、无出路」。
+  const loginUrl = typeof window === 'undefined' ? null : resolveLoginUrl(window.location.href);
   return (
     <Alert
       className="infra-session-expired-notice infra-slim-alert"
@@ -47,6 +50,9 @@ const SessionExpiredNotice: React.FC = () => {
       // SR 用户必须收到这一状态突变（antd 6 Alert 不自动产生 alert 语义）
       role="alert"
       title={text}
+      action={loginUrl ? (
+        <a href={loginUrl} target="_top" rel="noreferrer">去登录</a>
+      ) : undefined}
     />
   );
 };

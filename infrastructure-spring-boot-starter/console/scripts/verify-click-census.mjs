@@ -1292,11 +1292,11 @@ const newUrlOk = await fillLabeled('跳转地址', 'https://e2e.example.com/x');
 await sleep(200);
 const newSaveClicked = await clickText('^创\\s*建$', { scope: '.ant-drawer' });
 await sleep(1600);
-const linkListText = () => evalJs(`[...document.querySelectorAll('.platform-link-group')].map((n) => n.innerText || '').join(' ')`);
+const linkListText = () => evalJs(`[...document.querySelectorAll('.platform-links-table-wrap')].map((n) => n.innerText || '').join(' ')`);
 const newListed = (await linkListText()).includes(newLinkName);
 const newDeleteOpened = await evalJs(`(() => {
   const name = ${JSON.stringify(newLinkName)};
-  const container = [...document.querySelectorAll('div, section')].find((n) => n.getClientRects().length
+  const container = [...document.querySelectorAll('tr.platform-link-row, div, section')].find((n) => n.getClientRects().length
     && (n.innerText || '').includes(name) && (n.innerText || '').includes('删 除') && (n.innerText || '').length < 420);
   if (!container) return false;
   const btn = [...container.querySelectorAll('button')].find((b) => (b.innerText || '').trim() === '删 除');

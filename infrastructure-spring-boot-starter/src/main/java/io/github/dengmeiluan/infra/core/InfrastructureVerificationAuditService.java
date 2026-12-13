@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionVerificationAuditMapper;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionVerificationAudit;
+import io.github.dengmeiluan.infra.config.InfrastructureConnectivityFailures;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
@@ -35,11 +36,15 @@ public class InfrastructureVerificationAuditService {
             new HashSet<>(Arrays.asList(
                     "REACHABLE", "UNREACHABLE", "AUTH_FAILED", "PERMISSION_LIMITED")));
     private static final int HISTORY_LIMIT = 100;
+    private static final long STORE_CIRCUIT_OPEN_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
 
     private final InfrastructureConnectionVerificationAuditMapper mapper;
     private final InfrastructureAuditDigestService digestService;
     private final InfrastructureModuleProperties.Verification.Audit auditProperties;
     private final Clock clock;
+    /** 2026-12-07 生产实测：PG 挂死时 discover() 循环逐条恢复验证审计，每条吃满建连超时导致持锁百分钟。
+     *  命中连通性故障后短熔断 10s，窗口内直接返回 empty（与超时后降级结果等价）。 */
+    private volatile long storeCircuitOpenUntilNanos;
 
     public InfrastructureVerificationAuditService(
             InfrastructureConnectionVerificationAuditMapper mapper,
@@ -119,6 +124,9 @@ public class InfrastructureVerificationAuditService {
         if (!digestService.isConfigured()) {
             return Optional.empty();
         }
+        if (System.nanoTime() < storeCircuitOpenUntilNanos) {
+            return Optional.empty();
+        }
         try {
             InfrastructureConnectionVerificationAudit audit = mapper.selectLatestReusable(
                     resolved.getSource().getConnectionSourceKey(), fingerprint(resolved), utc(now));
@@ -133,6 +141,9 @@ public class InfrastructureVerificationAuditService {
                     audit.getVerifiedAt().toInstant(ZoneOffset.UTC),
                     audit.getReuseExpiresAt().toInstant(ZoneOffset.UTC)));
         } catch (RuntimeException ignored) {
+            if (InfrastructureConnectivityFailures.isConnectivity(ignored)) {
+                storeCircuitOpenUntilNanos = System.nanoTime() + STORE_CIRCUIT_OPEN_NANOS;
+            }
             log.warn("Infrastructure verification audit restoration is unavailable");
             return Optional.empty();
         }

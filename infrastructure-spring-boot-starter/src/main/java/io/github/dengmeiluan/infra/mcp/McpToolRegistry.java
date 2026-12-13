@@ -44,14 +44,13 @@ public class McpToolRegistry {
                         + "/{connectionId}/verification-history 同源）；"
                         + "status 非 AVAILABLE 时 records 为空是「留档面不可用」，不是「没校验过」。"
                         + "redis-key-probe（只读）对 REDIS 连接做单 key 探活：EXISTS/TYPE/TTL 三个"
-                        + "O(1) 只读命令（connectionId+key 必填，与 REST "
-                        + "/{connectionId}/redis-key/probe 同一条链）；只发单键命令、"
-                        + "绝不发 KEYS/SCAN 等枚举命令，**也绝不读取键值内容**——"
-                        + "所以生产连接同样可用（只读元数据不触碰「生产可写永不允许」的底线），"
-                        + "回执 message 会注明「生产只读探测：不读取键值内容」；"
+                        + "O(1) 只读命令（传 connectionId+key，或省略 connectionId 用 environment/keyword 定位可见 Redis 连接，"
+                        + "与 REST /{connectionId}/redis-key/probe 同一条链）；只发单键命令、"
+                        + "绝不发 KEYS/SCAN 等枚举命令，**生产连接绝不读取键值内容**（只读元数据不触碰生产红线），"
+                        + "返回 cardinality（集合/哈希/列表/ZSet 元素数，生产只读安全）；"
                         + "环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED。"
                         + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
-                        + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。"
+                        + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND（多匹配回 AMBIGUOUS_CONNECTION 候选列表）。"
                         + "cloud-api（只读，2026-11-27）云 OpenAPI 兜底取证：控制台/直连不可达时用厂商"
                         + " OpenAPI 拿元数据。operation=availability 回四域配置态（只回布尔，无密钥）；"
                         + "其余 operation 需 provider（aliyun|tencent）+ product："
@@ -83,10 +82,14 @@ public class McpToolRegistry {
                         + " {format:\"dbx-config\"} 载荷：按 库型+host+port+database 去重、环境标签进名称、"
                         + "显式生产连接带 read_only+is_production、未标环境按只读兜底；"
                         + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。"
-                        + "生产行默认不导出（omittedProduction 如实计数）：需要时由超级管理员在控制台签发"
-                        + "一次性 exportToken（audience=mcp，120s），或宿主显式 allow-mcp-production-export。",
+                        + "生产行默认不导出（omittedProduction 如实计数）：需要时须开启 production-export.enabled "
+                        + "且命中 IP CIDR 白名单，由超级管理员签发一次性 exportToken（audience=mcp，120s），"
+                        + "或开启 allow-mcp-production-export；支持可选 encryptForKeyId 用授权机器 RSA 公钥做混合加密。"
+                        + "connection-impact（只读）一站式连接逆向影响面分析：传 connectionId（可选 includeConfigRefs/limit），"
+                        + "汇总按产品/环境分组的托管资源（relatedResourcesPage）、定义该连接的 Nacos 配置坐标，"
+                        + "并在有 infra:config:view 时在严格 1,500ms 预算内脱敏反查引用该连接的业务 Nacos DataId（绝不泄露隐藏端点或明文密码）。",
                 Arrays.asList("list", "instances", "get", "related", "verify", "census", "refresh",
-                        "verification-history", "redis-key-probe", "cloud-api", "dbx-config"), false,
+                        "verification-history", "redis-key-probe", "cloud-api", "dbx-config", "connection-impact"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
@@ -120,18 +123,25 @@ public class McpToolRegistry {
                         + "不自动更新」——与 REST /sources 的 refreshPolicy 同一组件。"
                         + "2026-11-21 起资源详情面板族五个懒加载面全部暴露（只读，均与 REST "
                         + "/resource-locator/{resourceKey}/… 同一条 service 链，权限同 search/get 的 "
-                        + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL + "
-                        + "estimatedRows 数据量**估算**（statistics 目录口径：MySQL "
-                        + "information_schema.TABLE_ROWS / PG pg_class.reltuples；**不是 COUNT(*)**，"
-                        + "回答时说「约」；null=统计不可得，不是 0）+ estimatedRowsSource + "
-                        + "statisticsUpdatedAt（PG 上次 ANALYZE/VACUUM）——用户问「这个表预估数据量多少」"
-                        + "直接用它；structureVariantId 必填＝get 返回的 structureVariants[].structureVariantId，"
-                        + "占位值 unfingerprinted）、topic-config（TOPIC 配置定义 KV 文本）、"
+                        + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL + estimatedRows 估算行数 + "
+                        + "dataBytes/indexBytes/totalBytes 存储字节；structureVariantId 可选，缺省由服务端自动解析）、"
+                        + "table-inspect（一站式表排障：传 resourceKey 或 tableName + 可选 environment/database，"
+                        + "一次返回托管实例、安全脱敏连接摘要、估算行数、存储字节、列、索引与 DDL，绝不暴露生产写凭据）、"
+                        + "topic-health（一站式 Topic 健康诊断：传 resourceKey 或 topicName + 可选 environment/refresh，"
+                        + "一次返回分区数、关联/在线消费组数、总堆积、归一化健康状态、托管实例与消费组明细含 onlineClients/lag/state）、"
+                        + "consumer-group-inspect（一站式消费组诊断：传 resourceKey 或 groupId + 可选 environment/refresh，"
+                        + "融合自建 Kafka/RocketMQ 面板与云 OpenAPI 视图，返回在线状态、在线客户端 IP、订阅 Topic、总堆积、Top 堆积分区与托管连接）、"
+                        + "table-schema-diff（跨环境/跨结构变体表结构并行 Diff：传 resourceKey 或 tableName + leftEnvironment/rightEnvironment "
+                        + "或 leftVariantId/rightVariantId，只读并行拉取两侧元数据，返回 columnDiff/indexDiff/rowCountDiff/storageBytesDiff/identical 与有界 ddlDiff）、"
+                        + "database-inspect（一站式数据库巡检：传 resourceKey 或 databaseName + 可选 environment/keyword/pageNum/pageSize/refresh，"
+                        + "返回库状态/面板摘要、经凭据口径裁剪的托管连接与归属该库的分页表清单）、"
+                        + "index-inspect（一站式索引/向量集合诊断：传 resourceKey 或 indexName/collectionName + 可选 environment/refresh，"
+                        + "同时支持 Elasticsearch INDEX 健康/分片/文档/存储/settings/mapping/别名 与 Milvus COLLECTION loadState/entityCount/vectorDimension/metricType/indexType/schema/分区）、"
+                        + "topic-config（TOPIC 配置定义 KV 文本）、"
                         + "consumer-group-detail（CONSUMER_GROUP 的 state/成员/lag 快照）、"
-                        + "index-mapping（ES INDEX 的 mapping JSON 原文）、detail-panels（每产品"
-                        + "近实时元信息面板 sections——服务端对同一资源 15 秒内复用上次真实读取以"
-                        + "护住中间件；页端按回执 ttlSeconds(60) 刷新）。"
-                        + "**跨环境对比**：table-metadata / detail-panels 可带 environment 只取该环境"
+                        + "index-mapping（ES INDEX 的 mapping JSON 原文，支持可选 environment 并在含 _settings 时回传分片/副本配置）、"
+                        + "detail-panels（每产品近实时元信息面板 sections，支持 refresh=true 绕过缓存实时回源）。"
+                        + "**跨环境对比**：table-metadata / detail-panels / index-mapping / table-inspect / topic-health 可带 environment 只取该环境"
                         + "的位置（空=族内 fail-over）——「生产这张表多少行、和测试差多少」就分别用"
                         + "prod 与 qa 各调一次；无该环境位置回 SOURCE_DISABLED。每个动作只对各自资源类型开放——类型不符或"
                         + "resourceKey 不存在按 -32602 报（语义与 REST 400/404 对齐），可先用 "
@@ -163,7 +173,9 @@ public class McpToolRegistry {
                         + "不是承载实例。",
                 Arrays.asList("search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
                         "refresh-policy",
-                        "table-metadata", "topic-config", "consumer-group-detail",
+                        "table-metadata", "table-inspect", "topic-health",
+                        "consumer-group-inspect", "table-schema-diff", "database-inspect", "index-inspect",
+                        "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels", "cloud-detail",
                         "verify", "live-search", "console-link"), false,
                 resourceProperties(), resourceOutputSchema());
@@ -177,12 +189,13 @@ public class McpToolRegistry {
                 Arrays.asList("list", "get", "create", "update", "delete"), false,
                 platformLinkProperties(), platformLinkOutputSchema());
         register("infra_session",
-                "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。"
-                        + "2026-11-20 起回显 credentialScope（本 key 的凭据口径，四档 full/"
+                "当前 MCP 调用主体的身份与权限回显（session，只读）+ 统一基础设施安全审计查询（security-audit，只读："
+                        + "需 infra:mcp:overview 权限，汇总 UI 页面操作 / WS / AI-Agent MCP 全通道安全事件与防篡改封签）。"
+                        + "2026-11-20 起 session 回显 credentialScope（本 key 的凭据口径，四档 full/"
                         + "endpoint-account/endpoint/meta）：受限档下各工具返回里的凭据坐标字段为 null"
                         + " 是「本 key 无权看」不是「没有」；配置内容（原文/diff/历史）在受限档"
                         + " 无论命名空间一律按生产纪律脱敏（masked=true 如实标注）。",
-                Arrays.asList("session"), true, Collections.<String, Object>emptyMap(), sessionOutputSchema());
+                Arrays.asList("session", "security-audit"), true, sessionProperties(), sessionOutputSchema());
         register("infra_config_center",
                 "服务配置中心：按命名空间/分组浏览 Nacos 配置文件并读取原文。"
                         + "list-namespaces 返回可见命名空间（带 scope=REGISTERED|ALL，"
@@ -232,10 +245,7 @@ public class McpToolRegistry {
                         + "get-configs 回执的 md5 字段——REST 走 ETag 头，MCP 走字段，同值）；"
                         + "远端已被他人修改 → PUBLISH_CONFLICT（-32603 如实带码，"
                         + "语义是「重新 get-config 取新 md5 再试」，不是失败要报告人）；"
-                        + "生产命名空间默认拒发（PRODUCTION_PUBLISH_FORBIDDEN -32003，"
-                        + "由服务层承担——与 REST POST /config-center/publish 同一条链，"
-                        + "infrastructure.config-center.allow-publish-production 控制，"
-                        + "**不在 MCP 面生产写硬禁令内**，见 §4.1）；"
+                        + "生产命名空间与 public 命名空间在 MCP 面一律硬禁止写入（McpProductionGuard，无视宿主开关）；"
                         + "受限凭据档读到的是打码内容、其 md5 与远端原文必不等 → 发布恒冲突"
                         + "（没看到全文就不该能覆盖写，fail-closed 是设计）；"
                         + "content 绝不进审计留档（argsDigest 整值打码，坐标照记）。"
@@ -265,13 +275,15 @@ public class McpToolRegistry {
                         + "区分）；referencing-resources 反查「这份配置被哪些资源位置引用」"
                         + "（dataId 精确匹配，limit 默认 20 上限 50；key 无资源读权限"
                         + "infra:resource-locator:view 时 accessible=false 诚实降级——"
-                        + "「看不了资源目录」≠「没有引用」）。"
-                        + "其余十三个 action 只读。",
+                        + "「看不了资源目录」≠「没有引用」）；"
+                        + "namespace-drift（只读）跨命名空间配置漂移扫描：传 leftNamespaceId + rightNamespaceId（可选 group/keyword/limit≤200），"
+                        + "并行拉取两侧目录按存在性与 MD5 比对输出 onlyInLeft/onlyInRight/contentChanged/identicalCount/truncated，零明文凭据。"
+                        + "其余十四个 action 只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
                         "list-history", "get-history", "list-listeners", "publish-config",
                         "delete-config", "rollback-config", "publish-audit",
-                        "referencing-resources"),
+                        "referencing-resources", "namespace-drift"),
                 false,
                 configCenterProperties(), configCenterOutputSchema());
         /*
@@ -546,19 +558,19 @@ public class McpToolRegistry {
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
         properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config / delete-config / rollback-config 必填；search-content / publish-audit / referencing-resources 可选=缺省不限命名空间）"));
-        properties.put("group", property("string", "分组名，可空表示不限（search-content / publish-audit / referencing-resources 里是收窄范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
+        properties.put("group", property("string", "分组名，可空表示不限（search-content / publish-audit / referencing-resources / namespace-drift 里是收窄范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
         properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config / delete-config / rollback-config / referencing-resources 必填；publish-audit 可选=精确过滤）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
-        properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
+        properties.put("keyword", property("string", "子串过滤：list-configs / namespace-drift 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
         properties.put("pageNum", property("integer", "页码，默认 1（list-configs / list-history / publish-audit）"));
         properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；list-history 默认 10、上限 100；search-content 默认 20、上限 50；publish-audit 默认 10、上限 100（超限 -32602）"));
         // 2026-11-20：配置历史——nid 是历史版本记录的主键（list-history 的 records 里带回）。
         properties.put("nid", integerProperty("历史版本记录 id（get-history / rollback-config 必填；来自 list-history 返回的 records[].nid——rollback-config 把该版本原文滚回当前）"));
-        properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff / diff-group 必填）"));
+        properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff / diff-group / namespace-drift 必填）"));
         properties.put("leftGroup", property("string", "对比左侧分组：diff 可空；diff-group 必填"));
         properties.put("leftDataId", property("string", "对比左侧 Data ID（diff 必填）"));
-        properties.put("rightNamespaceId", property("string", "对比右侧命名空间 ID（diff / diff-group 必填）"));
+        properties.put("rightNamespaceId", property("string", "对比右侧命名空间 ID（diff / diff-group / namespace-drift 必填）"));
         properties.put("rightGroup", property("string", "对比右侧分组：diff 可空；diff-group 必填"));
         properties.put("rightDataId", property("string", "对比右侧 Data ID；为空则自动配对"));
         // 2026-11-21 R149：diff 的「不算差异」开关（与 REST /diff 同名同义，缺省 false）。
@@ -591,9 +603,9 @@ public class McpToolRegistry {
                         + "远端已被他人修改 → DELETE_CONFLICT / ROLLBACK_CONFLICT，重取 md5 再试"));
         properties.put("confirm", booleanProperty(
                 "写动作显式确认（仅 publish-config / delete-config / rollback-config：必须 true）"));
-        // 2026-11-22 波14 W-J3：referencing-resources 的反查上限（默认 20、上限 50）。
+        // 2026-11-22 波14 W-J3：referencing-resources（上限 50）与 namespace-drift（上限 200）的返回条数上限。
         properties.put("limit", integerProperty(
-                "referencing-resources 可选，默认 20、上限 50：引用资源反查的返回条数上限"
+                "返回条数上限：referencing-resources 默认 20、上限 50；namespace-drift 默认 100、上限 200"
                         + "（超限 -32602 而非收敛——收敛等于把模型要的页换成另一页）"));
         return properties;
     }
@@ -682,7 +694,7 @@ public class McpToolRegistry {
         // 只能靠猜（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
         properties.put("connectionId", property("string",
-                "连接 id（get / related / verification-history / redis-key-probe 必填）"));
+                "连接 id（get / related / verify / connection-impact / verification-history 必填；redis-key-probe 可省略并用 environment/keyword 定位）"));
         // 2026-11-27 云 OpenAPI 兜底（cloud-api）参数
         properties.put("operation", property("string",
                 "cloud-api 操作：availability|instances|topics|consumer-groups|topic-detail|consumer-detail|consumer-lag|queues|virtual-hosts|consumers|deployments|jobs|deployment-detail|job-detail|queue-metrics|consumer-connections|consumer-client-topics"));
@@ -719,6 +731,11 @@ public class McpToolRegistry {
         properties.put("exportToken", property("string",
                 "生产导出授权令牌（仅 dbx-config）：超级管理员在控制台签发的一次性 token（120s），"
                         + "不带则只导出测试域连接"));
+        properties.put("encryptForKeyId", property("string",
+                "授权伙伴机器 RSA 公钥 id（仅 dbx-config 可选）：传入后载荷用 RSA-OAEP-256 + AES-256-GCM 混合加密返回，"
+                        + "仅持对应私钥的授权机器可解开；未注册 keyId fail-closed 拒绝，绝不降级返回明文"));
+        properties.put("includeConfigRefs", booleanProperty(
+                "是否反查引用该连接的业务 Nacos DataId（仅 connection-impact 可选，默认 true；严格 1,500ms 预算内脱敏扫描）"));
         return properties;
     }
 
@@ -773,13 +790,35 @@ public class McpToolRegistry {
                 "只给计划不执行（仅 refresh-stale）：true 时只读（不进写闸门），返回将入选的来源与年龄"));
         properties.put("resourceKey", property("string",
                 "资源键（get / refresh-single / table-metadata / topic-config / "
-                        + "consumer-group-detail / index-mapping / detail-panels 必填）"));
+                        + "consumer-group-detail / index-mapping / detail-panels 必填；"
+                        + "table-inspect / topic-health / consumer-group-inspect / table-schema-diff / "
+                        + "database-inspect / index-inspect 可选，缺省时按对应名称参数解析）"));
         properties.put("sourceId", property("string", "来源键精确过滤（仅 sources；空=全部来源）"));
-        // 2026-11-21：资源详情面板族——table-metadata 的第二个必填参数（与 REST 端点
-        // @RequestParam structureVariantId 同名同义；占位值 unfingerprinted 对应无指纹变体）。
         properties.put("structureVariantId", property("string",
-                "结构变体 id（仅 table-metadata 必填）：12 位指纹前缀或占位值 unfingerprinted，"
-                        + "来自 get 返回的 structureVariants[].structureVariantId"));
+                "结构变体 id（table-metadata / table-inspect 可选）：缺省由服务端自动解析默认变体，"
+                        + "也可显式传 get 返回的 structureVariants[].structureVariantId 或 unfingerprinted"));
+        properties.put("tableName", property("string",
+                "表名（table-inspect / table-schema-diff：未传 resourceKey 时必填，按名称定位 TABLE 资源）"));
+        properties.put("database", property("string",
+                "库名/Schema 过滤（table-inspect / table-schema-diff 可选，多库同名表收敛用）"));
+        properties.put("topicName", property("string",
+                "Topic 名（仅 topic-health：未传 resourceKey 时必填，按名称定位 TOPIC 资源）"));
+        properties.put("leftEnvironment", property("string",
+                "表结构对比左侧环境（仅 table-schema-diff：跨环境对比时与 rightEnvironment 成对必填）"));
+        properties.put("rightEnvironment", property("string",
+                "表结构对比右侧环境（仅 table-schema-diff：跨环境对比时与 leftEnvironment 成对必填）"));
+        properties.put("leftVariantId", property("string",
+                "表结构对比左侧结构变体 id（仅 table-schema-diff：跨结构变体对比时与 rightVariantId 成对必填）"));
+        properties.put("rightVariantId", property("string",
+                "表结构对比右侧结构变体 id（仅 table-schema-diff：跨结构变体对比时与 leftVariantId 成对必填）"));
+        properties.put("databaseName", property("string",
+                "数据库/Schema 名（仅 database-inspect：未传 resourceKey 时必填，按名称定位 DATABASE/SCHEMA 资源）"));
+        properties.put("indexName", property("string",
+                "Elasticsearch 索引名（仅 index-inspect：未传 resourceKey/collectionName 时必填）"));
+        properties.put("collectionName", property("string",
+                "Milvus 集合名（仅 index-inspect：未传 resourceKey/indexName 时必填）"));
+        properties.put("refresh", booleanProperty(
+                "强制跳过短 TTL 缓存实时回源（detail-panels / topic-health / consumer-group-inspect / database-inspect / index-inspect 可选，默认 false）"));
         /*
          * 2026-11-21 波9 W-J2：只读探针族三支的参数（与 REST POST /resource-locator/
          * {verify,live-search,console-link} 的 body 字段同名同义）。environment/productType/
@@ -791,8 +830,8 @@ public class McpToolRegistry {
                 "探活范围（仅 verify 必填）：RESOURCE_ONLY=只探资源本身 / ALL_LOCATIONS=探全部所在位置"));
         properties.put("environment", property("string",
                 "环境：live-search 必填（dev|qa|uat——实时探测是非生产动作，prod 一律拒绝）；"
-                        + "table-metadata / detail-panels 为可选过滤——空=族内自动 fail-over，"
-                        + "非空只取该环境的位置（跨环境对比用，如 qa 与 prod 各调一次）"));
+                        + "table-metadata / table-inspect / topic-health / detail-panels / index-mapping 为可选过滤——"
+                        + "空=族内自动 fail-over，非空只取该环境的位置（跨环境对比用，如 qa 与 prod 各调一次）"));
         properties.put("productType", property("string",
                 "产品类型枚举名（仅 live-search 必填，单值）：如 MYSQL/KAFKA/ELASTICSEARCH/REDIS"));
         properties.put("resourceType", property("string",
@@ -958,16 +997,33 @@ public class McpToolRegistry {
                 + "NOT_FOUND 等失败态为 null）"));
         probeProperties.put("ttlSeconds", property("integer", "剩余 TTL 秒（-1=永不过期，-2=不存在；"
                 + "失败态为 null）"));
+        probeProperties.put("value", property("string", "键值预览（仅非生产测试连接可见；生产恒 null，绝不执行 GET）"));
+        probeProperties.put("valueTruncated", booleanProperty("键值预览是否被截断"));
+        probeProperties.put("cardinality", property("integer",
+                "集合/哈希/列表/ZSet 元素数量（HLEN/LLEN/SCARD/ZCARD 等 O(1) 只读元数据；非容器类型或失败态为 null）"));
         probeProperties.put("message", property("string", "结论的人类可读补充（可空）"));
         Map<String, Object> probe = objectSchema(probeProperties,
                 "action=redis-key-probe：单 key 探活结果（EXISTS/TYPE/TTL 只读三连；与 REST "
                         + "/{connectionId}/redis-key/probe 同源）");
+        Map<String, Object> impactProperties = new LinkedHashMap<String, Object>();
+        impactProperties.put("connectionId", property("string", "连接 ID"));
+        impactProperties.put("connection", property("object", "按凭据口径裁剪的连接安全摘要（生产绝不暴露写账号）"));
+        impactProperties.put("credentialScope", property("string", "调用方凭据口径"));
+        impactProperties.put("relationAvailable", booleanProperty("关系反查服务是否可用"));
+        impactProperties.put("impactLevel", property("string", "归一化影响级别：HIGH/MEDIUM/LOW/UNKNOWN"));
+        impactProperties.put("hostedResources", property("object", "按产品类型与环境聚合的托管资源分布与明细"));
+        impactProperties.put("definingConfigs", arrayOfOpaqueObjects("定义配置坐标", "定义该连接的 Nacos 配置坐标列表"));
+        impactProperties.put("businessConfigRefs", property("object", "1,500ms 预算内脱敏反查的业务 Nacos DataId 引用清单"));
+        impactProperties.put("notes", arrayOfStrings("降级或补充说明（可空）"));
+        Map<String, Object> impact = objectSchema(impactProperties,
+                "action=connection-impact：连接逆向影响面分析（托管资源分布 + 定义配置 + 脱敏业务 Nacos 引用）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(history);
         variants.add(get);
         variants.add(probe);
-        return oneOfSchema(variants, "按 action 四选一");
+        variants.add(impact);
+        return oneOfSchema(variants, "按 action 五选一");
     }
 
     /**
@@ -1141,9 +1197,15 @@ public class McpToolRegistry {
                 "估算口径名（如 information_schema.tables.TABLE_ROWS；可空）"));
         tableProperties.put("statisticsUpdatedAt", property("string",
                 "PG 上次 ANALYZE/VACUUM 时刻 ISO-8601（MySQL/未统计为 null）"));
+        tableProperties.put("dataBytes", property("integer",
+                "表数据占用字节数（可空=统计不可得；MySQL DATA_LENGTH / PG pg_relation_size 等）"));
+        tableProperties.put("indexBytes", property("integer",
+                "表索引占用字节数（可空=统计不可得；MySQL INDEX_LENGTH / PG pg_indexes_size 等）"));
+        tableProperties.put("totalBytes", property("integer",
+                "表总占用字节数（可空=统计不可得；dataBytes + indexBytes 或 pg_total_relation_size）"));
         Map<String, Object> tableMetadata = objectSchema(tableProperties,
-                "action=table-metadata：表结构元数据（列/索引/DDL，与 REST "
-                        + "/{resourceKey}/table-metadata 同源；structureVariantId 必填）");
+                "action=table-metadata：表结构元数据（列/索引/DDL/估算行数/存储字节，与 REST "
+                        + "/{resourceKey}/table-metadata 同源；structureVariantId 可选自动解析）");
         Map<String, Object> definitionProperties = new LinkedHashMap<String, Object>();
         definitionProperties.put("definitionText", property("string",
                 "定义等价物全文：topic-config=白名单 KV 等宽行、index-mapping=JSON 原文、"
@@ -1225,6 +1287,139 @@ public class McpToolRegistry {
         Map<String, Object> consoleLink = objectSchema(consoleLinkProperties,
                 "action=console-link：资源控制台链接（与 REST POST /resource-locator/console-link 同源；"
                         + "零风险只读，权限仅 view）");
+        Map<String, Object> tableInspectProperties = new LinkedHashMap<String, Object>();
+        tableInspectProperties.put("resourceKey", property("string", "解析后的资源键"));
+        tableInspectProperties.put("tableName", property("string", "表名"));
+        tableInspectProperties.put("productType", property("string", "数据库产品类型"));
+        tableInspectProperties.put("environment", property("string", "生效环境"));
+        tableInspectProperties.put("database", property("string", "所属库/Schema"));
+        tableInspectProperties.put("hosting", arrayOfOpaqueObjects("托管实例定位行", "承载实例位置清单（无凭据）"));
+        tableInspectProperties.put("connections", arrayOfOpaqueObjects("安全脱敏连接摘要", "关联连接只读摘要（按口径裁剪，绝不含生产写凭据）"));
+        tableInspectProperties.put("structureVariantId", property("string", "结构变体 ID"));
+        tableInspectProperties.put("tableComment", property("string", "表注释（可空）"));
+        tableInspectProperties.put("estimatedRows", integerProperty("估算行数（可空）"));
+        tableInspectProperties.put("estimatedRowsSource", property("string", "估算口径来源（可空）"));
+        tableInspectProperties.put("statisticsUpdatedAt", property("string", "统计更新时间（可空）"));
+        tableInspectProperties.put("dataBytes", integerProperty("表数据字节数（可空）"));
+        tableInspectProperties.put("indexBytes", integerProperty("表索引字节数（可空）"));
+        tableInspectProperties.put("totalBytes", integerProperty("表总字节数（可空）"));
+        tableInspectProperties.put("columns", arrayOfObjects(columnRow, "列定义行", "列清单"));
+        tableInspectProperties.put("indexes", arrayOfObjects(indexRow, "索引定义行", "索引清单"));
+        tableInspectProperties.put("ddl", property("string", "DDL 原文（可空）"));
+        tableInspectProperties.put("ddlTruncated", booleanProperty("DDL 是否截断"));
+        tableInspectProperties.put("ddlSections", arrayOfObjects(ddlSectionRow, "附加定义段", "PG 附加段（可空）"));
+        Map<String, Object> tableInspect = objectSchema(tableInspectProperties,
+                "action=table-inspect：一站式表结构+统计+存储+承载实例+脱敏连接摘要");
+        Map<String, Object> topicHealthProperties = new LinkedHashMap<String, Object>();
+        topicHealthProperties.put("resourceKey", property("string", "解析后的资源键"));
+        topicHealthProperties.put("topicName", property("string", "Topic 名称"));
+        topicHealthProperties.put("productType", property("string", "消息队列产品类型（KAFKA/ROCKETMQ 等）"));
+        topicHealthProperties.put("environment", property("string", "生效环境"));
+        topicHealthProperties.put("partitionCount", integerProperty("分区/队列数（可空）"));
+        topicHealthProperties.put("consumerGroupCount", integerProperty("关联消费组数（可空）"));
+        topicHealthProperties.put("onlineConsumerCount", integerProperty("在线消费组数（可空）"));
+        topicHealthProperties.put("totalLag", integerProperty("消费总堆积（可空）"));
+        topicHealthProperties.put("healthStatus", property("string",
+                "归一化健康状态：HEALTHY/LAGGING/NO_ONLINE_CONSUMERS/NO_CONSUMERS/DEGRADED/UNKNOWN"));
+        topicHealthProperties.put("healthDetail", property("string", "人类可读健康说明（可空）"));
+        topicHealthProperties.put("hosting", arrayOfOpaqueObjects("托管实例定位行", "承载实例位置清单（无凭据）"));
+        topicHealthProperties.put("connections", arrayOfOpaqueObjects("安全脱敏连接摘要", "关联连接只读摘要（绝不含生产写凭据）"));
+        topicHealthProperties.put("consumerGroups", arrayOfOpaqueObjects("消费组明细行", "各消费组状态/成员/堆积明细"));
+        topicHealthProperties.put("panelSource", property("string", "实时面板提供者标识（可空）"));
+        topicHealthProperties.put("notes", arrayOfStrings("降级或补充说明（可空）"));
+        Map<String, Object> topicHealth = objectSchema(topicHealthProperties,
+                "action=topic-health：一站式 Topic 分区/消费组/堆积/健康状态汇总");
+        Map<String, Object> cgInspectProps = new LinkedHashMap<String, Object>();
+        cgInspectProps.put("resourceKey", property("string", "解析后的资源键"));
+        cgInspectProps.put("groupId", property("string", "消费组 ID"));
+        cgInspectProps.put("productType", property("string", "消息队列产品类型"));
+        cgInspectProps.put("environment", property("string", "生效环境"));
+        cgInspectProps.put("healthStatus", property("string", "归一化健康状态：HEALTHY/LAGGING/OFFLINE/DEGRADED/UNKNOWN"));
+        cgInspectProps.put("state", property("string", "消费组状态（可空）"));
+        cgInspectProps.put("online", booleanProperty("消费组是否在线"));
+        cgInspectProps.put("memberCount", integerProperty("在线成员数（可空）"));
+        cgInspectProps.put("onlineClients", arrayOfStrings("在线客户端 IP 列表"));
+        cgInspectProps.put("subscribedTopics", arrayOfStrings("订阅的 Topic 列表"));
+        cgInspectProps.put("subscribedTopicCount", integerProperty("订阅 Topic 数量"));
+        cgInspectProps.put("totalLag", integerProperty("消费总堆积（可空）"));
+        cgInspectProps.put("topLaggingPartitions", arrayOfOpaqueObjects("堆积分区/队列行", "按堆积倒序 Top 20 分区/队列"));
+        cgInspectProps.put("totalPartitionCount", integerProperty("采样的分区/队列总数"));
+        cgInspectProps.put("hosting", arrayOfOpaqueObjects("托管实例定位行", "承载实例位置清单（无凭据）"));
+        cgInspectProps.put("connections", arrayOfOpaqueObjects("安全脱敏连接摘要", "关联连接只读摘要"));
+        cgInspectProps.put("panelSource", property("string", "实时面板提供者标识（可空）"));
+        cgInspectProps.put("cloudAvailable", booleanProperty("是否命中云 OpenAPI 实时视图"));
+        cgInspectProps.put("notes", arrayOfStrings("降级或补充说明（可空）"));
+        Map<String, Object> cgInspect = objectSchema(cgInspectProps,
+                "action=consumer-group-inspect：一站式消费组健康/在线客户端/订阅 Topic/总堆积/Top 堆积分区诊断");
+
+        Map<String, Object> schemaDiffProps = new LinkedHashMap<String, Object>();
+        schemaDiffProps.put("resourceKey", property("string", "解析后的资源键"));
+        schemaDiffProps.put("tableName", property("string", "表名"));
+        schemaDiffProps.put("identical", booleanProperty("列与索引结构是否完全一致"));
+        schemaDiffProps.put("left", property("object", "左侧表摘要（环境/变体/列数/索引数/估算行数/字节数）"));
+        schemaDiffProps.put("right", property("object", "右侧表摘要（环境/变体/列数/索引数/估算行数/字节数）"));
+        schemaDiffProps.put("columnDiff", property("object", "列差异：{identical, added, removed, changed}"));
+        schemaDiffProps.put("indexDiff", property("object", "索引差异：{identical, added, removed, changed}"));
+        schemaDiffProps.put("rowCountDiff", property("object", "估算行数差：{leftEstimatedRows, rightEstimatedRows, delta}"));
+        schemaDiffProps.put("storageBytesDiff", property("object", "存储字节差（data/index/total 两侧及 delta）"));
+        schemaDiffProps.put("ddlDiff", property("object", "有界 DDL 行级 Diff：{available, identical, addedLineCount, removedLineCount, truncated, unified}"));
+        Map<String, Object> schemaDiff = objectSchema(schemaDiffProps,
+                "action=table-schema-diff：跨环境或跨结构变体表结构并行 Diff");
+
+        Map<String, Object> dbInspectProps = new LinkedHashMap<String, Object>();
+        dbInspectProps.put("resourceKey", property("string", "解析后的资源键"));
+        dbInspectProps.put("databaseName", property("string", "数据库/Schema 名"));
+        dbInspectProps.put("resourceType", property("string", "资源类型（DATABASE/SCHEMA）"));
+        dbInspectProps.put("productType", property("string", "数据库产品类型"));
+        dbInspectProps.put("environment", property("string", "生效环境"));
+        dbInspectProps.put("status", property("string", "数据库状态摘要"));
+        dbInspectProps.put("panelSummary", property("object", "实时面板键值摘要"));
+        dbInspectProps.put("panelSource", property("string", "实时面板提供者标识（可空）"));
+        dbInspectProps.put("hosting", arrayOfOpaqueObjects("托管实例定位行", "承载实例位置清单（无凭据）"));
+        dbInspectProps.put("connections", arrayOfOpaqueObjects("安全脱敏连接摘要", "经 McpCredentialPolicy 裁剪的托管连接"));
+        dbInspectProps.put("tables", arrayOfOpaqueObjects("表清单行", "归属该库的分页表清单"));
+        dbInspectProps.put("tableTotal", integerProperty("归属该库的表总数"));
+        dbInspectProps.put("pageNum", integerProperty("当前页码"));
+        dbInspectProps.put("pageSize", integerProperty("每页条数"));
+        dbInspectProps.put("hasMore", booleanProperty("是否还有下一页"));
+        dbInspectProps.put("notes", arrayOfStrings("降级或补充说明（可空）"));
+        Map<String, Object> dbInspect = objectSchema(dbInspectProps,
+                "action=database-inspect：一站式数据库状态/托管连接与分页表清单巡检");
+
+        Map<String, Object> idxInspectProps = new LinkedHashMap<String, Object>();
+        idxInspectProps.put("resourceKey", property("string", "解析后的资源键"));
+        idxInspectProps.put("kind", property("string", "资源形态：ELASTICSEARCH_INDEX 或 MILVUS_COLLECTION"));
+        idxInspectProps.put("indexName", property("string", "Elasticsearch 索引名（ES 形态）"));
+        idxInspectProps.put("collectionName", property("string", "Milvus 集合名（Milvus 形态）"));
+        idxInspectProps.put("productType", property("string", "产品类型"));
+        idxInspectProps.put("environment", property("string", "生效环境"));
+        idxInspectProps.put("health", property("string", "ES 索引健康色（green/yellow/red，ES 形态）"));
+        idxInspectProps.put("status", property("string", "ES 索引状态（open/close，ES 形态）"));
+        idxInspectProps.put("primaryShards", integerProperty("ES 主分片数"));
+        idxInspectProps.put("replicaShards", integerProperty("ES 副本分片数"));
+        idxInspectProps.put("docsCount", integerProperty("ES 文档数"));
+        idxInspectProps.put("storeSize", property("string", "ES 存储大小格式化文本"));
+        idxInspectProps.put("storeBytes", integerProperty("ES 存储字节数"));
+        idxInspectProps.put("settings", property("object", "ES 索引 settings 摘要"));
+        idxInspectProps.put("mappingFieldCount", integerProperty("ES mapping 摘要字段数"));
+        idxInspectProps.put("mappingFields", arrayOfOpaqueObjects("mapping 字段", "ES mapping 字段摘要（上限 100）"));
+        idxInspectProps.put("mappingTruncated", booleanProperty("ES mapping 摘要是否截断"));
+        idxInspectProps.put("aliases", arrayOfStrings("ES 别名列表"));
+        idxInspectProps.put("loadState", property("string", "Milvus 集合加载状态"));
+        idxInspectProps.put("entityCount", integerProperty("Milvus 实体/向量总数"));
+        idxInspectProps.put("vectorDimension", integerProperty("Milvus 向量维度"));
+        idxInspectProps.put("metricType", property("string", "Milvus 距离度量类型"));
+        idxInspectProps.put("indexType", property("string", "Milvus 向量索引类型"));
+        idxInspectProps.put("schemaFields", arrayOfOpaqueObjects("Schema 字段", "Milvus 集合 Schema 字段列表"));
+        idxInspectProps.put("partitionCount", integerProperty("Milvus 分区数"));
+        idxInspectProps.put("partitions", arrayOfStrings("Milvus 分区列表"));
+        idxInspectProps.put("hosting", arrayOfOpaqueObjects("托管实例定位行", "承载集群定位清单（无凭据）"));
+        idxInspectProps.put("connections", arrayOfOpaqueObjects("安全脱敏连接摘要", "关联连接只读摘要"));
+        idxInspectProps.put("panelSource", property("string", "实时面板提供者标识（可空）"));
+        idxInspectProps.put("notes", arrayOfStrings("降级或补充说明（可空）"));
+        Map<String, Object> idxInspect = objectSchema(idxInspectProps,
+                "action=index-inspect：一站式 Elasticsearch 索引 / Milvus 向量集合诊断");
+
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(receipt);
@@ -1236,7 +1431,13 @@ public class McpToolRegistry {
         variants.add(verify);
         variants.add(liveSearch);
         variants.add(consoleLink);
-        return oneOfSchema(variants, "按 action 十二选一");
+        variants.add(tableInspect);
+        variants.add(topicHealth);
+        variants.add(cgInspect);
+        variants.add(schemaDiff);
+        variants.add(dbInspect);
+        variants.add(idxInspect);
+        return oneOfSchema(variants, "按 action 十六选一");
     }
 
     /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */
@@ -1283,7 +1484,35 @@ public class McpToolRegistry {
         return oneOfSchema(variants, "按 action 四选一");
     }
 
-    /** 会话自检（infra_session.session 的 Map，含三档配额块）。 */
+    /** 会话自检（session）+ 统一安全审计（security-audit）的入参面。 */
+    private static Map<String, Object> sessionProperties() {
+        Map<String, Object> props = new LinkedHashMap<String, Object>();
+        props.put("channel", property("string",
+                "security-audit 可选：按通道筛选（UI / MCP / WS / SYSTEM）"));
+        props.put("domain", property("string",
+                "security-audit 可选：按领域筛选（CONNECTIONS / RESOURCES / CONFIG_CENTER / DBX_EXPORT / MCP_ACCESS / PLATFORM_LINKS / SECURITY）"));
+        props.put("outcome", property("string",
+                "security-audit 可选：按结果筛选（SUCCESS / DENIED / FAILED / CANCELLED）"));
+        props.put("riskLevel", property("string",
+                "security-audit 可选：按风险等级筛选（LOW / MEDIUM / HIGH / CRITICAL / HIGH_CRITICAL）"));
+        props.put("environment", property("string",
+                "security-audit 可选：按环境筛选（prod / qa / uat / staging / multi）"));
+        props.put("actor", property("string",
+                "security-audit 可选：按操作人用户名 / userId / keyId 模糊匹配"));
+        props.put("keyword", property("string",
+                "security-audit 可选：按动作 / 资源 / 路径 / requestId / IP / guardTriggered 模糊匹配"));
+        props.put("guardOnly", booleanProperty(
+                "security-audit 可选：仅看触发了安全守卫（如 PROD_WRITE_BAN / IP_NOT_ALLOWED / EXPORT_GUARD）的事件"));
+        props.put("limit", integerProperty(
+                "security-audit 可选：返回条数上限（1..200，默认 20；等同于 pageSize）"));
+        props.put("pageNum", integerProperty(
+                "security-audit 可选：页码（从 1 开始，默认 1）"));
+        props.put("pageSize", integerProperty(
+                "security-audit 可选：每页条数（1..200，默认 20）"));
+        return props;
+    }
+
+    /** 会话自检（session）与统一安全审计（security-audit）二选一。 */
     private static Map<String, Object> sessionOutputSchema() {
         Map<String, Object> usageProperties = new LinkedHashMap<String, Object>();
         usageProperties.put("limit", integerProperty("限额"));
@@ -1320,7 +1549,67 @@ public class McpToolRegistry {
                 "命名空间作用域条目数（0=不限制，连接/配置两面下钻全放行）"));
         properties.put("scopeOverrideCount", integerProperty(
                 "按连接/工具粒度的口径覆盖条目数（0=未启用；含已过期的条目不在此列——过期即不生效）"));
-        return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
+        Map<String, Object> sessionVariant = objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
+
+        Map<String, Object> auditRow = new LinkedHashMap<String, Object>();
+        auditRow.put("id", property("string", "审计事件 UUID"));
+        auditRow.put("occurredAt", integerProperty("发生时刻（epoch 毫秒）"));
+        auditRow.put("channel", property("string", "通道：UI / MCP / WS / SYSTEM"));
+        auditRow.put("actorType", property("string", "操作主体类型：HUMAN / AI_AGENT / MACHINE"));
+        auditRow.put("actorId", property("string", "操作主体 ID（userId 或 keyId）"));
+        auditRow.put("actorName", property("string", "操作主体名称"));
+        auditRow.put("keyId", property("string", "MCP keyId（非 MCP 通道为 null）"));
+        auditRow.put("domain", property("string", "安全域（CONNECTIONS / RESOURCES / CONFIG_CENTER / DBX_EXPORT / MCP_ACCESS / PLATFORM_LINKS / SECURITY）"));
+        auditRow.put("module", property("string", "模块名"));
+        auditRow.put("action", property("string", "动作名"));
+        auditRow.put("resource", property("string", "SAFE-12 脱敏摘要（绝不含密码/秘钥）"));
+        auditRow.put("environment", property("string", "归一化环境（prod / qa / uat / staging / multi / null）"));
+        auditRow.put("method", property("string", "请求方法（GET/POST/PUT/DELETE/WS/MCP/INTERNAL）"));
+        auditRow.put("path", property("string", "请求路径"));
+        auditRow.put("outcome", property("string", "结果（SUCCESS / DENIED / FAILED / CANCELLED）"));
+        auditRow.put("riskLevel", property("string", "风险级别（LOW / MEDIUM / HIGH / CRITICAL）"));
+        auditRow.put("guardTriggered", property("string", "命中的安全守卫（如 PROD_WRITE_BAN / IP_NOT_ALLOWED / EXPORT_GUARD / PERMISSION_DENIED / AUTH_FAILED）"));
+        auditRow.put("clientIp", property("string", "客户端 IP"));
+        auditRow.put("remoteIp", property("string", "直连对端 IP"));
+        auditRow.put("requestId", property("string", "请求链路 ID"));
+        auditRow.put("durationMs", integerProperty("耗时毫秒"));
+        auditRow.put("credentialScope", property("string", "凭据口径快照"));
+        auditRow.put("argsDigest", property("string", "脱敏后的参数摘要（≤512 字符）"));
+        auditRow.put("errorCode", property("string", "错误/拒绝短码"));
+        auditRow.put("errorSummary", property("string", "脱敏截断后的错误摘要"));
+        auditRow.put("integrityHash", property("string", "HMAC-SHA256 防篡改封签（未配 hmacKey 时 null）"));
+
+        Map<String, Object> summaryProps = new LinkedHashMap<String, Object>();
+        summaryProps.put("total", integerProperty("审计事件总数"));
+        summaryProps.put("uiCount", integerProperty("页面操作（UI）事件数"));
+        summaryProps.put("mcpCount", integerProperty("AI/MCP 调用事件数"));
+        summaryProps.put("wsCount", integerProperty("WebSocket 事件数"));
+        summaryProps.put("systemCount", integerProperty("系统事件数"));
+        summaryProps.put("deniedCount", integerProperty("拦截拒绝数"));
+        summaryProps.put("failedCount", integerProperty("失败数"));
+        summaryProps.put("highRiskCount", integerProperty("高危/严重事件数"));
+        summaryProps.put("prodGuardCount", integerProperty("生产红线/导出/IP 守卫命中数"));
+        summaryProps.put("hmacEnabled", booleanProperty("是否启用 HMAC 防篡改封签"));
+        summaryProps.put("durable", booleanProperty("是否持久化到宿主主库"));
+        summaryProps.put("source", property("string", "存储档位：persistent / memory"));
+        summaryProps.put("retentionDays", integerProperty("生效保留期（天）"));
+        summaryProps.put("byDomain", objectSchema(Collections.<String, Object>emptyMap(), "按安全域聚合计数"));
+        summaryProps.put("byChannel", objectSchema(Collections.<String, Object>emptyMap(), "按通道聚合计数"));
+
+        Map<String, Object> auditProps = new LinkedHashMap<String, Object>();
+        auditProps.put("available", booleanProperty("统一安全审计底座是否已装配"));
+        auditProps.put("summary", objectSchema(summaryProps, "全通道安全审计 KPI 汇总"));
+        auditProps.put("records", arrayOfObjects(auditRow, "统一安全审计行", "按时间倒序分页返回的审计记录"));
+        auditProps.put("total", integerProperty("命中总条数"));
+        auditProps.put("pageNum", integerProperty("当前页码"));
+        auditProps.put("pageSize", integerProperty("每页条数"));
+        Map<String, Object> securityAuditVariant = objectSchema(auditProps,
+                "action=security-audit：统一基础设施安全审计（UI + WS + MCP 全通道汇总与明细；需 infra:mcp:overview）");
+
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>(2);
+        variants.add(sessionVariant);
+        variants.add(securityAuditVariant);
+        return oneOfSchema(variants, "按 action 二选一（session / security-audit，均为只读）");
     }
 
     /** 服务配置中心（十三个只读 + publish-config/delete-config/rollback-config 三个写，各一支）。 */
@@ -1425,6 +1714,21 @@ public class McpToolRegistry {
         diffProperties.put("identical", booleanProperty("两侧是否完全一致"));
         diffProperties.put("truncated", booleanProperty("行数超阈值是否截断"));
         diffProperties.put("lines", arrayOfObjects(diffLine, "差异行", "差异明细行列表"));
+        Map<String, Object> keyValueEntry = new LinkedHashMap<String, Object>();
+        keyValueEntry.put("key", property("string", "配置键名"));
+        keyValueEntry.put("value", property("string", "已脱敏的配置值"));
+        Map<String, Object> changedKeyEntry = new LinkedHashMap<String, Object>();
+        changedKeyEntry.put("key", property("string", "配置键名"));
+        changedKeyEntry.put("leftValue", property("string", "左侧已脱敏值"));
+        changedKeyEntry.put("rightValue", property("string", "右侧已脱敏值"));
+        changedKeyEntry.put("valueDiffMasked", booleanProperty("差异是否因脱敏被遮蔽（两侧原文不同但脱敏后同为 ******）"));
+        Map<String, Object> keyDiffProperties = new LinkedHashMap<String, Object>();
+        keyDiffProperties.put("onlyInLeft", arrayOfObjects(keyValueEntry, "仅左侧存在的键", "左侧独有键值列表"));
+        keyDiffProperties.put("onlyInRight", arrayOfObjects(keyValueEntry, "仅右侧存在的键", "右侧独有键值列表"));
+        keyDiffProperties.put("changed", arrayOfObjects(changedKeyEntry, "两侧原文值不同的键", "值变化键列表"));
+        keyDiffProperties.put("sameCount", integerProperty("两侧原文完全一致的键数"));
+        diffProperties.put("keyDiff", objectSchema(keyDiffProperties,
+                "结构化 KV 差异（.properties/.yml/.yaml/.json 配对成功时提供，值均已脱敏）"));
         Map<String, Object> diff = objectSchema(diffProperties,
                 "action=diff：跨环境配置对比");
         // diff-group（2026-11-20：组级对比的配对三态清单，对齐前端 GroupDiffDrawer 语义；
@@ -1603,6 +1907,43 @@ public class McpToolRegistry {
                 "action=referencing-resources：引用该配置的资源位置（dataId 精确匹配）"));
         Map<String, Object> referencing = objectSchema(referencingProperties,
                 "action=referencing-resources：配置→资源位置反查（只读；dataId 必填精确匹配）");
+        // namespace-drift：跨命名空间目录存在性与 MD5 漂移扫描（严格只读、零明文凭据）
+        Map<String, Object> driftEntry = new LinkedHashMap<String, Object>();
+        driftEntry.put("group", property("string", "分组"));
+        driftEntry.put("dataId", property("string", "Data ID"));
+        driftEntry.put("format", property("string", "格式（可空）"));
+        driftEntry.put("md5", property("string", "内容 MD5（可空）"));
+        driftEntry.put("sizeBytes", integerProperty("大小字节数（可空）"));
+        driftEntry.put("lastModifiedMillis", integerProperty("最近变更时间 epoch 毫秒（可空）"));
+        Map<String, Object> driftChanged = new LinkedHashMap<String, Object>();
+        driftChanged.put("group", property("string", "分组"));
+        driftChanged.put("dataId", property("string", "Data ID"));
+        driftChanged.put("comparisonBasis", property("string", "差异判定依据：MD5 或 SIZE_BYTES"));
+        driftChanged.put("leftMd5", property("string", "左侧 MD5"));
+        driftChanged.put("rightMd5", property("string", "右侧 MD5"));
+        driftChanged.put("leftSizeBytes", integerProperty("左侧大小字节数（可空）"));
+        driftChanged.put("rightSizeBytes", integerProperty("右侧大小字节数（可空）"));
+        Map<String, Object> driftProps = new LinkedHashMap<String, Object>();
+        driftProps.put("leftNamespaceId", property("string", "左侧命名空间 ID"));
+        driftProps.put("rightNamespaceId", property("string", "右侧命名空间 ID"));
+        driftProps.put("group", property("string", "分组过滤（可空）"));
+        driftProps.put("keyword", property("string", "关键词过滤（可空）"));
+        driftProps.put("limit", integerProperty("每组差异明细上限（≤200）"));
+        driftProps.put("leftTotal", integerProperty("左侧匹配配置总数"));
+        driftProps.put("rightTotal", integerProperty("右侧匹配配置总数"));
+        driftProps.put("onlyInLeftCount", integerProperty("仅左侧存在总数（全量真值）"));
+        driftProps.put("onlyInRightCount", integerProperty("仅右侧存在总数（全量真值）"));
+        driftProps.put("contentChangedCount", integerProperty("双侧存在且 MD5/内容漂移总数（全量真值）"));
+        driftProps.put("identicalCount", integerProperty("双侧 MD5 完全一致数量"));
+        driftProps.put("md5UnknownCount", integerProperty("双侧同名但缺少 MD5 无法确认一致的数量"));
+        driftProps.put("onlyInLeft", arrayOfObjects(driftEntry, "仅左侧配置", "仅左侧命名空间存在的配置（按字典序截断至 limit）"));
+        driftProps.put("onlyInRight", arrayOfObjects(driftEntry, "仅右侧配置", "仅右侧命名空间存在的配置（按字典序截断至 limit）"));
+        driftProps.put("contentChanged", arrayOfObjects(driftChanged, "内容漂移配置", "双侧存在但 MD5 不同的配置（按字典序截断至 limit，绝不含明文值）"));
+        driftProps.put("drifted", booleanProperty("是否存在任何存在性或内容漂移"));
+        driftProps.put("truncated", booleanProperty("是否发生列表截断或目录分页护栏截断"));
+        driftProps.put("hint", property("string", "截断或 MD5 缺失提示（可空）"));
+        Map<String, Object> namespaceDrift = objectSchema(driftProps,
+                "action=namespace-drift：跨命名空间配置存在性与 MD5 漂移扫描（只读、零明文凭据）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -1620,7 +1961,8 @@ public class McpToolRegistry {
         variants.add(rollback);
         variants.add(audit);
         variants.add(referencing);
-        return oneOfSchema(variants, "按 action 十六选一（十三个只读 + publish-config/delete-config/rollback-config 三个写）");
+        variants.add(namespaceDrift);
+        return oneOfSchema(variants, "按 action 十七选一（十四个只读 + publish-config/delete-config/rollback-config 三个写）");
     }
 
     /**

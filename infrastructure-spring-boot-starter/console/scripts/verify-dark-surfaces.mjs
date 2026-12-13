@@ -229,7 +229,7 @@ const expandAllFolds = () => evalJs(`(() => {
 for (const [route, ready] of [
   ['connections', 'tbody tr.ant-table-row'],
   ['resource-locator', 'tbody tr.ant-table-row'],
-  ['platform-links', '.platform-link-group, .platform-link-card, .ant-table-row'],
+  ['platform-links', '.platform-link-row, .ant-table-row'],
   ['sources', 'tbody tr.ant-table-row'],
   ['config-center', 'tbody tr.ant-table-row'],
   ['mcp', '[role=tab]'],
@@ -287,7 +287,7 @@ await checkSurface('资源-导出下拉');
 await dismiss();
 
 /* ── 平台链接：编辑抽屉 + 删除确认 ─────────────────────────── */
-await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+await openRoute('platform-links', '.platform-link-row, .ant-table-row');
 await clickText('^编\\s*辑$');
 await sleep(1000);
 await checkSurface('平台链接-编辑抽屉');
@@ -436,7 +436,7 @@ await sleep(1000);
 await checkSurface('服务配置-与环境对比抽屉');
 await dismiss();
 
-await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+await openRoute('platform-links', '.platform-link-row, .ant-table-row');
 await clickText('^新增链接$');
 await sleep(1000);
 await checkSurface('平台链接-新增链接抽屉');

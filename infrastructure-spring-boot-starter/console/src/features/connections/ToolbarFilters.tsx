@@ -1,6 +1,8 @@
-import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Tag, Tooltip, Typography } from 'antd';
-import { SearchBox } from '../../components/SearchBox';
-import { CopyViewLinkButton } from '../../components/CopyViewLinkButton';
+import { AutoComplete, Button, Popover, Segmented, Select, Tooltip, Typography } from 'antd';
+import { SearchInput } from '../../components/SearchInput';
+import { CopyViewLinkButton } from '../../components/CopyButton';
+import { SavedViewsMenu } from '../../components/SavedViewsMenu';
+import { SemanticTag } from '../../components/SemanticTag';
 // 2026-11-19：连通状态筛选改用**枚举全量**值域——后端返回的只有"出现过的值"，
 // 生产实测只有 `尚未验证` 一个桶，导致下拉只有一项、筛不到其它状态。
 import { CONNECTIVITY_FILTER_OPTIONS } from './connectionCapabilities';
@@ -8,7 +10,6 @@ import type { SuggestMenuItem } from './filterChipsView';
 import { useEffect, useRef, useState } from 'react';
 
 import type { ToolbarFiltersProps } from './toolbarFiltersProps';
-import { InlineLoading } from '../../components/console/InlineLoading';
 /* 2026-11-13：41 个 any 的 props 已冻结成类型契约（toolbarFiltersProps.ts）。
    保留 `any` 逃逸口是有意的：本文件内部仍有几处历史 any（下拉回调透传），
    收它们属于另一件独立的事，不在「冻结契约」这一步里顺手改——那是搅局。 */
@@ -116,28 +117,29 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
               {filterChips.filter((chip: any) => chip.field !== 'productTypes').map((chip: any) => (
                 // 审计#6：长关键词 chip 在 nowrap 带里被 220px 截断后全值不可见——Tooltip 兜底
                 <Tooltip key={chip.key} title={chip.title} trigger={['hover', 'focus']}>
-                <Tag
-                  closable
-                  onClose={(event: any) => {
-                    // 行点击会开抽屉的抑制不适用于工具栏；preventDefault 阻止 Tag 自卸载——
-                    // 状态唯一由 replaceQuery 驱动。2.0.53：补受控 exit 动画（is-leaving
-                    // 缩退后再落库；卸载竞态由 key 检查兜住）。
-                    event.preventDefault();
-                    setLeavingKeys((current) => new Set(current).add(chip.key));
-                    // 缩退动画播完（180ms）再落库；期间 chip 若已被清筛选移除则跳过
-                    leavingTimersRef.current.push(window.setTimeout(() => {
-                      setLeavingKeys((current) => {
-                        const next = new Set(current);
-                        next.delete(chip.key);
-                        return next;
-                      });
-                    }, 200));
-                    leavingTimersRef.current.push(window.setTimeout(() => removeChip(chip), 180));
-                  }}
-                  className={leavingKeys.has(chip.key) ? 'is-leaving' : undefined}
-                >
-                  {chip.title}
-                </Tag>
+                  <SemanticTag
+                    tone="neutral"
+                    closable
+                    onClose={(event: any) => {
+                      // 行点击会开抽屉的抑制不适用于工具栏；preventDefault 阻止 Tag 自卸载——
+                      // 状态唯一由 replaceQuery 驱动。2.0.53：补受控 exit 动画（is-leaving
+                      // 缩退后再落库；卸载竞态由 key 检查兜住）。
+                      event.preventDefault();
+                      setLeavingKeys((current) => new Set(current).add(chip.key));
+                      // 缩退动画播完（180ms）再落库；期间 chip 若已被清筛选移除则跳过
+                      leavingTimersRef.current.push(window.setTimeout(() => {
+                        setLeavingKeys((current) => {
+                          const next = new Set(current);
+                          next.delete(chip.key);
+                          return next;
+                        });
+                      }, 200));
+                      leavingTimersRef.current.push(window.setTimeout(() => removeChip(chip), 180));
+                    }}
+                    className={leavingKeys.has(chip.key) ? 'is-leaving' : undefined}
+                  >
+                    {chip.title}
+                  </SemanticTag>
                 </Tooltip>
               ))}
               {filterChips.length ? (
@@ -196,103 +198,27 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
             >
               命令面板
             </Button>
-              <Dropdown
-                trigger={['click']}
-                onOpenChange={(open: any) => {
-                  if (open) {
-                    reloadSavedViews();
-                  }
+              <SavedViewsMenu
+                views={{
+                  savedViews,
+                  savedViewName,
+                  setSavedViewName,
+                  savingView,
+                  savedViewsLoading: Boolean(savedViewsLoading),
+                  savedViewsFailed: Boolean(savedViewsFailed),
+                  reloadSavedViews,
+                  applySavedView,
+                  removeSavedView,
+                  confirmSaveView,
                 }}
-                menu={{
-                  items: [
-                    ...savedViews.map((view: any) => ({
-                      key: `apply:${view.id}`,
-                      label: view.name,
-                    })),
-                    // 空列表不再渲染"双 divider + 空组头"的孤儿骨架（此前连续两条 divider
-                    // 渲染成异常粗的双线、零视图时只剩光秃组头）
-                    ...(savedViews.length ? [{ type: 'divider' as const }] : []),
-                    ...(savedViews.length ? [{
-                      // 2.0.53 IA 重排：应用在前、保存在中、删除管理收尾——
-                      // 高频动作（应用/保存）先于低频破坏性动作（删除）
-                      key: 'delete-group-label',
-                      type: 'group' as const,
-                      label: '管理视图',
-                      children: savedViews.map((view: any) => ({
-                        key: `delete:${view.id}`,
-                        label: `删除：${view.name}`,
-                        // 记忆性审计#3：删除前确认（对齐平台链接 Popconfirm 先例）——
-                        // 误删高价值筛选组合不可恢复，破坏性动作必须有一次显式确认
-                        onClick: () => {
-                          Modal.confirm({
-                            title: '删除常用视图',
-                            content: `确定删除「${view.name}」？删除后无法从界面恢复。`,
-                            okText: '删除',
-                            okButtonProps: { danger: true },
-                            cancelText: '取消',
-                            onOk: () => removeSavedView(view),
-                          });
-                        },
-                      })),
-                    }] : []),
-                  ].filter(Boolean),
-                  onClick: ({ key }: { key: string }) => {
-                    const view = savedViews.find((item: any) => `apply:${item.id}` === key);
-                    if (view) {
-                      applySavedView(view);
-                    }
-                  },
-                }}
-                dropdownRender={(menu) => (
-                  <div className="infra-saved-view-menu">
-                    {savedViewsLoading ? (
-                      <InlineLoading className="infra-saved-view-menu-loading" text="视图列表加载中…" />
-                    ) : savedViewsFailed ? (
-                      <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
-                        视图列表加载失败（接口暂不可用）——不是没有保存过，可关闭后重开重试
-                      </Typography.Text>
-                    ) : !savedViews.length ? (
-                      <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
-                        还没有保存过视图：设置筛选后在下方命名保存，下次一键恢复
-                      </Typography.Text>
-                    ) : null}
-                    {menu}
-                    <div className="infra-saved-view-menu-foot">
-                      <Input
-                        size="small"
-                        aria-label="视图名称"
-                        placeholder="视图名称"
-                        value={savedViewName}
-                        maxLength={128}
-                        onChange={(event: any) => setSavedViewName(event.target.value)}
-                      />
-                      {/* 空名 disabled：此前静默 return，点击无任何回音 */}
-                      <Button
-                        size="small"
-                        type="primary"
-                        loading={savingView}
-                        disabled={!String(savedViewName || '').trim()}
-                        onClick={confirmSaveView}
-                      >
-                        存为视图
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              >
-                <Button size="small" aria-label="常用视图">常用视图</Button>
-              </Dropdown>
+              />
             </div>
             <div className="infra-connection-filter-row">
-              {/* W3：搜索框组件化（Task 12）——防抖/斜杠聚焦内建。建议值域不在关键词框展开：
-                  suggest-facets 是**筛选值域**建议（chips 行「加条件」与命令面板承接），
-                  关键词框的语义是「按我打的词搜」（Enter 即搜、无下拉等待）。 */}
-              <SearchBox
+              <SearchInput
                 value={query.keyword || ''}
                 ariaLabel="搜索连接"
                 placeholder="搜索连接名 / Data ID / 实例 / Namespace（按 / 聚焦）"
                 onDebouncedChange={applyKeyword}
-                fetchSuggestions={async () => []}
               />
               <Select
                 aria-label="环境"

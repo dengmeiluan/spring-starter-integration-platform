@@ -48,6 +48,24 @@ public class InMemoryInfrastructureCache implements InfrastructureCache {
     }
 
     @Override
+    public boolean putIfAbsent(String key, String value, long ttlSeconds) {
+        final long now = System.currentTimeMillis();
+        final long expireAt = now + ttlSeconds * 1000L;
+        final boolean[] inserted = new boolean[]{false};
+        store.compute(key, (k, existing) -> {
+            if (existing != null && now < existing.expireAtMillis) {
+                return existing;
+            }
+            inserted[0] = true;
+            return new Entry(value, expireAt);
+        });
+        if (inserted[0] && store.size() > SWEEP_THRESHOLD) {
+            store.entrySet().removeIf(entry -> now >= entry.getValue().expireAtMillis);
+        }
+        return inserted[0];
+    }
+
+    @Override
     public String getAndDelete(String key) {
         // 原子 remove 保证「读即删」语义；取出后惰性判过期，过期视同不存在
         Entry entry = store.remove(key);

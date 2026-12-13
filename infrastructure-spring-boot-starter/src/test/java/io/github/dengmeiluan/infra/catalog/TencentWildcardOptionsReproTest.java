@@ -53,7 +53,12 @@ class TencentWildcardOptionsReproTest {
                 new InfrastructureAccessScope(true, false),
                 InfrastructureCatalogAction.OPTIONS,
                 java.util.EnumSet.allOf(InfrastructureResourceType.class));
-        // 只需要能算出 scope（不抛），内容由上层 facets 决定。
-        assertEquals(3, allowed.size());
+        // 3 个多环境企业主云账号（prod + 空 instance-ids）各展开为 dev/qa/uat/prod 四环境通配坐标 = 12。
+        assertEquals(12, allowed.size());
+        java.util.Set<String> envs = new java.util.LinkedHashSet<>();
+        for (InfrastructureAllowedLocation loc : allowed) {
+            envs.add(loc.getEnvironment());
+        }
+        assertEquals(new java.util.LinkedHashSet<>(Arrays.asList("dev", "qa", "uat", "prod")), envs);
     }
 }

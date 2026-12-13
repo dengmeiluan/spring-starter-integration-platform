@@ -39,8 +39,6 @@ export interface ConnectionCommandPaletteProps {
   /** 统一搜索 / 维度建议。 */
   searchFn: (keyword: string) => Promise<unknown>;
   suggestFn: (keyword: string) => Promise<unknown>;
-  /** 只看命中行开关（决定那一条命令的文案）。 */
-  searchOnlyMatches: boolean;
   /** 自动刷新秒数（0 / null 表示关闭）。 */
   autoRefreshSec: number | null;
   /** 当前页记录，仅用于回查环境值。 */
@@ -60,7 +58,6 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
     onOpenItem,
     searchFn,
     suggestFn,
-    searchOnlyMatches,
     autoRefreshSec,
     records,
     onRecordRecentObject,
@@ -87,11 +84,6 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
         { key: 'cp-export-xlsx', label: '导出表数据 XLSX', kind: 'cp-export-xlsx' },
         { key: 'cp-export-json', label: '导出表数据 JSON', kind: 'cp-export-json' },
         { key: 'cp-export-md', label: '导出表数据 Markdown', kind: 'cp-export-md' },
-        {
-          key: 'cp-toggle-only-matches',
-          label: searchOnlyMatches ? '显示全部行（关闭只看命中行）' : '只看命中行',
-          kind: 'cp-toggle-only-matches',
-        },
         {
           key: 'cp-auto-refresh-30',
           label: autoRefreshSec === 30 ? '关闭自动刷新（当前每 30 秒）' : '自动刷新：每 30 秒',

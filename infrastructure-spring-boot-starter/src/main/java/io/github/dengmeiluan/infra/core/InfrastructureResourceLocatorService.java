@@ -18,6 +18,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureTableSchemaDiffVO;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 
 import java.util.List;
@@ -139,6 +140,20 @@ public interface InfrastructureResourceLocatorService {
         return tableMetadata(resourceKey, structureVariantId, access);
     }
 
+    /**
+     * 跨环境 / 跨结构变体表结构只读 Diff（列差异、索引差异、估算行数差、存储字节差、DDL 逐行 Diff）。
+     */
+    default InfrastructureTableSchemaDiffVO tableSchemaDiff(
+            String resourceKey,
+            String leftEnvironment,
+            String rightEnvironment,
+            String leftVariantId,
+            String rightVariantId,
+            InfrastructureAccessScope access) {
+        throw new UnsupportedOperationException(
+                "table schema diff is not supported by this implementation");
+    }
+
     /** 1.0.5：TOPIC 配置定义（懒加载端点；白名单 KV 文本）。 */
     io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO topicConfigs(
             String resourceKey, InfrastructureAccessScope access);
@@ -146,6 +161,12 @@ public interface InfrastructureResourceLocatorService {
     /** 1.0.5：ES INDEX mapping 定义（懒加载端点；JSON 原文）。 */
     io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO indexMapping(
             String resourceKey, InfrastructureAccessScope access);
+
+    /** 按可选环境取 ES INDEX mapping + _settings 定义；null/空保持族内 fail-over 原行为。 */
+    default io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO indexMapping(
+            String resourceKey, String environment, InfrastructureAccessScope access) {
+        return indexMapping(resourceKey, access);
+    }
 
     /** 2026-09-01：KAFKA 消费组详情（懒加载端点；state/成员/lag 快照 KV）。 */
     io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO consumerGroupDetails(
@@ -168,6 +189,12 @@ public interface InfrastructureResourceLocatorService {
                     "environment-scoped detail panels are not supported by this implementation");
         }
         return detailPanels(resourceKey, access);
+    }
+
+    /** 支持 {@code refresh=true} 绕过服务层短 TTL 缓存实时回源。 */
+    default io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
+            String resourceKey, String environment, boolean refresh, InfrastructureAccessScope access) {
+        return detailPanels(resourceKey, environment, access);
     }
 
     /**

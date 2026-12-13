@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PREF_KEYS } from '../features/prefsKeys';
 
 /**
@@ -38,6 +38,27 @@ const DEFAULT_KEY = PREF_KEYS.find((entry) => entry.key === 'infra.conn.overview
 export const SHORT_VIEWPORT_COLLAPSE_BELOW = 720;
 export const NARROW_VIEWPORT_COLLAPSE_BELOW = 640;
 
+const RESIZE_DEBOUNCE_MS = 150;
+
+const hasStoredPreference = (key: string): boolean => {
+  try {
+    return window.localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+};
+
+const isCompactViewport = (): boolean => {
+  try {
+    const height = window.innerHeight;
+    const width = window.innerWidth;
+    return (height > 0 && height < SHORT_VIEWPORT_COLLAPSE_BELOW)
+      || (width > 0 && width <= NARROW_VIEWPORT_COLLAPSE_BELOW);
+  } catch {
+    return false;
+  }
+};
+
 const readInitial = (key: string): boolean => {
   try {
     const stored = window.localStorage.getItem(key);
@@ -47,14 +68,7 @@ const readInitial = (key: string): boolean => {
   } catch {
     // 读不出来就按「没有偏好」继续走视口判断，不因此白屏
   }
-  try {
-    const height = window.innerHeight;
-    const width = window.innerWidth;
-    return (height > 0 && height < SHORT_VIEWPORT_COLLAPSE_BELOW)
-      || (width > 0 && width <= NARROW_VIEWPORT_COLLAPSE_BELOW);
-  } catch {
-    return false;
-  }
+  return isCompactViewport();
 };
 
 export interface ChromeCollapse {
@@ -72,7 +86,43 @@ export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeColla
   // 双向核对，改名会让那条守卫读空——这里保留名字，语义就是「本页要用的那把键」。
   const KEY = storageKey;
   const [collapsed, setCollapsed] = useState<boolean>(() => readInitial(KEY));
+  const manualRef = useRef<boolean>(hasStoredPreference(KEY));
+
+  // 仅当用户未保存手动偏好时，监听窗口尺寸变化（防抖 150ms）自动适配矮/窄视口
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    let timer: number | undefined;
+    const onResize = () => {
+      if (manualRef.current || hasStoredPreference(KEY)) {
+        manualRef.current = true;
+        return;
+      }
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (manualRef.current || hasStoredPreference(KEY)) {
+          manualRef.current = true;
+          return;
+        }
+        const next = isCompactViewport();
+        setCollapsed((current) => (current === next ? current : next));
+      }, RESIZE_DEBOUNCE_MS);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+      window.removeEventListener('resize', onResize);
+    };
+  }, [KEY]);
+
   const toggle = useCallback(() => {
+    manualRef.current = true;
     setCollapsed((current) => {
       const next = !current;
       try {

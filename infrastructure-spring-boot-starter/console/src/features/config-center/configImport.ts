@@ -108,7 +108,7 @@ export function importRowAction(exists: boolean, skipExists: boolean): ImportRow
 }
 
 /** 执行失败的分类（判别在组件层用 api 的 isXxx 完成，这里只管文案——纯函数不碰 axios 链）。 */
-export type ImportFailureKind = 'conflict' | 'public-write' | 'production' | 'no-base' | 'network';
+export type ImportFailureKind = 'conflict' | 'public-write' | 'production' | 'masked' | 'no-base' | 'network';
 
 export function importFailureText(kind: ImportFailureKind): string {
   if (kind === 'conflict') {
@@ -119,6 +119,9 @@ export function importFailureText(kind: ImportFailureKind): string {
   }
   if (kind === 'production') {
     return '生产命名空间默认禁发（allow-publish-production 由宿主运维决策，以实际为准）';
+  }
+  if (kind === 'masked') {
+    return '含已脱敏密钥配置禁止控制台覆盖发布（MASKED_CONFIG_WRITE_FORBIDDEN）';
   }
   if (kind === 'no-base') {
     return '目标基准缺失（探测无 ETag），无法带乐观锁覆盖——绝不无锁直发';

@@ -369,8 +369,10 @@ test('hero aggregates cross counts per product, total desc', () => {
   // 状态列固定序 + 语义色四档
   assert.ok(src.includes("const STATUS_ORDER = ['CONSISTENT', 'STRUCTURE_DRIFT', 'UNFINGERPRINTED', 'NOT_APPLICABLE'];"));
   assert.ok(src.includes("STRUCTURE_DRIFT: 'is-drift',"));
-  // 旧后端兼容：counts 缺省/空 → 空态提示，不渲染格阵
-  assert.ok(src.includes('if (productRows.length === 0) {'));
+  // 旧后端兼容：counts 缺省/空 → 经 ConsoleTable emptyDescription 呈现空态提示
+  assert.ok(src.includes('<ConsoleTable<HealthHeatRow>'));
+  assert.ok(src.includes('data={productRows}'));
+  assert.ok(src.includes('emptyDescription="暂无结构状态数据"'));
 });
 
 test('grid cell: zero renders dot and is not clickable; hover gives share', () => {
@@ -874,23 +876,37 @@ test('reset() 必须立即清空，不走防抖', () => {
 });
 
 test('kw 与 appliedKw 必须是两个独立的值', () => {
-  // ConnectionsPage 里必须同时解构出 kw 和 appliedKw
+  // 2026-12-07：表内查找防抖统一收编进 ConsoleTable + useTableSearch（query 逐键回显，
+  // appliedQuery 经 150ms 防抖生效，清空/关闭立即归空；行过滤必须消费 appliedQuery）。
+  const searchHook = stripComments(readFileSync(
+    join(CONSOLE, 'src', 'components', 'table', 'useTableSearch.ts'),
+    'utf8',
+  ));
   assert.match(
-    pageSrc,
-    /kw:\s*searchKw/,
-    '找不到 kw 的解构——输入值与生效值被合并了？',
+    searchHook,
+    /const \[query, setQueryState\] = useState\(''\);/,
+    'useTableSearch 缺独立输入值 query',
   );
   assert.match(
-    pageSrc,
-    /appliedKw:\s*searchAppliedKw/,
-    '找不到 appliedKw 的解构——它若与 kw 合并，会退化成逐键重扫',
+    searchHook,
+    /const \[appliedQuery, setAppliedQuery\] = useState\(''\);/,
+    'useTableSearch 缺独立生效值 appliedQuery——合并会退化成逐键重扫',
   );
-  // 过滤必须用 appliedKw，不能用 kw
   assert.match(
-    pageSrc,
-    /computeMatchedRows\([^)]*searchAppliedKw/,
-    '过滤用的是 kw 而不是 appliedKw——会让表格每敲一个字母就重扫一遍',
+    searchHook,
+    /setTimeout\(\(\) => setAppliedQuery\(query\), 150\)/,
+    'useTableSearch 缺 150ms 防抖',
   );
+  assert.match(
+    searchHook,
+    /normalizeTableMatch\(textOf\(row\), appliedQuery\)/,
+    '过滤用的是 query 而不是 appliedQuery——会让表格每敲一个字母就重扫一遍',
+  );
+  const connTable = stripComments(readFileSync(
+    join(CONSOLE, 'src', 'features', 'connections', 'ConnectionsTable.tsx'),
+    'utf8',
+  ));
+  assert.match(connTable, /<ConsoleTable<[\s\S]{0,300}?search="hotkey"/, '连接表未接入 ConsoleTable 内置防抖查找');
 });
 
 test('防抖核心必须是可注入调度器的纯对象（便于测试）', () => {
@@ -987,7 +1003,10 @@ test('契约骨架可复制，规则以 KV 展开（约定是可读原文，不�
 });
 
 test('读数带与接入步骤：四步是真实序列，SPI 三接口在界面里点名', () => {
-  assert.match(page, /infra-readout-band/);
+  // 2026-12-07：读数带收编进共享 ReadoutBand 组件（内部渲染 .infra-readout-band）。
+  const readoutBand = stripComments(readFileSync(new URL('../src/components/ReadoutBand.tsx', import.meta.url), 'utf8'));
+  assert.match(page, /<ReadoutBand\b/);
+  assert.match(readoutBand, /'infra-readout-band'/);
   assert.match(page, /已登记来源/);
   assert.match(page, /命中规则/);
   assert.match(page, /优先级跨度/);
@@ -1054,7 +1073,9 @@ test('样式：目录行/选中左缘/契约块/窄视口降级都在', () => {
   assert.match(css, /\.sources-row\.is-active > td:first-child::before \{[\s\S]{0,240}?height: 16px/, '信号条高度不是 16px（短竖线被拉成通栏）');
   assert.match(css, /\.sources-row:focus-visible \{/, '行不可键盘聚焦');
   assert.match(css, /\.sources-contract-code \{/);
-  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]{0,600}?\.ant-table-tbody > tr\.sources-row \{[\s\S]{0,200}?display: grid/, '窄视口未改两行制（表格行必须用 grid，不能 flex）');
+  // 2026-12-07：所有 .ant-table-* 覆写收敛到唯一表格样式层 console-table.css。
+  const tableCss = stripComments(readFileSync(new URL('../src/styles/console-table.css', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  assert.match(tableCss, /@media \(max-width: 760px\) \{[\s\S]{0,600}?\.ant-table-tbody > tr\.sources-row \{[\s\S]{0,200}?display: grid/, '窄视口未改两行制（表格行必须用 grid，不能 flex）');
   // 样式零硬编码色
   assert.doesNotMatch(css, /#[0-9a-fA-F]{6}/, 'sources.css 出现硬编码色，请走语义令牌');
 });

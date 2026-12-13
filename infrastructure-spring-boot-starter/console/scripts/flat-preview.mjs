@@ -75,6 +75,9 @@ import {
   connectionRelatedConfigsMock,
   resourcePanelsMock,
   resourceDefinitionMock,
+  securityAuditPageMock,
+  securityAuditSummaryMock,
+  securityAuditCsvMock,
 } from './design-mock-data.mjs';
 
 /*
@@ -595,6 +598,9 @@ function api(path, search, requestBody) {
   }
   // MCP 接入：总览 + 密钥台账 + 审计（页面按需拉 /keys 与 /keys/calls）
   if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
+  if (path.endsWith('/infrastructure/audit/events')) return securityAuditPageMock(new URLSearchParams(search || ''));
+  if (path.endsWith('/infrastructure/audit/summary')) return securityAuditSummaryMock();
+  if (path.endsWith('/infrastructure/audit/export.csv')) return securityAuditCsvMock(new URLSearchParams(search || ''));
   // 首次使用态（FLAT_PREVIEW_EMPTY_MCP=1）：台账与留档都为空。
   // 这一档专门用来评审「空态有没有给出下一步」——空台账时说「任何请求都会 401」是对的，
   // 但只说到后果、不给动作，用户会卡在「我该点哪」上。
@@ -1179,6 +1185,16 @@ function api(path, search, requestBody) {
       total,
     };
   }
+  if (path.endsWith('/infrastructure/events/stream')) {
+    return {
+      __sse: 'event: snapshot\ndata: ' + JSON.stringify({
+        demo: true,
+        timestampEpochMs: Date.now(),
+        connections: { available: true },
+        resources: { scanRunning: false, catalogStatsCached: true },
+      }) + '\n\n',
+    };
+  }
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/suggest')) return [];
@@ -1482,6 +1498,14 @@ http.createServer(async (req, res) => {
         'cache-control': 'no-store',
       });
       res.end(body.__csv);
+      return undefined;
+    }
+    if (body && body.__sse) {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store, no-cache',
+      });
+      res.end(body.__sse);
       return undefined;
     }
     return body === null ? json(res, { code: 200, data: null }) : json(res, { code: 200, data: body });

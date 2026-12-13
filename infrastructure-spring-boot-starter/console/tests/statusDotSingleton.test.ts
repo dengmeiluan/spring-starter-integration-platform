@@ -44,24 +44,26 @@ test('<i className="infra-dot"> 只在 components/StatusDot.tsx 渲染', () => {
   assert.match(dot, /<i className=\{`\$\{infraDotClass\(tone\)\}\$\{spacing \? '' : ' is-tight'\}`\} aria-hidden="true" \/>/);
 });
 
-test('各域档位映射保留且已委托共享渲染（8 个宿主）', () => {
+test('各域档位映射保留且已委托共享渲染（8 个宿主；MCP 状态统一走 SemanticTag）', () => {
   const hosts: Array<[string, RegExp]> = [
-    ['features/resource-locator/ScanStatusBadge.tsx', /<StatusDot tone=\{scanBadgeDotTone\(presentation\.tone\)\} \/>/],
-    ['features/resource-locator/ResourceDistributionDrawers.tsx', /<StatusDot tone=\{scanBadgeDotTone\(presentation\.tone\)\} \/>/],
+    ['components/SemanticTag.tsx', /<StatusDot tone=\{scanBadgeDotTone\(presentation\.tone\)\} \/>/],
+    ['features/resource-locator/ResourceDistributionDrawers.tsx', /<StatusDot \/>/],
     ['features/resource-locator/ScanTimeline.tsx', /<StatusDot tone=\{dotTone\} \/>/],
     ['pages/SourcesPage.tsx', /<StatusDot tone=\{scanDotTone\(item\.scanStatus\)\} \/>/],
     ['pages/ConnectionsPage.tsx', /<StatusDot tone=\{connectivityDotTone\(record\.connectivityStatus\)\} \/>/],
     ['pages/ResourceLocatorPage.tsx', /<StatusDot tone=\{dot \|\| undefined\} \/>/],
     ['components/ResourceDetailPanels.tsx', /<StatusDot tone=\{tone\} \/>/],
     ['components/ResourceCloudLiveSection.tsx', /<StatusDot tone=\{online \? 'ok' : 'warn'\} \/>/],
-    // 2026-12-03：MCP 两处原 .mcp-dot（与 infra-dot 逐属性同构的第二套点）收编。
-    ['pages/McpAccessPage.tsx', /<StatusDot spacing=\{false\} tone=\{status\.tone === 'success' \? 'ok' : status\.tone === 'warning' \? 'warn' : undefined\} \/>/],
   ];
   for (const [rel, pattern] of hosts) {
     const src = read(new URL(`../src/${rel}`, import.meta.url));
     assert.match(src, pattern, `${rel} 状态点未走共享 StatusDot`);
     assert.doesNotMatch(src, /<i className=\{`infra-dot|<i className=\{infraDotClass/, `${rel} 仍有内联状态点渲染`);
   }
+  const distDrawers = read(new URL('../src/features/resource-locator/ResourceDistributionDrawers.tsx', import.meta.url));
+  assert.match(distDrawers, /<ScanStatusBadge status=\{orphan\.scanStatus\} \/>/, 'ResourceDistributionDrawers 孤儿状态未委托 ScanStatusBadge');
+  const mcp = read(new URL('../src/pages/McpAccessPage.tsx', import.meta.url));
+  assert.match(mcp, /<SemanticTag tone=\{status\.tone\}>/, 'MCP 密钥状态未统一走 SemanticTag');
 });
 
 test('不允许第二套状态点类：mcp-dot 必须绝迹（源码与样式都算）', () => {

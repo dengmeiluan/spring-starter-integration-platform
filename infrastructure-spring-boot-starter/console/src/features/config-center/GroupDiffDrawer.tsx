@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { Alert, Button, Drawer, Progress, Select, Space, Typography } from 'antd';
+import { Alert, Button, Progress, Select, Space, Typography } from 'antd';
 import { diffConfig, listConfigEntries } from '../../api/configCenter';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
+import { EmptyState } from '../../components/EmptyState';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
 import { notify } from '../../components/NoticeHost';
 import { downloadText } from '../table-align/tableExport';
@@ -19,7 +21,6 @@ import {
   type GroupDiffOutcome,
   type GroupDiffRowState,
 } from './groupDiff';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * 整组对比抽屉（2026-11-19）：选左右命名空间 → 逐文件调既有 diff API → 汇总表。
@@ -361,7 +362,7 @@ export default function GroupDiffDrawer({
    * 时偏好保留，关页即弃（对齐单文件抽屉 onlyDiff 的取舍）。
    */
   const [onlyDiff, setOnlyDiff] = useState(false);
-  const visibleRows = useMemo(() => filterGroupDiffRows(rows, onlyDiff), [rows, onlyDiff]);
+  const visibleRows = useMemo(() => [...filterGroupDiffRows(rows, onlyDiff)], [rows, onlyDiff]);
   /** 差异行数（按钮角标）：四类非 same 终态之和，与顶部 KPI 同源。 */
   const diffRowCount = summary.different + summary.leftOnly + summary.rightOnly + summary.error;
   /** 进度按左侧项计（右侧候选不调 API，不该占进度分母）。 */
@@ -393,25 +394,76 @@ export default function GroupDiffDrawer({
     notify(`已导出 ${visibleRows.length} 条${onlyDiff ? '（只看差异视图）' : ''}`);
   }, [group, leftNamespaceId, effectiveRight, visibleRows, truncation, onlyDiff, comparedCount]);
 
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
-    // 宽度记忆**复用单文件对比抽屉的既有键**（infra.config.diffDrawer.width.v1）：
-    // 两个抽屉都是「对比」视图、默认宽同为 1080，共享一份宽度记忆反而保证两边手感一致；
-    // 另立新键需要登记进 prefsKeys 注册表，而该文件不在本次改动所有权内。
-    useResizableDrawer('infra.config.diffDrawer.width.v1');
-
   const namespaceOptions = namespaces
     .filter((item) => item.namespaceId !== leftNamespaceId)
     // R159-G1：option 挂 title——命名空间 ID 是等宽长串，弹层截断后悬停可看全名
     .map((item) => ({ label: item.namespaceId, value: item.namespaceId, title: item.namespaceId }));
 
+  const canOpenDetail = useCallback(
+    (row: GroupRow) => row.state === 'same' || row.state === 'different' || row.state === 'left-only',
+    [],
+  );
+
+  const columns = useMemo<ConsoleTableColumn<GroupRow>[]>(() => [
+    {
+      key: 'dataId',
+      title: 'Data ID',
+      width: 280,
+      sortKind: 'text',
+      sortValue: (row) => row.dataId,
+      render: (_value, row) => (
+        <span className="cc-groupdiff-dataid" title={row.dataId}>
+          <SoftBreakText text={row.dataId} />
+        </span>
+      ),
+    },
+    {
+      key: 'pairing',
+      title: '配对方式',
+      width: 150,
+      sortKind: 'text',
+      sortValue: (row) => (row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : ''),
+      render: (_value, row) => (
+        <span className="cc-groupdiff-pairing">
+          {row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'verdict',
+      title: '结论',
+      width: 220,
+      sortKind: 'status',
+      sortValue: (row) => EXPORT_STATE_LABEL[row.state],
+      render: (_value, row) => <VerdictCell row={row} onRetry={retryRow} />,
+    },
+    {
+      key: 'detail',
+      title: '详情',
+      width: 100,
+      searchable: false,
+      resizable: false,
+      render: (_value, row) => (
+        canOpenDetail(row) ? (
+          <Typography.Link onClick={() => onOpenDetail(row.dataId, effectiveRight ?? '')}>
+            查看
+          </Typography.Link>
+        ) : (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {row.state === 'right-only' ? '无左侧文件' : '—'}
+          </Typography.Text>
+        )
+      ),
+    },
+  ], [canOpenDetail, effectiveRight, onOpenDetail, retryRow]);
+
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
-      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 1080 在窄视口/606px iframe 直接溢出
-      // （与单文件对比抽屉同改；ManualCopyDrawer 的 min(520px,100vw) 同款纪律）。
-      width={drawerWidth ?? 'min(1080px, 100vw)'}
+      storageKey="infra.config.diffDrawer.width.v1"
+      defaultWidth="min(1080px, 100vw)"
       destroyOnHidden
       title={group ? `整组对比 · ${group}` : '整组对比'}
       extra={rows.length ? (
@@ -455,7 +507,6 @@ export default function GroupDiffDrawer({
         </Space>
       ) : null}
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Space size={8} style={{ marginBottom: 12 }} wrap data-testid="cc-groupdiff-config">
         <Typography.Text type="secondary">左侧（当前）</Typography.Text>
         <SemanticTag tone="neutral">{leftNamespaceId ?? '—'}</SemanticTag>
@@ -529,57 +580,43 @@ export default function GroupDiffDrawer({
       ) : null}
 
       {rows.length ? (
-        <div className="cc-groupdiff">
-          <div className="cc-groupdiff-head">
-            <span>Data ID</span>
-            <span>配对方式</span>
-            <span>结论</span>
-            <span>详情</span>
-          </div>
-          <div className="cc-groupdiff-body">
-            {visibleRows.map((row) => (
-              <div key={row.dataId} className="cc-groupdiff-row" data-state={row.state}>
-                <span className="cc-groupdiff-dataid" title={row.dataId}>
-                  <SoftBreakText text={row.dataId} />
-                </span>
-                <span className="cc-groupdiff-pairing">
-                  {row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : '—'}
-                </span>
-                <VerdictCell row={row} onRetry={retryRow} />
-                <span>
-                  {/* 详情跳转复用既有单文件对比抽屉（复用不重写）。
-                      仅右/失败/未决行没有可并排的左侧文件或结果，禁用而不是点了报错。 */}
-                  {row.state === 'same' || row.state === 'different' || row.state === 'left-only' ? (
-                    <Typography.Link onClick={() => onOpenDetail(row.dataId, effectiveRight ?? '')}>
-                      查看
-                    </Typography.Link>
-                  ) : (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {row.state === 'right-only' ? '无左侧文件' : '—'}
-                    </Typography.Text>
-                  )}
-                </span>
-              </div>
-            ))}
-            {/* 只看差异过滤后全空：已比出的行全部相同——如实说，不渲染成空表格让人猜 */}
-            {onlyDiff && visibleRows.length === 0 ? (
-              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '6px 0' }}>
-                已比出的行全部相同，没有差异行——关闭「只看差异」查看全表。
-              </Typography.Text>
-            ) : null}
-          </div>
-        </div>
+        <ConsoleTable<GroupRow>
+          tableId="config|group-diff"
+          density="compact"
+          rowKey={(row) => row.dataId}
+          data={visibleRows}
+          columns={columns}
+          pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
+          fitToContainer
+          search="auto"
+          findTextOf={(row) => `${row.dataId} ${row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : ''} ${EXPORT_STATE_LABEL[row.state]}`}
+          onRowActivate={(row) => {
+            if (canOpenDetail(row)) {
+              onOpenDetail(row.dataId, effectiveRight ?? '');
+            }
+          }}
+          rowProps={(row) => ({ 'data-state': row.state })}
+          emptyDescription={onlyDiff ? '已比出的行全部相同，没有差异行' : '暂无对比数据'}
+          emptyHint={onlyDiff ? '关闭「只看差异」查看全表。' : undefined}
+          emptyActions={onlyDiff ? (
+            <Button size="small" onClick={() => setOnlyDiff(false)}>
+              关闭「只看差异」
+            </Button>
+          ) : undefined}
+        />
       ) : truncation && !listFailed ? (
         /* 清单拿到了但两侧都空：这是真空不是失败，如实说（三态不冒充） */
-        <Typography.Text type="secondary">该分组在两侧都没有配置文件，无内容可对比。</Typography.Text>
+        <EmptyState compact description="该分组在两侧都没有配置文件" hint="无内容可对比。" />
       ) : running ? (
         <Typography.Text type="secondary">正在读取两侧分组文件清单…</Typography.Text>
       ) : !listFailed && open ? (
-        <Typography.Text type="secondary">
-          选择目标命名空间后开始：将逐文件比对「{group ?? ''}」在两侧的配置差异。
-        </Typography.Text>
+        <EmptyState
+          compact
+          description="选择目标命名空间后开始对比"
+          hint={`将逐文件比对「${group ?? ''}」在两侧的配置差异。`}
+        />
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }
 

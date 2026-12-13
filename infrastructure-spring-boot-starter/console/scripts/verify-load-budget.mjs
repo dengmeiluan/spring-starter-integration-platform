@@ -29,7 +29,7 @@ const READY_SIGNALS = {
     || !!document.querySelector('.page-panel .ant-empty')`,
   'resource-locator': `document.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
-  'platform-links': `document.querySelectorAll('.platform-link-card').length > 0
+  'platform-links': `document.querySelectorAll('.platform-link-row').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
   sources: `document.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
@@ -313,11 +313,11 @@ console.log('\n=== 关键交互 ===');
 
   // 平台链接：文件卡 → 编辑弹窗（hover 后才出现动作）。
   await send('Page.navigate', { url: `${BASE}?budget=${Date.now()}#/platform-links` });
-  await waitFor(`!!document.querySelector('.platform-link-card')`);
-  await evalJs(`document.querySelector('.platform-link-card')?.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))`);
+  await waitFor(`!!document.querySelector('.platform-link-row')`);
+  await evalJs(`document.querySelector('.platform-link-row')?.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))`);
   await sleep(150);
   started = Date.now();
-  const editClicked = await clickText('编辑', `document.querySelector('.platform-link-card')`);
+  const editClicked = await clickText('编辑', `document.querySelector('.platform-link-row')`);
   elapsed = editClicked ? await waitFor(`!!document.querySelector('.ant-drawer-open, .ant-modal-open')`) : null;
   record('平台链接 → 编辑弹窗', elapsed);
 }

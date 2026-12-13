@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
 
 /**
- * 分栏宽度（拖拽 + 键盘 + 本地记忆）单一实现（2026-12-02）。
+ * 分栏宽度（拖拽 + 键盘 + 本地记忆）单一实现（2026-12-02；2026-12-07 松手提交持久化）。
  *
  * <p>接入治理页此前把同一套路写了 6 遍（rail / 检查器 / 工具目录 / 总览 / 客户端 /
- * 资源面分栏）、配置中心又写 1 遍：clamped localStorage 初值 + 写回 effect +
+ * 资源面分栏）、配置中心又写 1 遍：clamped localStorage 初值 + 持久化 +
  * `beginDragResize` 拖拽 + `handleResizeKeydown` 键盘，仅参数不同。用户令
  * 「多套相同职责组件必须合并单一组件」，故收成唯一钩子。</p>
+ *
+ * <p>拖拽期间仅经 rAF 更新 React 宽，不写 localStorage；仅在松手提交（onCommit）、
+ * 键盘微调或显式 setWidth 时写回 localStorage，避免拖拽期同步磁盘 I/O 卡顿。</p>
  *
  * <p>容错纪律保留：localStorage 不可用（隐私模式/配额满）时静默降级为
  * 「仅本次会话生效」，绝不因偏好读不出来而白屏。</p>
@@ -41,7 +44,7 @@ export function usePanelSplitWidth(options: PanelSplitOptions): PanelSplitApi {
     direction = 1, step = 16, shiftStep = 48, leftDelta,
   } = options;
 
-  const [width, setWidth] = useState<number>(() => {
+  const [width, setWidthState] = useState<number>(() => {
     try {
       const raw = Number(window.localStorage.getItem(storageKey));
       return Number.isFinite(raw) && raw >= minWidth && raw <= maxWidth ? Math.round(raw) : defaultWidth;
@@ -50,11 +53,16 @@ export function usePanelSplitWidth(options: PanelSplitOptions): PanelSplitApi {
     }
   });
 
-  useEffect(() => {
+  const persistWidth = useCallback((width: number) => {
     try {
       window.localStorage.setItem(storageKey, String(width));
     } catch { /* 隐私模式：忽略 */ }
-  }, [storageKey, width]);
+  }, [storageKey]);
+
+  const setWidth = useCallback((next: number) => {
+    setWidthState(next);
+    persistWidth(next);
+  }, [persistWidth]);
 
   const startResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
     beginDragResize(event, {
@@ -64,9 +72,10 @@ export function usePanelSplitWidth(options: PanelSplitOptions): PanelSplitApi {
       direction,
       round: true,
       cursor: 'ew-resize',
-      onChange: (next) => setWidth(next),
+      onChange: (next) => setWidthState(next),
+      onCommit: (finalWidth) => persistWidth(finalWidth),
     });
-  }, [width, minWidth, maxWidth, direction]);
+  }, [width, minWidth, maxWidth, direction, persistWidth]);
 
   const onHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     handleResizeKeydown(event, {
@@ -79,7 +88,7 @@ export function usePanelSplitWidth(options: PanelSplitOptions): PanelSplitApi {
       maxWidth,
       onChange: (next) => setWidth(next),
     });
-  }, [width, defaultWidth, step, shiftStep, leftDelta, minWidth, maxWidth]);
+  }, [width, defaultWidth, step, shiftStep, leftDelta, minWidth, maxWidth, setWidth]);
 
   return { width, setWidth, startResize, onHandleKeyDown };
 }

@@ -503,7 +503,7 @@ public class McpConfigRollbackAuditReferencingTests {
             assertEquals("oneOf 变体必须是 object 形（判例同 publish-config/delete-config）",
                     "object", String.valueOf(branch.get("type")));
         }
-        assertEquals("十六个变体（13 只读 + 3 写各一支）", 16, variants.size());
+        assertEquals("十七个变体（14 只读 + 3 写各一支，含 namespace-drift）", 17, variants.size());
     }
 
     @Test

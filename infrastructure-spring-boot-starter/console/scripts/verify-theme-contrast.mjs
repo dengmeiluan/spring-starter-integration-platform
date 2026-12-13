@@ -261,7 +261,7 @@ const runTheme = async (theme) => {
   for (const [route, ready] of [
     ['connections', 'tbody tr.ant-table-row'],
     ['resource-locator', 'tbody tr.ant-table-row'],
-    ['platform-links', '.platform-link-group, .platform-link-card, .ant-table-row'],
+    ['platform-links', '.platform-link-row, .ant-table-row'],
     ['sources', 'tbody tr.ant-table-row'],
     ['config-center', 'tbody tr.ant-table-row'],
     ['mcp', '[role=tab]'],
@@ -294,7 +294,7 @@ const runTheme = async (theme) => {
   }
   await dismiss();
 
-  await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+  await openRoute('platform-links', '.platform-link-row, .ant-table-row');
   await clickText('^编\\s*辑$');
   await sleep(1000);
   await checkContrast(theme, '平台链接-编辑抽屉');
@@ -378,7 +378,7 @@ const runTheme = async (theme) => {
   }
   await dismiss();
 
-  await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+  await openRoute('platform-links', '.platform-link-row, .ant-table-row');
   await clickText('^新增链接$');
   await sleep(900);
   await checkContrast(theme, '平台链接-新增链接抽屉');

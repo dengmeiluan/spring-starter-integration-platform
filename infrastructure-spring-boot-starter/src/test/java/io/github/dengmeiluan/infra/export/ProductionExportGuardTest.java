@@ -235,6 +235,75 @@ class ProductionExportGuardTest {
         headers.put(ProductionExportGuard.HEADER_SIGNATURE,
                 Base64.getEncoder().encodeToString(signer.sign()));
         assertNull(guard.verifySignature(headers, "GET", "/export", new byte[0]));
+        assertTrue(guard.hasTrustedPartnerKey("partner-file"));
+        assertFalse(guard.hasTrustedPartnerKey("missing-key"));
+    }
+
+    @Test
+    void atomicNonceAntiReplayAllowsExactlyOneConcurrentCallerAndRequirementsExposesMaskedIpAndFlows() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        String publicBase64 = Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
+
+        ProductionExportProperties properties = enabledForTestCidr();
+        properties.setTrustedKeys(Collections.singletonMap("partner-conc", publicBase64));
+        ProductionExportGuard guard = guard(properties, new InMemoryInfrastructureCache());
+
+        Map<String, Object> reqs = guard.requirements(Collections.singleton(PERMISSION), "10.20.1.2");
+        assertEquals("10.20.*.*", reqs.get("clientIp"), "clientIp 必须脱敏展示");
+        @SuppressWarnings("unchecked")
+        java.util.List<String> flows = (java.util.List<String>) reqs.get("availableFlows");
+        assertTrue(flows.contains("non-production"));
+        assertTrue(flows.contains("oauth-ticket"));
+        assertTrue(flows.contains("rsa-signature"));
+
+        String timestamp = String.valueOf(System.currentTimeMillis() / 1000L);
+        String nonce = "concurrent-nonce-0001";
+        String canonical = "GET\n/export\n" + timestamp + "\n" + nonce + "\n"
+                + ProductionExportGuard.sha256Hex(new byte[0]);
+        Signature signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign(pair.getPrivate());
+        signer.update(canonical.getBytes(StandardCharsets.UTF_8));
+        String sig = Base64.getEncoder().encodeToString(signer.sign());
+
+        final Map<String, String> headers = new LinkedHashMap<String, String>();
+        headers.put(ProductionExportGuard.HEADER_KEY, "partner-conc");
+        headers.put(ProductionExportGuard.HEADER_TIMESTAMP, timestamp);
+        headers.put(ProductionExportGuard.HEADER_NONCE, nonce);
+        headers.put(ProductionExportGuard.HEADER_SIGNATURE, sig);
+
+        int threads = 12;
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(threads);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger allowed = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            java.util.List<java.util.concurrent.Future<?>> futures =
+                    new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    try {
+                        start.await();
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                    if (guard.evaluateSigned(Collections.singleton(PERMISSION), "10.20.1.2",
+                            headers, "GET", "/export", new byte[0]).allowed) {
+                        allowed.incrementAndGet();
+                    }
+                }));
+            }
+            ready.await();
+            start.countDown();
+            for (java.util.concurrent.Future<?> f : futures) {
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, allowed.get(), "并发同一 nonce 重放只能恰好放行 1 次");
     }
 
     private static void assertThrowsDenied(Runnable runnable) {

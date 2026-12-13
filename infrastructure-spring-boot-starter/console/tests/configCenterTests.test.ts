@@ -78,13 +78,14 @@ const styles = stripComments(readFileSync(
 
 test('config center page keeps the coordinate-desk readout band', () => {
   // 坐标台纪律：页头身份 + 大数字读数带 + 目录行列表，不为这一页新造视觉层级。
-  // 2026-11-15：字号从硬编码 32px 改为 `var(--infra-font-size-display)`——
-  // 断言改为「必须走字阶令牌」，而不是钉死某个像素值（钉字面量会让每次字阶调整都假红）。
-  assert.match(pageSource, /infra-readout-band/);
-  // 2026-11-18：页头改为复用连接页的 `ConnectionPageMasthead`（同一条视觉纪律，
-  // 且「收起概览」开关只保留一处实现）。断言因此接受两种写法：页内直接写
-  // `page-masthead`，或引用那个组件——两者渲染出的都是同一个 `.page-masthead` 页头。
-  // 不靠删断言放行：页头身份仍在被守护，只是落点从内联 HTML 换成组件引用。
+  // 2026-12-07：读数带统一收编 components/ReadoutBand（内部挂 infra-readout-band 并渲染 ReadoutCell）。
+  const readoutBand = stripComments(readFileSync(
+    new URL('../src/components/ReadoutBand.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(pageSource, /<ReadoutBand\b/, '配置中心读数带必须复用 components/ReadoutBand');
+  assert.match(readoutBand, /'infra-readout-band'/, 'ReadoutBand 缺 infra-readout-band 容器类');
+  assert.match(readoutBand, /<ReadoutCell\b/, 'ReadoutBand 必须复用 components/ReadoutCell');
   assert.match(pageSource, /page-masthead|ConnectionPageMasthead/);
   // 2026-12-02：读数格收编 components/ReadoutCell，字号契约落在共享原语
   // .infra-readout-value（polish.css）——config-center.css 已不再有自己的读数格规则。
@@ -100,8 +101,6 @@ test('config center page keeps the coordinate-desk readout band', () => {
   // 本页 CSS 里不得再出现私有的读数格定义（防止第二套实现回流）
   assert.doesNotMatch(styles, /\.config-center-readout-(value|label|cell)\s*\{/,
     '配置中心又重新定义了私有读数格——应复用 components/ReadoutCell');
-  // 页面必须复用共享原语，不得再手拼 value/label 两层 span
-  assert.match(pageSource, /ReadoutCell/, '配置中心读数格必须复用 components/ReadoutCell');
 });
 
 test('readout band names the four facts a browser needs', () => {
@@ -171,8 +170,11 @@ test('page is routed and reachable from the left spine', () => {
   assert.match(consoleAppSource, /config-center\.css/);
 });
 
-test('narrow viewports collapse the two-column body', () => {
-  assert.match(styles, /@media \(max-width: 720px\)[\s\S]{0,400}\.config-center-body/);
+test('full-width single-column body eliminates nested dual-sidebar across all viewports', () => {
+  // 2026-12-08：拆除旧 240px 左侧双侧栏嵌套，主体单列 100% 全宽铺满，顶栏单行横向命名空间分段条替代。
+  assert.match(styles, /\.config-center-body\s*\{[\s\S]{0,160}grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(styles, /\.config-center-ns-bar\s*\{[\s\S]{0,360}overflow-x:\s*auto;/);
+  assert.doesNotMatch(styles, /\.config-center-tree\s*\{/, '旧左侧边栏样式 .config-center-tree 不得残留');
 });
 
 test('截断提示不许写死阈值（宿主可配），必须给出真实原文长度', () => {
@@ -243,10 +245,9 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
   });
 
   test('列表必须有列头（数据文件/分组/格式/最近变更/对比）', () => {
-    // 实拍：五行信息裸排无表头，读者只能猜每列是什么。
-    // 2026-12-01 收编统一引擎：列头由 columns[].title 生成（antd thead）。
-    assert.match(page, /<ConsoleTableSurface<ConfigCenterListRow>/, '主列表没有走统一表格引擎');
-    for (const label of ['数据文件', '格式', '最近变更', '对比']) {
+    // 2026-12-07 收编唯一表格组件 ConsoleTable：列头由 columns[].title 生成（antd thead）。
+    assert.match(page, /<ConsoleTable<ConfigCenterListRow>/, '主列表没有走统一表格引擎 ConsoleTable');
+    for (const label of ['数据文件', '分组', '格式', '最近变更', '对比']) {
       assert.ok(page.includes(`>${label}<`) || page.includes(`'${label}'`), `列头缺少「${label}」`);
     }
     assert.match(css, /\.config-center-group-head/, '组头样式丢失（组头行仍在引擎表里）');
@@ -267,95 +268,69 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     assert.match(page, /entry\.sizeBytes != null \?/, 'size 值渲染没有判空保护');
   });
 
-  test('前缀族 chips 展开后必须有收起出口，且过滤切换时复位', () => {
-    // 兵蚁审查：展开后按钮消失=只有去路没有回程；展开态跨场景残留
-    // 会让"换过滤条件"看起来像没生效。
-    assert.match(page, /收起前缀族，回到前 6 族/, '左栏前缀族缺收起出口');
+  test('前缀筛选归一：工具栏轻量前缀下拉 + xns 前缀族展开/收起并在过滤切换时复位', () => {
+    // 2026-12-08：旧左栏药丸墙替换为顶部工具栏轻量「前缀筛选」Select；xns 组内前缀族保留展开/收起出口与复位。
+    assert.match(page, /aria-label="按分组前缀筛选"/, '顶部工具栏缺轻量「前缀筛选」下拉');
     assert.match(page, /收起前缀族，回到前 8 族/, 'xns 前缀族缺收起出口');
     assert.match(
       page,
-      /setXnsPrefixExpanded\(false\);\s*setRailPrefixExpanded\(false\);/,
-      '过滤/模式切换时没有复位前缀族展开态',
+      /setXnsPrefixExpanded\(false\);/,
+      '过滤/模式切换时没有复位 xns 前缀族展开态',
     );
   });
 
-  test('筛选/计数 chip 归一（2026-11-22 波15 W-B3）：三族统一 gap 4 + padding 1px 8px + fontSize 12', () => {
-    // 左栏前缀族 / xns 命名空间 / xns 组内前缀族三处语境同为筛选计数 chip，
-    // 此前 gap 4/6/6、chip padding '0 6px'/'2px 10px'/'1px 8px'、字号 11/继承/12 三套并存。
-    // 统一 chip 标准档（gap 4 + '1px 8px' + 12）；同流「…另有/收起」轻钮只归水平 8（'0 8px'）。
-    assert.match(page, /flexWrap: 'wrap', gap: 4, margin: '2px 0 4px'/, '左栏前缀族 chip 行 gap 必须 4');
+  test('筛选/计数 chip 归一（2026-11-22 波15 W-B3）：xns 命名空间与组内前缀族统一 gap 4 + chip 类', () => {
     assert.match(page, /flexWrap: 'wrap', gap: 4, margin: '6px 0'/, 'xns 命名空间 chip 行 gap 必须 4');
-    // 2026-12-02 收编引擎：xns 组内前缀族 chips 从组头内嵌改为独立整行（xns-prefix），
-    // 容器同为 gap 4、flexWrap wrap（padding 走行内衬，不占 margin）。锚两处容器共用同一
-    // gap/flexWrap 口径即可证明两族一致。
+    // 2026-12-02 收编引擎：xns 组内前缀族 chips 改为独立整行（xns-prefix），与命名空间 chip 行共用 gap 4 + wrap 口径。
     const chipRowCount = (page.match(/flexWrap: 'wrap',[\s\S]{0,60}?gap: 4,/g) ?? []).length;
     assert.ok(chipRowCount >= 2, `xns chip 行未共用同一 gap 4 + wrap 口径（命中 ${chipRowCount} 处，应 ≥2）`);
-    // chip 档位（fontSize 12 + 1px 8px + 圆角 999）收进单一 CSS 类 .config-center-kw-group-chip，
-    // 页面三族 chip 一律复用它（不再各写内联档位——收编前正是三套并存）。
     assert.match(page, /className="config-center-kw-group-chip"/, '筛选 chip 未复用统一 chip 类');
-    assert.doesNotMatch(page, /fontSize: 11, padding: '0 6px'/, '左栏 chip 11px + 0 6px 旧档不得回潮');
+    assert.doesNotMatch(page, /fontSize: 11, padding: '0 6px'/, '旧 chip 11px + 0 6px 旧档不得回潮');
     assert.doesNotMatch(page, /'2px 10px'/, 'xns 命名空间 chip 2px 10px 旧档不得回潮');
   });
 
-  test('分组栏手柄键盘可调宽（ARIA window-splitter 规范）', () => {
-    // 兵蚁审查遗留：role=separator 无 tabIndex/键盘操作=键盘用户无法调宽。
-    // ←/→ ±8、Shift ±24、Home 复位默认，钳制与鼠标拖拽同界（160~520）。
-    // 2026-11-27 语义壳统一 SplitterHandle：tabIndex/值域在组件内单源；页面留绑定。
-    assert.match(page, /<SplitterHandle[\s\S]{0,200}?min=\{160\}/, '手柄缺键盘可达性接线（min 绑定）');
-    assert.match(page, /value=\{railWidth\}/, '手柄缺当前值绑定');
-    // 2026-12-02：键盘机关收进 usePanelSplitWidth（单一实现，内部统一调 handleResizeKeydown）。
-    const hookAt = page.indexOf('onHandleKeyDown: onRailHandleKeyDown');
-    assert.ok(hookAt > 0, '缺分栏钩子接线（onRailHandleKeyDown）');
-    const hookSlice = page.slice(hookAt, hookAt + 400);
-    assert.match(hookSlice, /step: 8,\s*shiftStep: 24,/, '缺 Shift 加速档');
-    assert.match(hookSlice, /defaultWidth: RAIL_DEFAULT_WIDTH,/, 'Home 缺复位默认');
-    assert.match(hookSlice, /minWidth: 160,/, '键盘钳制与鼠标同界（下限 160）');
-    assert.match(hookSlice, /maxWidth: 520,/, '键盘钳制与鼠标同界（上限 520）');
-    assert.match(hookSlice, /storageKey: 'infra\.config\.railWidth\.v1'/, '缺宽度记忆键');
-    assert.match(css, /\.cc-rail-handle:focus-visible/, '键盘焦点不可见');
+  test('双侧栏与左栏分栏手柄彻底退役（不再渲染 SplitterHandle / railWidth / .cc-rail-handle）', () => {
+    assert.doesNotMatch(page, /cc-rail-handle/, '旧左栏拖拽柄 cc-rail-handle 不得残留在页面');
+    assert.doesNotMatch(page, /railCollapsed/, '旧左栏收起状态 railCollapsed 不得残留');
+    assert.doesNotMatch(page, /usePanelSplitWidth/, '全宽单列布局无需分栏宽度钩子 usePanelSplitWidth');
+    assert.doesNotMatch(stripComments(css), /\.cc-rail-handle/, '旧左栏拖拽柄 CSS 选择器 .cc-rail-handle 不得残留');
   });
 
   test('⌘K 面板最近使用置顶 + 空态带下一步 hint（CMP R4，对标 ES 法则 4/23）', () => {
     assert.match(page, /infra\.config\.paletteRecent\.v1/, '没有最近使用持久化键');
-    assert.match(page, /最近使用/, '空查询没有"最近使用"分组');
-    assert.match(page, /没有匹配的分组——换个更短的关键词试试/, '空态缺下一步 hint');
-    // 去重：置顶的最近项不许在主列表重复出现
-    assert.match(page, /paletteRecent\.some\(\s*\(item\) => item\.namespaceId === row\.namespaceId/, '最近项与主列表未去重');
+    assert.match(page, /badge: '最近'/, '最近使用条目缺「最近」标识');
+    assert.match(page, /没有匹配的分组或动作——换个更短的关键词试试/, '空态缺下一步 hint');
+    // 去重：置顶的最近分组项不许在主分组列表重复出现
+    assert.match(page, /const recentGroupKeys = new Set\([\s\S]{0,160}?paletteRecent\.filter\(\(item\) => !item\.dataId\)/, '最近项与主列表未去重');
+    assert.match(page, /\.filter\(\(row\) => !recentGroupKeys\.has\(`\$\{row\.namespaceId\}\\u0000\$\{row\.group\}`\)\)/, 'groupActions 未排除 recentGroupKeys');
   });
 
-  test('⌘K 结果区展开出口：超阈值给「展开全部 N 条/收起」，选择后自动收复（2026-11-22）', () => {
-    // 固定 maxHeight 320 只能滚动——索引命中 20 条 + 最近 8 条时尾部要有出口；
-    // 展开 ×3 防弹窗溢出；展开态是会话态（useState），选择（jumpToGroup/openConfig）
-    // 与关闭都收回复原，防下次打开残留满屏列表。
-    // 2026-12-03 收编：出口按钮与常量在共享 PaletteExpandButton（与 PageQuickPalette
-    // 同一份），页面只接 testId/expanded/count。
+  test('⌘K 结果区展开出口：超阈值给「展开全部 N 条/收起」，选择后自动收复（2026-12-07 收编 QuickCommandPalette）', () => {
     const paletteExpand = readFileSync(
       new URL('../src/components/console/PaletteExpandButton.tsx', import.meta.url),
       'utf8',
     );
-    assert.match(page, /testId="cc-palette-expand"/, '缺 palette 展开开关锚');
-    assert.match(page, /maxHeight: paletteExpanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/, '展开/收起必须切换 maxHeight（960/320）');
-    assert.match(paletteExpand, /展开全部 \$\{count\} 条/, '展开钮必须给真实行数 N（含最近使用段）');
-    assert.match(page, /count=\{paletteRowCount\}/, '展开钮未接真实行数');
+    const commandPalette = stripComments(readFileSync(
+      new URL('../src/components/CommandPalette.tsx', import.meta.url),
+      'utf8',
+    ));
+    assert.match(page, /<QuickCommandPalette[\s\S]{0,400}?expandTestId="cc-palette-expand"/, '配置中心 QuickCommandPalette 缺 cc-palette-expand 锚');
+    assert.match(commandPalette, /maxHeight: expanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/, '展开/收起必须切换 maxHeight（960/320）');
+    assert.match(paletteExpand, /展开全部 \$\{count\} 条/, '展开钮必须给真实行数 N');
+    assert.match(commandPalette, /count=\{matches\.length\}/, '展开钮未接真实行数');
     assert.match(paletteExpand, /count <= PALETTE_EXPAND_THRESHOLD/, '开关必须超阈值才渲染（≤9 行时是噪点）');
-    assert.match(page, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*openConfig\(/, '选择配置项后展开态未收复');
-    assert.match(page, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*setPaletteQuery\(''\);/, 'jumpToGroup 后展开态未收复');
+    assert.match(commandPalette, /const close = useCallback\(\(\) => \{\s*setOpen\(false\);\s*setQuery\(''\);\s*setExpanded\(false\);/, '关闭/选择后展开态未收复');
+    assert.match(commandPalette, /const runAction = useCallback\(\(action: QuickAction\) => \{\s*close\(\);\s*action\.run\(\);/, '选择动作后未调用 close() 自动收复');
   });
 
   test('xns/⌘K 行信息分层：ns 名环境语义色 + 条数 tabular-nums（2026-11-22）', () => {
-    // xns 索引行与 ⌘K 结果行此前是「两段同一种灰」，与主列表行（等宽胶囊+徽标）分层
-    // 不对齐。轻量提升：ns 段套环境语义色（生产=琥珀+600，EnvTag production 同源 var；
-    // 刻意不加 EnvTag 徽标——20px Tag 会撑行高，这里只做字重/颜色微分层）。
     assert.match(page, /import \{ isProductionEnvironment \} from '\.\.\/features\/connections\/connectionCapabilities';/, '环境判据必须与 EnvTag 同源（isProductionEnvironment）');
     assert.match(page, /isProductionEnvironment\(environment\) \? \{ color: 'var\(--qh-warning\)', fontWeight: 600 \} : \{\}/, 'nsEnvTone 必须：生产=琥珀+600、非生产保持行内默认（不猜色）');
-    assert.match(page, /const nsEnvTone = useCallback/, 'nsEnvTone 必须是单一实现（palette 三处行 + xns 组头共用，不内联复制四份）');
-    // 应用点：xns 组头 ns 名 + palette 匹配行 ns 段
-    // 2026-12-02 收编引擎：xns 组头由自绘 button 改到引擎列 render 的 xns-head 行，
-    // ns 段仍走 nsEnvTone（行模型字段名从 nsGroup 变 row）。
+    assert.match(page, /const nsEnvTone = useCallback/, 'nsEnvTone 必须是单一实现');
+    // xns 组头 ns 名套环境语义色 + xns 行条数走 tabular-nums；⌘K 分组项保留 badge(ns) + hint(条数) 分层
     assert.match(page, /<span style=\{nsEnvTone\(row\.namespaceId\)\}>\{row\.namespaceId\}<\/span>/, 'xns 组头 ns 名没套环境语义色');
-    assert.match(page, /<span style=\{nsEnvTone\(row\.namespaceId\)\}><SoftBreakText text=\{row\.namespaceId\} \/><\/span>/, 'palette 匹配行 ns 段没套环境语义色');
-    // 条数走机器读数档（tabular-nums，与主列表 md5 chip 同语言）；行高密度不动（纯字重/字族/颜色）
-    assert.match(page, /fontVariantNumeric: 'tabular-nums' \}\}>\{row\.configCount\} 条/, 'xns/palette 行条数没走 tabular-nums');
+    assert.match(page, /fontVariantNumeric: 'tabular-nums' \}\}>\{row\.row\.configCount\} 条/, 'xns 行条数没走 tabular-nums');
+    assert.match(page, /badge: row\.namespaceId,[\s\S]{0,80}?hint: `\$\{row\.configCount\} 条`/, 'QuickCommandPalette 分组项缺 ns/条数信息分层');
     assert.doesNotMatch(page, /nsEnvTone[^\n]*lineHeight/, '分层不得改行高（行高与密度不变是任务口径）');
   });
 }
@@ -402,29 +377,24 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     assert.match(page, /setActiveGroup\(value === GROUP_ALL_VALUE \? null : value\)/, '哨兵没有映射回 null');
   });
 
-  test('主列表四列可排序：四列都走统一排序列工厂，行渲染吃排序视图', () => {
-    // 2026-12-01 收编：表头不再手写 button + SortCaret（用户令「代码只用保留一套」）。
-    // 四列统一经 sortProps → consoleSortColumnProps，caret/三态/tooltip/aria-sort
-    // 全由引擎产出；页面只接线 listSort 状态。
-    assert.match(page, /const sortProps = \(field: ConfigCenterSortField, label: string\) => \(\{[\s\S]{0,400}?consoleSortColumnProps\(/, '排序列头没有走统一工厂');
-    for (const [field, name] of [['dataId', '数据文件'], ['group', '分组'], ['format', '格式'], ['lastModified', '最近变更']] as const) {
+  test('主列表四列可排序：四列经 ConsoleTable sortKind 声明，行渲染吃排序视图', () => {
+    // 2026-12-07 收编唯一表格组件 ConsoleTable：四列直接声明 sortKind，caret/三态/tooltip/aria-sort
+    // 全由 ConsoleTable 统一产出；页面经受控 sort prop 接线 listSort 状态。
+    for (const field of ['dataId', 'group', 'format', 'lastModified'] as const) {
       assert.ok(
-        page.includes(`...sortProps('${field}', '${name}')`),
-        `${field} 列没有接统一排序列工厂`,
+        page.includes(`sortKind: LIST_SORT_KIND.${field}`),
+        `${field} 列没有经 ConsoleTable sortKind 声明排序`,
       );
     }
+    assert.match(page, /value: listSort \? \{ key: listSort\.field, direction: listSort\.order \} : null/, '受控排序态未接入 ConsoleTable sort prop');
     // 不允许回潮成手写表头（SortCaret / 自绘 button / 自家 aria-sort 接线）
     assert.doesNotMatch(page, /<SortCaret direction=/, '又出现手写 SortCaret 表头');
     assert.doesNotMatch(page, /onClick=\{\(\) => toggleListSort\(/, '又出现手写排序按钮');
-    assert.doesNotMatch(page, /ariaSortOf\(listSort,/, '又出现手写 aria-sort 接线（引擎按 sortOrder 出）');
+    assert.doesNotMatch(page, /ariaSortOf\(listSort,/, '又出现手写 aria-sort 接线（引擎按 sortKind 出）');
     // 排序必须真的作用于行渲染（不是只亮表头），且与抽屉上/下一条同源
     assert.match(page, /const sortedEntries = useMemo\(\(\) => applyListSort\(entries, listSort\), \[entries, listSort\]\)/, '没有排序视图 memo');
-    // 2026-11-19：行渲染改吃 visibleEntries（排序视图再过分组筛选；导出 CSV 与它同一份行集）。
-    // 钉住派生关系：visibleEntries 必须从 sortedEntries 派生，排序才仍然作用于行渲染与导出
     assert.match(page, /const visibleEntries = useMemo\(\(\) => sortedEntries\.filter/, '所见行集没有从排序视图派生');
-    // 2026-11-20 W16：渲染入口再叠 reveal 截断（revealPlan，屏幕分页）——派生链
-    // sortedEntries → visibleEntries → revealPlan，排序语义经由 visibleEntries 仍作用于渲染。
-    assert.match(page, /revealListRows\(visibleEntries, groupClusters, listReveal, collapsedGroups\)/, '行渲染没有从「排序+筛选」视图派生 reveal 行集');
+    assert.match(page, /revealListRows\(visibleEntries, groupClusters, visibleEntries\.length, collapsedGroups\)/, '行渲染没有从「排序+筛选」视图派生分组行集');
     assert.match(page, /sort: listSort \?\? undefined/, '排序态没有写 URL 深链（cc-sort）');
   });
 }
@@ -514,18 +484,12 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
     assert.doesNotMatch(rule, /background:\s*transparent/, '不许退回透明底——它会随行底/斑马漂移');
   });
 
-  test('刀3：行轨道三显式轨不许退回 auto / space-between（列头定轨对齐判例）', () => {
-    // CDP 实测（flat-preview mock）1440/1024/rail收起三态行容器右缘与列表右缘间距
-    // 全为 0、对比钮贴右缘——「右侧 ~400px 空白」是短 dataId 在 1fr 轨道内的自然
-    // 留白（目录语言），不是容器未撑满。把轨道改 auto/space-between 会让列头四轨
-    // 与行错位（2026-11-19 定轨判例），此测试就是那条判例的机械化。
-    // 2026-11-21 K12 随迁：定轨值经 --cc-col-w-2/3 变量化（列宽拖拽），字面量断言
-    // 改锁「变量形态 + 回退默认值」——回退必须保留：⌘K 面板的行 portal 在 body 下
-    // 吃不到主列表 inline 变量，缺回退整条 grid 声明失效（轨道塌成单列堆叠）。
-    // 2026-12-01 收编引擎：行不再是自绘 grid，列对齐由引擎的 th/td 宽度负责——
-    // 这条判例的对象换成「列宽来自引擎 + 五列都声明了宽度」。
-    assert.match(page4, /defaultWidthOf=\{\(key\) => CC_COL_DEFAULT_WIDTHS_V2\[key\]/, '列宽没交给引擎偏好表');
-    assert.match(page4, /width: CC_COL_DEFAULT_WIDTHS_V2\.group/, '分组列没声明宽度（列对齐落到自适应会漂移）');
+  test('刀3：行轨道显式列宽不许退回无宽自适应（ConsoleTable 五列显式 width + fitToContainer）', () => {
+    // 2026-12-07 收编 ConsoleTable：五列均在列定义上声明显式默认宽 CC_COL_DEFAULT_WIDTHS_V2.* 并开启 fitToContainer。
+    assert.match(page4, /storageKey="infra\.configCenter\.listColWidths\.v2"/, '列宽没交给引擎偏好表');
+    for (const col of ['dataId', 'group', 'format', 'lastModified', 'diff']) {
+      assert.ok(page4.includes(`width: CC_COL_DEFAULT_WIDTHS_V2.${col}`), `${col} 列没声明显式宽度（列对齐落到自适应会漂移）`);
+    }
   });
 
 test('刀4：public 徽标两分支=publicGroup 布尔两态，列表与抽屉渲染必须逐字同款', () => {
@@ -553,15 +517,10 @@ const sharedSoftBreakView = stripComments(readFileSync(
   'utf8',
 ));
 
-test('分组名/命名空间与 dataId 同一软断行语言——主列表/xns/⌘K 全接线，CSS 禁 anywhere', () => {
-  // 用户实报：uat 406 文件/227 组，长组名（ta-hermes-data-coordinator-svc 等 20-30
-  // 字符）在 160px 分组轨内被任意字符点撕裂折行、行高参差。dataId 列早有软断行
-  // （softBreak <wbr> + break-word），唯独分组列裸奔——本条把同一语言钉到全部渲染点。
-  // 2026-12-01 收编引擎：配置行的分组单元格读 row.entry.group（行模型），
-  // 组头行读 row.group——两处都用 SoftBreakText，这里钉配置行那一处。
+test('分组名与 dataId 同一软断行语言——主列表/组头/xns 全接线，CSS 禁 anywhere', () => {
   assert.match(pageGroupBreak, /config-center-row-group" title=\{row\.entry\.group\}><SoftBreakText text=\{row\.entry\.group\}/, '主列表分组列没走软断行');
-  assert.match(pageGroupBreak, /<SoftBreakText text=\{row\.group\} \/>/, 'xns/⌘K 的分组名没走软断行');
-  assert.match(pageGroupBreak, /<SoftBreakText text=\{item\.namespaceId\} \/>/, '⌘K 最近使用的命名空间没走软断行');
+  assert.match(pageGroupBreak, /<SoftBreakText text=\{row\.group\} \/>/, '组头行的分组名没走软断行');
+  assert.match(pageGroupBreak, /<SoftBreakText text=\{row\.row\.group\} \/>/, 'xns 面板的分组名没走软断行');
   // helper 必须复用同一分词器（softBreakPoints），不得另写断点规则——helper 本体在共享模块
   assert.match(sharedSoftBreakView, /softBreakPoints\(text\)/, 'SoftBreakText 没有复用 softBreakPoints 分词器');
   const rule = /\.config-center-row-group\s*\{[^}]*\}/.exec(cssGroupBreak)?.[0] ?? '';
@@ -637,22 +596,25 @@ test('A1：分组下拉选中值被截断——外层 Tooltip 给完整名（R55
   );
 });
 
-test('A2：左栏分组分批渲染——首批 30（复用 XNS_REVEAL_STEP）+ 显示更多 + 视图变化重置', () => {
-  // 渲染集必须经 railReveal 截断（数据判定仍吃全量 railGroups）
-  assert.match(pageCfgFe, /railGroups\.slice\(0, railReveal\)\.map/, '左栏分组仍在全量平铺（生产 239 组铺满左栏）');
-  // 步长复用 XNS_REVEAL_STEP（同值同语义，两处各写 30 会漂移）
-  assert.match(pageCfgFe, /setRailReveal\(\(current\) => current \+ XNS_REVEAL_STEP\)/, '「显示更多」没有复用 XNS_REVEAL_STEP 步长');
-  assert.match(pageCfgFe, /显示更多分组（还有 \$\{railGroups\.length - railReveal\} 个）/, '缺「显示更多分组」出口（余量必须如实计数）');
-  // 视图定义参数任一变化回初始量（换一屏数据还停在旧展开量=「筛了没反应」观感）
-  assert.match(
-    pageCfgFe,
-    /setRailReveal\(XNS_REVEAL_STEP\);\s*\}, \[activeNamespaceId, groupFilter, railPrefix\]\);/,
-    'railReveal 重置 effect 缺失（或依赖没覆盖 ns/筛选词/前缀族）',
-  );
+test('A2：旧左栏分组平铺与 RAIL_REVEAL_STEP 已随双侧栏退役，顶部工具栏下拉支持按分组/前缀联动检索', () => {
+  assert.doesNotMatch(pageCfgFe, /RAIL_REVEAL_STEP/, '旧左栏分批渲染常量 RAIL_REVEAL_STEP 不得残留');
+  assert.doesNotMatch(pageCfgFe, /config-center-tree/, '旧左侧分组栏 DOM 类名不得残留');
+  assert.match(pageCfgFe, /aria-label="按分组筛选配置"[\s\S]{0,700}filteredGroupSelectSource\.map/, '顶部分组下拉应复用前缀过滤后的分组数据源');
+  assert.match(pageCfgFe, /aria-label="按分组前缀筛选"/, '顶部工具栏缺轻量前缀筛选下拉');
 });
 
-test('A3：⌘K Modal 宽度随视口收缩——不许固定 520px 溢出窄 iframe', () => {
-  assert.match(pageCfgFe, /width="min\(520px, 100vw\)"/, '⌘K Modal 仍是固定宽度——<520px 视口横向被裁');
+test('A3：⌘K 面板随视口收缩（收编 QuickCommandPalette + command-palette-drawer 响应式宽度）', () => {
+  const commandPalette = stripComments(readFileSync(
+    new URL('../src/components/CommandPalette.tsx', import.meta.url),
+    'utf8',
+  ));
+  const connectionsCss = stripComments(readFileSync(
+    new URL('../src/styles/connections.css', import.meta.url),
+    'utf8',
+  ));
+  assert.match(pageCfgFe, /<QuickCommandPalette\b/, '配置中心 ⌘K 未收编进共享 QuickCommandPalette');
+  assert.match(commandPalette, /className="command-palette-drawer"/, 'QuickCommandPalette 缺 command-palette-drawer 响应式宽度类');
+  assert.match(connectionsCss, /\.ant-drawer-content-wrapper:has\(> \.command-palette-drawer\)[\s\S]{0,120}?width:\s*min\(680px,\s*calc\(100vw - 48px\)\)/, 'command-palette-drawer 缺视口自适应宽度（窄 iframe 会横向溢出）');
 });
 
 test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200 条不再缺下半段）', () => {
@@ -682,20 +644,19 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     'utf8',
   ).replace(/\r\n/g, '\n'));
 
-  test('K12（收编后）：主列表列宽由统一引擎托管，页面不再持有第二套实现', () => {
-    // 2026-12-01 用户令「代码只用保留一套」：自绘列宽（ccColWidths/ccBudget/
-    // --cc-col-w-*/cc-col-handle）全部删除，改由 ConsoleTableSurface 提供
-    //（手柄、右侧让位、键盘 ←/→ 8/24、Home 复位与连接/资源/接入链路同源）。
-    assert.match(pageK12, /<ConsoleTableSurface<ConfigCenterListRow>/, '主列表没有走统一表格引擎');
+  test('K12（收编后）：主列表列宽由唯一引擎 ConsoleTable 托管，页面不再持有第二套实现', () => {
+    // 2026-12-07 统一收编进 ConsoleTable：手柄、右侧让位、键盘 ←/→ 8/24、Home 复位由引擎单源提供。
+    assert.match(pageK12, /<ConsoleTable<ConfigCenterListRow>/, '主列表没有走统一表格引擎 ConsoleTable');
     assert.match(pageK12, /storageKey="infra\.configCenter\.listColWidths\.v2"/, '列宽记忆键没有交给引擎');
-    assert.match(pageK12, /defaultWidthOf=\{\(key\) => CC_COL_DEFAULT_WIDTHS_V2\[key\]/, '默认宽表没有接给引擎');
+    assert.match(pageK12, /fitToContainer/, '主列表缺 fitToContainer 容器自适应');
     for (const legacy of ['ccColWidths', 'ccColHandle', 'ccRenderedWidths', 'ccTracksBudget', 'clampCcColWidth']) {
       assert.ok(!pageK12.includes(legacy), `页面仍残留自绘列宽实现：${legacy}（必须只保留引擎一套）`);
     }
-    // 默认宽表：五列都必须在引擎偏好表里有显式默认（缺一列就会退化成自适应、列头漂移）
+    // 默认宽表：五列都必须在默认宽表与列定义中显式声明
     assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS_V2: Record<string, number> = \{/, '默认宽表被删');
     for (const col of ['dataId', 'group', 'format', 'lastModified', 'diff']) {
-      assert.ok(pageK12.includes(col + ':'), `默认宽表缺 ${col} 列`);
+      assert.ok(pageK12.includes(`${col}:`), `默认宽表缺 ${col} 列`);
+      assert.ok(pageK12.includes(`width: CC_COL_DEFAULT_WIDTHS_V2.${col}`), `列定义缺 ${col} 列宽绑定`);
     }
   });
 
@@ -713,7 +674,7 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
       'utf8',
     ));
     assert.match(surface, /event\.shiftKey \? 24 : 8/, '引擎键盘调宽步长不是 8/24');
-    assert.match(surface, /yieldedPanelWidths\(/, '引擎键盘调宽没接右侧让位');
+    assert.match(surface, /ctx\.commitWidths\(/, '引擎键盘调宽未接入统一列宽提交');
     assert.match(surface, /beginHeaderDragResize\(/, '引擎整格拖拽没接统一机制');
     assert.match(surface, /onHeaderMouseDown/, '引擎表头拖拽入口缺失');
     assert.match(surface, /onReset/, '引擎双击复位缺失');
@@ -722,34 +683,35 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
   test('K12（收编后）：列宽记忆键是引擎偏好表（v1 自绘键已废弃）', () => {
     assert.match(pageK12, /storageKey="infra\.configCenter\.listColWidths\.v2"/, '缺引擎记忆键');
     assert.ok(!pageK12.includes("'infra.config.colWidths.v1'"), '自绘 v1 键仍在（两套记忆并存）');
-    assert.match(pageK12, /widthKeyOf=\{\(key\) => `config\|list\|\$\{key\}`\}/, '列宽键前缀缺失');
+    for (const col of ['dataId', 'group', 'format', 'lastModified', 'diff']) {
+      assert.ok(pageK12.includes(`widthKey: 'config|list|${col}'`), `列 ${col} 缺 widthKey 前缀 config|list|${col}`);
+    }
   });
 
 
-  test('K12：手柄反馈件与 rail 共享选择器组 + ≤1024 随列头整体隐藏', () => {
-    // 反馈件（焦点环/中线/hover）与 .cc-rail-handle 分组共享——样式预算零摊销
-    // （mcp-tools.css inspector/audit 两柄同款判例）；focus-visible 是键盘可达硬条件。
-    assert.match(cssK12, /\.cc-rail-handle:focus-visible,\s*\.cc-col-handle:focus-visible/, '焦点环没有共享声明');
-    assert.match(cssK12, /\.cc-rail-handle::before,\s*\.cc-col-handle::before/, '中线没有共享声明');
+  test('K12：列宽手柄反馈件样式完备 + ≤1024 随列头整体隐藏（统一在 console-table.css）', () => {
+    assert.match(cssK12, /\.cc-col-handle:focus-visible/, '缺列宽手柄焦点环声明');
+    assert.match(cssK12, /\.cc-col-handle::before/, '缺列宽手柄中线声明');
     assert.match(cssK12, /\.cc-col-handle\{position:\s*absolute;\s*top:\s*0;\s*right:\s*-7px;\s*bottom:\s*0;\s*width:\s*14px;\s*cursor:\s*col-resize;\s*z-index:\s*1\}/,
       '手柄几何行被改动（mcp-audit-col-handle 同款 14px 热区，绝对定位不占列宽）');
-    // ≤1024 藏柄沿 mcp-inspector-handle 判例——本页列头在窄档因分组列隐藏、四轨不再
-    // 对应行结构而整行 display:none，手柄在列头内随之消失，无需单写藏柄规则。
-    // 2026-11-27：取媒体块不能用非贪婪正则（块内新增规则会让首个 `\n}` 提前截断），
-    // 改为从 @media 起点按花括号配平取整块。
-    const at = cssK12.indexOf('@media (max-width: 1024px)');
-    assert.ok(at >= 0, '找不到 ≤1024 媒体块');
+    // 2026-12-07 收编唯一表格样式层 console-table.css：≤1024 隐藏 config|list 表头规则随表迁移
+    const tableCss = stripComments(readFileSync(
+      new URL('../src/styles/console-table.css', import.meta.url),
+      'utf8',
+    ).replace(/\r\n/g, '\n'));
+    const at = tableCss.indexOf('@media (max-width: 1024px)');
+    assert.ok(at >= 0, 'console-table.css 找不到 ≤1024 媒体块');
     let depth = 0;
     let end = -1;
-    for (let i = cssK12.indexOf('{', at); i < cssK12.length; i += 1) {
-      if (cssK12[i] === '{') depth += 1;
-      else if (cssK12[i] === '}') {
+    for (let i = tableCss.indexOf('{', at); i < tableCss.length; i += 1) {
+      if (tableCss[i] === '{') depth += 1;
+      else if (tableCss[i] === '}') {
         depth -= 1;
         if (depth === 0) { end = i; break; }
       }
     }
     assert.ok(end > at, '≤1024 媒体块花括号不配平');
-    const narrow = cssK12.slice(at, end + 1);
-    assert.match(narrow, /\[data-console-table="config\|list"\] \.ant-table-thead \{\s*display:\s*none/, '≤1024 引擎列头没有整行隐藏（手柄藏匿的前提）');
+    const narrow = tableCss.slice(at, end + 1);
+    assert.match(narrow, /\.console-table\[data-console-table='config\|list'\] \.ant-table-thead \{\s*display:\s*none/, '≤1024 引擎列头没有整行隐藏（手柄藏匿的前提）');
   });
 }

@@ -10,6 +10,9 @@ public final class InfraEventType {
     public static final String INFRA_CONNECTION_RESPONSE = "INFRA_CONNECTION_RESPONSE";
     public static final String INFRA_CONNECTION_PROGRESS = "INFRA_CONNECTION_PROGRESS";
     public static final String INFRA_CONNECTION_UPDATED = "INFRA_CONNECTION_UPDATED";
+    public static final String CATALOG_STATS_UPDATED = "CATALOG_STATS_UPDATED";
+    public static final String RESOURCE_SCAN_PROGRESS = "RESOURCE_SCAN_PROGRESS";
+    public static final String RESOURCE_SCAN_COMPLETED = "RESOURCE_SCAN_COMPLETED";
 
     private InfraEventType() {
     }

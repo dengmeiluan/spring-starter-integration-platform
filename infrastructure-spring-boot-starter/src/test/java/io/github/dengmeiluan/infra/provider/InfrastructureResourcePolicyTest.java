@@ -827,6 +827,102 @@ class InfrastructureResourcePolicyTest {
     }
 
     @Test
+    void wildcardProdCloudAccountsExpandFourEnvironmentsWhileKeepingProdGatesIntact() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.getResourceCatalog().setAliyunRegions(Collections.singletonList("cn-shanghai"));
+        // 显式关闭生产观测与生产开关：dev/qa/uat 必须可见且可扫，prod 必须严格被拦截
+        properties.getResourceCatalog().setProductionObservationEnabled(false);
+        properties.getResourceCatalog().setProductionEnabled(false);
+
+        AliyunCatalogSourceRegistration aliyunWildcard = new AliyunCatalogSourceRegistration();
+        aliyunWildcard.setEnabled(true);
+        aliyunWildcard.setEnvironment("prod");
+        aliyunWildcard.setRegionId("cn-shanghai");
+        aliyunWildcard.setProductType(InfrastructureProductType.ROCKETMQ);
+        aliyunWildcard.setInstanceIds(Collections.emptySet());
+        properties.getResourceCatalog().setAliyunSources(
+                Collections.singletonMap("aliyun-prod-rmq", aliyunWildcard));
+
+        AliyunCatalogSourceRegistration tencentWildcard = new AliyunCatalogSourceRegistration();
+        tencentWildcard.setEnabled(true);
+        tencentWildcard.setEnvironment("prod");
+        tencentWildcard.setRegionId("ap-shanghai");
+        tencentWildcard.setProductType(InfrastructureProductType.ROCKETMQ);
+        tencentWildcard.setInstanceIds(Collections.emptySet());
+        properties.getResourceCatalog().setTencentSources(
+                Collections.singletonMap("tencent-prod-rmq", tencentWildcard));
+
+        List<InfrastructureAllowedLocation> registered = policy.registeredLocations();
+        assertEquals(8, registered.size(), "Aliyun + Tencent 各 4 个规范环境通配坐标");
+
+        // VIEW + SEARCH：只放行 dev/qa/uat（各 3 条 = 6），绝不放行 prod
+        List<InfrastructureAllowedLocation> visible = policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.TOPIC));
+        assertEquals(6, visible.size());
+        assertTrue(visible.stream().noneMatch(loc -> "prod".equals(loc.getEnvironment())));
+
+        // requireScheduledScan：qa/uat/dev 放行，prod 被 SCOPE_FORBIDDEN 拦住
+        InfrastructureSource qaSource = InfrastructureSource.builder()
+                .sourceKey("src-qa")
+                .providerType(InfrastructureProviderType.TENCENT)
+                .environment("qa")
+                .regionId("ap-shanghai")
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("tencent-prod-rmq")
+                .instanceId("rmq-qa2")
+                .safeAttributes(Collections.singletonMap("cloudAccountEnv", "prod"))
+                .build();
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                qaSource, Collections.singleton(InfrastructureResourceType.TOPIC)));
+
+        InfrastructureSource prodSource = InfrastructureSource.builder()
+                .sourceKey("src-prod")
+                .providerType(InfrastructureProviderType.TENCENT)
+                .environment("prod")
+                .regionId("ap-shanghai")
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("tencent-prod-rmq")
+                .instanceId("rmq-prd")
+                .safeAttributes(Collections.singletonMap("cloudAccountEnv", "prod"))
+                .build();
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireScheduledScan(
+                        prodSource, Collections.singleton(InfrastructureResourceType.TOPIC)));
+
+        // requireRefreshScope：qa 允许（BOTH），prod 被拦截
+        InfrastructureRefreshScope qaRefresh = InfrastructureRefreshScope.builder()
+                .environment("qa")
+                .providerType(InfrastructureProviderType.TENCENT)
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("tencent-prod-rmq")
+                .requestedResourceTypes(Collections.singleton(InfrastructureResourceType.TOPIC))
+                .build();
+        assertEquals(1, policy.requireRefreshScope(qaRefresh, BOTH).size());
+
+        // 非 prod 通配登记或显式 instanceIds 的 prod 登记保持单环境不变
+        AliyunCatalogSourceRegistration uatWildcard = new AliyunCatalogSourceRegistration();
+        uatWildcard.setEnabled(true);
+        uatWildcard.setEnvironment("uat");
+        uatWildcard.setRegionId("cn-shanghai");
+        uatWildcard.setProductType(InfrastructureProductType.KAFKA);
+        uatWildcard.setInstanceIds(Collections.emptySet());
+        AliyunCatalogSourceRegistration prodExplicit = new AliyunCatalogSourceRegistration();
+        prodExplicit.setEnabled(true);
+        prodExplicit.setEnvironment("prod");
+        prodExplicit.setRegionId("cn-shanghai");
+        prodExplicit.setProductType(InfrastructureProductType.RDS);
+        prodExplicit.setInstanceIds(Collections.singleton("rds-explicit-1"));
+        Map<String, AliyunCatalogSourceRegistration> narrowed = new LinkedHashMap<>();
+        narrowed.put("aliyun-uat-kafka", uatWildcard);
+        narrowed.put("aliyun-prod-rds", prodExplicit);
+        properties.getResourceCatalog().setAliyunSources(narrowed);
+        properties.getResourceCatalog().setTencentSources(Collections.emptyMap());
+        List<InfrastructureAllowedLocation> narrowedRegistered = policy.registeredLocations();
+        assertEquals(2, narrowedRegistered.size(), "非 prod 通配或显式 instanceIds 必须保持单环境原样");
+    }
+
+    @Test
     void scheduledProductionDeepScanRequiresSystemProductionGates() {
         selfHostedProperties.setClusters(Collections.singletonMap(
                 "rocket-a", validSelfHosted("prod")));

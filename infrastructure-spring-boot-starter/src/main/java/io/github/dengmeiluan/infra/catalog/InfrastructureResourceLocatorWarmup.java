@@ -1,13 +1,20 @@
 package io.github.dengmeiluan.infra.catalog;
 
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub;
+import io.github.dengmeiluan.infra.web.ws.InfraEventMessage;
+import io.github.dengmeiluan.infra.web.ws.InfraEventType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 启动后台预热资源目录的聚合面（2026-11-26 克隆库切换实测）。
@@ -34,6 +41,7 @@ public class InfrastructureResourceLocatorWarmup
     private final ObjectProvider<InfrastructureResourceLocatorServiceImpl> locator;
     private final InfrastructureModuleProperties properties;
     private final long warmupDelayMillis;
+    private InfrastructureStatusSseHub statusSseHub;
 
     public InfrastructureResourceLocatorWarmup(
             ObjectProvider<InfrastructureResourceLocatorServiceImpl> locator,
@@ -43,6 +51,11 @@ public class InfrastructureResourceLocatorWarmup
         this.locator = locator;
         this.properties = properties;
         this.warmupDelayMillis = Math.max(0L, warmupDelayMillis);
+    }
+
+    @Autowired(required = false)
+    public void setStatusSseHub(InfrastructureStatusSseHub statusSseHub) {
+        this.statusSseHub = statusSseHub;
     }
 
     @Override
@@ -72,11 +85,34 @@ public class InfrastructureResourceLocatorWarmup
         long started = System.currentTimeMillis();
         try {
             service.options(all);
-            service.catalogStats(all);
-            log.info("[infra-warmup] 资源目录聚合已预热 {}ms（首访不再付全量聚合成本）",
+            io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO stats =
+                    service.catalogStats(all);
+            service.sources(all);
+            log.info("[infra-warmup] 资源目录聚合与来源列表已预热 {}ms（首访不再付全量聚合成本）",
                     System.currentTimeMillis() - started);
+            if (statusSseHub != null && stats != null) {
+                Map<String, Object> data = new LinkedHashMap<String, Object>();
+                data.put("logicalCount", Long.valueOf(stats.getLogicalCount()));
+                data.put("physicalCount", Long.valueOf(stats.getPhysicalCount()));
+                data.put("updatedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
+                data.put("trigger", "STARTUP_WARMUP");
+                statusSseHub.publish(
+                        InfraEventType.CATALOG_STATS_UPDATED,
+                        new InfraEventMessage(InfraEventType.CATALOG_STATS_UPDATED, null, null, data));
+            }
         } catch (RuntimeException failure) {
             log.debug("[infra-warmup] 资源目录预热跳过（不影响功能）: {}", failure.toString());
         }
+    }
+
+    /**
+     * 后台扫描结束后主动触发默认目录统计异步刷新并通过 SSE 广播 {@code CATALOG_STATS_UPDATED}。
+     */
+    public void refreshAfterBackgroundScan() {
+        InfrastructureResourceLocatorServiceImpl service = locator.getIfAvailable();
+        if (service == null) {
+            return;
+        }
+        service.refreshDefaultCatalogStatsAsync();
     }
 }

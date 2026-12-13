@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import {
+  attemptSessionLoginRedirect,
+  clearLoginRedirectGuard,
+} from '../utils/hostLogin.ts';
 
 /**
  * console 最小会话 store：持有 token 与 infra 权限集。persist key 与 quotehub
@@ -47,22 +51,32 @@ export const useAuthStore = create<AuthState>()(
       permissionsLoaded: false,
       permissionsFailed: false,
       logout: () => set({ token: '', permissions: [], permissionsLoaded: false, permissionsFailed: false }),
-      markSessionExpired: () => set({
-        // 2.0.53：不再清 token——persist key 与门户共享（quote-hub-admin-auth），
-        // 这里清空会把门户的本地凭据一并抹掉（跨应用写放大）。只置失效位 +
-        // 权限清空（fail-closed：失效会话不残留任何按钮可见性）。
-        sessionExpired: true,
-        permissions: [],
-        permissionsLoaded: false,
-        permissionsFailed: false,
-      }),
-      applySessionPermissions: (permissions) => set({
-        permissions: Array.isArray(permissions) ? permissions : [],
-        permissionsLoaded: true,
-        // 拉取成功=会话有效：复位失效位（否则横幅在 SPA 内永挂，无恢复路径）
-        sessionExpired: false,
-        permissionsFailed: false,
-      }),
+      markSessionExpired: () => {
+        set({
+          // 2.0.53：不再清 token——persist key 与门户共享（quote-hub-admin-auth），
+          // 这里清空会把门户的本地凭据一并抹掉（跨应用写放大）。只置失效位 +
+          // 权限清空（fail-closed：失效会话不残留任何按钮可见性）。
+          sessionExpired: true,
+          permissions: [],
+          permissionsLoaded: false,
+          permissionsFailed: false,
+        });
+        // 2026-12-03：HTTP 401 / WS 1008 共用这一落点——失效即跳门户登录
+        // （60s 防抖；不可识别宿主时不动，保留横幅）。嵌入门户时同样有效：
+        // 同源可直接导航 top，跨域 top 导航失败回落本窗口。
+        attemptSessionLoginRedirect();
+      },
+      applySessionPermissions: (permissions) => {
+        set({
+          permissions: Array.isArray(permissions) ? permissions : [],
+          permissionsLoaded: true,
+          // 拉取成功=会话有效：复位失效位（否则横幅在 SPA 内永挂，无恢复路径）
+          sessionExpired: false,
+          permissionsFailed: false,
+        });
+        // 会话恢复 → 防抖位归零：下次真失效还能立即跳
+        clearLoginRedirectGuard();
+      },
       // 2.0.53 第七轮：失败兜底此前复用 applySessionPermissions([])——它无条件
       // sessionExpired:false，把 401 拦截器刚置上的失效位又清掉，用户落入
       // 「无横幅、无按钮、无解释」死屏。失败只落 fail-closed 权限态，失效位归 401 路径管。

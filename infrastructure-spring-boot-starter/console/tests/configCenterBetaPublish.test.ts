@@ -114,8 +114,8 @@ test('契约①：编辑抽屉发布体按 betaActive 携带 betaIps（verdict �
 test('契约②：发布按钮文案区分「灰度发布（仅指定实例）…」/「正式发布…」', () => {
   assert.match(editDrawer, /betaActive \? '灰度发布（仅指定实例）…' : '正式发布…'/,
     '按钮文案必须两态区分（灰度是「只影响部分实例」的动作，文案先说清）');
-  assert.match(editDrawer, /okText=\{betaActive \? '确认灰度发布' : '确认发布'\}/,
-    '确认弹层主行动同步区分');
+  assert.match(editDrawer, /confirmAction\(\{[\s\S]{0,200}?okText: betaActive \? '确认灰度发布' : '确认发布'/,
+    '确认弹层（confirmAction）主行动同步区分');
 });
 
 test('契约③：红线对灰度同样置灰——betaGateBlocked 判据函数驱动 Checkbox disabled', () => {

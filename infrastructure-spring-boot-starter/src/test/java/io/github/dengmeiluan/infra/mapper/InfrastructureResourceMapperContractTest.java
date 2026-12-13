@@ -62,7 +62,10 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维（只读聚合）
                 "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal",
                 // 2026-11-22 配置→资源反查（dataId 精确匹配，授权 source_key IN 下推，只读）
-                "selectReferencingResources");
+                "selectReferencingResources",
+                // 云资源多环境存量自愈（4 条轻量语句）
+                "selectActiveCloudSourcesForEnvHeal", "updateCloudSourceEnvironment",
+                "updateSourceRegistryEnvironment", "selectActiveIdentitiesBySourceKey");
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
                 "selectBackoffBlockedSourceKeys", "aggregateStatusCounts", "updateReconcileDigest",
                 "selectOrphanSuspects",
@@ -136,7 +139,9 @@ class InfrastructureResourceMapperContractTest {
         for (String statementId : Arrays.asList(
                 "selectActiveBySourceKey", "incrementMissing", "resetMissing",
                 "markInactive", "selectByResourceKey", "selectLogicalFamilyLocations",
-                "markOneInactive", "touchVerified")) {
+                "markOneInactive", "touchVerified",
+                "selectActiveCloudSourcesForEnvHeal", "updateCloudSourceEnvironment",
+                "updateSourceRegistryEnvironment", "selectActiveIdentitiesBySourceKey")) {
             assertTrue(statement(catalogXml, statementId)
                     .contains("catalog_origin = #{origin}"), statementId);
         }
@@ -680,11 +685,18 @@ class InfrastructureResourceMapperContractTest {
         String reconcile = render(catalogAndState, SCAN_STATE_NAMESPACE
                 + ".selectCountReconciliation", params).replaceAll("\\s+", " ");
         assertTrue(reconcile.contains("coalesce(s.resource_count, 0) as scannedCount"));
+        assertTrue(reconcile.contains("s.status as scanStatus"));
+        assertTrue(reconcile.contains("s.error_code as errorCode"));
+        assertTrue(reconcile.contains("min(r.product_type) as productType"));
         assertTrue(reconcile.contains("and c.active = true"));
+        assertTrue(reconcile.contains("and c.consecutive_missing_count > 0) as graceRetainedCount"));
+        assertTrue(reconcile.contains("group by s.source_key, s.resource_count, s.status, s.error_code"));
         assertTrue(reconcile.contains("s.source_key in ( ? , ? )"));
-        // R168 同款 42803 回归锁：对账查询子查询 origin 同样必须绑定常量
+        // R168 同款 42803 回归锁：对账查询两条相关子查询 origin 都必须绑定常量
         assertTrue(reconcile.contains("c.catalog_origin = ?"),
                 "对账查询子查询 origin 必须绑定常量——实际: " + reconcile);
+        assertFalse(reconcile.contains("c.catalog_origin = s.catalog_origin"),
+                "对账查询子查询不得引用非分组列 s.catalog_origin（PG 42803）");
 
         String providerCounts = render(catalogAndState,
                 "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
@@ -771,7 +783,10 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-22 RocketMQ INSTANCE 面板:同实例资源类型计数聚合(只读)
                 "selectInstanceResourceCounts",
                 // 2.0.229 登记对账:孤儿注册行挑选 + 按键退役(唯一 prune 路径)
-                "selectSourceRegistryOrphanKeys", "deleteSourceRegistryRows"));
+                "selectSourceRegistryOrphanKeys", "deleteSourceRegistryRows",
+                // 云多环境存量自愈（启动期幂等修正 catalog + source_registry + 收集受影响 identity）
+                "selectActiveCloudSourcesForEnvHeal", "updateCloudSourceEnvironment",
+                "updateSourceRegistryEnvironment", "selectActiveIdentitiesBySourceKey"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -838,6 +853,15 @@ class InfrastructureResourceMapperContractTest {
                 "discoveredKeys", "staleBefore"));
         expectedParamNames.put("deleteSourceRegistryRows", Arrays.asList(
                 "origin", "sourceKeys", "staleBefore"));
+        // 云多环境存量自愈参数名单
+        expectedParamNames.put("selectActiveCloudSourcesForEnvHeal",
+                Collections.singletonList("origin"));
+        expectedParamNames.put("updateCloudSourceEnvironment",
+                Arrays.asList("origin", "sourceKey", "targetEnv", "accountEnv"));
+        expectedParamNames.put("updateSourceRegistryEnvironment",
+                Arrays.asList("origin", "sourceKey", "targetEnv"));
+        expectedParamNames.put("selectActiveIdentitiesBySourceKey",
+                Arrays.asList("origin", "sourceKey"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));

@@ -8,15 +8,24 @@ import io.github.dengmeiluan.infra.aliyun.AliyunOnsSdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunRocketMq5SdkClient;
 import io.github.dengmeiluan.infra.aliyun.AliyunVervericaSdkClient;
 import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -44,9 +53,33 @@ public class InfrastructureCloudMetadataService {
      * 放到 5000（reader MAX_PAGES×PAGE_SIZE 的最大可达值）即可覆盖现有规模。
      */
     private static final int MAX_PAGE = 5000;
+    private static final int TROCKET_CLIENT_CAP = 10;
+    static final long TROCKET_GROUP_TOPICS_DEADLINE_MS = 1500L;
+    static final long QUERY_CACHE_TTL_MS = 20_000L;
+    private static final int MAX_QUERY_CACHE_ENTRIES = 512;
+    private static final int MAX_CLIENT_CACHE_ENTRIES = 64;
+    private static final ExecutorService TROCKET_FANOUT_POOL = Executors.newFixedThreadPool(4, runnable -> {
+        Thread thread = new Thread(runnable, "infra-trocket-group-topics");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private static final class CachedQueryResult {
+        final Map<String, Object> payload;
+        final long expiresAtMillis;
+
+        CachedQueryResult(Map<String, Object> payload, long expiresAtMillis) {
+            this.payload = payload;
+            this.expiresAtMillis = expiresAtMillis;
+        }
+    }
 
     private final InfrastructureCloudApiProperties properties;
     private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<String, CachedQueryResult> queryCache =
+            new ConcurrentHashMap<String, CachedQueryResult>();
+    private final ConcurrentHashMap<String, Object> sdkClientCache =
+            new ConcurrentHashMap<String, Object>();
 
     public InfrastructureCloudMetadataService(InfrastructureCloudApiProperties properties,
                                               ObjectMapper objectMapper) {
@@ -83,6 +116,7 @@ public class InfrastructureCloudMetadataService {
         String prod = upper(product);
         String op = lower(operation);
         String environment = str(args, "environment");
+        String cloudAccountEnv = str(args, "cloudAccountEnv");
         String region = requireRegion(str(args, "region"));
         int limit = boundedInt(args, "limit", 20);
         int offset = Math.max(0, boundedInt(args, "offset", 0));
@@ -96,8 +130,9 @@ public class InfrastructureCloudMetadataService {
         boolean needsInstance = "topics".equals(op) || "consumer-groups".equals(op)
                 || "queues".equals(op) || "virtual-hosts".equals(op) || "consumers".equals(op)
                 || "queue-metrics".equals(op) || "consumer-connections".equals(op)
-                || "consumer-client-topics".equals(op)
-                || "topic-detail".equals(op) || "consumer-detail".equals(op)
+                || "consumer-client-topics".equals(op) || "consumer-subscriptions".equals(op)
+                || "topic-detail".equals(op) || "topic-subscriptions".equals(op)
+                || "consumer-detail".equals(op)
                 || "consumer-lag".equals(op) || "consumer-members".equals(op);
         if (needsInstance) {
             instanceId = requireInstance(instanceId);
@@ -106,10 +141,10 @@ public class InfrastructureCloudMetadataService {
         // AK/SK 才发现参数不全，白跑一轮。
         if ("consumer-detail".equals(op) || "consumer-lag".equals(op)
                 || "consumer-members".equals(op) || "consumer-connections".equals(op)
-                || "consumer-client-topics".equals(op)) {
+                || "consumer-client-topics".equals(op) || "consumer-subscriptions".equals(op)) {
             requireGroup(str(args, "groupId"));
         }
-        if ("topic-detail".equals(op)) {
+        if ("topic-detail".equals(op) || "topic-subscriptions".equals(op)) {
             requireTopic(str(args, "topic"));
         }
         // Ververica（Flink）无 instanceId 概念，定位靠 workspace；缺参同样先于凭据门报出。
@@ -127,7 +162,7 @@ public class InfrastructureCloudMetadataService {
             }
         }
 
-        InfrastructureCloudApiProperties.Credential credential = credential(p, environment);
+        InfrastructureCloudApiProperties.Credential credential = credential(p, environment, cloudAccountEnv);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("provider", p);
         out.put("product", prod);
@@ -142,12 +177,24 @@ public class InfrastructureCloudMetadataService {
                     + "未配置时本端点不发起任何云调用");
             return out;
         }
+        String virtualHost = str(args, "virtualHost");
+        String topic = str(args, "topic");
+        String groupId = str(args, "groupId");
+        String nextToken = str(args, "nextToken");
+        String cacheKey = buildQueryCacheKey(p, prod, op, credential, region, instanceId, virtualHost,
+                topic, groupId, workspace, namespace, deploymentId, jobId, nextToken, limit, offset);
+        long now = System.currentTimeMillis();
+        CachedQueryResult cached = queryCache.get(cacheKey);
+        if (cached != null && now < cached.expiresAtMillis) {
+            return new LinkedHashMap<String, Object>(cached.payload);
+        }
         out.put("available", Boolean.TRUE);
         Object result;
         try {
-            result = dispatch(p, prod, op, region, instanceId, str(args, "virtualHost"),
-                    str(args, "topic"), str(args, "groupId"), workspace, namespace,
-                    deploymentId, jobId, str(args, "nextToken"), limit, offset, credential);
+            InfrastructureCancelContext.checkCancelled();
+            result = dispatch(p, prod, op, region, instanceId, virtualHost,
+                    topic, groupId, workspace, namespace,
+                    deploymentId, jobId, nextToken, limit, offset, credential);
         } catch (Exception e) {
             out.put("available", Boolean.TRUE);
             out.put("code", "CLOUD_API_FAILED");
@@ -155,18 +202,28 @@ public class InfrastructureCloudMetadataService {
             return out;
         }
         out.put("result", result);
-        return out;
+        if (!isErrorPayload(result)) {
+            cacheQueryResult(cacheKey, out, now);
+        }
+        return new LinkedHashMap<String, Object>(out);
     }
 
-    /** TROCKET 组→订阅 Topic：ListClients(20) → 每个 ClientId 的 DescribeConsumerClient.TopicList（最多 10 个客户端）。 */
-    private Map<String, Object> trocketGroupTopics(TencentOpenApiClient client, String instanceId,
-                                                   String groupId) throws IOException {
+    /**
+     * TROCKET 组→订阅 Topic：ListClients(20) → 在总截止时间（{@link #TROCKET_GROUP_TOPICS_DEADLINE_MS}）内
+     * 有界并行拉取每个 ClientId 的 DescribeConsumerClient.TopicList（最多 10 个客户端），
+     * 超预算立即收尾并置 {@code truncated=true}。
+     */
+    private Map<String, Object> trocketGroupTopics(final TencentOpenApiClient client, final String instanceId,
+                                                   final String groupId) throws IOException {
+        InfrastructureCancelContext.checkCancelled();
+        long deadline = Math.min(
+                System.currentTimeMillis() + TROCKET_GROUP_TOPICS_DEADLINE_MS,
+                InfrastructureCancelContext.deadlineMillis());
         String listJson = client.describeTrocketConsumerClients(instanceId, groupId, 20, 0);
         Map<?, ?> listRoot = objectMapper.readValue(listJson, Map.class);
         Map<?, ?> listResp = asMap(listRoot.get("Response"), listRoot);
         Object data = listResp.get("Data");
-        Map<String, Map<String, Object>> byTopic = new LinkedHashMap<String, Map<String, Object>>();
-        int scanned = 0;
+        List<String> clientIds = new ArrayList<String>();
         boolean truncated = false;
         if (data instanceof List) {
             for (Object item : (List<?>) data) {
@@ -177,12 +234,49 @@ public class InfrastructureCloudMetadataService {
                 if (clientId == null) {
                     continue;
                 }
-                if (scanned >= 10) {
+                if (clientIds.size() >= TROCKET_CLIENT_CAP) {
                     truncated = true;
                     break;
                 }
+                clientIds.add(String.valueOf(clientId));
+            }
+        }
+        List<Future<String>> futures = new ArrayList<Future<String>>(clientIds.size());
+        for (final String cid : clientIds) {
+            futures.add(TROCKET_FANOUT_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                    new Callable<String>() {
+                        @Override
+                        public String call() throws Exception {
+                            InfrastructureCancelContext.checkCancelled();
+                            return client.describeTrocketConsumerClient(instanceId, groupId, cid);
+                        }
+                    })));
+        }
+        Map<String, Map<String, Object>> byTopic = new LinkedHashMap<String, Map<String, Object>>();
+        int scanned = 0;
+        try {
+            for (Future<String> future : futures) {
+                InfrastructureCancelContext.checkCancelled();
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0L) {
+                    truncated = true;
+                    break;
+                }
+                String detailJson;
+                try {
+                    detailJson = future.get(remaining, TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.TimeoutException timeout) {
+                    truncated = true;
+                    break;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    truncated = true;
+                    break;
+                } catch (java.util.concurrent.ExecutionException ignored) {
+                    // 单个客户端详情失败不阻断其余客户端
+                    continue;
+                }
                 scanned++;
-                String detailJson = client.describeTrocketConsumerClient(instanceId, groupId, String.valueOf(clientId));
                 Map<?, ?> detailRoot = objectMapper.readValue(detailJson, Map.class);
                 Map<?, ?> detailResp = asMap(detailRoot.get("Response"), detailRoot);
                 Object topicList = detailResp.get("TopicList");
@@ -218,6 +312,12 @@ public class InfrastructureCloudMetadataService {
                     }
                 }
             }
+        } finally {
+            for (Future<String> future : futures) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("topics", new ArrayList<Map<String, Object>>(byTopic.values()));
@@ -230,15 +330,14 @@ public class InfrastructureCloudMetadataService {
         return value instanceof Map ? (Map<?, ?>) value : fallback;
     }
 
-    private Object dispatch(String provider, String product, String operation, String region,
-                            String instanceId, String virtualHost, String topic, String groupId,
-                            String workspace, String namespace, String deploymentId, String jobId,
-                            String nextToken, int limit, int offset,
-                            InfrastructureCloudApiProperties.Credential credential) throws Exception {
+    Object dispatch(String provider, String product, String operation, String region,
+                    String instanceId, String virtualHost, String topic, String groupId,
+                    String workspace, String namespace, String deploymentId, String jobId,
+                    String nextToken, int limit, int offset,
+                    InfrastructureCloudApiProperties.Credential credential) throws Exception {
         if (PROVIDER_ALIYUN.equals(provider)) {
             if ("VERVERICA".equals(product)) {
-                AliyunVervericaSdkClient client = new AliyunVervericaSdkClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                AliyunVervericaSdkClient client = ververicaClient(region, credential);
                 if ("deployments".equals(operation)) {
                     return parse(client.listDeployments(workspace, namespace, page(limit, offset), sdkPageSize(limit)));
                 }
@@ -254,23 +353,23 @@ public class InfrastructureCloudMetadataService {
                 throw new IllegalArgumentException("VERVERICA 只支持 deployments/jobs/deployment-detail/job-detail");
             }
             if ("ROCKETMQ5".equals(product)) {
-                AliyunRocketMq5SdkClient client = new AliyunRocketMq5SdkClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                AliyunRocketMq5SdkClient client = rocketMq5Client(region, credential);
                 if ("instances".equals(operation)) return parse(client.listInstances(page(limit, offset), sdkPageSize(limit)));
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.listTopics(id, page(limit, offset), sdkPageSize(limit)));
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumerGroups(id, page(limit, offset), sdkPageSize(limit)));
                 if ("topic-detail".equals(operation)) return parse(client.topicDetail(id, requireTopic(topic)));
+                if ("topic-subscriptions".equals(operation)) return parse(client.listTopicSubscriptions(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
                 if ("consumer-lag".equals(operation)) return parse(client.consumerLag(id, requireGroup(groupId), topic));
+                if ("consumer-subscriptions".equals(operation)) return parse(client.listConsumerGroupSubscriptions(id, requireGroup(groupId), topic));
                 // 2026-11-30：消费者客户端连接（ListConsumerConnections）——clientId/客户端 IP/语言/版本。
                 if ("consumer-connections".equals(operation)) {
                     return parse(client.listConsumerConnections(id, requireGroup(groupId)));
                 }
             }
             if ("AMQP".equals(product)) {
-                AliyunAmqpSdkClient client = new AliyunAmqpSdkClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                AliyunAmqpSdkClient client = amqpClient(region, credential);
                 if ("instances".equals(operation)) return parse(client.listInstances(limit));
                 String id = requireInstance(instanceId);
                 if ("virtual-hosts".equals(operation)) return parse(client.listVirtualHosts(id, limit));
@@ -288,13 +387,13 @@ public class InfrastructureCloudMetadataService {
                 if ("exchanges".equals(operation)) return parse(client.listExchanges(id, vhostOrDefault(virtualHost), limit, nextToken));
             }
             if ("ONS".equals(product)) {
-                AliyunOnsSdkClient client = new AliyunOnsSdkClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                AliyunOnsSdkClient client = onsClient(region, credential);
                 if ("instances".equals(operation)) return parse(client.listInstances());
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.listTopics(id, topic));
                 if ("consumer-groups".equals(operation)) return parse(client.listGroups(id, groupId));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
+                if ("topic-subscriptions".equals(operation)) return parse(client.topicSubDetail(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
                 // ONS 的 consumerDetail 就是 OnsConsumerAccumulate(detail=true)——累积量即位点，
                 // 与 RocketMQ5 GetConsumerGroupLag 同义；consumer-lag 是跨产品统一动作名。
@@ -306,13 +405,13 @@ public class InfrastructureCloudMetadataService {
                 }
             }
             if ("ALIKAFKA".equals(product)) {
-                AliyunKafkaSdkClient client = new AliyunKafkaSdkClient(
-                        credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+                AliyunKafkaSdkClient client = kafkaClient(region, credential);
                 if ("instances".equals(operation)) return parse(client.listInstances());
                 String id = requireInstance(instanceId);
                 if ("topics".equals(operation)) return parse(client.listTopics(id, topic, page(limit, offset), sdkPageSize(limit)));
                 if ("consumer-groups".equals(operation)) return parse(client.listConsumers(id, groupId, page(limit, offset), sdkPageSize(limit)));
                 if ("topic-detail".equals(operation)) return parse(client.topicStatus(id, requireTopic(topic)));
+                if ("topic-subscriptions".equals(operation)) return parse(client.topicSubscribeStatus(id, requireTopic(topic)));
                 if ("consumer-detail".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
                 // ALIKAFKA 的 consumerDetail 就是 GetConsumerProgress——按 topic/分区回堆积量，同义。
                 if ("consumer-lag".equals(operation)) return parse(client.consumerDetail(id, requireGroup(groupId)));
@@ -371,7 +470,13 @@ public class InfrastructureCloudMetadataService {
                     return parse(tdmq.describeTdmqRabbitMqVipInstances(limit, offset));
                 }
                 String id = requireInstance(instanceId);
-                if ("virtual-hosts".equals(operation)) return parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
+                if ("virtual-hosts".equals(operation)) {
+                    Object serverless = parse(client.describeTrabbitServerlessVirtualHosts(id, limit, offset));
+                    if (!instanceUnknown(serverless)) return serverless;
+                    TencentOpenApiClient tdmq = TencentOpenApiClient.tdmq(
+                            credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                    return parse(tdmq.describeTdmqRabbitMqVirtualHosts(id, limit, offset));
+                }
                 if ("queues".equals(operation)) {
                     Object serverless = parse(client.describeTrabbitServerlessQueues(id, vhostOrDefault(virtualHost), limit, offset));
                     if (!instanceUnknown(serverless)) return serverless;
@@ -382,17 +487,185 @@ public class InfrastructureCloudMetadataService {
                             credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
                     return parse(tdmq.describeTdmqRabbitMqQueues(id, vhostOrDefault(virtualHost), limit, offset));
                 }
-                if ("consumers".equals(operation)) return parse(client.describeTrabbitServerlessConsumers(id, vhostOrDefault(virtualHost), limit, offset));
+                if ("consumers".equals(operation)) {
+                    Object serverless = parse(client.describeTrabbitServerlessConsumers(id, vhostOrDefault(virtualHost), limit, offset));
+                    if (!instanceUnknown(serverless)) return serverless;
+                    TencentOpenApiClient tdmq = TencentOpenApiClient.tdmq(
+                            credential.getAccessKeyId(), credential.getAccessKeySecret(), region);
+                    return parse(tdmq.describeTdmqRabbitMqConsumers(id, vhostOrDefault(virtualHost), limit, offset));
+                }
             }
             throw new IllegalArgumentException("tencent 不支持 product=" + product + " operation=" + operation);
         }
         throw new IllegalArgumentException("provider 只能是 aliyun 或 tencent");
     }
 
-    private InfrastructureCloudApiProperties.Credential credential(String provider, String environment) {
+    InfrastructureCloudApiProperties.Credential credential(String provider, String environment, String cloudAccountEnv) {
         InfrastructureCloudApiProperties.DomainHolder holder = PROVIDER_ALIYUN.equals(provider)
                 ? properties.getAliyun() : properties.getTencent();
-        return holder.forEnvironment(environment);
+        if (cloudAccountEnv != null && !cloudAccountEnv.trim().isEmpty()) {
+            InfrastructureCloudApiProperties.Credential accountCred = holder.forEnvironment(cloudAccountEnv);
+            if (accountCred.isConfigured()) {
+                return accountCred;
+            }
+        }
+        InfrastructureCloudApiProperties.Credential envCred = holder.forEnvironment(environment);
+        if (envCred.isConfigured()) {
+            return envCred;
+        }
+        // 单云账号托管多环境（qa/uat/dev/test 实例运行在 prod 账号下）：仅当运行时环境非 prod 且 prod 只读凭据已配置时回退
+        if (!isProdDomain(environment) && holder.getProd().isConfigured()) {
+            return holder.getProd();
+        }
+        return envCred;
+    }
+
+    private static boolean isProdDomain(String environment) {
+        if (environment == null || environment.trim().isEmpty()) {
+            return false;
+        }
+        String norm = environment.trim().toLowerCase(Locale.ROOT);
+        return "prod".equals(norm) || "prd".equals(norm) || "production".equals(norm);
+    }
+
+    private AliyunRocketMq5SdkClient rocketMq5Client(String region,
+                                                     InfrastructureCloudApiProperties.Credential credential) throws Exception {
+        String key = clientCacheKey("ROCKETMQ5", region, credential);
+        Object cached = sdkClientCache.get(key);
+        if (cached instanceof AliyunRocketMq5SdkClient) {
+            return (AliyunRocketMq5SdkClient) cached;
+        }
+        AliyunRocketMq5SdkClient created = new AliyunRocketMq5SdkClient(
+                credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+        putClientCache(key, created);
+        return created;
+    }
+
+    private AliyunOnsSdkClient onsClient(String region,
+                                         InfrastructureCloudApiProperties.Credential credential) throws Exception {
+        String key = clientCacheKey("ONS", region, credential);
+        Object cached = sdkClientCache.get(key);
+        if (cached instanceof AliyunOnsSdkClient) {
+            return (AliyunOnsSdkClient) cached;
+        }
+        AliyunOnsSdkClient created = new AliyunOnsSdkClient(
+                credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+        putClientCache(key, created);
+        return created;
+    }
+
+    private AliyunKafkaSdkClient kafkaClient(String region,
+                                             InfrastructureCloudApiProperties.Credential credential) throws Exception {
+        String key = clientCacheKey("ALIKAFKA", region, credential);
+        Object cached = sdkClientCache.get(key);
+        if (cached instanceof AliyunKafkaSdkClient) {
+            return (AliyunKafkaSdkClient) cached;
+        }
+        AliyunKafkaSdkClient created = new AliyunKafkaSdkClient(
+                credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+        putClientCache(key, created);
+        return created;
+    }
+
+    private AliyunAmqpSdkClient amqpClient(String region,
+                                           InfrastructureCloudApiProperties.Credential credential) {
+        String key = clientCacheKey("AMQP", region, credential);
+        Object cached = sdkClientCache.get(key);
+        if (cached instanceof AliyunAmqpSdkClient) {
+            return (AliyunAmqpSdkClient) cached;
+        }
+        AliyunAmqpSdkClient created = new AliyunAmqpSdkClient(
+                credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+        putClientCache(key, created);
+        return created;
+    }
+
+    private AliyunVervericaSdkClient ververicaClient(String region,
+                                                     InfrastructureCloudApiProperties.Credential credential) {
+        String key = clientCacheKey("VERVERICA", region, credential);
+        Object cached = sdkClientCache.get(key);
+        if (cached instanceof AliyunVervericaSdkClient) {
+            return (AliyunVervericaSdkClient) cached;
+        }
+        AliyunVervericaSdkClient created = new AliyunVervericaSdkClient(
+                credential.getAccessKeyId(), credential.getAccessKeySecret(), region, objectMapper);
+        putClientCache(key, created);
+        return created;
+    }
+
+    private void putClientCache(String key, Object client) {
+        if (sdkClientCache.size() >= MAX_CLIENT_CACHE_ENTRIES) {
+            sdkClientCache.clear();
+        }
+        sdkClientCache.putIfAbsent(key, client);
+    }
+
+    private void cacheQueryResult(String cacheKey, Map<String, Object> result, long nowMillis) {
+        if (queryCache.size() >= MAX_QUERY_CACHE_ENTRIES) {
+            for (Map.Entry<String, CachedQueryResult> entry : queryCache.entrySet()) {
+                if (nowMillis >= entry.getValue().expiresAtMillis) {
+                    queryCache.remove(entry.getKey(), entry.getValue());
+                }
+            }
+            if (queryCache.size() >= MAX_QUERY_CACHE_ENTRIES) {
+                queryCache.clear();
+            }
+        }
+        queryCache.put(cacheKey, new CachedQueryResult(
+                new LinkedHashMap<String, Object>(result), nowMillis + QUERY_CACHE_TTL_MS));
+    }
+
+    private static boolean isErrorPayload(Object parsed) {
+        if (!(parsed instanceof Map)) {
+            return false;
+        }
+        Map<?, ?> map = (Map<?, ?>) parsed;
+        if (map.get("Error") instanceof Map && !((Map<?, ?>) map.get("Error")).isEmpty()) {
+            return true;
+        }
+        Object response = map.get("Response");
+        if (response instanceof Map && ((Map<?, ?>) response).get("Error") instanceof Map
+                && !((Map<?, ?>) ((Map<?, ?>) response).get("Error")).isEmpty()) {
+            return true;
+        }
+        return Boolean.FALSE.equals(map.get("success"));
+    }
+
+    private static String buildQueryCacheKey(String provider, String product, String operation,
+                                             InfrastructureCloudApiProperties.Credential credential,
+                                             String region, String instanceId, String virtualHost,
+                                             String topic, String groupId, String workspace,
+                                             String namespace, String deploymentId, String jobId,
+                                             String nextToken, int limit, int offset) {
+        return provider + "|" + product + "|" + operation + "|" + credentialFingerprint(credential)
+                + "|" + safeKey(region) + "|" + safeKey(instanceId) + "|" + safeKey(virtualHost)
+                + "|" + safeKey(topic) + "|" + safeKey(groupId) + "|" + safeKey(workspace)
+                + "|" + safeKey(namespace) + "|" + safeKey(deploymentId) + "|" + safeKey(jobId)
+                + "|" + safeKey(nextToken) + "|" + limit + "|" + offset;
+    }
+
+    private static String clientCacheKey(String product, String region,
+                                         InfrastructureCloudApiProperties.Credential credential) {
+        return product + "|" + safeKey(region) + "|" + credentialFingerprint(credential);
+    }
+
+    private static String credentialFingerprint(InfrastructureCloudApiProperties.Credential credential) {
+        String material = safeKey(credential.getAccessKeyId()) + "\u0000" + safeKey(credential.getAccessKeySecret());
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(material.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                hex.append(String.format("%02x", Integer.valueOf(digest[i] & 0xff)));
+            }
+            return hex.toString();
+        } catch (Exception ignored) {
+            return String.valueOf(material.hashCode());
+        }
+    }
+
+    private static String safeKey(String value) {
+        return value == null ? "" : value;
     }
 
     private Object parse(String json) {

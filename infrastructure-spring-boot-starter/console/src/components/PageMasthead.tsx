@@ -51,13 +51,21 @@ export function PageMasthead({
         {subtitle != null ? (
           subtitleExtra != null ? (
             <div className="page-masthead-subtitle-row">
-              <Typography.Text type="secondary" className="page-masthead-subtitle">
+              <Typography.Text
+                type="secondary"
+                className="page-masthead-subtitle"
+                title={typeof subtitle === 'string' ? subtitle : undefined}
+              >
                 {subtitle}
               </Typography.Text>
               {subtitleExtra}
             </div>
           ) : (
-            <Typography.Text type="secondary" className="page-masthead-subtitle">
+            <Typography.Text
+              type="secondary"
+              className="page-masthead-subtitle"
+              title={typeof subtitle === 'string' ? subtitle : undefined}
+            >
               {subtitle}
             </Typography.Text>
           )

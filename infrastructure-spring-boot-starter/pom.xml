@@ -19,7 +19,7 @@
     <!-- 目录名 = artifactId；版本形态 x.y.z.RELEASE（沿用本仓历史版本形态）。 -->
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.431.RELEASE</version>
+    <version>2.0.446.RELEASE</version>
     <packaging>jar</packaging>
     <name>infrastructure-spring-boot-starter</name>
     <description>基础设施连接中心与资源目录 starter（console 内嵌）</description>
@@ -219,20 +219,6 @@
             <version>5.8.0</version>
             <scope>provided</scope>
         </dependency>
-        <!-- 对齐宿主 provided，dependency:list 实证 1.11.0 -->
-        <dependency>
-            <groupId>com.aliyun</groupId>
-            <artifactId>alikafka20190916</artifactId>
-            <version>1.11.0</version>
-            <scope>provided</scope>
-        </dependency>
-        <!-- 对齐宿主 provided，dependency:list 实证 2.0.2 -->
-        <dependency>
-            <groupId>com.aliyun</groupId>
-            <artifactId>ons20190214</artifactId>
-            <version>2.0.2</version>
-            <scope>provided</scope>
-        </dependency>
         <!-- 2026-11-27 云 API 兜底取证：RocketMQ 5.0（2022-08-01 ROA）。宿主通常不带此 SDK，
              故 compile 打包随 starter 走（与上面 provided 的盘点网关不同：那批宿主已有）。 -->
         <dependency>
@@ -368,7 +354,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <forkCount></forkCount>
+                    <forkCount>${surefire.forkCount}</forkCount>
                     <reuseForks>true</reuseForks>
                 </configuration>
             </plugin>

@@ -8,7 +8,7 @@ import ConnectionsPage from './pages/ConnectionsPage';
 import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
 import NoticeHost from './components/NoticeHost';
-import { ApiOutlined, BranchesOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined } from '@ant-design/icons';
+import { ApiOutlined, BranchesOutlined, ClusterOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined, SearchOutlined } from '@ant-design/icons';
 import { CONSOLE_BUILT_AT, CONSOLE_VERSION, CONSOLE_VERSION_SHORT } from './lib/buildInfo';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
@@ -34,9 +34,9 @@ import './styles/sources.css';
 import './styles/config-center.css';
 import './styles/mcp-tools.css';
 import './styles/polish.css';
-// 2026-11-23 微信级扁平 v3：在既有切片之后覆盖结构（侧栏/页头/指标胶囊/工具栏/表格/
-// 抽屉/移动端底栏）。必须排在 polish.css 之后、antd 暗色覆盖表之前。
-import './styles/wechat-flat.css';
+// 2026-12-07 精密控制面 v4：全站唯一表格样式层 + 全局界面语言层，彻底取代旧 wechat-flat.css。
+import './styles/console-table.css';
+import './styles/control-plane.css';
 // 68 轮：antd 暗色变量静态覆盖表（生成物，勿手改——console/scripts/gen-dark-vars.mjs 再生成）。
 // 主题切换 = 翻 data-theme 属性，级联翻转 --qh-*（应用令牌）与 --ant-*（antd 令牌），
 // React 全树不重渲。必须在 polish.css 之后导入（覆盖表是最高特异性的终态）。
@@ -98,7 +98,7 @@ const NAV_ITEMS = [
   { hash: '#/platform-links', label: '平台链接', short: '链接', group: '接入治理', icon: <LinkOutlined /> },
   { hash: '#/pipeline', label: '接入链路', short: '链路', group: '接入治理', icon: <BranchesOutlined /> },
   { hash: '#/config-center', label: '服务配置', short: '配置', group: '配置与集成', icon: <FileTextOutlined /> },
-  { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', group: '配置与集成', icon: <ApiOutlined /> },
+  { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', group: '配置与集成', icon: <ClusterOutlined /> },
 ];
 
 const THEME_KEY = 'infra-console-theme';
@@ -261,6 +261,8 @@ export default function ConsoleApp() {
       // 68 轮：wave 点击波纹的 rAF+getComputedStyle 循环在主题切换路径上多 ~600ms
       //（6×CPU 实测），装饰性动画承受不起——全局禁用。
       wave={{ disabled: true }}
+      // 精密控制面 v4：关闭 antd 对中文两字按钮自动插空格（「预 检」「审 计」「撤 销」→「预检」「审计」「撤销」）
+      button={{ autoInsertSpace: false }}
       // 大厂化基线：全站组件文案中文（分页「条/页」、空态、弹窗确认等此前英文直出）
       locale={zhCN}
     >
@@ -269,13 +271,33 @@ export default function ConsoleApp() {
             身份与导航离开数据面的上方，把整条视口高度让给读数带与目录。
             左轨三段：品牌刻度标 │ 导航（图标 + 标签）│ 底部主题与键盘速查。 */}
         <aside className={`infra-spine${spineCollapsed ? ' is-collapsed' : ''}`} aria-label="主导航">
-          <span className="infra-spine-brand" title="基础设施控制台">
-            <span className="infra-spine-mark" aria-hidden="true" />
+          <span className="infra-spine-brand" title="基础设施控制面">
+            <span className="infra-spine-mark" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <rect x="2" y="2" width="5" height="5" rx="1.2" fill="currentColor" />
+                <rect x="9" y="2" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.55" />
+                <rect x="2" y="9" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.55" />
+                <rect x="9" y="9" width="5" height="5" rx="1.2" fill="currentColor" />
+              </svg>
+            </span>
             <span className="infra-spine-brand-text">
               <span className="infra-spine-wordmark" aria-hidden="true">Infra</span>
-              <span className="infra-spine-subtitle" aria-hidden="true">基础设施控制台</span>
+              <span className="infra-spine-subtitle" aria-hidden="true">基础设施控制面</span>
             </span>
           </span>
+          <button
+            type="button"
+            className="infra-spine-cmd"
+            aria-label="打开全局命令面板（Ctrl+K）"
+            title="全局命令面板（Ctrl/⌘+K）"
+            onClick={() => {
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+            }}
+          >
+            <SearchOutlined className="infra-spine-cmd-icon" aria-hidden="true" />
+            <span className="infra-spine-cmd-label">快速跳转 / 搜索</span>
+            <kbd className="infra-spine-cmd-kbd">⌘K</kbd>
+          </button>
           <nav className="infra-spine-nav">
             {NAV_ITEMS.map((item, index) => (
               <React.Fragment key={item.hash}>

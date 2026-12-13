@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.export;
 
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -46,10 +47,14 @@ public class ProductionExportProperties {
     private List<String> allowedCidrs = new ArrayList<String>();
 
     /**
-     * 是否采信 {@code X-Forwarded-For} 首跳。默认 false（直连地址才是不可伪造的；
-     * 只有宿主确认自己在可信反代之后才可打开）。
+     * 是否采信可信反代传来的 {@code X-Forwarded-For} / {@code X-Real-IP}。
+     * 默认 false（直连地址才是不可伪造的；只有宿主确认自己在可信反代之后才可打开）。
      */
     private boolean trustForwardedFor = false;
+
+    /** 可信反代 IP/CIDR 列表（仅当 {@code trustForwardedFor=true} 且直连对端命中本集合时解析 XFF）。 */
+    private List<String> trustedProxies =
+            new ArrayList<String>(TrustedClientIpResolver.DEFAULT_TRUSTED_PROXIES);
 
     /** 机器调用方是否必须 RSA 签名（浏览器 OAuth 票据路径不受此开关影响）。 */
     private boolean requireSignature = false;
@@ -103,6 +108,14 @@ public class ProductionExportProperties {
 
     public void setTrustForwardedFor(boolean trustForwardedFor) {
         this.trustForwardedFor = trustForwardedFor;
+    }
+
+    public List<String> getTrustedProxies() {
+        return trustedProxies;
+    }
+
+    public void setTrustedProxies(List<String> trustedProxies) {
+        this.trustedProxies = trustedProxies == null ? new ArrayList<String>() : trustedProxies;
     }
 
     public boolean isRequireSignature() {

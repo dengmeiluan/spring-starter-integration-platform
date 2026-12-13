@@ -436,16 +436,33 @@ public class McpKeyService {
         return visible;
     }
 
-    /** 明文取回（owner 或 ADMIN）。两条独立链的另一半：认证不依赖它。 */
+    /** 明文取回（owner 或 ADMIN；成功与拒绝/失败均留痕，明文绝不进日志或审计）。 */
     public String revealSecret(Caller caller, String id) {
-        McpKeyRecord record = requireAccessible(caller, id);
+        if (caller == null) {
+            audit(null, "key.reveal", false, "id=" + id, "FORBIDDEN:CALLER_REQUIRED");
+            throw McpKeyException.forbidden("取回密钥明文需要认证身份");
+        }
+        McpKeyRecord record;
+        try {
+            record = requireAccessible(caller, id);
+        } catch (McpKeyException denied) {
+            boolean forbidden = denied.getStatus() != null && denied.getStatus().value() == 403;
+            audit(caller, "key.reveal", false, "id=" + id,
+                    forbidden ? "FORBIDDEN:" + denied.getCode() : denied.getCode());
+            throw denied;
+        }
         if (!StringUtils.hasText(record.getSecretEncrypted())) {
+            audit(caller, "key.reveal", false, "id=" + record.getId() + " owner=" + record.getOwner(),
+                    "SECRET_NOT_SAVED");
             throw McpKeyException.secretNotSaved(id);
         }
         String secret = cipher.decrypt(record.getSecretEncrypted());
         if (secret == null) {
+            audit(caller, "key.reveal", false, "id=" + record.getId() + " owner=" + record.getOwner(),
+                    "SECRET_UNREADABLE");
             throw McpKeyException.secretUnreadable(id);
         }
+        audit(caller, "key.reveal", true, "id=" + record.getId() + " owner=" + record.getOwner(), null);
         return secret;
     }
 
@@ -1503,6 +1520,10 @@ public class McpKeyService {
 
     /** 管理动作进宿主审计 SPI（未实现则 no-op）；异常不得改变业务结果。 */
     private void audit(Caller caller, String action, boolean success, String detail) {
+        audit(caller, action, success, detail, null);
+    }
+
+    private void audit(Caller caller, String action, boolean success, String detail, String errorMsg) {
         if (auditLogger == null) {
             return;
         }
@@ -1514,6 +1535,7 @@ public class McpKeyService {
                     .method("HTTP")
                     .url("/api/infrastructure/mcp/keys")
                     .success(success)
+                    .errorMsg(errorMsg)
                     .resource(detail == null ? "" : detail)
                     .build());
         } catch (RuntimeException ex) {

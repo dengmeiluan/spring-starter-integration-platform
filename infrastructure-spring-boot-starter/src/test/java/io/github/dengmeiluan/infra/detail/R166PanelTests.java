@@ -245,7 +245,10 @@ public final class R166PanelTests {
             assertEquals("RABBITMQ_QUEUE", panel.getPanelKind());
             String flat = String.valueOf(panel.getSections());
             assertTrue(flat.contains("云托管"), "必须说明这是云托管队列");
-            assertTrue(flat.contains("amqp-cn-zvp2ct6pk004.mq-amqp"), "必须带承载主机坐标");
+            assertTrue(flat.contains("amqp-cn-zvp2ct6pk004.***.aliyuncs.com"),
+                    "接入主机必须脱敏，仅保留承载前缀与根域");
+            assertFalse(flat.contains("cn-shanghai-867405-a-internal"),
+                    "绝不允许在面板中暴露原始内网主机段");
             assertTrue(flat.contains("area_news_content_queue"));
             // 承载实例必须显式可读：用户要知道队列落在哪个云实例，而不只是一串域名
             assertTrue(flat.contains("承载实例"), "必须给出承载实例行");

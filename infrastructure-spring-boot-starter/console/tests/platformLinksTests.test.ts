@@ -148,15 +148,22 @@ test('field rules mirror the backend @Size limits', () => {
   assert.match(groupSlice, /existingGroups\.map/);
 });
 
-test('edit surface is a Drawer with DrawerFooter——全站 Modal=0 的补漏（2026-08-31 IAB 走查抓到）', () => {
+test('edit surface is a ConsoleDrawer with unified footer——全站 Modal=0 的补漏（2026-08-31 IAB 走查抓到）', () => {
   // 平台链接新增/编辑此前仍是居中 Modal，与 2.0.36「不要弹窗」用户指令和
   // 2.0.47 全站 Modal=0 收官宣告矛盾。转右侧抽屉：主操作常驻 footer、
-  // 8 字段全高可滚；2026-11-20 起宽度可拖拽记忆（useResizableDrawer），
-  // 无记忆时回默认 min(640px,100vw)——窄视口钳制由回退串与 hook 的视口平衡钳制承担。
-  assert.match(modal, /<Drawer/);
+  // 8 字段全高可滚；2026-12-07 统一收编进 ConsoleDrawer（内置 useResizableDrawer +
+  // DrawerResizeHandle + .infra-drawer-footer），无记忆时回默认 min(640px,100vw)。
+  const consoleDrawer = stripComments(readFileSync(
+    new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(modal, /<ConsoleDrawer\b/);
   assert.doesNotMatch(modal, /<Modal[\s>]/);
-  assert.match(modal, /DrawerFooter/);
-  assert.match(modal, /width=\{drawerWidth \?\? 'min\(640px, 100vw\)'\}/);
+  assert.match(modal, /storageKey="infra\.platform-links\.editDrawer\.width\.v1"/);
+  assert.match(modal, /defaultWidth="min\(640px, 100vw\)"/);
+  assert.match(modal, /footer=\{\(/);
+  assert.match(consoleDrawer, /<Drawer\b/);
+  assert.match(consoleDrawer, /infra-drawer-footer/);
   // 提交在途锁：footer 主钮 loading + 取消禁用 + 遮罩/ESC 不可关
   assert.match(modal, /loading=\{submitting\}/);
   assert.match(modal, /disabled=\{submitting\}/);
@@ -224,11 +231,15 @@ test('reveal follows the TTL discipline: mask, countdown, auto-hide and manual h
 });
 
 test('three states are self-explanatory: skeleton, empty with next step, error with retry', () => {
+  const loadFailureAlert = stripComments(readFileSync(
+    new URL('../src/components/LoadFailureAlert.tsx', import.meta.url),
+    'utf8',
+  ));
   assert.match(page, /Skeleton/);
   assert.match(page, /还没有平台链接/);
   assert.match(page, /新增第一条/);
-  assert.match(page, /平台链接加载失败/);
-  assert.match(page, /重试/);
+  assert.match(page, /<LoadFailureAlert[\s\S]{0,200}?title="平台链接加载失败"[\s\S]{0,200}?onRetry=/);
+  assert.match(loadFailureAlert, /retryText = '重试'/);
 });
 
 test('page root manages its own scroll inside the fixed-height shell body', () => {
@@ -240,31 +251,43 @@ test('page root manages its own scroll inside the fixed-height shell body', () =
   assert.match(block, /overflow-y:\s*auto/);
 });
 
-test('readout band collapses and groups render in batches (2026-11-19 质量对齐三件套)', () => {
+test('readout band collapses and table uses unified pagination + group pill strip (2026-12-08 横向列头重构)', () => {
   // 读数带收起：与连接页/服务配置页同一个 hook、自己的偏好键（各页独立记忆）。
   // 收起时数字格必须不渲染（不是视觉隐藏）——「收起」要真的让出高度。
   assert.match(page, /useChromeCollapse\('infra\.platform-links\.overviewCollapsed\.v1'\)/);
   // 波15 W-B4 随迁：收起钮统一裸 antd text Button 后 aria-expanded 取 boolean 写法
   assert.match(page, /aria-expanded=\{!overviewCollapsed\}/);
-  assert.match(page, /overviewCollapsed \? null : \(/);
-  // 分组分批：每组默认 12 条，「显示更多」按批补齐；分组超过 4 个时每组给折叠头（默认展开）。
-  assert.match(page, /const GROUP_BATCH_SIZE = 12;/);
-  assert.match(page, /const GROUP_FOLD_THRESHOLD = 4;/);
-  assert.match(page, /group\.items\.slice\(0, limitOfGroup\(group\.group\)\)/);
-  assert.match(page, /显示更多（还有 /);
-  assert.match(page, /aria-expanded=\{!folded\}/);
+  assert.match(page, /\{overviewCollapsed \? null : \(\s*<ReadoutBand/);
+  // 2026-12-08 横向列头表格重构：分组筛选收口为顶部分组胶囊条，分页由 ConsoleTable 统一承担。
+  assert.match(page, /className="platform-links-group-bar"/);
+  assert.match(page, /aria-selected=\{effectiveGroup === null\}/);
+  assert.match(page, /pagination=\{\{\s*pageSize:\s*20,\s*showSizeChanger:\s*true,\s*visibility:\s*'overflow'\s*\}\}/);
 });
 
-test('group fold state persists via localStorage (2026-11-22 布局残余清零)', () => {
-  // 折叠态此前是会话态 useState——刷新即回全展开，「收起长组」的偏好每次重按。
-  // 键与读数带/列宽同一 infra.platform-links.* 命名域（prefsAllowlist 已登记）；
-  // 默认空集=全展开（不破坏现有直达习惯）；组名是稳定标识，跨筛选仍有效。
-  assert.match(page, /'infra\.platform-links\.foldedGroups\.v1'/);
-  // 懒初始化解析：JSON 数组 → Set（非字符串条目剔除；解析失败/隐私模式静默回空集）
-  assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\(FOLDED_GROUPS_KEY\) \|\| 'null'\)/);
-  assert.match(page, /parsed\.filter\(\(name\): name is string => typeof name === 'string'\)/);
-  // 变更写回：toggleGroupFold 的 Set 增删经 effect 落盘（数组载荷）
-  assert.match(page, /localStorage\.setItem\(FOLDED_GROUPS_KEY, JSON\.stringify\(\[\.\.\.foldedGroups\]\)\)/);
+test('platform links renders unified horizontal ConsoleTable with 8 columns and persisted colWidths (2026-12-08)', () => {
+  // 全宽横向列头 ConsoleTable：列宽持久化、fitToContainer、auto 表内搜索、全部 8 列齐全。
+  assert.match(page, /<ConsoleTable<InfrastructurePlatformLinkVO>/);
+  assert.match(page, /tableId="platform-links"/);
+  assert.match(page, /storageKey="infra\.platformLinks\.colWidths\.v1"/);
+  assert.match(page, /density="list"/);
+  assert.match(page, /fitToContainer/);
+  assert.match(page, /search="auto"/);
+  for (const colKey of [
+    "key: 'linkName'",
+    "key: 'platformGroup'",
+    "key: 'environment'",
+    "key: 'url'",
+    "key: 'credentials'",
+    "key: 'remark'",
+    "key: 'updatedAt'",
+    "key: 'actions'",
+  ]) {
+    assert.ok(page.includes(colKey), `平台链接横向表缺少列 ${colKey}`);
+  }
+  // 访问地址列吃剩余宽（width: 'auto'），不再被挤压成 https://...
+  assert.match(page, /key: 'url'[\s\S]{0,120}?width: 'auto'/);
+  // 操作列右对齐、不可拖拽、不参与检索
+  assert.match(page, /key: 'actions'[\s\S]{0,160}?align: 'right'[\s\S]{0,80}?resizable: false[\s\S]{0,80}?searchable: false/);
 });
 
 test('session expiry follows the D1 invariant: guards plus guidance instead of doomed retry', () => {
@@ -295,8 +318,8 @@ test('R188 入线成环：PlatformLinksPage 消费 ?env=（懒初始化 + usePag
   assert.match(page, /params\.delete\('env'\)/);
   // env 过滤是大小写不敏感全等（跳转方带登记原值，全等必命中；词形不匹配不筛而非空筛）
   assert.match(page, /toLowerCase\(\) === envFilter\.toLowerCase\(\)/);
-  // 可见可解除：胶囊 closable 关闭即清
-  assert.match(page, /<Tag closable onClose=\{\(\) => setEnvFilter\(''\)\}/);
+  // 可见可解除：胶囊 closable 关闭即清（2026-12-07 统一收编进 SemanticTag）
+  assert.match(page, /<SemanticTag[^>]*closable onClose=\{\(\) => setEnvFilter\(''\)\}/);
   // 空态诚实：env 筛空时不说「没有匹配「」」
   assert.match(page, /keyword\.trim\(\) \|\| envFilter/);
 });
@@ -351,28 +374,28 @@ test('uat entries get their own tag color instead of sharing the test color', ()
   }
 });
 
-test('W20 行卡化：斑马退役，条目行改 muted 底 + lg 圆角 + 8px 卡距', () => {
-  // 斥候G 双证审计 TOP5-5（配方照抄 mcp-tools.css 的 .mcp-key-card）：偶数行斑马
-  // 撤除，行改卡——分隔信号从「色带」换成「留白 + 卡片底」。零投影纪律不变（F2）。
+test('横向表格与分组胶囊样式收敛：淘汰旧卡片堆叠、保留 code-chip 与密码脱敏浅底', () => {
+  // 2026-12-08：卡片堆叠（.platform-link-group / .platform-links-grid / .platform-link-card）彻底退场，
+  // 改为顶部分组胶囊条 + 全宽 ConsoleTable；地址 chip 与凭据 code 浅底延续全站统一语言。
   assert.doesNotMatch(
     css,
-    /\.platform-links-grid > \.platform-link-card:nth-child\(even\)/,
-    '斑马底已随行卡化退役——卡片语言下偶数行色带是异物，不得回潮',
+    /\.platform-link-card\b|\.platform-links-grid\b|\.platform-link-group\b/,
+    '旧卡片堆叠 CSS 应已清理干净',
   );
-  const cardRule = /\.platform-link-card\s*\{([^}]*)\}/.exec(css);
-  assert.ok(cardRule, '找不到 .platform-link-card 规则');
-  assert.match(cardRule[1], /background:\s*var\(--qh-muted-bg\)/, '行卡底应为 muted 底（mcp-key-card 同款）');
-  assert.match(cardRule[1], /border-radius:\s*var\(--infra-radius-lg\)/, '行卡圆角应为 lg 档令牌');
-  assert.match(cardRule[1], /box-shadow:\s*none/, '零投影纪律不得破（F2）');
-  const gridRule = /\.platform-links-grid\s*\{([^}]*)\}/.exec(css);
-  assert.ok(gridRule, '找不到 .platform-links-grid 规则');
-  assert.match(gridRule[1], /gap:\s*8px/, '卡间距应为 8px（mcp-key-list 同款）');
-  const urlRule = /\.platform-link-url\s*\{([^}]*)\}/.exec(css);
+  const groupBar = /\.platform-links-group-bar\s*\{([^}]*)\}/.exec(css);
+  assert.ok(groupBar, '找不到 .platform-links-group-bar 分组胶囊条规则');
+  assert.match(groupBar[1], /background:\s*var\(--qh-muted-bg\)/, '分组胶囊条应使用 muted 柔底');
+  const activePill = /\.platform-links-group-pill\.is-active\s*\{([^}]*)\}/.exec(css);
+  assert.ok(activePill, '找不到 .platform-links-group-pill.is-active 选中态规则');
+  assert.match(activePill[1], /background:\s*var\(--qh-primary-bg\)/, '选中分组胶囊应使用主色柔底');
+  assert.match(activePill[1], /color:\s*var\(--qh-primary\)/, '选中分组胶囊字色应使用主色令牌');
+  const pageRoot = /\.platform-links-page\s*\{([^}]*)\}/.exec(css);
+  assert.ok(pageRoot, '找不到 .platform-links-page 规则');
+  assert.match(pageRoot[1], /overflow-x:\s*hidden/, '页面根必须封住横向溢出');
+  const urlRule = /(?:^|\n)\.platform-link-url\s*\{([^}]*)\}/.exec(css);
   assert.ok(urlRule, '找不到 .platform-link-url 规则');
-  // W20 code-chip 套用之一：地址是等宽坐标，列密集处统一 chip 底（原语在 polish.css）
   assert.match(urlRule[1], /background:\s*var\(--qh-bg-code\)/, '链接地址未套 code-chip 底');
   assert.match(urlRule[1], /border-radius:\s*var\(--infra-radius-md\)/, '链接地址 chip 圆角应为 md 档');
-  // 密码脱敏浅底：antd code 默认深灰底降为 bg-code（与 chip 同语言）
   const secretCode = /\.platform-link-field \.ant-typography code\s*\{([^}]*)\}/.exec(css);
   assert.ok(secretCode, '找不到 .platform-link-field .ant-typography code 规则');
   assert.match(secretCode[1], /background:\s*var\(--qh-bg-code\)/, '密码/账号 code 块应为 bg-code 浅底');
@@ -396,24 +419,22 @@ test('shell localizes antd components to zh-CN (1.0.10)', () => {
   assert.match(shell, /locale=\{zhCN\}/);
 });
 
-test('platform link cards clamp long url and remark to keep grid rows even (1.0.10)', () => {
-  // 长 URL 单行 + 备注单行 clamp（均带 tooltip 给全）——长文案卡不再撑高整行。
-  // 2026-11-23 v3.3：备注 rows:2 → 单行——rows:2 让备注长度直接决定卡高（同页实测
-  // 82/122/148/156/188 五档参差），单行 + tooltip 才能让卡片高度只随信息轨数量变化。
+test('platform link table clamps long url and remark with tooltips to keep rows even', () => {
+  // 长 URL 与备注均保持单行 ellipsis + tooltip 给全文，防止长文案撑高表格行。
   assert.match(card, /platform-link-url" ellipsis=\{\{ tooltip: link\.url \}\}/);
-  assert.match(card, /className="platform-link-remark-text"[\s\S]{0,80}ellipsis=\{\{ tooltip: link\.remark \}\}/,
-    '备注必须单行 ellipsis + tooltip（rows:2 会按文案长度撑高卡片）');
+  assert.match(page, /className="platform-link-remark-text"[\s\S]{0,80}ellipsis=\{\{ tooltip: link\.remark \}\}/,
+    '备注必须单行 ellipsis + tooltip');
 });
 
-test('Plan2-D3 平台链接对齐：共享卡片 primitive、令牌化、并入命令面板', () => {
-  // 卡片改用共享 primitive（头/体/脚结构与字阶单点约束）；Phase C 下沉到 PlatformLinkCard
-  assert.match(card, /import { InfoCard } from '..\/..\/components\/InfoCard';/);
-  assert.match(card, /<InfoCard/);
-  assert.match(card, /footer=\{footerNode\}/);
-  assert.doesNotMatch(card, /<Card key=\{link\.id\}/);
-  // 平台链接页是薄壳：卡片渲染不在页面内联
-  assert.match(page, /<PlatformLinkCard/);
-  assert.doesNotMatch(page, /footer=\{footerNode\}/);
+test('Plan2-D3 平台链接对齐：统一 ConsoleTable + 单元格模块化、令牌化、并入命令面板', () => {
+  // 2026-12-08：卡片堆叠升级为全宽横向 ConsoleTable，单元格（凭据/地址/环境/更新/操作）
+  // 保持下沉在 features/platform-links/PlatformLinkCard.tsx 复用，页面零裸 Card 堆叠。
+  assert.match(page, /<ConsoleTable<InfrastructurePlatformLinkVO>/);
+  assert.match(page, /<PlatformLinkCredentialCell/);
+  assert.match(page, /<PlatformLinkUrlCell/);
+  assert.match(page, /<PlatformLinkActionsCell/);
+  assert.doesNotMatch(card, /<Card\b/);
+  assert.doesNotMatch(page, /<Card\b/);
   // 统一令牌：平台链接样式零硬编码色（DDL 高亮走 code-type/code-string 语义令牌）
   const platformCss = stripComments(readFileSync(
     new URL('../src/styles/platform-links.css', import.meta.url),

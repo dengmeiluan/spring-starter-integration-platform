@@ -6,6 +6,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +43,8 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
 
     private static final Logger log =
             LoggerFactory.getLogger(InfrastructureAliyunCloudInventoryProvider.class);
+
+    private static final long LIST_CACHE_TTL_MILLIS = 15_000L;
 
     private static final Set<String> CANONICAL_ENVIRONMENTS =
             Collections.unmodifiableSet(new HashSet<>(
@@ -65,6 +69,8 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
             new InfrastructureResourceKeyFactory();
     private final SafeResourceAttributeValidator attributeValidator =
             new SafeResourceAttributeValidator();
+    private final ConcurrentHashMap<String, CachedInstances> instanceListCache =
+            new ConcurrentHashMap<>();
 
     public InfrastructureAliyunCloudInventoryProvider(
             AliyunCloudInventoryGateway gateway,
@@ -120,12 +126,13 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         Map<String, InfrastructureSource> sources = new LinkedHashMap<>();
         int successfulCalls = 0;
         int failedCalls = 0;
+        int totalDiscoveredFromCloud = 0;
         boolean itemFailure = false;
         for (Registration registration : registrations) {
             List<CloudInfrastructureInstance> instances;
             try {
-                instances = gateway.listInstances(
-                        registration.environment,
+                instances = listInstancesCached(
+                        registration.accountEnvironment,
                         registration.regionId,
                         registration.productType);
             } catch (RuntimeException exception) {
@@ -137,15 +144,24 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                 continue;
             }
             successfulCalls++;
+            totalDiscoveredFromCloud += instances.size();
             for (CloudInfrastructureInstance instance : instances) {
                 if (instance == null) {
+                    itemFailure = true;
+                    continue;
+                }
+                String instanceEnv = InfrastructureCloudEnvironmentResolver.resolvedCatalogEnvironment(
+                        registration.accountEnvironment,
+                        instance.getInstanceName(),
+                        instance.getAttributes());
+                if (instanceEnv == null) {
                     itemFailure = true;
                     continue;
                 }
                 String canonicalInstanceId;
                 try {
                     canonicalInstanceId = canonicalSdkInstanceId(
-                            registration, instance.getInstanceId());
+                            registration, instanceEnv, instance.getInstanceId());
                 } catch (InfrastructureCatalogException exception) {
                     itemFailure = true;
                     continue;
@@ -155,9 +171,12 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                         && !registration.instanceIds.contains(canonicalInstanceId)) {
                     continue;
                 }
+                if (!scope.getEnvironment().equals(instanceEnv)) {
+                    continue;
+                }
                 InfrastructureSource source;
                 try {
-                    source = source(registration, instance, canonicalInstanceId);
+                    source = source(registration, instanceEnv, instance, canonicalInstanceId);
                 } catch (InfrastructureCatalogException exception) {
                     itemFailure = true;
                     continue;
@@ -178,9 +197,9 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         List<InfrastructureSource> safeSources =
                 new ArrayList<>(sources.values());
         log.info("[ALIYUN-DISCOVERY] env={} products={} registrations={} discoveredSources={} "
-                        + "failedCalls={} itemFailure={}",
+                        + "totalFromCloud={} failedCalls={} itemFailure={}",
                 scope.getEnvironment(), scope.getProductTypes(), registrations.size(),
-                safeSources.size(), failedCalls, itemFailure);
+                safeSources.size(), totalDiscoveredFromCloud, failedCalls, itemFailure);
         if (failedCalls > 0 || itemFailure) {
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
@@ -188,15 +207,40 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                     attemptedAt);
         }
         if (safeSources.isEmpty()) {
-            // 调用全部成功却零来源（2026-11-28）：最常见成因是 region 写错——账号有资源，
-            // 但不在登记的那个区，API 仍回 200 空列表。此前记 SUCCESS + 空列表，
-            // /sources 上跟「凭据不通」长得一样，只能靠人翻云控制台。给 PARTIAL 让它可见。
+            if (totalDiscoveredFromCloud > 0) {
+                return InfrastructureSourceDiscovery.success(safeSources, attemptedAt);
+            }
+            // 调用全部成功却云 API 返回零实例：最常见成因是 region 写错——账号有资源，
+            // 但不在登记的那个区，API 仍回 200 空列表。显式给 PARTIAL 让 /sources 可见。
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
                     InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_EMPTY,
                     attemptedAt);
         }
         return InfrastructureSourceDiscovery.success(safeSources, attemptedAt);
+    }
+
+    private List<CloudInfrastructureInstance> listInstancesCached(
+            String accountEnvironment,
+            String regionId,
+            InfrastructureProductType productType) {
+        String cacheKey = accountEnvironment + "|" + regionId + "|" + productType.name();
+        Instant now = clock.instant();
+        CachedInstances cached = instanceListCache.get(cacheKey);
+        if (cached != null
+                && !now.isBefore(cached.cachedAt)
+                && now.isBefore(cached.cachedAt.plusMillis(LIST_CACHE_TTL_MILLIS))) {
+            return cached.instances;
+        }
+        List<CloudInfrastructureInstance> fetched = gateway.listInstances(
+                accountEnvironment, regionId, productType);
+        if (fetched == null) {
+            return null;
+        }
+        List<CloudInfrastructureInstance> immutable =
+                Collections.unmodifiableList(new ArrayList<>(fetched));
+        instanceListCache.put(cacheKey, new CachedInstances(immutable, now));
+        return immutable;
     }
 
     private List<Registration> registrations(
@@ -210,9 +254,14 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                 continue;
             }
             String alias = canonical(entry.getKey());
+            String accountEnv = canonical(registration.getEnvironment());
             String regionId = canonical(registration.getRegionId());
             InfrastructureProductType productType = registration.getProductType();
-            if (!scope.getEnvironment().equals(registration.getEnvironment())
+            boolean envMatches = accountEnv.equals(scope.getEnvironment())
+                    || (InfrastructureCloudEnvironmentResolver.isMultiEnvironmentCloudAccount(
+                            accountEnv, registration.getInstanceIds())
+                        && CANONICAL_ENVIRONMENTS.contains(scope.getEnvironment()));
+            if (!envMatches
                     || !SUPPORTED_PRODUCTS.contains(productType)
                     || (!scope.getRegistrationAliases().isEmpty()
                     && !scope.getRegistrationAliases().contains(alias))
@@ -228,18 +277,18 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
                 instanceIds.add(canonical(instanceId));
             }
             result.add(new Registration(
-                    alias, scope.getEnvironment(), regionId,
+                    alias, accountEnv, regionId,
                     productType, Collections.unmodifiableSet(instanceIds)));
         }
         return Collections.unmodifiableList(result);
     }
 
     private String canonicalSdkInstanceId(
-            Registration registration, String instanceId) {
+            Registration registration, String instanceEnv, String instanceId) {
         String canonicalInstanceId = canonical(instanceId);
         InfrastructureSource probe = InfrastructureSource.builder()
                 .providerType(InfrastructureProviderType.ALIYUN)
-                .environment(registration.environment)
+                .environment(instanceEnv)
                 .regionId(registration.regionId)
                 .productType(registration.productType)
                 .registrationAlias(registration.alias)
@@ -252,6 +301,7 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
 
     private InfrastructureSource source(
             Registration registration,
+            String instanceEnv,
             CloudInfrastructureInstance instance,
             String canonicalInstanceId) {
         Map<String, Object> attributes = new LinkedHashMap<>();
@@ -259,6 +309,8 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
             attributes.putAll(instance.getAttributes());
         }
         putIfPresent(attributes, "displayName", instance.getInstanceName());
+        putIfPresent(attributes, InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY,
+                registration.accountEnvironment);
         switch (registration.productType) {
             case RDS:
                 putIfPresent(attributes, "status", instance.getStatus());
@@ -297,7 +349,7 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
         InfrastructureSource source = InfrastructureSource.builder()
                 .sourceKey(null)
                 .providerType(InfrastructureProviderType.ALIYUN)
-                .environment(registration.environment)
+                .environment(instanceEnv)
                 .regionId(registration.regionId)
                 .productType(registration.productType)
                 .registrationAlias(registration.alias)
@@ -496,22 +548,32 @@ public class InfrastructureAliyunCloudInventoryProvider implements Infrastructur
 
     private static final class Registration {
         private final String alias;
-        private final String environment;
+        private final String accountEnvironment;
         private final String regionId;
         private final InfrastructureProductType productType;
         private final Set<String> instanceIds;
 
         private Registration(
                 String alias,
-                String environment,
+                String accountEnvironment,
                 String regionId,
                 InfrastructureProductType productType,
                 Set<String> instanceIds) {
             this.alias = alias;
-            this.environment = environment;
+            this.accountEnvironment = accountEnvironment;
             this.regionId = regionId;
             this.productType = productType;
             this.instanceIds = instanceIds;
+        }
+    }
+
+    private static final class CachedInstances {
+        private final List<CloudInfrastructureInstance> instances;
+        private final Instant cachedAt;
+
+        private CachedInstances(List<CloudInfrastructureInstance> instances, Instant cachedAt) {
+            this.instances = instances;
+            this.cachedAt = cachedAt;
         }
     }
 }

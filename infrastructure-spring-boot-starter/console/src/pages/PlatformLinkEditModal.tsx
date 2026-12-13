@@ -3,17 +3,15 @@ import {
   AutoComplete,
   Button,
   Checkbox,
-  Drawer,
   Form,
   Input,
   InputNumber,
 } from 'antd';
-import DrawerFooter from '../components/DrawerFooter';
+import { ConsoleDrawer } from '../components/ConsoleDrawer';
 // 2026-11-19 R23b：反馈迁 notify 单源（useMessage→notify，文案不变）；R24（R11 复活）：
 // 保存成功的 toast 附「打开」动作——保存→直接 window.open 新窗口验证，闭环不摆设。
 import { notify } from '../components/NoticeHost';
 import { useModalEnter } from '../hooks/useModalEnter';
-import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { createPlatformLink, updatePlatformLink } from '../api/infrastructure';
 import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';
 import { ApiError } from '../api/request';
@@ -23,7 +21,6 @@ import {
   platformLinkErrorText,
 } from './platformLinksView';
 import type { PlatformLinkFormValues } from './platformLinksView';
-import { DrawerResizeHandle } from '../components/DrawerResizeHandle';
 
 export interface PlatformLinkEditModalProps {
   open: boolean;
@@ -145,38 +142,30 @@ export default function PlatformLinkEditModal({
     onSubmit: handleOk,
   });
 
-  // 抽屉宽度拖拽+记忆（与连接/资源/配置中心同一 hook）：默认宽仍是 min(640px,100vw)，
-  // 拖宽松手写 localStorage（键已登记 prefsKeys），双击手柄恢复默认。
-  const { drawerWidth, startDrawerResize, resetDrawerWidth }
-    = useResizableDrawer('infra.platform-links.editDrawer.width.v1');
-
   return (
     // 2.0.53 全站 Modal=0 纪律的补漏（IAB 走查抓到）：平台链接新增/编辑此前仍是
     // 居中 Modal——8 字段纵向平铺在 720p 下 footer（保存主操作）完全出视口（实测
-    // 截图 g2）。转右侧抽屉：body 全高、主操作常驻 footer。
-    <Drawer
+    // 截图 g2）。转右侧抽屉：body 全高、主操作常驻 footer；2026-12-07 统一收编到 ConsoleDrawer。
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
+      storageKey="infra.platform-links.editDrawer.width.v1"
+      defaultWidth="min(640px, 100vw)"
       title={editing ? `编辑平台链接：${editing.linkName}` : '新增平台链接'}
       open={open}
       onClose={handleCancel}
-      width={drawerWidth ?? 'min(640px, 100vw)'}
       maskClosable={!submitting}
       keyboard={!submitting}
       footer={(
-        <DrawerFooter>
+        <>
           <Button disabled={submitting} onClick={handleCancel}>
             取消
           </Button>
           <Button type="primary" loading={submitting} onClick={handleOk}>
             {editing ? '保存' : '创建'}
           </Button>
-        </DrawerFooter>
+        </>
       )}
     >
-      {/* 左缘拖拽手柄：与连接中心/资源中心/配置中心同款。样式由 detail-drawer.css 的
-          `.infra-drawer-resize-handle`（absolute; left:0; height:100%; cursor:ew-resize）
-          提供，ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。 */}
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Form
         form={form}
         layout="vertical"
@@ -286,6 +275,6 @@ export default function PlatformLinkEditModal({
           <InputNumber min={0} max={99999} precision={0} style={{ width: 160 }} />
         </Form.Item>
       </Form>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

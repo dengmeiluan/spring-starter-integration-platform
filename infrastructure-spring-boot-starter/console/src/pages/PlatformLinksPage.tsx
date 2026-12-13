@@ -1,29 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
-  Card,
   Result,
   Space,
-  Tag,
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
-import { ReadoutCell } from '../components/ReadoutCell';
+import { ReadoutBand } from '../components/ReadoutBand';
 import { PageMasthead } from '../components/PageMasthead';
-import { SplitterHandle } from '../components/SplitterHandle';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { PermissionStateResult } from '../components/PermissionStateResult';
-import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { LoadFailureAlert } from '../components/LoadFailureAlert';
+import SemanticTag from '../components/SemanticTag';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
-// 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
-// NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
-// 本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近警示档 warning（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
 import PageFamilyTabs from '../components/PageFamilyTabs';
-import { SearchBox } from '../components/SearchBox';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { SearchInput } from '../components/SearchInput';
+import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';
+import { PlusOutlined } from '@ant-design/icons';
 import {
   copyPlatformLinkSecret,
   deletePlatformLink,
@@ -35,140 +31,71 @@ import { ApiError } from '../api/request';
 import PermissionButton from '../components/PermissionButton';
 import { useAuthStore } from '../store/auth';
 import { copyWithToast } from '../utils/manualCopy';
-// 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
-// 2026-11-22 波14 W-A6·任务6：空态「去连接中心看该环境」指路——复用卡片次级动作
-// 同一出口 goConnectionsFromPlatformLinks（URL 构造/from 返回条/postMessage 双轨
-// 全在 crossModuleNav 单源，本页不另拼一份裸 URL）。
 import { goConnectionsFromPlatformLinks } from './crossModuleNav';
 import { useNavigate } from '../shell/reactRouterShim';
-// B4：KeepAlive 二次进入的 ?q= 深链重读（另三页 usePageUrlParamSync 同款接线）
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
-import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
+import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
+import { connectionEnvironmentLabel } from '../features/connections/connectionCapabilities';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
-import { filterPlatformLinks, groupPlatformLinks, platformLinkErrorText } from './platformLinksView';
-import { PlatformLinkCard } from '../features/platform-links/PlatformLinkCard';
-import type { RevealedSecret } from '../features/platform-links/PlatformLinkCard';
+import {
+  filterPlatformLinks,
+  formatPlatformLinkUpdatedAt,
+  groupPlatformLinks,
+  platformLinkErrorText,
+} from './platformLinksView';
+import {
+  PlatformLinkActionsCell,
+  PlatformLinkCredentialCell,
+  PlatformLinkEnvTag,
+  PlatformLinkUpdatedCell,
+  PlatformLinkUrlCell,
+  type RevealedSecret,
+} from '../features/platform-links/PlatformLinkCard';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
 const CONFIG_PERMISSION = 'infra:resource-locator:config';
+const TABLE_SCROLL = { x: 996 };
+
+function errorTextOf(error: unknown): string {
+  const apiError = error instanceof ApiError ? error : null;
+  return platformLinkErrorText(apiError?.domainCode ?? '', apiError?.message);
+}
 
 /**
- * 平台链接页（薄壳）：只保留状态与动作编排——卡片/凭据/倒计时渲染已下沉到
- * features/platform-links/PlatformLinkCard（Phase C 拆分模式的试点页）。
+ * 平台链接页：全宽横向列头 ConsoleTable + 顶部分组胶囊筛选条；
+ * 单元格（环境 / 地址 / 账号凭据与倒计时 / 更新信息 / 操作）下沉在 features/platform-links/PlatformLinkCard。
  */
 export default function PlatformLinksPage() {
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   const canConfig = useAuthStore((state) => state.hasPermission(CONFIG_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
-  // 2026-11-13：权限三态——未加载 / 加载失败 / 明确无权限。
-  // 此前只有「无权限」一条路径：首屏渲染瞬间（权限还没回来）与网络故障时，
-  // 都会先亮一张「无平台链接查看权限」——把加载中与故障说成授权问题。
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
-  // 没有 token = 根本没建立会话（直接开页面/门户未注入）：不能转骨架，也不能说无权限
   const token = useAuthStore((state) => state.token);
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [links, setLinks] = useState<InfrastructurePlatformLinkVO[]>([]);
-  // 关键词落 URL（?q=）——另两页筛选全量持久化，本页此前刷新/分享一律丢词
+  // 关键词落 URL（?q=），刷新/分享不丢
   const [keyword, setKeyword] = useState(
     () => new URLSearchParams(window.location.search).get('q') || '',
   );
-  // 2026-11-21 波10 R188 平台链接入线成环：?env= 深链消费（跳转方带环境上下文——
-  // 连接中心面板「打开平台链接页」经 buildPlatformLinksUrl 带 env 原值）。大小写不
-  // 敏感全等比对 environment（跳转方带的就是登记原值，全等必命中；词形不匹配时不筛
-  // ——诚实降级，好过空筛）。URL 不落盘（无新 localStorage 键），与 ?q= 同一条
-  // 挂载懒初始化 + usePageUrlParamSync 接线。
+  // R188 ?env= 深链消费（大小写不敏感全等比对 environment）
   const [envFilter, setEnvFilter] = useState(
     () => (new URLSearchParams(window.location.search).get('env') || '').trim(),
   );
+  // 顶部分组胶囊筛选态：null = 全部，其余为 platformGroup 原值（含 '' 表示未分组）
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<number, RevealedSecret>>({});
-  // 按卡片维度的进行中集合：防连点重复打审计写接口（reveal/copy 各写一条审计）；
-  // delete 同族——慢网下 Popconfirm 秒关、界面零反馈，连点会打出第二个删除请求
   const [revealingIds, setRevealingIds] = useState<Set<number>>(new Set());
   const [copyingIds, setCopyingIds] = useState<Set<number>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<number>>(new Set());
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InfrastructurePlatformLinkVO | null>(null);
 
-  // ── 2026-11-19：读数带收起 + 分组分批/折叠（质量对齐三件套）──────────────────
-  // 宿主实况同款问题：矮 iframe 里「页头 + 读数带」吃掉小半屏，分组列表被挤到两三行。
-  // 与另两页同一个开关语义（收起的是概览、不是内容），偏好键各记各的。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.platform-links.overviewCollapsed.v1');
-  // 分组条目分批：列表此前全量渲染，分组多、条目多时一屏滚不到底。每组默认 12 条
-  // （与接入与规则页目录同一批次口径）；分组超过 4 个时再给每组折叠头（默认展开）。
-  const GROUP_BATCH_SIZE = 12;
-  const GROUP_FOLD_THRESHOLD = 4;
-  const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
-  // 2026-11-22 跨页域布局残余清零：折叠态持久化（infra.platform-links.foldedGroups.v1，
-  // JSON 数组载荷）——此前是会话态 useState，刷新即回全展开，「收起长组」的偏好每次
-  // 都要重按。默认展开（未设置=空集，不破坏现有直达习惯）；解析失败/隐私模式静默
-  // 降级为本次会话态。组名是稳定标识（platformGroup 原值），跨筛选/深链过滤仍有效。
-  const FOLDED_GROUPS_KEY = 'infra.platform-links.foldedGroups.v1';
-  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(() => {
-    try {
-      const parsed: unknown = JSON.parse(window.localStorage.getItem(FOLDED_GROUPS_KEY) || 'null');
-      return Array.isArray(parsed)
-        ? new Set(parsed.filter((name): name is string => typeof name === 'string'))
-        : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(FOLDED_GROUPS_KEY, JSON.stringify([...foldedGroups]));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [foldedGroups]);
-  const limitOfGroup = (name: string) => groupLimits[name] ?? GROUP_BATCH_SIZE;
-  const showMoreInGroup = (name: string) => {
-    setGroupLimits((prev) => ({ ...prev, [name]: (prev[name] ?? GROUP_BATCH_SIZE) + GROUP_BATCH_SIZE }));
-  };
-  const toggleGroupFold = (name: string) => {
-    setFoldedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) {
-        next.delete(name);
-      } else {
-        next.add(name);
-      }
-      return next;
-    });
-  };
-
-  /* ── R159-P1：分组标签列宽拖拽 + 记忆（cc 左树 railWidth 同款范式）──────────
-     148px 死宽装不下长组名（如「数据同步中间件组」）；宽度走 CSS 变量
-     --platform-links-group-col（见 platform-links.css），96..320 钳制防拖丢。 */
-  const GROUP_COL_DEFAULT = 148;
-  const [groupColWidth, setGroupColWidth] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('infra.platform-links.groupColWidth.v1'));
-      return Number.isFinite(raw) && raw >= 96 && raw <= 320 ? Math.round(raw) : GROUP_COL_DEFAULT;
-    } catch {
-      return GROUP_COL_DEFAULT;
-    }
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('infra.platform-links.groupColWidth.v1', String(groupColWidth));
-    } catch { /* 隐私模式：忽略 */ }
-  }, [groupColWidth]);
-  const startGroupColResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = groupColWidth;
-    const onMove = (move: MouseEvent) => {
-      setGroupColWidth(Math.min(320, Math.max(96, Math.round(startWidth + (move.clientX - startX)))));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  }, [groupColWidth]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,15 +113,10 @@ export default function PlatformLinksPage() {
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
-  /* B4：KeepAlive 二次进入的 ?q=/?env= 深链重读。keyword 此前只在挂载时懒初始化读一次
-     URL（上方 useState 初值函数）——壳是 hash 路由 + KeepAlive，切走再切回不重挂载，
-     他页跳回携带的 ?q= 全部被静默吞掉。接线与另三页同款（usePageUrlParamSync），
-     防自覆盖依赖下方回写 effect 走 replaceState 不派发事件。声明在回写 effect
-     之前：其依赖数组要引用 refreshConsumed（先声明才不触发 TDZ）。
-     R188：env 同认（跳转方带 env 深链二次进入同样要重读）。 */
+  // KeepAlive 二次进入重读 ?q= / ?env= 深链
   const refreshConsumed = usePageUrlParamSync({
     keys: ['q', 'env'],
     routeHash: '#/platform-links',
@@ -221,30 +143,53 @@ export default function PlatformLinksPage() {
     }
     const qs = params.toString();
     window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-    // B4 consumed 对齐：回写走 replaceState 不派发事件，hook 感知不到词已变——
-    // 末尾显式对齐，否则页内改词后他页跳回携同词深链会被同值守卫静默吞掉。
     refreshConsumed();
   }, [keyword, envFilter, refreshConsumed]);
 
-  const groups = useMemo(() => {
-    // R188：env 深链先过一遍（大小写不敏感全等），再走既有 keyword 过滤——两个
-    // 筛选叠加而不是互斥（面板跳来带 env、用户在落点再搜词是正常动线）。
+  const allGrouped = useMemo(() => groupPlatformLinks(links), [links]);
+  const existingGroups = useMemo(
+    () => allGrouped.map((entry) => entry.group),
+    [allGrouped],
+  );
+
+  // 环境 + 关键词过滤后的全量匹配集（供顶部分组胶囊计数与表格消费）
+  const baseFilteredLinks = useMemo(() => {
     const byEnv = envFilter
       ? links.filter((item) => (item.environment || '').trim().toLowerCase() === envFilter.toLowerCase())
       : links;
-    return groupPlatformLinks(filterPlatformLinks(byEnv, keyword));
+    return filterPlatformLinks(byEnv, keyword);
   }, [links, keyword, envFilter]);
-  const existingGroups = useMemo(
-    () => [...new Set(links.map((item) => item.platformGroup))],
-    [links],
+
+  const filteredGroups = useMemo(
+    () => groupPlatformLinks(baseFilteredLinks),
+    [baseFilteredLinks],
   );
 
-  const errorTextOf = (error: unknown) => {
-    const apiError = error instanceof ApiError ? error : null;
-    return platformLinkErrorText(apiError?.domainCode ?? '', apiError?.message);
-  };
+  const groupPills = useMemo(() => {
+    const countMap = new Map<string, number>();
+    for (const group of filteredGroups) {
+      countMap.set(group.group, group.items.length);
+    }
+    return allGrouped.map((entry) => ({
+      group: entry.group,
+      label: entry.group || '未分组',
+      count: countMap.get(entry.group) ?? 0,
+    }));
+  }, [allGrouped, filteredGroups]);
 
-  const handleReveal = async (link: InfrastructurePlatformLinkVO) => {
+  const effectiveGroup = selectedGroup !== null && existingGroups.includes(selectedGroup)
+    ? selectedGroup
+    : null;
+
+  const tableLinks = useMemo(() => {
+    const ordered = filteredGroups.flatMap((group) => group.items);
+    if (effectiveGroup === null) {
+      return ordered;
+    }
+    return ordered.filter((item) => (item.platformGroup || '') === effectiveGroup);
+  }, [filteredGroups, effectiveGroup]);
+
+  const handleReveal = useCallback(async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
       notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
@@ -268,17 +213,17 @@ export default function PlatformLinksPage() {
         return next;
       });
     }
-  };
+  }, [sessionExpired, revealingIds]);
 
-  const hideSecret = (id: number) => {
+  const hideSecret = useCallback((id: number) => {
     setRevealed((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
     });
-  };
+  }, []);
 
-  const handleCopySecret = async (link: InfrastructurePlatformLinkVO) => {
+  const handleCopySecret = useCallback(async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
       notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
@@ -290,9 +235,7 @@ export default function PlatformLinksPage() {
     try {
       // 复制一律走 copy 端点（不复用 reveal 结果）：显示与复制各写一条审计
       const secret = await copyPlatformLinkSecret(link.id);
-      // 剪贴板失败不再混入 API 错误文案：手动复制抽屉已接管（内容全选待 Ctrl+C）；
-      // 216 批：copied-unverified 同样算成功（乐观路径，假成功靠 toast 摘要核对）
-      // 2026-12-02 复制回执单源：口令类复制不回显内容（preview:false，密文不入 toast）。
+      // 口令类复制不回显内容（preview: false，密文不入 toast）
       await copyWithToast(secret.value, '密码', { preview: false });
     } catch (error) {
       notify(errorTextOf(error), { tone: 'warning' });
@@ -303,15 +246,13 @@ export default function PlatformLinksPage() {
         return next;
       });
     }
-  };
+  }, [sessionExpired, copyingIds]);
 
-  // 2026-12-02 收敛：复制反馈统一走 copyWithToast（空值守卫 + 内容摘要 + unverified 自救），
-  // 与连接/资源/MCP 同一回执；此前这里只弹「xx 已复制」，空串也报成功。
-  const copyText = async (value: string, label: string) => {
+  const copyText = useCallback(async (value: string, label: string) => {
     await copyWithToast(value, label);
-  };
+  }, []);
 
-  const handleDelete = async (link: InfrastructurePlatformLinkVO) => {
+  const handleDelete = useCallback(async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
       notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
@@ -334,22 +275,18 @@ export default function PlatformLinksPage() {
         return next;
       });
     }
-  };
+  }, [sessionExpired, deletingIds, hideSecret, load]);
 
-  // 2026-11-19 R52：包 useCallback——普通函数每 render 新引用，quickActions 的
-  // useMemo 依赖随之每 render 漂移（memo 形同虚设）；setState 引用恒定，依赖为空。
   const openCreate = useCallback(() => {
     setEditing(null);
     setModalOpen(true);
   }, []);
-  /*
-   * 空态指路出口（2026-11-22 波14 W-A6·任务6）：「按环境筛无果」最常见来路是
-   * R188 的连接中心 env 深链（该环境面板「打开平台链接页」）——回连接中心看同
-   * 环境的连接是对称动线。复用卡片次级动作同一出口 goConnectionsFromPlatformLinks
-   * （env 精确筛选 + from 返回条 + postMessage 双轨全在单源 helper 里）。仅
-   * envFilter 非空时给（纯关键词筛空时连接中心没有对应上下文，清筛选即是出路，
-   * 不给第二个钮凑数）。
-   */
+
+  const openEdit = useCallback((link: InfrastructurePlatformLinkVO) => {
+    setEditing(link);
+    setModalOpen(true);
+  }, []);
+
   const navigateConsoleRoute = useNavigate();
   const goConnectionsForEnv = useCallback(() => {
     if (!envFilter.trim()) {
@@ -357,20 +294,141 @@ export default function PlatformLinksPage() {
     }
     goConnectionsFromPlatformLinks(envFilter, navigateConsoleRoute);
   }, [envFilter, navigateConsoleRoute]);
-  const openEdit = (link: InfrastructurePlatformLinkVO) => {
-    setEditing(link);
-    setModalOpen(true);
-  };
 
-  // 会话失效时 permissionsLoaded 被置回 false——那种情况要立刻说「会话已失效」，
-  // 而不是继续转骨架（骨架无限循环是比报错更糟的一种沉默）。
   const quickActions: QuickAction[] = useMemo(() => [
     { id: 'links/create', label: '新增链接', hint: 'create', run: openCreate },
-    { id: 'links/toggle-readout', label: '收起/展开读数带', hint: 'collapse', run: toggleOverview },
+    { id: 'links/toggle-readout', label: '收起/展开概览', hint: 'collapse', run: toggleOverview },
     { id: 'links/reload', label: '重新读取平台链接', hint: 'reload cd', run: load },
   ], [openCreate, toggleOverview, load]);
 
-  /* R49 终审 P1-1:useMemo 原在四态早退之后=条件调用,前移(纯数据数组,语义不变) */
+  const columns = useMemo<ConsoleTableColumn<InfrastructurePlatformLinkVO>[]>(() => [
+    {
+      key: 'linkName',
+      title: '名称',
+      width: 128,
+      sortKind: 'text',
+      sortValue: (link) => link.linkName,
+      searchText: (link) => link.linkName,
+      render: (_: unknown, link) => (
+        <Typography.Text strong className="platform-link-title-text" ellipsis={{ tooltip: link.linkName }}>
+          {link.linkName}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'platformGroup',
+      title: '分组',
+      width: 82,
+      sortKind: 'text',
+      sortValue: (link) => link.platformGroup || '未分组',
+      searchText: (link) => link.platformGroup || '未分组',
+      render: (_: unknown, link) => (
+        <SemanticTag tone="neutral" title={link.platformGroup || '未分组'}>
+          {link.platformGroup || '未分组'}
+        </SemanticTag>
+      ),
+    },
+    {
+      key: 'environment',
+      title: '环境',
+      width: 64,
+      sortKind: 'text',
+      sortValue: (link) => (link.environment ? connectionEnvironmentLabel(link.environment) : ''),
+      searchText: (link) => (link.environment ? `${link.environment} ${connectionEnvironmentLabel(link.environment)}` : ''),
+      render: (_: unknown, link) => <PlatformLinkEnvTag environment={link.environment} />,
+    },
+    {
+      key: 'url',
+      title: '访问地址',
+      width: 'auto',
+      sortKind: 'text',
+      sortValue: (link) => link.url,
+      searchText: (link) => link.url,
+      render: (_: unknown, link) => (
+        <PlatformLinkUrlCell link={link} onCopyText={copyText} />
+      ),
+    },
+    {
+      key: 'credentials',
+      title: '账号 / 凭据',
+      width: 206,
+      searchText: (link) => link.account || '',
+      render: (_: unknown, link) => (
+        <PlatformLinkCredentialCell
+          link={link}
+          secret={revealed[link.id]}
+          revealing={revealingIds.has(link.id)}
+          copying={copyingIds.has(link.id)}
+          onReveal={() => { void handleReveal(link); }}
+          onHide={() => hideSecret(link.id)}
+          onCopySecret={() => { void handleCopySecret(link); }}
+          onCopyText={copyText}
+        />
+      ),
+    },
+    {
+      key: 'remark',
+      title: '备注',
+      width: 108,
+      sortKind: 'text',
+      sortValue: (link) => link.remark || '',
+      searchText: (link) => link.remark || '',
+      render: (_: unknown, link) => (link.remark ? (
+        <Typography.Text
+          type="secondary"
+          className="platform-link-remark-text"
+          ellipsis={{ tooltip: link.remark }}
+        >
+          {link.remark}
+        </Typography.Text>
+      ) : (
+        <Typography.Text type="secondary">—</Typography.Text>
+      )),
+    },
+    {
+      key: 'updatedAt',
+      title: '更新信息',
+      width: 94,
+      sortKind: 'time',
+      sortValue: (link) => {
+        if (!link.updatedAt) {
+          return '';
+        }
+        const ts = new Date(link.updatedAt).getTime();
+        return Number.isFinite(ts) ? ts : '';
+      },
+      searchText: (link) => `${link.updatedBy || ''} ${formatPlatformLinkUpdatedAt(link.updatedAt)}`,
+      render: (_: unknown, link) => <PlatformLinkUpdatedCell link={link} />,
+    },
+    {
+      key: 'actions',
+      title: '操作',
+      width: 118,
+      align: 'right',
+      resizable: false,
+      searchable: false,
+      render: (_: unknown, link) => (
+        <PlatformLinkActionsCell
+          link={link}
+          deleting={deletingIds.has(link.id)}
+          configPermission={CONFIG_PERMISSION}
+          onEdit={() => openEdit(link)}
+          onDelete={() => { void handleDelete(link); }}
+        />
+      ),
+    },
+  ], [
+    revealed,
+    revealingIds,
+    copyingIds,
+    deletingIds,
+    handleReveal,
+    hideSecret,
+    handleCopySecret,
+    copyText,
+    openEdit,
+    handleDelete,
+  ]);
 
   if (!token) {
     return (
@@ -404,47 +462,32 @@ export default function PlatformLinksPage() {
     );
   }
 
-  /*
-   * CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（新增/收起读数走既有处理器）。
-   * R38（2026-11-19）：补「重新读取平台链接」——复用既有 load（加载失败时的重试
-   * 按钮同一处理器）。两个核实后**不造**的候选：分组折叠没有总开关（toggleGroupFold
-   * 是单分组切换，palette 无具体分组上下文）；「打开管理后台」类页面级链接动作不存在
-   *（window.open 只在 PlatformLinkCard 卡片内，属于某条链接而非本页动作）。
-   * hint 沿 R28 拼音口径（重读 chóng dú→cd，与接入与规则页同词同码）。
-   */
+  const hasActiveFilter = effectiveGroup !== null || Boolean(keyword.trim() || envFilter);
 
   return (
-
     <div className="platform-links-page page-panel">
       <PageMasthead
         className="platform-links-header"
         title="平台链接"
         subtitle="内部平台跳转地址与凭据；显示与复制均留审计"
         titleExtras={(
-          /* 2026-11-19：读数带收起开关——与连接页/服务配置页同一个 infra-chrome-toggle
-             形态（含 aria-expanded 与 localStorage 记忆，偏好键各自独立）。
-             波15 W-B4：统一裸 antd text Button（Sources/资源页读数带收起钮目标形态，
-             ConnectionPageChrome 同批改）——原生 button + 内联视觉退役，箭头去掉
-             （资源页判例：带箭头会被读成「翻页」）。 */
           <Button
             type="text"
             size="small"
             className="infra-chrome-toggle"
             data-infra-chrome-toggle
             aria-expanded={!overviewCollapsed}
-            title={overviewCollapsed ? '展开读数带' : '收起读数带，给分组列表让出高度'}
+            title={overviewCollapsed ? '展开概览（平台链接读数带）' : '收起概览，给平台链接表让出高度'}
             onClick={toggleOverview}
             style={{ marginLeft: 'auto' }}
           >
-            {overviewCollapsed ? '展开读数' : '收起读数'}
+            {overviewCollapsed ? '展开概览' : '收起概览'}
           </Button>
         )}
         aside={(
-          /* 2026-11-25：不再用 Space 的 wrap prop（它会写内联 flex-wrap，压过 CSS），
-             折行策略交给 platform-links.css：≥641 允许折行保持完整，≤640 恒单行。 */
           <Space>
             <div className="platform-links-search">
-              <SearchBox
+              <SearchInput
                 value={keyword}
                 ariaLabel="搜索平台链接"
                 placeholder="搜索平台 / 名称 / 环境 / 地址 / 账号"
@@ -452,21 +495,16 @@ export default function PlatformLinksPage() {
                 fetchSuggestions={async () => []}
               />
             </div>
-            {/* R188 env 深链的可视 + 可解除形态：胶囊显示当前环境筛选，关闭即清
-                （URL env 参数由下方回写 effect 同步抹掉，刷新/分享不复活）。 */}
             {envFilter ? (
-              <Tag closable onClose={() => setEnvFilter('')}>
+              <SemanticTag tone="info" closable onClose={() => setEnvFilter('')}>
                 环境：{envFilter}
-              </Tag>
+              </SemanticTag>
             ) : null}
-            {/* 筛选态常驻出口：关键词/环境任一在用即可一次清掉（空态里另有同源出口）。
-                ≤640 由 CSS 隐藏（页头恒单行，给搜索与新增让位；输入框 allowClear 与
-                env 胶囊各自仍有单维出口）。 */}
-            {keyword.trim() || envFilter ? (
+            {effectiveGroup !== null || keyword.trim() || envFilter ? (
               <span className="platform-links-reset-quiet">
                 <ResetFiltersButton
                   variant="quiet"
-                  onClick={() => { setKeyword(''); setEnvFilter(''); }}
+                  onClick={() => { setKeyword(''); setEnvFilter(''); setSelectedGroup(null); }}
                 />
               </span>
             ) : null}
@@ -486,52 +524,44 @@ export default function PlatformLinksPage() {
       />
       <PageFamilyTabs active="platform-links" />
 
-      {/* 坐标台（2026-11-13）：读数带与另两页同一条横向带、同一套量级——
-          链接总数 / 分组 / 含密码凭据，右端是范围说明。
-          2026-11-19：可收起（infra.platform-links.overviewCollapsed.v1）——收起时数字格
-          不渲染、右端说明保留；搜索/新增在页头 aside，本来就不受影响（参照服务配置页）。 */}
-      <section className="infra-readout-band" aria-label="平台链接读数">
-        {overviewCollapsed ? null : (
-          <>
-            <ReadoutCell value={links.length.toLocaleString()} label="平台链接" />
-            <ReadoutCell value={existingGroups.length.toLocaleString()} label="分组" />
-            <ReadoutCell
-              value={links.filter((link) => link.hasSecret).length.toLocaleString()}
-              label="含密码凭据"
-            />
-          </>
-        )}
-        <span className="infra-readout-note">
-          {keyword.trim() || envFilter
-            ? `匹配 ${groups.reduce((sum, group) => sum + group.items.length, 0).toLocaleString()} 条`
-            : '按分组索引'}
-        </span>
-      </section>
+      {overviewCollapsed ? null : (
+        <ReadoutBand
+          ariaLabel="平台链接读数"
+          items={[
+            { key: 'total', value: links.length.toLocaleString(), label: '平台链接' },
+            { key: 'groups', value: existingGroups.length.toLocaleString(), label: '分组' },
+            {
+              key: 'secrets',
+              value: links.filter((link) => link.hasSecret).length.toLocaleString(),
+              label: '含密码凭据',
+            },
+          ]}
+          scope={
+            hasActiveFilter
+              ? `匹配 ${tableLinks.length.toLocaleString()} 条`
+              : '横向列头台账'
+          }
+        />
+      )}
 
-      {/* 标题下 notice-strip 预留位（三页同款）：横幅出现/消失不再推动下方内容 */}
       <div className="infra-notice-strip">
         <SessionExpiredNotice />
       </div>
 
-      {/* 骨架只在首载（无旧数据可看）出现：保存/删除后的重载是"旧数据仍在手"的后台
-          刷新，整页闪骨架+分组重排的跳变比短暂无反馈更伤丝滑感 */}
       {loading && links.length === 0 && (
-        <div className="platform-links-grid">
-          {[0, 1, 2].map((index) => (
-            <Card key={index} size="small"><PanelSkeleton rows={3} /></Card>
-          ))}
-        </div>
+        <PanelSkeleton rows={6} ariaLabel="正在加载平台链接" />
       )}
 
       {!loading && loadError && (
-        <Result
-          status="warning"
-          title="平台链接加载失败"
-          subTitle={loadError}
-          extra={sessionExpired
-            ? '门户会话已失效，请回到门户重新进入本控制台'
-            : <Button icon={<ReloadOutlined />} onClick={load}>重试</Button>}
-        />
+        sessionExpired ? (
+          <PermissionStateResult sessionExpired />
+        ) : (
+          <LoadFailureAlert
+            title="平台链接加载失败"
+            description={loadError}
+            onRetry={() => { void load(); }}
+          />
+        )
       )}
 
       {!loading && !loadError && links.length === 0 && (
@@ -549,126 +579,81 @@ export default function PlatformLinksPage() {
         </EmptyState>
       )}
 
-      {!loading && !loadError && links.length > 0 && groups.length === 0 && (keyword.trim() || envFilter) ? (
-        <EmptyState description={`没有匹配${[keyword.trim() ? `「${keyword.trim()}」` : '', envFilter ? `环境「${envFilter}」` : ''].filter(Boolean).join(' + ')}的平台链接`}
+      {!loadError && links.length > 0 && existingGroups.length > 1 ? (
+        <div className="platform-links-group-bar" role="tablist" aria-label="按分组筛选平台链接">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveGroup === null}
+            className={`platform-links-group-pill${effectiveGroup === null ? ' is-active' : ''}`}
+            onClick={() => setSelectedGroup(null)}
+          >
+            <span>全部</span>
+            <span className="platform-links-group-pill-count">({baseFilteredLinks.length})</span>
+          </button>
+          {groupPills.map((pill) => (
+            <button
+              key={pill.group || '__ungrouped__'}
+              type="button"
+              role="tab"
+              aria-selected={effectiveGroup === pill.group}
+              className={`platform-links-group-pill${effectiveGroup === pill.group ? ' is-active' : ''}`}
+              title={pill.label}
+              onClick={() => setSelectedGroup(pill.group)}
+            >
+              <span className="platform-links-group-pill-label">{pill.label}</span>
+              <span className="platform-links-group-pill-count">({pill.count})</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {!loading && !loadError && links.length > 0 && tableLinks.length === 0 && hasActiveFilter ? (
+        <EmptyState description={`没有匹配${[
+          keyword.trim() ? `「${keyword.trim()}」` : '',
+          envFilter ? `环境「${envFilter}」` : '',
+          effectiveGroup !== null ? `分组「${effectiveGroup || '未分组'}」` : '',
+        ].filter(Boolean).join(' + ')}的平台链接`}
           hint={envFilter
-            ? `该环境还没有登记平台链接——连接中心有同环境的连接与资源上下文`
-            : '清掉关键词即可回到全部分组'}
+            ? '该环境还没有登记平台链接——连接中心有同环境的连接与资源上下文'
+            : '清掉筛选条件即可回到全部平台链接'}
         >
-          {/*
-            空态行动钮（2026-11-22 波14 W-A6·任务6）：清全部筛选（词+环境一键清，URL 参数
-            由回写 effect 同步抹掉）+ env 深链来路的对称指路（连接中心同环境）。
-            2026-12-03：文案收编为全站统一的「清除全部筛选」。
-          */}
-          <ResetFiltersButton size="small" onClick={() => { setKeyword(''); setEnvFilter(''); }} />
+          <ResetFiltersButton
+            size="small"
+            onClick={() => { setKeyword(''); setEnvFilter(''); setSelectedGroup(null); }}
+          />
           {envFilter ? (
             <Button size="small" onClick={goConnectionsForEnv}>去连接中心看「{envFilter}」环境</Button>
           ) : null}
         </EmptyState>
       ) : null}
 
-      {!loadError && (keyword.trim() || envFilter) && groups.length > 0 ? (
+      {!loadError && hasActiveFilter && tableLinks.length > 0 ? (
         <Typography.Text type="secondary" className="platform-link-match-count">
-          匹配 {groups.reduce((sum, g) => sum + g.items.length, 0)} 条 · {groups.length} 个分组
+          匹配 {tableLinks.length.toLocaleString()} 条
+          {effectiveGroup !== null
+            ? ` · 分组「${effectiveGroup || '未分组'}」`
+            : ` · ${filteredGroups.length} 个分组`}
         </Typography.Text>
       ) : null}
 
-      {!loadError && groups.length > 0 ? (
-        /* R159-P1：分组列表统一容器——CSS 变量（标签列宽）与拖拽手柄的落点；
-           手柄跨全部组高（top/bottom 拉满），拖一次改所有分组的标签列。 */
-        <div
-          className="platform-links-groups"
-          style={{ '--platform-links-group-col': `${groupColWidth}px` } as React.CSSProperties}
-        >
-        {/*
-          R159-P1 手柄（cc 左树 rail-handle 判例 + 键盘调宽）：←/→ ±8、Shift ±24、
-          Home 复位（与双击同语义），钳制与鼠标拖拽同界。
-        */}
-                <SplitterHandle
-          className="platform-links-group-handle"
-          label="拖拽调整分组标签列宽度，双击恢复默认"
-          title="拖拽调整分组标签列宽度；双击恢复 148px"
-          value={groupColWidth}
-          min={96}
-          max={320}
-          onMouseDown={startGroupColResize}
-          onDoubleClick={() => setGroupColWidth(GROUP_COL_DEFAULT)}
-          onKeyDown={(event) => {
-            const step = event.shiftKey ? 24 : 8;
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              const delta = event.key === 'ArrowLeft' ? -step : step;
-              setGroupColWidth(Math.min(320, Math.max(96, groupColWidth + delta)));
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              setGroupColWidth(GROUP_COL_DEFAULT);
-            }
-          }}
-        />
-        {groups.map((group) => {
-        // 2026-11-19：分组三件套——批次（每组默认 12 条）、折叠头（分组 >4 个时）、
-        // 「显示更多」出口。折叠默认展开；收起时条目整块不渲染（不是视觉隐藏）。
-        const foldable = groups.length > GROUP_FOLD_THRESHOLD;
-        const folded = foldable && foldedGroups.has(group.group);
-        const visibleItems = group.items.slice(0, limitOfGroup(group.group));
-        const hiddenCount = group.items.length - visibleItems.length;
-        return (
-          <section key={group.group} className="platform-link-group">
-            {/* 2026-11-19：原 level={5}，而页标题已是 h1 → 读屏按标题导航会从 h1 直接跳到 h5。
-                分组是 h1 之下的一级区块，用 h2；字号由 CSS 显式声明，视觉不变。
-                包一层 group-head 是为了给折叠头按钮一个不占条目列的落点（标题仍在
-                148px 标签列，样式选择器已同步改到 .platform-link-group-head 下）。 */}
-            <div className="platform-link-group-head">
-              {/* R159-P1：组名挂 title——标签列拖到多宽都可能被长组名截断，悬停看全名 */}
-              <Typography.Title level={2} title={group.group || '未分组'}>
-                {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
-              </Typography.Title>
-              {foldable ? (
-                /* 2026-11-19：折叠头按钮视觉在 platform-links.css（.platform-link-group-head
-                   下，字号 group 档 = 12px、圆角 md 档 = 4px，与原内联同值）。 */
-                <button
-                  type="button"
-                  className="infra-chrome-toggle"
-                  aria-expanded={!folded}
-                  title={folded ? '展开该分组' : '收起该分组（条目不渲染，标题与计数保留）'}
-                  onClick={() => toggleGroupFold(group.group)}
-                >
-                  {folded ? '展开' : '收起'}
-                </button>
-              ) : null}
-            </div>
-            {!folded ? (
-              <div className="platform-links-grid">
-                {visibleItems.map((link) => (
-                  <PlatformLinkCard
-                    key={link.id}
-                    link={link}
-                    secret={revealed[link.id]}
-                    revealing={revealingIds.has(link.id)}
-                    copying={copyingIds.has(link.id)}
-                    deleting={deletingIds.has(link.id)}
-                    configPermission={CONFIG_PERMISSION}
-                    onReveal={() => handleReveal(link)}
-                    onHide={() => hideSecret(link.id)}
-                    onCopySecret={() => handleCopySecret(link)}
-                    onCopyText={copyText}
-                    onEdit={() => openEdit(link)}
-                    onDelete={() => handleDelete(link)}
-                  />
-                ))}
-                {hiddenCount > 0 ? (
-                  <ShowMoreRow
-                    inline
-                    style={{ alignSelf: 'flex-start', margin: '4px 0 0' }}
-                    onClick={() => showMoreInGroup(group.group)}
-                    label={`显示更多（还有 ${hiddenCount.toLocaleString()} 条）`}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        );
-      })}
+      {!loadError && tableLinks.length > 0 ? (
+        <div className="platform-links-table-wrap">
+          <ConsoleTable<InfrastructurePlatformLinkVO>
+            tableId="platform-links"
+            storageKey="infra.platformLinks.colWidths.v1"
+            density="list"
+            fitToContainer
+            search="auto"
+            searchPlaceholder="在当前平台链接表中查找…"
+            rowKey={(row) => String(row.id)}
+            rowClassName={() => 'platform-link-row'}
+            data={tableLinks}
+            columns={columns}
+            scroll={TABLE_SCROLL}
+            minWidthOf={(key) => (key === 'actions' ? 118 : key === 'environment' ? 64 : undefined)}
+            pagination={{ pageSize: 20, showSizeChanger: true, visibility: 'overflow' }}
+          />
         </div>
       ) : null}
 
@@ -679,10 +664,10 @@ export default function PlatformLinksPage() {
         onCancel={() => setModalOpen(false)}
         onSaved={() => {
           setModalOpen(false);
-          load();
+          void load();
         }}
       />
-    <PageQuickPalette actions={quickActions} />
+      <QuickCommandPalette actions={quickActions} />
     </div>
   );
 }

@@ -150,6 +150,28 @@ class ConfigCenterWriteGuardTests {
     }
 
     @Test
+    void nonWhitelistEnvironmentsAreTreatedAsProductionFailClosed() {
+        for (String env : new String[]{"prd", "production", "intl-prd", "spider", "staging", "unknown"}) {
+            props.setNamespaces(Collections.singletonList(ns("ns-" + env, env)));
+            service = new DefaultInfrastructureConfigCenterService(
+                    props, module("prod"), gateway, client, audit);
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> service.publish(request("ns-" + env, "DEFAULT_GROUP", "app.properties",
+                            "k=v2\n", DefaultInfrastructureConfigCenterService.md5Hex("k=v"))),
+                    env + " 必须按生产域 fail-closed 拒写");
+            assertEquals(InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN,
+                    exception.getErrorCode(), env);
+            when(client.readConfig(any(), anyString(), anyString(), eq("ns-" + env),
+                    eq("DEFAULT_GROUP"), eq("app.properties")))
+                    .thenReturn("db.password=secret-" + env + "\n");
+            InfrastructureConfigContentVO read = service.getConfig("ns-" + env, "DEFAULT_GROUP", "app.properties");
+            assertTrue(read.isMasked(), env + " 读取配置原文必须默认脱敏");
+            assertFalse(read.getContent().contains("secret-" + env));
+        }
+    }
+
+    @Test
     void productionNamespaceOtherThanPublicIsAllowedWhenSwitchExplicitlyEnabled() {
         setUpNamespace("n-prd", "prod");
         props.setAllowPublishProduction(true);

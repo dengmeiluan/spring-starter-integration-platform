@@ -587,8 +587,10 @@ test('renderer gates the bar on paired+nonzero split and keeps legend raw text',
   assert.ok(src.includes('{split.indexLabel} {split.indexText}'));
   // 悬停给索引占比
   assert.ok(src.includes('索引占比'));
-  // 不干扰既有复制/sparkline
-  assert.ok(src.includes('{...copyableSpanProps(entry.value, entry.label, onCopy)}'));
+  // 不干扰既有复制/sparkline（2026-12-08：KV 升级为 KPI 指标带 + ConsoleTable 属性表，白名单按需复制）
+  assert.ok(src.includes('<KeyValueList'));
+  assert.ok(src.includes('isCopyWorthyEntry(entry.label, entry.displayValue)'));
+  assert.ok(src.includes('onCopy={() => onCopy(entry.displayValue, entry.label)}'));
   assert.ok(src.includes('series.length >= 2 ? <TrendSparkline'));
 });
 

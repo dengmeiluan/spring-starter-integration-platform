@@ -1,11 +1,11 @@
-import type { TableProps } from 'antd';
-import { Button, Dropdown, Tag, Tooltip, Typography } from 'antd';
+import { Button, Dropdown, Tooltip, Typography } from 'antd';
 import { CopyOutlined, FileTextOutlined, InfoCircleOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import type { ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { HighlightText } from '../../components/HighlightText';
 import { CopyButton } from '../../components/CopyButton';
 import PermissionButton from '../../components/PermissionButton';
-import EnvTag from '../../components/EnvTag';
+import SemanticTag, { EnvTag } from '../../components/SemanticTag';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
 // 2026-11-22 from 返回条：CONNECTIONS_PATH 常量收口（ConnectionTableRegion 引
 // crossModuleNav 的同款分层先例——crossModuleNav 只 import api 类型，无环）。
@@ -17,8 +17,6 @@ import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim
 import { connectionArchitectureLabel, connectionClientConfigBlockedReason, connectionCopyActionHint, connectionProviderLabel } from './connectionCapabilities';
 import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
 import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from './connectionPagePresentation';
-import SemanticTag from '../../components/SemanticTag';
-import { consoleSortColumnProps } from '../../components/console/tableKit';
 
 const navigateInConsole = navigateConsoleRoute();
 
@@ -111,10 +109,10 @@ export function connectionConfigProfileUrl(
 export interface ConnectionColumnRendererInputs {
   /** 是否紧凑布局（窄视口精简列内容）。 */
   compactLayout: boolean;
-  /** 当前是否处于结果内查找激活态（决定命中段高亮）。 */
-  searchActive: boolean;
-  /** 已生效的查找关键词（已防抖）。 */
-  searchAppliedKw: string;
+  /** 当前是否处于结果内查找激活态（决定命中段高亮；由 ConsoleTable 接管查找时缺省 false）。 */
+  searchActive?: boolean;
+  /** 已生效的查找关键词（缺省空串）。 */
+  searchAppliedKw?: string;
   /** 快照是否过期（过期时复制动作不可用）。 */
   snapshotExpired: boolean;
   /** 行身份解析（连接名列的主/副标识）。 */
@@ -136,7 +134,7 @@ export interface ConnectionColumnRendererInputs {
 
 /** 列渲染器集合：key 与列定义里的 `key` 一一对应。 */
 export type ConnectionColumnRenderers =
-  Record<string, NonNullable<TableProps<InfrastructureConnectionVO>['columns']>[number]>;
+  Record<string, ConsoleTableColumn<InfrastructureConnectionVO>>;
 
 /** 构建列渲染器集合。纯函数：同一组输入 → 同一组渲染器。 */
 export function buildConnectionColumnRenderers(
@@ -144,8 +142,8 @@ export function buildConnectionColumnRenderers(
 ): ConnectionColumnRenderers {
   const {
     compactLayout,
-    searchActive,
-    searchAppliedKw,
+    searchActive = false,
+    searchAppliedKw = '',
     snapshotExpired,
     resolveRowIdentity,
     keyword,
@@ -162,6 +160,7 @@ export function buildConnectionColumnRenderers(
 
   return {
     provider: {
+      key: 'provider',
       title: '提供商',
       dataIndex: 'providerType',
       render: (value: string | null, record) => (
@@ -176,6 +175,7 @@ export function buildConnectionColumnRenderers(
       ),
     },
     product: {
+      key: 'product',
       title: '产品',
       dataIndex: 'productType',
       // title 兜底：列宽收紧后长品名（Elasticsearch）Tag 截断时仍有原生提示
@@ -189,11 +189,10 @@ export function buildConnectionColumnRenderers(
       ),
     },
     name: {
+      key: 'name',
       title: '连接名',
       dataIndex: 'displayName',
-      // 2026-12-01 合并重复实现：caret/方向/tooltip/sorter 标记由 consoleSortColumnProps
-      // 单源产出（此前五个宿主各抄一份方向序列、提示与可排序标记）。
-      ...consoleSortColumnProps({ kind: 'text', current: null, label: '连接名' }),
+      sortKind: 'text',
       render: (_: string, record) => {
         const identity = resolveRowIdentity(record);
         // Plan2-B3 槽 1 = 连接名+环境。2.0.53：改上下堆叠（水平 flex 里 tag 组与名称
@@ -254,11 +253,10 @@ export function buildConnectionColumnRenderers(
       },
     },
     health: {
+      key: 'health',
       title: '健康',
       dataIndex: 'healthState',
-      // 审计#4：入口挂健康列——「按最近验证排」是健康排查最高频排序诉求，
-      // 后端白名单早有 verifiedAt（服务端排序，与 name 列同机制）
-      ...consoleSortColumnProps({ kind: 'time', current: null, label: '健康' }),
+      sortKind: 'time',
       render: (_: string | null, record) => {
         const row = connectionHealthRowPresentation(record);
         // 健康即沉默（机械守卫）：HEALTHY 行渲染 null——主行零状态元素。
@@ -269,12 +267,13 @@ export function buildConnectionColumnRenderers(
         if (row.quiet) {
           return (
             <div className="connection-health-cell is-quiet" data-tone="quiet">
-              <Tag
+              <SemanticTag
+                tone="neutral"
                 className="connection-health-quiet-tag"
                 title={row.text || '尚未执行只读验证'}
               >
                 {record.reasonCode === 'VERIFICATION_NOT_APPLICABLE' ? '免验证' : '尚未验证'}
-              </Tag>
+              </SemanticTag>
               {record.healthNextAction && record.healthNextActionLabel ? (
                 <PermissionButton
                   className="connection-row-quiet-action"
@@ -324,6 +323,7 @@ export function buildConnectionColumnRenderers(
       },
     },
     credential: {
+      key: 'credential',
       title: '凭据',
       render: (_, record) => {
         const presentation = connectionCredentialPresentation(record);
@@ -342,11 +342,13 @@ export function buildConnectionColumnRenderers(
       },
     },
     architecture: {
+      key: 'architecture',
       title: '架构',
       dataIndex: 'architectureType',
       render: (value) => connectionArchitectureLabel(value),
     },
     instance: {
+      key: 'instance',
       title: '实例坐标',
       dataIndex: 'nacosServerAddress',
       render: (value: string | null, record) => {
@@ -388,6 +390,7 @@ export function buildConnectionColumnRenderers(
       },
     },
     namespace: {
+      key: 'namespace',
       title: 'Namespace',
       dataIndex: 'namespaceId',
       render: (_: string | null, record) => {
@@ -426,6 +429,7 @@ export function buildConnectionColumnRenderers(
       },
     },
     dataId: {
+      key: 'dataId',
       title: 'Data ID',
       dataIndex: 'dataId',
       render: (value: string, record) => {
@@ -458,7 +462,9 @@ export function buildConnectionColumnRenderers(
       },
     },
     actions: {
+      key: 'actions',
       title: '操作',
+      searchable: false,
       render: (_, record) => {
         const preferredFormat = preferredConnectionCopyFormat(record);
         const copyBusy = Boolean(secretActionKeyRef.current);

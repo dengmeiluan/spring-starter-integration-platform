@@ -12,9 +12,15 @@ import io.github.dengmeiluan.infra.dto.InfrastructureStaleRefreshRequest;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
+import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
+import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
+import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
@@ -73,6 +79,9 @@ public class InfrastructureResourceLocatorController {
     /** 2026-11-23：全量重扫单飞位——并发点击只允许一个扫描在跑。 */
     private final AtomicBoolean refreshAllInFlight = new AtomicBoolean(false);
     private final AtomicBoolean refreshStaleInFlight = new AtomicBoolean(false);
+    /** 可选审计记录器与安全上下文（软注入保持既有构造器兼容）。 */
+    private InfrastructureAuditLogger auditLogger;
+    private InfrastructureSecurityContext securityContext;
 
     public InfrastructureResourceLocatorController(
             InfrastructureResourceLocatorService service,
@@ -112,6 +121,16 @@ public class InfrastructureResourceLocatorController {
                     io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView> refreshPolicyView) {
         this(service, auditDigestService, scanScheduler, auditEnrichment,
                 refreshPolicyView == null ? null : refreshPolicyView.getIfAvailable());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogger(InfrastructureAuditLogger auditLogger) {
+        this.auditLogger = auditLogger;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSecurityContext(InfrastructureSecurityContext securityContext) {
+        this.securityContext = securityContext;
     }
 
     @GetMapping("/options")
@@ -225,10 +244,18 @@ public class InfrastructureResourceLocatorController {
         InfrastructureRequestFieldGuard.requireOnly(request, "resourceKey");
         String digest = auditDigestService.digestKeyword(resourceKey);
         auditEnrichment.setResource("action=NOTE_PUT;" + digest + ";status=STARTED");
-        InfrastructureResourceNoteVO result = service.upsertNote(
-                resourceKey, body.getOwnerName(), body.getNote(), accessScope());
-        auditEnrichment.setResource("action=NOTE_PUT;" + digest + ";status=SUCCESS");
-        return noStore(Result.ok(result));
+        try {
+            InfrastructureResourceNoteVO result = service.upsertNote(
+                    resourceKey, body.getOwnerName(), body.getNote(), accessScope());
+            auditEnrichment.setResource("action=NOTE_PUT;" + digest + ";status=SUCCESS");
+            recordAudit("RESOURCE_NOTE_UPSERT", "PUT", "/api/infrastructure/resource-locator/note",
+                    true, null, digest);
+            return noStore(Result.ok(result));
+        } catch (RuntimeException ex) {
+            recordAudit("RESOURCE_NOTE_UPSERT", "PUT", "/api/infrastructure/resource-locator/note",
+                    false, errorCodeOf(ex), digest);
+            throw ex;
+        }
     }
 
     @GetMapping("/catalog-stats")
@@ -321,17 +348,29 @@ public class InfrastructureResourceLocatorController {
         InfrastructureRequestFieldGuard.requireOnly(request);
         Object raw = body == null ? null : body.get("enabled");
         if (!(raw instanceof Boolean)) {
-            throw new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
-                    io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.INVALID_REQUEST);
+            recordAudit("SOURCE_MATCH_ENABLED", "POST",
+                    "/api/infrastructure/resource-locator/sources/" + safeAuditToken(sourceId) + "/match-enabled",
+                    false, "INVALID_REQUEST", "sourceId=" + safeAuditToken(sourceId));
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.INVALID_REQUEST);
         }
         boolean enabled = (Boolean) raw;
         auditEnrichment.setResource("action=SOURCE_MATCH_ENABLED;" + sourceId
                 + ";enabled=" + enabled + ";status=STARTED");
-        java.util.Map<String, Object> result =
-                service.setSourceMatchEnabled(sourceId, enabled, accessScope());
-        auditEnrichment.setResource("action=SOURCE_MATCH_ENABLED;" + sourceId
-                + ";enabled=" + enabled + ";status=SUCCESS");
-        return noStore(Result.ok(result));
+        try {
+            java.util.Map<String, Object> result =
+                    service.setSourceMatchEnabled(sourceId, enabled, accessScope());
+            auditEnrichment.setResource("action=SOURCE_MATCH_ENABLED;" + sourceId
+                    + ";enabled=" + enabled + ";status=SUCCESS");
+            recordAudit("SOURCE_MATCH_ENABLED", "POST",
+                    "/api/infrastructure/resource-locator/sources/" + safeAuditToken(sourceId) + "/match-enabled",
+                    true, null, "sourceId=" + safeAuditToken(sourceId) + ";enabled=" + enabled);
+            return noStore(Result.ok(result));
+        } catch (RuntimeException ex) {
+            recordAudit("SOURCE_MATCH_ENABLED", "POST",
+                    "/api/infrastructure/resource-locator/sources/" + safeAuditToken(sourceId) + "/match-enabled",
+                    false, errorCodeOf(ex), "sourceId=" + safeAuditToken(sourceId) + ";enabled=" + enabled);
+            throw ex;
+        }
     }
 
     /** 策略由 {@link io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView} 统一定义，
@@ -362,7 +401,7 @@ public class InfrastructureResourceLocatorController {
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<InfrastructureTableMetadataVO>> tableMetadata(
             @PathVariable String resourceKey,
-            @RequestParam String structureVariantId,
+            @RequestParam(required = false) String structureVariantId,
             @RequestParam(required = false) String environment,
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request, "structureVariantId", "environment");
@@ -392,13 +431,26 @@ public class InfrastructureResourceLocatorController {
     /** 1.0.5：ES INDEX mapping 定义（懒加载；JSON 原文）。 */
     /** 2026-09-01 单资源刷新：定向重扫该资源所属来源，只 reconcile 该资源一行。 */
     @PostMapping("/{resourceKey}/refresh-single")
-    @PreAuthorize("hasAuthority('infra:resource-locator:refresh')")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
     public ResponseEntity<Result<String>> refreshSingle(
             @PathVariable String resourceKey,
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request);
-        String status = service.refreshSingleResource(resourceKey, accessScope());
-        return noStore(Result.ok(status));
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=REFRESH_SINGLE;" + digest + ";status=STARTED");
+        try {
+            String status = service.refreshSingleResource(resourceKey, accessScope());
+            auditEnrichment.setResource("action=REFRESH_SINGLE;" + digest
+                    + ";result=" + safeAuditToken(status) + ";status=SUCCESS");
+            recordAudit("RESOURCE_REFRESH_SINGLE", "POST",
+                    "/api/infrastructure/resource-locator/refresh-single", true, null,
+                    digest + ";result=" + safeAuditToken(status));
+            return noStore(Result.ok(status));
+        } catch (RuntimeException ex) {
+            recordAudit("RESOURCE_REFRESH_SINGLE", "POST",
+                    "/api/infrastructure/resource-locator/refresh-single", false, errorCodeOf(ex), digest);
+            throw ex;
+        }
     }
 
     @GetMapping("/{resourceKey}/consumer-group-detail")
@@ -424,12 +476,14 @@ public class InfrastructureResourceLocatorController {
     public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanels(
             @PathVariable String resourceKey,
             @RequestParam(required = false) String environment,
+            @RequestParam(required = false, defaultValue = "false") boolean refresh,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request, "environment");
+        InfrastructureRequestFieldGuard.requireOnly(request, "environment", "refresh");
         String digest = auditDigestService.digestKeyword(resourceKey);
         auditEnrichment.setResource("action=DETAIL_PANELS;" + digest + ";status=STARTED");
-        io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO result =
-                service.detailPanels(resourceKey, environment, accessScope());
+        io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO result = refresh
+                ? service.detailPanels(resourceKey, environment, true, accessScope())
+                : service.detailPanels(resourceKey, environment, accessScope());
         int sectionCount = result == null || result.getSections() == null
                 ? 0 : result.getSections().size();
         auditEnrichment.setOutcomeCounts(sectionCount, sectionCount, 0, 0);
@@ -442,12 +496,15 @@ public class InfrastructureResourceLocatorController {
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> indexMapping(
             @PathVariable String resourceKey,
+            @RequestParam(required = false) String environment,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request);
+        InfrastructureRequestFieldGuard.requireOnly(request, "environment");
         String digest = auditDigestService.digestKeyword(resourceKey);
         auditEnrichment.setResource("action=INDEX_MAPPING;" + digest + ";status=STARTED");
         io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO result =
-                service.indexMapping(resourceKey, accessScope());
+                (environment != null && !environment.trim().isEmpty())
+                        ? service.indexMapping(resourceKey, environment.trim(), accessScope())
+                        : service.indexMapping(resourceKey, accessScope());
         auditEnrichment.setResource("action=INDEX_MAPPING;" + digest + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
@@ -501,15 +558,23 @@ public class InfrastructureResourceLocatorController {
                 + ";product=" + request.getProductType().name()
                 + ";types=" + safeEnums(request.getRequestedResourceTypes());
         auditEnrichment.setResource("action=REFRESH;" + scope + ";status=STARTED");
-        InfrastructureResourceRefreshVO result = service.refresh(request, accessScope());
-        int sources = result == null ? 0 : result.getSourceCount();
-        int success = result == null ? 0 : result.getSuccessCount();
-        int failed = result == null ? 0 : result.getFailedCount();
-        auditEnrichment.setOutcomeCounts(sources, success, failed, 0);
-        auditEnrichment.setResource("action=REFRESH;" + scope
-                + ";candidateCount=" + sources + ";successCount=" + success
-                + ";failureCount=" + failed + ";status=SUCCESS");
-        return noStore(Result.ok(result));
+        try {
+            InfrastructureResourceRefreshVO result = service.refresh(request, accessScope());
+            int sources = result == null ? 0 : result.getSourceCount();
+            int success = result == null ? 0 : result.getSuccessCount();
+            int failed = result == null ? 0 : result.getFailedCount();
+            auditEnrichment.setOutcomeCounts(sources, success, failed, 0);
+            auditEnrichment.setResource("action=REFRESH;" + scope
+                    + ";candidateCount=" + sources + ";successCount=" + success
+                    + ";failureCount=" + failed + ";status=SUCCESS");
+            recordAudit("RESOURCE_REFRESH", "POST", "/api/infrastructure/resource-locator/refresh",
+                    true, null, scope + ";sources=" + sources + ";success=" + success + ";failed=" + failed);
+            return noStore(Result.ok(result));
+        } catch (RuntimeException ex) {
+            recordAudit("RESOURCE_REFRESH", "POST", "/api/infrastructure/resource-locator/refresh",
+                    false, errorCodeOf(ex), scope);
+            throw ex;
+        }
     }
 
     /**
@@ -526,6 +591,8 @@ public class InfrastructureResourceLocatorController {
         // 线程设 daemon（进程退出不被重扫拖住），finally 释放位。
         if (!refreshAllInFlight.compareAndSet(false, true)) {
             auditEnrichment.setResource("action=REFRESH_ALL;status=ALREADY_RUNNING");
+            recordAudit("RESOURCE_REFRESH_ALL", "POST", "/api/infrastructure/resource-locator/refresh-all",
+                    false, "REFRESH_ALL_ALREADY_RUNNING", "status=ALREADY_RUNNING");
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Result.<Void>fail(HttpStatus.CONFLICT.value(), "REFRESH_ALL_ALREADY_RUNNING"));
         }
@@ -540,6 +607,10 @@ public class InfrastructureResourceLocatorController {
                 // 调度器内部已记录日志
             } finally {
                 service.invalidateAggregates();
+                if (service instanceof io.github.dengmeiluan.infra.catalog.InfrastructureResourceLocatorServiceImpl) {
+                    ((io.github.dengmeiluan.infra.catalog.InfrastructureResourceLocatorServiceImpl) service)
+                            .refreshDefaultCatalogStatsAsync();
+                }
                 refreshAllInFlight.set(false);
             }
         }, "infrastructure-refresh-all");
@@ -547,6 +618,8 @@ public class InfrastructureResourceLocatorController {
         worker.start();
         auditEnrichment.setOutcomeCounts(1, 1, 0, 0);
         auditEnrichment.setResource("action=REFRESH_ALL;status=SUBMITTED");
+        recordAudit("RESOURCE_REFRESH_ALL", "POST", "/api/infrastructure/resource-locator/refresh-all",
+                true, null, "status=SUBMITTED");
         return noStore(Result.ok(null));
     }
 
@@ -560,8 +633,12 @@ public class InfrastructureResourceLocatorController {
     @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
     public ResponseEntity<Result<InfrastructureStaleRefreshVO>> refreshStale(
             @Valid @RequestBody InfrastructureStaleRefreshRequest request) {
+        String envScope = "environments=" + safeEnvironments(request.getEnvironments())
+                + ";dryRun=" + request.isDryRun();
         if (!refreshStaleInFlight.compareAndSet(false, true)) {
             auditEnrichment.setResource("action=REFRESH_STALE;status=ALREADY_RUNNING");
+            recordAudit("RESOURCE_REFRESH_STALE", "POST", "/api/infrastructure/resource-locator/refresh-stale",
+                    false, "REFRESH_STALE_ALREADY_RUNNING", envScope);
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Result.<InfrastructureStaleRefreshVO>fail(
                             HttpStatus.CONFLICT.value(), "REFRESH_STALE_ALREADY_RUNNING"));
@@ -576,7 +653,14 @@ public class InfrastructureResourceLocatorController {
                     result.getFailed(), 0);
             auditEnrichment.setResource("action=REFRESH_STALE;dryRun=" + result.isDryRun()
                     + ";status=COMPLETED");
+            recordAudit("RESOURCE_REFRESH_STALE", "POST", "/api/infrastructure/resource-locator/refresh-stale",
+                    true, null, envScope + ";selected=" + result.getSelected()
+                            + ";refreshed=" + result.getRefreshed() + ";failed=" + result.getFailed());
             return noStore(Result.ok(result));
+        } catch (RuntimeException ex) {
+            recordAudit("RESOURCE_REFRESH_STALE", "POST", "/api/infrastructure/resource-locator/refresh-stale",
+                    false, errorCodeOf(ex), envScope);
+            throw ex;
         } finally {
             service.invalidateAggregates();
             refreshStaleInFlight.set(false);
@@ -614,7 +698,7 @@ public class InfrastructureResourceLocatorController {
         return false;
     }
 
-    private String safeEnvironments(List<String> environments) {
+    private String safeEnvironments(Collection<String> environments) {
         if (environments == null || environments.isEmpty()) {
             return "ALL";
         }
@@ -659,6 +743,55 @@ public class InfrastructureResourceLocatorController {
             return ResponseEntity.status(304).cacheControl(cache).eTag(etag).build();
         }
         return ResponseEntity.ok().cacheControl(cache).eTag(etag).body(Result.ok(data));
+    }
+
+    private void recordAudit(String action, String method, String url, boolean success,
+                             String errorMsg, String resource) {
+        if (auditLogger == null) {
+            return;
+        }
+        try {
+            InfraUser user = securityContext == null ? null : securityContext.currentUser();
+            String username = user == null ? null : user.getUsername();
+            if (username == null) {
+                Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                if (auth != null) {
+                    username = auth.getName();
+                }
+            }
+            auditLogger.audit(InfraAuditEvent.builder()
+                    .module("infrastructure-resource-locator")
+                    .action(action)
+                    .userId(user == null ? null : user.getId())
+                    .username(username)
+                    .method(method)
+                    .url(url)
+                    .success(success)
+                    .errorMsg(errorMsg)
+                    .resource(resource)
+                    .build());
+        } catch (RuntimeException ignored) {
+            // 审计落盘异常不得阻断业务流程
+        }
+    }
+
+    private static String errorCodeOf(RuntimeException ex) {
+        if (ex instanceof InfrastructureCatalogException) {
+            InfrastructureCatalogErrorCode code = ((InfrastructureCatalogException) ex).getErrorCode();
+            return code == null ? ex.getClass().getSimpleName() : code.name();
+        }
+        return ex.getClass().getSimpleName();
+    }
+
+    private static String safeAuditToken(String raw) {
+        if (raw == null) {
+            return "-";
+        }
+        String sanitized = raw.replaceAll("[\\r\\n\\t;, ]+", "_").trim();
+        if (sanitized.isEmpty()) {
+            return "-";
+        }
+        return sanitized.length() > 64 ? sanitized.substring(0, 64) : sanitized;
     }
 
     private <T> ResponseEntity<Result<T>> noStore(Result<T> body) {

@@ -30,6 +30,7 @@ import { Button, Checkbox, Input, Modal, Select, Space, Tooltip, Typography } fr
 import {
   getConfigContent,
   isConfigNotFound,
+  isMaskedConfigWriteForbidden,
   isProductionPublishForbidden,
   isPublicWriteForbidden,
   isPublishConflict,
@@ -329,9 +330,11 @@ export default function ConfigImportModal({
               ? 'conflict'
               : isPublicWriteForbidden(error)
                 ? 'public-write'
-                : isProductionPublishForbidden(error)
-                  ? 'production'
-                  : 'network';
+                : isMaskedConfigWriteForbidden(error)
+                  ? 'masked'
+                  : isProductionPublishForbidden(error)
+                    ? 'production'
+                    : 'network';
             failureText = importFailureText(kind);
           }
         }

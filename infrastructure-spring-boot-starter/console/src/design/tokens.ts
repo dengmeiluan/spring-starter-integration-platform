@@ -1,190 +1,163 @@
 /**
  * 基础设施控制台设计令牌 —— 唯一来源。
  *
- * <h2>2026-11-23 · 微信级扁平 v3（WeChat Flat）</h2>
- * 这是对「坐标台 / Coordinate Desk」的整体替换，不是再打一层补丁。用户的判据一直很明确：
- * **微信级扁平化页面布局与交互**。坐标台解决了「量级」，但结构仍停在仪表盘：
- * 40px 细体读数、88px 竖向轨道、密集描边控件、把桌面表格硬塞进 390px。
- * v3 把结构换掉：
+ * <h2>2026-12-07 · 精密控制面 v4（Precision Control Plane）</h2>
+ * 彻底告别「微信绿 + 多层补丁（wechat-flat.css / polish.css 叠十层）」的消费级拼装感，
+ * 按专业云基础设施控制面（Linear / Vercel / Datadog Operate 模式）重塑全站设计语言：
  * <ul>
- *   <li>**色板**：微信绿主色（可访问深绿 #0b7a3b）+ 中性灰阶；白纸面 / #f5f5f5 底盘 / #fafafa 下沉带。
- *       微信的「绿」是行动色，不是装饰色：只用于主操作、当前态、选中态。</li>
- *   <li>**字阶**：页面标题 20px、卡片/区块标题 16px、正文 14px、说明 13px、标签 12px、徽标 11px。
- *       读数 30px/600 —— 比坐标台的 40px/300 收敛，不再让数字统治页面。</li>
- *   <li>**形状**：控件与卡片 8px、徽标 4px、抽屉 12px；投影只归浮层。</li>
- *   <li>**密度**：标准行 52px（触屏可点）、紧凑行 40px；控件 40px。</li>
- *   <li>**动效**：160ms 反馈 / 240ms 面板，`cubic-bezier(0.32, 0.72, 0, 1)`（抽屉曲线）。</li>
+ *   <li><b>冷灰石板 + 钴蓝行动色</b>：画布 `#f8fafc`、侧栏 `#f1f5f9`（双层中性面区分导航与内容）、
+ *       纯白工作纸面 `#ffffff` + 1px `#e2e8f0` 精密发丝线；主行动色钴蓝 `#1d4ed8`（对白 6.70:1，
+ *       对淡蓝底 6.02:1）；暗色为深海石板 `#0b0f19` / `#131b2e` + 亮钴蓝 `#60a5fa`。</li>
+ *   <li><b>紧凑可控的操作密度</b>：桌面控件统一 `34px`（窄屏触屏档再升 `40px`），
+ *       表格标准行 `44px`、紧凑行 `36px`，一屏多露有效信息且零拥挤。</li>
+ *   <li><b>排印与数据精度</b>：无衬线系统链路 + JetBrains Mono 等宽；全站数值与时间戳 `tabular-nums`；
+ *       标题微负字距，字阶 7 级全部达标 WCAG AA（≥4.5:1）。</li>
+ *   <li><b>克制敏捷的动效</b>：交互反馈 `150ms cubic-bezier(0.23, 1, 0.32, 1)`，抽屉 `220ms`，
+ *       键盘命令面板零动画直达；全程遵守 `prefers-reduced-motion`。</li>
  * </ul>
- * 取值仍只喂两个消费方：antd ConfigProvider 与生成的 tokens.css。
+ * 取值只喂两个消费方：antd ConfigProvider 与生成的 tokens.css。
  * 改这里之后必须跑 `npm run tokens`。
  */
 
 export type ThemeMode = 'light' | 'dark';
 
 /**
- * 亮色色板。键名沿用 A1 时代的 `--qh-*` 语义名（200+ CSS 引用点零回归），
- * 只替换取值；新增 `link`（微信链接蓝）供正文链接与可点文本使用。
+ * 亮色色板（Precision Slate & Cobalt）。键名保持完整语义集，亮暗双套严格同构。
  */
 const LIGHT_COLORS = {
-  /* 行动绿：微信绿 #07c160 对白仅 2.38:1，不能承载正文/按钮文字；
-     因此文字与主按钮用同色相的深绿 #0b7a3b（对白 5.44:1，对淡绿底 4.91:1）。
-     #07c160 只作为品牌标记/装饰性色块，不参与文字对比度。 */
-  'primary': '#0b7a3b',
-  'brand': '#07c160',
-  'info': '#0b7a3b',
-  'link': '#576b95',
-  /* 左轨：微信式浅灰导航面；纸面纯白；底盘 #f5f5f5。 */
-  'sidebar-bg': '#fafafa',
+  /* 行动钴蓝：#1d4ed8 对白 6.70:1、对 #eff6ff 6.02:1；#2563eb 仅用于品牌图形与图标指示。 */
+  'primary': '#1d4ed8',
+  'brand': '#2563eb',
+  'info': '#1d4ed8',
+  'link': '#1d4ed8',
+  /* 三层冷灰中性面：侧栏 #f1f5f9 / 壳底 #f8fafc / 内容纸面 #ffffff。 */
+  'sidebar-bg': '#f1f5f9',
   'header-bg': '#ffffff',
-  'shell-bg': '#f5f5f5',
+  'shell-bg': '#f8fafc',
   'panel-bg': '#ffffff',
   'table-fixed-bg': '#ffffff',
-  'border': '#ededed',
-  /* 控件边界（非文本 AA ≥3:1）：只用于 input/select/checkbox/按钮等控件，别拿去画发丝线 */
-  'control-border': '#7d838b',
-  'text': '#191919',
-  /* 下沉带：表头、工具槽、分组底——只靠明度差，不靠线。 */
-  'muted-bg': '#fafafa',
-  'row-hover-bg': '#f5f5f5',
-  /* 斑马底：比纸面低 1.5% 明度，仅用于整表渲染的非窗口化列表。 */
-  'row-stripe-bg': '#fcfcfc',
-  'warning': '#9a6200',
-  'warning-bg': '#fff6e5',
-  'warning-border': 'rgba(154, 98, 0, 0.28)',
-  'nav-text': '#5f6368',
-  'nav-text-hover': '#191919',
-  'nav-text-active': '#0b7a3b',
-  'text-secondary': '#5f6368',
-  /* 2026-11-25 对比度审计：#6b7078 在实际面板底（#f0f2f4）实测 4.46 < AA 4.5，
-     压深到 #62676e（对白 5.7:1、对面板底 ≥4.9），13px 说明文字达标。 */
-  'text-tertiary': '#62676e',
-  'border-secondary': '#e0e0e0',
+  'border': '#e2e8f0',
+  /* 控件边界（非文本 AA ≥3:1）：#8896a8 对白 3.04:1，仅用于输入/按钮/选择框等交互控件。 */
+  'control-border': '#8896a8',
+  'text': '#0f172a',
+  /* 下沉带：表头、工具槽、读数底（与壳底 #f8fafc 与纸面 #ffffff 两两可分）。 */
+  'muted-bg': '#f1f5f9',
+  'row-hover-bg': '#f1f5f9',
+  'row-stripe-bg': '#fafcff',
+  /* 语义色（全不透明淡底，亮色对比度全部 ≥4.8:1，色盲 ΔE 区分清晰）。 */
+  'warning': '#9a4e00',
+  'warning-bg': '#fff8eb',
+  'warning-border': 'rgba(154, 78, 0, 0.28)',
+  'nav-text': '#475569',
+  'nav-text-hover': '#0f172a',
+  'nav-text-active': '#1d4ed8',
+  'text-secondary': '#475569',
+  'text-tertiary': '#596779',
+  'border-secondary': '#cbd5e1',
   'card-bg': '#ffffff',
-  'card-bg-hover': '#f7f7f7',
+  'card-bg-hover': '#f8fafc',
   'bg-container': '#ffffff',
-  'fill': 'rgba(25, 25, 25, 0.045)',
-  'fill-secondary': 'rgba(25, 25, 25, 0.075)',
-  'fill-quaternary': 'rgba(25, 25, 25, 0.025)',
-  'bg-code': '#f7f7f7',
-  'primary-bg': '#e8f7ee',
-  /* 语义淡底必须不透明，且与文字 ≥4.5:1（实测：success 4.91 / error 4.86 /
-     warning 4.93 / primary 4.91）。 */
-  'success-bg': '#e8f7ee',
-  'error-bg': '#fdecea',
-  'code-type': '#0b7a3b',
-  /* 2026-11-25 对比度审计：配置对比抽屉里数值落在琥珀高亮底上实测 4.23 < AA，
-     压深到 #7a4d00（白底 6.9:1、琥珀底 ≥5.2）。只动代码/对比值，不动 warning 语义色。 */
-  'code-string': '#7a4d00',
-  /* 2026-11-25 色盲审计（WCAG 1.4.1）：原 success/error 在 deutan 下 ΔE 仅 3.5——
-     红绿不分的人看不出「成功/失败」两种状态（虽然都有文字标签，但概览色块只剩一片同色）。
-     改青绿 #0a6e60（对白 6.15）与深红 #9c2b3f（对白 7.42），ΔE 提到 9.9，色相未跨语义。 */
-  'success': '#0a6e60',
-  /* 2026-11-25 对比度审计：#c0392b 在 10% 红底芯片上实测 4.32 < AA 4.5，
-     压深到 #a93226（红底芯片 ≥5.5、白底 ≥6.4）。 */
-  'error': '#9c2b3f',
-  /* 命中块：琥珀饱和底 + 深墨字（8.55:1），与 MarkText 同族。 */
-  'mark-bg': '#f6dfa5',
-  'mark-text': '#191919',
-  /* 分类色三族：身份色，不参与状态语义。 */
-  'cyan': '#0f6177',
-  'cyan-bg': '#e8f2f6',
-  'violet': '#5c3da6',
-  'violet-bg': '#eeeaf8',
-  'purple': '#8f2d72',
-  'purple-bg': '#f8edf4',
-  /* 类型色卡：string / number / datetime / boolean，同类型跨页恒同色。 */
-  'type-string': '#7a4d00',
-  'type-string-bg': '#fff6e5',
-  'type-number': '#0f6177',
-  'type-number-bg': '#e8f2f6',
-  'type-datetime': '#5c3da6',
-  'type-datetime-bg': '#eeeaf8',
-  'type-boolean': '#8f2d72',
-  'type-boolean-bg': '#f8edf4',
+  'fill': 'rgba(15, 23, 42, 0.04)',
+  'fill-secondary': 'rgba(15, 23, 42, 0.075)',
+  'fill-quaternary': 'rgba(15, 23, 42, 0.024)',
+  'bg-code': '#f1f5f9',
+  'primary-bg': '#eff6ff',
+  'success-bg': '#ecfdf5',
+  'error-bg': '#fff1f2',
+  'code-type': '#1d4ed8',
+  'code-string': '#854d0e',
+  'success': '#0f766e',
+  'error': '#be185d',
+  'mark-bg': '#fde68a',
+  'mark-text': '#0f172a',
+  /* 分类色三族：产品族/资源类型身份色，与状态语义正交。 */
+  'cyan': '#0e647c',
+  'cyan-bg': '#ecfeff',
+  'violet': '#5b21b6',
+  'violet-bg': '#f5f3ff',
+  'purple': '#86198f',
+  'purple-bg': '#fdf4ff',
+  /* 类型色卡：string / number / datetime / boolean。 */
+  'type-string': '#854d0e',
+  'type-string-bg': '#fff8eb',
+  'type-number': '#0e647c',
+  'type-number-bg': '#ecfeff',
+  'type-datetime': '#5b21b6',
+  'type-datetime-bg': '#f5f3ff',
+  'type-boolean': '#86198f',
+  'type-boolean-bg': '#fdf4ff',
 } as const;
 
 export type ColorTokenName = keyof typeof LIGHT_COLORS;
 export type ColorPalette = Record<ColorTokenName, string>;
 
 /**
- * 暗色色板：微信深色模式（#111 底盘 / #191919 纸面），绿色提亮到 #4cd07d 以满足对比度。
- * 类型标注为 ColorPalette：键集由类型系统保证与亮色同构。
+ * 暗色色板（Obsidian Slate & Cobalt）：深海石板分层，零死黑，所有文字/标签 ≥4.5:1。
  */
 const DARK_COLORS: ColorPalette = {
-  'primary': '#4cd07d',
-  'brand': '#07c160',
-  'info': '#4cd07d',
-  'link': '#8fa8dd',
-  'sidebar-bg': '#161616',
-  'header-bg': '#191919',
-  'shell-bg': '#111111',
-  'panel-bg': '#191919',
-  'table-fixed-bg': '#191919',
-  'border': '#2c2c2c',
-  'control-border': 'rgba(255, 255, 255, 0.42)',
-  'text': '#ededed',
-  'muted-bg': '#222222',
-  'row-hover-bg': '#232323',
-  'row-stripe-bg': '#1d1d1d',
-  'warning': '#e0a040',
-  'warning-bg': 'rgba(224, 160, 64, 0.14)',
-  'warning-border': 'rgba(224, 160, 64, 0.5)',
-  'nav-text': '#a8a8a8',
-  'nav-text-hover': '#ededed',
-  'nav-text-active': '#4cd07d',
-  'text-secondary': '#b7b7b7',
-  /* 2026-11-25 对比度审计：#949494 在 #191919 实测 5.87、但在 #222 卡片/半透明白
-     叠加层上跌到 4.14 < AA；提到 #a8a8a8（暗卡片 ≥5.2）。 */
-  'text-tertiary': '#a8a8a8',
-  'border-secondary': '#383838',
-  'card-bg': '#191919',
-  'card-bg-hover': '#232323',
-  'bg-container': '#191919',
-  'fill': 'rgba(237, 237, 237, 0.05)',
-  'fill-secondary': 'rgba(237, 237, 237, 0.08)',
-  'fill-quaternary': 'rgba(237, 237, 237, 0.035)',
-  'bg-code': '#222222',
-  'primary-bg': 'rgba(76, 208, 125, 0.15)',
-  'success-bg': 'rgba(76, 208, 125, 0.15)',
-  'error-bg': 'rgba(242, 109, 109, 0.15)',
-  'code-type': '#7ee2a8',
-  'code-string': '#e0a040',
-  /* 2026-11-25 色盲审计：暗色原 success(#4cd07d)/error(#f78a8a) 在 deutan 下 ΔE 仅 5.0。
-     改青绿 #3fd6c0 与暖红 #ff7a7a，三对语义色在 protan/deutan 下均 ≥16.8；
-     对 #191919 对比度 9.70 / 7.76 / 6.96，仍远高于 AA。 */
-  'success': '#3fd6c0',
-  /* 2026-11-25 对比度审计：#f26d6d 在 15% 红底标签上实测 4.37 < AA，提亮到
-     #f78a8a（红底标签 ≥6.0、暗底 ≥8.4），色相与语义不变。 */
-  'error': '#ff7a7a',
-  'mark-bg': '#d9a949',
-  'mark-text': '#191919',
-  'cyan': '#7fd0e6',
-  'cyan-bg': 'rgba(98, 195, 221, 0.14)',
-  'violet': '#c3b8ff',
-  'violet-bg': 'rgba(169, 155, 239, 0.14)',
-  'purple': '#f0a6d6',
-  'purple-bg': 'rgba(221, 133, 192, 0.14)',
-  'type-string': '#e0a040',
-  'type-string-bg': 'rgba(224, 160, 64, 0.14)',
-  'type-number': '#7fd0e6',
-  'type-number-bg': 'rgba(98, 195, 221, 0.14)',
-  'type-datetime': '#c3b8ff',
-  'type-datetime-bg': 'rgba(169, 155, 239, 0.14)',
-  'type-boolean': '#f0a6d6',
-  'type-boolean-bg': 'rgba(221, 133, 192, 0.14)',
+  'primary': '#60a5fa',
+  'brand': '#3b82f6',
+  'info': '#60a5fa',
+  'link': '#93c5fd',
+  'sidebar-bg': '#0f1524',
+  'header-bg': '#131b2e',
+  'shell-bg': '#0b0f19',
+  'panel-bg': '#131b2e',
+  'table-fixed-bg': '#131b2e',
+  'border': '#243049',
+  'control-border': 'rgba(148, 163, 184, 0.45)',
+  'text': '#f1f5f9',
+  'muted-bg': '#1a2438',
+  'row-hover-bg': '#1e2a42',
+  'row-stripe-bg': '#161f33',
+  'warning': '#fbbf24',
+  'warning-bg': 'rgba(251, 191, 36, 0.14)',
+  'warning-border': 'rgba(251, 191, 36, 0.45)',
+  'nav-text': '#94a3b8',
+  'nav-text-hover': '#f1f5f9',
+  'nav-text-active': '#60a5fa',
+  'text-secondary': '#cbd5e1',
+  'text-tertiary': '#94a3b8',
+  'border-secondary': '#334155',
+  'card-bg': '#131b2e',
+  'card-bg-hover': '#1a2438',
+  'bg-container': '#131b2e',
+  'fill': 'rgba(241, 245, 249, 0.05)',
+  'fill-secondary': 'rgba(241, 245, 249, 0.09)',
+  'fill-quaternary': 'rgba(241, 245, 249, 0.03)',
+  'bg-code': '#1a2438',
+  'primary-bg': 'rgba(59, 130, 246, 0.16)',
+  'success-bg': 'rgba(52, 211, 153, 0.14)',
+  'error-bg': 'rgba(251, 113, 133, 0.15)',
+  'code-type': '#93c5fd',
+  'code-string': '#fbbf24',
+  'success': '#34d399',
+  'error': '#fb7185',
+  'mark-bg': '#f59e0b',
+  'mark-text': '#0f172a',
+  'cyan': '#67e8f9',
+  'cyan-bg': 'rgba(103, 232, 249, 0.14)',
+  'violet': '#c4b5fd',
+  'violet-bg': 'rgba(196, 181, 253, 0.14)',
+  'purple': '#f0abfc',
+  'purple-bg': 'rgba(240, 171, 252, 0.14)',
+  'type-string': '#fbbf24',
+  'type-string-bg': 'rgba(251, 191, 36, 0.14)',
+  'type-number': '#67e8f9',
+  'type-number-bg': 'rgba(103, 232, 249, 0.14)',
+  'type-datetime': '#c4b5fd',
+  'type-datetime-bg': 'rgba(196, 181, 253, 0.14)',
+  'type-boolean': '#f0abfc',
+  'type-boolean-bg': 'rgba(240, 171, 252, 0.14)',
 };
 
 /**
- * 字阶 7 级 · 微信扁平 v3。
- *
- * <p>`hero` 30px/600 只用于独立读数带（资源/配置/mcp 的少量大数）；页头 KPI 在
- * wechat-flat.css 里改用 `strong`，避免「一排大数字」的仪表盘感。
- * 正文 14px / 说明 13px / 标签 12px / 徽标 11px 与移动端微信正文节奏一致。
+ * 字阶 7 级 · 精密控制面 v4（1.125–1.2 紧密比例，桌面高信息密度）。
  */
 export const INFRA_TYPE_SCALE = {
-  hero: { size: '30px', weight: '600', transform: null },
-  display: { size: '20px', weight: '600', transform: null },
-  strong: { size: '16px', weight: '600', transform: null },
+  hero: { size: '28px', weight: '600', transform: null },
+  display: { size: '18px', weight: '600', transform: null },
+  strong: { size: '15px', weight: '600', transform: null },
   body: { size: '14px', weight: '400', transform: null },
   muted: { size: '13px', weight: '400', transform: null },
   group: { size: '12px', weight: '500', transform: null },
@@ -199,25 +172,23 @@ export const INFRA_SPACE_SCALE = [
 ] as const;
 
 /**
- * 动效 3 种：反馈 160ms / 面板 240ms / 异常高亮。微信式交互「即时、短、可中断」。
+ * 动效 3 种：Emil 强 ease-out（cubic-bezier(0.23, 1, 0.32, 1)），短促跟手、可中断。
  */
 export const INFRA_MOTION = {
-  feedback: { durationMs: 160, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: 'hover/focus/press 反馈' },
-  panel: { durationMs: 240, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: '抽屉、面板、底部弹层进出' },
-  highlight: { durationMs: null, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: '异常状态出现时一次性极轻微 highlight' },
+  feedback: { durationMs: 150, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', usage: 'hover/focus/press 反馈' },
+  panel: { durationMs: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', usage: '抽屉与弹层进出' },
+  highlight: { durationMs: null, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', usage: '异常/命中一次性高亮' },
 } as const;
 
 export type MotionName = keyof typeof INFRA_MOTION;
 
-/** 密度双档：标准 52px（触屏一屏 ~10 行）/ 紧凑 40px（一屏 ~15 行）。 */
+/** 密度双档：标准 44px（桌面一屏更多有效行）/ 紧凑 36px（抽屉子表与密集审计）。 */
 export const INFRA_DENSITY = {
-  standard: '52px',
-  compact: '40px',
+  standard: '44px',
+  compact: '36px',
 } as const;
 
-/**
- * 圆角 6 档：none / sm(几何件 2px) / md(徽标 4px) / lg(控件与卡片 8px) / pill / circle。
- */
+/** 圆角 6 档：克制的工程几何圆角。 */
 export const INFRA_RADIUS_SCALE = {
   none: '0',
   sm: '2px',
@@ -228,21 +199,18 @@ export const INFRA_RADIUS_SCALE = {
 } as const;
 export type RadiusTokenName = keyof typeof INFRA_RADIUS_SCALE;
 
-/** 投影只归浮层：none / overlay / drawer。 */
+/** 投影只归浮层（带清晰偏移与柔和扩散，杜绝零偏移光晕）。 */
 export const INFRA_SHADOW_SCALE = {
   none: 'none',
-  overlay: '0 8px 24px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06)',
-  drawer: '0 3px 12px rgba(0, 0, 0, 0.10)',
+  overlay: '0 10px 28px -4px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06)',
+  drawer: '-8px 0 28px -4px rgba(15, 23, 42, 0.12), -1px 0 4px rgba(15, 23, 42, 0.05)',
 } as const;
 export type ShadowTokenName = keyof typeof INFRA_SHADOW_SCALE;
 
-export const INFRA_FONT_MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace';
+export const INFRA_FONT_MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace';
 
-/**
- * 正文族：微信在 macOS 用 PingFang SC、Windows 用微软雅黑；不引 webfont，
- * 产物随 starter 内网分发，只能靠系统字体链。
- */
-export const INFRA_FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif';
+/** 字体链：Inter 优先，无缝衔接中文系统高分字体。 */
+export const INFRA_FONT_SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif';
 
 export interface DesignTokens {
   readonly colors: Record<ThemeMode, ColorPalette>;
@@ -268,10 +236,6 @@ export const INFRA_DESIGN_TOKENS: DesignTokens = {
   fontSans: INFRA_FONT_SANS,
 };
 
-/**
- * `--qh-*` 兼容别名：24+ 个语义名 1:1 映射到 `--infra-*`，另加 `--qh-mono`。
- * 新令牌一律直接用 `--infra-*`，不要再往这里加。
- */
 export const QH_COMPAT_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ...(Object.keys(LIGHT_COLORS) as ColorTokenName[]).map(
     (name) => [`--qh-${name}`, `--infra-${name}`] as const,
@@ -280,33 +244,34 @@ export const QH_COMPAT_ALIASES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
- * antd 组件级令牌：控件 40px 高、8px 圆角、零投影。
- * `components` 必须与 `token` 平级（antd 会静默忽略塞进 token 里的 components）。
+ * antd 组件级令牌：桌面统一 34px 精密控件高、6–8px 圆角、零多余投影。
  */
 const COMPONENT_TOKENS = (radiusLg: number) => ({
   Button: {
-    controlHeight: 40,
+    controlHeight: 34,
+    controlHeightSM: 26,
     borderRadius: radiusLg,
+    borderRadiusSM: 6,
     fontWeight: 500,
     primaryShadow: 'none',
     defaultShadow: 'none',
     dangerShadow: 'none',
   },
-  Input: { controlHeight: 40, borderRadius: radiusLg },
-  Select: { controlHeight: 40, borderRadius: radiusLg },
+  Input: { controlHeight: 34, controlHeightSM: 26, borderRadius: radiusLg, borderRadiusSM: 6 },
+  Select: { controlHeight: 34, controlHeightSM: 26, borderRadius: radiusLg, borderRadiusSM: 6 },
   Table: {
     headerBg: 'transparent',
     headerSplitColor: 'transparent',
     borderColor: 'transparent',
     rowHoverBg: 'transparent',
-    headerBorderRadius: radiusLg,
+    headerBorderRadius: 0,
   },
   Tag: { borderRadiusSM: 4, defaultBg: 'transparent' },
-  Drawer: { paddingLG: 24 },
-  Tooltip: { borderRadius: 8 },
+  Drawer: { paddingLG: 20 },
+  Tooltip: { borderRadius: 6 },
   Dropdown: { borderRadiusLG: radiusLg },
   Segmented: { borderRadius: radiusLg, itemSelectedBg: '#ffffff' },
-  Modal: { borderRadiusLG: 12 },
+  Modal: { borderRadiusLG: 10 },
 });
 
 const ANTD_RADIUS_LG = 8;
@@ -337,20 +302,10 @@ export const buildAntdToken = (
   colorWarning: palette.warning,
   colorError: palette.error,
   colorInfo: palette.info,
-  /* 非文本对比度（2026-11-25「所有元素都是范围内」）：控件边界是承载「这里有输入」
-     的信息性非文本元素，WCAG 1.4.11 要 ≥3:1。亮色 #ededed 对白仅 1.07、
-     暗色 0.16 白对 #191919 仅 1.35——控件会「看不出边界」。这里给足 3:1 的边界色，
-     装饰性发丝线（分隔线/卡片描边）不受影响：它们用 --qh-border 系独立令牌。 */
   colorBorder: palette['control-border'],
-  colorBorderSecondary: mode === 'dark'
-    ? 'rgba(255, 255, 255, 0.26)'
-    : '#c4c8cd',
-  colorTextPlaceholder: mode === 'dark'
-    ? 'rgba(255, 255, 255, 0.60)' /* 对 #191919 ≈ 7.6:1 */
-    : '#767b83', /* 对白 5.3:1 */
-  colorTextDisabled: mode === 'dark'
-    ? 'rgba(255, 255, 255, 0.42)' /* 禁用也要读得出「是什么」：≈4.6:1 */
-    : '#6b7078', /* 对白 5.7:1 */
+  colorBorderSecondary: mode === 'dark' ? '#334155' : '#cbd5e1',
+  colorTextPlaceholder: mode === 'dark' ? 'rgba(203, 213, 225, 0.58)' : '#64748b',
+  colorTextDisabled: mode === 'dark' ? 'rgba(203, 213, 225, 0.45)' : '#64748b',
   components: COMPONENT_TOKENS(ANTD_RADIUS_LG),
 });
 
@@ -373,7 +328,7 @@ export const INFRA_ANTD_TOKEN_TOKEN: Record<string, string | number> = {
   fontFamily: INFRA_FONT_SANS,
   fontSize: 14,
   borderRadius: 8,
-  controlHeight: 40,
+  controlHeight: 34,
 };
 export const INFRA_ANTD_COMPONENTS = ANTD_LIGHT.components;
 export const INFRA_ANTD_TOKEN_DARK = buildAntdToken(INFRA_DESIGN_TOKENS.colors.dark, 'dark');
@@ -389,9 +344,6 @@ const colorBlock = (palette: ColorPalette): string[] =>
     declare(`--infra-${name}`, palette[name]),
   );
 
-/**
- * 生成 `src/design/tokens.css` 全文。参数化便于测试证明「改一处、两处同变」。
- */
 export const renderDesignTokenCss = (tokens: DesignTokens = INFRA_DESIGN_TOKENS): string => {
   const lines: string[] = [GENERATED_HEADER, '', ':root {', '  /* 色板 · 亮 */'];
   lines.push(...colorBlock(tokens.colors.light));

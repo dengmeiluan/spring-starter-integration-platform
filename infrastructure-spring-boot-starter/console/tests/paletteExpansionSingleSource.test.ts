@@ -91,13 +91,11 @@ test('常量与出口按钮只在 PaletteExpandButton（单一实现）', () => 
 });
 
 test('两处面板只接线共享出口', () => {
-  const consumers = {
-    'components/PageQuickPalette.tsx': /testId="page-quick-palette-expand"/,
-    'pages/ConfigCenterPage.tsx': /testId="cc-palette-expand"/,
-  };
-  for (const [rel, testIdRe] of Object.entries(consumers)) {
-    const code = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
-    assert.match(code, /<PaletteExpandButton/, `${rel} 没有接线共享展开出口`);
-    assert.match(code, testIdRe, `${rel} 缺少场地 testId`);
-  }
+  const paletteCode = stripComments(fs.readFileSync(path.join(SRC, 'components/CommandPalette.tsx'), 'utf8'));
+  assert.match(paletteCode, /<PaletteExpandButton/, 'components/CommandPalette.tsx 没有接线共享展开出口');
+  assert.match(paletteCode, /expandTestId = 'page-quick-palette-expand'/, 'QuickCommandPalette 缺少默认展开钮 testId');
+  assert.match(paletteCode, /testId=\{expandTestId\}/, 'QuickCommandPalette 未透传 expandTestId');
+
+  const ccCode = stripComments(fs.readFileSync(path.join(SRC, 'pages/ConfigCenterPage.tsx'), 'utf8'));
+  assert.match(ccCode, /<QuickCommandPalette[\s\S]{0,400}?expandTestId="cc-palette-expand"/, 'pages/ConfigCenterPage.tsx 未经 QuickCommandPalette 接线共享展开出口与场地 testId');
 });

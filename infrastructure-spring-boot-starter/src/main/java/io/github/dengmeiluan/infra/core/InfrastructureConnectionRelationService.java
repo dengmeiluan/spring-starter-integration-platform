@@ -95,9 +95,16 @@ public class InfrastructureConnectionRelationService {
             org.springframework.beans.factory.ObjectProvider<InfrastructureConnectionSnapshotCache>
                     snapshotCache) {
         this(snapshotMapper, securityContext, runtime,
-                snapshotCache == null ? null
-                        : (java.util.function.Predicate<String>)
-                                snapshotCache.getIfAvailable()::containsConnection);
+                toKnownConnectionPredicate(snapshotCache));
+    }
+
+    private static java.util.function.Predicate<String> toKnownConnectionPredicate(
+            org.springframework.beans.factory.ObjectProvider<InfrastructureConnectionSnapshotCache> snapshotCache) {
+        if (snapshotCache == null) {
+            return null;
+        }
+        InfrastructureConnectionSnapshotCache cache = snapshotCache.getIfAvailable();
+        return cache == null ? null : cache::containsConnection;
     }
 
     /** 测试注入口（包内）：不依赖 Spring 也能演练「L1 里有、记录行里没有」。 */
@@ -157,6 +164,59 @@ public class InfrastructureConnectionRelationService {
         } catch (RuntimeException ex) {
             // P2-7 判例：message 可能呈凭据形态（MySQL 拒绝形态等），过 mask 再进日志。
             log.warn("[Infrastructure] 连接→资源反查降级 null connectionId={} ex={}: {}",
+                    connectionId, ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            return null;
+        }
+    }
+
+    /**
+     * 有界分页反查：SQL 端直接下推 {@code LIMIT (bounded + 1)}，仅在发生截断时追加快速
+     * {@code COUNT(DISTINCT resource_key)} 拿精确总数，避免 4 万行连接把全量对象物化进内存。
+     */
+    public io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO relatedResourcesPage(
+            String connectionId, int limit) {
+        return relatedResourcesPage(connectionId, limit, callerMaySeeResourceDetails());
+    }
+
+    public io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO relatedResourcesPage(
+            String connectionId, int limit, boolean allowResourceDetails) {
+        requirePublishedConnection(connectionId);
+        if (!allowResourceDetails) {
+            return null;
+        }
+        int bounded = Math.min(Math.max(limit, 1), 500);
+        int sqlLimit = bounded + 1;
+        String origin = runtime.origin().name();
+        try {
+            List<InfrastructureConnectionResourceLocationProjection> rows =
+                    snapshotMapper.selectResourceLocationsByConnectionIdLimited(
+                            origin, connectionId, sqlLimit);
+            if (rows == null) {
+                return null;
+            }
+            List<InfrastructureConnectionRelatedResourceVO> aggregated = aggregateByResourceKey(rows);
+            boolean hitRowCap = rows.size() >= sqlLimit;
+            boolean truncated = hitRowCap || aggregated.size() > bounded;
+            List<InfrastructureConnectionRelatedResourceVO> page = aggregated.size() > bounded
+                    ? new ArrayList<InfrastructureConnectionRelatedResourceVO>(aggregated.subList(0, bounded))
+                    : aggregated;
+            int total = aggregated.size();
+            if (truncated) {
+                try {
+                    long exactCount = snapshotMapper.countDistinctResourcesByConnectionId(origin, connectionId);
+                    if (exactCount >= page.size()) {
+                        total = exactCount > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) exactCount;
+                    }
+                } catch (RuntimeException countEx) {
+                    log.warn("[Infrastructure] 连接→资源精确计数降级 connectionId={} ex={}",
+                            connectionId, countEx.getClass().getSimpleName());
+                }
+            }
+            return new io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO(
+                    total, truncated, page);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 连接→资源有界反查降级 null connectionId={} ex={}: {}",
                     connectionId, ex.getClass().getName(),
                     InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             return null;

@@ -24,6 +24,10 @@ browser-verify/
 ### 取证脚本本身（console/scripts/capture-design-review.mjs）必须入库 ###
 .design-review/
 */.design-review/
+.design-review-quick/
+*/.design-review-quick/
+.tmp-backup/
+*/.tmp-backup/
 
 ### IDE ###
 .idea/

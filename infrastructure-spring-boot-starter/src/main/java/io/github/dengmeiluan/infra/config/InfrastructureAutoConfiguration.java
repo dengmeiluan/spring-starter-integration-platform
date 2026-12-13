@@ -45,7 +45,11 @@ import org.springframework.data.redis.core.RedisTemplate;
 @EnableConfigurationProperties({InfrastructureProperties.class,
         io.github.dengmeiluan.infra.export.ProductionExportProperties.class})
 @ComponentScan("io.github.dengmeiluan.infra")
-@Import({InfrastructureMyBatisConfig.class, InfrastructureSchemaConfig.class})
+@Import({
+        InfrastructureMyBatisConfig.class,
+        InfrastructureSchemaConfig.class,
+        io.github.dengmeiluan.infra.audit.InfrastructureSecurityAuditAutoConfiguration.class
+})
 public class InfrastructureAutoConfiguration {
 
     private static final Logger log =
@@ -134,6 +138,52 @@ public class InfrastructureAutoConfiguration {
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         return new io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService(
                 guard, cache, objectMapper);
+    }
+
+    /** 实时状态 SSE 广播中心（有界订阅者 + 20s 心跳保活 + 异步非阻塞扇出）。 */
+    @Bean("infrastructureCancelContextFilter")
+    @ConditionalOnMissingBean(name = "infrastructureCancelContextFilter")
+    public org.springframework.boot.web.servlet.FilterRegistrationBean<
+            io.github.dengmeiluan.infra.web.InfrastructureCancelContextFilter>
+    infrastructureCancelContextFilter() {
+        org.springframework.boot.web.servlet.FilterRegistrationBean<
+                io.github.dengmeiluan.infra.web.InfrastructureCancelContextFilter> registration =
+                new org.springframework.boot.web.servlet.FilterRegistrationBean<
+                        io.github.dengmeiluan.infra.web.InfrastructureCancelContextFilter>();
+        registration.setFilter(new io.github.dengmeiluan.infra.web.InfrastructureCancelContextFilter());
+        registration.addUrlPatterns("/api/infrastructure/*");
+        registration.setOrder(
+                org.springframework.boot.autoconfigure.security.SecurityProperties.DEFAULT_FILTER_ORDER - 5);
+        return registration;
+    }
+
+    /** 实时状态 SSE 广播中心（有界订阅者 + 20s 心跳保活 + 异步非阻塞扇出）。 */
+    @Bean("infrastructureStatusSseHub")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub infrastructureStatusSseHub(
+            org.springframework.beans.factory.ObjectProvider<com.fasterxml.jackson.databind.ObjectMapper>
+                    objectMapperProvider) {
+        return new io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub(
+                objectMapperProvider == null ? null : objectMapperProvider.getIfAvailable());
+    }
+
+    /** 实时状态 SSE 端点（/api/infrastructure/events/stream，首帧零 DB 热快照）。 */
+    @Bean("infrastructureStatusSseController")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseController
+    infrastructureStatusSseController(
+            io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub sseHub,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.InfrastructureConnectionSnapshotCache> snapshotCacheProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.catalog.InfrastructureResourceLocatorServiceImpl> locatorProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler> scanSchedulerProvider) {
+        return new io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseController(
+                sseHub,
+                snapshotCacheProvider == null ? null : snapshotCacheProvider.getIfAvailable(),
+                locatorProvider == null ? null : locatorProvider.getIfAvailable(),
+                scanSchedulerProvider == null ? null : scanSchedulerProvider.getIfAvailable());
     }
 
     /**

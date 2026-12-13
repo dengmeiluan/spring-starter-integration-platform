@@ -146,6 +146,8 @@ public final class McpProductionGuardTests {
             List<String> production = Arrays.asList(
                     // 带数字序号的生产命名（仓内真实测试数据里出现过 prod1 / prd2-config / production01）
                     "prod1", "prd2-config", "production01",
+                    // 带测试词元混写数字生产词元：数字生产词元必须先于 TEST_TOKENS 否决
+                    "qa-prod1", "test-production2", "dev_prd2", "uat-pro1",
                     // 常见但历史上完全不在黑名单里的名字
                     "staging", "gray", "live", "online",
                     // 完全未知的名字也必须拦
@@ -153,9 +155,12 @@ public final class McpProductionGuardTests {
             );
             for (String environment : production) {
                 assertThat(McpProductionGuard.isProduction(environment))
-                        .as("「%s」不在测试白名单里，必须按生产拦下（fail-closed）", environment)
+                        .as("「%s」不在测试白名单里或含生产词元，必须按生产拦下（fail-closed）", environment)
                         .isTrue();
             }
+            // 普通英文词 + 测试词元不得误伤
+            assertThat(McpProductionGuard.isProduction("product-qa")).isFalse();
+            assertThat(McpProductionGuard.isProduction("profile-dev")).isFalse();
         }
 
         /**

@@ -1,0 +1,904 @@
+/* ============================================================================
+ * 全站唯一数据表格样式层 · 精密控制面 v4（2026-12-07）
+ *
+ * 唯一入口：所有数据表均由 src/components/table/ConsoleTable.tsx 渲染并挂载
+ * `.console-table[data-console-table]`。其余切片不再声明 `.ant-table*` 覆写，
+ * 根治过去 8 个 CSS 文件 11 处表头/行底规则互掐的特异性战争。
+ * ============================================================================ */
+
+.console-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--infra-panel-bg);
+  border: 1px solid var(--infra-border);
+  border-radius: var(--infra-radius-lg);
+  --console-find-hit-bg: color-mix(in srgb, var(--qh-primary) 9%, var(--infra-panel-bg));
+  --console-find-hit-current-bg: color-mix(in srgb, var(--qh-primary) 18%, var(--infra-panel-bg));
+}
+
+.console-table--compact {
+  border-radius: var(--infra-radius-lg);
+}
+
+.console-table-load-error {
+  margin: var(--infra-space-2) var(--infra-space-3) 0;
+}
+
+/* ── 全高列表区收缩滚动链（连接/实例/资源/接入链路等主列表页共用） ── */
+.infra-list-region > .console-table,
+.infra-list-region .ant-table-wrapper,
+.infra-list-region .ant-spin,
+.infra-list-region .ant-spin-nested-loading,
+.infra-list-region .ant-spin-container,
+.infra-list-region .ant-table,
+.infra-list-region .ant-table-container,
+.connection-table-region > .console-table,
+.connection-table-region .ant-table-wrapper,
+.connection-table-region .ant-spin,
+.connection-table-region .ant-spin-nested-loading,
+.connection-table-region .ant-spin-container,
+.connection-table-region .ant-table,
+.connection-table-region .ant-table-container,
+.connection-instances-panel > .console-table,
+.connection-instances-panel .ant-table-wrapper,
+.connection-instances-panel .ant-spin,
+.connection-instances-panel .ant-spin-nested-loading,
+.connection-instances-panel .ant-spin-container,
+.connection-instances-panel .ant-table,
+.connection-instances-panel .ant-table-container,
+.infra-resource-table-wrap > .console-table,
+.infra-resource-table-wrap .ant-table-wrapper,
+.infra-resource-table-wrap .ant-spin,
+.infra-resource-table-wrap .ant-spin-nested-loading,
+.infra-resource-table-wrap .ant-spin-container,
+.infra-resource-table-wrap .ant-table,
+.infra-resource-table-wrap .ant-table-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.infra-list-region .ant-table-content,
+.connection-table-region .ant-table-content,
+.connection-instances-panel .ant-table-content,
+.infra-resource-table-wrap .ant-table-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overflow-y: auto !important;
+}
+
+.infra-list-region .ant-table-content > table, .connection-table-region .ant-table-content > table, .infra-resource-table-wrap .ant-table-content > table, .console-table--custom-widths .ant-table-content > table, .console-table--custom-widths .ant-table-header > table, .console-table--custom-widths .ant-table-body > table, .console-table.is-col-resizing .ant-table-content > table, .console-table.is-col-resizing .ant-table-header > table, .console-table.is-col-resizing .ant-table-body > table { min-width: 0 !important; }
+.connection-instances-panel .console-table:not(.console-table--custom-widths):not(.is-col-resizing) .ant-table-content > table { width: 100%; min-width: 760px; }
+.console-table .ant-table-content { overflow-x: auto; }
+.console-table--custom-widths .ant-table-content, .console-table--custom-widths .ant-table-header, .console-table.is-col-resizing .ant-table-content, .console-table.is-col-resizing .ant-table-header { background-image: linear-gradient(to bottom, var(--infra-muted-bg) 0, var(--infra-muted-bg) 37px, var(--infra-border) 37px, var(--infra-border) 38px, transparent 38px); }
+.console-table--compact.console-table--custom-widths .ant-table-content, .console-table--compact.console-table--custom-widths .ant-table-header, .console-table--compact.is-col-resizing .ant-table-content, .console-table--compact.is-col-resizing .ant-table-header { background-image: linear-gradient(to bottom, var(--infra-muted-bg) 0, var(--infra-muted-bg) 33px, var(--infra-border) 33px, var(--infra-border) 34px, transparent 34px); }
+
+.connection-table-region.is-empty .ant-table-body {
+  max-height: 300px;
+}
+
+/* ── 工具条（表头上方：左侧口径/排序摘要 · 中/右侧查找条 · 尾部控件） ── */
+.console-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--infra-space-2);
+  padding: var(--infra-space-2) var(--infra-space-3);
+  background: var(--infra-muted-bg);
+  border-bottom: 1px solid var(--infra-border);
+  border-top-left-radius: var(--infra-radius-lg);
+  border-top-right-radius: var(--infra-radius-lg);
+  flex: 0 0 auto;
+}
+
+.console-table-toolbar-main {
+  display: flex;
+  align-items: center;
+  gap: var(--infra-space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.console-table-search {
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  max-width: 520px;
+  min-width: 0;
+}
+
+.console-table-toolbar-extra {
+  display: flex;
+  align-items: center;
+  gap: var(--infra-space-2);
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+/* ── 统一表内查找条（TableSearchBar：常驻筛选 & Ctrl+F 唤起共用） ── */
+.infra-tsb {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  font-size: var(--infra-font-size-group);
+}
+
+.infra-tsb .ant-checkbox-wrapper {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.infra-tsb .ant-input-affix-wrapper {
+  background: var(--infra-panel-bg);
+}
+
+.infra-tsb-input {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 340px;
+}
+
+.infra-tsb-count {
+  flex: 0 0 auto;
+  min-width: 48px;
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+  color: var(--infra-text-tertiary);
+  white-space: nowrap;
+}
+
+.infra-tsb-count.is-empty {
+  color: var(--infra-error);
+  font-weight: 500;
+}
+
+.infra-tsb-only {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: var(--infra-font-size-tag);
+  color: var(--infra-text-secondary);
+  white-space: nowrap;
+}
+
+.infra-tsb .ant-btn[aria-label='关闭查找'] {
+  margin-left: auto;
+}
+
+/* ── Ant Design Table 本体统一皮肤（精密控制面 v4） ── */
+.console-table .ant-table-wrapper {
+  min-width: 0;
+}
+
+.console-table .ant-table {
+  background: transparent;
+  color: var(--infra-text);
+  font-size: var(--infra-font-size-muted);
+}
+
+.console-table .ant-table-container {
+  border: 0;
+  border-radius: 0;
+}
+
+.console-table .ant-table-content,
+.console-table .ant-table-body {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.console-table .ant-table table {
+  min-width: 0;
+}
+
+.console-table .ant-table-measure-row {
+  visibility: hidden;
+}
+
+/* 去掉 antd 在 scroll.x + 竖向滚动时插入的 15px 幽灵占位列 */
+.console-table .ant-table-thead > tr > th.ant-table-cell-scrollbar {
+  display: none;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* ── 表头：统一 12px/600、不透明底、底发丝、禁选字（保障整格拖拽手势）；默认 relative，粘顶仅作用于自带纵向滚动的列表容器 ── */
+.console-table .ant-table-thead > tr > th {
+  position: relative;
+  height: 38px;
+  padding: 6px 12px;
+  background-color: var(--infra-muted-bg) !important;
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border-bottom: 1px solid var(--infra-border);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.console-table--compact .ant-table-thead > tr > th {
+  height: 34px;
+  padding: 4px 10px;
+}
+
+/* 仅在自带纵向内部滚动容器的列表区启用粘顶表头，防止抽屉/卡片内嵌表格表头悬浮重叠 */
+.infra-list-region .console-table .ant-table-thead > tr > th,
+.connection-table-region .console-table .ant-table-thead > tr > th,
+.infra-resource-table-wrap .console-table .ant-table-thead > tr > th,
+.connection-instances-panel .console-table .ant-table-thead > tr > th,
+.console-table.is-sticky-header .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+/* 去掉 antd 列间 1px 竖线：列距与对齐表达分栏，避免网格视觉噪音 */
+.console-table .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+/* 覆盖 antd 排序列高特异性 300ms 过渡，防止拖拽可排序列时橡皮筋回弹及亮暗主题切换闪白 */
+.console-table .ant-table-wrapper .ant-table-thead > tr > th.ant-table-column-has-sorters,
+.console-table.ant-table-wrapper .ant-table-thead > tr > th.ant-table-column-has-sorters {
+  background-color: var(--infra-muted-bg) !important;
+  transition: none !important;
+}
+
+.console-table .ant-table-wrapper .ant-table-thead > tr > th.ant-table-column-sort,
+.console-table.ant-table-wrapper .ant-table-thead > tr > th.ant-table-column-sort {
+  background-color: var(--infra-muted-bg) !important;
+}
+
+.console-table .ant-table-thead > tr > th.ant-table-column-has-sorters:hover {
+  background-color: var(--infra-row-hover-bg) !important;
+  color: var(--infra-text);
+}
+
+.console-table .ant-table-thead > tr > th.ant-table-column-sort {
+  color: var(--infra-primary);
+}
+
+.console-table .ant-table-column-sorters {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0;
+  min-height: 24px;
+}
+
+.console-table .ant-table-column-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  color: inherit;
+}
+
+.console-table .ant-table-column-sort .ant-table-column-title {
+  padding: 2px 6px;
+  border-radius: var(--infra-radius-md);
+  background: var(--infra-primary-bg);
+  color: var(--infra-primary);
+}
+
+.console-table .ant-table-thead .infra-column-funnel-head button {
+  min-height: 24px;
+  height: 24px;
+  padding-block: 0;
+}
+
+/* 排序双三角（SortCaret 单源） */
+.console-sort-caret {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  margin-left: 4px;
+  color: var(--infra-text-tertiary);
+  opacity: 0.55;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.console-table .ant-table-thead > tr > th:hover .console-sort-caret,
+.console-sort-caret[data-sort='asc'],
+.console-sort-caret[data-sort='desc'] {
+  opacity: 1;
+}
+
+.console-sort-caret .anticon {
+  font-size: var(--infra-font-size-tag);
+  line-height: 0.7;
+  color: var(--infra-text-tertiary);
+}
+
+.console-sort-caret .anticon.is-active {
+  color: var(--infra-primary);
+  opacity: 1;
+}
+
+/* 列宽拖拽手柄（右缘 12px 全高命中区 + 平静表头光标 + GPU 贯通参考线与像素胶囊） */
+.console-table th[data-resizable] { cursor: default; padding-right: 16px; }
+.console-table th[data-resizable].ant-table-column-has-sorters, .console-table th[data-resizable] .ant-table-column-sorters { cursor: pointer; }
+.ant-col-resize-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 12px; z-index: 6; display: inline-flex; align-items: center; justify-content: flex-end; cursor: col-resize; touch-action: none; }
+.ant-col-resize-grip::after { content: ''; width: 2px; height: 14px; border-radius: var(--infra-radius-sm); background: var(--infra-border-secondary); opacity: 0.28; transition: height 140ms var(--infra-ease-feedback), opacity 140ms var(--infra-ease-feedback), background-color 140ms var(--infra-ease-feedback); }
+@media (hover: hover) and (pointer: fine) {
+  .console-table th[data-resizable]:hover .ant-col-resize-grip::after { opacity: 0.62; }
+  .ant-col-resize-grip:hover::after { height: 100%; border-radius: 0; opacity: 1; background: var(--infra-primary); }
+}
+.ant-col-resize-grip:focus-visible::after, .ant-col-resize-grip.is-resizing-grip::after { height: 100%; border-radius: 0; opacity: 1; background: var(--infra-primary); }
+.ant-col-resize-grip:focus-visible { outline: 2px solid var(--infra-primary); outline-offset: -2px; }
+.console-table .ant-table-thead > tr > th.is-col-resizing-col { background-color: color-mix(in srgb, var(--infra-primary) 8%, var(--infra-muted-bg)) !important; }
+body.infra-col-resizing, body.infra-col-resizing * { cursor: col-resize !important; user-select: none !important; }
+.console-table.is-col-resizing .ant-table-thead, .console-table.is-col-resizing .ant-table-tbody { pointer-events: none !important; }
+.console-table.is-col-resizing .ant-table-thead > tr > th, .console-table.is-col-resizing .ant-table-tbody > tr, .console-table.is-col-resizing .ant-table-tbody > tr > td { transition: none !important; }
+.infra-col-resize-guide { position: fixed; left: 0; width: 2px; pointer-events: none; z-index: 1200; background: var(--infra-primary); will-change: transform; }
+.infra-col-resize-guide.is-at-limit { background: var(--infra-warning); }
+.infra-col-resize-pill { position: fixed; left: 0; pointer-events: none; z-index: 1201; padding: 2px 8px; border-radius: var(--infra-radius-sm); background: var(--infra-primary); color: var(--infra-panel-bg); font-family: var(--infra-font-mono); font-size: var(--infra-font-size-tag); font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; will-change: transform; }
+.infra-col-resize-pill.is-at-limit { background: var(--infra-warning); }
+@media (prefers-reduced-motion: reduce) { .ant-col-resize-grip::after { transition: none; } }
+
+/* ── 表体行与单元格：统一 --row-bg 级联，滚动列与冻结列零色差 ── */
+.console-table .ant-table-tbody > tr.console-table-row {
+  --row-bg: var(--infra-panel-bg);
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.console-table .ant-table-tbody > tr > td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--infra-border);
+  box-shadow: none;
+  background-color: var(--row-bg, var(--infra-panel-bg));
+  color: var(--infra-text);
+  font-size: var(--infra-font-size-muted);
+  line-height: 1.45;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.console-table--compact .ant-table-tbody > tr > td {
+  padding: 6px 10px;
+  font-size: var(--infra-font-size-group);
+}
+
+/* 三档密度切换（标准/紧凑/宽松） */
+.connection-density-compact .ant-table-tbody > tr > td {
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+}
+
+.connection-density-standard .ant-table-tbody > tr > td {
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
+}
+
+.connection-density-loose .ant-table-tbody > tr > td {
+  padding-top: 16px !important;
+  padding-bottom: 16px !important;
+}
+
+/* 单行省略 + 显式 .cell-wrap 多行换行；复选/展开列保持溢出可见 */
+.console-table .ant-table-tbody > tr > td:not(.ant-table-selection-column):not(.ant-table-row-expand-icon-cell) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.console-table .ant-table-tbody > tr > td.ant-table-selection-column,
+.console-table .ant-table-tbody > tr > td.ant-table-row-expand-icon-cell {
+  overflow: visible;
+  white-space: nowrap;
+  padding-inline: 10px;
+}
+
+.console-table .ant-table-tbody > tr > td.ant-table-selection-column .ant-checkbox-wrapper {
+  padding: 6px;
+  margin: -6px;
+}
+
+.console-table .ant-table-tbody > tr > td .cell-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.console-table td .infra-semantic-tag.ant-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+
+.console-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+
+/* 冻结列底色与表头层级：冻结体在表头(z=3)之下，冻结表头在最上层(z=4) */
+.console-table .ant-table-thead > tr > th.ant-table-cell[class*='ant-table-cell-fix-'] {
+  z-index: 4;
+  background-color: var(--infra-muted-bg) !important;
+  background-image: none !important;
+}
+
+.console-table .ant-table-tbody > tr > td.ant-table-cell[class*='ant-table-cell-fix-'] {
+  z-index: 2;
+  background-color: var(--row-bg, var(--infra-table-fixed-bg)) !important;
+  background-image: none !important;
+}
+
+/* 悬停/选中/异常/命中行的 --row-bg 为半透明 rgba，冻结列需实色基底叠混合层防横向滚动透字 */
+.console-table .ant-table-tbody > tr.console-table-row:hover > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.ant-table-row-selected > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.is-active-row > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.infra-resource-row-selected > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.connection-row-unhealthy > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.find-hit > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.console-table .ant-table-tbody > tr.console-table-row.find-hit-current > td.ant-table-cell[class*='ant-table-cell-fix-'] {
+  background-color: var(--infra-table-fixed-bg) !important;
+  background-image: linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)) !important;
+}
+
+/* 精细指针行悬停着色 */
+@media (hover: hover) and (pointer: fine) {
+  .console-table .ant-table-tbody > tr.console-table-row:hover {
+    --row-bg: var(--infra-row-hover-bg);
+  }
+}
+
+.console-table--interactive .ant-table-tbody > tr.console-table-row {
+  cursor: pointer;
+}
+
+.console-table .ant-table-tbody > tr.console-table-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--qh-primary);
+}
+
+/* 勾选 / 当前激活行：淡钴蓝底 + 3px 状态色带 */
+.console-table .ant-table-tbody > tr.console-table-row.ant-table-row-selected,
+.console-table .ant-table-tbody > tr.console-table-row.is-active-row,
+.console-table .ant-table-tbody > tr.console-table-row.infra-resource-row-selected {
+  --row-bg: var(--infra-primary-bg);
+}
+
+.console-table .ant-table-tbody > tr.console-table-row.is-active-row > td:first-child {
+  box-shadow: inset 3px 0 0 var(--infra-primary);
+}
+
+/* 域语义行态：异常连接（琥珀）与生产资源（危险红色带） */
+.console-table .ant-table-tbody > tr.console-table-row.connection-row-unhealthy {
+  --row-bg: var(--infra-warning-bg);
+}
+
+.console-table .ant-table-tbody > tr.console-table-row.connection-row-unhealthy > td:first-child {
+  box-shadow: inset 3px 0 0 var(--infra-warning);
+}
+
+.console-table .ant-table-tbody > tr.console-table-row.infra-resource-row-production > td:first-child {
+  box-shadow: inset 3px 0 0 var(--infra-error);
+}
+
+/* 表内查找命中行与当前游标行 */
+.console-table .ant-table-tbody > tr.console-table-row.find-hit {
+  --row-bg: var(--console-find-hit-bg);
+}
+
+.console-table .ant-table-tbody > tr.console-table-row.find-hit-current {
+  --row-bg: var(--console-find-hit-current-bg);
+}
+
+.console-table .ant-table-tbody > tr.console-table-row.find-hit-current > td:first-child {
+  box-shadow: inset 3px 0 0 var(--infra-primary);
+}
+
+/* 行内次级动作：默认隐去，行悬停/键盘聚焦时显现 */
+.console-table-row:hover .connection-row-quiet-action,
+.console-table-row:focus-within .connection-row-quiet-action,
+.console-table-row:hover .connection-name-hover-actions,
+.console-table-row:focus-within .connection-name-hover-actions,
+.console-table-row:hover .connection-quick-actions,
+.console-table-row:focus-within .connection-quick-actions,
+.console-table-row:hover .infra-resource-row-action,
+.console-table-row:focus-within .infra-resource-row-action {
+  opacity: 1;
+}
+
+/* 自定义展开按钮：24px 柔圆命中区 + 十字/横线平滑切换 */
+.console-table .ant-table-row-expand-icon {
+  transform: none;
+  position: relative;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--infra-text-secondary);
+}
+
+.console-table .ant-table-row-expand-icon::before,
+.console-table .ant-table-row-expand-icon::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+  transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback),
+    opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.console-table .ant-table-row-expand-icon::before {
+  width: 8px;
+  height: 1.5px;
+}
+
+.console-table .ant-table-row-expand-icon::after {
+  width: 1.5px;
+  height: 8px;
+}
+
+.console-table .ant-table-row-expand-icon-expanded::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+  opacity: 0;
+}
+
+.console-table .ant-table-row-expand-icon:hover {
+  background: var(--infra-fill);
+  color: var(--infra-text);
+}
+
+.console-table .ant-table-row-expand-icon:focus-visible {
+  outline: 2px solid var(--infra-primary);
+  outline-offset: 2px;
+}
+
+/* 后台刷新态：仅表体轻淡出保留旧数据不闪屏，表头维持 100% 不透明防止数据行透底 */
+.console-table.is-refetching .ant-table-tbody {
+  opacity: 0.62;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+/* 窗口化占位行：透明无交互 */
+.console-table .ant-table-tbody > tr.infra-window-spacer > td {
+  padding: 0;
+  border: 0;
+  background: transparent !important;
+  pointer-events: none;
+}
+
+/* 空态单元格 */
+.console-table .ant-table-placeholder > td {
+  border-bottom: 0;
+  background: var(--infra-panel-bg);
+}
+
+/* ── 特定表实例微调（仍在唯一表格样式层内管理） ── */
+.console-table[data-console-table='sources|rules'] .ant-table-content,
+.console-table[data-console-table='mcp|surfaces'] .ant-table-content {
+  overflow-x: auto;
+}
+
+.console-table[data-console-table='config|list'] .ant-table-tbody > tr > td {
+  padding: 0;
+}
+
+.console-table[data-console-table='config|list'] .ant-table-tbody > tr > td > .ant-dropdown-trigger {
+  display: block;
+}
+
+.console-table[data-console-table='config|list'] .ant-table-thead > tr > th button {
+  height: 24px;
+  padding: 0;
+  line-height: 24px;
+}
+
+.console-table[data-console-table='mcp|audit'] .ant-table-tbody > tr > td em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.infra-hkv-bands .console-table .ant-table-content > table { width: 100%; }
+.infra-hkv-bands .console-table .ant-table-tbody > tr > td { vertical-align: top; }
+
+/* ── 统一分页条（ConsolePager） ── */
+.console-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--infra-space-2);
+  padding: var(--infra-space-2) var(--infra-space-3);
+  background: var(--infra-panel-bg);
+  border-top: 1px solid var(--infra-border);
+  border-bottom-left-radius: var(--infra-radius-lg);
+  border-bottom-right-radius: var(--infra-radius-lg);
+  flex: 0 0 auto;
+}
+
+.console-pager .ant-pagination {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin: 0;
+}
+
+.console-pager-summary {
+  font-size: var(--infra-font-size-group);
+  color: var(--infra-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 列设置弹层（ColumnSettingsPopover） ── */
+.console-column-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--infra-space-2);
+  min-width: 180px;
+}
+
+.console-column-settings .ant-checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.console-column-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: var(--infra-space-2);
+  border-top: 1px solid var(--infra-border);
+}
+
+/* ── 统一共享原语：KeyValueList（全站横向列头表格） / ReadoutBand / DraftBadge ── */
+.infra-kv-list { display: flex; flex-direction: column; margin: 0; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); overflow: hidden; background: var(--infra-panel-bg); min-width: 0; }
+.infra-kv-list--bordered { border-color: var(--infra-border); }
+.infra-kv-band { width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.infra-kv-band.is-continued { border-top: 1px solid var(--infra-border); }
+.infra-kv-table { display: grid; width: 100%; min-width: 0; }
+.infra-kv-rowgroup, .infra-kv-row { display: contents; }
+.infra-kv-label { padding: 6px 12px; background: var(--infra-muted-bg); border-bottom: 1px solid var(--infra-border); border-right: 1px solid var(--infra-border); font-size: var(--infra-font-size-group); font-weight: 600; color: var(--infra-text-secondary); line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.infra-kv-label:last-child { border-right: 0; }
+.infra-kv-item { display: flex; min-width: 0; overflow: hidden; padding: 0; border-right: 1px solid var(--infra-border); background: var(--infra-panel-bg); }
+.infra-kv-item:last-child { border-right: 0; }
+.infra-kv-value { display: flex; flex-wrap: wrap; align-items: center; flex: 1 1 auto; gap: 4px; min-width: 0; margin: 0; padding: 8px 12px; background: var(--infra-panel-bg); font-size: var(--infra-font-size-muted); color: var(--infra-text); line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; font-variant-numeric: tabular-nums; transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-kv-list--compact .infra-kv-label { padding: 4px 10px; font-size: var(--infra-font-size-tag); }
+.infra-kv-list--compact .infra-kv-value { padding: 6px 10px; font-size: var(--infra-font-size-group); }
+.infra-kv-value.is-mono { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); }
+.infra-kv-value-main { min-width: 0; }
+.infra-kv-copy { margin-left: auto; flex: 0 0 auto; }
+@media (hover: hover) and (pointer: fine) {
+  .infra-kv-item:hover .infra-kv-value { background: var(--infra-row-hover-bg); }
+  .infra-kv-copy { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
+  .infra-kv-item:hover .infra-kv-copy, .infra-kv-item:focus-within .infra-kv-copy { opacity: 1; }
+}
+.infra-kv-hint { flex: 1 0 100%; font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); }
+
+.infra-readout-band--compact {
+  gap: 6px;
+}
+
+.infra-readout-band-scope {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.infra-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.infra-draft-badge-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+  font-size: var(--infra-font-size-tag);
+}
+
+.infra-draft-badge-clear:hover {
+  color: var(--infra-primary);
+}
+
+/* ── 中窄屏特定表自适应 ── */
+@media (max-width: 1024px) {
+  .console-table[data-console-table='config|list'] .ant-table-thead {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .sources-directory .ant-table-thead,
+  .console-table[data-console-table='mcp|surfaces'] .ant-table-thead {
+    display: none;
+  }
+  .sources-directory table,
+  .sources-directory .ant-table-tbody {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .sources-directory .ant-table-tbody > tr.sources-row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto minmax(0, 1.2fr);
+    grid-template-areas:
+      'priority ident ident ident'
+      'fields fields fields fields'
+      'mode items rules scan';
+    align-items: baseline;
+    gap: 4px 10px;
+    padding: 10px 8px;
+  }
+  .sources-directory .ant-table-tbody > tr.sources-row > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .console-table[data-console-table='mcp|surfaces'] .ant-table-tbody > tr {
+    display: block;
+    border-bottom: 1px solid var(--infra-border);
+    padding: 8px 12px;
+  }
+  .console-table[data-console-table='mcp|surfaces'] .ant-table-tbody > tr > td {
+    display: block;
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+  }
+  .console-table[data-console-table='mcp|surfaces'] .ant-table-tbody > tr > td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--infra-font-size-tag);
+    color: var(--infra-text-tertiary);
+  }
+}
+
+@media (max-width: 720px) {
+  .infra-kv-item {
+    min-width: 128px;
+  }
+}
+
+/* ── 手机窄屏：工具条换行 + 主表自动降维为键值卡片流 ── */
+@media (max-width: 640px) {
+  .console-table-toolbar {
+    padding: var(--infra-space-2);
+  }
+  .console-table-search {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .console-pager {
+    justify-content: center;
+  }
+  .console-table .ant-table-content,
+  .console-table .ant-table-body {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    max-height: none !important;
+  }
+  .connection-table-region .console-table,
+  .infra-resource-table-wrap .console-table {
+    border: 0;
+    background: transparent;
+  }
+  .connection-table-region .ant-table,
+  .connection-table-region .ant-table-container,
+  .connection-table-region .ant-table-content,
+  .connection-table-region table,
+  .connection-table-region .ant-table-tbody,
+  .infra-resource-table .ant-table,
+  .infra-resource-table .ant-table-container,
+  .infra-resource-table .ant-table-content,
+  .infra-resource-table .ant-table-body,
+  .infra-resource-table table,
+  .infra-resource-table .ant-table-tbody {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .connection-table-region colgroup,
+  .connection-table-region .ant-table-thead,
+  .infra-resource-table colgroup,
+  .infra-resource-table .ant-table-thead {
+    display: none;
+  }
+  .connection-table-region .ant-table-tbody > tr,
+  .infra-resource-table .ant-table-tbody > tr {
+    display: block !important;
+    position: relative;
+    margin: 0 0 8px;
+    padding: 6px 12px;
+    background: var(--infra-panel-bg);
+    border: 1px solid var(--infra-border);
+    border-radius: var(--infra-radius-lg);
+  }
+  .connection-table-region .ant-table-tbody > tr > td,
+  .infra-resource-table .ant-table-tbody > tr > td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 6px 0 !important;
+    border: 0;
+    white-space: normal;
+    text-align: right;
+  }
+  .connection-table-region .ant-table-tbody > tr > td::before,
+  .infra-resource-table .ant-table-tbody > tr > td::before {
+    content: attr(data-label);
+    flex: 0 0 72px;
+    color: var(--infra-text-tertiary);
+    font-size: var(--infra-font-size-tag);
+    text-align: left;
+  }
+  .connection-table-region .ant-table-tbody > tr > td[data-label='连接名'],
+  .infra-resource-table .ant-table-tbody > tr > td[data-label='资源名称'] {
+    display: block;
+    padding: 4px 0 8px !important;
+    text-align: left;
+  }
+  .connection-table-region .ant-table-tbody > tr > td[data-label='连接名'] {
+    padding-left: 24px !important;
+  }
+  .connection-table-region .ant-table-tbody > tr > td[data-label='连接名']::before,
+  .connection-table-region .ant-table-tbody > tr > td[data-label='操作']::before,
+  .infra-resource-table .ant-table-tbody > tr > td[data-label='资源名称']::before,
+  .infra-resource-table .ant-table-tbody > tr > td[data-label='操作']::before,
+  .connection-table-region .ant-table-tbody > tr > td.ant-table-selection-column::before {
+    display: none;
+  }
+  .connection-table-region .ant-table-tbody > tr > td[data-label]:empty,
+  .infra-resource-table .ant-table-tbody > tr > td[data-label]:empty,
+  .connection-table-region .ant-table-row-expand-icon-cell {
+    display: none !important;
+  }
+  .connection-table-region .ant-table-tbody > tr > td[data-label='操作'],
+  .infra-resource-table .ant-table-tbody > tr > td[data-label='操作'] {
+    display: block;
+    padding-top: 8px !important;
+    border-top: 1px solid var(--infra-border);
+    text-align: right;
+  }
+  .connection-table-region .ant-table-tbody > tr > td.ant-table-selection-column {
+    position: absolute !important;
+    top: 8px;
+    left: 8px;
+    width: auto !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+  .connection-table-region .ant-table-cell[class*='ant-table-cell-fix-'],
+  .infra-resource-table .ant-table-cell[class*='ant-table-cell-fix-'] {
+    position: static !important;
+    inset: auto !important;
+  }
+}

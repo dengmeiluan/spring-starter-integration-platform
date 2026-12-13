@@ -125,7 +125,8 @@ class InfrastructureDbxConfigExporterTest {
         assertNull(test.getIsProduction());
 
         InfrastructureDbxConfigExporter.DbxConnection staging = byName(result, "预发");
-        assertNull(staging.getReadOnly(), "staging 不是生产，不得误标");
+        assertEquals(Boolean.TRUE, staging.getReadOnly(), "staging 必须按只读导出，不可放开写权限");
+        assertNull(staging.getIsProduction(), "staging 只读但不冒充生产徽标");
     }
 
     @Test
@@ -161,15 +162,13 @@ class InfrastructureDbxConfigExporterTest {
         InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
                 Arrays.asList(
                         conn("r1", "泛称RDS", "RDS", "TEST", endpoint("10.0.0.5", "3306", "x", "u")),
-                        conn("rb1", "RabbitMQ", "RABBITMQ", "TEST", endpoint("10.0.0.6", "5672", null, "u")),
                         conn("m1", "端点不可见", "MYSQL", "TEST", null),
-                        conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u"))),
+                        conn("x1", "未知类型", "OSS", "TEST", endpoint("10.0.0.7", "443", "bucket", "u"))),
                 FIXED);
 
         assertEquals(0, result.getConnections().size());
-        assertEquals(4, result.getSkipped().size());
+        assertEquals(3, result.getSkipped().size());
         assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("泛称")));
-        assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("RabbitMQ")));
         assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("端点不可见")));
         assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("未支持")));
     }
@@ -179,8 +178,8 @@ class InfrastructureDbxConfigExporterTest {
     void duplicateInputRowsProduceSingleSkippedEntry() {
         InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
                 Arrays.asList(
-                        conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u")),
-                        conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u"))),
+                        conn("x1", "未知类型", "OSS", "TEST", endpoint("10.0.0.7", "443", "bucket", "u")),
+                        conn("x1", "未知类型", "OSS", "TEST", endpoint("10.0.0.7", "443", "bucket", "u"))),
                 FIXED);
 
         assertEquals(1, result.getSkipped().size(), "完全相同输入只应产生一条 skipped");
@@ -194,8 +193,8 @@ class InfrastructureDbxConfigExporterTest {
     void sameNameInTwoEnvironmentsKeepsBothSkippedEntriesWithEnvironment() {
         InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
                 Arrays.asList(
-                        conn("k1", "kafka_ai_biz_conn", "ORACLE", "QA", endpoint("10.0.0.7", "1521", "orcl", "u")),
-                        conn("k2", "kafka_ai_biz_conn", "ORACLE", "UAT", endpoint("10.0.0.7", "1521", "orcl", "u"))),
+                        conn("k1", "oss_ai_biz_conn", "OSS", "QA", endpoint("10.0.0.7", "443", "bucket", "u")),
+                        conn("k2", "oss_ai_biz_conn", "OSS", "UAT", endpoint("10.0.0.7", "443", "bucket", "u"))),
                 FIXED);
 
         assertEquals(2, result.getSkipped().size(), "qa/uat 各一条都应保留");
@@ -292,12 +291,301 @@ class InfrastructureDbxConfigExporterTest {
 
     @Test
     void looksProductionCoversAliasesButNotTestEnvironments() {
-        List<String> production = Arrays.asList("prod", "PROD", "prd", "intl-prd", "production", "live", "生产");
+        List<String> production = Arrays.asList("prod", "PROD", "prd", "intl-prd", "prod-cn",
+                "production", "live", "spider", "生产");
         for (String value : production) {
             assertTrue(InfrastructureDbxConfigExporter.looksProduction(value), value);
+            assertTrue(InfrastructureDbxConfigExporter.isStrictReadOnlyEnvironment(value), value);
         }
-        for (String value : Arrays.asList("test", "TEST", "staging", "dev", "qa", "uat")) {
+        // 词边界保护：product-qa 不能被误判为生产或只读
+        assertFalse(InfrastructureDbxConfigExporter.looksProduction("product-qa"));
+        assertFalse(InfrastructureDbxConfigExporter.isStrictReadOnlyEnvironment("product-qa"));
+
+        // staging / pre / gray 不是生产徽标，但必须严格只读
+        for (String value : Arrays.asList("staging", "pre", "gray")) {
             assertFalse(InfrastructureDbxConfigExporter.looksProduction(value), value);
+            assertTrue(InfrastructureDbxConfigExporter.isStrictReadOnlyEnvironment(value),
+                    value + " 必须严格只读");
         }
+        for (String value : Arrays.asList("test", "TEST", "dev", "qa", "uat", "qa2", "uat2")) {
+            assertFalse(InfrastructureDbxConfigExporter.looksProduction(value), value);
+            assertFalse(InfrastructureDbxConfigExporter.isStrictReadOnlyEnvironment(value), value);
+        }
+    }
+
+    @Test
+    void productionPrefersRoHostAndRoUserAndNeverExposesRwUser() {
+        Map<String, String> bothRoAndRw = new LinkedHashMap<>();
+        bothRoAndRw.put("host", "rw-master.prod.internal:3306");
+        bothRoAndRw.put("roHost", "ro-replica.prod.internal:3307");
+        bothRoAndRw.put("rwUser", "prod_writer");
+        bothRoAndRw.put("roUser", "prod_reader");
+        bothRoAndRw.put("database", "trade");
+
+        Map<String, String> rwOnly = new LinkedHashMap<>();
+        rwOnly.put("host", "only-master.prod.internal");
+        rwOnly.put("port", "3306");
+        rwOnly.put("rwUser", "prod_admin_rw");
+        rwOnly.put("database", "ledger");
+
+        // 同物理端点先出现 TEST(rwUser) 再出现 PROD(仅 rwUser)：合并后绝不得继承测试行 rwUser
+        Map<String, String> sharedEndpoint = new LinkedHashMap<>();
+        sharedEndpoint.put("host", "10.9.9.9");
+        sharedEndpoint.put("port", "3306");
+        sharedEndpoint.put("rwUser", "shared_rw");
+        sharedEndpoint.put("database", "shared");
+
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("p1", "交易库", "MYSQL", "intl-prd", bothRoAndRw),
+                        conn("p2", "账务库", "MYSQL", "prd", rwOnly),
+                        conn("m-test", "共享库", "MYSQL", "QA", sharedEndpoint),
+                        conn("m-prod", "共享库", "MYSQL", "spider", sharedEndpoint)),
+                FIXED);
+
+        InfrastructureDbxConfigExporter.DbxConnection trade = byName(result, "交易库");
+        assertEquals("ro-replica.prod.internal", trade.getHost(), "生产必须优先选择 roHost");
+        assertEquals(3307, trade.getPort());
+        assertEquals("prod_reader", trade.getUsername(), "生产必须优先选择 roUser");
+        assertEquals(Boolean.TRUE, trade.getReadOnly());
+        assertEquals(Boolean.TRUE, trade.getIsProduction());
+
+        InfrastructureDbxConfigExporter.DbxConnection ledger = byName(result, "账务库");
+        assertEquals("", ledger.getUsername(), "生产仅有 rwUser 时必须置空 username，绝不暴露写账号");
+        assertTrue(ledger.getNote().contains("rwUser"), "note 必须如实说明 rwUser 已被隐藏");
+        assertEquals(Boolean.TRUE, ledger.getReadOnly());
+
+        InfrastructureDbxConfigExporter.DbxConnection shared = byName(result, "共享库");
+        assertEquals("", shared.getUsername(), "跨环境合并进入生产后不得残留测试行 rwUser");
+        assertEquals(Boolean.TRUE, shared.getReadOnly());
+        assertEquals(Boolean.TRUE, shared.getIsProduction());
+    }
+
+    @Test
+    void supportsFullMiddlewareMatrixIncludingOracleSqlServerRabbitMqAndRocketMqLowercaseAccessKey() {
+        Map<String, String> oracle = new LinkedHashMap<>();
+        oracle.put("host", "10.2.0.1");
+        oracle.put("serviceName", "ORCLPDB");
+        oracle.put("username", "ora_ro");
+
+        Map<String, String> sqlserver = new LinkedHashMap<>();
+        sqlserver.put("url", "jdbc:sqlserver://10.2.0.2:1433;databaseName=quote_ss");
+        sqlserver.put("username", "ss_ro");
+
+        Map<String, String> rabbitInferred = new LinkedHashMap<>();
+        rabbitInferred.put("host", "10.2.0.3");
+        rabbitInferred.put("port", "5672");
+        rabbitInferred.put("vhost", "/quote");
+        rabbitInferred.put("username", "rmq_ro");
+
+        Map<String, String> rabbitExplicit = new LinkedHashMap<>();
+        rabbitExplicit.put("host", "10.2.0.4");
+        rabbitExplicit.put("port", "5672");
+        rabbitExplicit.put("managementPort", "25672");
+        rabbitExplicit.put("ssl", "true");
+
+        Map<String, String> rocketLower = new LinkedHashMap<>();
+        rocketLower.put("namesrvaddr", "10.2.0.5:9876");
+        rocketLower.put("accesskey", "lower-ak-001");
+
+        Map<String, String> milvus = new LinkedHashMap<>();
+        milvus.put("host", "10.2.0.6");
+        milvus.put("port", "9091");
+        milvus.put("proxyPort", "19530");
+
+        Map<String, String> redisSsl = new LinkedHashMap<>();
+        redisSsl.put("host", "10.2.0.7");
+        redisSsl.put("port", "6379");
+        redisSsl.put("database", "3");
+        redisSsl.put("ssl", "true");
+
+        Map<String, String> mongo = new LinkedHashMap<>();
+        mongo.put("host", "10.2.0.8");
+        Map<String, String> ch = new LinkedHashMap<>();
+        ch.put("host", "10.2.0.9");
+        Map<String, String> doris = new LinkedHashMap<>();
+        doris.put("host", "10.2.0.10");
+        Map<String, String> starrocks = new LinkedHashMap<>();
+        starrocks.put("host", "10.2.0.11");
+        Map<String, String> zk = new LinkedHashMap<>();
+        zk.put("host", "10.2.0.12");
+        Map<String, String> etcd = new LinkedHashMap<>();
+        etcd.put("host", "10.2.0.13");
+        Map<String, String> consul = new LinkedHashMap<>();
+        consul.put("host", "10.2.0.14");
+
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("o1", "Oracle库", "ORACLE", "QA", oracle),
+                        conn("s1", "SQLServer库", "SQLSERVER", "QA", sqlserver),
+                        conn("rb1", "Rabbit推断", "RABBITMQ", "QA", rabbitInferred),
+                        conn("rb2", "Rabbit显式", "RABBITMQ", "QA", rabbitExplicit),
+                        conn("rq1", "Rocket小写AK", "ROCKETMQ", "QA", rocketLower),
+                        conn("mv1", "Milvus向量", "MILVUS", "QA", milvus),
+                        conn("rd1", "RedisTLS", "REDIS", "QA", redisSsl),
+                        conn("mg1", "Mongo文档", "MONGODB", "QA", mongo),
+                        conn("ch1", "ClickHouse", "CLICKHOUSE", "QA", ch),
+                        conn("dr1", "Doris分析", "DORIS", "QA", doris),
+                        conn("sr1", "StarRocks", "STARROCKS", "QA", starrocks),
+                        conn("zk1", "ZooKeeper", "ZOOKEEPER", "QA", zk),
+                        conn("et1", "Etcd注册", "ETCD", "QA", etcd),
+                        conn("cs1", "Consul注册", "CONSUL", "QA", consul)),
+                FIXED);
+
+        assertEquals(0, result.getSkipped().size(), "全部中间件应正常导出，skipped=" + result.getSkipped());
+
+        InfrastructureDbxConfigExporter.DbxConnection oraConn = byName(result, "Oracle库");
+        assertEquals("oracle", oraConn.getDbType());
+        assertEquals(1521, oraConn.getPort());
+        assertEquals("ORCLPDB", oraConn.getDatabase());
+
+        InfrastructureDbxConfigExporter.DbxConnection ssConn = byName(result, "SQLServer库");
+        assertEquals("sqlserver", ssConn.getDbType());
+        assertEquals(1433, ssConn.getPort());
+        assertEquals("quote_ss", ssConn.getDatabase());
+
+        InfrastructureDbxConfigExporter.DbxConnection rbInf = byName(result, "Rabbit推断");
+        assertEquals("mq", rbInf.getDbType());
+        assertEquals("rabbitmq", rbInf.getDriverProfile());
+        assertEquals("rabbitmq", rbInf.getExternalConfig().get("systemKind"));
+        assertEquals("http://10.2.0.3:15672", rbInf.getExternalConfig().get("adminUrl"));
+        assertEquals("/quote", ((Map<?, ?>) rbInf.getExternalConfig().get("extra")).get("vhost"));
+        assertTrue(rbInf.getNote().contains("15672"), "推断 15672 必须在 note 显式说明");
+
+        InfrastructureDbxConfigExporter.DbxConnection rbExp = byName(result, "Rabbit显式");
+        assertEquals("https://10.2.0.4:25672", rbExp.getExternalConfig().get("adminUrl"));
+        assertEquals(Boolean.TRUE, rbExp.getUseSsl());
+        assertFalse(rbExp.getNote().contains("15672"));
+
+        InfrastructureDbxConfigExporter.DbxConnection rqConn = byName(result, "Rocket小写AK");
+        assertEquals("rocketmq", rqConn.getDriverProfile());
+        assertEquals("lower-ak-001", rqConn.getUsername(), "RocketMQ 应兼容小写 accesskey");
+
+        InfrastructureDbxConfigExporter.DbxConnection mvConn = byName(result, "Milvus向量");
+        assertEquals("milvus", mvConn.getDbType());
+        assertEquals(19530, mvConn.getPort(), "Milvus 应优先 proxyPort");
+
+        InfrastructureDbxConfigExporter.DbxConnection rdConn = byName(result, "RedisTLS");
+        assertEquals("3", rdConn.getDatabase());
+        assertEquals(Boolean.TRUE, rdConn.getUseSsl());
+
+        assertEquals("mongodb", byName(result, "Mongo文档").getDbType());
+        assertEquals(27017, byName(result, "Mongo文档").getPort());
+        assertEquals("clickhouse", byName(result, "ClickHouse").getDbType());
+        assertEquals(8123, byName(result, "ClickHouse").getPort());
+        assertEquals("doris", byName(result, "Doris分析").getDbType());
+        assertEquals(9030, byName(result, "Doris分析").getPort());
+        assertEquals("starrocks", byName(result, "StarRocks").getDbType());
+        assertEquals(9030, byName(result, "StarRocks").getPort());
+        assertEquals("zookeeper", byName(result, "ZooKeeper").getDbType());
+        assertEquals(2181, byName(result, "ZooKeeper").getPort());
+        assertEquals("etcd", byName(result, "Etcd注册").getDbType());
+        assertEquals(2379, byName(result, "Etcd注册").getPort());
+        assertEquals("consul", byName(result, "Consul注册").getDbType());
+        assertEquals(8500, byName(result, "Consul注册").getPort());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesRabbitSsl15671KafkaSaslRocketProxyRedisTopologyNacosMongoAndEsMultiNode() {
+        Map<String, String> rabbitSslInferred = new LinkedHashMap<>();
+        rabbitSslInferred.put("host", "10.3.0.1");
+        rabbitSslInferred.put("port", "5671");
+        rabbitSslInferred.put("ssl", "true");
+        rabbitSslInferred.put("vhost", "/secure");
+
+        Map<String, String> kafkaSasl = new LinkedHashMap<>();
+        kafkaSasl.put("bootstrap.servers", "k1:9093,k2:9093");
+        kafkaSasl.put("security.protocol", "SASL_SSL");
+        kafkaSasl.put("sasl.mechanism", "SCRAM-SHA-256");
+
+        Map<String, String> rocket5 = new LinkedHashMap<>();
+        rocket5.put("proxyEndpoint", "rmq-proxy.internal:8081");
+        rocket5.put("namespace", "trade-ns");
+        rocket5.put("aclEnabled", "true");
+        rocket5.put("accessKey", "rmq-ak");
+
+        Map<String, String> redisSentinel = new LinkedHashMap<>();
+        redisSentinel.put("sentinelMaster", "mymaster");
+        redisSentinel.put("sentinelNodes", "10.3.0.10:26379,10.3.0.11:26379");
+
+        Map<String, String> redisCluster = new LinkedHashMap<>();
+        redisCluster.put("clusterNodes", "10.3.0.20:6379,10.3.0.21:6379");
+
+        Map<String, String> nacosCluster = new LinkedHashMap<>();
+        nacosCluster.put("serverAddr", "10.3.0.30:8848,10.3.0.31:8848");
+        nacosCluster.put("namespaceId", "ns-prod-uuid");
+        nacosCluster.put("contextPath", "/nacos");
+
+        Map<String, String> mongoSrv = new LinkedHashMap<>();
+        mongoSrv.put("uri", "mongodb+srv://user:secretpass@cluster0.example.net/orders?authSource=admin&replicaSet=rs0");
+
+        Map<String, String> esCluster = new LinkedHashMap<>();
+        esCluster.put("uris", "https://elastic:superpwd@10.3.0.40:9200,https://10.3.0.41:9200");
+
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("rb-ssl", "RabbitSSL推断", "RABBITMQ", "QA", rabbitSslInferred),
+                        conn("kf-sasl", "KafkaSASL", "KAFKA", "QA", kafkaSasl),
+                        conn("rmq5", "Rocket5Proxy", "ROCKETMQ", "QA", rocket5),
+                        conn("rd-sen", "Redis哨兵", "REDIS", "QA", redisSentinel),
+                        conn("rd-clu", "Redis集群", "REDIS", "QA", redisCluster),
+                        conn("nc-clu", "Nacos集群", "NACOS", "QA", nacosCluster),
+                        conn("mg-srv", "MongoSRV", "MONGODB", "QA", mongoSrv),
+                        conn("es-clu", "ES多节点", "ELASTICSEARCH", "QA", esCluster)),
+                FIXED);
+
+        assertEquals(0, result.getSkipped().size(), String.valueOf(result.getSkipped()));
+
+        InfrastructureDbxConfigExporter.DbxConnection rb = byName(result, "RabbitSSL推断");
+        assertEquals("https://10.3.0.1:15671", rb.getExternalConfig().get("adminUrl"),
+                "SSL RabbitMQ 推断管理端口必须为 15671");
+        assertTrue(rb.getNote().contains("15671"));
+
+        InfrastructureDbxConfigExporter.DbxConnection kf = byName(result, "KafkaSASL");
+        Map<String, Object> kfExtra = (Map<String, Object>) kf.getExternalConfig().get("extra");
+        assertEquals("SASL_SSL", kfExtra.get("securityProtocol"));
+        assertEquals("SCRAM-SHA-256", kfExtra.get("saslMechanism"));
+        assertEquals(Boolean.TRUE, kf.getUseSsl());
+
+        InfrastructureDbxConfigExporter.DbxConnection rq = byName(result, "Rocket5Proxy");
+        Map<String, Object> rqExtra = (Map<String, Object>) rq.getExternalConfig().get("extra");
+        assertEquals("proxy", rqExtra.get("connectionMode"));
+        assertEquals("rmq-proxy.internal:8081", rqExtra.get("proxyAddr"));
+        assertEquals("trade-ns", rqExtra.get("namespace"));
+        assertEquals(Boolean.TRUE, rqExtra.get("aclEnabled"));
+
+        InfrastructureDbxConfigExporter.DbxConnection sen = byName(result, "Redis哨兵");
+        Map<String, Object> senExtra = (Map<String, Object>) sen.getExternalConfig().get("extra");
+        assertEquals("sentinel", senExtra.get("redisMode"));
+        assertEquals("mymaster", senExtra.get("sentinelMaster"));
+        assertEquals("10.3.0.10:26379,10.3.0.11:26379", senExtra.get("sentinelNodes"));
+
+        InfrastructureDbxConfigExporter.DbxConnection clu = byName(result, "Redis集群");
+        Map<String, Object> cluExtra = (Map<String, Object>) clu.getExternalConfig().get("extra");
+        assertEquals("cluster", cluExtra.get("redisMode"));
+        assertEquals("10.3.0.20:6379,10.3.0.21:6379", cluExtra.get("clusterNodes"));
+
+        InfrastructureDbxConfigExporter.DbxConnection nc = byName(result, "Nacos集群");
+        Map<String, Object> ncExtra = (Map<String, Object>) nc.getExternalConfig().get("extra");
+        assertEquals("ns-prod-uuid", ncExtra.get("namespaceId"));
+        assertEquals("ns-prod-uuid", ncExtra.get("namespace"));
+        assertEquals("/nacos", ncExtra.get("contextPath"));
+        assertEquals("10.3.0.30:8848,10.3.0.31:8848", ncExtra.get("serverAddr"));
+
+        InfrastructureDbxConfigExporter.DbxConnection mg = byName(result, "MongoSRV");
+        Map<String, Object> mgExtra = (Map<String, Object>) mg.getExternalConfig().get("extra");
+        assertEquals("mongodb+srv", mgExtra.get("scheme"));
+        assertEquals(Boolean.TRUE, mgExtra.get("srv"));
+        assertEquals("admin", mgExtra.get("authSource"));
+        assertEquals("rs0", mgExtra.get("replicaSet"));
+        assertEquals(Boolean.TRUE, mg.getUseSsl());
+        assertFalse(String.valueOf(mg.getHost()).contains("secretpass"));
+
+        InfrastructureDbxConfigExporter.DbxConnection es = byName(result, "ES多节点");
+        Map<String, Object> esExtra = (Map<String, Object>) es.getExternalConfig().get("extra");
+        List<String> uris = (List<String>) esExtra.get("uris");
+        assertEquals(Arrays.asList("https://10.3.0.40:9200", "https://10.3.0.41:9200"), uris);
+        assertFalse(String.valueOf(uris).contains("superpwd"), "ES 多节点 uris 必须剥除内嵌密码");
     }
 }

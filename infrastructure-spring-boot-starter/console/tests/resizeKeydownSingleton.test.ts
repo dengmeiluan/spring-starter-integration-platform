@@ -26,11 +26,13 @@ test('resizeKeydown：Home 复位 + 箭头步进 + 方向 + 钳制', () => {
 });
 
 test('三页不再残留手写的 step/Home 分支', () => {
-  // 2026-12-02：三页分栏键盘全部走 usePanelSplitWidth（内部统一调 handleResizeKeydown）。
-  for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
+  // 2026-12-02：保留分栏的页面键盘全部走 usePanelSplitWidth（内部统一调 handleResizeKeydown）。
+  // 2026-12-08：ConfigCenterPage 已彻底移除左侧双侧栏，不再使用分栏宽度钩子。
+  for (const file of ['pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
     assert.match(read(file), /usePanelSplitWidth\(\{/, `${file}：分栏键盘未走共享钩子`);
     assert.doesNotMatch(read(file), /import \{ handleResizeKeydown \}/, `${file}：仍直接 import handleResizeKeydown（应走钩子）`);
   }
+  assert.doesNotMatch(read('pages/ConfigCenterPage.tsx'), /import \{ handleResizeKeydown \}/, 'pages/ConfigCenterPage.tsx：不得残留 handleResizeKeydown 导入');
   assert.match(read('features/usePanelSplitWidth.ts'), /handleResizeKeydown\(event, \{/, '共享钩子丢了键盘调宽');
   for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
     const source = read(file);

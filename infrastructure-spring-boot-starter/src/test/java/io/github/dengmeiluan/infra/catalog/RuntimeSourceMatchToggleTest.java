@@ -109,7 +109,8 @@ class RuntimeSourceMatchToggleTest {
         String src = new String(Files.readAllBytes(impl), StandardCharsets.UTF_8);
         assertTrue(src.contains("private volatile Map<String, InfrastructureSourceMatchRule> sourceMatchRules;"),
                 "规则表必须是可替换的 volatile 引用；写成 final 快照就只能重启生效");
-        assertTrue(src.contains("setSourceMatchEnabled(") && src.contains("invalidateAggregates();"),
+        assertTrue(src.contains("setSourceMatchEnabled(")
+                        && (src.contains("invalidateAggregates();") || src.contains("invalidateAggregateCaches(")),
                 "打标后必须失效聚合，否则页面看到旧结果");
     }
 

@@ -46,13 +46,15 @@ test('任务1：keyset 分页接线——判定/推进/清空三态 + cursor 不
 });
 
 test('任务2：成员数列——physicalResourceCount 列头 + memberCount 服务端排序受控 + 排序键映射', () => {
-  assert.match(columnsTsx, /dataIndex: 'physicalResourceCount'/);
-  // 2026-12-01 合并：受控回读经统一工厂的 current 入参（asc/desc 语义不变）。
-  assert.match(columnsTsx, /current: query\.sortBy === 'memberCount' \? \(query\.sortOrder === 'desc' \? 'desc' : 'asc'\) : null/);
-  // 2026-12-01 合并：方向序列不再手写，改验列仍委托统一工厂（首点按列类型）。
-  // 2026-12-01 合并：sorter 标记由统一工厂产出（宿主不再手写 sorter: true）。
-  assert.match(columnsTsx, /consoleSortColumnProps\(\{[\s\S]{0,200}?label: '成员数'/);
-  assert.match(locatorPage, /field === 'physicalResourceCount' \? 'memberCount' : null/, '列键→服务端排序键映射（VO 字段名≠投影列名）');
+  // 2026-12-07：受控排序收编进 ConsoleTable（列声明 sortKind: 'number'，页面传入 resourceSortState/handleResourceSortChange）。
+  assert.match(
+    columnsTsx,
+    /key: 'physicalResourceCount',\s*title: <ColumnTitle title="成员数"[\s\S]{0,160}?dataIndex: 'physicalResourceCount',[\s\S]{0,120}?sortKind: 'number',/,
+    '成员数列应声明 physicalResourceCount 与 number 排序类型',
+  );
+  assert.match(locatorPage, /query\.sortBy === 'memberCount' \? 'physicalResourceCount'/, '服务端排序回读应映射 memberCount → physicalResourceCount');
+  assert.match(locatorPage, /next\.key === 'physicalResourceCount' \? 'memberCount'/, '列键→服务端排序键映射（VO 字段名≠投影列名）');
+  assert.match(locatorPage, /sort=\{\{ value: resourceSortState, onChange: handleResourceSortChange \}\}/, 'ConsoleTable 应绑定受控排序状态');
 });
 
 test('任务3：扫描状态 tab 下次尝试并入失败原因列——nextAttemptAt 消费 + 无值不造倒计时', () => {
@@ -63,11 +65,14 @@ test('任务3：扫描状态 tab 下次尝试并入失败原因列——nextAtte
   assert.match(locatorPage, /if \(!failure && !backoffText\) \{\s*return <span>-<\/span>;/, '无值如实占位不造倒计时');
 });
 
-test('任务4：扫描计数对账——归一驱动 + 不一致行条件渲染（全一致不出现）', () => {
+test('任务4：扫描计数对账——四态归因摘要 + 紧凑 Tooltip + 横向表格抽屉（消灭 97 行黑色 Tooltip）', () => {
   assert.match(locatorPage, /const sourceReconcileRows = useMemo\(\s*\(\) => normalizeSourceReconcile\(catalogStats\?\.sourceReconcile\),/);
-  assert.match(locatorPage, /sourceReconcileRows\.some\(\(row\) => row\.inconsistent\)/, '不一致行存在才渲染对账条');
-  assert.match(locatorPage, /row\.inconsistent\.length|inconsistent\.length/, '不一致计数进摘要');
-  assert.match(apiSource, /sourceReconcile\?: Array<\{\s*sourceKey: string;/, 'API 契约：对账三元组可缺省');
+  assert.match(locatorPage, /const sourceReconcileSummary = useMemo\(\s*\(\) => summarizeSourceReconcile\(sourceReconcileRows\),/);
+  assert.match(locatorPage, /<SourceReconcileDrawer[\s\S]{0,160}open=\{reconcileDrawerOpen\}/, '点击扫描对账必须打开横向表格抽屉');
+  assert.match(locatorPage, /点击打开横向对账明细表/, 'Tooltip 只给简洁 2 行摘要，不塞明细清单');
+  assert.doesNotMatch(locatorPage, /inconsistent\.map\([\s\S]{0,200}\.join\('\\n'\)/, '严禁把全量明细塞进 Tooltip');
+  assert.match(locatorPage, /对账正常（/, '仅限流保留/宽限观察时走中性 info 态，绝不假报红');
+  assert.match(apiSource, /sourceReconcile\?: Array<\{\s*sourceKey: string;/, 'API 契约：对账行可缺省');
 });
 
 test('任务5：审计观测——未确认候选读数 + 分片模式分布条（数据面归一）', () => {
@@ -93,9 +98,10 @@ test('任务7：变体对比——diffStructureColumns 消费 + 对比开启时�
   assert.match(locatorPage, /对比变体/, '双选入口有可读词面');
 });
 
-test('任务8：类型色卡——预览与表格视图都走 typeTagProps 单源（跨页恒同色）', () => {
-  assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(item\.typeText\)\}>\{item\.typeText \|\| '-'\}<\/span>/, '结构预览类型本体');
-  assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(value\)\}>\{value \|\| '-'\}<\/span>/, '表格视图类型本体（含对比视图 A/B 列）');
+test('任务8：类型色卡——字段表与结构对比表都走 typeTagProps 单源（跨页恒同色）', () => {
+  // 2026-12-07：字段结构重复预览视图已退役，收编为单一 ConsoleTable（resources|columns）+ 变体对比表（resources|structure-diff），两处均走 typeTagProps 单源。
+  assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(value\)\}>\{value\}<\/span>/, '对比视图 A/B 列类型本体');
+  assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(value\)\}>\{value \|\| '-'\}<\/span>/, '字段表类型本体');
   assert.match(locatorPage, /import \{ typeTagProps \} from '\.\.\/features\/shared\/typeTone';/, '单源 import（不自建映射表）');
 });
 

@@ -50,19 +50,20 @@ test('契约⑥：md5 短码 + mono 令牌（不渲染原文，指纹通道只�
   assert.match(drawer, /var\(--qh-mono\)/, '指纹必须 var(--qh-mono) 等宽');
 });
 
-test('契约⑦：整组导出降级方案——downloadText 判例 + 头注释标注 + 300ms 串行 + 预览', () => {
+test('契约⑦：整组导出降级方案——downloadText 判例 + 头注释标注 + 300ms 串行 + 预览确认', () => {
   assert.match(drawer, /downloadText\(/, '逐文件下载必须复用 tableExport.downloadText（Blob+a[download] 判例）');
   assert.match(drawer, /groupExportFileBody\(/, 'masked 内容必须过纯函数加头注释（MASKED 标注有单测）');
   assert.match(drawer, /serializeDownloads\(/, '必须串行触发下载（无 zip 库降级，间隔 300ms）');
   assert.match(drawer, /GROUP_EXPORT_DOWNLOAD_INTERVAL_MS/, '间隔必须用常量（300ms）');
-  assert.match(drawer, /<Popconfirm/, '导出前必须清单预览（份数+大小估计）确认');
+  // 2026-12-07 统一二次确认到 ConfirmButton 单源：仍保留份数+大小估计清单预览
+  assert.match(drawer, /<ConfirmButton[\s\S]{0,600}?confirmTitle=\{`导出整组（\$\{exportPlan\.items\.length\} 份）`\}/, '导出前必须经 ConfirmButton 清单预览确认');
   assert.match(drawer, /buildGroupExportPlan\(entries\)/, '导出计划必须走纯函数（截断与矩阵同纪律）');
 });
 
-test('契约⑧：宽度记忆零新键——复用 infra.config.diffDrawer.width.v1 + 默认 min(1080px, 100vw)', () => {
-  assert.match(drawer, /useResizableDrawer\('infra\.config\.diffDrawer\.width\.v1'\)/,
-    '必须复用跨环境对比抽屉宽度键（默认宽同为 1080，GroupDiffDrawer 复用同键同理由）');
-  assert.match(drawer, /drawerWidth \?\? 'min\(1080px, 100vw\)'/, '默认宽必须是 min(1080px, 100vw)');
+test('契约⑧：宽度记忆零新键——经 ConsoleDrawer 复用 infra.config.diffDrawer.width.v1 + 默认 min(1080px, 100vw)', () => {
+  assert.match(drawer, /<ConsoleDrawer[\s\S]{0,200}?storageKey="infra\.config\.diffDrawer\.width\.v1"/,
+    '必须经 ConsoleDrawer 复用跨环境对比抽屉宽度键（默认宽同为 1080，GroupDiffDrawer 复用同键同理由）');
+  assert.match(drawer, /defaultWidth="min\(1080px, 100vw\)"/, '默认宽必须是 min(1080px, 100vw)');
 });
 
 test('契约⑨：可取消 + 防串台（epoch 双半边：池侧 shouldStop + 落地侧 patchCell 检查）', () => {

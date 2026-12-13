@@ -3,7 +3,7 @@ import { normalizeConfigFormat } from './configFormat.ts';
 import React, { useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
+import { Alert, Button, Select, Space, Typography } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { isRequestCancelled } from '../../api/apiError';
 import { getConfigHistoryContent, fetchConfigHistoryDiff, type ConfigContent, type ConfigHistoryDiff, type ConfigHistoryEntry } from '../../api/configCenter';
@@ -14,8 +14,8 @@ import { copyWithToast } from '../../utils/manualCopy';
 import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
 import { HighlightText } from '../../components/HighlightText';
-import { InlineSearch } from '../../components/InlineSearch';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { SearchInput } from '../../components/SearchInput';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 // 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
 // 2026-11-22 波14 W-F10 S3 P0：ConfigHistoryDiffPair 是双选对比的上抛契约类型。
 import ConfigHistoryPanel, { type ConfigHistoryDiffPair } from './ConfigHistoryPanel';
@@ -52,7 +52,7 @@ import {
   type JsonTreeNode,
 } from './jsonTreeView';
 import { collectConfigSections } from './sectionNav';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { resolveMaskedConfigBadge } from './configPublishFlow';
 
 /*
  * 2026-11-22 固定 maxHeight 补「展开」出口：校验问题面板 maxHeight 220（≈7 行）此前
@@ -125,6 +125,7 @@ export default function ConfigContentDrawer({
   onRollbackDraft,
   canRollback,
   activatePanel,
+  isProduction,
 }: {
   open: boolean;
   onClose: () => void;
@@ -158,6 +159,8 @@ export default function ConfigContentDrawer({
    * 行为零变化（默认原文态）。只在本 effect 消费一次，用户此后可自由切换面板。
    */
   activatePanel?: 'referencing-resources' | null;
+  /** 当前展示的配置是否位于生产命名空间（用于区分「生产密钥脱敏」与显式开启时的「含脱敏密钥·只读」）。 */
+  isProduction?: boolean;
 }) {
   const [copying, setCopying] = useState(false);
   // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
@@ -711,27 +714,21 @@ export default function ConfigContentDrawer({
       setTreeFallbackNotice(true);
     }
   }, [viewMode, jsonTree]);
-  // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
-  // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       className="config-content-drawer"
       open={open}
       onClose={onClose}
-      // 2026-11-21 W-F1：默认宽加 100vw 钳制——窄视口/宿主 606px iframe 里裸 860 直接
-      // 横向溢出（本抽屉无 .infrastructure-drawer 的 CSS 保底类）。ManualCopyDrawer
-      // 的 min(520px,100vw) 同款纪律；记忆值路径由 useResizableDrawer 的视口平衡钳制兜底。
-      width={drawerWidth ?? 'min(860px, 100vw)'}
+      storageKey="infra.config.drawerWidth.v1"
+      defaultWidth="min(860px, 100vw)"
       title={displayed ? displayed.dataId : '配置原文'}
       destroyOnHidden
-      // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
         // 2026-11-22 加 wrap：工具行原有 10+ 件控件在默认 860px 抽屉里已贴满，本批再进
         // 「树视图切换 + 分节导航」两件——不换行会把先到的钮挤出视口（读数带 W-F1 同判例）。
         <Space size={8} wrap>
-          <InlineSearch
+          <SearchInput
             value={needle}
             onChange={setNeedle}
             ariaLabel="在配置原文里检索"
@@ -954,12 +951,6 @@ export default function ConfigContentDrawer({
         </Space>
       )}
     >
-      {/*
-        左缘拖拽手柄：与连接中心/资源中心同款。样式由 detail-drawer.css 的
-        `.infra-drawer-resize-handle`（absolute; left:0; height:100%; cursor:ew-resize）提供，
-        由 ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。
-      */}
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {displayedLoading ? <PanelSkeleton rows={12} /> : null}
       {!displayedLoading && displayedFailed ? (
         activeHistory ? (
@@ -1007,6 +998,14 @@ export default function ConfigContentDrawer({
               <SemanticTag tone="neutral" title={displayed.group}>分组 · {displayed.group}</SemanticTag>
               <SemanticTag tone="neutral">格式 · {displayed.format}</SemanticTag>
               {displayed.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+              {(() => {
+                const maskedMeta = resolveMaskedConfigBadge({ masked: displayed.masked, isProduction });
+                return maskedMeta ? (
+                  <SemanticTag tone="warning" title="含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）">
+                    {maskedMeta.badge}
+                  </SemanticTag>
+                ) : null;
+              })()}
               {/*
                 2026-11-21 W-CFG：校验摘要徽标（校验开启时常驻）：有错红 / 无错有警黄 / 全清灰。
                 只报错误/警告两级（提示级不进徽标，详情在底部面板）——徽标是结论不是清单。
@@ -1019,15 +1018,18 @@ export default function ConfigContentDrawer({
               <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{displayed.sizeBytes} 字符</Typography.Text>
             </Space>
           </div>
-          {displayed.masked ? (
-            <Alert
-              type="info"
-              showIcon
-              className="config-center-drawer-masked"
-              message="生产凭据已脱敏"
-              description="该命名空间属生产环境：账号/密钥类配置项的值已打码为 ******，键名与结构保持原样。这是与连接中心一致的凭据纪律，不是配置缺失或读取失败。"
-            />
-          ) : null}
+          {(() => {
+            const maskedMeta = resolveMaskedConfigBadge({ masked: displayed.masked, isProduction });
+            return maskedMeta ? (
+              <Alert
+                type="warning"
+                showIcon
+                className="config-center-drawer-masked"
+                message={maskedMeta.alertTitle}
+                description={maskedMeta.alertDescription}
+              />
+            ) : null;
+          })()}
           {displayed.truncated ? (
             <Alert
               type="warning"
@@ -1077,6 +1079,7 @@ export default function ConfigContentDrawer({
                 }}
                 onRollback={onRollbackDraft ? (entry) => void rollbackToHistory(entry) : undefined}
                 canRollback={canRollback === true && rollbackLoadingNid === null}
+                masked={content?.masked === true || displayed.masked === true}
                 onDiffPair={handleHistoryDiffPair}
               />
               {/*
@@ -1128,9 +1131,9 @@ export default function ConfigContentDrawer({
                             <span title={`A 侧 nid ${historyDiffPair.fromNid} · md5 ${historyDiff.fromMd5 ?? '未知'}`}>
                               A · {historyDiffPair.fromLabel}
                             </span>
-                            <span>{`+${historyDiff.addedLines} / −${historyDiff.removedLines} / ~${historyDiff.changedLines}`}</span>
-                            <span title={`B 侧 nid ${historyDiffPair.toNid} · md5 ${historyDiff.toMd5 ?? '未知'}`}>
-                              B · {historyDiffPair.toLabel}
+                            <span className="config-center-diff-head-right" title={`B 侧 nid ${historyDiffPair.toNid} · md5 ${historyDiff.toMd5 ?? '未知'}`}>
+                              <span>B · {historyDiffPair.toLabel}</span>
+                              <span>{`+${historyDiff.addedLines} / −${historyDiff.removedLines} / ~${historyDiff.changedLines}`}</span>
                             </span>
                           </div>
                           <div className="config-center-diff-body">
@@ -1286,7 +1289,7 @@ export default function ConfigContentDrawer({
           ) : null}
         </>
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }
 

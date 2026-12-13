@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.config;
 
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.configcenter.DefaultInfrastructureConfigCenterService;
@@ -9,6 +10,7 @@ import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -50,7 +52,9 @@ public class InfrastructureConfigCenterAutoConfiguration {
             InfrastructureConfigPublishAuditService publishAuditService,
             ObjectProvider<InfrastructureResourceCatalogMapper> catalogMapperProvider,
             ObjectProvider<InfrastructureResourcePolicy> resourcePolicyProvider,
-            ObjectProvider<InfrastructureCatalogRuntime> catalogRuntimeProvider) {
+            ObjectProvider<InfrastructureCatalogRuntime> catalogRuntimeProvider,
+            ObjectProvider<InfraSecurityAuditService> securityAuditServiceProvider,
+            ObjectProvider<InfrastructureSecurityContext> securityContextProvider) {
         DefaultInfrastructureConfigCenterService service = new DefaultInfrastructureConfigCenterService(
                 moduleProperties.getConfigCenter(), moduleProperties,
                 mseNacosGateway, nacosDataPlaneClient, publishAuditService);
@@ -58,6 +62,8 @@ public class InfrastructureConfigCenterAutoConfiguration {
                 catalogMapperProvider.getIfAvailable(),
                 resourcePolicyProvider.getIfAvailable(),
                 catalogRuntimeProvider.getIfAvailable());
+        service.setSecurityAuditService(securityAuditServiceProvider.getIfAvailable());
+        service.setSecurityContext(securityContextProvider.getIfAvailable());
         return service;
     }
 }

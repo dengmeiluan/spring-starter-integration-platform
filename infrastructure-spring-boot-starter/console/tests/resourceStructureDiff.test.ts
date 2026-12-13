@@ -14,8 +14,11 @@ import test from 'node:test';
 import { register } from 'node:module';
 import {
   diffStructureColumns,
+  diffStructureIndexes,
   structureDiffSummary,
+  structureIndexDiffSummary,
   type StructureColumnLike,
+  type StructureIndexLike,
 } from '../src/features/resource-locator/structureDiff.ts';
 
 register('./helpers/ts-extension-resolver.mjs', import.meta.url);
@@ -114,6 +117,30 @@ test('行序稳定：A 侧原序在前，B 侧独有按 B 侧原序缀尾；无�
     ['z:same', 'a:same', 'b2:added', 'b1:added'],
     'A 侧序（z,a）在前，B 独有（b2,b1）按 B 侧原序缀尾，无名行剔除',
   );
+});
+
+test('索引差异：识别新增/删除/唯一性与列序变更', () => {
+  const idxA: StructureIndexLike[] = [
+    { name: 'PRIMARY', primary: true, unique: true, columns: ['id'] },
+    { name: 'idx_symbol_time', primary: false, unique: false, columns: ['symbol', 'trade_time'] },
+    { name: 'idx_legacy', primary: false, unique: false, columns: ['side'] },
+  ];
+  const idxB: StructureIndexLike[] = [
+    { name: 'PRIMARY', primary: true, unique: true, columns: ['id'] },
+    { name: 'idx_symbol_time', primary: false, unique: true, columns: ['symbol', 'trade_time', 'venue_code'] },
+    { name: 'idx_account_created', primary: false, unique: false, columns: ['account_id', 'created_at'] },
+  ];
+  const rows = diffStructureIndexes(idxA, idxB);
+  assert.deepEqual(rows.map((r) => `${r.name}:${r.kind}`), [
+    'PRIMARY:same',
+    'idx_symbol_time:changed',
+    'idx_legacy:removed',
+    'idx_account_created:added',
+  ]);
+  assert.equal(rows[1].uniqueChanged, true);
+  assert.equal(rows[1].columnsChanged, true);
+  assert.equal(structureIndexDiffSummary(rows), '3 处索引差异：1 新增 / 1 删除 / 1 变更');
+  assert.equal(structureIndexDiffSummary([rows[0]]), '索引一致');
 });
 
 test('防御：null/空入参按空清单处理（全对侧为 added/removed）', () => {

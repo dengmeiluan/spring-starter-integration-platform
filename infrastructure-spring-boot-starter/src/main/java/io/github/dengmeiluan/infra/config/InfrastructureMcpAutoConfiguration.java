@@ -1,8 +1,10 @@
 package io.github.dengmeiluan.infra.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.mcp.McpAccessService;
 import io.github.dengmeiluan.infra.mcp.McpController;
+import io.github.dengmeiluan.infra.mcp.McpIpAllowlistGuard;
 import io.github.dengmeiluan.infra.mcp.McpJsonRpcHandler;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import io.github.dengmeiluan.infra.mcp.McpResourceReader;
@@ -183,9 +185,17 @@ public class InfrastructureMcpAutoConfiguration {
      */
     @Bean("infrastructureMcpCallAuditRecorder")
     @ConditionalOnMissingBean
-    public McpCallAuditRecorder infrastructureMcpCallAuditRecorder(McpProperties properties,
-                                                                  McpCallAuditStore auditStore) {
-        return new McpCallAuditRecorder(auditStore, properties);
+    public McpCallAuditRecorder infrastructureMcpCallAuditRecorder(
+            McpProperties properties,
+            McpCallAuditStore auditStore,
+            ObjectProvider<io.github.dengmeiluan.infra.audit.InfraSecurityAuditService> securityAuditServiceProvider) {
+        McpCallAuditRecorder recorder = new McpCallAuditRecorder(auditStore, properties);
+        io.github.dengmeiluan.infra.audit.InfraSecurityAuditService securityAuditService =
+                securityAuditServiceProvider == null ? null : securityAuditServiceProvider.getIfAvailable();
+        if (securityAuditService != null) {
+            recorder.setSecurityAuditService(securityAuditService);
+        }
+        return recorder;
     }
 
     /**
@@ -281,13 +291,32 @@ public class InfrastructureMcpAutoConfiguration {
                 configCenterProvider.getIfAvailable(), objectMapper);
     }
 
+    @Bean("infrastructureMcpIpAllowlistGuard")
+    @ConditionalOnMissingBean
+    public McpIpAllowlistGuard infrastructureMcpIpAllowlistGuard(McpProperties properties) {
+        return new McpIpAllowlistGuard(properties);
+    }
+
     @Bean("infrastructureMcpController")
     @ConditionalOnMissingBean
-    public McpController mcpController(McpJsonRpcHandler handler, McpProperties properties,
-                                       ObjectProvider<McpCallAuditRecorder> auditRecorderProvider) {
+    public McpController mcpController(
+            McpJsonRpcHandler handler,
+            McpProperties properties,
+            ObjectProvider<McpCallAuditRecorder> auditRecorderProvider,
+            ObjectProvider<McpIpAllowlistGuard> ipAllowlistGuardProvider,
+            ObjectProvider<InfraSecurityAuditService> securityAuditServiceProvider) {
         // 端点路径随 infrastructure.mcp.path 走（宿主可能与其它 MCP 共存，需可配置）
-        return new McpController(handler, properties.getPath(), properties,
-                auditRecorderProvider.getIfAvailable());
+        McpIpAllowlistGuard guard = ipAllowlistGuardProvider == null ? null : ipAllowlistGuardProvider.getIfAvailable();
+        if (guard == null) {
+            guard = new McpIpAllowlistGuard(properties);
+        }
+        return new McpController(
+                handler,
+                properties.getPath(),
+                properties,
+                auditRecorderProvider == null ? null : auditRecorderProvider.getIfAvailable(),
+                guard,
+                securityAuditServiceProvider == null ? null : securityAuditServiceProvider.getIfAvailable());
     }
 
     /**

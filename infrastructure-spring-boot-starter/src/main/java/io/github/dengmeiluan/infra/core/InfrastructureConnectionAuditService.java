@@ -42,7 +42,7 @@ public class InfrastructureConnectionAuditService {
 
         InfraAuditEvent event = InfraAuditEvent.builder()
                 .module("基础设施")
-                .action(action)
+                .action(clipAction(action, 64))
                 .userId(user == null ? null : user.getId())
                 .username(user == null ? null : user.getUsername())
                 .method("INTERNAL")
@@ -84,7 +84,7 @@ public class InfrastructureConnectionAuditService {
 
         InfraAuditEvent.Builder event = InfraAuditEvent.builder()
                 .module("基础设施")
-                .action(clip(action, 64))
+                .action(clipAction(action, 64))
                 .userId(user == null ? null : user.getId())
                 .username(user == null ? null : user.getUsername())
                 .method("INTERNAL")
@@ -110,7 +110,7 @@ public class InfrastructureConnectionAuditService {
                                 boolean success) {
         InfraAuditEvent.Builder event = InfraAuditEvent.builder()
                 .module("基础设施")
-                .action(clip(action, 64))
+                .action(clipAction(action, 64))
                 .userId(user == null ? null : user.getId())
                 .username(user == null ? null : user.getUsername())
                 .method("WS")
@@ -159,6 +159,33 @@ public class InfrastructureConnectionAuditService {
             return "";
         }
         String safe = value.replaceAll("[^A-Za-z0-9._-]", "_");
+        return safe.length() <= length ? safe : safe.substring(0, length);
+    }
+
+    /**
+     * 动作字段消毒裁剪：保留中文、Unicode 字母/数字与常见分隔符（{@code ._-:/ }），
+     * 仅剔除控制字符（{@code \r\n\t} 等）与引号/分号，杜绝中文动作被破坏为 {@code _______}。
+     */
+    static String clipAction(String value, int length) {
+        if (value == null || length <= 0) {
+            return "";
+        }
+        int cap = length + 16;
+        StringBuilder sb = new StringBuilder(Math.min(value.length(), length));
+        for (int i = 0; i < value.length() && sb.length() < cap; i++) {
+            char ch = value.charAt(i);
+            if (ch == '"' || ch == '\'' || ch == ';') {
+                continue;
+            }
+            if (Character.isISOControl(ch)) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') {
+                    sb.append(' ');
+                }
+                continue;
+            }
+            sb.append(ch);
+        }
+        String safe = sb.toString().trim();
         return safe.length() <= length ? safe : safe.substring(0, length);
     }
 

@@ -126,7 +126,7 @@ class InfrastructureBatchExportServiceTest {
                         new ObjectMapper()),
                 resolver,
                 templateRegistry,
-                new InfrastructureExportPolicy(resolver, templateRegistry, connectionPolicy),
+                new InfrastructureExportPolicy(resolver, templateRegistry, connectionPolicy, proofService),
                 confirmationService,
                 auditService,
                 properties,
@@ -281,33 +281,43 @@ class InfrastructureBatchExportServiceTest {
 
     @Test
     void preflightClassifiesEveryRecordOnceWithoutReturningSecrets() throws Exception {
-        InfrastructureConnectionVO testReady = record("qa-export", "qa", "READ_WRITE",
+        // 2026-12-08（2.0.446 仅生产隔离 · Fail-Closed）：测试域 READ_ONLY/READ_WRITE 均恢复 EXPORTABLE；
+        // 生产域与未知/空环境可写连接继续降级 METADATA_ONLY（PRODUCTION_SECRET_BLOCKED）。
+        InfrastructureConnectionVO testReadOnly = record("qa-export", "qa", "READ_ONLY",
+                "READY", "NOT_VERIFIED", true);
+        InfrastructureConnectionVO testWrite = record("qa-write", "qa", "READ_WRITE",
                 "READY", "NOT_VERIFIED", true);
         InfrastructureConnectionVO productionReadOnly = record(
                 "prod-read-only", "prd", "READ_ONLY", "READY", "REACHABLE", true);
         InfrastructureConnectionVO productionWrite = record(
                 "prod-write", "prd", "RESTRICTED", "READY", "REACHABLE", true);
+        InfrastructureConnectionVO unknownEnvWrite = record(
+                "unknown-write", "unknown", "READ_WRITE", "READY", "REACHABLE", true);
         InfrastructureConnectionVO unsupportedFormat = record(
                 "qa-unsupported", "qa", "READ_WRITE", "READY", "NOT_VERIFIED", false);
         InfrastructureConnectionVO parseFailed = record(
                 "qa-parse-failed", "qa", "READ_WRITE", "ERROR", "NOT_VERIFIED", true);
-        cache(testReady, productionReadOnly, productionWrite, unsupportedFormat, parseFailed);
+        cache(testReadOnly, testWrite, productionReadOnly, productionWrite, unknownEnvWrite,
+                unsupportedFormat, parseFailed);
+        resolver.readOnlyIds.add("qa-export");
         resolver.readOnlyIds.add("prod-read-only");
         when(confirmationService.issue(any())).thenReturn("opaque-confirmation-token");
 
         InfrastructureExportPreflightVO result = exportService.preflight(
                 preflight(explicit(Arrays.asList(
-                        "qa-export", "prod-read-only", "prod-write",
+                        "qa-export", "qa-write", "prod-read-only", "prod-write", "unknown-write",
                         "qa-unsupported", "qa-parse-failed")), true),
                 configUser());
 
         assertCategory(result, "qa-export", "EXPORTABLE");
+        assertCategory(result, "qa-write", "EXPORTABLE");
         assertCategory(result, "prod-read-only",
                 "PRODUCTION_READ_ONLY_CONFIRMATION_REQUIRED");
         assertCategory(result, "prod-write", "METADATA_ONLY");
+        assertCategory(result, "unknown-write", "METADATA_ONLY");
         assertCategory(result, "qa-unsupported", "FORMAT_UNSUPPORTED");
         assertCategory(result, "qa-parse-failed", "PARSE_FAILED");
-        assertEquals(5, result.getCounts().values().stream()
+        assertEquals(7, result.getCounts().values().stream()
                 .mapToInt(Integer::intValue).sum());
         assertTrue(result.isProductionConfirmationRequired());
         assertEquals("opaque-confirmation-token", result.getConfirmationToken());
@@ -585,21 +595,33 @@ class InfrastructureBatchExportServiceTest {
     @Test
     void testEnvironmentCredentialExportWritesOnlyPolicyApprovedSecretFields()
             throws Exception {
-        InfrastructureConnectionVO testRecord = record(
-                "qa-credential", "qa", "READ_WRITE", "READY", "NOT_VERIFIED", true);
-        cache(testRecord);
+        // 2026-12-08（2.0.446 仅生产隔离）：测试环境 READ_WRITE 导出 password，READ_ONLY 导出 ro_passwd；
+        // 未知/生产环境可写连接绝不生成 secrets/ 文件。
+        InfrastructureConnectionVO testWritable = record(
+                "qa-writable", "qa", "READ_WRITE", "READY", "NOT_VERIFIED", true);
+        InfrastructureConnectionVO testReadOnly = record(
+                "qa-credential", "qa", "READ_ONLY", "READY", "NOT_VERIFIED", true);
+        InfrastructureConnectionVO nullEnvWritable = record(
+                "null-env-writable", null, "READ_WRITE", "READY", "REACHABLE", true);
+        cache(testWritable, testReadOnly, nullEnvWritable);
+        resolver.readOnlyIds.add("qa-credential");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        exportService.export(export(explicit(Collections.singletonList(
-                "qa-credential")), true, null), response, configUser());
+        exportService.export(export(explicit(Arrays.asList(
+                "qa-writable", "qa-credential", "null-env-writable")), true, null), response, configUser());
 
         Map<String, byte[]> zip = unzip(response.getContentAsByteArray());
-        String path = "secrets/qa-credential/credentials.properties";
-        assertTrue(zip.containsKey(path));
-        String credentials = new String(zip.get(path), StandardCharsets.UTF_8);
-        assertEquals("password=synthetic-password-value", credentials);
+        String writablePath = "secrets/qa-writable/credentials.properties";
+        assertTrue(zip.containsKey(writablePath));
+        assertEquals("password=synthetic-password-value",
+                new String(zip.get(writablePath), StandardCharsets.UTF_8));
+        String roPath = "secrets/qa-credential/credentials.properties";
+        assertTrue(zip.containsKey(roPath));
+        String credentials = new String(zip.get(roPath), StandardCharsets.UTF_8);
+        assertEquals("ro_passwd=synthetic-password-value", credentials);
         assertFalse(credentials.contains("jdbc:synthetic"));
         assertFalse(credentials.contains("credentialMode"));
+        assertFalse(zip.containsKey("secrets/null-env-writable/credentials.properties"));
     }
 
     @Test

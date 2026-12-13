@@ -53,12 +53,13 @@ test('契约③：面板 409 降级文案存在且按钮不藏（能力探测透
   assert.match(panel, /result\.available !== false|!result\.available/, '200 体的 available=false 防御位必须接线');
 });
 
-test('契约④：面板正常渲染态——时间/短 md5/显示更多/失败重试四件套', () => {
-  // 2026-12-02 收编引擎：条目行从自绘 map 迁到 ConsoleTableSurface，行内取 row.entry.*。
+test('契约④：面板正常渲染态——时间/短 md5/统一服务端真分页/失败重试四件套', () => {
+  // 2026-12-07 统一真分页：历史列表走 ConsoleTable manual 服务端分页（不再 ShowMoreRow append）。
   assert.match(panel, /formatHistoryTimestamp\(row\.entry\.lastModifiedAt\)/, '条目时间必须走纯函数归一（epoch/字符串双形态）');
   assert.match(panel, /shortMd5\(row\.entry\.md5\)/, '条目必须展示短 md5');
-  assert.match(panel, /显示更多/, '分页口径是「前 10 条 + 显示更多」（append 范式），不是页码翻页');
-  assert.match(panel, /load\(page \+ 1, true\)/, '「显示更多」必须追加下一页');
+  assert.match(panel, /manual: true,[\s\S]{0,200}?pageSizeOptions: \[10, 20, 50\],[\s\S]{0,80}?showSizeChanger: true,[\s\S]{0,80}?visibility: 'always',/, '历史表必须接入统一服务端 ConsoleTable 分页');
+  assert.match(panel, /pageNum: Math\.max\(0, targetPage - 1\)/, '后端 /history 接口为 0-based pageNum，必须将 1-based UI 页码减一透传');
+  assert.doesNotMatch(panel, /<ShowMoreRow\b/, '数据表分页已统一到 ConsoleTable，不应残留 ShowMoreRow');
   // 2026-12-02：失败态收敛到 LoadFailureAlert（title 走 antd 6 新属性，重试按钮由组件统一提供）
   assert.match(panel, /<LoadFailureAlert[\s\S]{0,120}?title="历史列表未加载"/, '非 409 失败必须有独立失败态文案');
   assert.match(panel, /onRetry=\{retry\}/, '失败态必须带重试入口');
@@ -97,7 +98,7 @@ test('契约⑨：rollbackConfig 钉在 POST /rollback 上，五入参逐字段�
   const rollbackFn = api.slice(start, end < 0 ? undefined : end);
   assert.match(
     rollbackFn,
-    /rollbackConfig\(request: \{\s*namespaceId: string;\s*group: string;\s*dataId: string;\s*nid: string;\s*expectedMd5: string;\s*\}\): Promise<\{ md5: string \}>/,
+    /rollbackConfig\(request: \{\s*namespaceId: string;\s*group: string;\s*dataId: string;\s*nid: string;\s*expectedMd5: string;\s*\}(?:,\s*options\?: \{ signal\?: AbortSignal \})?\): Promise<\{ md5: string \}>/,
     '签名必须逐字一致：参数名 request，五字段类型与返回 {md5: string} 钉死（页面侧按此接线）',
   );
   for (const param of ['namespaceId', 'group', 'dataId', 'nid', 'expectedMd5']) {

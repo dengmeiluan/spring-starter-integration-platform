@@ -53,10 +53,11 @@ test('bar encoding is keyword-driven and column-relative', () => {
 
 test('bar render composes with copy affordance (not replacing it)', () => {
   const src = normalized(rendererSource);
-  // 2026-12-01：列装配收编到 ConsoleTable 的声明式列对象——渲染分支与复制 onCell 仍在同一列上。
+  // 2026-12-07：列装配由 ConsoleTable 承载，条形分支在 render 内同元素组合点击复制语义（不吞掉复制）。
   assert.ok(src.includes('className="infra-panel-bar"'));
   assert.ok(src.includes('className="infra-panel-bar-value"'));
-  assert.ok(src.includes('onCell: (record) => copyableSpanProps('));
+  assert.ok(src.includes("className={canCopy ? 'infra-panel-bar-cell infra-panel-copyable' : 'infra-panel-bar-cell'}"));
+  assert.ok(src.includes('onClick={canCopy && onCopy ? () => onCopy(text, title) : undefined}'));
 });
 
 test('bar css layers without occluding text', () => {
@@ -104,23 +105,25 @@ test('stored widths are validated (dirty values silently dropped)', () => {
 
 test('child table wires resize handles on both branches with controlled width', () => {
   const src = normalized(rendererSource);
-  // 48 轮起 hook 泛化到 hooks/useColumnWidths.ts（storageKey 参数化），面板传专用 key
-  assert.ok(src.includes("useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY)"));
+  // 2026-12-07 架构收编：ConsoleTable 单源托管 useColumnWidths(storageKey)，面板子表传入共享存储键。
   assert.ok(src.includes('PANEL_COL_WIDTHS_STORAGE_KEY'));
-  // 2026-12-01 架构收编：子表不再自己拼 resize/sort，统一交给 ConsoleTable；
-  // 列宽仍是页面级受控（宽度记忆跨 section 共享），经 widths/onWidthsChange 注入。
   assert.ok(src.includes('ConsoleTable<PanelChildRow>'));
-  assert.ok(src.includes('widths={colWidths}'));
-  assert.ok(src.includes('onWidthsChange={setColumnWidths}'));
-  assert.ok(src.includes('onWidthReset={resetPanelColumnWidth}'));
+  assert.ok(src.includes('storageKey={PANEL_COL_WIDTHS_STORAGE_KEY}'));
   assert.ok(src.includes('widthKey,'));
-  // 统一组件内：data-resizable 列序锚 + 右侧让位 + 可见手柄 + 键盘调宽
+  // 统一组件内：useColumnWidths 持久化 + data-resizable 列序锚 + 右侧让位 + 可见手柄 + 键盘调宽
   const tableKit = normalized(readFileSync(
     new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
-  for (const needle of ["'data-resizable': widthKey", 'beginTableColumnResize(', 'beginHeaderDragResize(', 'yieldedPanelWidths(', 'createHeaderResizeCell(']) {
+  for (const needle of [
+    'useColumnWidths(storageKey ??',
+    "'data-resizable': widthKey",
+    'beginTableColumnResize(',
+    'beginHeaderDragResize(',
+    'event.shiftKey ? 24 : 8',
+    'createHeaderResizeCell(',
+  ]) {
     assert.ok(tableKit.includes(needle), `ConsoleTable 缺 ${needle}`);
   }
-  assert.ok(tableKit.includes('onReset: (key) => resetWidth(key)'));
+  assert.ok(tableKit.includes('onReset: (key) => resizeContextRef.current.resetWidth(key)'));
 });
 
 test('子表空态走共享 EmptyState（compact）', () => {
@@ -129,11 +132,19 @@ test('子表空态走共享 EmptyState（compact）', () => {
 });
 
 test('resize handle css sits on panel th without breaking sticky head', () => {
+  const tableCss = readFileSync(
+    new URL('../src/styles/console-table.css', import.meta.url),
+    'utf8',
+  );
   assert.ok(cssSource.includes('th[data-panel-resizable]::after'));
   assert.ok(cssSource.includes('cursor: col-resize;'));
   assert.ok(cssSource.includes('border-right-color: var(--qh-primary);'));
-  // sticky 表头规则仍在前（43 轮质感层不得回退）
-  assert.ok(cssSource.indexOf('position: sticky;') > 0);
+  // 2026-12-07：全站数据表样式收编到 console-table.css（sticky 表头 + 可见列宽手柄同源）
+  const stickyAt = tableCss.indexOf('position: sticky;');
+  const gripAt = tableCss.indexOf('.ant-col-resize-grip {');
+  assert.ok(stickyAt > 0, 'console-table.css 缺 sticky 表头规则');
+  assert.ok(gripAt > stickyAt, '列宽手柄应位于 sticky 表头规则之后');
+  assert.ok(tableCss.includes('cursor: col-resize;'));
 });
 
 test('round 48: definition/index tables reuse the same resize paradigm', () => {
@@ -142,13 +153,15 @@ test('round 48: definition/index tables reuse the same resize paradigm', () => {
     'utf8',
   );
   const normalizedPage = normalized(locatorPage);
-  // 2026-12-01 收编 ConsoleTableSurface：4 张抽屉子表共用 infra.locator.defColWidths.v1，
-  // 键前缀 def|/idx| 命名空间不变；断言随引擎迁移、意图（同范式+独立命名空间）保持。
-  assert.ok(normalizedPage.includes('storageKey="infra.locator.defColWidths.v1"')
-    || normalizedPage.includes("useColumnWidths('infra.locator.defColWidths.v1')"));
-  for (const [tableId, prefix] of [['resources|columns', 'def'], ['resources|indexes', 'idx']]) {
+  // 2026-12-07 收编 ConsoleTable 单源：抽屉子表共用 infra.locator.defColWidths.v1，
+  // 逐列声明 widthKey: 'def|*' / 'idx|*' 保持独立命名空间。
+  assert.ok(normalizedPage.includes('storageKey="infra.locator.defColWidths.v1"'));
+  for (const [tableId, keyNeedle] of [
+    ['resources|columns', "widthKey: 'def|name'"],
+    ['resources|indexes', "widthKey: 'idx|name'"],
+  ]) {
     assert.ok(normalizedPage.includes(`tableId="${tableId}"`), tableId);
-    assert.ok(normalizedPage.includes('widthKeyOf={(key) => `' + prefix + '|${key}`}'), prefix + '| 宽度键');
+    assert.ok(normalizedPage.includes(keyNeedle), `${keyNeedle} 宽度键`);
   }
 });
 }
@@ -174,15 +187,15 @@ const cssSource = readFileSync(
 
 test('panel renderer exposes onCopy and guards placeholder values', () => {
   assert.ok(rendererSource.includes('onCopy?: (value: string, label: string) => void'));
-  assert.ok(rendererSource.includes("value === COPYABLE_PLACEHOLDER"));
+  assert.ok(rendererSource.includes('value !== COPYABLE_PLACEHOLDER'));
   assert.ok(rendererSource.includes('infra-panel-copyable'));
   // KV 与 CHILD_TABLE 两型都接线（METRICS 不接——指标卡片点击复制语义弱）。
-  // 第二十七轮起 ChildTable 增 panelKind/onNavigate（跳转语义位），归一空白后断言。
+  // 2026-12-07：ChildTable 列宽由 ConsoleTable(storageKey) 单源自管，不再经父层透传 colWidths。
   const normalized = rendererSource.replace(/\s+/g, ' ');
   assert.ok(normalized.includes(
     '<KvTable section={section} onCopy={onCopy} sparklineOf={sparklineOf} />'));
   assert.ok(normalized.includes(
-    '<ChildTable section={section} panelKind={panelKind} onCopy={onCopy} onNavigate={onNavigate} colWidths={colWidths} setColumnWidths={setColumnWidths} resetPanelColumnWidth={resetPanelColumnWidth} />'));
+    '<ChildTable section={section} panelKind={panelKind} onCopy={onCopy} onNavigate={onNavigate} />'));
 });
 
 test('resource page injects copySafeIdentifier into panels', () => {
@@ -259,42 +272,42 @@ test('PANEL_NAV_TARGETS locks the navigable semantic positions', () => {
   // 2026-11-21 波8 R166 B4：ES 数据流面板后备索引子表（第 0 列=索引名 → INDEX）
   assert.ok(src.includes(
     "ELASTICSEARCH_DATA_STREAM: { targets: { columnIndex: 0, resourceType: 'INDEX'"));
-  // 2026-11-21 波8 R166 B4：RabbitMQ 绑定子表刻意不登记导航（QUEUE 不在 URL 白名单，
-  // 登记即死链——判例见 ResourceDetailPanels 映射注释），锁「不登记」本身防后人误加
-  assert.ok(!src.includes('RABBITMQ_EXCHANGE: { bindings: {'));
+  // 2026-12-08：QUEUE / EXCHANGE 已纳入资源类型枚举与 URL 白名单，点亮 RabbitMQ 双向钻取
+  assert.ok(src.includes("RABBITMQ_EXCHANGE: { bindings: { columnIndex: 0, resourceType: 'QUEUE'"));
+  assert.ok(src.includes("RABBITMQ_QUEUE: { bindings: { columnIndex: 0, resourceType: 'EXCHANGE'"));
 });
 
 test('navigable target types are searchable in locator URL whitelist', () => {
   // 跳转落 type=... query，白名单不含的目标类型会被资源页静默丢弃（死链）。
-  // 直接锁白名单数组全文（TOPIC/CONSUMER_GROUP/ALIAS 三目标齐备）。
-  // 第五十四轮：白名单扩 SERVICE（Nacos 服务面板 schema 扩展第一批）。
+  // 直接锁白名单数组全文（含 QUEUE / EXCHANGE / TOPIC / CONSUMER_GROUP / ALIAS / SERVICE）。
   assert.ok(normalized(locatorViewSource).includes(
     "const URL_RESOURCE_TYPE_VALUES: string[] = [ 'INSTANCE', 'DATABASE', 'SCHEMA',"
-    + " 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'INDEX', 'ALIAS', 'DATA_STREAM', 'COLLECTION',"
+    + " 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'QUEUE', 'EXCHANGE', 'INDEX', 'ALIAS', 'DATA_STREAM', 'COLLECTION',"
     + " 'SERVICE', ];"));
 });
 
 test('navigable column renders link-like span and yields the copy slot', () => {
   const src = normalized(rendererSource);
-  // 跳转分支：可导航 span + 语义提示，回调走收窄后的非可选局部量
+  // 跳转分支：可导航 span + 语义提示，回调走收窄后的非可选局部量，附带 stopPropagation 的 CopyButton
   assert.ok(src.includes('className="infra-panel-navigable"'));
   assert.ok(src.includes('title={`点击查看该${target.label}`}') || src.includes('点击查看该'));
   assert.ok(src.includes('onClick={() => go(text, target.resourceType)}'));
-  // 复制分支保持不变（其余列仍有复制热区）
-  assert.ok(src.includes('copyableSpanProps('));
+  assert.ok(src.includes('stopPropagation onCopy={() => onCopy(text, title)}'));
+  // 其余列复制分支仍在
+  assert.ok(src.includes('onClick={canCopy && onCopy ? () => onCopy(text, title) : undefined}'));
 });
 
-test('resource page wires panel navigation to contextual search', () => {
-  assert.ok(pageSource.includes('onNavigate={navigatePanelTarget}'));
-  // KeepAlive 同页不重挂载：跳转必须 setQuery 驱动（navigate() 只改 URL 是产线实证过的
-  // 「跳转表象失效」），随手收抽屉+matchMode 复位，页长沿用用户当前选择。
+test('resource page wires panel navigation to in-drawer drill with contextual fallback', () => {
+  // 2026-12-08：面板子表点击优先抽屉内栈式直钻（drillDrawerResource），未命中目录时平滑降级到 navigatePanelTarget
+  assert.ok(normalized(pageSource).includes(
+    'onNavigate={(resourceName, resourceType) => void drillDrawerResource({ keyword: resourceName, resourceType, environment: sourceEnvironment, })}'));
+  assert.ok(normalized(pageSource).includes('navigatePanelTarget(keyword, target.resourceType);'));
+  // KeepAlive 同页不重挂载：降级跳转仍由 setQuery 驱动，随手收抽屉+matchMode 复位，页长沿用用户当前选择。
   assert.ok(normalized(pageSource).includes(
     "const navigatePanelTarget = useCallback((resourceName: string, resourceType: string) => {"
     + " setDrawerOpen(false); setMatchMode('CONTAINS'); setQuery({"));
   assert.ok(normalized(pageSource).includes(
     "resourceTypes: [resourceType as InfrastructureResourceType]"));
-  // 只带 keyword+type 不筛产品——同名跨产品也全列出（设计口径，勿加 product 维度）；
-  // 不得走 navigate()（产线实证同页导航 state 不跟动）
   const fnBody = pageSource.slice(
     pageSource.indexOf('navigatePanelTarget = useCallback'),
     pageSource.indexOf('}, [query.pageSize]);') + 20,
@@ -415,10 +428,12 @@ test('renderer wires sampling on load success and renders inline trend', () => {
   const order = src.indexOf('recordLagSamples(historyRef.current, key, result);')
     < src.indexOf('setPanels(result);');
   assert.ok(order);
-  // 渲染条件：历史 >=2 点才画；不足时无占位
+  // 渲染条件：历史 >=2 点触发（TrendSparkline 内部再经 shouldRenderSparkline 抑制全 0 水平线）
   assert.ok(src.includes('series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null'));
-  // 纯展示层：sparkline 不挂复制（copyable 仍在值 span 上）
-  assert.ok(src.includes('{...copyableSpanProps(entry.value, entry.label, onCopy)}'));
+  // 纯展示层：sparkline 不挂复制（复制经智能白名单 isCopyWorthyEntry + CopyButton 挂载，互不干扰）
+  assert.ok(src.includes('<KeyValueList'));
+  assert.ok(src.includes('isCopyWorthyEntry(entry.label, entry.displayValue)'));
+  assert.ok(src.includes('onCopy={() => onCopy(entry.displayValue, entry.label)}'));
   // 折线+面积+末端点三件套与 hover 态
   assert.ok(src.includes('className="infra-panel-sparkline-line"'));
   assert.ok(src.includes('className="infra-panel-sparkline-area"'));
@@ -491,17 +506,24 @@ test('child table wires full-column sorter without touching copy/bar/nav branche
   assert.ok(!src.includes('defaultSortOrder'));
   const tableKit = normalized(readFileSync(
     new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'));
-  assert.ok(tableKit.includes('sorter: (a: Row, b: Row) => compareCellValues('));
+  assert.ok(tableKit.includes('compareCellValues(valueOf(a), valueOf(b))'));
+  assert.ok(tableKit.includes('sorter: true as const'));
   assert.ok(tableKit.includes('sortIcon: consoleSortIcon'));
   assert.ok(tableKit.includes('sortDirections'));
-  // 41 轮条形渲染与复制 onCell 仍在（排序不得挤掉既有交互）
-  assert.ok(src.includes('onCell: (record) => copyableSpanProps('));
+  // 41 轮条形渲染与复制语义仍在（排序不得挤掉既有交互）
+  assert.ok(src.includes("className={canCopy ? 'infra-panel-bar-cell infra-panel-copyable' : 'infra-panel-bar-cell'}"));
 });
 
 test('drawer default width is 1080 (bigger canvas, memory still wins)', () => {
   assert.ok(drawerHookSource.includes('export const DRAWER_DEFAULT_WIDTH = 1080;'));
   // 记忆值优先级与视口钳制不变（39 轮防护不得回退）
   assert.ok(drawerHookSource.includes('value > window.innerWidth'));
+  const consoleDrawer = readFileSync(
+    new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(consoleDrawer.includes('const DEFAULT_FALLBACK_WIDTH = `min(${DRAWER_DEFAULT_WIDTH}px, 100vw)`;'));
+  assert.ok(consoleDrawer.includes('const resolvedWidth = canResize && drawerWidth !== undefined ? drawerWidth : defaultWidth;'));
   const locatorDrawer = readFileSync(
     new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
     'utf8',
@@ -510,39 +532,29 @@ test('drawer default width is 1080 (bigger canvas, memory still wins)', () => {
     new URL('../src/features/connections/DetailDrawer.tsx', import.meta.url),
     'utf8',
   );
-  assert.ok(locatorDrawer.includes("width={drawerWidth ?? 'min(1080px, 100vw)'}"));
-  assert.ok(connectionDrawer.includes("width={drawerWidth ?? 'min(1080px, 100vw)'}"));
+  assert.ok(locatorDrawer.includes('defaultWidth="min(1080px, 100vw)"'));
+  assert.ok(connectionDrawer.includes('defaultWidth="min(1080px, 100vw)"'));
 });
 
 test('drawer tables share a polish css layer: sticky head, zebra, hover override', () => {
-  // 表头吸附：sticky+实底（透行即破功）+两抽屉 className 前缀（portal 安全）
-  assert.ok(cssSource.includes('.infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th'));
-  assert.ok(cssSource.includes('.infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th'));
-  assert.ok(cssSource.includes('position: sticky;'));
-  assert.ok(cssSource.includes('background: var(--qh-table-fixed-bg);'));
-  // 坐标台（2026-11-13）：斑马退役——偶行显式声明 transparent（不加色带），
-  // 行分隔交给主表同款刻度线；这条断言锁的是「偶行不得再铺底色」。
-  const zebraBlock = cssSource.match(/\.ant-table-tbody > tr:nth-child\(even\) > td[^{]*\{[^}]*\}/);
-  assert.ok(zebraBlock, '偶行规则缺失——单一来源架构被拆');
-  assert.ok(
-    zebraBlock[0].includes('background: transparent;'),
-    '偶行仍在铺底色（斑马回潮）——抽屉内两列表也会被切成色带',
+  // 2026-12-07：全站表格（含抽屉内表格）统一走 ConsoleTable + src/styles/console-table.css 单一皮肤层
+  const tableCss = readFileSync(
+    new URL('../src/styles/console-table.css', import.meta.url),
+    'utf8',
   );
-  // 扁平语言 v2（2026-11-17）：抽屉内表格也不再画行线——上一版是 td 上的
-  // `inset 0 -1px 0 var(--qh-fill)` 刻度线（审计维度 1 点名），现改为零线 + 留白；
-  // 抽屉里连斑马也不铺（两列数据被切成色带是最难看的形态）。
-  assert.ok(
-    cssSource.includes('box-shadow: none;'),
-    '抽屉内表格仍在线/阴影上做行分隔（扁平语言 v2 要求行线归零）',
-  );
-  assert.ok(
-    !cssSource.includes('var(--qh-row-stripe-bg)'),
-    '抽屉表格又铺斑马——两列数据会被切成色带',
-  );
-  // hover 压回：必须有且晚于偶行声明（同特异性后序胜）
-  const hoverAt = cssSource.indexOf('.ant-table-tbody > tr:hover > td');
-  assert.ok(hoverAt > 0);
-  assert.ok(cssSource.includes('background: var(--qh-row-hover-bg);'));
+  // 表头吸附：sticky + 不透明实底（透行即破功）
+  assert.ok(tableCss.includes('.console-table .ant-table-thead > tr > th'));
+  assert.ok(tableCss.includes('position: sticky;'));
+  assert.ok(tableCss.includes('background-color: var(--infra-muted-bg) !important;'));
+  // 斑马退役：行底统一走 --row-bg，不再铺偶行色带
+  assert.ok(!tableCss.includes(':nth-child(even)'), '偶行仍在铺底色（斑马回潮）');
+  assert.ok(!tableCss.includes('row-stripe-bg'), '表格又铺斑马——两列数据会被切成色带');
+  assert.ok(tableCss.includes('box-shadow: none;'), '表格单元格不得以阴影画行分隔');
+  // hover 压回：存在且晚于基础行声明
+  const baseRowAt = tableCss.indexOf('.console-table .ant-table-tbody > tr.console-table-row {');
+  const hoverAt = tableCss.indexOf('.console-table .ant-table-tbody > tr.console-table-row:hover');
+  assert.ok(baseRowAt > 0 && hoverAt > baseRowAt, 'hover 行底规则应晚于基础行声明');
+  assert.ok(tableCss.includes('--row-bg: var(--infra-row-hover-bg);'));
 });
 
 test('round 46: byte-text columns sort numerically and bars move smoothly', () => {
@@ -554,11 +566,9 @@ test('round 46: byte-text columns sort numerically and bars move smoothly', () =
   const normalizedView = viewSource.replace(/\s+/g, ' ');
   assert.ok(normalizedView.includes('parsePanelNumber(a) ?? parseByteSizeText(a)'));
   assert.ok(normalizedView.includes('export function barValueOf('));
-  // 微动效随迁（2026-11-20 W21 清存量）：width 是布局属性，布局属性过渡是抖动
-  // 放大器（「禁 animate 布局属性」立法）——条形/占比段宽度改为即跳变，只保留
-  // 出现时 180ms 淡入（opacity 合成属性）+reduced-motion 禁用（AA 纪律）。
+  // 2026-12-07：移除可视化元素 opacity:0 淡入闪屏（避免轮询与抽屉切换闪烁），仍禁 width 布局过渡并保留 reduced-motion。
   assert.doesNotMatch(cssSource, /transition:s*width/, '布局属性 width 不得进过渡列表（抖动放大器，W21 清存量）');
-  assert.ok(cssSource.includes('@keyframes infra-fade-in'));
+  assert.ok(!cssSource.includes('@keyframes infra-fade-in'), '已移除可视化元素淡入闪屏动画');
   assert.ok(cssSource.includes('@media (prefers-reduced-motion: reduce)'));
 });
 

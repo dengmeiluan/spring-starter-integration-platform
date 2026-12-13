@@ -159,7 +159,7 @@ const typeLabeled = async (labelText, value, { replace = false } = {}) => {
   return focused;
 };
 
-const listText = () => evalJs(`[...document.querySelectorAll('.platform-link-group')].map((n) => n.innerText || '').join(' ')`);
+const listText = () => evalJs(`[...document.querySelectorAll('.platform-links-table-wrap')].map((n) => n.innerText || '').join(' ')`);
 
 await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/platform-links` });
 for (let i = 0; i < 48; i += 1) {

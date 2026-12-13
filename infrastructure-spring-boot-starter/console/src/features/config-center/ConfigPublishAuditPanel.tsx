@@ -4,7 +4,7 @@ import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import { Alert, Typography } from 'antd';
 import { fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
 import { formatHistoryTimestamp, shortMd5 } from './history';
-import { ConsoleTableSurface, type ConsoleSurfaceColumn } from '../../components/table/ConsoleTable';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { SectionHint } from '../../components/SectionHint';
 import { EmptyState } from '../../components/EmptyState';
 
@@ -99,19 +99,19 @@ export default function ConfigPublishAuditPanel({
         2026-12-02 收编引擎：发布审计列表此前是自绘 flex 行（第二套列表渲染）。
         现与历史/监听者/引用资源同一张 ConsoleTableSurface。
       */}
-      <ConsoleTableSurface<ConfigPublishAuditRecord>
+      <ConsoleTable<ConfigPublishAuditRecord>
         tableId="config|publish-audit"
         density="compact"
         rowKey={(record) => `${record.atEpochMs}-${record.reasonCode ?? 'ok'}`}
         storageKey="infra.configCenter.publishAuditColWidths.v1"
-        widthKeyOf={(key) => `config|publish-audit|${key}`}
-        defaultWidthOf={(key) => (key === 'at' ? 180 : key === 'operator' ? 200 : key === 'result' ? 160 : 140)}
         fitToContainer
         findTextOf={(record) => `${formatHistoryTimestamp(record.atEpochMs)} ${record.operator ?? ''} ${record.success ? '成功' : `被拒 ${record.reasonCode ?? ''}`} ${record.contentMd5 ?? ''}`}
         data={records}
+        pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
         columns={[
           {
             key: 'at',
+            widthKey: 'config|publish-audit|at',
             title: '时间',
             width: 180,
             sortKind: 'time',
@@ -124,6 +124,7 @@ export default function ConfigPublishAuditPanel({
           },
           {
             key: 'operator',
+            widthKey: 'config|publish-audit|operator',
             title: '操作人',
             sortKind: 'text',
             sortValue: (record) => record.operator ?? '',
@@ -136,6 +137,7 @@ export default function ConfigPublishAuditPanel({
           },
           {
             key: 'result',
+            widthKey: 'config|publish-audit|result',
             title: '结果',
             width: 160,
             render: (_value: unknown, record) => (
@@ -153,6 +155,7 @@ export default function ConfigPublishAuditPanel({
           },
           {
             key: 'md5',
+            widthKey: 'config|publish-audit|md5',
             title: '内容 md5',
             width: 140,
             render: (_value: unknown, record) => (
@@ -165,7 +168,7 @@ export default function ConfigPublishAuditPanel({
               </Typography.Text>
             ),
           },
-        ] satisfies ConsoleSurfaceColumn<ConfigPublishAuditRecord>[]}
+        ] satisfies ConsoleTableColumn<ConfigPublishAuditRecord>[]}
       />
     </div>
   );

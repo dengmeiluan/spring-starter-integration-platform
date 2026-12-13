@@ -383,7 +383,7 @@ public class InfrastructureBatchExportService {
             boolean includeCredentials) {
         Map<String, String> resolvedFields = new LinkedHashMap<>(resolved.getSafeFields());
         InfrastructureSecretCapabilities secretCapabilities =
-                exportPolicy.secretCapabilities(resolved);
+                exportPolicy.secretCapabilities(record, resolved);
         List<String> files = new ArrayList<>();
         Map<String, Boolean> refresh = Collections.singletonMap(record.getDataId(), true);
         try (InfrastructureTemplateContext context = InfrastructureTemplateContext.builder()
@@ -563,9 +563,7 @@ public class InfrastructureBatchExportService {
     }
 
     private boolean isProductionEnvironment(String environment) {
-        String value = environment == null ? ""
-                : environment.trim().toUpperCase(Locale.ROOT);
-        return "PRD".equals(value) || "PROD".equals(value) || "PRODUCTION".equals(value);
+        return EnvironmentDomains.isProductionDomain(environment);
     }
 
     /**

@@ -12,6 +12,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureRefreshScope;
@@ -468,24 +469,43 @@ public class InfrastructureResourcePolicy {
                 java.util.List<String> instanceIds = registration.getInstanceIds() == null
                         ? java.util.Collections.<String>emptyList()
                         : new java.util.ArrayList<>(registration.getInstanceIds());
+                String accountEnv = requireEnvironment(registration.getEnvironment());
+                String regionId = canonical(registration.getRegionId());
+                String alias = canonical(entry.getKey());
                 if (instanceIds.isEmpty()) {
-                    put(result, InfrastructureAllowedLocation.builder()
-                            .providerType(InfrastructureProviderType.ALIYUN)
-                            .environment(requireEnvironment(registration.getEnvironment()))
-                            .regionId(canonical(registration.getRegionId()))
-                            .productType(registration.getProductType())
-                            .registrationAlias(canonical(entry.getKey()))
-                            .instanceId(null)
-                            .build());
+                    // 多环境企业主云账号（prod + 空 instanceIds）同时托管 dev/qa/uat/prod 实例：
+                    // 产出 4 个规范环境的实例通配坐标，prod 条目仍 100% 受生产观测/权限红线约束。
+                    if (InfrastructureCloudEnvironmentResolver.isMultiEnvironmentCloudAccount(
+                            accountEnv, instanceIds)) {
+                        for (String targetEnv : InfrastructureCloudEnvironmentResolver.CANONICAL_CATALOG_ENVIRONMENTS) {
+                            put(result, InfrastructureAllowedLocation.builder()
+                                    .providerType(InfrastructureProviderType.ALIYUN)
+                                    .environment(targetEnv)
+                                    .regionId(regionId)
+                                    .productType(registration.getProductType())
+                                    .registrationAlias(alias)
+                                    .instanceId(null)
+                                    .build());
+                        }
+                    } else {
+                        put(result, InfrastructureAllowedLocation.builder()
+                                .providerType(InfrastructureProviderType.ALIYUN)
+                                .environment(accountEnv)
+                                .regionId(regionId)
+                                .productType(registration.getProductType())
+                                .registrationAlias(alias)
+                                .instanceId(null)
+                                .build());
+                    }
                     continue;
                 }
                 for (String instanceId : instanceIds) {
                     put(result, InfrastructureAllowedLocation.builder()
                             .providerType(InfrastructureProviderType.ALIYUN)
-                            .environment(requireEnvironment(registration.getEnvironment()))
-                            .regionId(canonical(registration.getRegionId()))
+                            .environment(accountEnv)
+                            .regionId(regionId)
                             .productType(registration.getProductType())
-                            .registrationAlias(canonical(entry.getKey()))
+                            .registrationAlias(alias)
                             .instanceId(canonical(instanceId))
                             .build());
                 }
@@ -517,24 +537,43 @@ public class InfrastructureResourcePolicy {
                 java.util.List<String> instanceIds = registration.getInstanceIds() == null
                         ? java.util.Collections.<String>emptyList()
                         : new java.util.ArrayList<>(registration.getInstanceIds());
+                String accountEnv = requireEnvironment(registration.getEnvironment());
+                String regionId = canonical(registration.getRegionId());
+                String alias = canonical(entry.getKey());
                 if (instanceIds.isEmpty()) {
-                    put(result, InfrastructureAllowedLocation.builder()
-                            .providerType(InfrastructureProviderType.TENCENT)
-                            .environment(requireEnvironment(registration.getEnvironment()))
-                            .regionId(canonical(registration.getRegionId()))
-                            .productType(registration.getProductType())
-                            .registrationAlias(canonical(entry.getKey()))
-                            .instanceId(null)
-                            .build());
+                    // 多环境企业主云账号（prod + 空 instanceIds）同时托管 dev/qa/uat/prod 实例：
+                    // 产出 4 个规范环境的实例通配坐标，prod 条目仍 100% 受生产观测/权限红线约束。
+                    if (InfrastructureCloudEnvironmentResolver.isMultiEnvironmentCloudAccount(
+                            accountEnv, instanceIds)) {
+                        for (String targetEnv : InfrastructureCloudEnvironmentResolver.CANONICAL_CATALOG_ENVIRONMENTS) {
+                            put(result, InfrastructureAllowedLocation.builder()
+                                    .providerType(InfrastructureProviderType.TENCENT)
+                                    .environment(targetEnv)
+                                    .regionId(regionId)
+                                    .productType(registration.getProductType())
+                                    .registrationAlias(alias)
+                                    .instanceId(null)
+                                    .build());
+                        }
+                    } else {
+                        put(result, InfrastructureAllowedLocation.builder()
+                                .providerType(InfrastructureProviderType.TENCENT)
+                                .environment(accountEnv)
+                                .regionId(regionId)
+                                .productType(registration.getProductType())
+                                .registrationAlias(alias)
+                                .instanceId(null)
+                                .build());
+                    }
                     continue;
                 }
                 for (String instanceId : instanceIds) {
                     put(result, InfrastructureAllowedLocation.builder()
                             .providerType(InfrastructureProviderType.TENCENT)
-                            .environment(requireEnvironment(registration.getEnvironment()))
-                            .regionId(canonical(registration.getRegionId()))
+                            .environment(accountEnv)
+                            .regionId(regionId)
                             .productType(registration.getProductType())
-                            .registrationAlias(canonical(entry.getKey()))
+                            .registrationAlias(alias)
                             .instanceId(canonical(instanceId))
                             .build());
                 }

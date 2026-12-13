@@ -37,49 +37,31 @@ test('抽屉子表排序：caret/三态/文案/aria 与列表同一语言', () =
   assert.match(source, /columnSortKind/, '缺列 kind 派生（数值列首点降序的前提）');
 });
 
-test('表头排印六表面同契约：12/600 · secondary · 40px · 0.02em', () => {
-  const wechat = readCss('wechat-flat.css');
-  const sources = readCss('sources.css');
+test('表头排印全站单源同契约：ConsoleTable 唯一表头样式层（12/600 · secondary · 38px/34px）', () => {
+  // 2026-12-07：六表面 + 抽屉子表全部收编为唯一组件 ConsoleTable 与唯一表格样式层 console-table.css
+  const tableCss = readCss('console-table.css');
   const mcp = readCss('mcp-tools.css');
-  const resource = readCss('resource-locator.css');
-  // 配置中心表头：与 antd 表同字距（此前 normal 与 .02em 两档）
-  assert.match(wechat, /config-center-list-head \{[^}]*letter-spacing: 0\.02em/, '配置表头字距应为 0.02em');
-  // antd 表头字色覆盖必须覆盖抽屉 portal（抽屉脱离 .infra-console-shell 才会掉回 tertiary）
-  assert.match(
-    wechat,
-    /ant-table-thead > tr > th\.ant-table-cell, body \.infrastructure-drawer \.ant-drawer-body \.ant-table-thead > tr > th\.ant-table-cell, body \.infra-resource-drawer[^{]*\{[^}]*color: var\(--qh-text-secondary\)/,
-    '抽屉作用域缺 antd 表头 secondary 覆盖',
-  );
-  // 来源目录表头：tertiary/29px → secondary/40px（与其余四面同高同色）
-  const srcBlock = /\.sources-directory-head \{[\s\S]{0,600}?\}/.exec(sources);
-  assert.ok(srcBlock, '找不到来源目录表头块');
-  assert.match(srcBlock[0], /min-height: 40px/, '来源目录表头高度应为 40px');
-  assert.match(srcBlock[0], /color: var\(--qh-text-secondary\)/, '来源目录表头字色应为 secondary');
-  // MCP 表头：自绘 grid 收编统一引擎（2026-12-02）后，字距/字色由引擎表头统一规则承担
-  // （.ant-table-thead > tr > th.ant-table-cell），不再有独立的 .mcp-table-row.is-head 块。
-  // 这里改守那条共享规则，它是 MCP 在内的所有引擎表的表头契约。
-  const engineHead = /:where\(body \.infra-console-shell[\s\S]{0,200}?\.ant-table-thead > tr > th\.ant-table-cell \{[^}]*\}/.exec(wechat);
-  assert.ok(engineHead, '找不到引擎表头共享排印块');
-  assert.match(engineHead[0], /letter-spacing: 0\.02em/, '引擎表头缺统一字距');
-  assert.match(engineHead[0], /color: var\(--qh-text-secondary\)/, '引擎表头字色应为 secondary');
-  // 旧自绘表头类名不得回流（否则这条契约会被「看着还在、其实从不命中」的块骗过）
+  const headBlock = /\.console-table \.ant-table-thead > tr > th\s*\{[^}]*\}/.exec(tableCss);
+  assert.ok(headBlock, 'console-table.css 找不到统一表头规则');
+  assert.match(headBlock[0], /height:\s*38px/, '列表表头应为统一 38px 档');
+  assert.match(headBlock[0], /color:\s*var\(--infra-text-secondary\)/, '表头字色应为 secondary');
+  assert.match(headBlock[0], /font-size:\s*var\(--infra-font-size-group\)/, '表头字号应走 group 档（12px）');
+  assert.match(headBlock[0], /font-weight:\s*600/, '表头字重应为 600');
+  assert.match(headBlock[0], /letter-spacing:\s*0\.01em/, '表头字距应统一');
+  // 紧凑表（抽屉/子面板）34px 表头档
+  assert.match(tableCss, /\.console-table--compact \.ant-table-thead > tr > th\s*\{[^}]*height:\s*34px/);
+  // 旧自绘表头类名不得回流
   assert.doesNotMatch(mcp, /\.mcp-table-row\.is-head \{/, '旧 .mcp-table-row.is-head 表头块已退役，不应回流');
-  // 资源表头：47px 的根因是表头漏斗按钮 30px——降到 24px（与排序按钮同档），表头回 40/41px
-  assert.match(resource, /\.infra-column-funnel-head button \{ min-height: 24px; height: 24px;/, '表头漏斗按钮应为 24px 档');
-  assert.match(resource, /\.ant-table-thead > tr > th \{\s*padding-top: 8px;/, '资源表头内衬应回到 8px 档');
+  // 资源表头漏斗按钮仍对齐 24px 档（不把表头撑高）
+  assert.match(tableCss, /\.console-table \.ant-table-thead \.infra-column-funnel-head button\s*\{[^}]*min-height:\s*24px;[^}]*height:\s*24px;/, '表头漏斗按钮应为 24px 档');
 });
 
 test('抽屉排序指示器布局：标题后随（不再被推到列右缘）', () => {
-  const css = readCss('wechat-flat.css');
-  for (const needle of [
-    'body .infrastructure-drawer .ant-drawer-body .ant-table-column-sorters',
-    'body .infra-resource-drawer .ant-drawer-body .ant-table-column-sorters',
-  ]) {
-    assert.ok(css.includes(needle), `缺抽屉作用域的排序布局选择器：${needle}`);
-  }
+  // 2026-12-07：全站所有列表与抽屉子表由 .console-table 统一控制排序布局
+  const css = readCss('console-table.css');
   assert.match(
     css,
-    /\.ant-table-column-sorters[^{]*\{[^}]*justify-content: flex-start/,
+    /\.console-table \.ant-table-column-sorters\s*\{[^}]*display:\s*inline-flex;[^}]*justify-content:\s*flex-start/,
     '排序布局未统一为 shrink-wrap + 标题后随',
   );
 });

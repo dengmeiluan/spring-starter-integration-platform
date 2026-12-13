@@ -1,342 +1,521 @@
-/* 微信/移动 WebView 基线（2026-11-24）：
-   ① viewport-fit=cover（index.html）后 env(safe-area-inset-*) 才非零，底部导航的
-      safe-area padding 才真正生效；
-   ② iOS/微信的「字体放大」会整体放大 text-size，紧凑控制台会被撑破——锁 100%；
-   ③ 安卓 WebView 点击灰色高亮在开合/抽屉上表现为「闪一下」，统一去掉。 */
+/* ============================================================================
+ * 精密控制面 v4 · 壳层样式单源（2026-12-07）
+ *
+ * 216px 冷灰石板侧栏（#f1f5f9 / 暗 #0f1524）+ 几何向量品牌标 + ⌘K 命令面板入口 +
+ * 三段分组导航 + 紧凑底簇（折叠/速查/主题/版本）。≤1100 收为 60px 图标轨，≤640 切底栏。
+ * ============================================================================ */
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
 }
 
-/* 壳层 —— 坐标台（2026-11-14 v3）：横向顶栏退役，88px 左轨承担身份与导航。
-   左轨 = 品牌刻度标 / 三项导航（图标 + 10.5px 标签）/ 底部速查与主题。
-   垂直空间全部让给数据面：这是「仪器」与「后台」在壳层的分界。 */
+body {
+  overflow-x: clip;
+}
+
+/* ── 桌面侧栏（.infra-spine）：移除宽度/flex-basis 过渡，避免折叠或跨 1100px 断点时触发 220ms ResizeObserver 风暴 ── */
 .infra-spine {
-  flex: 0 0 88px;
-  width: 88px;
+  flex: 0 0 216px;
+  width: 216px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 16px 0 12px;
-  background: var(--qh-sidebar-bg);
-  /* R17(DEEP-COMPARE-50):暗色实拍该线形同虚设,border→border-secondary 提一档 */
-  border-right: 1px solid var(--qh-border-secondary);
-  color: var(--qh-nav-text);
+  padding: var(--infra-space-3) var(--infra-space-2) var(--infra-space-3);
+  background: var(--infra-sidebar-bg);
+  border-right: 1px solid var(--infra-border);
+  color: var(--infra-nav-text);
+  user-select: none;
 }
+
+.infra-spine.is-collapsed {
+  flex: 0 0 60px;
+  width: 60px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+/* 品牌区 */
 .infra-spine-brand {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 0 0 16px;
+  gap: 10px;
+  padding: 6px 8px 12px;
 }
-/* 品牌标记：一枚刻度瓦片（三段刻线），不是装饰图形——它承担「这是哪套系统」的识别职责，
-   因此全站只出现一次。 */
+
+.infra-spine.is-collapsed .infra-spine-brand {
+  justify-content: center;
+  padding: 6px 0 12px;
+}
+
 .infra-spine-mark {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--infra-radius-lg);
-  background: var(--qh-primary);
-  position: relative;
+  background: var(--infra-primary);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
 }
-.infra-spine-mark::after {
-  content: '';
-  position: absolute;
-  inset: 8px 7px;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.92) 0 2px,
-    transparent 2px 5px
-  );
-  /* 扁平语言 v2（2026-11-17）：刻线场的角不再写 1px 裸值——它是 2px 刻度的几何件，
-     归 sm（2px）档；1px 全域字面量是审计点名的越档值。 */
-  border-radius: var(--infra-radius-sm);
+
+.infra-spine-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
 }
+
 .infra-spine-wordmark {
-  font-size: var(--infra-font-size-tag);
+  font-size: var(--infra-font-size-body);
   font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--qh-text-tertiary);
+  letter-spacing: -0.015em;
+  color: var(--infra-text);
 }
-/* 导航分组：上缘原来有一条 1px 边框线。扁平语言 v2（2026-11-17）把它撤了——
-   左轨上「品牌 / 导航 / 速查」三段的分组靠留白说话（space-4 = 16px），
-   因为整条左轨只剩右缘那一根结构分界线（见 .infra-spine），再叠横线就不是「分组」
-   而是「抽屉格」。 */
+
+.infra-spine-subtitle {
+  font-size: var(--infra-font-size-tag);
+  color: var(--infra-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.infra-spine.is-collapsed .infra-spine-brand-text {
+  display: none;
+}
+
+/* 侧栏 ⌘K 快速搜索/跳转入口 */
+.infra-spine-cmd {
+  display: flex;
+  align-items: center;
+  gap: var(--infra-space-2);
+  height: 32px;
+  margin: 0 4px var(--infra-space-2);
+  padding: 0 10px;
+  border: 1px solid var(--infra-border-secondary);
+  border-radius: var(--infra-radius-lg);
+  background: var(--infra-panel-bg);
+  color: var(--infra-text-tertiary);
+  font-size: var(--infra-font-size-group);
+  cursor: pointer;
+  transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.infra-spine-cmd:hover {
+  border-color: var(--infra-primary);
+  color: var(--infra-text);
+}
+
+.infra-spine-cmd:active {
+  transform: scale(0.98);
+}
+
+.infra-spine-cmd-icon {
+  font-size: var(--infra-font-size-muted);
+  flex: 0 0 auto;
+}
+
+.infra-spine-cmd-label {
+  flex: 1 1 auto;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.infra-spine-cmd-kbd {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--infra-border-secondary);
+  border-radius: var(--infra-radius-md);
+  background: var(--infra-muted-bg);
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-tag);
+  color: var(--infra-text-secondary);
+  line-height: 1.3;
+}
+
+.infra-spine.is-collapsed .infra-spine-cmd {
+  justify-content: center;
+  margin: 0 2px var(--infra-space-2);
+  padding: 0;
+}
+
+.infra-spine.is-collapsed .infra-spine-cmd-label,
+.infra-spine.is-collapsed .infra-spine-cmd-kbd {
+  display: none;
+}
+
+/* 导航列表 */
 .infra-spine-nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 8px;
-  padding-top: var(--infra-space-4);
+  padding: 2px 2px;
+  flex: 1 1 auto;
+  overflow-y: auto;
 }
+
+.infra-spine-group {
+  margin: 12px 10px 4px;
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--infra-text-tertiary);
+}
+
+.infra-spine-nav > .infra-spine-group:first-child {
+  margin-top: 4px;
+}
+
+.infra-spine-item + .infra-spine-group {
+  border-top: 1px solid var(--infra-border-secondary);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+.infra-spine.is-collapsed .infra-spine-group {
+  margin: 8px 0 2px;
+  text-align: center;
+}
+
+.infra-spine.is-collapsed .infra-spine-item + .infra-spine-group {
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
 .infra-spine-item {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 60px;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
   border-radius: var(--infra-radius-lg);
-  color: var(--qh-nav-text);
+  color: var(--infra-nav-text);
   text-decoration: none;
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback),
     color var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
-.infra-spine-item:hover {
-  color: var(--qh-nav-text-hover);
-  background: var(--qh-fill-quaternary);
+
+.infra-spine.is-collapsed .infra-spine-item {
+  justify-content: center;
+  padding: 0;
+  height: 38px;
 }
-/* 当前项（2026-11-14 v3）：上一版是「白底 + 1px 环」，在浅灰轨道里几乎看不出差别。
-   现在改成**品牌色淡底 + 品牌色图标与文字**——一眼能认出在哪一页，
-   同时因为只有淡底（不是实色块），不会抢走读数带的注意力。
-   扁平语言 v2（2026-11-17）：双通道识别（色 + 位置）保留，投影保持归零。 */
+
+@media (hover: hover) and (pointer: fine) {
+  .infra-spine-item:hover {
+    color: var(--infra-nav-text-hover);
+    background: var(--infra-fill-secondary);
+  }
+}
+
 .infra-spine-item.active {
-  background: var(--qh-primary-bg);
-  color: var(--qh-primary);
+  background: var(--infra-primary-bg);
+  color: var(--infra-nav-text-active);
   box-shadow: none;
 }
-.infra-spine-item.active .infra-spine-icon {
-  color: var(--qh-primary);
-}
-.infra-spine-item.active .infra-spine-label {
-  font-weight: 600;
-}
-/* 键盘焦点：左轨是导航的唯一入口，必须自己给环——浏览器默认 outline 在 88px 轨道里
-   会被相邻项裁掉半圈（实测），这里改成内收 2px 的信号色环。 */
-.infra-spine-item:focus-visible {
-  outline: 2px solid var(--qh-primary);
-  outline-offset: -2px;
-  border-radius: var(--infra-radius-lg);
-}
-.infra-spine-item:focus-visible .infra-spine-label {
-  color: var(--qh-nav-text-active);
-}
-/* 当前项：左缘一道独立短竖条。
-   扁平语言 v2（2026-11-17）：上一版是 3px 宽、靠 top/bottom:10px 撑满上下留白的
-   **通栏色带**——它随条目高度伸缩，和淡底叠在一起读起来像「一条边」而不是「一个标记」，
-   且右缘两个角还挂着 `0 sm sm 0` 的复合圆角（越档值）。现在改成 2×16px 的独立
-   几何件（引用项目 test_cfg_search_flat.py 定案形态）：垂直居中、高度与条目高度无关、
-   四角同档 sm。与淡底一起仍构成双通道识别（色 + 位置），色弱用户靠位置也能辨认。 */
+
 .infra-spine-item.active::before {
   content: '';
   position: absolute;
-  left: -8px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2px;
-  height: 16px;
-  border-radius: var(--infra-radius-sm);
-  background: var(--qh-primary);
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 var(--infra-radius-sm) var(--infra-radius-sm) 0;
+  background: var(--infra-primary);
 }
+
+.infra-spine-item.active .infra-spine-icon {
+  color: var(--infra-primary);
+}
+
+.infra-spine-item.active .infra-spine-label {
+  font-weight: 600;
+}
+
+.infra-spine-item:focus-visible {
+  outline: 2px solid var(--infra-primary);
+  outline-offset: -2px;
+}
+
 .infra-spine-icon {
-  /* 图标字形尺寸（非文字层级）；typographyScale 守卫只对 -icon 规则放行裸值。 */
-  font-size: 18px;
+  /* 图标尺寸非文本字阶 */
+  font-size: 16px;
   line-height: 1;
   display: inline-flex;
+  flex: 0 0 auto;
 }
+
 .infra-spine-label {
-  font-size: var(--infra-font-size-tag);
+  font-size: var(--infra-font-size-muted);
   font-weight: 500;
-  letter-spacing: 0.01em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
+.infra-spine.is-collapsed .infra-spine-label {
+  display: none;
+}
+
+/* 底簇 */
 .infra-spine-foot {
   margin-top: auto;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
+  gap: 4px;
+  padding: var(--infra-space-2) 4px 0;
+  border-top: 1px solid var(--infra-border);
+}
+
+.infra-spine.is-collapsed .infra-spine-foot {
+  flex-direction: column;
   gap: 6px;
-  padding-top: var(--infra-space-3);
-  margin-left: 10px;
-  margin-right: 10px;
+  padding: var(--infra-space-2) 0 0;
 }
+
+.infra-spine-collapse.ant-btn,
 .infra-spine-help.ant-btn {
-  color: var(--qh-text-tertiary);
+  color: var(--infra-text-tertiary);
 }
+
 .infra-spine-theme {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding-bottom: 2px;
 }
 
+.infra-spine-version {
+  margin-left: auto;
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+  color: var(--infra-text-tertiary);
+  white-space: nowrap;
+}
 
-/* Plan2-D3 共享卡片 primitive：三页卡片同构的头/体/脚结构与字阶。
-   头/脚间距交给消费者的 body gap 单点控制——margin+gap 双算会把头→内容
-   撑成 16px（字段间却 8px），首消费页（平台链接）实测头重脚轻。 */
-.infra-card .infra-card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.infra-spine.is-collapsed .infra-spine-version {
+  display: none;
 }
-.infra-card .infra-card-title {
-  font-size: var(--infra-font-size-strong);
-  font-weight: 600;
-  color: var(--qh-text);
-}
-.infra-card .infra-card-subtitle {
-  font-size: var(--infra-font-size-muted);
-  color: var(--qh-text-secondary);
-}
-.infra-card .infra-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-/* 卡片：与仪表面同色，层级由下沉带与发丝承担（面板级才有一层环境影）。
-   背景显式吃 --qh-card-bg：暗色下生成物 antd-dark-vars.css 的 Card 默认底会盖过
-   自研令牌；此处直管卡片表面，两主题同源。 */
+
+/* 共享卡片容器 */
 .infra-card {
-  background: var(--qh-card-bg);
-  border: 0;
+  background: var(--infra-card-bg);
+  border: 1px solid var(--infra-border);
   box-shadow: none;
   border-radius: var(--infra-radius-lg);
 }
 
-/* hash 切页：内容轻淡入（remount 即自动播，纯 opacity 不引起 CLS） */
-.infra-console-body > * {
-  animation: infra-page-in var(--infra-duration-panel) var(--infra-ease-panel);
-}
-@keyframes infra-page-in {
-  from { opacity: 0.35; }
-  to { opacity: 1; }
-}
-/* 无障碍：偏好减弱动效时全站豁免 */
-@media (prefers-reduced-motion: reduce) {
-  /* 第七轮：豁免面从两个具名元素扩到全站（诊断展开行/chips 离场等动画逐一登记
-     不可持续）——console 全部内容都在 .infra-console-body 内 */
-  .infra-console-body > *,
-  .infra-console-body *,
-  .infra-load-topline::before {
-    animation: none !important;
-  }
+.infra-card .infra-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--infra-space-2);
 }
 
-/* ⚠ 第六十八轮（2026-09-08 卡顿根治）：66 轮的「toggle 时挂全局类开 250ms 门控
-   过渡」规则组已移除——数千元素并发跑 background/color 过渡动画，主线程持续
-   重绘，无头 6×CPU 实测主题切换冻结 13.5s（无过渡瞬时翻转 p95 70ms）。
-   主题切换是一次性整树重渲+重绘，任何「渐变美化」都承受不起。禁止回加。 */
-/* 69 轮：主题翻转帧原子化——antd 残留的组件级 transition（switch/btn 等）会让
-   各子系统变色节奏不一（用户实证「不同框存在色差和闪烁」）。翻转帧内禁全部
-   过渡，两帧后由 ConsoleApp onChange 移除类恢复日常交互。 */
+.infra-card .infra-card-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  color: var(--infra-text);
+}
+
+/* 主题翻转帧原子化：瞬时切换无各子系统渐变错拍 */
 .infra-theme-flipping,
 .infra-theme-flipping * {
   transition: none !important;
 }
-/* 手动复制兜底抽屉（2026-08-31）：非安全上下文+iframe 焦点丢失时 execCommand 必败，
-   兜底面=只读 textarea 全选待 Ctrl+C；meta 行提示来源标签与字符数。 */
+
+/* 手动复制兜底与诊断报告 */
 .infra-manual-copy-text {
   width: 100%;
   min-height: 180px;
-  margin-top: var(--infra-space-5);
-  padding: var(--infra-space-4);
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-body);
+  margin-top: var(--infra-space-4);
+  padding: var(--infra-space-3);
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-muted);
   line-height: 1.6;
-  color: var(--qh-text);
-  background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  color: var(--infra-text);
+  background: var(--infra-muted-bg);
+  border: 1px solid var(--infra-border);
   border-radius: var(--infra-radius-lg);
   resize: vertical;
 }
-/* 自动聚焦的全选域：Chrome 原生白色 focus outline 与软青体系冲突，统一品牌环 */
+
 .infra-manual-copy-text:focus,
 .infra-manual-copy-text:focus-visible {
   outline: none;
-  border-color: var(--qh-primary);
+  border-color: var(--infra-primary);
   box-shadow: 0 0 0 1px var(--qh-primary);
 }
+
 .infra-manual-copy-meta {
-  margin-top: var(--infra-space-4) !important;
+  margin-top: var(--infra-space-3) !important;
   margin-bottom: 0 !important;
 }
-/* 窄视口/iframe 二道钳制：content-wrapper 内联 width 不许溢出视口（五抽屉同款）。 */
+
 .ant-drawer .ant-drawer-content-wrapper:has(.infra-manual-copy-text) {
   max-width: 100vw;
 }
 
-/* 221 批：复制诊断报告区——等宽小字、可原生全选（诊断的最后交付形态就是
-   用户截图/手动选中复制，样式上不给任何选中障碍） */
 .infra-copy-diag-report {
-  margin: 0 0 12px;
-  padding: var(--infra-space-3, 8px);
+  margin: 0 0 var(--infra-space-3);
+  padding: var(--infra-space-3);
   max-height: 260px;
   overflow: auto;
-  font-family: var(--qh-mono);
+  font-family: var(--infra-font-mono);
   font-size: var(--infra-font-size-group);
   line-height: 1.6;
-  color: var(--qh-text);
-  background: var(--qh-bg-container);
-  border: 1px solid var(--qh-border);
+  color: var(--infra-text);
+  background: var(--infra-muted-bg);
+  border: 1px solid var(--infra-border);
   border-radius: var(--infra-radius-lg);
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
 }
-/* 2026-11-22 展开出口：诊断报告全文审读态上限 260×3（弹窗内 ×3 判例）——
-   会话态 className 切换，不落盘（详见 CopyDiagnosticsModal ProbeStepLines 注释） */
+
 .infra-copy-diag-report-expanded {
   max-height: 780px;
 }
 
-/* KeepAlive 保活包装：可见时 display:contents 对布局透明（不打断 100vh 高度链），
-   隐藏时强制 none——切 tab 保状态不闪屏（2026-09-02） */
-.infra-keepalive-page { display: contents; }
-.infra-keepalive-page[hidden] { display: none !important; }
-/* 切换中心：面板 180ms 淡入 + 4px 上移（KeepAlive 显隐重新触发；减弱动效下关闭） */
-@keyframes infra-page-enter {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
+/* KeepAlive 页面保活：瞬时切换无不透明度闪屏 */
+.infra-keepalive-page {
+  display: contents;
 }
-.infra-keepalive-page:not([hidden]) > .page-panel {
-  animation: infra-page-enter 180ms var(--infra-ease-feedback, ease-out);
+
+.infra-keepalive-page[hidden] {
+  display: none !important;
 }
+
+/* 桌面侧栏已承载「接入治理」全部入口，页内页签仅在 ≤640px 底栏态展示 */
+.infra-family-tabs {
+  display: none;
+  margin: 0 0 var(--infra-space-2);
+}
+
+/* 移动端底部导航栏（桌面隐藏，≤640 显示） */
+.infra-tabbar {
+  display: none;
+}
+
+@media (max-width: 1100px) and (min-width: 641px) {
+  .infra-spine {
+    flex: 0 0 60px;
+    width: 60px;
+    padding-left: 6px;
+    padding-right: 6px;
+    transition: none;
+  }
+  .infra-spine-brand {
+    justify-content: center;
+    padding: 6px 0 12px;
+  }
+  .infra-spine-brand-text,
+  .infra-spine-label,
+  .infra-spine-cmd-label,
+  .infra-spine-cmd-kbd,
+  .infra-spine-version {
+    display: none;
+  }
+  .infra-spine-cmd {
+    justify-content: center;
+    margin: 0 2px var(--infra-space-2);
+    padding: 0;
+  }
+  .infra-spine-item {
+    justify-content: center;
+    padding: 0;
+  }
+  .infra-spine-group {
+    height: 1px;
+    margin: 8px 10px;
+    background: var(--infra-border);
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
+  }
+  .infra-spine-item + .infra-spine-group {
+    border-top: 0;
+    padding-top: 0;
+    margin-top: 8px;
+  }
+  .infra-spine-foot {
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--infra-space-2) 0 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .infra-spine {
+    display: none;
+  }
+  .infra-family-tabs {
+    display: block;
+  }
+  .infra-tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 4px env(safe-area-inset-bottom, 0px);
+    background: var(--infra-header-bg);
+    border-top: 1px solid var(--infra-border);
+  }
+  .infra-tabbar-item {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 44px;
+    color: var(--infra-nav-text);
+    text-decoration: none;
+    border-radius: var(--infra-radius-md);
+  }
+  .infra-tabbar-item.active {
+    color: var(--infra-primary);
+    background: var(--infra-primary-bg);
+  }
+  .infra-tabbar-icon {
+    font-size: var(--infra-font-size-strong);
+    line-height: 1;
+  }
+  .infra-tabbar-label {
+    font-size: var(--infra-font-size-tag);
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .infra-keepalive-page:not([hidden]) > .page-panel { animation: none; }
+  .infra-console-body > *,
+  .infra-console-body *,
+  .infra-load-topline::before {
+    animation: none !important;
+  }
+  .infra-spine-item,
+  .infra-spine-cmd {
+    transition: none !important;
+  }
 }
-
-/* 第六十四轮（2026-09-08 用户反馈「主题切换卡顿」）：View Transition——
-   主题切换从瞬间跳变变平滑交叉淡入。不支持的浏览器无感知降级。 */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 0.25s;
-  animation-timing-function: ease-in-out;
-}
-
-/* 窄视口：左轨收窄为图标轨（标签让位给数据面），品牌只留刻度标。
-   页面另有单列规则（连接/资源切片），壳层不承担内容重排。 */
-@media (max-width: 900px) {
-  .infra-spine { flex-basis: 58px; width: 58px; padding-top: 12px; }
-  .infra-spine-nav { padding: 10px 6px 4px; }
-  .infra-spine-item { height: 46px; }
-  /* 扁平语言 v2（2026-11-17）：短竖条是 2×16px 固定几何件，只跟着轨道内边距平移；
-     高度不再随窄档条目高度（46px）伸缩，所以不再写 top/bottom。 */
-  .infra-spine-item.active::before { left: -6px; }
-  .infra-spine-label { display: none; }
-  .infra-spine-wordmark { display: none; }
-  .infra-spine-mark { width: 26px; height: 26px; }
-  .infra-spine-foot { margin-left: 6px; margin-right: 6px; }
-}
-
-/* 2026-11-27 导航分段标题（连接与资源 / 接入治理 / 配置与集成）。 */
-.infra-spine-group {
-  margin: 12px 12px 4px;
-  font-size: var(--infra-font-size-tag);
-  line-height: 1.45;
-  letter-spacing: .02em;
-  color: var(--qh-text-tertiary);
-  user-select: none;
-}
-.infra-spine.collapsed .infra-spine-group {
-  margin: 10px 0 4px;
-  text-align: center;
-}
-
-/* 接入治理页族页签条：与页面头部同宽，下方 8px 呼吸。 */
-.infra-family-tabs { margin: 0 0 8px; }

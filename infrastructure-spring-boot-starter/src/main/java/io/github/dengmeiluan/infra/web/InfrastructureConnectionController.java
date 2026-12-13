@@ -1,12 +1,18 @@
 package io.github.dengmeiluan.infra.web;
 
+import io.github.dengmeiluan.infra.audit.BridgingInfrastructureAuditLogger;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureExportRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureSecretCopyRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureSecretRevealRequest;
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
+import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter;
@@ -66,6 +72,10 @@ public class InfrastructureConnectionController {
     /** 生产导出守卫与 OAuth 票据（2026-11-24）：软注入，核心未装配时按「未开启」处理。 */
     private ProductionExportGuard exportGuard;
     private ConnectionExportAuthorizationService exportAuthorizationService;
+    /** 可选审计记录器（生产 dbx-config 导出留痕；软注入保持旧构造器兼容）。 */
+    private InfrastructureAuditLogger auditLogger;
+    /** 统一安全审计服务（DBX 导出 IP 白名单拒绝留痕；软注入保持旧构造器兼容）。 */
+    private InfraSecurityAuditService securityAuditService;
 
     public InfrastructureConnectionController(
             InfrastructureConnectionService service,
@@ -90,6 +100,16 @@ public class InfrastructureConnectionController {
                                            ConnectionExportAuthorizationService exportAuthorizationService) {
         this.exportGuard = exportGuard;
         this.exportAuthorizationService = exportAuthorizationService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogger(InfrastructureAuditLogger auditLogger) {
+        this.auditLogger = auditLogger;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSecurityAuditService(InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
     }
 
     /**
@@ -188,12 +208,38 @@ public class InfrastructureConnectionController {
      * 两者都没有 → 403 并列出缺哪一层；{@code ?scope=non-production} 始终可用，
      * 只导出测试域行，被省略的生产行数写在 {@code omittedProduction}。
      */
+    /** 兼容既有 3 参直接调用方（测试/内部调用），委托到 4 参真端点。 */
+    public ResponseEntity<?> dbxConfig(
+            String scope,
+            String exportToken,
+            javax.servlet.http.HttpServletRequest request) throws Exception {
+        return dbxConfig(scope, exportToken, null, request);
+    }
+
     @GetMapping("/dbx-config")
     @PreAuthorize("hasAuthority('infra:connection:view')")
     public ResponseEntity<?> dbxConfig(
             @RequestParam(value = "scope", required = false, defaultValue = "all") String scope,
             @RequestHeader(value = "X-Infra-Export-Token", required = false) String exportToken,
+            @RequestParam(value = "encryptForKeyId", required = false) String encryptForKeyId,
             javax.servlet.http.HttpServletRequest request) throws Exception {
+        InfraUser currentUser = securityContext.currentUser();
+        TrustedClientIpResolver.ResolvedClientIp resolvedIp = resolveExportClientIp(request);
+        String clientIp = resolvedIp.getClientIp();
+        boolean nonProductionOnly = "non-production".equalsIgnoreCase(scope);
+        String payloadScope = nonProductionOnly ? "non-production" : "all";
+        if (!nonProductionOnly
+                && exportGuard != null
+                && exportGuard.isIpAllowlistEnforced()
+                && !exportGuard.isIpAllowed(clientIp)) {
+            boolean spoof = exportGuard.isSpoofSuspected(resolvedIp);
+            String resource = "scope=" + payloadScope + ",ip=" + safeAuditToken(clientIp);
+            auditDbxIpDenial(currentUser, !nonProductionOnly, resource, request, resolvedIp, spoof);
+            java.util.Set<String> permissions = currentUser == null
+                    ? java.util.Collections.<String>emptySet() : currentUser.getPermissions();
+            return dbxIpDeniedResponse(exportGuard.requirements(permissions, clientIp));
+        }
+
         List<InfrastructureConnectionVO> all = new ArrayList<>();
         long total = 0;
         for (int pageNum = 1; pageNum <= 50; pageNum++) {
@@ -210,7 +256,6 @@ public class InfrastructureConnectionController {
                 break;
             }
         }
-        boolean nonProductionOnly = "non-production".equalsIgnoreCase(scope);
         List<InfrastructureConnectionVO> exportRows = new ArrayList<>();
         int omittedProduction = 0;
         for (InfrastructureConnectionVO row : all) {
@@ -220,12 +265,13 @@ public class InfrastructureConnectionController {
                 omittedProduction++;
             }
         }
-        String payloadScope = nonProductionOnly ? "non-production" : "all";
+        boolean productionIncluded = false;
+        String normalizedEncryptKeyId = encryptForKeyId == null || encryptForKeyId.trim().isEmpty()
+                ? null : encryptForKeyId.trim();
+
         if (!nonProductionOnly && omittedProduction > 0) {
-            InfraUser user = securityContext.currentUser();
-            java.util.Set<String> permissions = user == null
-                    ? java.util.Collections.<String>emptySet() : user.getPermissions();
-            String clientIp = exportClientIp(request);
+            java.util.Set<String> permissions = currentUser == null
+                    ? java.util.Collections.<String>emptySet() : currentUser.getPermissions();
             String reason = null;
             boolean allowed = false;
             if (exportAuthorizationService != null && exportGuard != null) {
@@ -233,12 +279,21 @@ public class InfrastructureConnectionController {
                 // 必须立刻生效，不能因为手里有旧票据就继续导出。
                 ProductionExportGuard.Decision current = exportGuard.evaluate(permissions, clientIp);
                 if (!current.allowed) {
+                    auditDbxExport(currentUser, true, false, current.reason,
+                            "scope=" + payloadScope + ",ip=" + safeAuditToken(clientIp));
                     return productionExportDenied(current.reason,
                             exportGuard.requirements(permissions, clientIp));
                 }
+                // P2-3：在消耗一次性 OAuth exportToken 之前先校验 encryptForKeyId 已登记，
+                // 避免 keyId 拼错时白白烧掉一次性票据（前提是调用方已过权限+网段闸门，防未授权枚举）。
+                if (normalizedEncryptKeyId != null && !exportGuard.hasTrustedPartnerKey(normalizedEncryptKeyId)) {
+                    auditDbxExport(currentUser, true, false, "PARTNER_KEY_NOT_FOUND",
+                            "scope=" + payloadScope + ",keyId=" + safeAuditToken(normalizedEncryptKeyId)
+                                    + ",ip=" + safeAuditToken(clientIp));
+                    return partnerKeyNotFoundResponse("未找到已登记的机器公钥：" + normalizedEncryptKeyId);
+                }
                 if (exportToken != null && !exportToken.trim().isEmpty()
-                        && exportAuthorizationService.consumeRestTicket(exportToken,
-                        user == null ? null : user.getUsername(), clientIp)) {
+                        && exportAuthorizationService.consumeRestTicket(exportToken, currentUser, clientIp)) {
                     allowed = true;
                 } else if (hasSignatureHeaders(request)) {
                     ProductionExportGuard.Decision decision = exportGuard.evaluateSigned(
@@ -252,6 +307,8 @@ public class InfrastructureConnectionController {
                     if ("EXPORT_TICKET_REQUIRED".equals(reason)) {
                         Map<String, Object> requirements = exportGuard.requirements(permissions, clientIp);
                         requirements.put("ticketProvided", false);
+                        auditDbxExport(currentUser, true, false, reason,
+                                "scope=" + payloadScope + ",ip=" + safeAuditToken(clientIp));
                         return productionExportDenied(reason, requirements);
                     }
                 }
@@ -259,12 +316,15 @@ public class InfrastructureConnectionController {
                 reason = ProductionExportGuard.REASON_DISABLED;
             }
             if (!allowed) {
+                auditDbxExport(currentUser, true, false, reason,
+                        "scope=" + payloadScope + ",ip=" + safeAuditToken(clientIp));
                 return productionExportDenied(reason,
                         exportGuard == null ? java.util.Collections.<String, Object>emptyMap()
                                 : exportGuard.requirements(permissions, clientIp));
             }
             exportRows = all;
             omittedProduction = 0;
+            productionIncluded = true;
         } else if (!nonProductionOnly) {
             exportRows = all;
         }
@@ -272,31 +332,188 @@ public class InfrastructureConnectionController {
                 ? "本次导出仅含测试域连接：另有 " + omittedProduction
                 + " 条生产/未标环境连接未导出（需要时由超级管理员授权生产导出）"
                 : null;
+        InfrastructureDbxConfigExporter.ExportResult exported =
+                InfrastructureDbxConfigExporter.export(exportRows, null);
         Map<String, Object> payload = io.github.dengmeiluan.infra.export.DbxExportPayloads.payload(
-                InfrastructureDbxConfigExporter.export(exportRows, null),
-                payloadScope, omittedProduction, note);
+                exported, payloadScope, omittedProduction, note);
         byte[] body = objectMapper.writeValueAsBytes(payload);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"dbx-connections.json\"")
+
+        boolean encrypted = false;
+        if (normalizedEncryptKeyId != null) {
+            if (exportGuard == null) {
+                auditDbxExport(currentUser, productionIncluded, false, ProductionExportGuard.REASON_DISABLED,
+                        "scope=" + payloadScope + ",keyId=" + safeAuditToken(normalizedEncryptKeyId)
+                                + ",ip=" + safeAuditToken(clientIp));
+                return productionExportDenied(ProductionExportGuard.REASON_DISABLED,
+                        java.util.Collections.<String, Object>emptyMap());
+            }
+            try {
+                Map<String, Object> envelope = exportGuard.encryptForPartner(normalizedEncryptKeyId, body);
+                body = objectMapper.writeValueAsBytes(envelope);
+                encrypted = true;
+            } catch (ProductionExportGuard.PartnerKeyNotFoundException ex) {
+                auditDbxExport(currentUser, productionIncluded, false, "PARTNER_KEY_NOT_FOUND",
+                        "scope=" + payloadScope + ",keyId=" + safeAuditToken(normalizedEncryptKeyId)
+                                + ",ip=" + safeAuditToken(clientIp));
+                return partnerKeyNotFoundResponse(ex.getMessage());
+            }
+        }
+
+        auditDbxExport(currentUser, productionIncluded, true, null,
+                "scope=" + payloadScope
+                        + ",connections=" + exported.getConnections().size()
+                        + ",omittedProduction=" + omittedProduction
+                        + ",encrypted=" + encrypted
+                        + (encrypted ? ",keyId=" + safeAuditToken(normalizedEncryptKeyId) : "")
+                        + ",ip=" + safeAuditToken(clientIp));
+
+        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        encrypted ? "attachment; filename=\"dbx-connections.enc.json\""
+                                : "attachment; filename=\"dbx-connections.json\"")
                 .header("X-Infra-Export-Scope", payloadScope)
-                .header("X-Infra-Export-Omitted-Production", String.valueOf(omittedProduction))
+                .header("X-Infra-Export-Omitted-Production", String.valueOf(omittedProduction));
+        if (encrypted) {
+            responseBuilder.header("X-Infra-Export-Encrypted", "true");
+            responseBuilder.header("X-Infra-Export-Key-Id", normalizedEncryptKeyId);
+        }
+        return responseBuilder
                 .contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(body);
     }
 
-    /** 默认直连地址；只有宿主显式 trust-forwarded-for=true 才采信 XFF 首跳（防伪造）。 */
+    private void auditDbxExport(InfraUser user, boolean production, boolean success,
+                                String errorMsg, String resource) {
+        if (auditLogger == null) {
+            return;
+        }
+        try {
+            auditLogger.audit(InfraAuditEvent.builder()
+                    .module("infrastructure")
+                    .action(production ? "DBX_PRODUCTION_EXPORT" : "DBX_NON_PRODUCTION_EXPORT")
+                    .userId(user == null ? null : user.getId())
+                    .username(user == null ? null : user.getUsername())
+                    .method("GET")
+                    .url("/api/infrastructure/connections/dbx-config")
+                    .success(success)
+                    .errorMsg(errorMsg)
+                    .resource(resource)
+                    .build());
+        } catch (RuntimeException ignored) {
+            // 审计落盘异常不得破坏导出响应
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> partnerKeyNotFoundResponse(String message) {
+        Map<String, Object> err = new java.util.LinkedHashMap<>();
+        err.put("code", "PARTNER_KEY_NOT_FOUND");
+        err.put("message", message);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noStore())
+                .body(err);
+    }
+
+    private static String safeAuditToken(String value) {
+        if (value == null) {
+            return "-";
+        }
+        String sanitized = value.replaceAll("[\\r\\n\\t,; ]+", "_").trim();
+        if (sanitized.isEmpty()) {
+            return "-";
+        }
+        return sanitized.length() > 64 ? sanitized.substring(0, 64) : sanitized;
+    }
+
+    private TrustedClientIpResolver.ResolvedClientIp resolveExportClientIp(
+            javax.servlet.http.HttpServletRequest request) {
+        if (exportGuard != null) {
+            return exportGuard.resolveClientIp(request);
+        }
+        return TrustedClientIpResolver.directOnly().resolve(request);
+    }
+
+    /** 统一委托 {@link ProductionExportGuard#resolveClientIp} 抗伪造来源 IP 解析。 */
     private String exportClientIp(javax.servlet.http.HttpServletRequest request) {
-        if (request == null) {
-            return null;
-        }
-        if (exportGuard != null && exportGuard.getProperties().isTrustForwardedFor()) {
-            String forwarded = request.getHeader("X-Forwarded-For");
-            if (forwarded != null && !forwarded.trim().isEmpty()) {
-                return forwarded.split(",")[0].trim();
+        return resolveExportClientIp(request).getClientIp();
+    }
+
+    private void auditDbxIpDenial(InfraUser user,
+                                  boolean production,
+                                  String resource,
+                                  javax.servlet.http.HttpServletRequest request,
+                                  TrustedClientIpResolver.ResolvedClientIp resolvedIp,
+                                  boolean spoof) {
+        if (securityAuditService != null) {
+            try {
+                String userId = user == null || user.getId() == null ? null : String.valueOf(user.getId());
+                String username = user == null ? null : user.getUsername();
+                securityAuditService.recordGuardDenial(
+                        InfraSecurityAuditRecord.CHANNEL_UI,
+                        InfraSecurityAuditRecord.ACTOR_HUMAN,
+                        userId,
+                        username,
+                        InfraSecurityAuditRecord.DOMAIN_DBX_EXPORT,
+                        "infrastructure-export",
+                        production ? "DBX_PRODUCTION_EXPORT" : "DBX_NON_PRODUCTION_EXPORT",
+                        resource,
+                        null,
+                        InfraSecurityAuditService.GUARD_DBX_EXPORT_IP_DENIED,
+                        InfraSecurityAuditRecord.RISK_HIGH,
+                        "DBX 导出来源 IP 未授权",
+                        request,
+                        resolvedIp,
+                        spoof);
+            } catch (RuntimeException ignored) {
+                // 审计落盘异常不得阻断安全拒绝响应
             }
+            auditDbxExportDelegateOnly(user, production, false,
+                    InfraSecurityAuditService.GUARD_DBX_EXPORT_IP_DENIED, resource);
+        } else {
+            auditDbxExport(user, production, false,
+                    InfraSecurityAuditService.GUARD_DBX_EXPORT_IP_DENIED, resource);
         }
-        return request.getRemoteAddr();
+    }
+
+    private void auditDbxExportDelegateOnly(InfraUser user, boolean production, boolean success,
+                                            String errorMsg, String resource) {
+        InfrastructureAuditLogger target = auditLogger;
+        if (target instanceof BridgingInfrastructureAuditLogger) {
+            target = ((BridgingInfrastructureAuditLogger) target).getDelegate();
+        } else if (target instanceof BridgingInfrastructureAuditLogger.BridgingNoOp) {
+            target = ((BridgingInfrastructureAuditLogger.BridgingNoOp) target).getDelegate();
+        }
+        if (target == null) {
+            return;
+        }
+        try {
+            target.audit(InfraAuditEvent.builder()
+                    .module("infrastructure")
+                    .action(production ? "DBX_PRODUCTION_EXPORT" : "DBX_NON_PRODUCTION_EXPORT")
+                    .userId(user == null ? null : user.getId())
+                    .username(user == null ? null : user.getUsername())
+                    .method("GET")
+                    .url("/api/infrastructure/connections/dbx-config")
+                    .success(success)
+                    .errorMsg(errorMsg)
+                    .resource(resource)
+                    .build());
+        } catch (RuntimeException ignored) {
+            // 审计落盘异常不得破坏导出响应
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> dbxIpDeniedResponse(Map<String, Object> requirements) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("code", InfraSecurityAuditService.GUARD_DBX_EXPORT_IP_DENIED);
+        body.put("errorCode", InfraSecurityAuditService.GUARD_DBX_EXPORT_IP_DENIED);
+        body.put("message", "含生产连接的 DBX 导出仅限已登记生产服务器 IP 调用，可改用 scope=non-production 仅导出测试环境连接");
+        body.put("requirements", requirements);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noStore())
+                .body(body);
     }
 
     private boolean hasSignatureHeaders(javax.servlet.http.HttpServletRequest request) {
@@ -370,19 +587,12 @@ public class InfrastructureConnectionController {
     public ResponseEntity<Result<InfrastructureConnectionRelatedResourcesVO>>
             relatedResources(@PathVariable String connectionId,
                              @RequestParam(name = "limit", defaultValue = "200") int limit) {
-        // 2026-12-01 用户实报「点关联资源非常卡顿」：生产实测单条连接反查可达 40,795 行 /
-        // 9.4MB / 7.3s，抽屉全量渲染必卡。回包改为「total + 前 limit 行 + truncated」，
-        // 默认 200、上限 500（与 MCP related 的既有有界口径一致）；总数如实给。
+        // 2026-12-01 用户实报「点关联资源非常卡顿」：SQL 端直接 LIMIT 下推（relatedResourcesPage），
+        // 避免单条 4 万行连接把全量对象物化进内存再截取；默认 200、上限 500，截断时再精确 COUNT。
         int bounded = Math.min(Math.max(limit, 1), 500);
-        List<InfrastructureConnectionRelatedResourceVO> all = relationService.relatedResources(connectionId);
-        if (all == null) {
-            return noStore(Result.ok(null));
-        }
-        boolean truncated = all.size() > bounded;
-        List<InfrastructureConnectionRelatedResourceVO> page = truncated
-                ? new ArrayList<InfrastructureConnectionRelatedResourceVO>(all.subList(0, bounded))
-                : all;
-        return noStore(Result.ok(new InfrastructureConnectionRelatedResourcesVO(all.size(), truncated, page)));
+        InfrastructureConnectionRelatedResourcesVO page =
+                relationService.relatedResourcesPage(connectionId, bounded);
+        return noStore(Result.ok(page));
     }
 
     /**

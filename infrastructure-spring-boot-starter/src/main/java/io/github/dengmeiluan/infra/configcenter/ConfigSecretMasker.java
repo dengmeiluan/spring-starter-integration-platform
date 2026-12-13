@@ -32,13 +32,13 @@ public final class ConfigSecretMasker {
 
     static final String MASK = "******";
 
-    /** 行级 `key = value` / `key: value` / `"key": "value"`，容忍注释前缀与结尾逗号。 */
+    /** 行级 `key = value` / `key: value` / `"key": "value"`，容忍 YAML 列表前缀、数组下标、引号与结尾逗号（排除 `scheme://` 误拆）。 */
     private static final Pattern LINE = Pattern.compile(
-            "^(\\s*)(\"?)([A-Za-z0-9_.\\-]+)\\2(\\s*[:=]\\s*)(.*?)(\\s*,?\\s*)$");
+            "^(\\s*(?:-\\s+)?)(['\"]?)([A-Za-z0-9_.\\-\\[\\]]+)\\2(\\s*(?:=|:(?!//))\\s*)(.*?)(\\s*,?\\s*)$");
 
-    /** 同一行里出现多组 `"key": "value"` 的 JSON（行级匹配覆盖不到，单独再过一遍）。 */
+    /** 同一行里出现多组 `"key": "value"` 的 JSON（行级匹配覆盖不到，单独再过一遍；值支持 `\"` 等转义）。 */
     private static final Pattern JSON_PAIR = Pattern.compile(
-            "(\"([A-Za-z0-9_.\\-]+)\"\\s*:\\s*\")([^\"]*)(\")");
+            "(\"([A-Za-z0-9_.\\-]+)\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)*)(\")");
 
     /** 键名命中即视为凭据。宁可多打码：漏打是事故，多打只是不方便。 */
     private static final Pattern SECRET_KEY = Pattern.compile(
@@ -84,9 +84,31 @@ public final class ConfigSecretMasker {
      * full 档不做值检测：原入口「只按键名打码」是 2026-11-17 起的既定行为，不因档位化收紧。
      */
     private static final Pattern URL_EMBEDDED_SECRET = Pattern.compile(
-            "(?i)([?&](user(name)?|pass(word|wd)?|pwd|secret|token|api[._-]?key"
+            "(?i)([?&;](user(name)?|pass(word|wd)?|pwd|secret|secret[._-]?key|client[._-]?secret"
+                    + "|app[._-]?secret|token|access[._-]?token|auth[._-]?token|api[._-]?key"
                     + "|access[._-]?key|signature)="
                     + "|[a-z][a-z0-9+.-]*://[^/@:\\s]*:[^/@\\s]+@)");
+
+    /** YAML 列表项中的独立 URL（无 key 前缀），允许尾部逗号或行内 `# 注释`，命中内嵌凭据时整值打码。 */
+    private static final Pattern YAML_LIST_URL = Pattern.compile(
+            "^(\\s*-\\s+)(['\"]?)([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s'\"]+?)\\2(\\s*(?:,\\s*(?:#.*)?|\\s+#.*)?)$");
+
+    /** JSON 数组 / 独立双引号字符串值（顺序逐串消费，排除带后置 `:` 的对象键名，支持 `\"` 转义）。 */
+    private static final Pattern JSON_STANDALONE_STRING = Pattern.compile(
+            "\"((?:[^\"\\\\]|\\\\.)*)\"(\\s*:)?");
+
+    /** YAML 块标量头（`|` / `|-` / `|+` / `>` / `>-` / `>+`，可带缩进数字与 `# 注释`）。 */
+    private static final Pattern YAML_BLOCK_SCALAR = Pattern.compile(
+            "^\\s*[|>](?:[+-]\\d*|\\d+[+-]?)?(?:\\s+#.*)?\\s*$");
+
+    /** YAML 列表项起始行判定（用于在 `- secretKey: |` 块内遇到同级 `-` 或同级键时退出块状态）。 */
+    private static final Pattern YAML_DASH_START = Pattern.compile("^\\s*-\\s+.*");
+
+    /** PEM 私钥块起止边界（含 PKCS#8/PKCS#1/EC/DSA/OPENSSH/ENCRYPTED/PGP PRIVATE KEY）。 */
+    private static final Pattern PEM_PRIVATE_KEY_BEGIN = Pattern.compile(
+            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----");
+    private static final Pattern PEM_PRIVATE_KEY_END = Pattern.compile(
+            "-----END [A-Z0-9 ]*(?:PRIVATE )?KEY(?: BLOCK)?-----");
 
     private ConfigSecretMasker() {
     }
@@ -169,20 +191,45 @@ public final class ConfigSecretMasker {
     }
 
     /**
-     * 键值对在指定档位下是否必须打码：键名命中（{@link #isMaskedKey}），或
-     * endpoint-account/endpoint 档保留的 url 类键值内嵌凭据段
-     * （{@link #URL_EMBEDDED_SECRET}——meta 档 url 键本身已打，无需值检测；full 档
-     * 不做值检测，理由见该 Pattern 的注释）。allowlist 透传给键名判定：键不可见
-     * 则整值打码；键可见但值内嵌凭据段的仍整值打码（可见的是连接坐标，不是凭据）。
+     * 键值对在指定档位下是否必须打码：键名命中（{@link #isMaskedKey}），或值内嵌 URL 凭据段
+     * （{@link #URL_EMBEDDED_SECRET}：含 {@code scheme://user:pass@host}、{@code redis://:pass@host}、
+     * {@code mongodb://user:pass@host}、{@code ?password=...} 等）。
+     *
+     * <p>2026-12-07 安全收口：FULL 档同样执行 {@link #URL_EMBEDDED_SECRET} 值检测，
+     * 防止内嵌在 JDBC/Redis/MongoDB/AMQP 等连接串中的密码借非 password 键（如 {@code url}）泄露。</p>
      */
     private static boolean maskedValue(String key, String value, McpCredentialScope scope,
                                        Set<String> fieldAllowlist) {
         if (isMaskedKey(key, scope, fieldAllowlist)) {
             return true;
         }
-        return (scope == McpCredentialScope.ENDPOINT_ACCOUNT || scope == McpCredentialScope.ENDPOINT)
-                && ENDPOINT_KEY.matcher(key).matches()
-                && value != null && URL_EMBEDDED_SECRET.matcher(value).find();
+        return containsInlineSecret(value);
+    }
+
+    private static boolean containsInlineSecret(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        if (URL_EMBEDDED_SECRET.matcher(value).find()) {
+            return true;
+        }
+        return PEM_PRIVATE_KEY_BEGIN.matcher(value).find()
+                && PEM_PRIVATE_KEY_END.matcher(value).find();
+    }
+
+    /**
+     * 对单个键值对的值按 FULL 档做脱敏（用于结构化 KV diff 等已解析出键值结构的场景）。
+     * 键名命中凭据或值内嵌 URL 凭据 → 整值替换为 {@value #MASK}；内嵌 JSON 密钥对与独立 URL 串同样打码。
+     */
+    public static String maskValue(String key, String rawValue) {
+        if (rawValue == null || rawValue.isEmpty() || MASK.equals(rawValue.trim())) {
+            return rawValue;
+        }
+        if (maskedValue(key, rawValue, McpCredentialScope.FULL, null)) {
+            return MASK;
+        }
+        String result = maskJsonPairs(rawValue, McpCredentialScope.FULL, null);
+        return maskStandaloneUrlStrings(result);
     }
 
     /** 返回脱敏后的文本（full 档语义）；无命中时原样返回（调用方可据此判断是否真的改动了内容）。 */
@@ -211,15 +258,189 @@ public final class ConfigSecretMasker {
         }
         McpCredentialScope effective = scope == null ? McpCredentialScope.FULL : scope;
         StringBuilder out = new StringBuilder(content.length());
-        String[] lines = content.split("\n", -1);
-        for (int i = 0; i < lines.length; i++) {
+        String[] rawLines = content.split("\n", -1);
+        int yamlBlockStopIndent = -1;
+        int yamlBlockKeyCol = -1;
+        boolean inPemBlock = false;
+        boolean inPropertiesContinuation = false;
+
+        for (int i = 0; i < rawLines.length; i++) {
             if (i > 0) {
                 out.append('\n');
             }
-            out.append(maskJsonPairs(maskLine(lines[i], effective, fieldAllowlist),
-                    effective, fieldAllowlist));
+            String rawLine = rawLines[i];
+            boolean hasCr = rawLine.endsWith("\r");
+            String line = hasCr ? rawLine.substring(0, rawLine.length() - 1) : rawLine;
+            String maskedLine = null;
+
+            if (inPropertiesContinuation) {
+                if (line.trim().isEmpty()) {
+                    inPropertiesContinuation = false;
+                    maskedLine = line;
+                } else {
+                    boolean continues = hasUnescapedTrailingBackslash(line);
+                    maskedLine = leadingWhitespace(line) + MASK;
+                    inPropertiesContinuation = continues;
+                }
+            } else if (yamlBlockStopIndent >= 0) {
+                if (line.trim().isEmpty()) {
+                    maskedLine = line;
+                } else {
+                    int indent = leadingWhitespace(line).length();
+                    boolean stopsBlock = indent <= yamlBlockStopIndent
+                            || (yamlBlockKeyCol >= 0 && indent <= yamlBlockKeyCol
+                            && (YAML_DASH_START.matcher(line).matches() || LINE.matcher(line).matches()));
+                    if (!stopsBlock) {
+                        maskedLine = leadingWhitespace(line) + MASK;
+                    } else {
+                        yamlBlockStopIndent = -1;
+                        yamlBlockKeyCol = -1;
+                    }
+                }
+            }
+
+            if (maskedLine == null && inPemBlock) {
+                Matcher endMatch = PEM_PRIVATE_KEY_END.matcher(line);
+                if (endMatch.find()) {
+                    inPemBlock = false;
+                    String beforeEnd = line.substring(0, endMatch.start());
+                    String trimmedBefore = beforeEnd.trim();
+                    if (!trimmedBefore.isEmpty() && !"\"".equals(trimmedBefore) && !"'".equals(trimmedBefore)) {
+                        maskedLine = leadingWhitespace(beforeEnd) + MASK + line.substring(endMatch.start());
+                    } else {
+                        maskedLine = line;
+                    }
+                } else if (line.trim().isEmpty()) {
+                    maskedLine = line;
+                } else {
+                    maskedLine = leadingWhitespace(line) + MASK;
+                }
+            }
+
+            if (maskedLine == null) {
+                Matcher headerCheck = LINE.matcher(line);
+                if (headerCheck.matches()
+                        && headerCheck.group(4).contains(":")
+                        && YAML_BLOCK_SCALAR.matcher(headerCheck.group(5)).matches()
+                        && isMaskedKey(headerCheck.group(3), effective, fieldAllowlist)) {
+                    String prefix = headerCheck.group(1);
+                    int dashIdx = prefix.indexOf('-');
+                    if (dashIdx >= 0) {
+                        yamlBlockStopIndent = dashIdx;
+                        yamlBlockKeyCol = prefix.length();
+                    } else {
+                        yamlBlockStopIndent = prefix.length();
+                        yamlBlockKeyCol = -1;
+                    }
+                    maskedLine = line;
+                }
+            }
+
+            if (maskedLine == null) {
+                if (headerCheckContinuationProperties(line, effective, fieldAllowlist)) {
+                    maskedLine = maskLine(line, effective, fieldAllowlist);
+                    inPropertiesContinuation = true;
+                } else {
+                    Matcher pemBegin = PEM_PRIVATE_KEY_BEGIN.matcher(line);
+                    if (pemBegin.find() && !PEM_PRIVATE_KEY_END.matcher(line).find()) {
+                        inPemBlock = true;
+                        String tail = line.substring(pemBegin.end());
+                        if (hasHarmfulPemTail(tail)) {
+                            maskedLine = line.substring(0, pemBegin.end()) + MASK;
+                        } else {
+                            maskedLine = line;
+                        }
+                    } else {
+                        String afterLine = maskLine(line, effective, fieldAllowlist);
+                        String afterPairs = maskJsonPairs(afterLine, effective, fieldAllowlist);
+                        maskedLine = maskStandaloneUrlStrings(afterPairs);
+                        if (PEM_PRIVATE_KEY_BEGIN.matcher(maskedLine).find()
+                                && PEM_PRIVATE_KEY_END.matcher(maskedLine).find()) {
+                            maskedLine = maskInlinePemBody(maskedLine);
+                        }
+                    }
+                }
+            }
+
+            out.append(maskedLine);
+            if (hasCr) {
+                out.append('\r');
+            }
         }
         return out.toString();
+    }
+
+    private static boolean headerCheckContinuationProperties(
+            String line, McpCredentialScope scope, Set<String> fieldAllowlist) {
+        if (!hasUnescapedTrailingBackslash(line)) {
+            return false;
+        }
+        Matcher m = LINE.matcher(line);
+        if (!m.matches() || !m.group(4).contains("=")) {
+            return false;
+        }
+        return maskedValue(m.group(3), m.group(5), scope, fieldAllowlist) && !isAlreadyMasked(m.group(5));
+    }
+
+    private static boolean hasUnescapedTrailingBackslash(String line) {
+        if (line == null || line.isEmpty()) {
+            return false;
+        }
+        int count = 0;
+        for (int i = line.length() - 1; i >= 0 && line.charAt(i) == '\\'; i--) {
+            count++;
+        }
+        return (count & 1) == 1;
+    }
+
+    private static String leadingWhitespace(String line) {
+        int i = 0;
+        while (i < line.length() && Character.isWhitespace(line.charAt(i))) {
+            i++;
+        }
+        return i == 0 ? "" : line.substring(0, i);
+    }
+
+    private static boolean hasHarmfulPemTail(String tail) {
+        String trimmed = tail == null ? "" : tail.trim();
+        if (trimmed.isEmpty() || "\\".equals(trimmed) || "|".equals(trimmed)
+                || "\"".equals(trimmed) || "'".equals(trimmed) || ",".equals(trimmed)) {
+            return false;
+        }
+        return !trimmed.startsWith("#");
+    }
+
+    private static String maskInlinePemBody(String line) {
+        Matcher begin = PEM_PRIVATE_KEY_BEGIN.matcher(line);
+        Matcher end = PEM_PRIVATE_KEY_END.matcher(line);
+        if (begin.find() && end.find() && end.start() >= begin.end()) {
+            return line.substring(0, begin.end()) + MASK + line.substring(end.start());
+        }
+        return line;
+    }
+
+    /** JSON 数组元素或独立双引号 URL 字符串（无 `"key":` 前缀）：命中内嵌凭据或单行 PEM 私钥时替换为 `"******"`。 */
+    private static String maskStandaloneUrlStrings(String line) {
+        Matcher m = JSON_STANDALONE_STRING.matcher(line);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (m.find()) {
+            // 紧随 `:` 的是 JSON 对象键名，原样跳过（不干扰后续值串起止配对）
+            if (m.group(2) != null) {
+                continue;
+            }
+            String inner = m.group(1);
+            if (MASK.equals(inner.trim()) || !containsInlineSecret(inner)) {
+                continue;
+            }
+            m.appendReplacement(sb, Matcher.quoteReplacement("\"" + MASK + "\""));
+            changed = true;
+        }
+        if (!changed) {
+            return line;
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     /** 行内可能有多组 `"key": "value"`（JSON），按配对再打一遍。 */
@@ -242,16 +463,60 @@ public final class ConfigSecretMasker {
     }
 
     private static String maskLine(String line, McpCredentialScope scope, Set<String> fieldAllowlist) {
+        Matcher listUrl = YAML_LIST_URL.matcher(line);
+        if (listUrl.matches()) {
+            if (URL_EMBEDDED_SECRET.matcher(listUrl.group(3)).find()) {
+                String quote = listUrl.group(2);
+                String masked = quote.isEmpty() ? MASK : quote + MASK + quote;
+                return listUrl.group(1) + masked + listUrl.group(4);
+            }
+            return line;
+        }
         Matcher m = LINE.matcher(line);
         if (!m.matches() || !maskedValue(m.group(3), m.group(5), scope, fieldAllowlist)) {
             return line;
         }
+        String quote = m.group(2);
         String value = m.group(5);
-        if (value == null || value.isEmpty() || MASK.equals(value.trim())) {
+        // 同一行含多组 JSON 键值对时交由 maskJsonPairs 逐对脱敏，避免吞掉后半行非秘钥键
+        if ("\"".equals(quote) && value != null && value.trim().startsWith("\"") && countJsonPairs(line) > 1) {
             return line;
         }
-        String quote = m.group(2);
+        // `"webhooks": ["https://u:p@h", "https://safe"]`：非凭据键的 JSON 数组交由独立字符串 pass 精准打码
+        String trimmedVal = value == null ? "" : value.trim();
+        if ("\"".equals(quote) && trimmedVal.startsWith("[") && !isMaskedKey(m.group(3), scope, fieldAllowlist)) {
+            String candidate = maskStandaloneUrlStrings(line);
+            if (!candidate.equals(line) && !URL_EMBEDDED_SECRET.matcher(candidate).find()) {
+                return candidate;
+            }
+        }
+        if (isAlreadyMasked(value)) {
+            return line;
+        }
         String maskedValue = quote.isEmpty() ? MASK : quote + MASK + quote;
         return m.group(1) + quote + m.group(3) + quote + m.group(4) + maskedValue + m.group(6);
+    }
+
+    private static int countJsonPairs(String line) {
+        Matcher m = JSON_PAIR.matcher(line);
+        int count = 0;
+        while (m.find()) {
+            count++;
+            if (count > 1) {
+                return count;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isAlreadyMasked(String value) {
+        if (value == null) {
+            return false;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || MASK.equals(trimmed)) {
+            return true;
+        }
+        return ("\"" + MASK + "\"").equals(trimmed) || ("'" + MASK + "'").equals(trimmed);
     }
 }

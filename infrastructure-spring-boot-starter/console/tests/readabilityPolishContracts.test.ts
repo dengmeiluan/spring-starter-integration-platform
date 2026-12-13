@@ -9,9 +9,10 @@ import { paletteObjectTypeTone } from '../src/pages/commandPaletteView.ts';
 
 const read = (rel: string) => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
-const searchBox = read('../src/components/SearchBox.tsx');
+const searchBox = read('../src/components/SearchInput.tsx');
 const palette = read('../src/components/CommandPalette.tsx');
 const modal = read('../src/pages/PlatformLinkEditModal.tsx');
+const consoleDrawer = read('../src/components/ConsoleDrawer.tsx');
 const card = read('../src/features/platform-links/PlatformLinkCard.tsx');
 
 // ── 1. SearchBox 建议项看全 ──────────────────────────────
@@ -70,12 +71,14 @@ test('面板类型段渲染 SemanticTag：分组头整枚徽标，最近使用�
 
 // ── 3. 链接编辑抽屉拖宽 ──────────────────────────────────
 
-test('编辑抽屉接 useResizableDrawer：独立键记忆、默认回退 min(640px,100vw)、左缘手柄双击复位', () => {
+test('编辑抽屉经 ConsoleDrawer 接 useResizableDrawer：独立键记忆、默认回退 min(640px,100vw)、左缘手柄双击复位', () => {
   // 键必须与 prefsKeys.ts 登记一致（prefsAllowlist 双向对账），不得另起裸键
-  assert.match(modal, /useResizableDrawer\('infra\.platform-links\.editDrawer\.width\.v1'\)/);
-  assert.match(modal, /width=\{drawerWidth \?\? 'min\(640px, 100vw\)'\}/, '无记忆宽度时必须回退默认串');
-  // 手柄三件套：与连接/资源/配置中心同款（样式由 detail-drawer.css 全局提供）
-  assert.match(modal, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(modal, /<ConsoleDrawer[\s\S]{0,240}?storageKey="infra\.platform-links\.editDrawer\.width\.v1"/);
+  assert.match(modal, /defaultWidth="min\(640px, 100vw\)"/, '无记忆宽度时必须回退默认串');
+  // 拖拽记忆与手柄三件套收敛到唯一 ConsoleDrawer 外壳
+  assert.match(consoleDrawer, /useResizableDrawer\(/, 'ConsoleDrawer 未接入 useResizableDrawer');
+  assert.match(consoleDrawer, /drawerWidth !== undefined \? drawerWidth : defaultWidth/, 'ConsoleDrawer 未在无记忆宽度时回退 defaultWidth');
+  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 // ── 4. 掩码占位 mono ─────────────────────────────────────

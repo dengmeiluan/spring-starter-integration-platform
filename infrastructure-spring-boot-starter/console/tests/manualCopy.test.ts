@@ -249,7 +249,7 @@ test('antd 自带 Typography copyable 禁入 src——它绕过 manualCopy 兜�
   const { join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const SRC = fileURLToPath(new URL('../src', import.meta.url));
-  const copyableIn = (source: string) => /<Typography\.[A-Za-z]+[^>]*\bcopyable\b/.test(stripComments(source));
+  const copyableIn = (source: string) => /<Typography\.[A-Za-z]+[^>]*?(?<![-\w])copyable(?![-\w])/.test(stripComments(source));
   // 负控：JSX 属性会被抓、注释里的说明不算
   assert.equal(copyableIn('const A = () => <Typography.Text code copyable>x</Typography.Text>;'), true);
   assert.equal(copyableIn('// 历史：<Typography.Text code copyable>\nconst A = 1;'), false);

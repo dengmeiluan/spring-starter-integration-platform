@@ -124,7 +124,7 @@ test('新建配置入口：public 与生产命名空间按红线置灰（canWrit
     pageSrc,
     // 2026-12-02：「新建配置」是本页唯一主操作（每页一实心钮，与平台链接/MCP 同纪律），
     // 置灰判据不变；断言同时钉住 primary 档位。
-    /<Button type="primary" disabled=\{activeNamespaceIsPublic \|\| activeNamespaceIsProduction\} onClick=\{openCreateConfig\}>/,
+    /<Button (?:size="small" )?type="primary" disabled=\{activeNamespaceIsPublic \|\| activeNamespaceIsProduction\} onClick=\{openCreateConfig\}>/,
     '新建配置按钮在 public/生产命名空间没有置灰，或主操作档位丢失',
   );
   // create 模式的 target 下发（编辑抽屉据此走 CREATE 哨兵 + 预判文案）
@@ -135,9 +135,9 @@ test('编辑抽屉：CREATE 哨兵 + 草稿保护 + Tab 缩进三件接线', () 
   // CREATE 哨兵：新建模式发布不带乐观锁 ETag 而带 CREATE（服务端跳过 CAS 直发）
   assert.match(editDrawerSrc, /baseMd5: createMode \? BASE_MD5_CREATE : remote\.etag,/, '新建模式没有发 CREATE 哨兵');
   assert.match(editDrawerSrc, /const BASE_MD5_CREATE = 'CREATE';/, 'CREATE 哨兵常量被改动');
-  // 草稿保护：changed 且非发布中 → 关闭先过确认弹层（放弃/继续编辑）
-  assert.match(editDrawerSrc, /if \(changed && !confirmOpen\) \{\s*setCloseGuardOpen\(true\);\s*return;\s*\}/, '有未发布修改时关闭没有过确认弹层');
-  assert.match(editDrawerSrc, /okText="放弃修改并关闭"/, '草稿保护弹层缺「放弃」主行动');
+  // 草稿保护（2026-12-07 统一走 confirmAction）：changed 且非发布中 → 关闭先过确认弹层（放弃/继续编辑）
+  assert.match(editDrawerSrc, /if \(changed && !confirmOpen\) \{[\s\S]{0,160}?confirmAction\(\{[\s\S]{0,500}?okText: '放弃修改并关闭'/, '有未发布修改时关闭没有经 confirmAction 弹出放弃确认');
+  assert.match(editDrawerSrc, /cancelText: '继续编辑'/, '草稿保护弹层缺「继续编辑」取消行动');
   // Tab 键插两空格（不逃焦点）：textarea 的默认 Tab 行为是焦点跳出编辑区
   assert.match(editDrawerSrc, /if \(event\.key !== 'Tab'\) \{\s*return;\s*\}\s*event\.preventDefault\(\);/, 'Tab 键没有被拦下');
   assert.match(editDrawerSrc, /`\$\{draft\.slice\(0, selectionStart\)\}  \$\{draft\.slice\(selectionEnd\)\}`/, 'Tab 没有插两个空格');

@@ -49,7 +49,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     private static final String ALIASES_DETAILED_PATH = "/_cat/aliases?format=json&h=alias,index";
     private static final String DATA_STREAMS_DETAILED_PATH =
             "/_cat/data_streams?format=json&h=name,generation,backing_indices";
-    private static final int MAX_RESPONSE_BYTES = 128 * 1024;
+    private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ITEMS = 5000;
     private static final int MAX_ITEM_LENGTH = 256;
     private static final Pattern HOST = Pattern.compile(
@@ -73,63 +73,127 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     @Override
     public List<String> listIndices(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        return request(baseUri, username, password, INDICES_PATH, "index");
+        return request(baseUri, username, password, timeoutSeconds, INDICES_PATH, "index");
     }
 
     /** 2026-09-01 元信息增强：详列版本，JSON 行逐条映射为属性 KV。 */
     @Override
     public java.util.List<java.util.Map<String, String>> listIndicesDetailed(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        String body = requestRaw(baseUri, username, password, INDICES_DETAILED_PATH);
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, INDICES_DETAILED_PATH);
         if (body == null) {
             return java.util.Collections.emptyList();
         }
         try {
-            JsonNode root = objectMapper.readTree(body);
-            if (root == null || !root.isArray() || root.size() > MAX_ITEMS) {
-                return java.util.Collections.emptyList();
-            }
-            java.util.List<java.util.Map<String, String>> result = new java.util.ArrayList<>();
-            java.util.Set<String> unique = new java.util.HashSet<>();
-            for (JsonNode item : root) {
-                JsonNode nameNode = item.get("index");
-                if (nameNode == null || !nameNode.isTextual()) {
-                    continue;
-                }
-                String name = nameNode.textValue();
-                if (name == null || !safeName(name) || !unique.add(name)) {
-                    continue;
-                }
-                java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
-                // index 名必须进 row——scanner 侧以 row.get("index") 作为资源名收录，
-                // 漏掉该键会导致 388 行全部被跳过（2026-09-01 落库为零的真根因）
-                row.put("index", name);
-                // _cat health 输出小写（green/yellow/red），validator closed 只收大写
-                JsonNode healthNode = item.get("health");
-                if (healthNode != null && healthNode.isTextual()
-                        && !healthNode.textValue().isEmpty()) {
-                    row.put("health", healthNode.textValue()
-                            .toUpperCase(java.util.Locale.ROOT));
-                }
-                copyNumericField(item, "pri", "primaryShards", row);
-                copyNumericField(item, "rep", "replicaShards", row);
-                copyNumericField(item, "docs.count", "docsCount", row);
-                copyNumericField(item, "store.size", "storeSize", row);
-                copyField(item, "uuid", row);
-                // 2026-09-02 产品化增量：创建时间/开关状态——同一 _cat 请求加列，零额外负载
-                copyNumericField(item, "creation.date", "creationDate", row);
-                JsonNode statusNode = item.get("status");
-                if (statusNode != null && statusNode.isTextual()
-                        && !statusNode.textValue().isEmpty()) {
-                    row.put("status", statusNode.textValue()
-                            .toUpperCase(java.util.Locale.ROOT));
-                }
-                result.add(row);
-            }
-            return result;
+            return parseDetailedIndexRows(body);
         } catch (java.io.IOException exception) {
             return java.util.Collections.emptyList();
         }
+    }
+
+    @Override
+    public java.util.Map<String, String> getIndexRow(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        if (index == null || !ES_NAME.matcher(index).matches()) {
+            return java.util.Collections.emptyMap();
+        }
+        String path = "/_cat/indices/" + index
+                + "?format=json&h=index,health,pri,rep,docs.count,store.size,uuid,creation.date,status&bytes=b";
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, path);
+        if (body == null) {
+            return java.util.Collections.emptyMap();
+        }
+        try {
+            java.util.List<java.util.Map<String, String>> rows = parseDetailedIndexRows(body);
+            for (java.util.Map<String, String> row : rows) {
+                if (index.equals(row.get("index"))) {
+                    return row;
+                }
+            }
+            return rows.isEmpty() ? java.util.Collections.emptyMap() : rows.get(0);
+        } catch (java.io.IOException exception) {
+            return java.util.Collections.emptyMap();
+        }
+    }
+
+    @Override
+    public java.util.Map<String, String> getIndexSettings(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        if (index == null || !ES_NAME.matcher(index).matches()) {
+            return java.util.Collections.emptyMap();
+        }
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, "/" + index + "/_settings");
+        if (body == null) {
+            return java.util.Collections.emptyMap();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isObject()) {
+                return java.util.Collections.emptyMap();
+            }
+            JsonNode indexNode = root.get(index);
+            if (indexNode == null && root.fields().hasNext()) {
+                indexNode = root.fields().next().getValue();
+            }
+            if (indexNode == null || !indexNode.isObject()) {
+                return java.util.Collections.emptyMap();
+            }
+            JsonNode settingsIndex = indexNode.path("settings").path("index");
+            if (settingsIndex == null || !settingsIndex.isObject()) {
+                return java.util.Collections.emptyMap();
+            }
+            java.util.Map<String, String> result = new java.util.LinkedHashMap<>();
+            copyNumericField(settingsIndex, "number_of_shards", "number_of_shards", result);
+            copyNumericField(settingsIndex, "number_of_replicas", "number_of_replicas", result);
+            copyField(settingsIndex, "refresh_interval", result);
+            return result.isEmpty()
+                    ? java.util.Collections.emptyMap()
+                    : java.util.Collections.unmodifiableMap(result);
+        } catch (java.io.IOException exception) {
+            return java.util.Collections.emptyMap();
+        }
+    }
+
+    private java.util.List<java.util.Map<String, String>> parseDetailedIndexRows(String body)
+            throws java.io.IOException {
+        JsonNode root = objectMapper.readTree(body);
+        if (root == null || !root.isArray() || root.size() > MAX_ITEMS) {
+            return java.util.Collections.emptyList();
+        }
+        java.util.List<java.util.Map<String, String>> result = new java.util.ArrayList<>();
+        java.util.Set<String> unique = new java.util.HashSet<>();
+        for (JsonNode item : root) {
+            JsonNode nameNode = item.get("index");
+            if (nameNode == null || !nameNode.isTextual()) {
+                continue;
+            }
+            String name = nameNode.textValue();
+            if (name == null || !safeName(name) || !unique.add(name)) {
+                continue;
+            }
+            java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
+            row.put("index", name);
+            JsonNode healthNode = item.get("health");
+            if (healthNode != null && healthNode.isTextual()
+                    && !healthNode.textValue().isEmpty()) {
+                row.put("health", healthNode.textValue()
+                        .toUpperCase(java.util.Locale.ROOT));
+            }
+            copyNumericField(item, "pri", "primaryShards", row);
+            copyNumericField(item, "rep", "replicaShards", row);
+            copyNumericField(item, "docs.count", "docsCount", row);
+            copyNumericField(item, "store.size", "storeSize", row);
+            copyField(item, "uuid", row);
+            copyNumericField(item, "creation.date", "creationDate", row);
+            JsonNode statusNode = item.get("status");
+            if (statusNode != null && statusNode.isTextual()
+                    && !statusNode.textValue().isEmpty()) {
+                row.put("status", statusNode.textValue()
+                        .toUpperCase(java.util.Locale.ROOT));
+            }
+            result.add(row);
+        }
+        return result;
     }
 
     private void copyField(JsonNode item, String field, java.util.Map<String, String> target) {
@@ -154,50 +218,77 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     }
 
     private String requestRaw(
-            String baseUri, String username, char[] password, String path) {
-        URI base = validateBaseUri(baseUri);
-        if (base == null) {
+            String baseUri, String username, char[] password, int timeoutSeconds, String path) {
+        return requestRawWithLimit(baseUri, username, password, timeoutSeconds, path, MAX_RESPONSE_BYTES);
+    }
+
+    private String requestRawWithLimit(
+            String baseUri, String username, char[] password, int timeoutSeconds, String path, int maxBytes) {
+        List<URI> bases = validateBaseUris(baseUri);
+        if (bases.isEmpty()) {
             return null;
         }
-        URI requestUri = append(base, path);
+        Integer previousTimeout = NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.get();
+        if (timeoutSeconds > 0) {
+            NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.set(Integer.valueOf(timeoutSeconds * 1000));
+        }
         try {
-            return restTemplate.execute(requestUri, HttpMethod.GET,
-                    request -> {
-                        if (username != null && !username.trim().isEmpty()
-                                && password != null && password.length > 0) {
-                            request.getHeaders().setBasicAuth(
-                                    username, new String(password), StandardCharsets.UTF_8);
-                        }
-                        request.getHeaders().setAccept(
-                                Collections.singletonList(
-                                        org.springframework.http.MediaType.APPLICATION_JSON));
-                    },
-                    response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
-                            return null;
-                        }
-                        long contentLength = response.getHeaders().getContentLength();
-                        if (contentLength > MAX_RESPONSE_BYTES) {
-                            return null;
-                        }
-                        return readLimited(response.getBody());
-                    });
-        } catch (RuntimeException exception) {
+            for (URI base : bases) {
+                InfrastructureCancelContext.checkCancelled();
+                URI requestUri = append(base, path);
+                if (requestUri == null) {
+                    continue;
+                }
+                try {
+                    String body = restTemplate.execute(requestUri, HttpMethod.GET,
+                            request -> {
+                                if (username != null && !username.trim().isEmpty()
+                                        && password != null && password.length > 0) {
+                                    request.getHeaders().setBasicAuth(
+                                            username, new String(password), StandardCharsets.UTF_8);
+                                }
+                                request.getHeaders().setAccept(
+                                        Collections.singletonList(
+                                                org.springframework.http.MediaType.APPLICATION_JSON));
+                            },
+                            response -> {
+                                if (response.getStatusCode() != HttpStatus.OK) {
+                                    return null;
+                                }
+                                long contentLength = response.getHeaders().getContentLength();
+                                if (contentLength > maxBytes) {
+                                    return null;
+                                }
+                                return readLimited(response.getBody(), maxBytes);
+                            });
+                    if (body != null) {
+                        return body;
+                    }
+                } catch (RuntimeException exception) {
+                    // 多节点 fail-over：当前节点不可达/非 200 时继续尝试下一个节点
+                }
+            }
             return null;
+        } finally {
+            if (previousTimeout == null) {
+                NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.remove();
+            } else {
+                NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.set(previousTimeout);
+            }
         }
     }
 
     @Override
     public List<String> listAliases(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        return request(baseUri, username, password, ALIASES_PATH, "alias");
+        return request(baseUri, username, password, timeoutSeconds, ALIASES_PATH, "alias");
     }
 
     /** 2026-09-01 元信息增强：别名→所属索引计数（同一 alias 多 index 时计总数）。 */
     @Override
     public java.util.List<java.util.Map<String, String>> listAliasesDetailed(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        String body = requestRaw(baseUri, username, password, ALIASES_DETAILED_PATH);
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, ALIASES_DETAILED_PATH);
         if (body == null) {
             return java.util.Collections.emptyList();
         }
@@ -233,7 +324,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     @Override
     public java.util.List<java.util.Map<String, String>> listDataStreamsDetailed(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        String body = requestRaw(baseUri, username, password, DATA_STREAMS_DETAILED_PATH);
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, DATA_STREAMS_DETAILED_PATH);
         if (body == null) {
             return java.util.Collections.emptyList();
         }
@@ -269,50 +360,21 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     @Override
     public List<String> listDataStreams(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        return request(baseUri, username, password, DATA_STREAMS_PATH, "name");
+        return request(baseUri, username, password, timeoutSeconds, DATA_STREAMS_PATH, "name");
     }
 
     private List<String> request(
-            String baseUri, String username, char[] password,
+            String baseUri, String username, char[] password, int timeoutSeconds,
             String path, String field) {
-        URI base = validateBaseUri(baseUri);
-        if (base == null) {
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, path);
+        if (body == null) {
             return Collections.emptyList();
         }
-        URI requestUri = append(base, path);
-        try {
-            String body = restTemplate.execute(requestUri, HttpMethod.GET,
-                    request -> {
-                        if (username != null && !username.trim().isEmpty()
-                                && password != null && password.length > 0) {
-                            request.getHeaders().setBasicAuth(
-                                    username, new String(password), StandardCharsets.UTF_8);
-                        }
-                        request.getHeaders().setAccept(
-                                Collections.singletonList(
-                                        org.springframework.http.MediaType.APPLICATION_JSON));
-                    },
-                    response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
-                            return null;
-                        }
-                        long contentLength = response.getHeaders().getContentLength();
-                        if (contentLength > MAX_RESPONSE_BYTES) {
-                            return null;
-                        }
-                        return readLimited(response.getBody());
-                    });
-            if (body == null) {
-                return Collections.emptyList();
-            }
-            return parse(body, field);
-        } catch (RuntimeException exception) {
-            return Collections.emptyList();
-        }
+        return parse(body, field);
     }
 
-    /** 1.0.5 定义区：mapping 响应上限（大索引 mapping 可达数百 KB；与 DDL 512KB 对齐）。 */
-    private static final int MAX_MAPPING_BYTES = 512 * 1024;
+    /** 定义区：mapping/definition 响应上限（2 MB，与 MAX_RESPONSE_BYTES 对齐）。 */
+    private static final int MAX_MAPPING_BYTES = 2 * 1024 * 1024;
 
     @Override
     public String getMapping(
@@ -321,39 +383,8 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (index == null || !ES_NAME.matcher(index).matches()) {
             return null;
         }
-        URI base = validateBaseUri(baseUri);
-        if (base == null) {
-            return null;
-        }
-        URI requestUri = append(base, "/" + index + "/_mapping");
-        if (requestUri == null) {
-            return null;
-        }
-        try {
-            return restTemplate.execute(requestUri, HttpMethod.GET,
-                    request -> {
-                        if (username != null && !username.trim().isEmpty()
-                                && password != null && password.length > 0) {
-                            request.getHeaders().setBasicAuth(
-                                    username, new String(password), StandardCharsets.UTF_8);
-                        }
-                        request.getHeaders().setAccept(
-                                Collections.singletonList(
-                                        org.springframework.http.MediaType.APPLICATION_JSON));
-                    },
-                    response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
-                            return null;
-                        }
-                        long contentLength = response.getHeaders().getContentLength();
-                        if (contentLength > MAX_MAPPING_BYTES) {
-                            return null;
-                        }
-                        return readLimited(response.getBody(), MAX_MAPPING_BYTES);
-                    });
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return requestRawWithLimit(baseUri, username, password, timeoutSeconds,
+                "/" + index + "/_mapping", MAX_MAPPING_BYTES);
     }
 
     @Override
@@ -363,44 +394,13 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (index == null || !ES_NAME.matcher(index).matches()) {
             return null;
         }
-        URI base = validateBaseUri(baseUri);
-        if (base == null) {
+        // 1.0.19：单一 GET /{index} 同时含 mappings+settings（支持多节点 fail-over）
+        String body = requestRawWithLimit(baseUri, username, password, timeoutSeconds,
+                "/" + index, MAX_MAPPING_BYTES);
+        if (body == null) {
             return null;
         }
-        // 1.0.19：单一 GET /{index} 同时含 mappings+settings（不再分两次请求）
-        URI requestUri = append(base, "/" + index);
-        if (requestUri == null) {
-            return null;
-        }
-        try {
-            String body = restTemplate.execute(requestUri, HttpMethod.GET,
-                    request -> {
-                        if (username != null && !username.trim().isEmpty()
-                                && password != null && password.length > 0) {
-                            request.getHeaders().setBasicAuth(
-                                    username, new String(password), StandardCharsets.UTF_8);
-                        }
-                        request.getHeaders().setAccept(
-                                Collections.singletonList(
-                                        org.springframework.http.MediaType.APPLICATION_JSON));
-                    },
-                    response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
-                            return null;
-                        }
-                        long contentLength = response.getHeaders().getContentLength();
-                        if (contentLength > MAX_MAPPING_BYTES) {
-                            return null;
-                        }
-                        return readLimited(response.getBody(), MAX_MAPPING_BYTES);
-                    });
-            if (body == null) {
-                return null;
-            }
-            return extractDefinition(body, index);
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return extractDefinition(body, index);
     }
 
     /** 2026-09-04 面板：单索引分片路由表（_cat/shards/{index}）。 */
@@ -410,7 +410,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (index == null || !ES_NAME.matcher(index).matches()) {
             return java.util.Collections.emptyList();
         }
-        String body = requestRaw(baseUri, username, password,
+        String body = requestRaw(baseUri, username, password, timeoutSeconds,
                 "/_cat/shards/" + index + "?format=json&h=shard,prirep,state,docs,store,node,ip");
         if (body == null) {
             return java.util.Collections.emptyList();
@@ -418,19 +418,56 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         return copyRows(body, "shard", "prirep", "state", "docs", "store", "node", "ip");
     }
 
-    /** 2026-09-04 面板：指向该索引的别名行（_cat/aliases/{index}）。 */
+    /**
+     * P0-5 修复：单索引的别名必须走 {@code GET /{index}/_alias}（而非 {@code /_cat/aliases/{index}}，
+     * 后者路径参数语义是 alias 名称而不是 index 名称，会导致索引别名恒空或错配）。
+     */
     @Override
     public java.util.List<java.util.Map<String, String>> listAliasesForIndex(
             String baseUri, String username, char[] password, int timeoutSeconds, String index) {
         if (index == null || !ES_NAME.matcher(index).matches()) {
             return java.util.Collections.emptyList();
         }
-        String body = requestRaw(baseUri, username, password,
-                "/_cat/aliases/" + index + "?format=json&h=alias,index");
+        String body = requestRaw(baseUri, username, password, timeoutSeconds, "/" + index + "/_alias");
         if (body == null) {
             return java.util.Collections.emptyList();
         }
-        return copyRows(body, "alias", "index");
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isObject()) {
+                return java.util.Collections.emptyList();
+            }
+            java.util.List<java.util.Map<String, String>> rows = new java.util.ArrayList<>();
+            java.util.Iterator<java.util.Map.Entry<String, JsonNode>> indexFields = root.fields();
+            while (indexFields.hasNext()) {
+                java.util.Map.Entry<String, JsonNode> idxEntry = indexFields.next();
+                String resolvedIndex = idxEntry.getKey();
+                JsonNode aliasesNode = idxEntry.getValue() == null ? null : idxEntry.getValue().get("aliases");
+                if (aliasesNode == null || !aliasesNode.isObject()) {
+                    continue;
+                }
+                java.util.List<String> aliasNames = new java.util.ArrayList<>();
+                for (java.util.Iterator<String> aliasIt = aliasesNode.fieldNames(); aliasIt.hasNext(); ) {
+                    String aliasName = aliasIt.next();
+                    if (aliasName != null && !aliasName.isEmpty()) {
+                        aliasNames.add(aliasName);
+                    }
+                }
+                Collections.sort(aliasNames);
+                for (String aliasName : aliasNames) {
+                    if (rows.size() >= MAX_ITEMS) {
+                        break;
+                    }
+                    java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
+                    row.put("alias", aliasName);
+                    row.put("index", resolvedIndex);
+                    rows.add(row);
+                }
+            }
+            return rows;
+        } catch (IOException exception) {
+            return java.util.Collections.emptyList();
+        }
     }
 
     /** 2026-09-05 面板：单索引 segment 明细（_cat/segments/{index}?bytes=b——原始字节）。 */
@@ -440,7 +477,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (index == null || !ES_NAME.matcher(index).matches()) {
             return java.util.Collections.emptyList();
         }
-        String body = requestRaw(baseUri, username, password,
+        String body = requestRaw(baseUri, username, password, timeoutSeconds,
                 "/_cat/segments/" + index + "?format=json&bytes=b"
                         + "&h=shard,prirep,segment,docs.count,size,size.memory,version");
         if (body == null) {
@@ -464,7 +501,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (alias == null || !ES_NAME.matcher(alias).matches()) {
             return java.util.Collections.emptyList();
         }
-        String body = requestRaw(baseUri, username, password,
+        String body = requestRaw(baseUri, username, password, timeoutSeconds,
                 "/_cat/aliases/" + alias + "?format=json&h=alias,index,filter");
         if (body == null) {
             return java.util.Collections.emptyList();
@@ -479,7 +516,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         if (dataStream == null || !ES_NAME.matcher(dataStream).matches()) {
             return java.util.Collections.emptyMap();
         }
-        String body = requestRaw(baseUri, username, password,
+        String body = requestRaw(baseUri, username, password, timeoutSeconds,
                 "/_cat/data_streams/" + dataStream
                         + "?format=json&h=name,generation,timestamp_field,backing_indices");
         if (body == null) {
@@ -487,8 +524,6 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         }
         java.util.List<java.util.Map<String, String>> rows =
                 copyRows(body, "name", "generation", "timestamp_field", "backing_indices");
-        // _cat 按 name 精确匹配至多一行；空=未命中或字段缺席（老版本无 timestamp_field 列），
-        // 一律空 Map 交给面板出 WARN 条目，不编造
         return rows.isEmpty() ? java.util.Collections.emptyMap() : rows.get(0);
     }
 
@@ -496,8 +531,8 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     @Override
     public java.util.Map<String, String> getClusterHealth(
             String baseUri, String username, char[] password, int timeoutSeconds) {
-        String healthBody = requestRaw(baseUri, username, password, "/_cluster/health");
-        String rootBody = requestRaw(baseUri, username, password, "/");
+        String healthBody = requestRaw(baseUri, username, password, timeoutSeconds, "/_cluster/health");
+        String rootBody = requestRaw(baseUri, username, password, timeoutSeconds, "/");
         if (healthBody == null) {
             // status/节点数/分片数全部来自 _cluster/health——该请求失败即无集群级判定
             return java.util.Collections.emptyMap();
@@ -623,6 +658,21 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
                 && ES_NAME.matcher(value).matches();
     }
 
+    private static List<URI> validateBaseUris(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] parts = value.split(",");
+        List<URI> result = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            URI uri = validateBaseUri(part.trim());
+            if (uri != null) {
+                result.add(uri);
+            }
+        }
+        return result;
+    }
+
     private static URI validateBaseUri(String value) {
         try {
             if (value == null || value.isEmpty()
@@ -679,9 +729,14 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
     }
 
     static final class NoRedirectRequestFactory extends SimpleClientHttpRequestFactory {
+        private static final int DEFAULT_TIMEOUT_MS = 10_000;
+        static final ThreadLocal<Integer> TIMEOUT_OVERRIDE_MS = new ThreadLocal<Integer>();
+        private final ThreadLocal<java.net.HttpURLConnection> currentConnection =
+                new ThreadLocal<java.net.HttpURLConnection>();
+
         NoRedirectRequestFactory() {
-            setConnectTimeout(10_000);
-            setReadTimeout(10_000);
+            setConnectTimeout(DEFAULT_TIMEOUT_MS);
+            setReadTimeout(DEFAULT_TIMEOUT_MS);
         }
 
         @Override
@@ -689,6 +744,59 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
                 throws IOException {
             super.prepareConnection(connection, httpMethod);
             connection.setInstanceFollowRedirects(false);
+            Integer overrideMs = TIMEOUT_OVERRIDE_MS.get();
+            int preferred = overrideMs != null && overrideMs.intValue() > 0
+                    ? overrideMs.intValue() : DEFAULT_TIMEOUT_MS;
+            int bounded = InfrastructureCancelContext.boundTimeoutMillis(preferred);
+            connection.setConnectTimeout(bounded);
+            connection.setReadTimeout(bounded);
+            currentConnection.set(connection);
+        }
+
+        @Override
+        public org.springframework.http.client.ClientHttpRequest createRequest(
+                URI uri, HttpMethod httpMethod) throws IOException {
+            InfrastructureCancelContext.checkCancelled();
+            currentConnection.remove();
+            final org.springframework.http.client.ClientHttpRequest delegate =
+                    super.createRequest(uri, httpMethod);
+            final java.net.HttpURLConnection conn = currentConnection.get();
+            currentConnection.remove();
+            return new org.springframework.http.client.ClientHttpRequest() {
+                @Override
+                public org.springframework.http.client.ClientHttpResponse execute() throws IOException {
+                    try (InfrastructureCancelContext.Scope ignored =
+                            InfrastructureCancelContext.registerHttpConnection(conn)) {
+                        InfrastructureCancelContext.checkCancelled();
+                        return delegate.execute();
+                    }
+                }
+
+                @Override
+                public java.io.OutputStream getBody() throws IOException {
+                    return delegate.getBody();
+                }
+
+                @Override
+                public HttpMethod getMethod() {
+                    return delegate.getMethod();
+                }
+
+                @Override
+                public String getMethodValue() {
+                    return delegate.getMethodValue();
+                }
+
+                @Override
+                public URI getURI() {
+                    return delegate.getURI();
+                }
+
+                @Override
+                public org.springframework.http.HttpHeaders getHeaders() {
+                    return delegate.getHeaders();
+                }
+            };
         }
     }
 }

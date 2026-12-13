@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
-import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { Alert, Button, Select, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import request, { LONG_TASK_TIMEOUT_MS } from '../../api/request';
 import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
 import { classifyConfigLine, configValueKind } from './configLineTokenize';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 import { SplitterHandle } from '../../components/SplitterHandle';
+import { isProductionDomain } from '../connections/environmentDomains';
+import { resolveMaskedConfigBadge } from './configPublishFlow';
 
 /**
  * 跨环境配置对比抽屉。
@@ -130,6 +131,25 @@ export default function ConfigDiffDrawer({
   /** 生效口径：开关任一开着用覆盖结果；覆盖未回来/失败时暂以父 diff 兜底展示。 */
   const effectiveDiff = ignoreActive ? (overrideDiff ?? diff) : diff;
   const viewLoading = loading || (ignoreActive && overrideLoading);
+  const diffMasked = Boolean(
+    effectiveDiff && (
+      effectiveDiff.masked === true
+      || effectiveDiff.keyDiff?.changed?.some((item) => item.valueDiffMasked)
+      || effectiveDiff.lines.some(
+        (line) => Boolean(line.left?.includes('******') || line.right?.includes('******')),
+      )
+    ),
+  );
+  const diffHasProductionSide = Boolean(
+    effectiveDiff && (
+      isProductionDomain(effectiveDiff.leftEnvironment)
+      || isProductionDomain(effectiveDiff.rightEnvironment)
+    ),
+  );
+  const diffMaskedMeta = resolveMaskedConfigBadge({
+    masked: diffMasked,
+    isProduction: diffHasProductionSide,
+  });
 
   /*
    * 2026-11-19：差异摘要（+N −N ~N）此前是一段裸 secondary 文本——三种变化
@@ -153,11 +173,6 @@ export default function ConfigDiffDrawer({
   const [onlyDiff, setOnlyDiff] = useState(false);
   const viewSummary = diffLinesForView(effectiveDiff?.lines ?? [], onlyDiff);
 
-  // 2026-11-19：对比抽屉此前固定 1080px，而"两栏并排看差异"恰恰是最需要宽度的场景。
-  // 与配置原文抽屉/连接抽屉/资源抽屉同款：左缘拖拽调宽 + 双击恢复（偏好按 key 记忆）。
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
-    useResizableDrawer('infra.config.diffDrawer.width.v1');
-
   /*
    * 2026-11-22 diff 左右列宽拖拽：行内四段（左行号/左格/右行号/右格）等宽，长键名行
    * 只能拖抽屉整体——补「左右分割手柄」调左右内容格比例（行号槽 44px 固定不动）。
@@ -166,14 +181,6 @@ export default function ConfigDiffDrawer({
    */
   const [splitPct, setSplitPct] = useState(readDiffSplitPref);
   const diffBoxRef = useRef<HTMLDivElement | null>(null);
-  const applySplitFromX = (clientX: number, rect: DOMRect) => {
-    // 内容区 = 容器宽 − 两个 44px 行号槽；ratio 即左格占比（20–80 钳制）
-    const contentWidth = rect.width - 88;
-    if (contentWidth <= 0) {
-      return;
-    }
-    setSplitPct(clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100));
-  };
   const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
     const box = diffBoxRef.current;
     if (!box) {
@@ -181,17 +188,54 @@ export default function ConfigDiffDrawer({
     }
     event.preventDefault();
     const rect = box.getBoundingClientRect();
+    const contentWidth = rect.width - 88;
+    if (contentWidth <= 0) {
+      return;
+    }
     let latest = splitPct;
+    let rafId: number | null = null;
+    let pendingX: number | null = null;
+    const applyVisual = (clientX: number) => {
+      latest = clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100);
+      box.style.setProperty('--cc-diff-left', `${latest}fr`);
+      box.style.setProperty('--cc-diff-right', `${100 - latest}fr`);
+      box.style.setProperty('--diff-split-pct', String(latest));
+    };
     const onMove = (move: PointerEvent) => {
-      applySplitFromX(move.clientX, rect);
-      latest = clampDiffSplit(((move.clientX - rect.left - 44) / (rect.width - 88)) * 100);
+      pendingX = move.clientX;
+      if (rafId !== null) {
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (pendingX !== null) {
+            const x = pendingX;
+            pendingX = null;
+            applyVisual(x);
+          }
+        });
+      } else {
+        const x = pendingX;
+        pendingX = null;
+        applyVisual(x);
+      }
     };
     const onUp = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (pendingX !== null) {
+        applyVisual(pendingX);
+        pendingX = null;
+      }
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      // 松手才落盘（拖拽中只 setState，useResizableDrawer 同纪律）
+      // 松手才提交 React state 与落盘（拖拽中仅按 rAF 更新 CSS 变量，千行 diff 零重渲）
+      setSplitPct(latest);
       persistDiffSplit(latest);
     };
     document.addEventListener('pointermove', onMove);
@@ -219,7 +263,7 @@ export default function ConfigDiffDrawer({
       value={splitPct}
       min={DIFF_SPLIT_MIN}
       max={DIFF_SPLIT_MAX}
-      style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
+      style={{ left: 'calc(44px + (100% - 88px) * var(--diff-split-pct, 50) / 100 - 4px)' }}
       testId="cc-diff-split-handle"
       onPointerDown={startSplitResize}
       onDoubleClick={resetSplit}
@@ -240,25 +284,28 @@ export default function ConfigDiffDrawer({
   );
 
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
-      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 1080 在窄视口/606px iframe 直接溢出
-      // （ManualCopyDrawer 的 min(520px,100vw) 同款纪律；记忆值由 useResizableDrawer 钳制）。
-      width={drawerWidth ?? 'min(1080px, 100vw)'}
+      storageKey="infra.config.diffDrawer.width.v1"
+      defaultWidth="min(1080px, 100vw)"
       destroyOnHidden
       title={effectiveDiff ? `${effectiveDiff.leftDataId} ↔ ${effectiveDiff.rightDataId ?? '未配对'}` : '配置对比'}
       extra={effectiveDiff && effectiveDiff.paired ? (
-        <Space size={8}>
+        <Space size={8} wrap>
           <SemanticTag tone="neutral">{effectiveDiff.pairingRule === 'MANUAL' ? '手动配对'
             : effectiveDiff.pairingRule === 'ENVIRONMENT_NORMALIZED' ? '按环境名归一化配对'
             : '同名配对'}</SemanticTag>
+          {diffMaskedMeta ? (
+            <SemanticTag tone="warning" title="含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）">
+              {diffMaskedMeta.badge}
+            </SemanticTag>
+          ) : null}
           {summaryNode}
         </Space>
       ) : null}
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {/*
         目标环境选择：此前只能对比「第一个其它命名空间」，qa→prd 这种最常见的对比路径反而做不到。
         选中后由页面重新发起对比（右侧 Data ID 交给后端按同名/去环境前后缀配对）。
@@ -315,6 +362,17 @@ export default function ConfigDiffDrawer({
           >
             忽略注释
           </Button>
+          {effectiveDiff && effectiveDiff.paired && !effectiveDiff.identical ? (
+            <Button
+              size="small"
+              type={onlyDiff ? 'primary' : 'default'}
+              onClick={() => setOnlyDiff((prev) => !prev)}
+              aria-pressed={onlyDiff}
+              title="只显示新增/删除/变更的行，隐藏未变化的上下文"
+            >
+              只看差异（{viewSummary.changedCount}）
+            </Button>
+          ) : null}
           {overrideLoading ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>按忽略口径重新对比中…</Typography.Text>
           ) : null}
@@ -423,25 +481,30 @@ export default function ConfigDiffDrawer({
         />
       ) : null}
 
+      {!viewLoading && !failed && effectiveDiff && effectiveDiff.paired && diffMaskedMeta ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginTop: 8, marginBottom: 8 }}
+          message={diffHasProductionSide ? '生产密钥已脱敏' : '含脱敏密钥'}
+          description="含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）。对比结果中包含服务端打码为 ****** 的账号与密钥，两侧均显示 ****** 不代表真实凭据一致。"
+        />
+      ) : null}
+
       {!viewLoading && !failed && effectiveDiff && effectiveDiff.paired && !effectiveDiff.identical ? (
         <div
           className="config-center-diff"
           ref={diffBoxRef}
-          style={{ '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr` } as React.CSSProperties}
+          style={{ '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr`, '--diff-split-pct': String(splitPct) } as React.CSSProperties}
         >
           {splitHandle}
           <div className="config-center-diff-head">
-            <span>{effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · {effectiveDiff.leftGroup}</span>
-            <Button
-              size="small"
-              type={onlyDiff ? 'primary' : 'default'}
-              onClick={() => setOnlyDiff((prev) => !prev)}
-              aria-pressed={onlyDiff}
-              title="只显示新增/删除/变更的行，隐藏未变化的上下文"
-            >
-              只看差异（{viewSummary.changedCount}）
-            </Button>
-            <span>{effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} · {effectiveDiff.rightGroup}</span>
+            <span title={`${effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · ${effectiveDiff.leftGroup}`}>
+              {effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · {effectiveDiff.leftGroup}
+            </span>
+            <span title={`${effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} · ${effectiveDiff.rightGroup}`}>
+              {effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} · {effectiveDiff.rightGroup}
+            </span>
           </div>
           <div className="config-center-diff-body">
             {viewSummary.lines.map((line, index) => (
@@ -458,7 +521,7 @@ export default function ConfigDiffDrawer({
           </div>
         </div>
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }
 

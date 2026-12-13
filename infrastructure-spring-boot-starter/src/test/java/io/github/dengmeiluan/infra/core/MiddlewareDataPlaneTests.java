@@ -191,7 +191,7 @@ public final class MiddlewareDataPlaneTests {
 
         @Test
         void listQueuesFailsClosedOnServerError() {
-            server.expect(requestTo("http://rabbit.example.invalid:15672/api/queues/%2F"))
+            server.expect(requestTo("http://rabbit.example.invalid:15672/api/queues/%2F?columns=name,vhost"))
                     .andExpect(method(HttpMethod.GET))
                     .andRespond(withServerError());
 
@@ -203,7 +203,7 @@ public final class MiddlewareDataPlaneTests {
 
         @Test
         void listQueuesParsesNamesAndFiltersByVirtualHost() {
-            server.expect(requestTo("http://rabbit.example.invalid:15672/api/queues/%2F"))
+            server.expect(requestTo("http://rabbit.example.invalid:15672/api/queues/%2F?columns=name,vhost"))
                     .andExpect(method(HttpMethod.GET))
                     .andRespond(withSuccess(
                             "[{\"name\":\"orders\",\"vhost\":\"/\"},"
@@ -219,7 +219,7 @@ public final class MiddlewareDataPlaneTests {
         @Test
         void listQueuesRequestsEncodedVhostPathForNamedVirtualHosts() {
             server.expect(requestTo(
-                    "http://rabbit.example.invalid:15672/api/queues/%2Fshared"))
+                    "http://rabbit.example.invalid:15672/api/queues/%2Fshared?columns=name,vhost"))
                     .andExpect(method(HttpMethod.GET))
                     .andRespond(withSuccess(
                             "[{\"name\":\"orders\",\"vhost\":\"/shared\"},"
@@ -235,7 +235,7 @@ public final class MiddlewareDataPlaneTests {
         @Test
         void listQueuesFallsBackToDefaultVhostWhenVirtualHostIsBlank() {
             server.expect(requestTo(
-                    "http://rabbit.example.invalid:15672/api/queues/%2F"))
+                    "http://rabbit.example.invalid:15672/api/queues/%2F?columns=name,vhost"))
                     .andExpect(method(HttpMethod.GET))
                     .andRespond(withSuccess(
                             "[{\"name\":\"orders\",\"vhost\":\"/\"}]",

@@ -10,6 +10,9 @@ import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionJobVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionProgressVO;
+import io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -66,16 +69,38 @@ public class InfrastructureConnectionWebSocketHandler extends TextWebSocketHandl
     private final InfrastructureSecurityContext securityContext;
     private final InfrastructureConnectionCoordinator coordinator;
     private final InfrastructureConnectionAuditService auditService;
+    private final InfrastructureStatusSseHub statusSseHub;
 
     public InfrastructureConnectionWebSocketHandler(
             ObjectMapper objectMapper,
             InfrastructureSecurityContext securityContext,
             InfrastructureConnectionCoordinator coordinator,
             InfrastructureConnectionAuditService auditService) {
+        this(objectMapper, securityContext, coordinator, auditService, (InfrastructureStatusSseHub) null);
+    }
+
+    public InfrastructureConnectionWebSocketHandler(
+            ObjectMapper objectMapper,
+            InfrastructureSecurityContext securityContext,
+            InfrastructureConnectionCoordinator coordinator,
+            InfrastructureConnectionAuditService auditService,
+            InfrastructureStatusSseHub statusSseHub) {
         this.objectMapper = objectMapper;
         this.securityContext = securityContext;
         this.coordinator = coordinator;
         this.auditService = auditService;
+        this.statusSseHub = statusSseHub;
+    }
+
+    @Autowired
+    public InfrastructureConnectionWebSocketHandler(
+            ObjectMapper objectMapper,
+            InfrastructureSecurityContext securityContext,
+            InfrastructureConnectionCoordinator coordinator,
+            InfrastructureConnectionAuditService auditService,
+            ObjectProvider<InfrastructureStatusSseHub> statusSseHubProvider) {
+        this(objectMapper, securityContext, coordinator, auditService,
+                statusSseHubProvider == null ? null : statusSseHubProvider.getIfAvailable());
     }
 
     @Override
@@ -312,9 +337,11 @@ public class InfrastructureConnectionWebSocketHandler extends TextWebSocketHandl
     private void sendProgress(
             WebSocketSession session,
             InfrastructureConnectionProgressVO progress) {
-        send(session, new InfraEventMessage(
+        InfraEventMessage event = new InfraEventMessage(
                 InfraEventType.INFRA_CONNECTION_PROGRESS, null, null,
-                objectMapper.convertValue(progress, MAP_TYPE)));
+                objectMapper.convertValue(progress, MAP_TYPE));
+        send(session, event);
+        publishToSse(event);
     }
 
     private void sendResponse(
@@ -329,8 +356,26 @@ public class InfrastructureConnectionWebSocketHandler extends TextWebSocketHandl
         data.put("success", success);
         data.put("payload", payload);
         data.put("error", error);
-        send(session, new InfraEventMessage(
-                InfraEventType.INFRA_CONNECTION_RESPONSE, null, null, data));
+        InfraEventMessage event = new InfraEventMessage(
+                InfraEventType.INFRA_CONNECTION_RESPONSE, null, null, data);
+        send(session, event);
+        if (success && request != null && isBroadcastableJobAction(request.getAction())) {
+            publishToSse(event);
+        }
+    }
+
+    private static boolean isBroadcastableJobAction(String action) {
+        return "REFRESH".equals(action)
+                || "RESOURCE_REFRESH".equals(action)
+                || "VERIFY".equals(action)
+                || "CANCEL_JOB".equals(action);
+    }
+
+    private void publishToSse(InfraEventMessage event) {
+        if (statusSseHub == null || event == null || event.getType() == null) {
+            return;
+        }
+        statusSseHub.publish(event.getType(), event);
     }
 
     private void send(WebSocketSession session, InfraEventMessage event) {

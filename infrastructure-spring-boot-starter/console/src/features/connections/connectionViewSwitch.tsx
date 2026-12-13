@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Segmented } from 'antd';
+import { Segmented, Tooltip } from 'antd';
 
 /**
  * 连接中心的两种浏览粒度（2026-11-25）。
@@ -11,6 +11,7 @@ import { Segmented } from 'antd';
 export type ConnectionViewMode = 'list' | 'instances';
 
 const STORAGE_KEY = 'infra.connections.viewMode.v1';
+const VIEW_SWITCH_HINT = '实例视图按「产品 + 实例」去重；同实例下的配置条目在行内展开';
 
 export function useConnectionViewSwitch(): [ConnectionViewMode, (mode: ConnectionViewMode) => void] {
   const [view, setView] = useState<ConnectionViewMode>(() => {
@@ -39,19 +40,18 @@ export function ConnectionViewSwitch({
   onChange: (mode: ConnectionViewMode) => void;
 }) {
   return (
-    <div className="connection-view-switch" role="group" aria-label="连接视图切换">
-      <Segmented
-        size="small"
-        value={value}
-        onChange={(next) => onChange(next as ConnectionViewMode)}
-        options={[
-          { label: '连接条目', value: 'list' },
-          { label: '实例聚合', value: 'instances' },
-        ]}
-      />
-      <span className="connection-view-switch-note">
-        实例视图按「产品 + 实例」去重；同实例下的配置条目在行内展开
-      </span>
-    </div>
+    <Tooltip trigger={['hover', 'focus']} title={VIEW_SWITCH_HINT}>
+      <div className="connection-view-switch" role="group" aria-label={`连接视图切换：${VIEW_SWITCH_HINT}`}>
+        <Segmented
+          size="small"
+          value={value}
+          onChange={(next) => onChange(next as ConnectionViewMode)}
+          options={[
+            { label: '连接条目', value: 'list' },
+            { label: '实例聚合', value: 'instances' },
+          ]}
+        />
+      </div>
+    </Tooltip>
   );
 }

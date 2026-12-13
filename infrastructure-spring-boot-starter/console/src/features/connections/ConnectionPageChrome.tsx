@@ -75,17 +75,6 @@ export interface ConnectionPageChromeProps {
     reasonText?: string | null;
   }>;
 
-  // ── 验证面板 ────────────────────────────────────────────────────────────
-  pendingExpanded: boolean;
-  verifyPercent: number;
-  verificationTally: { reachable: number; failed: number; pending: number };
-  lastRunFailedCount: number;
-  filterVerifyBlockedReason: string | null;
-  pageVerifyBlockedReason: string | null;
-  verifyCurrentFilter: () => void;
-  verifyCurrentPage: () => void;
-  showVerificationFailures: () => void;
-
   // ── 任务进度面板 ────────────────────────────────────────────────────────
   detailedProgressVisible: boolean;
   progress: InfrastructureConnectionProgressState;
@@ -123,15 +112,6 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
     snapshotBanner,
     hideDegradedBanner,
     unavailableConfiguredSources,
-    pendingExpanded,
-    verifyPercent,
-    verificationTally,
-    lastRunFailedCount,
-    filterVerifyBlockedReason,
-    pageVerifyBlockedReason,
-    verifyCurrentFilter,
-    verifyCurrentPage,
-    showVerificationFailures,
     detailedProgressVisible,
     progress,
     currentStageProgress,
@@ -298,63 +278,8 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
         ) : null}
       </div>
 
-      {/* 2.0.53 第八轮：常驻健康带移出 notice-strip（与验证面板同款教训）——插槽是
-          30px 单行纪律，空间不足被 flex 压至 min-height 时多行内容溢出叠压 KPI 行
-          （窄视口实测截图）。健康带是常驻信息带非瞬态横幅，走正常文档流。 */}
-
-      {/* 2.0.53：验证面板移出 notice-strip——插槽是 30px 单行纪律，多行高面板
-          塞进来与 KPI 行同位叠压（h4 实测整行重叠、按钮被「全部快照」遮死）。
-          面板走正常文档流，出现时把表格自然下推。 */}
-      {pendingExpanded ? (
-        <div className="infra-connection-verify-panel">
-          <Progress percent={verifyPercent} size="small" aria-label={`验证进度 ${verifyPercent}%`} />
-          <Typography.Text type="secondary">
-            可达 {verificationTally.reachable.toLocaleString()}
-            {' · '}失败 {verificationTally.failed.toLocaleString()}
-            {' · '}待验证 {verificationTally.pending.toLocaleString()}
-          </Typography.Text>
-          {/* W2 回归动作：禁用原因与批量按钮同模式（Tooltip + span 包装），禁用时可解释。 */}
-          <Tooltip title={filterVerifyBlockedReason} trigger={['hover', 'focus']}>
-            <span
-              className="connection-quick-action-guard"
-              tabIndex={filterVerifyBlockedReason ? 0 : -1}
-              aria-label={filterVerifyBlockedReason
-                ? `只读验证不可用：${filterVerifyBlockedReason}`
-                : undefined}
-            >
-              <Button
-                loading={jobStarting === 'VERIFY'}
-                disabled={Boolean(filterVerifyBlockedReason)}
-                onClick={verifyCurrentFilter}
-              >
-                验证当前筛选
-              </Button>
-            </span>
-          </Tooltip>
-          <Tooltip title={pageVerifyBlockedReason} trigger={['hover', 'focus']}>
-            <span
-              className="connection-quick-action-guard"
-              tabIndex={pageVerifyBlockedReason ? 0 : -1}
-              aria-label={pageVerifyBlockedReason
-                ? `只读验证不可用：${pageVerifyBlockedReason}`
-                : undefined}
-            >
-              <Button
-                loading={jobStarting === 'VERIFY'}
-                disabled={Boolean(pageVerifyBlockedReason)}
-                onClick={verifyCurrentPage}
-              >
-                验证当前页
-              </Button>
-            </span>
-          </Tooltip>
-          {lastRunFailedCount > 0 ? (
-            <Button danger onClick={showVerificationFailures}>
-              查看失败 ({lastRunFailedCount.toLocaleString()})
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      {/* 2026-12-08：验证面板（.infra-connection-verify-panel）已随健康带迁至
+          ConnectionsPage 内 ConnectionHealthBand 正下方，不再悬停在 KPI 卡片上方。 */}
 
       {detailedProgressVisible ? (
         <section className="connection-job-progress" aria-label="基础设施任务进度">
@@ -432,6 +357,8 @@ export function ConnectionPageMasthead({
   policyAriaLabel = '连接中心口径说明',
   chromeCollapsed = false,
   onToggleChrome,
+  liveTelemetry,
+  aside,
 }: {
   title: string;
   subtitle: string;
@@ -444,6 +371,10 @@ export function ConnectionPageMasthead({
   chromeCollapsed?: boolean;
   /** 提供时才渲染收起/展开按钮——不给就保持原样（宿主可自行决定是否暴露）。 */
   onToggleChrome?: () => void;
+  /** 实时状态流遥测胶囊（可选）。 */
+  liveTelemetry?: ReactNode;
+  /** 页头右侧附加控件（如连接中心视图切换）。 */
+  aside?: ReactNode;
 }): ReactNode {
   return (
     <PageMasthead
@@ -456,6 +387,7 @@ export function ConnectionPageMasthead({
               <InfoCircleOutlined /> {policyLabel}
             </span>
           </Tooltip>
+          {liveTelemetry}
           {onToggleChrome ? (
             /* 2026-11-16：宿主实况反馈「上半部分篇幅过大，却无法收起」——606px 的 iframe 里
                页头 54 + 横幅 30 + 读数带 98 + 分段/筛选 154 ≈ 336px，占掉一半以上视口，
@@ -479,6 +411,7 @@ export function ConnectionPageMasthead({
           ) : null}
         </>
       )}
+      aside={aside}
     />
   );
 }

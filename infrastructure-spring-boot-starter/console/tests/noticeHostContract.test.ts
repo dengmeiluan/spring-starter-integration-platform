@@ -24,7 +24,7 @@ const read = (...segments: string[]) =>
   stripComments(readFileSync(join(HERE, '..', ...segments), 'utf8')).replace(/\r\n/g, '\n');
 const host = read('src', 'components', 'NoticeHost.tsx');
 const app = read('src', 'ConsoleApp.tsx');
-const copyBtn = read('src', 'components', 'CopyViewLinkButton.tsx');
+const copyBtn = read('src', 'components', 'CopyButton.tsx');
 
 type NoticeState = Array<{ id: number; text: string; tone: string }>;
 type NoticeEventLike = { type: string; item?: NoticeState[number]; id?: number };

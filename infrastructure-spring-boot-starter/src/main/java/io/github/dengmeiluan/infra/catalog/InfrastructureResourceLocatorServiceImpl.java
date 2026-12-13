@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionPolicy;
 import io.github.dengmeiluan.infra.core.InfrastructureHealthNarrative;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
@@ -58,7 +59,13 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceStructureVariantVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureTableColumnVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureTableIndexVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureTableSchemaDiffVO;
+import io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub;
+import io.github.dengmeiluan.infra.web.ws.InfraEventMessage;
+import io.github.dengmeiluan.infra.web.ws.InfraEventType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -218,6 +225,8 @@ public class InfrastructureResourceLocatorServiceImpl
     private InfrastructureResourceNoteMapper noteMapper;
     /** 宿主安全上下文（V21 note 的 updated_by 来源）。未注入时操作人降级 null（行仍写入）。 */
     private InfrastructureSecurityContext securityContext;
+    /** 实时状态 SSE 广播中心（可选注入：聚合刷新完成后广播 CATALOG_STATS_UPDATED）。 */
+    private InfrastructureStatusSseHub statusSseHub;
 
     @Autowired
     public InfrastructureResourceLocatorServiceImpl(
@@ -344,6 +353,12 @@ public class InfrastructureResourceLocatorServiceImpl
         this.securityContext = securityContext;
     }
 
+    /** 实时状态 SSE 广播中心注入（可选）。 */
+    @Autowired(required = false)
+    public void setStatusSseHub(InfrastructureStatusSseHub statusSseHub) {
+        this.statusSseHub = statusSseHub;
+    }
+
     @PreDestroy
     void shutdown() {
         liveSearchExecutor.shutdownNow();
@@ -416,47 +431,56 @@ public class InfrastructureResourceLocatorServiceImpl
         if (sourceKeys.isEmpty()) {
             return Collections.emptyList();
         }
+        String cacheKey = sourcesCacheKey(runtime.origin(), sourceKeys);
+        return aggregateWithCache(
+                sourcesCache,
+                sourcesCacheLocks,
+                cacheKey,
+                SOURCES_CACHE_TTL_MILLIS,
+                MAX_SOURCES_CACHE_ENTRIES,
+                true,
+                () -> ComputedAggregate.healthy(loadSourcesUncached(runtime.origin(), sourceKeys)),
+                null);
+    }
+
+    private String sourcesCacheKey(InfrastructureCatalogOrigin origin, List<String> sourceKeys) {
+        StringBuilder builder = new StringBuilder(64);
+        builder.append(origin.name()).append('|')
+                .append(sourceMatchRulesVersion.get()).append('|')
+                .append(sourceKeys.size()).append('|');
+        for (String key : sourceKeys) {
+            builder.append(key).append(',');
+        }
+        return builder.toString();
+    }
+
+    private List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> loadSourcesUncached(
+            InfrastructureCatalogOrigin origin, List<String> sourceKeys) {
+        CompletableFuture<List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow>> registryFuture =
+                submitProjectionQuery(() -> safeRegistryRows(
+                        catalogMapper.selectSourceRegistryRows(origin, sourceKeys)));
+        CompletableFuture<List<InfrastructureResourceScanState>> statesFuture =
+                submitProjectionQuery(() -> safeStates(
+                        scanStateMapper.selectBySourceKeys(origin, sourceKeys)));
+        CompletableFuture<Map<String, List<String>>> instanceNamesFuture =
+                submitProjectionQuery(() -> loadInstanceNamesBySourceKeys(origin, sourceKeys));
+
         Map<String, List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow>> registry =
                 new LinkedHashMap<>();
         for (io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow row
-                : safeRegistryRows(catalogMapper.selectSourceRegistryRows(
-                runtime.origin(), sourceKeys))) {
+                : joinQuery(registryFuture)) {
             if (row == null || row.getSourceKey() == null) {
                 continue;
             }
             registry.computeIfAbsent(row.getSourceKey(), key -> new ArrayList<>()).add(row);
         }
         Map<String, InfrastructureResourceScanState> states = new LinkedHashMap<>();
-        for (InfrastructureResourceScanState state
-                : safeStates(scanStateMapper.selectBySourceKeys(runtime.origin(), sourceKeys))) {
+        for (InfrastructureResourceScanState state : joinQuery(statesFuture)) {
             if (state != null && state.getSourceKey() != null) {
                 states.putIfAbsent(state.getSourceKey(), state);
             }
         }
-        // 2026-11-28：来源的「真实实例名集合」——从已入库资源的 instance_name 反推。
-        // 注册表只有 instance_id（mse-*）与别名（tencent-qa），都对不上连接的
-        // instanceName（qa2-config-nacos），会导致可达连接被误报「未匹配来源」。
-        Map<String, List<String>> instanceNamesBySource = new LinkedHashMap<>();
-        try {
-            for (java.util.Map<String, Object> row
-                    : catalogMapper.selectInstanceNamesBySourceKeys(runtime.origin(), sourceKeys)) {
-                if (row == null) {
-                    continue;
-                }
-                Object key = row.get("sourceKey");
-                Object name = row.get("instanceName");
-                if (key == null || name == null) {
-                    continue;
-                }
-                instanceNamesBySource
-                        .computeIfAbsent(String.valueOf(key), k -> new ArrayList<String>())
-                        .add(String.valueOf(name));
-            }
-        } catch (RuntimeException projectionFailure) {
-            // 目录投影不可用时 sources 仍要出（契约：来源声明不依赖资源计数）；
-            // 缺实例名退化为「产品+环境」匹配，页面会显示「未匹配来源」而不是崩溃。
-            instanceNamesBySource = Collections.emptyMap();
-        }
+        Map<String, List<String>> instanceNamesBySource = joinQuery(instanceNamesFuture);
         List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> descriptors =
                 new ArrayList<>(sourceKeys.size());
         int fallbackPriority = 10;
@@ -471,7 +495,89 @@ public class InfrastructureResourceLocatorServiceImpl
         descriptors.sort(java.util.Comparator
                 .comparingInt(io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO::getPriority)
                 .thenComparing(io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO::getSourceId));
-        return descriptors;
+        return Collections.unmodifiableList(descriptors);
+    }
+
+    /**
+     * 来源 → 真实实例名集合（5 分钟有界单飞缓存）：只对未命中/过期的 sourceKey 发起一次
+     * 批量查询，避免每次 {@code /sources} 扫描 140 万行目录表（线上实测 2,045ms → <20ms）。
+     */
+    private Map<String, List<String>> loadInstanceNamesBySourceKeys(
+            InfrastructureCatalogOrigin origin, List<String> sourceKeys) {
+        long now = System.currentTimeMillis();
+        Map<String, List<String>> result = new LinkedHashMap<>(sourceKeys.size());
+        List<String> missing = new ArrayList<>();
+        String originPrefix = origin.name() + ':';
+        for (String sourceKey : sourceKeys) {
+            AggregateEntry<List<String>> cached = sourceInstanceNamesCache.get(originPrefix + sourceKey);
+            if (cached != null && now - cached.cachedAt < SOURCE_INSTANCE_NAMES_TTL_MILLIS) {
+                if (!cached.value.isEmpty()) {
+                    result.put(sourceKey, cached.value);
+                }
+            } else {
+                missing.add(sourceKey);
+            }
+        }
+        if (missing.isEmpty()) {
+            return result;
+        }
+        synchronized (sourceInstanceNamesLock) {
+            long lockedNow = System.currentTimeMillis();
+            List<String> stillMissing = new ArrayList<>();
+            for (String sourceKey : missing) {
+                AggregateEntry<List<String>> cached = sourceInstanceNamesCache.get(originPrefix + sourceKey);
+                if (cached != null && lockedNow - cached.cachedAt < SOURCE_INSTANCE_NAMES_TTL_MILLIS) {
+                    if (!cached.value.isEmpty()) {
+                        result.put(sourceKey, cached.value);
+                    }
+                } else {
+                    stillMissing.add(sourceKey);
+                }
+            }
+            if (!stillMissing.isEmpty()) {
+                Map<String, List<String>> fetched = new LinkedHashMap<>();
+                try {
+                    List<Map<String, Object>> rows =
+                            catalogMapper.selectInstanceNamesBySourceKeys(origin, stillMissing);
+                    if (rows != null) {
+                        for (Map<String, Object> row : rows) {
+                            if (row == null) {
+                                continue;
+                            }
+                            Object key = row.get("sourceKey");
+                            Object name = row.get("instanceName");
+                            if (key == null || name == null) {
+                                continue;
+                            }
+                            fetched.computeIfAbsent(String.valueOf(key), k -> new ArrayList<String>())
+                                    .add(String.valueOf(name));
+                        }
+                    }
+                    if (sourceInstanceNamesCache.size() + stillMissing.size() > MAX_SOURCE_INSTANCE_NAMES_ENTRIES) {
+                        sourceInstanceNamesCache.clear();
+                    }
+                    long cachedAt = System.currentTimeMillis();
+                    for (String sourceKey : stillMissing) {
+                        List<String> names = fetched.get(sourceKey);
+                        List<String> immutable = names == null || names.isEmpty()
+                                ? Collections.<String>emptyList()
+                                : Collections.unmodifiableList(names);
+                        sourceInstanceNamesCache.put(
+                                originPrefix + sourceKey,
+                                new AggregateEntry<>(cachedAt, immutable));
+                        if (!immutable.isEmpty()) {
+                            result.put(sourceKey, immutable);
+                        }
+                    }
+                } catch (RuntimeException projectionFailure) {
+                    // 目录投影不可用时 sources 仍要出（契约：来源声明不依赖资源计数）；
+                    // 失败不落缓存，下次请求自动重试。
+                    log.warn("[Infrastructure] 来源实例名反查失败，本次降级空集: {}",
+                            projectionFailure.getClass().getSimpleName());
+                }
+            }
+        }
+        return result;
     }
 
     /** 优先级：yml `source-priority` 配置优先；未配置或非法值回落到授权顺序编号。 */
@@ -519,7 +625,9 @@ public class InfrastructureResourceLocatorServiceImpl
                 new LinkedHashMap<String, InfrastructureSourceMatchRule>(current);
         updated.put(key, next);
         this.sourceMatchRules = Collections.unmodifiableMap(updated);
-        invalidateAggregates();
+        sourceMatchRulesVersion.incrementAndGet();
+        sourcesCache.clear();
+        invalidateAggregateCaches(false);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("sourceKey", key);
         out.put("matchEnabled", enabled);
@@ -773,7 +881,7 @@ public class InfrastructureResourceLocatorServiceImpl
      * 命中时 0 查询（miss 分支才触投影 GROUP BY + EXISTS 半连接）。
      */
     private static final long OPTION_FACETS_TTL_MILLIS = 60_000L;
-    private final ConcurrentHashMap<String, OptionFacets> optionFacetsCache =
+    private final ConcurrentHashMap<String, AggregateEntry<OptionFacets>> optionFacetsCache =
             new ConcurrentHashMap<>();
 
     /** 无权组时的空 facets（fail-closed：等价旧 TrustedLocationFilter 1=0，不触投影查询）。 */
@@ -801,40 +909,45 @@ public class InfrastructureResourceLocatorServiceImpl
             // 越权修复先例（Task 6）：无任何有权 location → 空 facets，不触投影查询
             return EMPTY_FACETS;
         }
-        // 先 get 缓存、miss 才发 GROUP BY（含 EXISTS 半连接）——命中时 0 查询。
-        // 键为 allowed 内容形式（@Value 逐字段 hashCode，List 保序由 policy 保证）；
-        // 同一 allowed 组合全开/受限两侧查询结果相同（覆盖全量时 EXISTS 全通过）。
+        // 先 get 缓存、miss 才发 GROUP BY（含 EXISTS 半连接）——命中时 0 查询；
+        // 过期或扫描标记陈旧时走 stale-while-revalidate，绝不因后台扫描打回冷扫。
         String cacheKey = runtime.origin().name() + ':' + allowed.hashCode();
-        OptionFacets cached = optionFacetsCache.get(cacheKey);
-        if (cached != null
-                && System.currentTimeMillis() - cached.cachedAt < OPTION_FACETS_TTL_MILLIS) {
-            return cached;
-        }
+        return aggregateWithCache(
+                optionFacetsCache,
+                aggregateLockGuards,
+                cacheKey,
+                OPTION_FACETS_TTL_MILLIS,
+                0,
+                true,
+                () -> computeOptionFacets(allowed),
+                null);
+    }
+
+    private ComputedAggregate<OptionFacets> computeOptionFacets(
+            List<InfrastructureAllowedLocation> allowed) {
         InfrastructureCatalogOrigin origin = runtime.origin();
         // 性能终局（V7）：源注册表预解析授权 source_key（毫秒级），facets 查询以
         // 单列 IN 数组下推 EXISTS（旧形态对 catalog 95 万行逐行评估坐标谓词）。
         List<String> authzSourceKeys = resolveAuthorizedSourceKeys(origin, allowed);
-        OptionFacets computed;
         if (authzSourceKeys.isEmpty()) {
             // 解析空集 = 无授权源（fail-closed）：空 facets，不触投影查询
-            computed = EMPTY_FACETS;
-        } else {
-            /* 2026-11-18：一个维度的 facet 失败不该让**整条筛选下拉全废**。
-               线上实测：环境维度那条 `unnest(environments)` 聚合在 9 万行投影表上撞到 PG
-               statement timeout，整条 /options 以 code=500 返回 —— 前端 optionsLoaded 永远 false，
-               读数带四格全「—」、所有筛选下拉为空。改为按维度降级：失败维度退化为空列表并记 WARN。 */
-            computed = new OptionFacets(System.currentTimeMillis(),
-                    facetEnvironments(safeFacets(facetOrDegrade("environments",
-                            () -> docMapper.selectEnvironmentFacet(origin, authzSourceKeys)))),
-                    facetEnums(safeFacets(facetOrDegrade("products",
-                            () -> docMapper.selectProductFacet(origin, authzSourceKeys))),
-                            InfrastructureProductType.class),
-                    facetEnums(safeFacets(facetOrDegrade("resourceTypes",
-                            () -> docMapper.selectResourceTypeFacet(origin, authzSourceKeys))),
-                            InfrastructureResourceType.class));
+            return ComputedAggregate.healthy(EMPTY_FACETS);
         }
-        optionFacetsCache.put(cacheKey, computed);
-        return computed;
+        /* 2026-11-18：一个维度的 facet 失败不该让**整条筛选下拉全废**。
+           线上实测：环境维度那条 `unnest(environments)` 聚合在 9 万行投影表上撞到 PG
+           statement timeout，整条 /options 以 code=500 返回 —— 前端 optionsLoaded 永远 false，
+           读数带四格全「—」、所有筛选下拉为空。改为按维度降级：失败维度退化为空列表并记 WARN。 */
+        boolean[] degraded = {false};
+        OptionFacets computed = new OptionFacets(System.currentTimeMillis(),
+                facetEnvironments(safeFacets(facetOrDegrade("environments", degraded,
+                        () -> docMapper.selectEnvironmentFacet(origin, authzSourceKeys)))),
+                facetEnums(safeFacets(facetOrDegrade("products", degraded,
+                        () -> docMapper.selectProductFacet(origin, authzSourceKeys))),
+                        InfrastructureProductType.class),
+                facetEnums(safeFacets(facetOrDegrade("resourceTypes", degraded,
+                        () -> docMapper.selectResourceTypeFacet(origin, authzSourceKeys))),
+                        InfrastructureResourceType.class));
+        return new ComputedAggregate<>(computed, degraded[0]);
     }
 
     /**
@@ -845,10 +958,14 @@ public class InfrastructureResourceLocatorServiceImpl
      */
     private List<InfrastructureFacetCountVO> facetOrDegrade(
             String dimension,
+            boolean[] degradedFlag,
             java.util.function.Supplier<List<InfrastructureFacetCountVO>> query) {
         try {
             return query.get();
         } catch (RuntimeException ex) {
+            if (degradedFlag != null && degradedFlag.length > 0) {
+                degradedFlag[0] = true;
+            }
             log.warn("[Infrastructure] {} facet 查询失败，本次该维度降级为空（其余维度不受影响）：{}",
                     dimension, ex.toString());
             return Collections.emptyList();
@@ -980,10 +1097,16 @@ public class InfrastructureResourceLocatorServiceImpl
               max(page, ≤1.5s count) ≤ 5s；后台未竟 count 由池线程自行收尾。 */
         long countDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
                 searchCountBudgetMillis);
-        CompletableFuture<Long> totalFuture = submitProjectionQuery(
-                () -> readRetry(() -> docMapper.count(
-                        runtime.origin(), routed.whereSql, searchableSourceKeys,
-                        normalized.locationHealthStates)));
+        // 无过滤默认查询复用热 catalog-stats 逻辑总数（避免首页对 200 万+ 物理行重跑慢 COUNT）
+        Long warmUnfilteredTotal = (searchableSourceKeys.size() == authzSourceKeys.size()
+                && isUnfilteredSearch(query, normalized))
+                ? warmCatalogStatsLogicalTotal(runtime.origin(), allowed) : null;
+        CompletableFuture<Long> totalFuture = warmUnfilteredTotal != null
+                ? null
+                : submitProjectionQuery(
+                        () -> readRetry(() -> docMapper.count(
+                                runtime.origin(), routed.whereSql, searchableSourceKeys,
+                                normalized.locationHealthStates)));
         CompletableFuture<List<InfrastructureResourceSearchDoc>> pageFuture =
                 submitProjectionQuery(() -> readRetry(() -> keyset
                         ? docMapper.selectPageKeyset(
@@ -1008,29 +1131,36 @@ public class InfrastructureResourceLocatorServiceImpl
            maxSearchGroups 校验（该校验只约束真实 COUNT，估算由内部分页参数上界
            封顶；keyset 场景 pageNum 是近似锚点）。 */
         List<InfrastructureResourceSearchDoc> page = safeDocs(joinQuery(pageFuture));
-        Long counted = null;
-        try {
-            counted = joinWithinBudget(totalFuture, countDeadlineNanos);
-        } catch (TimeoutException countBudgetExpired) {
-            log.warn("[Infrastructure] search count 超出 {}ms 预算，total 降级为本页"
-                    + "下界估算（totalReliable=false，主查询结果不受影响）",
-                    Long.valueOf(searchCountBudgetMillis));
-        } catch (RuntimeException ex) {
-            log.warn("[Infrastructure] search count 查询失败，total 降级为本页下界"
-                    + "估算（totalReliable=false，主查询结果不受影响）：{}",
-                    ex.toString());
+        Long counted = warmUnfilteredTotal;
+        if (totalFuture != null) {
+            try {
+                counted = joinWithinBudget(totalFuture, countDeadlineNanos);
+            } catch (TimeoutException countBudgetExpired) {
+                log.warn("[Infrastructure] search count 超出 {}ms 预算，total 降级为本页"
+                        + "下界估算（totalReliable=false，主查询结果不受影响）",
+                        Long.valueOf(searchCountBudgetMillis));
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] search count 查询失败，total 降级为本页下界"
+                        + "估算（totalReliable=false，主查询结果不受影响）：{}",
+                        ex.toString());
+            }
         }
         long total;
         boolean totalReliable;
+        long lowerBound = (long) offsetOf(normalized.pageNum, normalized.pageSize) + page.size();
         if (counted != null) {
             if (counted < 0L || counted > maxSearchGroups) {
                 throw invalidRequest();
             }
-            total = counted;
-            totalReliable = true;
+            if (warmUnfilteredTotal != null && counted < lowerBound) {
+                total = lowerBound;
+                totalReliable = false;
+            } else {
+                total = counted;
+                totalReliable = true;
+            }
         } else {
-            total = (long) offsetOf(normalized.pageNum, normalized.pageSize)
-                    + page.size();
+            total = lowerBound;
             totalReliable = false;
         }
         List<InfrastructureResourceGroupVO> records = page.isEmpty()
@@ -1444,6 +1574,7 @@ public class InfrastructureResourceLocatorServiceImpl
      * 刷新预算信号量 2，避免过期潮把共享库再压一遍。
      */
     private static final long AGGREGATE_HARD_TTL_MILLIS = 30 * 60_000L;
+    private static final long DEGRADED_RETRY_BACKOFF_MILLIS = 15_000L;
     private static final java.util.concurrent.ExecutorService AGGREGATE_REFRESHER =
             java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
                 Thread thread = new Thread(runnable, "infra-aggregate-refresh");
@@ -1452,6 +1583,42 @@ public class InfrastructureResourceLocatorServiceImpl
             });
     private final java.util.concurrent.Semaphore aggregateRefreshLimiter =
             new java.util.concurrent.Semaphore(2);
+    /** 后台 SWR 单飞去重集：同一缓存键同一时刻仅提交一个后台刷新任务，避免并发请求占满刷新信号量。 */
+    private final Set<String> aggregateRefreshInFlight =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private static final long SOURCES_CACHE_TTL_MILLIS = 60_000L;
+    private static final int MAX_SOURCES_CACHE_ENTRIES = 64;
+    private static final long SOURCE_INSTANCE_NAMES_TTL_MILLIS = 5 * 60_000L;
+    private static final int MAX_SOURCE_INSTANCE_NAMES_ENTRIES = 4096;
+    private static final long TABLE_METADATA_CACHE_TTL_MILLIS = 60_000L;
+    private static final int MAX_TABLE_METADATA_CACHE_ENTRIES = 1024;
+    private static final long DETAIL_PANELS_CACHE_TTL_MILLIS = 30_000L;
+    private static final int MAX_DETAIL_PANELS_CACHE_ENTRIES = 1024;
+    private static final long DEFINITION_CACHE_TTL_MILLIS = 30_000L;
+    private static final int MAX_DEFINITION_CACHE_ENTRIES = 1024;
+
+    private final java.util.concurrent.atomic.AtomicLong sourceMatchRulesVersion =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private final ConcurrentHashMap<String, AggregateEntry<List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>> sourcesCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> sourcesCacheLocks =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AggregateEntry<List<String>>> sourceInstanceNamesCache =
+            new ConcurrentHashMap<>();
+    private final Object sourceInstanceNamesLock = new Object();
+    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureTableMetadataVO>> tableMetadataCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> tableMetadataLocks =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanelsCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> detailPanelsLocks =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> definitionCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> definitionLocks =
+            new ConcurrentHashMap<>();
+
     private final ConcurrentHashMap<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
@@ -1460,15 +1627,76 @@ public class InfrastructureResourceLocatorServiceImpl
             new ConcurrentHashMap<>();
 
     /**
-     * 手动刷新前后清空一切派生聚合（2026-11-24，「刷新不出最新结果」修复）。
-     * 这些 60s 缓存是给「重复进入页面」省重算的，与「用户明确按了刷新」的语义相反；
-     * 不清就会出现「列表新了、KPI/分布/审计还是旧值」的半新半旧页面。
+     * 扫描或刷新完成后标记派生聚合为陈旧（SWR 零抖动）：
+     *
+     * <p>此前直接 {@code .clear()} 清空缓存，导致 5 分钟后台扫描刚结束时热缓存归零，
+     * 紧随其后的首访用户被迫同步执行 206 万行 PG 全量扫描并在 IO 高热期撞超时
+     * （「资源概览加载失败」根因）。现改为 {@link #markStale}：将 {@code cachedAt} 置 0、
+     * 保留最近一份有效值供 Stale-While-Revalidate 在 &lt;5ms 内立即返回，同时后台单飞刷新。</p>
      */
     private void invalidateAggregateCaches() {
-        optionFacetsCache.clear();
-        catalogStatsCache.clear();
-        instanceTypeMatrixCache.clear();
-        adoptionAuditCache.clear();
+        invalidateAggregateCaches(true);
+    }
+
+    private void invalidateAggregateCaches(boolean clearInstanceNames) {
+        markStale(optionFacetsCache);
+        markStale(catalogStatsCache);
+        markStale(instanceTypeMatrixCache);
+        markStale(adoptionAuditCache);
+        markStale(sourcesCache);
+        tableMetadataCache.clear();
+        detailPanelsCache.clear();
+        definitionCache.clear();
+        if (clearInstanceNames) {
+            sourceInstanceNamesCache.clear();
+        }
+    }
+
+    /** 将缓存中所有条目置为软陈旧（cachedAt=0L），保留上次有效值与 refreshedAt 供 SWR 立即返回。 */
+    static <T> void markStale(ConcurrentHashMap<String, AggregateEntry<T>> cache) {
+        if (cache == null || cache.isEmpty()) {
+            return;
+        }
+        cache.replaceAll((key, entry) -> entry == null
+                ? null
+                : new AggregateEntry<>(0L, entry.refreshedAt, entry.value, entry.degraded, true));
+    }
+
+    /** 通用有界单飞短 TTL 缓存（失败异常不落缓存；支持 forceRefresh 强制回源覆盖）。 */
+    private <T> T singleFlightTtl(
+            ConcurrentHashMap<String, AggregateEntry<T>> cache,
+            ConcurrentHashMap<String, Object> locks,
+            String cacheKey,
+            long ttlMillis,
+            int maxEntries,
+            boolean forceRefresh,
+            java.util.function.Supplier<T> loader) {
+        long now = System.currentTimeMillis();
+        if (!forceRefresh) {
+            AggregateEntry<T> hit = cache.get(cacheKey);
+            if (hit != null && now - hit.cachedAt < ttlMillis) {
+                return hit.value;
+            }
+        }
+        if (locks.size() > maxEntries * 2) {
+            locks.clear();
+        }
+        Object guard = locks.computeIfAbsent(cacheKey, k -> new Object());
+        synchronized (guard) {
+            long lockedNow = System.currentTimeMillis();
+            if (!forceRefresh) {
+                AggregateEntry<T> hit = cache.get(cacheKey);
+                if (hit != null && lockedNow - hit.cachedAt < ttlMillis) {
+                    return hit.value;
+                }
+            }
+            T computed = loader.get();
+            if (cache.size() >= maxEntries) {
+                cache.clear();
+            }
+            cache.put(cacheKey, new AggregateEntry<>(System.currentTimeMillis(), computed));
+            return computed;
+        }
     }
 
     /** 调度器路径（/refresh-all）的显式失效入口：见接口说明。 */
@@ -1490,59 +1718,168 @@ public class InfrastructureResourceLocatorServiceImpl
 
     /** 缓存条目：cachedAt 非 final——TTL 过期测试反射推进用（同包）。 */
     static final class AggregateEntry<T> {
-        long cachedAt;
+        volatile long cachedAt;
+        final long refreshedAt;
         final T value;
+        final boolean degraded;
+        final boolean softStale;
 
         AggregateEntry(long cachedAt, T value) {
+            this(cachedAt, cachedAt, value, false, false);
+        }
+
+        AggregateEntry(long cachedAt, long refreshedAt, T value, boolean degraded, boolean softStale) {
             this.cachedAt = cachedAt;
+            this.refreshedAt = refreshedAt > 0L ? refreshedAt : cachedAt;
             this.value = value;
+            this.degraded = degraded;
+            this.softStale = softStale;
+        }
+    }
+
+    /** 聚合计算结果及健康态标记：供降级不覆写健康缓存判据使用。 */
+    private static final class ComputedAggregate<T> {
+        final T value;
+        final boolean degraded;
+
+        ComputedAggregate(T value, boolean degraded) {
+            this.value = value;
+            this.degraded = degraded;
+        }
+
+        static <T> ComputedAggregate<T> healthy(T value) {
+            return new ComputedAggregate<>(value, false);
         }
     }
 
     private static boolean aggregateEntryFresh(AggregateEntry<?> entry) {
+        return aggregateEntryFresh(entry, AGGREGATE_CACHE_TTL_MILLIS);
+    }
+
+    private static boolean aggregateEntryFresh(AggregateEntry<?> entry, long ttlMillis) {
         return entry != null
-                && System.currentTimeMillis() - entry.cachedAt < AGGREGATE_CACHE_TTL_MILLIS;
+                && entry.cachedAt > 0L
+                && System.currentTimeMillis() - entry.cachedAt < ttlMillis;
+    }
+
+    private static boolean aggregateEntrySwrEligible(
+            AggregateEntry<?> entry, long now, boolean allowZeroCachedAtSwr) {
+        if (entry == null || entry.value == null) {
+            return false;
+        }
+        long ageBase = entry.refreshedAt > 0L ? entry.refreshedAt : entry.cachedAt;
+        if (entry.softStale) {
+            return ageBase > 0L && now - ageBase < AGGREGATE_HARD_TTL_MILLIS;
+        }
+        if (entry.cachedAt == 0L) {
+            return allowZeroCachedAtSwr && ageBase > 0L && now - ageBase < AGGREGATE_HARD_TTL_MILLIS;
+        }
+        return now - entry.cachedAt < AGGREGATE_HARD_TTL_MILLIS;
     }
 
     /**
-     * 聚合面缓存内核：TTL 命中直返；miss 走 per-key 单飞（等待者锁内 double-check，
-     * 计算者完成后直接复用），loader 正常返回（含子聚合降级形态）才 put——异常
-     * 冒泡不落缓存，下次调用立即重试。缓存命中返回共享实例，调用方只读（controller
-     * 仅序列化；generatedAtEpochMs 停留在数据生成时刻是正确语义而非陈旧缺陷）。
+     * 聚合面缓存内核：TTL 命中直返；软过期或 {@link #markStale} 后立即返回旧值并后台单飞刷新；
+     * 仅冷启动或超过硬上限（30min）才同步计算。若刷新发生降级且硬 TTL 内已有上一份健康值，
+     * 保留健康值并记录 WARN，绝不拿降级态覆写健康缓存。
      */
     private <T> T aggregateWithCache(
             ConcurrentHashMap<String, AggregateEntry<T>> cache,
             String cacheKey,
             java.util.function.Supplier<T> loader) {
+        return aggregateWithCache(
+                cache,
+                aggregateLockGuards,
+                cacheKey,
+                AGGREGATE_CACHE_TTL_MILLIS,
+                0,
+                false,
+                () -> ComputedAggregate.healthy(loader.get()),
+                null);
+    }
+
+    private <T> T aggregateWithCache(
+            ConcurrentHashMap<String, AggregateEntry<T>> cache,
+            ConcurrentHashMap<String, Object> locks,
+            String cacheKey,
+            long ttlMillis,
+            int maxEntries,
+            boolean allowZeroCachedAtSwr,
+            java.util.function.Supplier<ComputedAggregate<T>> loader,
+            Consumer<T> onUpdated) {
         AggregateEntry<T> hit = cache.get(cacheKey);
-        if (aggregateEntryFresh(hit)) {
+        if (aggregateEntryFresh(hit, ttlMillis)) {
             return hit.value;
         }
-        Object guard = aggregateLockGuards.computeIfAbsent(cacheKey, key -> new Object());
-        if (hit != null
-                && System.currentTimeMillis() - hit.cachedAt < AGGREGATE_HARD_TTL_MILLIS) {
-            // 软过期：先给旧值（页面按 generatedAtEpochMs 如实标注），后台单飞刷新
-            refreshAggregateAsync(cache, cacheKey, guard, loader);
+        if (maxEntries > 0 && locks.size() > maxEntries * 2) {
+            locks.clear();
+        }
+        Object guard = locks.computeIfAbsent(cacheKey, key -> new Object());
+        long now = System.currentTimeMillis();
+        if (aggregateEntrySwrEligible(hit, now, allowZeroCachedAtSwr)) {
+            // 软过期或后台扫描标记陈旧：先立即返回旧值（<5ms），后台单飞刷新
+            refreshAggregateAsync(cache, cacheKey, guard, ttlMillis, maxEntries, loader, onUpdated);
             return hit.value;
         }
         synchronized (guard) {
             hit = cache.get(cacheKey);
-            if (aggregateEntryFresh(hit)) {
+            if (aggregateEntryFresh(hit, ttlMillis)) {
                 return hit.value;
             }
-            T computed = loader.get();
-            cache.put(cacheKey, new AggregateEntry<>(System.currentTimeMillis(), computed));
-            return computed;
+            if (aggregateEntrySwrEligible(hit, System.currentTimeMillis(), allowZeroCachedAtSwr)) {
+                refreshAggregateAsync(cache, cacheKey, guard, ttlMillis, maxEntries, loader, onUpdated);
+                return hit.value;
+            }
+            ComputedAggregate<T> computed = loader.get();
+            return storeComputedAggregate(cache, cacheKey, maxEntries, computed, onUpdated);
         }
     }
 
-    /** 后台刷新（单飞 + 信号量上限）：失败保留旧值，过期读取下一跳再试。 */
+    private <T> T storeComputedAggregate(
+            ConcurrentHashMap<String, AggregateEntry<T>> cache,
+            String cacheKey,
+            int maxEntries,
+            ComputedAggregate<T> computed,
+            Consumer<T> onUpdated) {
+        long now = System.currentTimeMillis();
+        AggregateEntry<T> previous = cache.get(cacheKey);
+        if (computed.degraded && previous != null && !previous.degraded && previous.value != null) {
+            long previousAgeBase = previous.refreshedAt > 0L ? previous.refreshedAt : previous.cachedAt;
+            if (previousAgeBase > 0L && now - previousAgeBase < AGGREGATE_HARD_TTL_MILLIS) {
+                log.warn("[Infrastructure] 聚合刷新发生降级，保留硬 TTL 内上一份健康缓存 key={}", cacheKey);
+                long backoffCachedAt = Math.max(1L,
+                        now - AGGREGATE_CACHE_TTL_MILLIS + DEGRADED_RETRY_BACKOFF_MILLIS);
+                cache.put(cacheKey, new AggregateEntry<>(
+                        backoffCachedAt, previousAgeBase, previous.value, false, true));
+                return previous.value;
+            }
+        }
+        if (maxEntries > 0 && cache.size() >= maxEntries && !cache.containsKey(cacheKey)) {
+            cache.clear();
+        }
+        cache.put(cacheKey, new AggregateEntry<>(now, now, computed.value, computed.degraded, false));
+        if (!computed.degraded && onUpdated != null) {
+            try {
+                onUpdated.accept(computed.value);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return computed.value;
+    }
+
+    /** 后台刷新（按 key 单飞 + 信号量上限）：失败或降级保留旧健康值。 */
     private <T> void refreshAggregateAsync(
             ConcurrentHashMap<String, AggregateEntry<T>> cache,
             String cacheKey,
             Object guard,
-            java.util.function.Supplier<T> loader) {
+            long ttlMillis,
+            int maxEntries,
+            java.util.function.Supplier<ComputedAggregate<T>> loader,
+            Consumer<T> onUpdated) {
+        if (!aggregateRefreshInFlight.add(cacheKey)) {
+            return;
+        }
         if (!aggregateRefreshLimiter.tryAcquire()) {
+            aggregateRefreshInFlight.remove(cacheKey);
             return;
         }
         try {
@@ -1550,22 +1887,102 @@ public class InfrastructureResourceLocatorServiceImpl
                 try {
                     synchronized (guard) {
                         AggregateEntry<T> current = cache.get(cacheKey);
-                        if (aggregateEntryFresh(current)) {
+                        if (aggregateEntryFresh(current, ttlMillis)) {
                             return;
                         }
-                        T computed = loader.get();
-                        cache.put(cacheKey,
-                                new AggregateEntry<>(System.currentTimeMillis(), computed));
+                        ComputedAggregate<T> computed = loader.get();
+                        storeComputedAggregate(cache, cacheKey, maxEntries, computed, onUpdated);
                     }
-                } catch (RuntimeException ignored) {
-                    // 刷新失败保留旧值（与「失败不落缓存」同判例：不在异常路径覆盖缓存）
+                } catch (RuntimeException ex) {
+                    log.warn("[Infrastructure] 聚合后台刷新失败，保留上一份缓存 key={} reason={}",
+                            cacheKey, ex.toString());
                 } finally {
                     aggregateRefreshLimiter.release();
+                    aggregateRefreshInFlight.remove(cacheKey);
                 }
             });
         } catch (RuntimeException rejected) {
             aggregateRefreshLimiter.release();
+            aggregateRefreshInFlight.remove(cacheKey);
         }
+    }
+
+    /**
+     * 后台扫描完成后主动异步刷新默认（全权）目录统计并在健康更新后通过 SSE 广播
+     * {@code CATALOG_STATS_UPDATED}；不会清空热缓存，失败或降级保留既有健康缓存。
+     */
+    public void refreshDefaultCatalogStatsAsync() {
+        try {
+            InfrastructureAccessScope all = new InfrastructureAccessScope(true, true);
+            List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
+                    policy.allowedCatalogScope(
+                            all, InfrastructureCatalogAction.SEARCH,
+                            EnumSet.allOf(InfrastructureResourceType.class)));
+            if (allowed.isEmpty()) {
+                return;
+            }
+            InfrastructureCatalogOrigin origin = runtime.origin();
+            String cacheKey = catalogStatsCacheKey(origin, allowed);
+            Object guard = aggregateLockGuards.computeIfAbsent(cacheKey, key -> new Object());
+            catalogStatsCache.computeIfPresent(cacheKey, (key, entry) -> entry == null
+                    ? null
+                    : new AggregateEntry<>(0L, entry.refreshedAt, entry.value, entry.degraded, true));
+            refreshAggregateAsync(
+                    catalogStatsCache,
+                    cacheKey,
+                    guard,
+                    AGGREGATE_CACHE_TTL_MILLIS,
+                    0,
+                    () -> computeCatalogStatsWithHealth(origin, allowed),
+                    this::publishCatalogStatsUpdated);
+        } catch (RuntimeException ex) {
+            log.debug("[Infrastructure] 默认目录统计后台刷新调度跳过: {}", ex.toString());
+        }
+    }
+
+    /** 轻量内存态目录统计摘要（供 SSE 首帧 snapshot 使用，零 DB 查询）。 */
+    public Map<String, Object> cachedCatalogStatsSummary() {
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        AggregateEntry<InfrastructureCatalogStatsVO> best = null;
+        for (AggregateEntry<InfrastructureCatalogStatsVO> entry : catalogStatsCache.values()) {
+            if (entry == null || entry.value == null) {
+                continue;
+            }
+            if (best == null || entry.refreshedAt > best.refreshedAt) {
+                best = entry;
+            }
+        }
+        if (best == null) {
+            summary.put("catalogStatsCached", Boolean.FALSE);
+            return summary;
+        }
+        summary.put("catalogStatsCached", Boolean.TRUE);
+        summary.put("catalogStatsUpdatedAtEpochMs", Long.valueOf(best.refreshedAt));
+        summary.put("catalogStatsStale",
+                Boolean.valueOf(!aggregateEntryFresh(best, AGGREGATE_CACHE_TTL_MILLIS)));
+        summary.put("catalogStatsDegraded", Boolean.valueOf(best.degraded));
+        summary.put("catalogLogicalCount", Long.valueOf(best.value.getLogicalCount()));
+        summary.put("catalogPhysicalCount", Long.valueOf(best.value.getPhysicalCount()));
+        return summary;
+    }
+
+    private void publishCatalogStatsUpdated(InfrastructureCatalogStatsVO stats) {
+        if (statusSseHub == null || stats == null) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("logicalCount", Long.valueOf(stats.getLogicalCount()));
+        data.put("physicalCount", Long.valueOf(stats.getPhysicalCount()));
+        data.put("updatedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
+        data.put("degraded", Boolean.FALSE);
+        statusSseHub.publish(
+                InfraEventType.CATALOG_STATS_UPDATED,
+                new InfraEventMessage(InfraEventType.CATALOG_STATS_UPDATED, null, null, data));
+    }
+
+    private static String catalogStatsCacheKey(
+            InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
+        return origin.name() + ":stats:" + allowed.hashCode();
     }
 
     /**
@@ -1587,11 +2004,17 @@ public class InfrastructureResourceLocatorServiceImpl
             // 1=0 语义），不触投影查询；恒定结果不占缓存
             return zeroStats();
         }
-        // 波16 W-C1：60s 缓存（键含权限档，沿 optionFacets 判例）+ 单飞防击穿；
-        // 授权 key 解析一并进 miss 分支——命中时全程 0 查询。
-        return aggregateWithCache(catalogStatsCache,
-                runtime.origin().name() + ":stats:" + allowed.hashCode(),
-                () -> computeCatalogStats(runtime.origin(), allowed));
+        // 波16 W-C1：60s 缓存 + 单飞 + SWR 零抖动（markStale 不清缓存，降级不覆写健康缓存）
+        InfrastructureCatalogOrigin origin = runtime.origin();
+        return aggregateWithCache(
+                catalogStatsCache,
+                aggregateLockGuards,
+                catalogStatsCacheKey(origin, allowed),
+                AGGREGATE_CACHE_TTL_MILLIS,
+                0,
+                true,
+                () -> computeCatalogStatsWithHealth(origin, allowed),
+                this::publishCatalogStatsUpdated);
     }
 
     /** 零值 stats（无权 location / 无授权源短路共用形状）：零计数 + 空列表，不触投影查询。 */
@@ -1611,12 +2034,12 @@ public class InfrastructureResourceLocatorServiceImpl
         return result;
     }
 
-    private InfrastructureCatalogStatsVO computeCatalogStats(
+    private ComputedAggregate<InfrastructureCatalogStatsVO> computeCatalogStatsWithHealth(
             InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
         List<String> authzSourceKeys = resolveAuthorizedSourceKeys(origin, allowed);
         if (authzSourceKeys.isEmpty()) {
             // V7 解析空集 = 无授权源（fail-closed）：零计数，不触投影查询
-            return zeroStats();
+            return ComputedAggregate.healthy(zeroStats());
         }
         InfrastructureCatalogStatsVO result = new InfrastructureCatalogStatsVO();
         /* 波16 W-C1（兑现波7 挂账「stats 聚合超时降级 null 而非 500」）：主 GROUPING
@@ -1754,17 +2177,26 @@ public class InfrastructureResourceLocatorServiceImpl
         // （沿 facetOrDegrade 诚实降级判例——一个维度失败不该让整条 catalog-stats
         // 500）。波16 W-C2：上方已并行提交，这里按并行总预算 join——超预算的子维按
         // 该维失败同款降级 null（独立降级语义不变），不等满其 DB 侧超时。
-        result.setEnvironmentCounts(joinStatsExpansionOrDegrade(
-                "环境维", environmentFuture, statsDeadlineNanos));
-        result.setMemberHistogram(joinStatsExpansionOrDegrade(
-                "成员直方图", memberFuture, statsDeadlineNanos));
-        result.setProviderCounts(joinStatsExpansionOrDegrade(
-                "provider 维", providerFuture, statsDeadlineNanos));
-        result.setAdoptedGroupTotal(joinStatsExpansionOrDegrade(
-                "多源组全量计数", adoptedFuture, statsDeadlineNanos));
-        result.setSourceReconcile(joinStatsExpansionOrDegrade(
-                "扫描计数对账", reconcileFuture, statsDeadlineNanos));
-        return result;
+        List<InfrastructureCatalogStatsVO.EnvironmentCount> envCounts =
+                joinStatsExpansionOrDegrade("环境维", environmentFuture, statsDeadlineNanos);
+        List<InfrastructureCatalogStatsVO.MemberBucket> memberHistogram =
+                joinStatsExpansionOrDegrade("成员直方图", memberFuture, statsDeadlineNanos);
+        List<InfrastructureCatalogStatsVO.ProviderCount> providerCounts =
+                joinStatsExpansionOrDegrade("provider 维", providerFuture, statsDeadlineNanos);
+        Long adoptedGroupTotal =
+                joinStatsExpansionOrDegrade("多源组全量计数", adoptedFuture, statsDeadlineNanos);
+        List<InfrastructureCatalogStatsVO.SourceReconcile> sourceReconcile =
+                joinStatsExpansionOrDegrade("扫描计数对账", reconcileFuture, statsDeadlineNanos);
+        result.setEnvironmentCounts(envCounts);
+        result.setMemberHistogram(memberHistogram);
+        result.setProviderCounts(providerCounts);
+        result.setAdoptedGroupTotal(adoptedGroupTotal);
+        result.setSourceReconcile(sourceReconcile);
+        boolean degraded = mainDegraded
+                || (groupMapper != null && (envCounts == null || memberHistogram == null || providerCounts == null))
+                || adoptedGroupTotal == null
+                || sourceReconcile == null;
+        return new ComputedAggregate<>(result, degraded);
     }
 
     /** 直方图桶 label 常量（与 mapper selectMemberHistogram 的 bucket 序号一一对应）。 */
@@ -1919,9 +2351,10 @@ public class InfrastructureResourceLocatorServiceImpl
     }
 
     /**
-     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组装配——
-     * scannedCount/catalogActiveCount 由 SQL 对账查出，delta 服务层计算
-     * （scanned - active，正数=扫描见过但目录已清；负数=目录有扫描未上报的行）。
+     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 对账装配——
+     * scannedCount/catalogActiveCount/graceRetainedCount/scanStatus/errorCode 由 SQL 查出，
+     * delta 与四态归因 reconcileStatus（MATCHED / PARTIAL_CAPPED / GRACE_RETAINED / DRIFT）
+     * 以及人类可读 sourceLabel 由服务层计算。
      * 失败 → null（该观测缺席，前端不渲染对账区）。
      */
     private List<InfrastructureCatalogStatsVO.SourceReconcile> sourceReconcileOrDegrade(
@@ -1938,14 +2371,24 @@ public class InfrastructureResourceLocatorServiceImpl
                 if (row == null || row.getSourceKey() == null) {
                     return null;
                 }
+                long scannedCount = row.getScannedCount();
+                long catalogActiveCount = row.getCatalogActiveCount();
+                long graceRetainedCount = Math.max(0L, row.getGraceRetainedCount());
+                long delta = scannedCount - catalogActiveCount;
                 InfrastructureCatalogStatsVO.SourceReconcile reconcile =
                         new InfrastructureCatalogStatsVO.SourceReconcile();
                 reconcile.setSourceKey(row.getSourceKey());
+                reconcile.setSourceLabel(reconcileSourceLabel(row));
                 reconcile.setProviderType(row.getProviderType());
                 reconcile.setEnvironment(row.getEnvironment());
-                reconcile.setScannedCount(row.getScannedCount());
-                reconcile.setCatalogActiveCount(row.getCatalogActiveCount());
-                reconcile.setDelta(row.getScannedCount() - row.getCatalogActiveCount());
+                reconcile.setScanStatus(row.getScanStatus());
+                reconcile.setErrorCode(row.getErrorCode());
+                reconcile.setScannedCount(scannedCount);
+                reconcile.setCatalogActiveCount(catalogActiveCount);
+                reconcile.setGraceRetainedCount(graceRetainedCount);
+                reconcile.setDelta(delta);
+                reconcile.setReconcileStatus(classifyReconcileStatus(
+                        delta, row.getScanStatus(), scannedCount, catalogActiveCount, graceRetainedCount));
                 reconciles.add(reconcile);
             }
             return Collections.unmodifiableList(reconciles);
@@ -1954,6 +2397,71 @@ public class InfrastructureResourceLocatorServiceImpl
                             + "（其余维度不受影响）：{}", ex.toString());
             return null;
         }
+    }
+
+    /**
+     * 扫描对账四态判定：
+     * - MATCHED：delta == 0；
+     * - PARTIAL_CAPPED：delta != 0 且 scanStatus=PARTIAL（超大源限流/部分扫描保留历史存量，属预期行为）；
+     * - GRACE_RETAINED：delta < 0 且 scanStatus=SUCCESS 且 catalogActiveCount - graceRetainedCount == scannedCount
+     *   （差值完全由宽限期待下线观察行解释，属预期行为）；
+     * - DRIFT：其余真正存在未解释计数差异的源。
+     */
+    static String classifyReconcileStatus(
+            long delta,
+            String scanStatus,
+            long scannedCount,
+            long catalogActiveCount,
+            long graceRetainedCount) {
+        if (delta == 0L) {
+            return InfrastructureCatalogStatsVO.SourceReconcile.STATUS_MATCHED;
+        }
+        if ("PARTIAL".equalsIgnoreCase(scanStatus)) {
+            return InfrastructureCatalogStatsVO.SourceReconcile.STATUS_PARTIAL_CAPPED;
+        }
+        if (delta < 0L
+                && "SUCCESS".equalsIgnoreCase(scanStatus)
+                && catalogActiveCount - graceRetainedCount == scannedCount) {
+            return InfrastructureCatalogStatsVO.SourceReconcile.STATUS_GRACE_RETAINED;
+        }
+        return InfrastructureCatalogStatsVO.SourceReconcile.STATUS_DRIFT;
+    }
+
+    /**
+     * 对账行人类可读来源名（复用 sourceLabel 规则：productType · environment · registrationAlias；
+     * 缺 productType 时退回 providerType · environment；全缺才用缩略 hash）。
+     */
+    static String reconcileSourceLabel(InfrastructureScanCountReconcileRow row) {
+        StringBuilder label = new StringBuilder();
+        boolean hasProduct = row.getProductType() != null && !row.getProductType().trim().isEmpty();
+        if (hasProduct) {
+            appendLabelSegment(label, row.getProductType());
+            appendLabelSegment(label, row.getEnvironment());
+            appendLabelSegment(label, row.getRegistrationAlias());
+        } else {
+            appendLabelSegment(label, row.getProviderType());
+            appendLabelSegment(label, row.getEnvironment());
+            appendLabelSegment(label, row.getRegistrationAlias());
+        }
+        if (label.length() > 0) {
+            return label.toString();
+        }
+        String key = row.getSourceKey();
+        return key.length() > 12 ? key.substring(0, 8) + "…" : key;
+    }
+
+    private static void appendLabelSegment(StringBuilder label, String raw) {
+        if (raw == null) {
+            return;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return;
+        }
+        if (label.length() > 0) {
+            label.append(" · ");
+        }
+        label.append(trimmed);
     }
 
     /**
@@ -2311,10 +2819,23 @@ public class InfrastructureResourceLocatorServiceImpl
                     location.getSourceKey(), sourceDisplayName(location));
             locationVOs.add(toLocation(location));
         }
+        final List<String> finalSourceKeys = sourceKeys;
+        final List<InfrastructureResourceCatalog> finalLocations = locations;
+        final String persistedKey = persisted.getResourceKey();
+        final InfrastructureCatalogOrigin origin = runtime.origin();
+        CompletableFuture<List<InfrastructureResourceScanState>> scanStatesFuture =
+                submitProjectionQuery(() -> safeStates(
+                        scanStateMapper.selectBySourceKeys(origin, finalSourceKeys)));
+        CompletableFuture<InfrastructureResourceNote> noteFuture =
+                submitProjectionQuery(() -> noteMapper == null
+                        ? null : noteMapper.getByKey(persistedKey));
+        CompletableFuture<List<InfrastructureResourceLocationHealthVO>> healthFuture =
+                submitProjectionQuery(() -> locationHealth(finalLocations));
+        CompletableFuture<List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO>> relatedFuture =
+                submitProjectionQuery(() -> relatedConnections(finalSourceKeys));
+
         List<InfrastructureResourceScanStateVO> states = new ArrayList<>();
-        for (InfrastructureResourceScanState state
-                : safeStates(scanStateMapper.selectBySourceKeys(
-                        runtime.origin(), sourceKeys))) {
+        for (InfrastructureResourceScanState state : joinQuery(scanStatesFuture)) {
             if (state != null && sourceKeys.contains(state.getSourceKey())) {
                 states.add(toState(
                         state, sourceDisplayNames.get(state.getSourceKey())));
@@ -2322,13 +2843,12 @@ public class InfrastructureResourceLocatorServiceImpl
         }
         // 2026-11-22 V21：用户标注随行（缺席=null 不造默认）；mapper 未装配降级
         // null——relatedConnections 同款降级语义，detail 其余字段不受影响。
-        InfrastructureResourceNote note = noteMapper == null
-                ? null : noteMapper.getByKey(persisted.getResourceKey());
+        InfrastructureResourceNote note = joinQuery(noteFuture);
         return new InfrastructureResourceDetailVO(
                 toGroup(locations), structureVariants(locations), locationVOs,
                 states, actionCapabilities(persisted, access),
-                locationHealth(locations),
-                relatedConnections(sourceKeys),
+                joinQuery(healthFuture),
+                joinQuery(relatedFuture),
                 note == null ? null : note.getOwnerName(),
                 note == null ? null : note.getNote());
     }
@@ -2563,7 +3083,7 @@ public class InfrastructureResourceLocatorServiceImpl
         requireView(access);
         runtime.requireRealProviderAction();
         requireResourceKey(resourceKey);
-        requireStructureVariantId(structureVariantId);
+        String normalizedVariant = normalizeOptionalStructureVariantId(structureVariantId);
         InfrastructureResourceCatalog persisted = requirePersisted(resourceKey);
         if (persisted.getResourceType() != InfrastructureResourceType.TABLE) {
             // 缓存里类型不符（目录在 TTL 内被重建/换键）→ 回源一次再判，避免拿旧行拒绝新对象
@@ -2579,23 +3099,29 @@ public class InfrastructureResourceLocatorServiceImpl
                         Collections.singleton(InfrastructureResourceType.TABLE)));
         policy.requireProductionLocation(
                 persisted, InfrastructureCatalogAction.DETAIL, access);
-        List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
+        List<InfrastructureResourceCatalog> allLocations = authorizedGroupLocations(
                 persisted, allowed, InfrastructureCatalogAction.DETAIL,
                 access, true);
-        locations = filterLocationsByEnvironment(locations, environment);
-        if (locations.isEmpty()) {
+        if (allLocations.isEmpty()) {
             throw sourceDisabled();
         }
+        List<InfrastructureResourceCatalog> locations =
+                filterLocationsByEnvironment(allLocations, environment);
+        if (locations.isEmpty()) {
+            throw environmentUnavailable(environment, allLocations);
+        }
+        String resolvedVariantId = normalizedVariant != null
+                ? normalizedVariant : pickPrimaryStructureVariantId(locations);
         InfrastructureResourceCatalog representative = null;
         String fullFingerprint = null;
-        boolean placeholderVariant = UNFINGERPRINTED_VARIANT.equals(structureVariantId);
+        boolean placeholderVariant = UNFINGERPRINTED_VARIANT.equals(resolvedVariantId);
         List<InfrastructureResourceCatalog> candidates = new ArrayList<>();
         for (InfrastructureResourceCatalog location : locations) {
             String fingerprint = location.getStructureFingerprint();
             // 占位变体与 structureVariants 分组严格同口径：null/blank 指纹归占位桶
             if (placeholderVariant
                     ? fingerprint != null && !fingerprint.trim().isEmpty()
-                    : fingerprint == null || !fingerprint.startsWith(structureVariantId)) {
+                    : fingerprint == null || !fingerprint.startsWith(resolvedVariantId)) {
                 continue;
             }
             if (fullFingerprint != null && !fullFingerprint.equals(fingerprint)) {
@@ -2610,17 +3136,316 @@ public class InfrastructureResourceLocatorServiceImpl
         if (representative == null) {
             throw resourceNotFound();
         }
-        // 多源容错（产线实锤 2026-08-14）：同逻辑表的连接源可能部分失效（库已删/网络断），
-        // 单选代表源即 500；按候选序 fail-over，全败抛末位源错误（不谎报）。
-        return withLocationFailover(candidates, candidate -> scannerRegistry
-                .require(candidate.getProductType())
-                .tableMetadata(verificationSource(candidate), InfrastructureVerificationTarget.builder()
-                        .resourceKey(candidate.getResourceKey())
-                        .productType(candidate.getProductType())
-                        .resourceType(InfrastructureResourceType.TABLE)
-                        .resourceName(candidate.getResourceName())
-                        .parentPath(candidate.getParentPath())
-                        .build()));
+        String cacheKey = buildLiveCacheKey(
+                "table-metadata", runtime.origin(), resourceKey,
+                resolvedVariantId, environment, candidates);
+        // 多源容错（产线实锤 2026-08-14）+ 60s 短 TTL 单飞缓存：重复请求 <20ms，失败不入缓存。
+        return singleFlightTtl(
+                tableMetadataCache,
+                tableMetadataLocks,
+                cacheKey,
+                TABLE_METADATA_CACHE_TTL_MILLIS,
+                MAX_TABLE_METADATA_CACHE_ENTRIES,
+                false,
+                () -> withLocationFailover(candidates, candidate -> scannerRegistry
+                        .require(candidate.getProductType())
+                        .tableMetadata(verificationSource(candidate), InfrastructureVerificationTarget.builder()
+                                .resourceKey(candidate.getResourceKey())
+                                .productType(candidate.getProductType())
+                                .resourceType(InfrastructureResourceType.TABLE)
+                                .resourceName(candidate.getResourceName())
+                                .parentPath(candidate.getParentPath())
+                                .build())));
+    }
+
+    @Override
+    public InfrastructureTableSchemaDiffVO tableSchemaDiff(
+            String resourceKey,
+            String leftEnvironment,
+            String rightEnvironment,
+            String leftVariantId,
+            String rightVariantId,
+            InfrastructureAccessScope access) {
+        requireView(access);
+        runtime.requireRealProviderAction();
+        requireResourceKey(resourceKey);
+        CompletableFuture<InfrastructureTableMetadataVO> leftFuture = submitProjectionQuery(
+                () -> tableMetadata(resourceKey, leftVariantId, leftEnvironment, access));
+        CompletableFuture<InfrastructureTableMetadataVO> rightFuture = submitProjectionQuery(
+                () -> tableMetadata(resourceKey, rightVariantId, rightEnvironment, access));
+        InfrastructureTableMetadataVO leftMeta = joinQuery(leftFuture);
+        InfrastructureTableMetadataVO rightMeta = joinQuery(rightFuture);
+        return computeTableSchemaDiff(leftMeta, rightMeta);
+    }
+
+    static InfrastructureTableSchemaDiffVO computeTableSchemaDiff(
+            InfrastructureTableMetadataVO leftMeta,
+            InfrastructureTableMetadataVO rightMeta) {
+        InfrastructureTableSchemaDiffVO.ColumnDiff columnDiff = diffColumns(
+                leftMeta == null ? null : leftMeta.getColumns(),
+                rightMeta == null ? null : rightMeta.getColumns());
+        InfrastructureTableSchemaDiffVO.IndexDiff indexDiff = diffIndexes(
+                leftMeta == null ? null : leftMeta.getIndexes(),
+                rightMeta == null ? null : rightMeta.getIndexes());
+        Long rowCountDiff = (leftMeta != null && rightMeta != null
+                && leftMeta.getEstimatedRows() != null && rightMeta.getEstimatedRows() != null)
+                ? Long.valueOf(rightMeta.getEstimatedRows().longValue()
+                        - leftMeta.getEstimatedRows().longValue())
+                : null;
+        Long storageBytesDiff = (leftMeta != null && rightMeta != null
+                && leftMeta.getTotalBytes() != null && rightMeta.getTotalBytes() != null)
+                ? Long.valueOf(rightMeta.getTotalBytes().longValue()
+                        - leftMeta.getTotalBytes().longValue())
+                : null;
+        boolean identical = columnDiff.getAdded().isEmpty()
+                && columnDiff.getRemoved().isEmpty()
+                && columnDiff.getChanged().isEmpty()
+                && indexDiff.getAdded().isEmpty()
+                && indexDiff.getRemoved().isEmpty()
+                && indexDiff.getChanged().isEmpty();
+        List<String> ddlDiffLines = diffDdlLines(
+                leftMeta == null ? null : leftMeta.getDdl(),
+                rightMeta == null ? null : rightMeta.getDdl());
+        return new InfrastructureTableSchemaDiffVO(
+                leftMeta, rightMeta, columnDiff, indexDiff,
+                rowCountDiff, storageBytesDiff, identical, ddlDiffLines);
+    }
+
+    private static InfrastructureTableSchemaDiffVO.ColumnDiff diffColumns(
+            List<InfrastructureTableColumnVO> leftCols,
+            List<InfrastructureTableColumnVO> rightCols) {
+        Map<String, InfrastructureTableColumnVO> leftMap = new LinkedHashMap<String, InfrastructureTableColumnVO>();
+        if (leftCols != null) {
+            for (InfrastructureTableColumnVO col : leftCols) {
+                if (col != null && col.getName() != null) {
+                    leftMap.put(col.getName().toLowerCase(Locale.ROOT), col);
+                }
+            }
+        }
+        Map<String, InfrastructureTableColumnVO> rightMap = new LinkedHashMap<String, InfrastructureTableColumnVO>();
+        if (rightCols != null) {
+            for (InfrastructureTableColumnVO col : rightCols) {
+                if (col != null && col.getName() != null) {
+                    rightMap.put(col.getName().toLowerCase(Locale.ROOT), col);
+                }
+            }
+        }
+        List<InfrastructureTableColumnVO> added = new ArrayList<InfrastructureTableColumnVO>();
+        List<InfrastructureTableColumnVO> removed = new ArrayList<InfrastructureTableColumnVO>();
+        List<InfrastructureTableSchemaDiffVO.ColumnChange> changed =
+                new ArrayList<InfrastructureTableSchemaDiffVO.ColumnChange>();
+        for (Map.Entry<String, InfrastructureTableColumnVO> entry : rightMap.entrySet()) {
+            InfrastructureTableColumnVO left = leftMap.get(entry.getKey());
+            InfrastructureTableColumnVO right = entry.getValue();
+            if (left == null) {
+                added.add(right);
+            } else {
+                List<String> diffFields = changedColumnFields(left, right);
+                if (!diffFields.isEmpty()) {
+                    changed.add(new InfrastructureTableSchemaDiffVO.ColumnChange(
+                            right.getName(), left, right, diffFields));
+                }
+            }
+        }
+        for (Map.Entry<String, InfrastructureTableColumnVO> entry : leftMap.entrySet()) {
+            if (!rightMap.containsKey(entry.getKey())) {
+                removed.add(entry.getValue());
+            }
+        }
+        return new InfrastructureTableSchemaDiffVO.ColumnDiff(added, removed, changed);
+    }
+
+    private static List<String> changedColumnFields(
+            InfrastructureTableColumnVO left, InfrastructureTableColumnVO right) {
+        List<String> fields = new ArrayList<String>();
+        if (!Objects.equals(normalizeText(left.getType()), normalizeText(right.getType()))) {
+            fields.add("type");
+        }
+        if (!Objects.equals(left.getLength(), right.getLength())) {
+            fields.add("length");
+        }
+        if (!Objects.equals(left.getPrecision(), right.getPrecision())) {
+            fields.add("precision");
+        }
+        if (!Objects.equals(left.getScale(), right.getScale())) {
+            fields.add("scale");
+        }
+        if (left.isNullable() != right.isNullable()) {
+            fields.add("nullable");
+        }
+        if (!Objects.equals(left.getDefaultValue(), right.getDefaultValue())) {
+            fields.add("defaultValue");
+        }
+        if (!Objects.equals(left.getPrimaryKeyPosition(), right.getPrimaryKeyPosition())) {
+            fields.add("primaryKeyPosition");
+        }
+        if (left.isGenerated() != right.isGenerated()) {
+            fields.add("generated");
+        }
+        if (left.isAutoIncrement() != right.isAutoIncrement()) {
+            fields.add("autoIncrement");
+        }
+        if (!Objects.equals(left.getComment(), right.getComment())) {
+            fields.add("comment");
+        }
+        return fields;
+    }
+
+    private static InfrastructureTableSchemaDiffVO.IndexDiff diffIndexes(
+            List<InfrastructureTableIndexVO> leftIndexes,
+            List<InfrastructureTableIndexVO> rightIndexes) {
+        Map<String, InfrastructureTableIndexVO> leftMap = new LinkedHashMap<String, InfrastructureTableIndexVO>();
+        if (leftIndexes != null) {
+            for (InfrastructureTableIndexVO idx : leftIndexes) {
+                if (idx != null && idx.getName() != null) {
+                    leftMap.put(idx.getName().toLowerCase(Locale.ROOT), idx);
+                }
+            }
+        }
+        Map<String, InfrastructureTableIndexVO> rightMap = new LinkedHashMap<String, InfrastructureTableIndexVO>();
+        if (rightIndexes != null) {
+            for (InfrastructureTableIndexVO idx : rightIndexes) {
+                if (idx != null && idx.getName() != null) {
+                    rightMap.put(idx.getName().toLowerCase(Locale.ROOT), idx);
+                }
+            }
+        }
+        List<InfrastructureTableIndexVO> added = new ArrayList<InfrastructureTableIndexVO>();
+        List<InfrastructureTableIndexVO> removed = new ArrayList<InfrastructureTableIndexVO>();
+        List<InfrastructureTableSchemaDiffVO.IndexChange> changed =
+                new ArrayList<InfrastructureTableSchemaDiffVO.IndexChange>();
+        for (Map.Entry<String, InfrastructureTableIndexVO> entry : rightMap.entrySet()) {
+            InfrastructureTableIndexVO left = leftMap.get(entry.getKey());
+            InfrastructureTableIndexVO right = entry.getValue();
+            if (left == null) {
+                added.add(right);
+            } else {
+                List<String> diffFields = changedIndexFields(left, right);
+                if (!diffFields.isEmpty()) {
+                    changed.add(new InfrastructureTableSchemaDiffVO.IndexChange(
+                            right.getName(), left, right, diffFields));
+                }
+            }
+        }
+        for (Map.Entry<String, InfrastructureTableIndexVO> entry : leftMap.entrySet()) {
+            if (!rightMap.containsKey(entry.getKey())) {
+                removed.add(entry.getValue());
+            }
+        }
+        return new InfrastructureTableSchemaDiffVO.IndexDiff(added, removed, changed);
+    }
+
+    private static List<String> changedIndexFields(
+            InfrastructureTableIndexVO left, InfrastructureTableIndexVO right) {
+        List<String> fields = new ArrayList<String>();
+        if (left.isPrimary() != right.isPrimary()) {
+            fields.add("primary");
+        }
+        if (left.isUnique() != right.isUnique()) {
+            fields.add("unique");
+        }
+        if (!Objects.equals(left.getColumns(), right.getColumns())) {
+            fields.add("columns");
+        }
+        if (!Objects.equals(left.getPrefixLengths(), right.getPrefixLengths())) {
+            fields.add("prefixLengths");
+        }
+        return fields;
+    }
+
+    private static String normalizeText(String value) {
+        return value == null ? null : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static List<String> diffDdlLines(String leftDdl, String rightDdl) {
+        if (leftDdl == null && rightDdl == null) {
+            return Collections.emptyList();
+        }
+        String leftNorm = leftDdl == null ? "" : leftDdl.replace("\r\n", "\n");
+        String rightNorm = rightDdl == null ? "" : rightDdl.replace("\r\n", "\n");
+        if (leftNorm.equals(rightNorm)) {
+            return Collections.emptyList();
+        }
+        String[] leftLines = leftNorm.isEmpty() ? new String[0] : leftNorm.split("\n", -1);
+        String[] rightLines = rightNorm.isEmpty() ? new String[0] : rightNorm.split("\n", -1);
+        final int maxLcsLines = 800;
+        List<String> out = new ArrayList<String>();
+        if (leftLines.length <= maxLcsLines && rightLines.length <= maxLcsLines) {
+            int n = leftLines.length;
+            int m = rightLines.length;
+            int[][] dp = new int[n + 1][m + 1];
+            for (int i = n - 1; i >= 0; i--) {
+                for (int j = m - 1; j >= 0; j--) {
+                    if (leftLines[i].equals(rightLines[j])) {
+                        dp[i][j] = dp[i + 1][j + 1] + 1;
+                    } else {
+                        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+                    }
+                }
+            }
+            int i = 0;
+            int j = 0;
+            while (i < n && j < m) {
+                if (leftLines[i].equals(rightLines[j])) {
+                    out.add("  " + leftLines[i]);
+                    i++;
+                    j++;
+                } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                    out.add("- " + leftLines[i]);
+                    i++;
+                } else {
+                    out.add("+ " + rightLines[j]);
+                    j++;
+                }
+            }
+            while (i < n) {
+                out.add("- " + leftLines[i++]);
+            }
+            while (j < m) {
+                out.add("+ " + rightLines[j++]);
+            }
+            return out;
+        }
+        for (String line : leftLines) {
+            out.add("- " + line);
+        }
+        for (String line : rightLines) {
+            out.add("+ " + line);
+        }
+        return out;
+    }
+
+    /** 自动选择主结构变体：优先首个带指纹位置（取 12 位 hex 前缀），全无指纹时回落占位变体。 */
+    private static String pickPrimaryStructureVariantId(List<InfrastructureResourceCatalog> locations) {
+        for (InfrastructureResourceCatalog location : locations) {
+            String fingerprint = location.getStructureFingerprint();
+            if (fingerprint != null && !fingerprint.trim().isEmpty()) {
+                String trimmed = fingerprint.trim();
+                return trimmed.length() >= 12 ? trimmed.substring(0, 12) : trimmed;
+            }
+        }
+        return UNFINGERPRINTED_VARIANT;
+    }
+
+    private static String buildLiveCacheKey(
+            String kind,
+            InfrastructureCatalogOrigin origin,
+            String resourceKey,
+            String variantId,
+            String environment,
+            List<InfrastructureResourceCatalog> candidates) {
+        StringBuilder builder = new StringBuilder(128);
+        builder.append(kind).append('|')
+                .append(origin.name()).append('|')
+                .append(resourceKey).append('|')
+                .append(variantId == null ? "" : variantId).append('|')
+                .append(environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT))
+                .append('|');
+        for (InfrastructureResourceCatalog candidate : candidates) {
+            builder.append(candidate.getSourceKey()).append(':')
+                    .append(candidate.getResourceKey()).append(',');
+        }
+        return builder.toString();
     }
 
     /**
@@ -2657,74 +3482,119 @@ public class InfrastructureResourceLocatorServiceImpl
     @Override
     public io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO topicConfigs(
             String resourceKey, InfrastructureAccessScope access) {
-        InfrastructureResourceCatalog persisted = requireDefinitionTarget(
-                resourceKey, InfrastructureResourceType.TOPIC, access);
-        InfrastructureSource source = verificationSource(persisted);
-        InfrastructureVerificationTarget target = InfrastructureVerificationTarget.builder()
-                .resourceKey(persisted.getResourceKey())
-                .productType(persisted.getProductType())
-                .resourceType(InfrastructureResourceType.TOPIC)
-                .resourceName(persisted.getResourceName())
-                .parentPath(persisted.getParentPath())
-                .build();
-        // scanner 未覆写定义端点（接口默认 UnsupportedOperationException，如 ROCKETMQ）时
-        // 翻译为域码——裸 500 会让前端无码可归因（1.0.6，ROCKETMQ topic 实测 code=500 发现）
-        try {
-            return scannerRegistry.require(persisted.getProductType()).topicConfigs(source, target);
-        } catch (UnsupportedOperationException unsupported) {
-            throw new InfrastructureCatalogException(
-                    InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
-        }
+        List<InfrastructureResourceCatalog> candidates = requireDefinitionCandidates(
+                resourceKey, InfrastructureResourceType.TOPIC, null, access);
+        final InfrastructureProductType productType = candidates.get(0).getProductType();
+        String cacheKey = buildLiveCacheKey(
+                "topic-config", runtime.origin(), resourceKey, null, null, candidates);
+        return singleFlightTtl(
+                definitionCache,
+                definitionLocks,
+                cacheKey,
+                DEFINITION_CACHE_TTL_MILLIS,
+                MAX_DEFINITION_CACHE_ENTRIES,
+                false,
+                () -> {
+                    try {
+                        return withLocationFailover(candidates, location ->
+                                scannerRegistry.require(productType).topicConfigs(
+                                        verificationSource(location),
+                                        InfrastructureVerificationTarget.builder()
+                                                .resourceKey(location.getResourceKey())
+                                                .productType(location.getProductType())
+                                                .resourceType(InfrastructureResourceType.TOPIC)
+                                                .resourceName(location.getResourceName())
+                                                .parentPath(location.getParentPath())
+                                                .build()));
+                    } catch (UnsupportedOperationException unsupported) {
+                        throw new InfrastructureCatalogException(
+                                InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
+                    }
+                });
     }
 
-    /** 2026-09-01：KAFKA 消费组详情（懒加载端点），权限链同 topicConfigs。 */
+    /** 2026-09-01：KAFKA 消费组详情（懒加载端点），权限链同 topicConfigs，带 30s 单飞缓存 + 多源 fail-over。 */
     @Override
     public io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO consumerGroupDetails(
             String resourceKey, InfrastructureAccessScope access) {
-        InfrastructureResourceCatalog persisted = requireDefinitionTarget(
-                resourceKey, InfrastructureResourceType.CONSUMER_GROUP, access);
-        InfrastructureSource source = verificationSource(persisted);
-        InfrastructureVerificationTarget target = InfrastructureVerificationTarget.builder()
-                .resourceKey(persisted.getResourceKey())
-                .productType(persisted.getProductType())
-                .resourceType(InfrastructureResourceType.CONSUMER_GROUP)
-                .resourceName(persisted.getResourceName())
-                .parentPath(persisted.getParentPath())
-                .build();
-        try {
-            return scannerRegistry.require(persisted.getProductType()).consumerGroupDetails(source, target);
-        } catch (UnsupportedOperationException unsupported) {
-            throw new InfrastructureCatalogException(
-                    InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
-        }
+        List<InfrastructureResourceCatalog> candidates = requireDefinitionCandidates(
+                resourceKey, InfrastructureResourceType.CONSUMER_GROUP, null, access);
+        final InfrastructureProductType productType = candidates.get(0).getProductType();
+        String cacheKey = buildLiveCacheKey(
+                "consumer-group-detail", runtime.origin(), resourceKey, null, null, candidates);
+        return singleFlightTtl(
+                definitionCache,
+                definitionLocks,
+                cacheKey,
+                DEFINITION_CACHE_TTL_MILLIS,
+                MAX_DEFINITION_CACHE_ENTRIES,
+                false,
+                () -> {
+                    try {
+                        return withLocationFailover(candidates, location ->
+                                scannerRegistry.require(productType).consumerGroupDetails(
+                                        verificationSource(location),
+                                        InfrastructureVerificationTarget.builder()
+                                                .resourceKey(location.getResourceKey())
+                                                .productType(location.getProductType())
+                                                .resourceType(InfrastructureResourceType.CONSUMER_GROUP)
+                                                .resourceName(location.getResourceName())
+                                                .parentPath(location.getParentPath())
+                                                .build()));
+                    } catch (UnsupportedOperationException unsupported) {
+                        throw new InfrastructureCatalogException(
+                                InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
+                    }
+                });
     }
 
     /** 1.0.5：ES INDEX mapping 定义（懒加载端点），权限链同 topicConfigs。 */
     @Override
     public io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO indexMapping(
             String resourceKey, InfrastructureAccessScope access) {
-        InfrastructureResourceCatalog persisted = requireDefinitionTarget(
-                resourceKey, InfrastructureResourceType.INDEX, access);
-        InfrastructureSource source = verificationSource(persisted);
-        InfrastructureVerificationTarget target = InfrastructureVerificationTarget.builder()
-                .resourceKey(persisted.getResourceKey())
-                .productType(persisted.getProductType())
-                .resourceType(InfrastructureResourceType.INDEX)
-                .resourceName(persisted.getResourceName())
-                .parentPath(persisted.getParentPath())
-                .build();
-        try {
-            return scannerRegistry.require(persisted.getProductType()).indexMapping(source, target);
-        } catch (UnsupportedOperationException unsupported) {
-            throw new InfrastructureCatalogException(
-                    InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
-        }
+        return indexMapping(resourceKey, null, access);
     }
 
-    /** 定义端点共享的权限/类型/组成员校验链（与 tableMetadata 同序）。 */
-    private InfrastructureResourceCatalog requireDefinitionTarget(
+    /** 按可选环境取 ES INDEX mapping + _settings 定义；30s 单飞缓存 + 多源 fail-over。 */
+    @Override
+    public io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO indexMapping(
+            String resourceKey, String environment, InfrastructureAccessScope access) {
+        List<InfrastructureResourceCatalog> candidates = requireDefinitionCandidates(
+                resourceKey, InfrastructureResourceType.INDEX, environment, access);
+        final InfrastructureProductType productType = candidates.get(0).getProductType();
+        String cacheKey = buildLiveCacheKey(
+                "index-mapping", runtime.origin(), resourceKey, null, environment, candidates);
+        return singleFlightTtl(
+                definitionCache,
+                definitionLocks,
+                cacheKey,
+                DEFINITION_CACHE_TTL_MILLIS,
+                MAX_DEFINITION_CACHE_ENTRIES,
+                false,
+                () -> {
+                    try {
+                        return withLocationFailover(candidates, location ->
+                                scannerRegistry.require(productType).indexMapping(
+                                        verificationSource(location),
+                                        InfrastructureVerificationTarget.builder()
+                                                .resourceKey(location.getResourceKey())
+                                                .productType(location.getProductType())
+                                                .resourceType(InfrastructureResourceType.INDEX)
+                                                .resourceName(location.getResourceName())
+                                                .parentPath(location.getParentPath())
+                                                .build()));
+                    } catch (UnsupportedOperationException unsupported) {
+                        throw new InfrastructureCatalogException(
+                                InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
+                    }
+                });
+    }
+
+    /** 定义端点共享的权限/类型/组成员校验链（与 tableMetadata 同序，且保留 persisted 优先以便 fail-over）。 */
+    private List<InfrastructureResourceCatalog> requireDefinitionCandidates(
             String resourceKey,
             InfrastructureResourceType expectedType,
+            String environment,
             InfrastructureAccessScope access) {
         requireView(access);
         runtime.requireRealProviderAction();
@@ -2737,12 +3607,37 @@ public class InfrastructureResourceLocatorServiceImpl
                 policy.allowedCatalogScope(access, InfrastructureCatalogAction.DETAIL,
                         Collections.singleton(expectedType)));
         policy.requireProductionLocation(persisted, InfrastructureCatalogAction.DETAIL, access);
-        List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
+        List<InfrastructureResourceCatalog> allLocations = authorizedGroupLocations(
                 persisted, allowed, InfrastructureCatalogAction.DETAIL, access, true);
-        if (locations.isEmpty()) {
+        if (allLocations.isEmpty()) {
             throw sourceDisabled();
         }
-        return persisted;
+        List<InfrastructureResourceCatalog> filtered =
+                filterLocationsByEnvironment(allLocations, environment);
+        if (filtered.isEmpty()) {
+            throw environmentUnavailable(environment, allLocations);
+        }
+        return prioritizePersisted(filtered, persisted);
+    }
+
+    private static List<InfrastructureResourceCatalog> prioritizePersisted(
+            List<InfrastructureResourceCatalog> locations,
+            InfrastructureResourceCatalog persisted) {
+        if (locations.size() <= 1 || persisted == null || persisted.getResourceKey() == null) {
+            return locations;
+        }
+        List<InfrastructureResourceCatalog> ordered = new ArrayList<InfrastructureResourceCatalog>(locations.size());
+        for (InfrastructureResourceCatalog loc : locations) {
+            if (persisted.getResourceKey().equals(loc.getResourceKey())) {
+                ordered.add(loc);
+            }
+        }
+        for (InfrastructureResourceCatalog loc : locations) {
+            if (!persisted.getResourceKey().equals(loc.getResourceKey())) {
+                ordered.add(loc);
+            }
+        }
+        return ordered;
     }
 
     /**
@@ -2764,6 +3659,12 @@ public class InfrastructureResourceLocatorServiceImpl
     @Override
     public io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
             String resourceKey, String environment, InfrastructureAccessScope access) {
+        return detailPanels(resourceKey, environment, false, access);
+    }
+
+    @Override
+    public io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO detailPanels(
+            String resourceKey, String environment, boolean refresh, InfrastructureAccessScope access) {
         requireView(access);
         runtime.requireRealProviderAction();
         requireResourceKey(resourceKey);
@@ -2778,15 +3679,37 @@ public class InfrastructureResourceLocatorServiceImpl
                 policy.allowedCatalogScope(access, InfrastructureCatalogAction.DETAIL,
                         Collections.singleton(persisted.getResourceType())));
         policy.requireProductionLocation(persisted, InfrastructureCatalogAction.DETAIL, access);
-        List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
+        List<InfrastructureResourceCatalog> allLocations = authorizedGroupLocations(
                 persisted, allowed, InfrastructureCatalogAction.DETAIL, access, true);
-        locations = filterLocationsByEnvironment(locations, environment);
-        if (locations.isEmpty()) {
+        if (allLocations.isEmpty()) {
             throw sourceDisabled();
         }
-        return withLocationFailover(locations, location ->
-                panelRegistry.require(persisted.getProductType()).buildPanels(
-                        verificationSource(location), verificationTarget(location)));
+        List<InfrastructureResourceCatalog> locations =
+                filterLocationsByEnvironment(allLocations, environment);
+        if (locations.isEmpty()) {
+            throw environmentUnavailable(environment, allLocations);
+        }
+        final List<InfrastructureResourceCatalog> finalLocations = locations;
+        final InfrastructureProductType productType = persisted.getProductType();
+        String cacheKey = buildLiveCacheKey(
+                "detail-panels", runtime.origin(), resourceKey, null, environment, finalLocations);
+        return singleFlightTtl(
+                detailPanelsCache,
+                detailPanelsLocks,
+                cacheKey,
+                DETAIL_PANELS_CACHE_TTL_MILLIS,
+                MAX_DETAIL_PANELS_CACHE_ENTRIES,
+                refresh,
+                () -> {
+                    try {
+                        return withLocationFailover(finalLocations, location ->
+                                panelRegistry.require(productType).buildPanels(
+                                        verificationSource(location), verificationTarget(location)));
+                    } catch (UnsupportedOperationException unsupported) {
+                        throw new InfrastructureCatalogException(
+                                InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE);
+                    }
+                });
     }
 
     @Override
@@ -3856,25 +4779,178 @@ public class InfrastructureResourceLocatorServiceImpl
     }
 
     /**
-     * 2026-11-27：按环境过滤位置候选（跨环境定位）。null/空 = 不过滤（原 fail-over 行为）。
-     * 未标环境（environment=null）的位置**不匹配**任何显式环境——它本来就不属于任何环境，
-     * 不能拿它冒充「生产」或「测试」。
+     * 2026-11-27 / 2026-12-07：按环境过滤位置候选（跨环境定位 + 单云账号多环境实例纠偏）。
+     *
+     * <p>null/空 = 不过滤（原 fail-over 行为）。非空时：
+     * <ol>
+     *   <li>先按 {@link InfrastructureCloudEnvironmentResolver#effectiveEnvironment} 匹配，
+     *       并将「标签/实例名明确命中目标环境」的位置（如 {@code prd-rmq-price} / {@code uat2-rmq-5-tx}）
+     *       排在「无明确标识仅回退登记环境」的位置之前，确保 {@code ?environment=prod} 不会误选
+     *       挂在 prod 云账号下的 {@code qa2-*}/{@code uat2-*} 实例；</li>
+     *   <li>仅当无一位置按有效环境命中时，才对「有效环境为 null/未明」的行回退原始 {@code environment}
+     *       大小写不敏感匹配（仍遵守未标环境不冒充任何环境的不变量）。</li>
+     * </ol>
+     * </p>
      */
     static List<InfrastructureResourceCatalog> filterLocationsByEnvironment(
             List<InfrastructureResourceCatalog> locations, String environment) {
         if (environment == null || environment.trim().isEmpty()) {
             return locations;
         }
-        String target = environment.trim();
-        List<InfrastructureResourceCatalog> filtered = new ArrayList<>();
+        String rawTarget = environment.trim();
+        String normalizedTarget = InfrastructureCloudEnvironmentResolver.normalizeEnvironment(rawTarget);
+        if (normalizedTarget == null) {
+            return Collections.emptyList();
+        }
+        List<InfrastructureResourceCatalog> explicitMatches = new ArrayList<>();
+        List<InfrastructureResourceCatalog> fallbackMatches = new ArrayList<>();
         for (InfrastructureResourceCatalog location : locations) {
-            String value = location.getEnvironment();
-            if (value != null && value.trim().equalsIgnoreCase(target)) {
-                filtered.add(location);
+            if (location == null) {
+                continue;
+            }
+            Map<String, String> attrs = extractRawSafeAttributesLightweight(location.getSafeAttributes());
+            String inferred = InfrastructureCloudEnvironmentResolver.inferredEnvironment(
+                    location.getInstanceName(), attrs);
+            String effective = inferred != null
+                    ? inferred
+                    : InfrastructureCloudEnvironmentResolver.normalizeEnvironment(location.getEnvironment());
+            if (effective != null && effective.equalsIgnoreCase(normalizedTarget)) {
+                if (inferred != null) {
+                    explicitMatches.add(location);
+                } else {
+                    fallbackMatches.add(location);
+                }
             }
         }
-        return filtered;
+        if (!explicitMatches.isEmpty() || !fallbackMatches.isEmpty()) {
+            List<InfrastructureResourceCatalog> matched =
+                    new ArrayList<>(explicitMatches.size() + fallbackMatches.size());
+            matched.addAll(explicitMatches);
+            matched.addAll(fallbackMatches);
+            return matched;
+        }
+        List<InfrastructureResourceCatalog> rawFallback = new ArrayList<>();
+        for (InfrastructureResourceCatalog location : locations) {
+            if (location == null) {
+                continue;
+            }
+            Map<String, String> attrs = extractRawSafeAttributesLightweight(location.getSafeAttributes());
+            String effective = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(location, attrs);
+            if (effective == null && location.getEnvironment() != null
+                    && location.getEnvironment().trim().equalsIgnoreCase(rawTarget)) {
+                rawFallback.add(location);
+            }
+        }
+        return rawFallback;
     }
+
+    private static InfrastructureCatalogException environmentUnavailable(
+            String environment, List<InfrastructureResourceCatalog> allLocations) {
+        String envText = environment == null ? "" : environment.trim();
+        String availableEnvs = availableEffectiveEnvironments(allLocations);
+        return new InfrastructureCatalogException(
+                InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                "该资源在环境 [" + envText + "] 下暂无可用元信息位置（可用环境: " + availableEnvs + "）");
+    }
+
+    private static String availableEffectiveEnvironments(
+            List<InfrastructureResourceCatalog> locations) {
+        Set<String> envs = new LinkedHashSet<String>();
+        if (locations != null) {
+            for (InfrastructureResourceCatalog loc : locations) {
+                if (loc == null) {
+                    continue;
+                }
+                String eff = effectiveEnvironmentOf(loc);
+                if (eff != null && !eff.isEmpty()) {
+                    envs.add(eff);
+                }
+            }
+        }
+        if (envs.isEmpty()) {
+            return "无";
+        }
+        List<String> sorted = new ArrayList<String>(envs);
+        Collections.sort(sorted);
+        return String.join(", ", sorted);
+    }
+
+    private static String effectiveEnvironmentOf(InfrastructureResourceCatalog location) {
+        if (location == null) {
+            return null;
+        }
+        Map<String, String> attrs = extractRawSafeAttributesLightweight(location.getSafeAttributes());
+        String effective = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(location, attrs);
+        return effective != null ? effective : location.getEnvironment();
+    }
+
+    private static boolean isUnfilteredSearch(
+            InfrastructureResourceQuery query, NormalizedQuery normalized) {
+        return normalized.keyword == null
+                && normalized.parentPath == null
+                && normalized.environments.isEmpty()
+                && normalized.productTypes.isEmpty()
+                && (query.getResourceTypes() == null || query.getResourceTypes().isEmpty())
+                && normalized.structureStatuses.isEmpty()
+                && normalized.sourceIds.isEmpty()
+                && normalized.locationHealthStates.isEmpty();
+    }
+
+    private Long warmCatalogStatsLogicalTotal(
+            InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
+        if (origin == null || allowed == null || allowed.isEmpty()) {
+            return null;
+        }
+        AggregateEntry<InfrastructureCatalogStatsVO> entry =
+                catalogStatsCache.get(catalogStatsCacheKey(origin, allowed));
+        if (entry == null || entry.value == null || entry.degraded) {
+            return null;
+        }
+        if (!aggregateEntrySwrEligible(entry, System.currentTimeMillis(), true)) {
+            return null;
+        }
+        long logicalCount = entry.value.getLogicalCount();
+        if (logicalCount <= 0L || logicalCount > maxSearchGroups) {
+            return null;
+        }
+        return Long.valueOf(logicalCount);
+    }
+
+    /**
+     * 轻量解析目录行 {@code safe_attributes} JSON（用于静态环境过滤，不依赖注入的 ObjectMapper）。
+     * 仅提取纯字符串键值对并忽略任何凭据键/值形态；格式异常静默返回空 Map。
+     */
+    private static Map<String, String> extractRawSafeAttributesLightweight(String json) {
+        if (json == null || json.trim().isEmpty() || "{}".equals(json.trim())) {
+            return Collections.emptyMap();
+        }
+        try {
+            Map<String, Object> raw = LIGHTWEIGHT_ATTR_MAPPER.readValue(
+                    json, new TypeReference<Map<String, Object>>() { });
+            if (raw == null || raw.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<String, String> result = new LinkedHashMap<String, String>();
+            for (Map.Entry<String, Object> entry : raw.entrySet()) {
+                String k = entry.getKey();
+                Object v = entry.getValue();
+                if (k == null || !(v instanceof String)) {
+                    continue;
+                }
+                String text = ((String) v).trim();
+                if (text.isEmpty() || InfrastructureSafeText.isCredentialKey(k)
+                        || InfrastructureSafeText.isCredentialShaped(text)) {
+                    continue;
+                }
+                result.put(k, text);
+            }
+            return result;
+        } catch (RuntimeException | java.io.IOException ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private static final ObjectMapper LIGHTWEIGHT_ATTR_MAPPER = new ObjectMapper();
 
     private List<InfrastructureResourceCatalog> authorizedGroupLocations(
             InfrastructureResourceCatalog group,
@@ -3936,7 +5012,8 @@ public class InfrastructureResourceLocatorServiceImpl
             if (!sameGroup(first, location)) {
                 throw internalError();
             }
-            environmentSet.add(location.getEnvironment());
+            String effectiveEnv = effectiveEnvironmentOf(location);
+            environmentSet.add(effectiveEnv != null ? effectiveEnv : location.getEnvironment());
             Instant current = instant(location.getLastSeenAt());
             if (current != null && (lastSeenAt == null || current.isAfter(lastSeenAt))) {
                 lastSeenAt = current;
@@ -4001,12 +5078,15 @@ public class InfrastructureResourceLocatorServiceImpl
         // 一律置 null 是"prod 不透出"时代的残留，曾致 19 个 L2 审计失败。
         boolean exposeNacosLocator = location.getProviderType()
                 == InfrastructureProviderType.NACOS;
+        String effectiveEnvironment = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(
+                location.getEnvironment(), location.getInstanceName(), attributes);
         return new InfrastructureResourceLocationVO(
                 location.getResourceKey(), location.getResourceName(),
                 location.getLogicalResourceName() == null
                         ? location.getResourceName() : location.getLogicalResourceName(),
                 structureVariantId(location.getStructureFingerprint()), location.getShardPattern(),
                 location.getEnvironment(),
+                effectiveEnvironment,
                 location.getProviderType(), location.getProductType(),
                 location.getRegistrationAlias(),
                 location.getRegionId(), location.getInstanceId(),
@@ -4032,8 +5112,9 @@ public class InfrastructureResourceLocatorServiceImpl
             }
             resources.computeIfAbsent(variantId, ignored -> new LinkedHashSet<>())
                     .add(physicalIdentity(location));
+            String effectiveEnv = effectiveEnvironmentOf(location);
             environments.computeIfAbsent(variantId, ignored -> new LinkedHashSet<>())
-                    .add(location.getEnvironment());
+                    .add(effectiveEnv != null ? effectiveEnv : location.getEnvironment());
         }
         List<InfrastructureResourceStructureVariantVO> result = new ArrayList<>();
         for (String variantId : resources.keySet()) {
@@ -4119,6 +5200,21 @@ public class InfrastructureResourceLocatorServiceImpl
         if (row.getProviderType() == InfrastructureProviderType.NACOS) {
             locator = nacosLocator(row);
         }
+        // 仅向云来源（ALIYUN/TENCENT）透传 cloudAccountEnv 凭据域属性；严禁把子资源（TABLE/TOPIC/QUEUE）
+        // 的行级 safeAttributes（如 engine/tableType）灌入 InfrastructureSource，避免触发源属性白名单 400。
+        Map<String, String> immutableAttrs = Collections.emptyMap();
+        if (row.getProviderType() == InfrastructureProviderType.ALIYUN
+                || row.getProviderType() == InfrastructureProviderType.TENCENT) {
+            Map<String, String> rowAttrs = extractRawSafeAttributesLightweight(row.getSafeAttributes());
+            String accountEnv = rowAttrs.get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+            if (!hasText(accountEnv) && hasText(row.getEnvironment())) {
+                accountEnv = row.getEnvironment().trim().toLowerCase(Locale.ROOT);
+            }
+            if (hasText(accountEnv)) {
+                immutableAttrs = Collections.singletonMap(
+                        InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, accountEnv);
+            }
+        }
         InfrastructureSource candidate = InfrastructureSource.builder()
                 .providerType(row.getProviderType())
                 .environment(row.getEnvironment())
@@ -4135,7 +5231,7 @@ public class InfrastructureResourceLocatorServiceImpl
                 .group(row.getConfigGroup())
                 .dataId(row.getDataId())
                 .connectionLocator(locator)
-                .safeAttributes(Collections.emptyMap())
+                .safeAttributes(immutableAttrs)
                 .build();
         String sourceKey = keyFactory.sourceKey(candidate);
         if (!sourceKey.equals(row.getSourceKey())) {
@@ -4990,12 +6086,23 @@ public class InfrastructureResourceLocatorServiceImpl
         }
     }
 
-    private static void requireStructureVariantId(String value) {
-        // 占位变体是 detail 契约的合法产出（无指纹行），必须与 12 位 hex 前缀同权放行。
-        if (value == null || !UNFINGERPRINTED_VARIANT.equals(value)
-                && !value.matches("[0-9a-f]{12}")) {
+    /**
+     * structureVariantId 现改为可选：null / 空白 / "default" 返回 null 表示由服务层自动
+     * 挑选主变体；显式传值时仍严格校验为 "unfingerprinted" 或 12 位小写 hex。
+     */
+    private static String normalizeOptionalStructureVariantId(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || "default".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        if (!UNFINGERPRINTED_VARIANT.equals(trimmed)
+                && !trimmed.matches("[0-9a-f]{12}")) {
             throw invalidRequest();
         }
+        return trimmed;
     }
 
     private static void requireView(InfrastructureAccessScope access) {
@@ -5239,8 +6346,8 @@ public class InfrastructureResourceLocatorServiceImpl
             java.util.function.Supplier<T> query) {
         // 2.0.185：把提交时的「交互读」标记带进池线程——请求线程提交的查询仍走 read 池，
         // 否则扫描/预热在维护池排队时交互检索会跟着被拖过 2s。
-        java.util.function.Supplier<T> routed =
-                io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(query);
+        java.util.function.Supplier<T> routed = InfrastructureCancelContext.wrapSupplier(
+                io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(query));
         try {
             return CompletableFuture.supplyAsync(routed, projectionQueryExecutor);
         } catch (RejectedExecutionException poolUnavailable) {

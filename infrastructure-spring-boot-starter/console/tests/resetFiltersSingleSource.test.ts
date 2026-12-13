@@ -71,14 +71,15 @@ test('Sources 筛选态工具栏常驻清除入口（恢复路径不能只在空
   assert.match(block, /<ResetFiltersButton variant="quiet"/, '筛选态工具栏缺清除全部筛选（有命中时没有显式恢复路径）');
 });
 
-test('MCP 密钥台账：工具栏常驻清除 + 空态条件涵盖状态筛选', () => {
+test('MCP 密钥台账：工具栏常驻清除 + 空态区分无数据与筛选归零', () => {
   const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
   const row = /ariaLabel="按名称、前缀或归属搜索密钥"[\s\S]{0,2000}?<\/div>/.exec(src)?.[0] ?? '';
   assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '筛选行缺常驻清除入口');
   assert.match(row, /keyStatusFilter !== 'all'/, '筛选行清除入口条件漏了状态筛选');
-  const empty = /filteredKeys\.length === 0 \? \([\s\S]{0,1400}?<\/EmptyState>/.exec(src)?.[0] ?? '';
-  assert.match(empty, /keyStatusFilter !== 'all'/, '空态仍把「仅状态筛选无命中」误判成「还没有密钥」');
-  assert.match(empty, /<ResetFiltersButton/, '空态缺清除入口');
+  const empty = /emptyText=\{keys\.length === 0 \? \([\s\S]{0,1600}?<\/EmptyState>\s*\)\}/.exec(src)?.[0] ?? '';
+  assert.match(empty, /还没有任何 key/, '零数据空态文案缺失');
+  assert.match(empty, /没有符合当前条件的密钥/, '筛选归零空态未与「还没有任何 key」区分');
+  assert.match(empty, /<ResetFiltersButton[\s\S]{0,240}?setKeyStatusFilter\('all'\)/, '空态缺清除入口或漏清状态筛选');
 });
 
 test('MCP 工具目录：读写筛选参与空态并且可一次清除', () => {
@@ -86,9 +87,12 @@ test('MCP 工具目录：读写筛选参与空态并且可一次清除', () => {
   const row = /ariaLabel="按工具名或动作名过滤工具"[\s\S]{0,1600}?<\/div>/.exec(src)?.[0] ?? '';
   assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '工具筛选行缺常驻清除入口');
   assert.match(row, /setToolFilter\('all'\)/, '清除入口漏清读写筛选');
-  const empty = /没有匹配「\{toolKeyword\.trim\(\)\}」的工具[\s\S]{0,1000}?<\/EmptyState>/.exec(src)?.[0] ?? '';
-  assert.match(empty, /toolFilter !== 'all'/, '空态未把读写筛选纳入判断');
-  assert.match(empty, /<ResetFiltersButton/, '空态缺统一清除入口');
+  const tableEmpty = /emptyText=\{tools\.length === 0 \? \([\s\S]{0,900}?<\/EmptyState>\s*\)\}/.exec(src)?.[0] ?? '';
+  assert.match(tableEmpty, /toolFilter === 'readonly'/, '表格空态未把读写筛选纳入文案判断');
+  assert.match(tableEmpty, /<ResetFiltersButton[\s\S]{0,180}?setToolFilter\('all'\)/, '表格空态缺统一清除入口');
+  const detailEmpty = /description=\{toolKeyword\.trim\(\)[\s\S]{0,700}?toolFilter !== 'all'[\s\S]{0,500}?<\/EmptyState>/.exec(src)?.[0] ?? '';
+  assert.match(detailEmpty, /toolFilter !== 'all'/, '详情区空态未把读写筛选纳入判断');
+  assert.match(detailEmpty, /<ResetFiltersButton/, '详情区空态缺统一清除入口');
 });
 
 test('平台链接：工具栏与空态共用统一清除入口（词 + 环境）', () => {

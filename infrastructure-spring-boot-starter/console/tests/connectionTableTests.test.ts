@@ -638,15 +638,25 @@ test('架构守卫：测量行重挂必须两表共用共享工具（267 去重�
   const path = await import('node:path');
   const here = path.dirname(fileURLToPath(import.meta.url));
   const read = (p: string) => readFileSync(path.join(here, p), 'utf8').replace(/\r\n/g, '\n');
-  // 2026-12-02 再收敛：两表共用同一窗口化 tbody 装配（features/windowedTableTbody），
-  // 测量行接入因此只有一处；页面/表组件必须调这个 hook，防各写回 inline wrapper。
+  // 2026-12-07 终极单源收敛：两表均通过 ConsoleTable virtual prop 启用窗口化，
+  // ConsoleTable → useTableWindow → useWindowedTbodyComponents → mapMeasureRowKey 仅一处实现。
   for (const page of ['../src/pages/ResourceLocatorPage.tsx', '../src/features/connections/ConnectionsTable.tsx']) {
     const src = read(page);
     assert.ok(
-      src.includes('useWindowedTbodyComponents'),
-      `${page} 未接共享窗口化 tbody 装配——246 根治/267 去重架构被拆`,
+      src.includes('<ConsoleTable<') && /virtual=\{\{\s*estimatedRowHeight:\s*\d+\s*\}\}/.test(src),
+      `${page} 未经统一 ConsoleTable virtual 接入窗口化——246 根治/267 去重架构被拆`,
     );
   }
+  const consoleTable = read('../src/components/table/ConsoleTable.tsx');
+  assert.ok(
+    consoleTable.includes('useTableWindow<Row>(') && consoleTable.includes('...(windowState.components ?? {})'),
+    'ConsoleTable 未将 useTableWindow 产出的 components 接入 Table',
+  );
+  const windowHook = read('../src/components/table/useTableWindow.ts');
+  assert.ok(
+    windowHook.includes('useWindowedTbodyComponents<Row>(spacers, widthSignature)'),
+    'useTableWindow 未接共享窗口化 tbody 装配',
+  );
   const tbody = read('../src/features/windowedTableTbody.tsx');
   assert.ok(
     /from '(\.\.\/)+utils\/measureRowChildren'/.test(tbody) && tbody.includes('mapMeasureRowKey('),

@@ -42,6 +42,20 @@
   gap: 4px 12px;
   min-width: 0;
 }
+/* 覆盖全局 .infra-readout-band 的 nowrap + overflow-x:auto，防止宽读数项在态势条右缘被裁切 */
+body .infra-console-shell .sources-posture-bar .sources-posture-counts {
+  display: flex;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  flex: 1 1 auto;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+}
+body .infra-console-shell .sources-posture-bar .sources-posture-counts .infra-readout-band-scope {
+  margin-left: 0;
+  white-space: nowrap;
+}
 .sources-posture-counts > span {
   display: inline-flex;
   align-items: center;
@@ -165,7 +179,7 @@
 /* 目录 + 契约：宽面两列（契约侧栏 sticky 跟随），窄面单列 */
 .sources-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(0, 1fr) 440px;
   gap: 12px 24px;
   align-items: start;
 }
@@ -266,12 +280,6 @@
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
 
-/* 行内衬：表格单元格默认 16px 内距对目录过宽（七列会撑出横滚），统一收窄到 8px；
-   行高由单元格上下内距决定（与连接/资源主表同一紧凑档）。 */
-/* 2026-12-02：单元格文本策略（单行省略）收归统一引擎（polish.css「统一表格引擎的
-   单元格文本策略」）。本页只保留密度内距这一页级差异。 */
-.sources-directory [data-console-table] .ant-table-tbody > tr > td { padding: 12px 8px; }
-.sources-directory .ant-table-thead > tr > th { padding: 8px; }
 /* 关键字模式是短词（包含匹配/全匹配/正则匹配），不允许被 antd 压成省略。 */
 .sources-directory .sources-row-mode { display: inline-block; white-space: nowrap; }
 
@@ -338,7 +346,6 @@
 
 .sources-row-ident > b,
 .sources-row-ident > em { width: 100%; min-width: 0; box-sizing: border-box; }
-
 
 .sources-row-ident b {
   /* 2026-12-01：inline-flex 下 text-overflow 不生效（截图实报来源名被硬切、没有省略号）。
@@ -451,6 +458,11 @@
   top: 0;
   padding-left: 16px;
   border-left: 1px solid var(--qh-border);
+  min-width: 0;
+  overflow-x: hidden;
+}
+.sources-contract .console-table {
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -599,37 +611,7 @@
   background: var(--qh-warning-bg);
 }
 
-/* 扁平语言 v2（2026-11-17）：定义列表不再逐行画线（上一条 1px 4.5% 墨的「刻度行」），
-   成对关系的分组交给 8px 上下留白——行线在 2 列定义列表里切出的是「碎格」，
-   不是可读的分组。 */
-.sources-rule-kv {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 0;
-  margin: 10px 0 6px;
-}
-
-.sources-rule-kv dt {
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-tertiary);
-  padding: 8px 0;
-  border-bottom: 0;
-}
-
-.sources-rule-kv dd {
-  margin: 0;
-  padding: 8px 0;
-  font-size: var(--infra-font-size-group);
-  color: var(--qh-text);
-  border-bottom: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sources-rule-kv dd.is-mono {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-tag);
-}
+/* 2026-12-08：旧 .sources-rule-kv（84px 左侧 K-V 定义列表）已全面收编为 KeyValueList 横向列头表格。 */
 
 .sources-rule-hint {
   display: block;
@@ -899,40 +881,6 @@
   .sources-page {
     padding: 24px 16px 10px;
   }
-  .sources-directory-head,
-  .sources-directory .ant-table-thead {
-    display: none;
-  }
-  /* 2026-12-03：行已收编为 antd <tr>，旧的 `tr{display:flex}` 会让 table-cell 塌成
-     竖排 ~40px 宽（390 实拍整列竖字）。表格整体转块级，行改用 grid 两行制：
-     ①优先级+身份 ②匹配字段 ③模式/命中/规则/扫描概况同一行。 */
-  /* 表格宽度是引擎下发的内联 style（width:880px; min-width:100%，来自 scroll.x），
-     窄屏卡片不需要横向轨道——只有 !important 能压过内联。 */
-  .sources-directory table,
-  .sources-directory .ant-table-tbody {
-    display: block;
-    width: 100% !important;
-    min-width: 0 !important;
-  }
-  .sources-directory .ant-table-tbody > tr.sources-row {
-    display: grid;
-    /* 首列吃 max-content：优先级 P10 与模式词（包含匹配）共用第一轨，1fr 会被
-       ident 的 chip 最小内容挤到 20px（390 实拍 P20 只剩「P…」）。扫描概况给
-       弹性轨，4 段读数才放得下。 */
-    grid-template-columns: max-content minmax(0, 1fr) auto minmax(0, 1.2fr);
-    grid-template-areas:
-      'priority ident ident ident'
-      'fields fields fields fields'
-      'mode items rules scan';
-    align-items: baseline;
-    gap: 4px 10px;
-    padding: 10px 8px;
-  }
-  .sources-directory .ant-table-tbody > tr.sources-row > td {
-    display: block;
-    min-width: 0;
-    padding: 0;
-  }
   .sources-row > td:nth-child(1) { grid-area: priority; }
   .sources-row > td:nth-child(2) { grid-area: ident; }
   .sources-row > td:nth-child(3) { grid-area: fields; }
@@ -974,30 +922,6 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--qh-text-tertiary);
-}
-
-.sources-conventions ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sources-conventions li {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 10px;
-  font-size: var(--infra-font-size-tag);
-  line-height: 1.6;
-  color: var(--qh-text-secondary);
-}
-
-.sources-conventions b {
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  color: var(--qh-text);
 }
 
 /* v3.3：长 yml 横滚仍有意保留，滚动条改发丝细且仅悬停显现（灰条不常驻抢视线） */

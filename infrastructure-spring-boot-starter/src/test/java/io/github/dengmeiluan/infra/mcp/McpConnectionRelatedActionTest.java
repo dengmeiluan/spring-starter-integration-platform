@@ -87,6 +87,8 @@ class McpConnectionRelatedActionTest {
         assertNull(payload.get("resources"), "看不见 ≠ 没有：不能返回空清单");
         assertEquals(-1, payload.get("resourceCount"), "-1 = 不可得，不是 0");
         assertEquals(1, payload.get("configCount"));
+        verify(relation, never()).relatedResourcesPage(anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyBoolean());
         verify(relation, never()).relatedResources(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
@@ -111,9 +113,10 @@ class McpConnectionRelatedActionTest {
                         "MYSQL", Collections.singletonList("qa"), 2),
                 new InfrastructureConnectionRelatedResourceVO("rk2", null, "quote_audit",
                         "MYSQL", Arrays.asList("qa", "uat"), 3));
-        // 单参重载在生产恒 null（宿主会话为空），必须证明 MCP 走的是两参重载
+        // 走 SQL LIMIT 下推的 relatedResourcesPage（三参重载，allowResourceDetails=true）
         when(relation.relatedResources("c1")).thenReturn(null);
-        when(relation.relatedResources("c1", true)).thenReturn(res);
+        when(relation.relatedResourcesPage("c1", 200, true)).thenReturn(
+                new io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourcesVO(2, false, res));
         when(relation.relatedConfigs("c1")).thenReturn(Collections.<InfrastructureConnectionRelatedConfigVO>emptyList());
 
         @SuppressWarnings("unchecked")
@@ -122,9 +125,10 @@ class McpConnectionRelatedActionTest {
                         "infra_connections", "related", args("connectionId", "c1"));
 
         assertEquals(2, payload.get("resourceCount"));
+        assertEquals(2, payload.get("resourcesTotal"));
         assertEquals(0, payload.get("configCount"));
         assertEquals(Boolean.TRUE, payload.get("resourcesComplete"));
-        verify(relation).relatedResources("c1", true);
+        verify(relation).relatedResourcesPage("c1", 200, true);
         // 从未校验过 → reachable=null（不是 false），并带可行动说明
         assertEquals(null, payload.get("reachable"));
         assertTrue(String.valueOf(payload.get("reachabilityNote")).contains("从未执行"));

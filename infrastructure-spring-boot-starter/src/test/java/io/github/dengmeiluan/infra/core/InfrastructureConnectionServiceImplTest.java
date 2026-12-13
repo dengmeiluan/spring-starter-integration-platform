@@ -364,12 +364,15 @@ class InfrastructureConnectionServiceImplTest {
         String connectionId = service.list(new InfrastructureConnectionQuery())
                 .getRecords().get(0).getConnectionId();
 
-        // 20260921 裁决收窄：RABBITMQ 单 password 形态无只读语义，视同写能力凭证，
-        // 生产/白名单外一律不交付（地址已在 endpointSummary 暴露），fail-closed 维持。
-        BizException exception = assertThrows(BizException.class,
+        // 未登记来源环境为 null，按 Fail-Closed 生产域隔离，抛出 403 WRITABLE_SECRET_UI_FORBIDDEN。
+        WritableSecretAccessDeniedException exception = assertThrows(
+                WritableSecretAccessDeniedException.class,
                 () -> service.reveal(connectionId, "password"));
 
-        assertEquals("秘密字段不可用", exception.getMessage());
+        assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                exception.getErrorCode());
+        assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                exception.getMessage());
         assertEquals(2, contentReads.get());
     }
 
@@ -549,6 +552,7 @@ class InfrastructureConnectionServiceImplTest {
 
     @Test
     void standardTestDatabaseSecretsExposeReviewedCapabilitiesWithFreshReads() {
+        // 2026-12-08（2.0.446 仅生产隔离）：白名单内 uat 测试库恢复已评审的密码展示与复制能力
         Fixture standard = fixture(false);
         standard.gateway.content = "url=jdbc:mysql://mysql.test:3306/demo\n"
                 + "username=synthetic-standard-user\npassword=synthetic-standard-secret\n";
@@ -2188,12 +2192,21 @@ class InfrastructureConnectionServiceImplTest {
         InfrastructureConnectionServiceImpl service = productionProofService(proofService);
         service.refresh(new InfrastructureConnectionQuery());
 
-        BizException revealError = assertThrows(BizException.class,
+        // 2026-12-08 安全收口（W2）：PROVEN_READ_WRITE 统一抛出 WritableSecretAccessDeniedException
+        WritableSecretAccessDeniedException revealError = assertThrows(
+                WritableSecretAccessDeniedException.class,
                 () -> service.reveal("connection-prod-proof", "ro_passwd"));
-        assertEquals("生产凭据交付需要有效的只读权限证明", revealError.getMessage());
-        BizException copyError = assertThrows(BizException.class,
+        assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                revealError.getErrorCode());
+        assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                revealError.getMessage());
+        WritableSecretAccessDeniedException copyError = assertThrows(
+                WritableSecretAccessDeniedException.class,
                 () -> service.copy("connection-prod-proof", "READ_ONLY_PROPERTIES"));
-        assertEquals("生产凭据交付需要有效的只读权限证明", copyError.getMessage());
+        assertEquals(WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN,
+                copyError.getErrorCode());
+        assertEquals(InfrastructureSecretAccessPolicy.WRITABLE_SECRET_UI_FORBIDDEN_MESSAGE,
+                copyError.getMessage());
         assertFalse(revealError.getMessage().contains("synthetic"));
     }
 
@@ -3381,6 +3394,34 @@ class InfrastructureConnectionServiceImplTest {
         fixture.service.list(new InfrastructureConnectionQuery());
         assertEquals(reads, fixture.gateway.discoveryCount,
                 "超时后熔断窗口内不得再打 discovery（悬挂源不得被反复撞）");
+    }
+
+    @Test
+    void staleFallbackDoesNotDuplicateProjectionFallbackWarning() throws Exception {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+        fixture.clock.advanceSeconds(120);
+
+        java.util.concurrent.CountDownLatch unblock =
+                new java.util.concurrent.CountDownLatch(1);
+        fixture.gateway.onDiscovery = () -> {
+            try {
+                unblock.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        InfrastructureConnectionListVO view;
+        try {
+            view = fixture.service.list(new InfrastructureConnectionQuery());
+        } finally {
+            unblock.countDown();
+        }
+        long fallbackWarningCount = view.getWarnings().stream()
+                .filter(InfrastructureConnectionServiceImpl.PROJECTION_FALLBACK_WARNING::equals)
+                .count();
+        assertEquals(1L, fallbackWarningCount,
+                "降级告警在单次响应中只能出现一次，实测 warnings=" + view.getWarnings());
     }
 
     @Test

@@ -86,9 +86,8 @@ test('面板③：勾选分配——A 空占 A、B 空占 B、两满替换 B、�
 });
 
 test('面板④：单选语义不破坏——点行仍走 onPick 查看原文，行主体与勾选钮分离', () => {
-  // 2026-12-02 收编引擎 + 行交互三件套：行点击经 rowInteractionProps 单源（点击/键盘激活），
-  // 勾选钮仍是独立的「对比」列按钮。
-  assert.match(panel, /\.\.\.rowInteractionProps\(\(\) => onPick\(row\.entry\)\)/, '行主体点击仍是查看该版原文（既有语义）');
+  // 2026-12-07 收编 ConsoleTable 单源：行激活经 onRowActivate，勾选钮仍是独立的「对比」列按钮。
+  assert.match(panel, /onRowActivate=\{\(row\) => \{\s*if \(row\.kind === 'entry'\) \{\s*onPick\(row\.entry\);/, '行主体激活仍是查看该版原文（既有语义）');
   assert.match(panel, /diffToggleButton\(/, '对比列必须独立于行点击（cell 内按钮，不嵌在行主体按钮里）');
   assert.ok(panel.includes('点行=查看该版原文'), '双开时必须有一句操作说明（两个动作并存要让用户知道各干什么）');
 });
@@ -153,10 +152,12 @@ test('抽屉⑥：同 pair 去重——「显示更多」重算标签不重复�
 /* ══ ④ 编辑抽屉：发布前置引用资源健康摘要（仅提示不阻断） ══════════════ */
 
 test('健康①：确认弹层打开才拉 referencing-resources（编辑坐标），新建模式不拉', () => {
+  // 2026-12-07：发布确认改为 confirmAction，弹层内嵌 PublishRefHealthSummary（打开 confirmAction 才挂载，不预取）。
+  assert.match(editDrawer, /confirmAction\(\{[\s\S]{0,600}?<PublishRefHealthSummary target=\{target\} createMode=\{createMode\} \/>/, '健康摘要组件必须只在 confirmAction 确认弹层打开时挂载（不预取）');
   const at = editDrawer.indexOf('fetchConfigReferencingResources({');
   assert.ok(at > 0, '缺引用资源摘要取数');
-  const effectSlice = editDrawer.slice(editDrawer.indexOf('useEffect(() => {', Math.max(0, at - 1500)), at);
-  assert.match(effectSlice, /if \(!confirmOpen \|\| !target \|\| createMode\) \{/, '必须以确认弹层打开为闸（不预取；新建模式没有编辑坐标）');
+  const effectSlice = editDrawer.slice(editDrawer.lastIndexOf('useEffect(() => {', at), at);
+  assert.match(effectSlice, /if \(!target \|\| createMode\) \{/, '新建模式或无坐标不得发起引用资源拉取');
   const callSlice = editDrawer.slice(at, at + 300);
   assert.match(callSlice, /namespaceId: target\.namespaceId,/, '坐标必须取 target（编辑坐标，非草稿态）');
   assert.match(callSlice, /dataId: target\.dataId,/, 'dataId 必须取 target');

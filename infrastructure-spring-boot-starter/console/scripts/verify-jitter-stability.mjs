@@ -178,7 +178,7 @@ const tableAnchorY = `(() => {
   // 于是「开合概览推走列表」被判成假稳定（2026-11-23 判例）。
   // 实现：找「包含表格行/cards 的最外层容器」，量它相对可滚祖先的文档流偏移。
   const CONTENT_SELECTORS = [
-    '.ant-table-wrapper', '.config-center-list', '.platform-links-grid',
+    '.ant-table-wrapper', '.config-center-list', '.platform-links-table-wrap',
     '.sources-directory', '.mcp-stage-body', '.mcp-workbench',
   ];
   let block = null;

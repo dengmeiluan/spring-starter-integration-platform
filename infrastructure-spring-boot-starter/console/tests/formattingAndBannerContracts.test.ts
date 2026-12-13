@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { formatDateTime, formatRelativeTime, formatDuration } from '../src/utils/datetime.ts';
-import { computeMatchedRows, firstHitCell, capMatched, isSearching } from '../src/features/table-align/searchCore.ts';
+import { normalizeTableMatch } from '../src/components/table/useTableSearch.ts';
 import { createAutoRefreshController } from '../src/features/table-align/autoRefreshCore.ts';
 import { toCsv, toJson, toMarkdown } from '../src/features/table-align/tableExport.ts';
 import { createSearchDebounceCore } from '../src/features/table-align/searchDebounce.ts';
@@ -204,39 +204,22 @@ test('permission enumeration panel carries snapshot-time caveat', () => {
 {
 /* 二百三十八批 I2：table-align 纯核心（es useGridSearch/useAutoRefresh/导出族的对齐口径） */
 
-const ROWS = [
-  { id: 'a', name: 'banana', env: 'prd' },
-  { id: 'b', name: 'apple', env: 'uat' },
-  { id: 'c', name: 'pineapple', env: 'prd' },
-];
-const COLS = ['name', 'env'];
-const getText = (row: typeof ROWS[number], col: string) => String((row as any)[col] ?? '');
+/* 2026-12-07 表格架构重构：table-align/searchCore 收编进 components/table/useTableSearch（normalizeTableMatch 单源） */
 
-test('computeMatchedRows：kw 空白返回原数组引用（不过滤）；命中保持原序', () => {
-  const blank = computeMatchedRows(ROWS, COLS, getText, '   ');
-  assert.equal(blank.length, 3);
-  assert.deepEqual(blank, ROWS);
-  const hit = computeMatchedRows(ROWS, COLS, getText, 'apple');
-  assert.deepEqual(hit, [ROWS[1], ROWS[2]]); // apple + pineapple（子串命中）
+test('normalizeTableMatch：空白查询不命中；大小写不敏感子串命中', () => {
+  assert.equal(normalizeTableMatch('banana', ''), false);
+  assert.equal(normalizeTableMatch('banana', '   '), false);
+  assert.equal(normalizeTableMatch('apple', 'apple'), true);
+  assert.equal(normalizeTableMatch('pineapple', 'apple'), true);
+  assert.equal(normalizeTableMatch('prd', 'PRD'), true);
+  assert.equal(normalizeTableMatch('banana', 'zzz'), false);
 });
 
-test('多列任一命中即保留；大小写不敏感', () => {
-  assert.deepEqual(computeMatchedRows(ROWS, COLS, getText, 'PRD').map(r => r.id), ['a', 'c']);
-});
-
-test('capMatched：超限截断+标记', () => {
-  const many = Array.from({ length: 50 }, (_, i) => ({ id: String(i) }));
-  const { rows, capped } = capMatched(many, 10);
-  assert.equal(rows.length, 10);
-  assert.equal(capped, true);
-  assert.equal(capMatched(many.slice(0, 5), 10).capped, false);
-});
-
-test('firstHitCell：返回首个命中列；无命中 null；isSearching 口径', () => {
-  assert.deepEqual(firstHitCell(ROWS[1], COLS, getText, 'apple'), { col: 'name', text: 'apple' });
-  assert.equal(firstHitCell(ROWS[0], COLS, getText, 'zzz'), null);
-  assert.equal(isSearching('  '), false);
-  assert.equal(isSearching('an'), true);
+test('normalizeTableMatch：千分位与日期分隔符归一（复制「1,234」「2024/01/15」皆可命中）', () => {
+  assert.equal(normalizeTableMatch('总计 1,234 条', '1234'), true);
+  assert.equal(normalizeTableMatch('总计 1234 条', '1,234'), true);
+  assert.equal(normalizeTableMatch('2024-01-15 08:00', '2024/01/15'), true);
+  assert.equal(normalizeTableMatch('2024/01/15', '2024.01.15'), true);
 });
 
 test('autoRefreshController 生命周期（mock.timers）', async (t) => {

@@ -225,13 +225,12 @@ test('接线：聚簇吃 visibleEntries，行渲染走 revealListRows(visibleEnt
     /clusterEntriesByGroup\(visibleEntries\)/,
     '聚簇没有吃「排序+筛选」后的可见行集',
   );
-  // 2026-11-20 W16：渲染入口从 visibleEntries 直接 map 改为 revealListRows 派生行集——
-  // reveal 截断/组折叠是屏幕分页不是数据筛选，派生链必须是
-  // sortedEntries → visibleEntries → revealPlan（导出继续吃未截断的 visibleEntries）。
+  // 2026-12-07 统一真分页：全量可见行经 revealListRows（传 visibleEntries.length）组装组头/折叠态
+  // 后交给 ConsoleTable 真分页（导出继续吃未截断的 visibleEntries）。
   assert.match(
     page,
-    /revealListRows\(visibleEntries, groupClusters, listReveal, collapsedGroups\)/,
-    '行渲染入口没有从 visibleEntries 派生 reveal 行集（reveal 与数据筛选脱钩/混同）',
+    /revealListRows\(visibleEntries, groupClusters, visibleEntries\.length, collapsedGroups\)/,
+    '行渲染入口没有从 visibleEntries 派生分组行集（与数据筛选脱钩/混同）',
   );
 });
 
@@ -279,7 +278,7 @@ test('组头整组对比：走左栏右键菜单同一条 setGroupDiffGroup 链�
     /disabled=\{namespaces\.length < 2\}/,
     '整组对比钮没有对齐右键菜单的「命名空间不足 2 个禁用」',
   );
-  assert.match(page, /整组对比…/, '组头缺「整组对比…」钮（文案对齐右键菜单 label）');
+  assert.match(page, />\s*整组对比\s*<\/button>/, '组头缺「整组对比」完整按钮（无尾随省略号截断）');
 });
 
 test('组头两钮等高（2026-11-22 波15 W-B3）：折叠钮 8px 8px，组头 row-diff stretch + 同垂直 padding', () => {
@@ -314,32 +313,26 @@ test('导出行集不变：组头行不进 CSV，reveal 截断也不进（entrie
   assert.doesNotMatch(exportSlice, /revealPlan/, '导出链路混进了 reveal 截断行集（诚实导出被破坏）');
 });
 
-// ── ②b 主列表 reveal 接线（2026-11-20 W16，对齐 xns XNS_REVEAL_STEP 范式） ──
-test('reveal 接线：步长 50 + 显示更多按钮（剩余计数=hiddenCount）+ 视图定义参数变化重置', () => {
-  assert.match(page, /LIST_REVEAL_STEP = 50;/, '主列表 reveal 步长不是 50（对齐任务裁决）');
+// ── ②b 主列表真分页接线（2026-12-07 统一 ConsoleTable 真分页，替换旧 LIST_REVEAL_STEP + ShowMoreRow）──
+test('主列表真分页接线：默认 50/页 + 页长可选 + 视图定义参数变化回第 1 页', () => {
+  assert.match(page, /const \[listPage, setListPage\] = useState\(1\);/, '主列表缺页码状态');
+  assert.match(page, /const \[listPageSize, setListPageSize\] = useState\(50\);/, '主列表默认页长不是 50');
   assert.match(
     page,
-    /显示更多（还有 \$\{revealPlan\.hiddenCount\} 条）/,
-    '缺「显示更多」按钮，或剩余计数不是 hiddenCount（折叠行混入会骗人）',
+    /tableId="config\|list"[\s\S]{0,1800}?pagination=\{\{[\s\S]{0,200}?page: listPage,[\s\S]{0,80}?pageSize: listPageSize,[\s\S]{0,80}?pageSizeOptions: \[20, 50, 100, 200\],[\s\S]{0,80}?showSizeChanger: true,[\s\S]{0,80}?visibility: 'always',/,
+    '主列表未接入统一 ConsoleTable 真分页（50/页 + 切页长 + always）',
   );
-  assert.match(
-    page,
-    /setListReveal\(\(current\) => current \+ LIST_REVEAL_STEP\)/,
-    '「显示更多」没有按步长递增',
-  );
-  // 视图定义参数（ns/分组/关键字防抖/左栏分组筛选/排序）任一变化回初始额度——
-  // 对齐 xns「换关键字重置」防残留语义；折叠不重置（渲染态不是数据态）。
-  const resetAt = page.indexOf('setListReveal(LIST_REVEAL_STEP);');
-  assert.ok(resetAt > 0, '缺 reveal 重置 effect');
-  const resetSlice = page.slice(resetAt, resetAt + 260);
+  // 视图定义参数（ns/分组/关键字防抖/分组筛选/前缀筛选/排序）任一变化回第 1 页；折叠不重置。
+  const resetAt = page.indexOf('setListPage(1);');
+  assert.ok(resetAt > 0, '缺主列表页码重置 effect');
+  const resetSlice = page.slice(resetAt, resetAt + 280);
   const depMatch = /\}, \[([^\]]+)\]\);/.exec(resetSlice);
-  assert.ok(depMatch, 'reveal 重置 effect 缺依赖数组');
+  assert.ok(depMatch, '页码重置 effect 缺依赖数组');
   assert.equal(
     depMatch[1],
-    'activeNamespaceId, activeGroup, debouncedKeyword, groupFilter, listSort',
-    'reveal 重置依赖不是五个视图定义参数（折叠 collapsedGroups 不得混入）',
+    'activeNamespaceId, activeGroup, debouncedKeyword, groupFilter, groupPrefixFilter, listSort',
+    '页码重置依赖不是六个视图定义参数（折叠 collapsedGroups 不得混入）',
   );
-  // 渲染循环吃 reveal 行集：入口 revealPlan.rows + 组头索引 headOfRow
   assert.match(page, /revealPlan\.headOfRow\.get\(entry\) \?\? null/, '组头索引没有取自 revealPlan（折叠组携带行断了）');
   assert.doesNotMatch(page, /groupHeadOfRow/, '旧 groupHeadOfRow memo 已被 revealPlan.headOfRow 取代，不得残留');
 });

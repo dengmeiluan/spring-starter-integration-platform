@@ -17,7 +17,6 @@
 import {
   CONNECTION_MOCK,
   CONNECTION_SUGGEST_FACETS,
-  RESOURCE_SEARCH_MOCK,
   RESOURCE_OPTIONS_MOCK,
   RESOURCE_CATALOG_STATS_MOCK,
   RESOURCE_SOURCES_MOCK,
@@ -28,6 +27,16 @@ import {
   SAVED_VIEWS_MOCK,
   resourceDetailMock,
   tableMetadataMock,
+  tableSchemaDiffMock,
+  resourcePanelsMock,
+  resourceDefinitionMock,
+  connectionInstancesMock,
+  connectionRelatedResourcesMock,
+  connectionRelatedConfigsMock,
+  searchResourcesMock,
+  cloudResourceDetailMock,
+  redisKeyProbeMock,
+  configReferencingResourcesMock,
   CONFIG_NAMESPACES_MOCK,
   configEntriesMock,
   configContentMock,
@@ -36,6 +45,9 @@ import {
   MCP_OVERVIEW_MOCK,
   MCP_KEYS_MOCK,
   MCP_CALLS_MOCK,
+  securityAuditPageMock,
+  securityAuditSummaryMock,
+  securityAuditCsvMock,
 } from './design-mock-data.mjs';
 
 /** ISO 时间串（秒精度、无时区后缀），相对当前时刻——避免写死日期随时间劣化。 */
@@ -47,25 +59,33 @@ const minutesFromNow = (m) => {
 };
 
 /** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
-function resolveApi(pathname, search) {
+function resolveApi(pathname, search, method = 'GET', body = null) {
   if (pathname === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
+  if (pathname.endsWith('/infrastructure/events/stream')) {
+    return {
+      __sse: `event: snapshot\ndata: ${JSON.stringify({
+        demo: true,
+        timestampEpochMs: Date.now(),
+        connections: { available: true },
+        resources: { scanRunning: false, catalogStatsCached: true },
+      })}\n\n`,
+    };
+  }
   if (pathname.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
-  // 2026-11-17 五工作台重做：密钥台账与调用留档两条读接口。
-  // 少了它们，演示站上「密钥」与「调用审计」两个工作台会只剩「未加载」——
-  // 而这两个 tab 恰好是本轮新增的全部交互面（签发/轮换/撤销/展开排障包）。
   if (pathname.endsWith('/infrastructure/mcp/keys/calls')) return MCP_CALLS_MOCK;
   if (pathname.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
+  if (pathname.endsWith('/infrastructure/audit/events')) return securityAuditPageMock(search);
+  if (pathname.endsWith('/infrastructure/audit/summary')) return securityAuditSummaryMock();
+  if (pathname.endsWith('/infrastructure/audit/export.csv')) return securityAuditCsvMock(search);
   if (pathname.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
   if (pathname.endsWith('/infrastructure/config-center/configs')) {
     const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
     return { records, total: records.length };
   }
-  // 2026-11-20：分组索引（GroupIndex VO 形状，见 api/configCenter.ts 的 ConfigGroupRef）。
-  // 此前这条路由**不存在**——演示站上配置中心的 xns 跨命名空间面板与 ⌘K 跳转面板
-  // 必落「索引读取失败」，两个 group 检索入口在演示里等于不存在（页面按可选降级
-  // 处理，不会红，只会让人以为「跨命名空间检索是坏的」）。聚合逻辑在
-  // design-mock-data.mjs 的 configGroupsMock（与设计预览同源，测试可 import 对账）。
   if (pathname.endsWith('/infrastructure/config-center/groups')) return configGroupsMock();
+  if (pathname.endsWith('/infrastructure/config-center/referencing-resources')) {
+    return configReferencingResourcesMock(search.get('dataId'));
+  }
   if (pathname.endsWith('/infrastructure/config-center/diff')) {
     return configDiffMock(
       search.get('leftNamespaceId') || 'ns-qa-0001',
@@ -81,13 +101,6 @@ function resolveApi(pathname, search) {
       search.get('dataId') || 'quote-trade-service.properties',
     );
   }
-  // 凭据揭示 / 复制（2026-11-15 补）：
-  // 此前这两条路由**完全不存在**，于是演示站上「复制客户端配置」按钮虽然
-  // 可见、可点，**点下去直接落空**（resolveApi 返回 null → 404 → 走失败分支）。
-  // 这比按钮禁用更糟：用户会以为平台坏了。
-  // 这里返回一份**合成凭据**（形状严格对齐 InfrastructureSecretVO {value, expiresAt}），
-  // 让本平台最核心的能力在演示站上真的能走完一次。内容刻意写明「合成数据」，
-  // 避免任何被误当真实凭据的可能。
   const secretMatch = pathname.match(
     /\/infrastructure\/(connections|platform-links)\/([^/]+)\/secret\/(reveal|copy)$/,
   );
@@ -106,22 +119,113 @@ function resolveApi(pathname, search) {
         + 'spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver\n';
     return { value, expiresAt: minutesFromNow(15) };
   }
+  if (pathname.endsWith('/infrastructure/connections/instances')) {
+    return connectionInstancesMock(search);
+  }
   if (pathname.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (pathname.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
+  if (/\/infrastructure\/connections\/[^/]+\/verification-history$/.test(pathname)) {
+    return {
+      available: true,
+      records: [
+        {
+          verifiedAt: minutesFromNow(-15),
+          connectivityStatus: 'REACHABLE',
+          permissionProofStatus: 'PROVEN_READ_ONLY',
+          latencyMs: 12,
+          reasonCode: null,
+          reasonText: '演示只读探活成功',
+        },
+      ],
+    };
+  }
+  const redisProbe = pathname.match(/\/infrastructure\/connections\/([^/]+)\/redis-key\/probe$/);
+  if (redisProbe) {
+    return redisKeyProbeMock(decodeURIComponent(redisProbe[1]), body?.key);
+  }
+  const relatedRes = pathname.match(/\/infrastructure\/connections\/([^/]+)\/related-resources$/);
+  if (relatedRes) {
+    return connectionRelatedResourcesMock(decodeURIComponent(relatedRes[1]), Number(search.get('limit') || 200));
+  }
+  const relatedCfg = pathname.match(/\/infrastructure\/connections\/([^/]+)\/related-configs$/);
+  if (relatedCfg) {
+    return connectionRelatedConfigsMock(decodeURIComponent(relatedCfg[1])) ?? [];
+  }
   if (pathname.endsWith('/infrastructure/connections')) return CONNECTION_MOCK;
+  if (pathname.endsWith('/infrastructure/cloud/resource-detail')) {
+    return cloudResourceDetailMock(search);
+  }
   if (pathname.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
-  if (pathname.endsWith('/infrastructure/resource-locator/search')) return RESOURCE_SEARCH_MOCK;
+  if (pathname.endsWith('/infrastructure/resource-locator/search')) return searchResourcesMock(body);
   if (pathname.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
   if (pathname.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
   if (pathname.endsWith('/infrastructure/resource-locator/suggest')) return [];
+  if (pathname.endsWith('/infrastructure/resource-locator/verify')) {
+    return {
+      resourceKey: body?.resourceKey || 'res-001',
+      status: 'SUCCESS',
+      successCount: 2,
+      failedCount: 0,
+      timeoutCount: 0,
+      errorCode: null,
+      verifiedAt: new Date().toISOString(),
+    };
+  }
+  if (pathname.endsWith('/infrastructure/resource-locator/console-link')) {
+    return { url: 'https://console.example.com/demo-readonly', label: '演示控制台（只读）' };
+  }
+  const schemaDiff = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/table-schema-diff$/);
+  if (schemaDiff) {
+    return tableSchemaDiffMock(decodeURIComponent(schemaDiff[1]), search);
+  }
   const meta = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/table-metadata$/);
-  if (meta) return tableMetadataMock(decodeURIComponent(meta[1]));
+  if (meta) {
+    return tableMetadataMock(
+      decodeURIComponent(meta[1]),
+      search.get('structureVariantId') || undefined,
+      search.get('environment') || undefined,
+    );
+  }
+  const panelsMatch = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/(?:detail-)?panels$/);
+  if (panelsMatch) {
+    return resourcePanelsMock(
+      decodeURIComponent(panelsMatch[1]),
+      search.get('environment') || undefined,
+    );
+  }
+  const topicCfg = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/topic-config$/);
+  if (topicCfg) return resourceDefinitionMock(decodeURIComponent(topicCfg[1]), 'TOPIC_CONFIG');
+  const idxMap = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/index-mapping$/);
+  if (idxMap) return resourceDefinitionMock(decodeURIComponent(idxMap[1]), 'INDEX_MAPPING');
+  const cgDetail = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)\/consumer-group-detail$/);
+  if (cgDetail) return resourceDefinitionMock(decodeURIComponent(cgDetail[1]), 'CONSUMER_GROUP_DETAIL');
+  if (/\/infrastructure\/resource-locator\/[^/]+\/note$/.test(pathname) && method === 'PUT') {
+    return { ok: true };
+  }
+  if (/\/infrastructure\/resource-locator\/[^/]+\/cloud-detail$/.test(pathname)) {
+    return cloudResourceDetailMock(search);
+  }
   const detail = pathname.match(/\/infrastructure\/resource-locator\/([^/]+)$/);
   if (detail) return resourceDetailMock(decodeURIComponent(detail[1]));
   if (pathname.endsWith('/infrastructure/platform-links')) return PLATFORM_LINK_MOCK;
   if (pathname.endsWith('/infrastructure/recents')) return RECENTS_MOCK;
   if (pathname.endsWith('/infrastructure/saved-views')) return SAVED_VIEWS_MOCK;
   if (pathname.endsWith('/infrastructure/search')) return UNIFIED_SEARCH_MOCK;
+  return null;
+}
+
+function parseJsonBody(rawBody) {
+  if (!rawBody) return null;
+  if (typeof rawBody === 'string') {
+    try {
+      return JSON.parse(rawBody);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof rawBody === 'object' && !(rawBody instanceof FormData)) {
+    return rawBody;
+  }
   return null;
 }
 
@@ -132,39 +236,37 @@ export function installDemoBackend() {
   // 第一版只替换了 window.fetch，结果六页里有三页停在骨架屏——
   // 因为它们的请求直接从 XHR 出网，落到静态服务器的 404 上。
   // 实测数据：真实 API 请求漏出 18 次，六页只渲染出 3 页。
-  const respond = (rawUrl) => {
+  const respond = (rawUrl, method = 'GET', rawBody = null) => {
     const url = new URL(rawUrl, window.location.origin);
     /*
-     * 2026-12-02：控制台的 axios baseURL 是部署上下文 `/quotehub/infra` + `/api`，
-     * 实际请求是 `/quotehub/infra/api/infrastructure/…`；这里此前只认
-     * `/quotehub/api/…`，于是接在真实上下文下时所有请求落空 —— 权限引导 404，
-     * 平台链接/来源/MCP 三页停在「权限加载失败」，另三页因不依赖权限集看起来正常。
-     * 统一按「上下文前缀 + /api/」归一后再交给 resolveApi。
+     * 2026-12-08：补全 '/api/' 前缀，避免 SSE `/api/infrastructure/events/stream`
+     * 及所有直连 `/api/...` 路径在演示站 404 漏出。
      */
-    const prefixes = ['/quotehub/infra/api/', '/quotehub/api/'];
+    const prefixes = ['/quotehub/infra/api/', '/quotehub/api/', '/api/'];
     const prefix = prefixes.find((candidate) => url.pathname.startsWith(candidate));
     if (!prefix) return undefined;
     const canonical = `/quotehub/api/${url.pathname.slice(prefix.length)}`;
-    const body = resolveApi(canonical, url.searchParams);
+    const body = resolveApi(canonical, url.searchParams, String(method || 'GET').toUpperCase(), parseJsonBody(rawBody));
     if (body === null) return undefined;
-    // ⚠ 必须包一层 `{ code: 200, data }`（2026-11-14 实测踩到）：
-    // 控制台的 axios 响应拦截器按后端统一信封解包，直接返回裸对象时
-    // `response.data.data` 是 undefined，于是每页都显示「数据未加载」。
-    // 实测对照：官方预览服务器（npm run preview）同一页面 2156 字符，
-    // 未包信封的 demo 站只有 319 字符——**请求全被拦住了，数据也到了，
-    // 只是前端解包拿不到**。
-    return JSON.stringify({ code: 200, data: body });
+    if (body && typeof body === 'object' && typeof body.__csv === 'string') {
+      return { payload: body.__csv, contentType: 'text/csv; charset=utf-8' };
+    }
+    if (body && typeof body === 'object' && typeof body.__sse === 'string') {
+      return { payload: body.__sse, contentType: 'text/event-stream; charset=utf-8' };
+    }
+    return { payload: JSON.stringify({ code: 200, data: body }), contentType: 'application/json; charset=utf-8' };
   };
 
   // ── 1) fetch ────────────────────────────────────────────────────────────
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const raw = typeof input === 'string' ? input : input.url;
-    const intercepted = respond(raw);
+    const method = init?.method || (typeof input !== 'string' ? input.method : 'GET');
+    const intercepted = respond(raw, method, init?.body);
     if (intercepted !== undefined) {
-      return new Response(intercepted, {
+      return new Response(intercepted.payload, {
         status: 200,
-        headers: { 'content-type': 'application/json; charset=utf-8' },
+        headers: { 'content-type': intercepted.contentType },
       });
     }
     return originalFetch(input, init);
@@ -174,19 +276,18 @@ export function installDemoBackend() {
   const OriginalXhr = window.XMLHttpRequest;
   class DemoXhr extends OriginalXhr {
     open(method, url, ...rest) {
+      this.__demoMethod = method;
       this.__demoUrl = url;
-      this.__demoIntercepted = respond(url);
+      this.__demoIntercepted = undefined;
       return super.open(method, url, ...rest);
     }
 
     send(body) {
-      if (this.__demoIntercepted !== undefined) {
-        // ⚠ axios 的 xhr adapter 靠 `onreadystatechange` 推进状态机，不是 `load` 事件。
-        // 第一版只派发 load/loadend，axios 永远等不到 readyState=4 → 请求悬着 →
-        // 页面停在「会话或权限状态不可用」。必须同时设置 readyState 并触发
-        // onreadystatechange（4 = DONE），再补 load/loadend 给非 axios 的调用方。
+      const intercepted = respond(this.__demoUrl, this.__demoMethod, body);
+      this.__demoIntercepted = intercepted;
+      if (intercepted !== undefined) {
         Promise.resolve().then(() => {
-          const payload = this.__demoIntercepted;
+          const payload = intercepted.payload;
           const define = (key, value) =>
             Object.defineProperty(this, key, { value, configurable: true });
           define('readyState', 4);
@@ -196,8 +297,6 @@ export function installDemoBackend() {
           define('response', payload);
           define('responseURL', this.__demoUrl);
 
-          // 顺序与真实 XHR 一致：readyState 变化 → 触发 onreadystatechange；
-          // 随后 load → loadend。
           this.dispatchEvent(new Event('readystatechange'));
           if (typeof this.onreadystatechange === 'function') this.onreadystatechange(new Event('readystatechange'));
           this.dispatchEvent(new ProgressEvent('load'));
@@ -212,7 +311,7 @@ export function installDemoBackend() {
 
     getResponseHeader(name) {
       if (this.__demoIntercepted !== undefined && String(name).toLowerCase() === 'content-type') {
-        return 'application/json; charset=utf-8';
+        return this.__demoIntercepted.contentType;
       }
       return super.getResponseHeader(name);
     }
@@ -223,7 +322,7 @@ export function installDemoBackend() {
     // 直接崩（连接页）或权限为空（session）。两处必须同时给。
     getAllResponseHeaders() {
       if (this.__demoIntercepted !== undefined) {
-        return 'content-type: application/json; charset=utf-8\r\n';
+        return `content-type: ${this.__demoIntercepted.contentType}\r\n`;
       }
       return super.getAllResponseHeaders();
     }

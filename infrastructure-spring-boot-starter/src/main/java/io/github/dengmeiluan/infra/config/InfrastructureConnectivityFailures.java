@@ -17,12 +17,12 @@ import java.sql.SQLException;
  * <p>判据双轨：SQLState {@code 08xxx}（连接异常族）/ {@code 57P01-03}（管理员关停/恢复中），
  * 以及驱动报文（PG JDBC 的 I/O error/EOF、连接拒绝、尝试失败）。只认字面量，不做网络探测。
  */
-final class InfrastructureConnectivityFailures {
+public final class InfrastructureConnectivityFailures {
 
     private InfrastructureConnectivityFailures() {
     }
 
-    static boolean isConnectivity(Throwable failure) {
+    public static boolean isConnectivity(Throwable failure) {
         Throwable cursor = failure;
         for (int depth = 0; cursor != null && depth < 12; depth++) {
             if (cursor instanceof SQLException) {
@@ -43,6 +43,8 @@ final class InfrastructureConnectivityFailures {
                         || message.contains("Connection refused")
                         || message.contains("EOFException")
                         || message.contains("The connection attempt failed")
+                        || message.contains("Connection is not available")
+                        || message.contains("Read timed out")
                         || message.contains("connection has been closed")
                         || message.contains("terminating connection due to administrator")
                         || message.contains("canceling statement due to statement timeout")

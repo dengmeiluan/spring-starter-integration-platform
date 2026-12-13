@@ -23,7 +23,7 @@ const resourceCss = stripComments(
   readFileSync(new URL('../src/styles/resource-locator.css', import.meta.url), 'utf8'),
 );
 const flatCss = stripComments(
-  readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8'),
 );
 
 function tabletBand() {

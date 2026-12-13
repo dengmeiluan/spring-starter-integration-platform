@@ -110,7 +110,7 @@ const READY = {
     || !!document.querySelector('.page-panel .ant-empty')`,
   'resource-locator': `document.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
-  'platform-links': `document.querySelectorAll('.platform-link-card').length > 0
+  'platform-links': `document.querySelectorAll('.platform-link-row').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,
   sources: `document.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0
     || !!document.querySelector('.page-panel .ant-empty')`,

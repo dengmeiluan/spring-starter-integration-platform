@@ -20,11 +20,11 @@ const css = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
-test('契约栏拖宽三要素：钳制 260~560 / 双击复位 380 / 记忆键 infra.sources.contractWidth.v1', () => {
+test('契约栏拖宽三要素：钳制 260~560 / 双击复位 440 / 记忆键 infra.sources.contractWidth.v1', () => {
   for (const anchor of [
     'constCONTRACT_RAIL_MIN_WIDTH=260;',
     'constCONTRACT_RAIL_MAX_WIDTH=560;',
-    'constCONTRACT_RAIL_DEFAULT_WIDTH=380;',
+    'constCONTRACT_RAIL_DEFAULT_WIDTH=440;',
   ]) {
     assert.ok(packed.includes(anchor), `缺少常量 ${anchor}（拖宽边界/默认值必须是有名常量，键盘与鼠标共用）`);
   }
@@ -78,16 +78,19 @@ test('契约栏手柄键盘可调宽（ARIA window-splitter 规范，与 ConfigC
   assert.match(packed, /\{wideLayout\?\(/, '手柄不在 wideLayout 门内');
 });
 
-test('目录分批：默认 12 条，「显示更多」按批展开', () => {
-  assert.ok(packed.includes('constDIRECTORY_BATCH_SIZE=12;'), '缺批次常量 12');
-  assert.match(packed, /ordered\.slice\(0,directoryLimit\)/, '目录渲染没走分批切片');
-  assert.match(packed, /ordered\.length>directoryLimit/, '缺「还有剩余」判定——有剩不报等于静默截断');
+test('来源目录与规则子表统一走 ConsoleTable 真分页，契约栏规则列不挤截（2026-12-07）', () => {
   assert.match(
     packed,
-    /setDirectoryLimit\(\(limit\)=>limit\+DIRECTORY_BATCH_SIZE\)/,
-    '「显示更多」不是按批展开（增量必须复用批次常量）',
+    /tableId="sources\|directory"[\s\S]{0,1200}?data=\{ordered\}pagination=\{\{pageSize:20,pageSizeOptions:\[20,50,100\],showSizeChanger:true,visibility:'always'\}\}/,
+    '来源目录必须全量传入 ordered 并接入 ConsoleTable 真分页（20/页 + 切页长 + always）',
   );
-  assert.ok(packed.includes('显示更多（还有'), '缺「显示更多（还有 N 个）」出口文案');
+  assert.ok(!packed.includes('DIRECTORY_BATCH_SIZE'), '旧分批常量 DIRECTORY_BATCH_SIZE 不应残留');
+  assert.ok(!packed.includes('<ShowMoreRow'), '来源目录已迁移 ConsoleTable 真分页，不应残留 ShowMoreRow');
+  assert.match(
+    packed,
+    /tableId="sources\|rules"[\s\S]{0,240}?fitToContainer[\s\S]{0,40}?scroll=\{\{x:356\}\}[\s\S]{0,240}?pagination=\{\{pageSize:10,visibility:'overflow'\}\}/,
+    '规则子表必须配置 fitToContainer、scroll.x=356 与溢出分页（10/页）',
+  );
 });
 
 test('折行开关默认不折（yml 层级靠缩进表达），状态记忆', () => {
@@ -230,11 +233,11 @@ test('截断 title 三处补全：来源名（内容错位修复）/ 契约栏�
     /className="sources-rule-value" title=\{valueText\}>\{valueText\}/,
     '规则值 title 没与行内同源',
   );
-  // ④ 命中字段 dd：title 给 join 全串（dd 有 ellipsis，目录行同款口径）
+  // ④ 命中字段：KeyValueList 项标 mono: true 且内层 span 的 title 给 join 全串
   assert.match(
     page,
-    /className="is-mono"\s*title=\{selected\.keywordFields\.length \? selected\.keywordFields\.join\(', '\) : undefined\}/,
-    '命中字段 dd 缺 title 全值',
+    /key: 'fields',[\s\S]{0,160}?label: '命中字段',[\s\S]{0,80}?mono: true,[\s\S]{0,120}?title=\{selected\.keywordFields\.length \? selected\.keywordFields\.join\(', '\) : undefined\}/,
+    '命中字段项缺 mono 或 title 全值',
   );
 });
 
@@ -251,12 +254,12 @@ test('契约/草稿 yml 着色：分词器唯一（CodeBlock 复用 classifyConf
   // 两处（契约 + 草稿）同一组件；错误态仍给纯文案（提示语不是配置）
   assert.match(page, /plain=\{!!draftError\}/, '草稿错误态没有走纯文本分支');
   // 样式侧：三段 token 收编到共享类（infra-ddl-token-key/punct/val），值主色/键中性
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
-  assert.match(css, /\.infra-ddl-token-key \{ color: var\(--qh-text-secondary\); \}/, '键不是中性灰');
-  assert.match(css, /\.infra-ddl-token-punct \{ color: var\(--qh-text-tertiary\); \}/, '分隔符不是最弱档');
-  assert.match(css, /\.infra-ddl-token-val \{ color: var\(--qh-primary\); \}/, '值不是主色');
-  assert.match(css, /\.console-code-line\.is-comment \{ color: var\(--qh-text-tertiary\); \}/, '注释没有弱化');
-  assert.match(css, /\.console-code-line \{ display: block; \}/, '行 span 不承担换行职责会丢行结构');
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
+  assert.match(css, /\.infra-ddl-token-key \{\s*color: var\(--(?:qh|infra)-text-secondary\);\s*\}/, '键不是中性灰');
+  assert.match(css, /\.infra-ddl-token-punct \{\s*color: var\(--(?:qh|infra)-text-tertiary\);\s*\}/, '分隔符不是最弱档');
+  assert.match(css, /\.infra-ddl-token-val \{\s*color: var\(--(?:qh|infra)-primary\);\s*\}/, '值不是主色');
+  assert.match(css, /\.console-code-line\.is-comment \{\s*color: var\(--(?:qh|infra)-text-tertiary\);\s*\}/, '注释没有弱化');
+  assert.match(css, /\.console-code-line \{\s*display: block;\s*\}/, '行 span 不承担换行职责会丢行结构');
 });
 
 test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary，无 JS 状态）', () => {
@@ -393,7 +396,7 @@ test('W-F11 样式侧：扫描概况列存在 + 格样式存在（2026-12-01 收
   // 2026-12-01：目录由自绘 grid（表头/行两处同模板）迁到统一表格引擎——
   // 「扫描概况列与表头同轨」这件事由引擎的列定义承担（一条 columns 声明，天然同轨），
   // 不再需要 CSS 双轨字面量对账。守卫改为：列定义在场 + 格样式在场 + 页面消费三个类。
-  assert.match(page, /key: 'scan', title: '扫描概况', width: \d+/, '扫描概况列未在引擎列定义里');
+  assert.match(page, /key: 'scan',[\s\S]{0,80}?title: '扫描概况',[\s\S]{0,40}?width: \d+/, '扫描概况列未在引擎列定义里');
   assert.match(css, /\.sources-row-scan \{/, '缺扫描概况格样式');
   assert.match(css, /\.sources-scan-retry \{ color: var\(--qh-warning\); \}/, '重试段未用琥珀告警族（与常规读数区分）');
   // 波15 W-B1：字号档与同排姊妹格对齐（mode/count 均 group=12px，原 tag=11px 行内低一档非对称）
@@ -415,7 +418,7 @@ test('W-F11 样式侧：扫描概况列存在 + 格样式存在（2026-12-01 收
 test('目录快速筛选：可见入口、只缩目录、空态可清除（2026-12-02）', () => {
   // 此前目录只有 Ctrl+F 这个不可发现入口；数据一多就没有可用的定位手段。
   // 契约：入口可见、口径归一、读数带不被筛选污染、无命中有清除出口。
-  assert.match(packed, /<InlineSearch[\s\S]{0,220}?ariaLabel="筛选来源目录"/, '目录没有可见的快速筛选入口');
+  assert.match(packed, /<SearchInput[\s\S]{0,220}?ariaLabel="筛选来源目录"/, '目录没有可见的快速筛选入口');
   assert.match(packed, /normalizedSourceQuery/, '筛选取值未归一（大小写/首尾空白会分叉）');
   assert.match(packed, /allOrdered\.filter/, '筛选没有基于全量排序集（必须只缩目录，不改数据源）');
   // 读数带是「全量登记」口径：筛选后 `已登记来源` 不得跟着缩水。

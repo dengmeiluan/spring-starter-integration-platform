@@ -334,25 +334,99 @@ export function normalizeShardPatternCounts(
   }));
 }
 
-/** 扫描计数对账行（catalog-stats 附；delta 非零标红是本观测的存在意义）。 */
+/** 扫描计数对账归因四态（与后端 InfrastructureCatalogStatsVO.SourceReconcile 同源）。 */
+export type SourceReconcileStatus = 'MATCHED' | 'PARTIAL_CAPPED' | 'GRACE_RETAINED' | 'DRIFT';
+
+/** 对账明细抽屉顶部状态分段筛选值。 */
+export type SourceReconcileFilterTab = 'ALL_DIFF' | SourceReconcileStatus | 'ALL';
+
+/** 扫描计数对账行（catalog-stats 附；仅 DRIFT 属于真异常，PARTIAL_CAPPED/GRACE_RETAINED 属预期保留）。 */
 export interface SourceReconcileView {
   sourceKey: string;
+  /** 人类可读来源名（后端 sourceLabel 优先；旧后端缺席时拼 providerType · environment 或退回短 key）。 */
+  sourceLabel: string;
   /** sourceKey 的 12 位短形式（人读锚点；完整 key 进 title）。 */
   shortKey: string;
   providerType: string;
   environment: string;
   scannedCount: number;
   catalogActiveCount: number;
-  /** 差值 = 扫描计数 - 目录活跃计数（非零即不一致）。 */
+  /** 宽限期待下线观察行数（consecutive_missing_count > 0）。 */
+  graceRetainedCount: number;
+  /** 最近一轮扫描状态（SUCCESS / PARTIAL / FAILED 等；旧后端缺席为 null）。 */
+  scanStatus: string | null;
+  /** 扫描错误码（如 SOURCE_PARTIAL；无错误为 null）。 */
+  errorCode: string | null;
+  /** 归因四态：MATCHED / PARTIAL_CAPPED / GRACE_RETAINED / DRIFT。 */
+  reconcileStatus: SourceReconcileStatus;
+  /** 差值 = 扫描计数 - 目录活跃计数（非零即存在计数差异）。 */
   delta: number;
-  /** delta 非零（渲染层标红 + 差异方向文案的判据）。 */
+  /** delta 非零（是否真异常请以 reconcileStatus === 'DRIFT' 为准）。 */
   inconsistent: boolean;
+}
+
+export interface SourceReconcileSummary {
+  total: number;
+  driftCount: number;
+  partialCount: number;
+  graceCount: number;
+  matchedCount: number;
+  /** 所有 delta !== 0 的来源总数（drift + partial + grace）。 */
+  diffCount: number;
+}
+
+const RECONCILE_STATUS_RANK: Record<SourceReconcileStatus, number> = {
+  DRIFT: 0,
+  PARTIAL_CAPPED: 1,
+  GRACE_RETAINED: 2,
+  MATCHED: 3,
+};
+
+function resolveReconcileStatus(
+  rawStatus: string | null | undefined,
+  delta: number,
+  scanStatus: string | null,
+  scannedCount: number,
+  catalogActiveCount: number,
+  graceRetainedCount: number,
+): SourceReconcileStatus {
+  const upper = (rawStatus ?? '').trim().toUpperCase();
+  if (
+    upper === 'MATCHED'
+    || upper === 'PARTIAL_CAPPED'
+    || upper === 'GRACE_RETAINED'
+    || upper === 'DRIFT'
+  ) {
+    return upper;
+  }
+  if (delta === 0) return 'MATCHED';
+  if ((scanStatus ?? '').toUpperCase() === 'PARTIAL') return 'PARTIAL_CAPPED';
+  if (
+    delta < 0
+    && (scanStatus ?? '').toUpperCase() === 'SUCCESS'
+    && catalogActiveCount - graceRetainedCount === scannedCount
+  ) {
+    return 'GRACE_RETAINED';
+  }
+  return 'DRIFT';
+}
+
+function fallbackReconcileLabel(
+  rawLabel: string | null | undefined,
+  providerType: string,
+  environment: string,
+  shortKey: string,
+): string {
+  const trimmed = (rawLabel ?? '').trim();
+  if (trimmed) return trimmed;
+  const parts = [providerType, environment].filter((part) => part && part !== '-');
+  return parts.length ? parts.join(' · ') : shortKey;
 }
 
 /**
  * sourceReconcile 归一：缺席（undefined/null）→ null（诚实降级）；负计数/空 key
- * 行剔除。inconsistent=delta≠0——正数=扫描见过但目录已清（stale 失活滞后），
- * 负数=目录里有扫描从未上报的行（多源收养/手工写入），两方向都是「要人看一眼」。
+ * 行剔除。兼顾新后端四态归因（MATCHED / PARTIAL_CAPPED / GRACE_RETAINED / DRIFT）
+ * 与旧后端三元组兜底；排序按真异常 DRIFT 最前 → 限流保留 → 宽限观察 → 一致。
  */
 export function normalizeSourceReconcile(
   raw: CatalogStats['sourceReconcile'],
@@ -365,25 +439,116 @@ export function normalizeSourceReconcile(
     const scannedCount = Number(row?.scannedCount) || 0;
     const catalogActiveCount = Number(row?.catalogActiveCount) || 0;
     if (scannedCount < 0 || catalogActiveCount < 0) continue;
+    const parsedGrace = Number(row?.graceRetainedCount);
+    const graceRetainedCount = Number.isFinite(parsedGrace) && parsedGrace > 0 ? parsedGrace : 0;
     // delta 后端已算；旧后端/异常形态缺失时用三元组前两元就地重算（口径同服务层）
     const parsedDelta = Number(row?.delta);
     const delta = Number.isFinite(parsedDelta)
       ? parsedDelta
       : scannedCount - catalogActiveCount;
-    rows.push({
-      sourceKey,
-      shortKey: sourceKey.slice(0, 12),
-      providerType: (row?.providerType ?? '').trim() || '-',
-      environment: (row?.environment ?? '').trim() || '-',
+    const scanStatus = (row?.scanStatus ?? '').trim() || null;
+    const errorCode = (row?.errorCode ?? '').trim() || null;
+    const providerType = (row?.providerType ?? '').trim() || '-';
+    const environment = (row?.environment ?? '').trim() || '-';
+    const shortKey = sourceKey.slice(0, 12);
+    const reconcileStatus = resolveReconcileStatus(
+      row?.reconcileStatus,
+      delta,
+      scanStatus,
       scannedCount,
       catalogActiveCount,
+      graceRetainedCount,
+    );
+    rows.push({
+      sourceKey,
+      sourceLabel: fallbackReconcileLabel(row?.sourceLabel, providerType, environment, shortKey),
+      shortKey,
+      providerType,
+      environment,
+      scannedCount,
+      catalogActiveCount,
+      graceRetainedCount,
+      scanStatus,
+      errorCode,
+      reconcileStatus,
       delta,
       inconsistent: delta !== 0,
     });
   }
-  // 不一致的排前（这是对账要抓的信号），一致行按 key 稳定缀尾
-  return rows.sort((left, right) => Number(right.inconsistent) - Number(left.inconsistent)
-    || left.sourceKey.localeCompare(right.sourceKey));
+  return rows.sort((left, right) => (
+    RECONCILE_STATUS_RANK[left.reconcileStatus] - RECONCILE_STATUS_RANK[right.reconcileStatus]
+    || Math.abs(right.delta) - Math.abs(left.delta)
+    || left.sourceKey.localeCompare(right.sourceKey)
+  ));
+}
+
+/** 汇总对账四态计数，驱动顶部观测条精准分色与抽屉分段计数。 */
+export function summarizeSourceReconcile(
+  rows: readonly SourceReconcileView[] | null | undefined,
+): SourceReconcileSummary {
+  let driftCount = 0;
+  let partialCount = 0;
+  let graceCount = 0;
+  let matchedCount = 0;
+  for (const row of rows ?? []) {
+    if (row.reconcileStatus === 'DRIFT') driftCount += 1;
+    else if (row.reconcileStatus === 'PARTIAL_CAPPED') partialCount += 1;
+    else if (row.reconcileStatus === 'GRACE_RETAINED') graceCount += 1;
+    else matchedCount += 1;
+  }
+  const diffCount = driftCount + partialCount + graceCount;
+  return {
+    total: diffCount + matchedCount,
+    driftCount,
+    partialCount,
+    graceCount,
+    matchedCount,
+    diffCount,
+  };
+}
+
+/** 按对账抽屉顶部状态分段筛选行集。 */
+export function filterSourceReconcileRows(
+  rows: readonly SourceReconcileView[],
+  tab: SourceReconcileFilterTab,
+): SourceReconcileView[] {
+  if (tab === 'ALL') return [...rows];
+  if (tab === 'ALL_DIFF') return rows.filter((row) => row.reconcileStatus !== 'MATCHED');
+  return rows.filter((row) => row.reconcileStatus === tab);
+}
+
+/** 对账四态中文标签、语义色与解释文案单源。 */
+export function reconcileStatusPresentation(status: SourceReconcileStatus): {
+  label: string;
+  tone: 'error' | 'info' | 'neutral' | 'success';
+  hint: string;
+} {
+  switch (status) {
+    case 'DRIFT':
+      return {
+        label: '异常差异',
+        tone: 'error',
+        hint: '扫描计数与目录活跃计数存在未解释差异，需排查扫描失败或目录残留',
+      };
+    case 'PARTIAL_CAPPED':
+      return {
+        label: '限流保留',
+        tone: 'info',
+        hint: '超大来源限流或部分扫描，目录按设计保留历史存量，属预期行为',
+      };
+    case 'GRACE_RETAINED':
+      return {
+        label: '宽限观察',
+        tone: 'neutral',
+        hint: '差值完全由宽限期待下线观察行（consecutive_missing_count > 0）解释，属预期行为',
+      };
+    default:
+      return {
+        label: '一致',
+        tone: 'success',
+        hint: '最近一轮扫描计数与目录活跃数完全一致',
+      };
+  }
 }
 
 /** provider 维计数行（catalog-stats 扩维；FacetCount 直转 + 同名合并）。 */

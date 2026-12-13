@@ -34,7 +34,7 @@ const HANDWRITTEN_SEARCH = /<Input\b[\s\S]{0,400}?placeholder=(?:"[^"]*(?:搜索
  * 共用件豁免：它们本身就是「单源」的实现点或职责不同的自定义检索面。
  */
 const SHARED_INPUT_HOSTS = new Set([
-  'components/InlineSearch.tsx',
+  'components/SearchInput.tsx',
   'components/table/ConsoleTable.tsx', // 表格引擎的表内查找条
   'components/TableSearchBar.tsx', // 结果内查找条
   'components/CommandPalette.tsx', // 全局命令面板：自定义键盘语义，不是局部过滤
@@ -43,7 +43,7 @@ const SHARED_INPUT_HOSTS = new Set([
 test('内联检索框单源：产品代码不许手写 <Input.Search（含两段式过滤）', () => {
   const offenders: string[] = [];
   for (const rel of listSources()) {
-    if (rel === 'components/InlineSearch.tsx') {
+    if (rel === 'components/SearchInput.tsx') {
       continue;
     }
     const src = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
@@ -53,7 +53,7 @@ test('内联检索框单源：产品代码不许手写 <Input.Search（含两段
   }
   assert.deepEqual(
     offenders, [],
-    `手写 <Input.Search> 回潮（改用 components/InlineSearch，回车提交传 onPressEnter）：${offenders.join(', ')}`,
+    `手写 <Input.Search> 回潮（改用 components/SearchInput，回车提交传 onPressEnter）：${offenders.join(', ')}`,
   );
 });
 
@@ -70,14 +70,15 @@ test('同一职责的第二形态也归单源：<Input> + 搜索语义 placehold
   }
   assert.deepEqual(
     offenders, [],
-    `手写搜索输入框回潮（改用 components/InlineSearch；需吃满宿主宽度时 width="100%" + wrapperStyle={{display:'contents'}}）：${offenders.join(', ')}`,
+    `手写搜索输入框回潮（改用 components/SearchInput；需吃满宿主宽度时 width="100%" + wrapperStyle={{display:'contents'}}）：${offenders.join(', ')}`,
   );
 });
 
-test('InlineSearch 契约：受控 + aria-label 必填 + 两段式回车提交口', () => {
-  const src = stripComments(fs.readFileSync(path.join(SRC, 'components/InlineSearch.tsx'), 'utf8'));
+test('SearchInput 契约：受控 + aria-label 必填 + 两段式回车提交口', () => {
+  const src = stripComments(fs.readFileSync(path.join(SRC, 'components/SearchInput.tsx'), 'utf8'));
   assert.match(src, /value: string;/, '缺受控 value');
-  assert.match(src, /onChange: \(next: string\) => void;/, '缺受控 onChange');
+  assert.match(src, /onChange\?: \(next: string\) => void;/, '缺受控 onChange');
+  assert.match(src, /onDebouncedChange\?: \(next: string\) => void;/, '缺主搜索防抖提交口');
   assert.match(src, /ariaLabel: string;/, 'aria-label 必须必填（不能只靠 placeholder）');
   assert.match(src, /aria-label=\{ariaLabel\}/, 'aria-label 没有落到输入框上');
   assert.match(src, /onPressEnter\?: \(\) => void;/, '缺两段式过滤的回车提交口（服务端过滤会绕回手写）');

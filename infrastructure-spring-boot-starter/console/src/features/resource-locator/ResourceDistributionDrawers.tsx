@@ -1,39 +1,29 @@
 /**
- * 资源分布可视化·React 层（2026-11-21 波7 K5，用户令「聚合识别做到极致」）。
+ * 资源分布可视化·React 层（统一收编进 ConsoleDrawer + ConsoleTable + SemanticTag + EmptyState）。
  *
  * 三件套的渲染壳（纯逻辑在 resourceDistributionView.ts，node:test 直测那边）：
- * ① MemberHistogramStrip：读数带下的「规模分布」横条——memberHistogram 归一桶 +
- *    coverage 胶囊轨道（列漏斗 mini-bar 同款复用，零新增 CSS）；
- * ② InstanceTypeMatrixDrawer：实例×资源类型热力矩阵——HealthHeatGrid 形态克隆
- *    （行=实例 title 全名、列=资源类型、格=计数+tone 分档、行/列合计），点格回写
- *    主表资源类型筛选；useResizableDrawer 拖宽（ResourceLocatorPage 既有形态）；
- * ③ AdoptionAuditDrawer：跨源收养与孤儿审计——跨源同源组（来源 chips 带 provider
- *    分类色/EnvTag/成员数，点组按 displayName 检索）+ 孤儿嫌疑（scanStatus 徽标
- *    ScanStatusBadge 形态 + activeResources + 「源失联但资源仍活跃」hint）。
- *
- * 视觉纪律（CSS 预算余量≈1 行）：全部复用既有类（infra-heading-coverage-* /
- * infra-health-grid-* / infra-readout-* 等）+ 内联 token；缺席诚实降级——后端
- * K4 子波3 未上线时不装数据，给空态或整区隐藏（沿列漏斗契约⑧口径）。
+ * ① MemberHistogramStrip：读数带下的「规模分布」横条；
+ * ② InstanceTypeMatrixDrawer：实例×资源类型热力矩阵（ConsoleDrawer + ConsoleTable）；
+ * ③ AdoptionAuditDrawer：跨源收养与孤儿审计（ConsoleDrawer + 两张 ConsoleTable）。
  */
 import React from 'react';
 import { formatEpochMillis } from '../../utils/datetime.ts';
-import { Button, Drawer, Tag, Tooltip, Typography } from 'antd';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { Button, Tooltip, Typography } from 'antd';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import EmptyState from '../../components/EmptyState';
-import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
-import EnvTag from '../../components/EnvTag';
-import SemanticTag from '../../components/SemanticTag';
-import { scanBadgeDotTone } from './ScanStatusBadge';
+import SemanticTag, { EnvTag, ScanStatusBadge } from '../../components/SemanticTag';
 import { StatusDot } from '../../components/StatusDot';
 import { scanStatusPresentation } from './scanTimelineView';
 import { providerTypeLabel, resourceTypeLabel } from './resourceLocatorView';
 import { buildSourcesUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 // 经 vite alias，'react-router' 即 shell/reactRouterShim——0 参调用工厂取导航闭包
-//（PlatformLinkCard 同款先例：闭包在调用时才触碰 window/history，模块加载无副作用）。
 import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
 import {
+  type AdoptionGroupView,
   type MatrixCellTone,
+  type MatrixRow,
   type MemberHistogramBucket,
   accumulateAdoptionAudit,
   adoptionGroupViews,
@@ -45,38 +35,10 @@ import {
   type AdoptionAuditVO,
   type InstanceTypeMatrixVO,
 } from '../../api/infrastructure';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 const navigateInConsole = navigateConsoleRoute();
 
-/*
- * 2026-11-22 跨页域布局残余清零：三处固定高列表（矩阵 460 / 同源组 380 / 孤儿 300）
- * 的「展开全部/收起」偏好——长清单此前只能在小窗内滚，展开后 maxHeight 解除、列表
- * 随抽屉整体滚动，收起回原值。localStorage 记忆（'1'=展开 / '0'=收起，未设置=
- * 收起默认，不破坏既有视觉），键沿 infra.locator.*.v1 命名风格三处各自独立（矩阵与
- * 两张审计清单的展开诉求互不相关）；隐私模式静默降级为仅本次会话生效
- * （useChromeCollapse 同款容错口径）。切换钮形态对照 SourcesPage 读数带收起钮
- * （Button type="text" size="small" + aria-expanded + title）。
- */
-export function useListExpandedPreference(storageKey: string) {
-  const [expanded, setExpanded] = React.useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(storageKey) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggle = React.useCallback(() => {
-    setExpanded((current) => {
-      const next = !current;
-      try {
-        window.localStorage.setItem(storageKey, next ? '1' : '0');
-      } catch { /* 隐私模式：偏好写不进只影响「记忆」，不影响本次切换 */ }
-      return next;
-    });
-  }, [storageKey]);
-  return { expanded, toggle };
-}
+type OrphanSuspectRow = AdoptionAuditVO['orphanSuspects'][number];
 
 /* ═══ ① 规模分布横条 ═══ */
 
@@ -143,34 +105,94 @@ export interface InstanceTypeMatrixDrawerProps {
   loading?: boolean;
   /** 点格回写主表资源类型筛选（页面层注入 updateFilter('resourceTypes', ...)）。 */
   onPickType: (resourceType: string) => void;
-  /**
-   * 双维点格（2026-11-21 波10 R187 矩阵下推）：实例名 + 资源类型两维一起交给页面
-   * （热力格本来就是 实例×类型 二维，「点格只下推类型」丢了行维度）。**接线方下批
-   * 补**：ResourceLocatorPage 归 W-F1 本批禁碰，接线形态同 onPickType 挂载点
-   * （updateFilter('instances'/'resourceTypes', …) 双筛 + hint + 关抽屉）。缺席时
-   * 降级 onPickType 单维——本刀之前的行为逐字不变（既有消费方零改动）。
-   */
+  /** 双维点格（实例名 + 资源类型）。缺席时降级 onPickType 单维。 */
   onPickCell?: (instanceName: string, resourceType: string) => void;
 }
 
 export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPickType, onPickCell }: InstanceTypeMatrixDrawerProps) {
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.matrixDrawer.width.v1');
-  const { expanded: matrixExpanded, toggle: toggleMatrixExpanded } = useListExpandedPreference('infra.locator.matrixExpanded.v1');
   const view = React.useMemo(() => pivotInstanceTypeMatrix(matrix?.cells), [matrix]);
   const maxCell = React.useMemo(
     () => view.rows.reduce((peak, row) => Math.max(peak, ...Object.values(row.cells)), 0),
     [view],
   );
+  const matrixColumns = React.useMemo<ConsoleTableColumn<MatrixRow>[]>(() => [
+    {
+      key: 'instanceName',
+      dataIndex: 'instanceName',
+      title: '实例',
+      width: 180,
+      fixed: 'left',
+      ellipsis: true,
+      sortKind: 'text',
+      sortValue: (row) => row.instanceName,
+      render: (_value: unknown, row) => (
+        <Typography.Text ellipsis={{ tooltip: row.instanceName }}>{row.instanceName}</Typography.Text>
+      ),
+    },
+    ...view.types.map((type): ConsoleTableColumn<MatrixRow> => ({
+      key: type.resourceType,
+      title: (
+        <Tooltip title={`${resourceTypeLabel(type.resourceType)} · 列合计 ${type.total.toLocaleString()}`}>
+          <span>{resourceTypeLabel(type.resourceType)}</span>
+        </Tooltip>
+      ),
+      width: 82,
+      align: 'right',
+      sortKind: 'number',
+      sortValue: (row) => row.cells[type.resourceType] ?? 0,
+      searchText: (row) => String(row.cells[type.resourceType] ?? 0),
+      render: (_value: unknown, row) => {
+        const count = row.cells[type.resourceType] ?? 0;
+        const tone = matrixCellTone(count, maxCell);
+        const label = `${row.instanceName} · ${resourceTypeLabel(type.resourceType)} ${count.toLocaleString()}`;
+        return (
+          <Tooltip title={label}>
+            <button
+              type="button"
+              className={`infra-health-grid-cell${tone === 'empty' ? ' is-empty' : ''}`}
+              style={tone === 'empty' ? undefined : MATRIX_TONE_STYLES[tone]}
+              aria-label={label}
+              onClick={() => {
+                if (count <= 0) return;
+                if (onPickCell) onPickCell(row.instanceName, type.resourceType);
+                else onPickType(type.resourceType);
+              }}
+            >
+              {count === 0 ? '·' : count.toLocaleString()}
+            </button>
+          </Tooltip>
+        );
+      },
+    })),
+    {
+      key: 'total',
+      dataIndex: 'total',
+      title: '合计',
+      width: 80,
+      align: 'right',
+      sortKind: 'number',
+      sortValue: (row) => row.total,
+      render: (_value: unknown, row) => (
+        <span
+          style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-tertiary)' }}
+          title={`${row.instanceName} 行合计 ${row.total.toLocaleString()}`}
+        >
+          {row.total.toLocaleString()}
+        </span>
+      ),
+    },
+  ], [view.types, maxCell, onPickCell, onPickType]);
+
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
-      width={drawerWidth ?? 'min(760px, 100vw)'}
+      storageKey="infra.locator.matrixDrawer.width.v1"
+      defaultWidth="min(760px, 100vw)"
       title="实例 × 资源类型分布"
       open={open}
       onClose={onClose}
       destroyOnHidden
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载实例类型矩阵" /> : null}
       {!loading && !view.rows.length ? (
         /* 旧后端无该端点 / 聚合为空：诚实空态，不拿当前页冒充（契约⑧口径） */
@@ -181,89 +203,32 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
         />
       ) : null}
       {!loading && view.rows.length ? (
-        <div className="infra-health-grid" aria-label="实例与资源类型热力矩阵">
-          <div className="infra-health-grid-head">
-            <span className="infra-health-grid-title">
-              {view.rows.length.toLocaleString()} 实例 × {view.types.length.toLocaleString()} 类型
-            </span>
-            <span className="infra-health-grid-legend">
-              <span className="infra-health-grid-legend-item"><StatusDot />低</span>
-              <span className="infra-health-grid-legend-item">
-                <i className="infra-health-grid-dot" aria-hidden="true" style={{ background: 'var(--qh-primary-bg)', border: '1px solid var(--qh-primary)' }} />
-                中/高（按计数分档）
+        <div className="infra-detail-stack" aria-label="实例与资源类型热力矩阵">
+          <ConsoleTable<MatrixRow>
+            tableId="resources|dist-matrix"
+            density="compact"
+            rowKey="instanceId"
+            data={view.rows}
+            columns={matrixColumns}
+            search="auto"
+            pagination={{ pageSize: 20, pageSizeOptions: [20, 50, 100], showSizeChanger: true, visibility: 'overflow' }}
+            scroll={{ x: 'max-content' }}
+            toolbar={(
+              <span className="infra-health-grid-title">
+                {view.rows.length.toLocaleString()} 实例 × {view.types.length.toLocaleString()} 类型
               </span>
-              <span className="infra-health-grid-legend-item">合计 {view.grandTotal.toLocaleString()}</span>
-            </span>
-            {/* 展开全部/收起（SourcesPage 收起钮同款形态）：marginLeft:auto 推到标题行
-                最右（孤儿行「去来源页」同款先例） */}
-            <Button
-              type="text"
-              size="small"
-              style={{ marginLeft: 'auto' }}
-              aria-expanded={matrixExpanded}
-              title={matrixExpanded ? '收起矩阵，恢复 460px 内滚' : '展开全部行：高度不设限，列表随抽屉整体滚动'}
-              onClick={toggleMatrixExpanded}
-            >
-              {matrixExpanded ? '收起' : '展开全部'}
-            </Button>
-          </div>
-          <div style={{ overflowX: 'auto', maxHeight: matrixExpanded ? undefined : 460, overflowY: 'auto' }}>
-            {/* 表头行：实例名槽 + 各类型列（title 给中文全名）+ 行合计槽 */}
-            <div className="infra-health-grid-row" style={{ position: 'sticky', top: 0, zIndex: 1, background: 'var(--row-bg, var(--qh-table-fixed-bg))' }}>
-              <span className="infra-health-grid-product" style={{ fontWeight: 600 }}>实例</span>
-              <span className="infra-health-grid-cells">
-                {view.types.map((type) => (
-                  <span
-                    key={type.resourceType}
-                    className="infra-health-grid-cell"
-                    style={{ minWidth: 44, cursor: 'default', background: 'transparent', color: 'var(--qh-text-secondary)' }}
-                    title={`${resourceTypeLabel(type.resourceType)} · 列合计 ${type.total.toLocaleString()}`}
-                  >
-                    {resourceTypeLabel(type.resourceType)}
-                  </span>
-                ))}
-                <span className="infra-health-grid-cell" style={{ minWidth: 52, cursor: 'default', background: 'transparent', color: 'var(--qh-text-tertiary)' }}>合计</span>
-              </span>
-            </div>
-            {view.rows.map((row) => (
-              <div key={row.instanceId} className="infra-health-grid-row">
-                <span className="infra-health-grid-product" title={row.instanceName}>{row.instanceName}</span>
-                <span className="infra-health-grid-cells">
-                  {view.types.map((type) => {
-                    const count = row.cells[type.resourceType] ?? 0;
-                    const tone = matrixCellTone(count, maxCell);
-                    const label = `${row.instanceName} · ${resourceTypeLabel(type.resourceType)} ${count.toLocaleString()}`;
-                    return (
-                      <Tooltip key={type.resourceType} title={label}>
-                        <button
-                          type="button"
-                          className={`infra-health-grid-cell${tone === 'empty' ? ' is-empty' : ''}`}
-                          style={tone === 'empty' ? undefined : MATRIX_TONE_STYLES[tone]}
-                          aria-label={label}
-                          onClick={() => {
-                            if (count <= 0) return;
-                            // 双维优先（R187）；接线方（ResourceLocatorPage，W-F1）下批补 onPickCell
-                            if (onPickCell) onPickCell(row.instanceName, type.resourceType);
-                            else onPickType(type.resourceType);
-                          }}
-                        >
-                          {count === 0 ? '·' : count.toLocaleString()}
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                  {/* 行合计：只读汇总格（不可点——它不对应任何单一类型筛选） */}
-                  <span
-                    className="infra-health-grid-cell"
-                    style={{ minWidth: 52, cursor: 'default', background: 'transparent', color: 'var(--qh-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}
-                    title={`${row.instanceName} 行合计 ${row.total.toLocaleString()}`}
-                  >
-                    {row.total.toLocaleString()}
-                  </span>
+            )}
+            toolbarExtra={(
+              <span className="infra-health-grid-legend">
+                <span className="infra-health-grid-legend-item"><StatusDot />低</span>
+                <span className="infra-health-grid-legend-item">
+                  <i className="infra-health-grid-dot" aria-hidden="true" style={{ background: 'var(--qh-primary-bg)', border: '1px solid var(--qh-primary)' }} />
+                  中/高（按计数分档）
                 </span>
-              </div>
-            ))}
-          </div>
+                <span className="infra-health-grid-legend-item">合计 {view.grandTotal.toLocaleString()}</span>
+              </span>
+            )}
+          />
           {matrix?.generatedAtEpochMs ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               聚合生成于 {formatEpochMillis(matrix.generatedAtEpochMs)} · 点格即按该资源类型筛选主表
@@ -271,7 +236,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
           ) : null}
         </div>
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }
 
@@ -288,29 +253,20 @@ export interface AdoptionAuditDrawerProps {
 }
 
 export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup }: AdoptionAuditDrawerProps) {
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.auditDrawer.width.v1');
-  const { expanded: groupsExpanded, toggle: toggleGroupsExpanded } = useListExpandedPreference('infra.locator.auditGroupsExpanded.v1');
-  const { expanded: orphansExpanded, toggle: toggleOrphansExpanded } = useListExpandedPreference('infra.locator.auditOrphansExpanded.v1');
-  /* 2026-11-22 翻页补缺：200 上限截断此前只有静态「已截断」标注——后端 adoption-audit
-     加 offset 真翻页后，这里持有「第一页（props）+ Drawer 内追加页」的累积态：
-     「加载更多」把 nextOffset 原样回传取下一页（SourcesPage 显示更多同款出口形态），
-     组按 logicalKey 去重（offset 翻页跨请求数据漂移的重行不二现）。页面层
-     （ResourceLocatorPage）禁改——追加页的取数收敛在 Drawer 内部，props 契约不变。 */
   const [extraPages, setExtraPages] = React.useState<AdoptionAuditVO[]>([]);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [loadMoreError, setLoadMoreError] = React.useState(false);
-  /*
-   * 会话序号（2026-11-22 终审 P1）：首页（props.audit）每变一次 = 新会话。旧会话在途
-   * 的「加载更多」返回的追加页属于已被清空的旧账——.then 内比对序号，不一致则丢弃，
-   * 否则旧 nextOffset 取回的幽灵组会混进新首页的累积清单。
-   */
+  const [groupPage, setGroupPage] = React.useState(1);
+  const [groupPageSize, setGroupPageSize] = React.useState(15);
   const auditSeqRef = React.useRef(0);
-  // 抽屉重开/首页重拉（props.audit 引用变化）时清空追加页与失败态（序号递增作废在途页）
+
   React.useEffect(() => {
     auditSeqRef.current += 1;
     setExtraPages([]);
     setLoadMoreError(false);
+    setGroupPage(1);
   }, [audit]);
+
   const accumulated = React.useMemo(
     () => accumulateAdoptionAudit(audit, extraPages),
     [audit, extraPages],
@@ -327,25 +283,191 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
         setExtraPages((pages) => [...pages, page]);
       })
       .catch(() => { if (auditSeqRef.current === seq) setLoadMoreError(true); })
-      // finally 不比对：旧会话请求结束时必须释放 loadingMore 锁（比对丢弃会让新会话的
-      // 「加载更多」永久禁用）
       .finally(() => { setLoadingMore(false); });
   }, [loadingMore, nextOffset]);
+
   const groups = React.useMemo(
     () => adoptionGroupViews(accumulated.groups),
     [accumulated],
   );
+  const hasMoreGroups = typeof nextOffset === 'number';
+  const groupPageCount = Math.max(1, Math.ceil(groups.length / groupPageSize));
+  const safeGroupPage = hasMoreGroups ? groupPage : Math.min(groupPage, groupPageCount);
+  const visibleGroupRows = React.useMemo(
+    () => (hasMoreGroups
+      ? groups.slice((safeGroupPage - 1) * groupPageSize, safeGroupPage * groupPageSize)
+      : groups),
+    [groups, groupPageSize, hasMoreGroups, safeGroupPage],
+  );
   const orphans = audit?.orphanSuspects ?? [];
+
+  const logicalGroupColumns = React.useMemo<ConsoleTableColumn<AdoptionGroupView>[]>(() => [
+    {
+      key: 'displayName',
+      dataIndex: 'displayName',
+      title: '逻辑资源',
+      width: 200,
+      ellipsis: true,
+      sortKind: 'text',
+      sortValue: (row) => row.displayName,
+      render: (_value: unknown, group) => (
+        <Typography.Text strong ellipsis={{ tooltip: group.displayName }}>
+          {group.displayName}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'sourceCount',
+      dataIndex: 'sourceCount',
+      title: '来源数',
+      width: 80,
+      align: 'right',
+      sortKind: 'number',
+      sortValue: (row) => row.sourceCount,
+      render: (_value: unknown, group) => (
+        <SemanticTag tone="neutral">{group.sourceCount} 源</SemanticTag>
+      ),
+    },
+    {
+      key: 'memberTotal',
+      dataIndex: 'memberTotal',
+      title: '成员数',
+      width: 84,
+      align: 'right',
+      sortKind: 'number',
+      sortValue: (row) => row.memberTotal,
+      render: (_value: unknown, group) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-tertiary)' }}>
+          {group.memberTotal.toLocaleString()}
+        </span>
+      ),
+    },
+    {
+      key: 'sources',
+      title: '声明来源',
+      width: 'auto',
+      searchText: (group) => group.sources
+        .map((s) => `${providerTypeLabel(s.providerType)} ${s.environment} ${s.sourceKey}`)
+        .join(' '),
+      render: (_value: unknown, group) => (
+        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          {group.sources.map((source) => (
+            <span key={source.sourceKey} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title={`来源 ${source.sourceKey}`}>
+              <SemanticTag tone={source.tone}>{providerTypeLabel(source.providerType)}</SemanticTag>
+              <EnvTag environment={source.environment} />
+              <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-secondary)' }}>
+                {source.memberCount.toLocaleString()}
+              </span>
+            </span>
+          ))}
+        </span>
+      ),
+    },
+  ], []);
+
+  const orphanColumns = React.useMemo<ConsoleTableColumn<OrphanSuspectRow>[]>(() => [
+    {
+      key: 'sourceKey',
+      dataIndex: 'sourceKey',
+      title: '来源',
+      width: 190,
+      ellipsis: true,
+      sortKind: 'text',
+      sortValue: (row) => row.sourceKey,
+      render: (_value: unknown, orphan) => (
+        <Typography.Text ellipsis={{ tooltip: orphan.sourceKey }}>
+          {orphan.sourceKey}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'providerType',
+      dataIndex: 'providerType',
+      title: 'Provider',
+      width: 96,
+      sortKind: 'text',
+      sortValue: (row) => providerTypeLabel(row.providerType),
+      searchText: (row) => providerTypeLabel(row.providerType),
+      render: (_value: unknown, orphan) => (
+        <Typography.Text type="secondary">{providerTypeLabel(orphan.providerType)}</Typography.Text>
+      ),
+    },
+    {
+      key: 'scanStatus',
+      dataIndex: 'scanStatus',
+      title: '扫描状态',
+      width: 100,
+      sortKind: 'status',
+      sortValue: (row) => scanStatusPresentation(row.scanStatus).label,
+      searchText: (row) => scanStatusPresentation(row.scanStatus).label,
+      render: (_value: unknown, orphan) => (
+        <ScanStatusBadge status={orphan.scanStatus} />
+      ),
+    },
+    {
+      key: 'activeResources',
+      dataIndex: 'activeResources',
+      title: '活跃资源',
+      width: 104,
+      align: 'right',
+      sortKind: 'number',
+      sortValue: (row) => row.activeResources,
+      render: (_value: unknown, orphan) => (
+        <Tooltip title={orphan.activeResources > 0 ? '源失联但资源仍活跃' : undefined}>
+          <span style={{ fontVariantNumeric: 'tabular-nums', color: orphan.activeResources > 0 ? 'var(--qh-error)' : 'var(--qh-primary)' }}>
+            {orphan.activeResources.toLocaleString()} 活跃
+          </span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'lastScanAtEpochMs',
+      dataIndex: 'lastScanAtEpochMs',
+      title: '最近扫描',
+      width: 140,
+      sortKind: 'time',
+      sortValue: (row) => row.lastScanAtEpochMs ?? 0,
+      render: (_value: unknown, orphan) => (
+        orphan.lastScanAtEpochMs
+          ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatEpochMillis(orphan.lastScanAtEpochMs)}</Typography.Text>
+          : <Typography.Text type="secondary">—</Typography.Text>
+      ),
+    },
+    {
+      key: 'actions',
+      title: '操作',
+      width: 80,
+      align: 'right',
+      resizable: false,
+      searchable: false,
+      render: (_value: unknown, orphan) => (
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0 }}
+          title={`在接入与规则页打开来源 ${orphan.sourceKey}`}
+          onClick={() => {
+            const url = buildSourcesUrl(orphan.sourceKey);
+            postCrossModuleNavToHost(url);
+            navigateInConsole(url);
+          }}
+        >
+          去来源页
+        </Button>
+      ),
+    },
+  ], []);
+
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
-      width={drawerWidth ?? 'min(760px, 100vw)'}
+      storageKey="infra.locator.auditDrawer.width.v1"
+      defaultWidth="min(760px, 100vw)"
       title="跨源与孤儿"
       open={open}
       onClose={onClose}
       destroyOnHidden
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载跨源审计" /> : null}
       {!loading && !audit ? (
         <EmptyState
@@ -359,165 +481,83 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           {/* ── 节① 跨源同源组 ── */}
           <div className="infra-detail-section-heading">
             <Typography.Text strong>跨源同源组</Typography.Text>
-            {/* 展开钮与计数同住一个右对齐容器：heading 是 space-between，按钮作第三
-                child 会把计数挤到行中；容器 span 仍是 last-child，polish.css 的计数档
-                （弱色/mono）经继承原样生效。空清单（0 组）不渲染钮——无展开意义。 */}
-            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
-              <Typography.Text type="secondary">
-                {groups.length.toLocaleString()} 组 · 同一逻辑资源被多个来源声明
-              </Typography.Text>
-              {groups.length ? (
-                <Button
-                  type="text"
-                  size="small"
-                  aria-expanded={groupsExpanded}
-                  title={groupsExpanded ? '收起同源组清单，恢复 380px 内滚' : '展开全部组：高度不设限，列表随抽屉整体滚动'}
-                  onClick={toggleGroupsExpanded}
-                >
-                  {groupsExpanded ? '收起' : '展开全部'}
-                </Button>
-              ) : null}
-            </span>
+            <Typography.Text type="secondary">
+              {groups.length.toLocaleString()} 组 · 同一逻辑资源被多个来源声明
+            </Typography.Text>
           </div>
           {groups.length ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: groupsExpanded ? undefined : 380, overflowY: 'auto' }}>
-              {groups.map((group) => (
-                <button
-                  key={group.logicalKey}
-                  type="button"
-                  className="infra-source-filter-item"
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, textAlign: 'left' }}
-                  title={`点击在主表检索 ${group.displayName}`}
-                  onClick={() => onPickGroup(group.displayName)}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {/* R159-R2：组名 ellipsis 此前只有 maxWidth 兜底、截断后无处看全名——
-                        tooltip 模式 ellipsis 让悬停出全文（长逻辑键跨源声明常态超 60% 宽） */}
-                    <Typography.Text strong ellipsis={{ tooltip: group.displayName }} style={{ maxWidth: '60%' }}>{group.displayName}</Typography.Text>
-                    <Tag bordered={false}>{group.sourceCount} 源</Tag>
-                    <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-tertiary)' }}>
-                      {group.memberTotal.toLocaleString()} 成员
-                    </span>
-                  </span>
-                  <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                    {group.sources.map((source) => (
-                      <span key={source.sourceKey} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title={`来源 ${source.sourceKey}`}>
-                        <SemanticTag tone={source.tone}>{providerTypeLabel(source.providerType)}</SemanticTag>
-                        <EnvTag environment={source.environment} />
-                        <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-secondary)' }}>
-                          {source.memberCount.toLocaleString()}
-                        </span>
-                      </span>
-                    ))}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <ConsoleTable<AdoptionGroupView>
+              tableId="resources|logical-groups"
+              density="compact"
+              loading={loadingMore}
+              loadError={loadMoreError ? {
+                title: '加载下一页跨源同源组失败',
+                description: '已加载的跨源同源组不受影响，可点击重试继续翻页。',
+                onRetry: loadMore,
+              } : null}
+              rowKey="logicalKey"
+              data={visibleGroupRows}
+              columns={logicalGroupColumns}
+              search="auto"
+              pagination={{
+                manual: hasMoreGroups,
+                page: safeGroupPage,
+                pageSize: groupPageSize,
+                total: hasMoreGroups ? groups.length + groupPageSize : groups.length,
+                pageSizeOptions: [15, 30, 50],
+                showSizeChanger: true,
+                visibility: hasMoreGroups ? 'always' : 'overflow',
+                summary: hasMoreGroups
+                  ? `已加载 ${groups.length.toLocaleString()} 组（翻页自动拉取更多） · 第 ${safeGroupPage} 页 · 每页 ${groupPageSize} 条`
+                  : `共 ${groups.length.toLocaleString()} 组 · 第 ${safeGroupPage}/${groupPageCount} 页 · 每页 ${groupPageSize} 条`,
+                onChange: (nextPage, nextSize) => {
+                  const targetPage = nextSize === groupPageSize ? nextPage : 1;
+                  setGroupPage(targetPage);
+                  setGroupPageSize(nextSize);
+                  if (hasMoreGroups && targetPage * nextSize > groups.length) {
+                    loadMore();
+                  }
+                },
+              }}
+              onRowActivate={(group) => onPickGroup(group.displayName)}
+              scroll={{ x: 'max-content' }}
+            />
           ) : (
-            <Typography.Text type="secondary">没有跨源同源组——当前目录没有同一逻辑资源被多个来源声明</Typography.Text>
+            <EmptyState
+              compact
+              description="没有跨源同源组"
+              hint="当前目录没有同一逻辑资源被多个来源声明"
+            />
           )}
           {/* ── 节② 孤儿嫌疑 ── */}
           <div className="infra-detail-section-heading">
             <Typography.Text strong>孤儿嫌疑</Typography.Text>
-            {/* 同节①：计数+展开钮同一右对齐容器（last-child 继承口径见上）；0 个不渲染钮 */}
-            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
-              <Typography.Text type="secondary">
-                {orphans.length.toLocaleString()} 个 · 源失联但资源仍活跃
-              </Typography.Text>
-              {orphans.length ? (
-                <Button
-                  type="text"
-                  size="small"
-                  aria-expanded={orphansExpanded}
-                  title={orphansExpanded ? '收起孤儿清单，恢复 300px 内滚' : '展开全部孤儿：高度不设限，列表随抽屉整体滚动'}
-                  onClick={toggleOrphansExpanded}
-                >
-                  {orphansExpanded ? '收起' : '展开全部'}
-                </Button>
-              ) : null}
-            </span>
+            <Typography.Text type="secondary">
+              {orphans.length.toLocaleString()} 个 · 源失联但资源仍活跃
+            </Typography.Text>
           </div>
           {orphans.length ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: orphansExpanded ? undefined : 300, overflowY: 'auto' }}>
-              {orphans.map((orphan) => {
-                const presentation = scanStatusPresentation(orphan.scanStatus);
-                return (
-                  <div
-                    key={orphan.sourceKey}
-                    className="infra-orphan-row"
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-                      padding: '2px 4px',
-                      borderLeft: `3px solid var(${orphan.scanStatus === 'FAILED' || orphan.activeResources > 0 ? '--qh-error' : '--qh-warning'})`,
-                    }}
-                    title={`来源 ${orphan.sourceKey}`}
-                  >
-                    <StatusDot tone={scanBadgeDotTone(presentation.tone)} />
-                    <Typography.Text ellipsis style={{ maxWidth: 260 }}>{orphan.sourceKey}</Typography.Text>
-                    <Typography.Text type="secondary">{providerTypeLabel(orphan.providerType)}</Typography.Text>
-                    <span className="scan-status-badge">{presentation.label}</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-primary)' }}>
-                      {orphan.activeResources.toLocaleString()} 活跃
-                    </span>
-                    {orphan.activeResources > 0 ? (
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>源失联但资源仍活跃</Typography.Text>
-                    ) : null}
-                    {orphan.lastScanAtEpochMs ? (
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        最近扫描 {formatEpochMillis(orphan.lastScanAtEpochMs)}
-                      </Typography.Text>
-                    ) : null}
-                    {/* 2026-11-21 波10 R187 板块打通·孤儿行→Sources：sourceKey/provider/env
-                        此前零出口（失联来源只能看不能管——去 Sources 重新扫描/修 SPI 得自己翻）。
-                        buildSourcesUrl 是全站唯一构造器（命令面板 SOURCE 深链同款消费），双轨跳转
-                        （postMessage 请门户切 tab + shim navigate 兜底）与面板深链同一形态；
-                        sourceKey 64 位 sha256 hex 天然过构造器的形状校验。按钮恒定行尾
-                        （marginLeft:auto），不随行内元数据多少漂移。 */}
-                    <Button
-                      type="link"
-                      size="small"
-                      style={{ marginLeft: 'auto', padding: 0 }}
-                      title={`在接入与规则页打开来源 ${orphan.sourceKey}`}
-                      onClick={() => {
-                        const url = buildSourcesUrl(orphan.sourceKey);
-                        postCrossModuleNavToHost(url);
-                        navigateInConsole(url);
-                      }}
-                    >
-                      去来源页
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
+            <ConsoleTable<OrphanSuspectRow>
+              tableId="resources|orphan-sources"
+              density="compact"
+              rowKey="sourceKey"
+              data={orphans}
+              columns={orphanColumns}
+              search="auto"
+              pagination={{ pageSize: 15, pageSizeOptions: [15, 30, 50], showSizeChanger: true, visibility: 'overflow' }}
+              scroll={{ x: 'max-content' }}
+            />
           ) : (
-            <Typography.Text type="secondary">没有孤儿嫌疑——失联来源下没有仍活跃的资源</Typography.Text>
+            <EmptyState
+              compact
+              description="没有孤儿嫌疑"
+              hint="失联来源下没有仍活跃的资源"
+            />
           )}
-          {/* truncated 诚实标注：后端截断的载荷不得冒充全量（契约⑧同款纪律）。
-              2026-11-22 翻页补缺：新后端带 nextOffset 时升级为「加载更多」（去服务端
-              取下一页）；旧后端截断但无 nextOffset 时保留静态「已截断」标注。 */}
           {accumulated.truncatedWithoutPaging ? (
             <Typography.Text type="warning" style={{ fontSize: 12 }}>
               结果已截断：以上仅展示后端载荷上限内的条目，完整清单以来源侧为准
             </Typography.Text>
-          ) : null}
-          {typeof nextOffset === 'number' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <ShowMoreRow
-                inline
-                style={{ alignSelf: 'flex-start' }}
-                busy={loadingMore}
-                ariaLabel="加载更多跨源同源组"
-                title={`已加载 ${groups.length.toLocaleString()} 组，去服务端取第 ${(nextOffset + 1).toLocaleString()} 组起的下一页`}
-                onClick={loadMore}
-                label={`加载更多（已加载 ${groups.length.toLocaleString()} 组，去服务端翻页）`}
-              />
-              {loadMoreError ? (
-                <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                  加载下一页失败，可重试
-                </Typography.Text>
-              ) : null}
-            </div>
           ) : null}
           {audit.generatedAtEpochMs ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -526,6 +566,6 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           ) : null}
         </div>
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

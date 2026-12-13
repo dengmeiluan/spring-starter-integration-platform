@@ -21,17 +21,35 @@ export const RESOURCE_TABLE_PREFS_STORAGE_KEY = 'infra.locator.tablePrefs.v1';
 export const RESOURCE_DEFAULT_COLUMNS: ColumnDef[] = [
   { key: 'resourceName', title: '资源名称', width: 220, visible: true, fixed: 'left' },
   { key: 'resourceType', title: '资源类型', width: 110, visible: true },
-  { key: 'productType', title: '产品', width: 120, visible: true },
+  // 2026-12-08：产品列 120→148 防 PolarDB PostgreSQL 截断；最近发现相对时间列 160→136 收紧让位。
+  { key: 'productType', title: '产品', width: 148, visible: true },
   { key: 'environments', title: '环境', width: 150, visible: true },
   { key: 'parentPaths', title: '库/Schema', width: 150, visible: true },
   { key: 'instanceCount', title: '实例数', width: 90, visible: true },
   { key: 'physicalResourceCount', title: '成员数', width: 90, visible: true },
   { key: 'catalogStatus', title: '目录状态', width: 110, visible: true },
   { key: 'structureStatus', title: '结构状态', width: 110, visible: true },
-  { key: 'lastSeenAt', title: '最近发现', width: 160, visible: true },
+  { key: 'lastSeenAt', title: '最近发现', width: 136, visible: true },
 ];
+
+const RESTORED_COL_MIN_WIDTHS: Record<string, number> = {
+  productType: 148,
+};
 
 export { widthOf };
 
-export const mergeResourceTablePrefs = (raw: string | null): TablePrefs =>
-  mergeTablePrefs(RESOURCE_DEFAULT_COLUMNS, raw);
+export const mergeResourceTablePrefs = (raw: string | null): TablePrefs => {
+  const merged = mergeTablePrefs(RESOURCE_DEFAULT_COLUMNS, raw);
+  if (!merged.widths) {
+    return merged;
+  }
+  let adjusted: Record<string, number> | null = null;
+  for (const [key, floor] of Object.entries(RESTORED_COL_MIN_WIDTHS)) {
+    const saved = merged.widths[key];
+    if (typeof saved === 'number' && saved < floor) {
+      adjusted = adjusted ?? { ...merged.widths };
+      adjusted[key] = floor;
+    }
+  }
+  return adjusted ? { ...merged, widths: adjusted } : merged;
+};

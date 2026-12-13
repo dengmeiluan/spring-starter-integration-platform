@@ -39,7 +39,7 @@ const sourceOf = (relative: string) => stripComments(readFileSync(
 ).replace(/\r\n/g, '\n'));
 
 const timelineSource = sourceOf('../src/features/resource-locator/ScanTimeline.tsx');
-const badgeSource = sourceOf('../src/features/resource-locator/ScanStatusBadge.tsx');
+const badgeSource = sourceOf('../src/components/SemanticTag.tsx');
 const sourcesPageSource = sourceOf('../src/pages/SourcesPage.tsx');
 
 // ── 1. 徽标映射 ───────────────────────────────────────────────────────────
@@ -389,7 +389,7 @@ test('SourcesPage 接线：态势区挂载在有来源目录的门内', () => {
 test('ScanTimeline：上次成功走 RelativeTime（相对时间主文案），WS 订阅→归约→终态落盘链路齐全', () => {
   // 相对时间：排障第一问是「多久没扫成」——RelativeTime 是全站口径（绝对时间进 Tooltip）
   assert.match(timelineSource, /<RelativeTime value=\{row\.lastSuccessAt\} \/>/, '上次成功未走 RelativeTime');
-  assert.match(timelineSource, /上次成功 /, '缺「上次成功」引导词');
+  assert.match(timelineSource, /title: '最近成功时间'/, '缺「最近成功时间」列标题');
   // WS 订阅：事件面过滤 + 复用连接页解析器（不抄第二份字段校验）
   assert.match(timelineSource, /event\.type !== 'INFRA_CONNECTION_PROGRESS'/, '未过滤 WS 事件类型');
   assert.match(
@@ -465,10 +465,10 @@ test('scanPostureRows：nextAttemptAt 从 sources 端点透传，undefined 归�
 });
 
 test('ScanStatusBadge 悬停补重试时刻：scanNextAttemptText 单源消费，无值不出行', () => {
-  assert.match(badgeSource, /import \{ scanNextAttemptText \} from '\.\/resourceLocatorView';/, '未复用 scanNextAttemptText（重试文案第二真相源风险——资源详情扫描 tab 同函数）');
+  assert.match(badgeSource, /import \{ scanNextAttemptText \} from '\.\.\/features\/resource-locator\/resourceLocatorView';/, '未复用 scanNextAttemptText（重试文案第二真相源风险——资源详情扫描 tab 同函数）');
   assert.match(badgeSource, /scanNextAttemptText\(nextAttemptAt\)/, 'nextAttemptAt 未走人话文案');
   // 无值（null/过期/非法串→null）不渲染行：文案函数返回 null 时整行不进悬停
-  assert.match(badgeSource, /if \(retryText\) \{/, '重试行不受 null 门控');
+  assert.match(badgeSource, /if \(retryText\)/, '重试行不受 null 门控');
   // props 面：nextAttemptAt 是可选细节，默认 null（缺省即不出行）
   assert.match(badgeSource, /nextAttemptAt\?: string \| null;/);
 });

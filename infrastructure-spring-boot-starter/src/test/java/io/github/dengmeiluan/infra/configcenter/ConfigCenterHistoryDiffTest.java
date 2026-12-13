@@ -168,6 +168,7 @@ class ConfigCenterHistoryDiffTest {
             assertFalse(String.valueOf(line.getRight()).contains("new-secret"));
         }
         // 而脱敏关闭时（宿主显式决策），同一对内容必须报出真实差异
+        props.setMaskAllSecrets(false);
         props.setMaskProductionSecrets(false);
         InfrastructureConfigHistoryDiffVO raw = service.diffHistory(
                 "n-prd", "DEFAULT_GROUP", "app.properties", "101", "102");

@@ -46,21 +46,22 @@ test('删除 api：POST /delete 带 expectedMd5 乐观锁，group/expectedMd5 �
 });
 
 test('删除确认弹窗：坐标+md5 短码+可恢复提示齐备，danger 主行动，expectedMd5 取打开时刻快照', () => {
-  // 弹窗四要素：danger 主行动（不可逆动作档位）+ 乐观锁语义说明 + 恢复路径 + 坐标
-  assert.match(page, /okText="确认删除"/, '删除弹窗主行动必须是「确认删除」');
-  assert.match(page, /okButtonProps=\{\{ danger: true \}\}/, '删除弹窗主行动必须 danger 档（不可逆动作）');
-  assert.match(page, /title=\{`删除 \$\{deleteTarget\?\.dataId \?\? ''\} ？`\}/, '弹窗标题必须带 dataId（删的是什么一目了然）');
+  // 2026-12-07 统一收敛到 confirmAction 单源：四要素（danger+focusCancel / 乐观锁 / 恢复路径 / 坐标）+ onConfirm 异步锁
+  assert.match(page, /confirmAction\(\{[\s\S]{0,120}?title: `删除 \$\{entry\.dataId\} ？`/, '弹窗标题必须带 dataId（经 confirmAction 单源）');
+  assert.match(page, /okText: '确认删除'/, '删除弹窗主行动必须是「确认删除」');
+  assert.match(page, /danger: true,/, '删除弹窗主行动必须 danger 档（不可逆动作）');
+  assert.match(page, /focusCancel: true,/, '不可逆删除弹窗必须默认聚焦取消按钮');
   assert.match(page, /携带当前内容 md5 乐观锁/, '必须说明乐观锁语义（被他人变更会拒删，不删错版本）');
   assert.match(page, /列表未返回该配置的内容 md5，删除将不带乐观锁/, 'md5 未知时必须如实说明（无锁删除是降级不是常态）');
   assert.match(page, /删错可从历史版恢复——历史面板「回滚到此版」以新建式发布还原/, '必须给恢复路径提示（历史回滚链已有）');
-  // expectedMd5 取 deleteTarget 快照（打开那一刻的列表已知值），不是执行时追新
+  // expectedMd5 取 entry 快照（打开那一刻的列表已知值），不是执行时追新
   assert.match(
     page,
     /expectedMd5: entry\.md5 \?\? null,/,
     'expectedMd5 必须取 entry.md5（列表通道已知值；null=无锁删除）',
   );
-  // 执行中不许关（请求在飞）——与发布确认弹层同裁决
-  assert.match(page, /confirmLoading=\{deleting\}/, '删除执行中弹窗必须 loading');
+  // 异步执行交给 confirmAction 的 onConfirm（confirmAction 内部在途自动锁定确认钮与取消/ESC/遮罩）
+  assert.match(page, /onConfirm: \(\) => doDeleteEntry\(entry\)/, '删除执行必须挂进 confirmAction onConfirm 以持有在途锁');
 });
 
 test('删除失败分类：409 给刷新出口、404 刷新对账、生产文案指向独立开关 allow-delete-production', () => {

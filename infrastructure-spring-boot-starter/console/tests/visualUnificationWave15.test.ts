@@ -95,8 +95,8 @@ test('ScanTimeline 时戳挂 infra-relative-time（mono+tabular-nums 判例）�
 
 test('同源反查两 fold 补摘要：「N 处 / N 份」，未展开过为 —（懒加载不预取；无值占位全站统一 2026-11-27）', () => {
   assert.ok(
-    detailDrawer.includes("同源资源{foldHint(relatedCounts.resources == null ? EMPTY_VALUE : `${relatedCounts.resources.toLocaleString()} 处`)}"),
-    '同源资源折叠头缺「N 处」摘要',
+    detailDrawer.includes("关联资源{foldHint(relatedCounts.resources == null ? (connectionResourceCountLabel(selected?.resourceCount) ?? EMPTY_VALUE) : `${relatedCounts.resources.toLocaleString()} 处`)}"),
+    '关联资源折叠头缺「N 处」摘要与未展开回落',
   );
   assert.ok(
     detailDrawer.includes("同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}"),
@@ -110,10 +110,10 @@ test('同源反查两 fold 补摘要：「N 处 / N 份」，未展开过为 —
   assert.match(detailDrawer, /onCount\?\.\(kind, null\)/, '换连接重挂时未复位计数（旧连接数字会串台）');
 });
 
-// ── 6. 资源页观测读数条三带 gap 同档 ──────────────────────────────────────
+// ── 6. 资源页观测读数条两带 gap 同档（原对账 inline 带已升格为横向表格 Drawer）──
 
-test('资源页目录观测/收养观测两带 gap 归一 4px 8px（与对账不一致带同档）', () => {
-  assert.ok(!resourceLocatorPage.includes("gap: '4px 16px'"), '仍有 4px 16px——同视觉族三档并存回潮');
+test('资源页目录观测/收养观测两带 gap 归一 4px 8px（不回潮 4px 16px）', () => {
+  assert.ok(!resourceLocatorPage.includes("gap: '4px 16px'"), '仍有 4px 16px——同视觉族多档并存回潮');
   const count = resourceLocatorPage.split("gap: '4px 8px'").length - 1;
-  assert.ok(count >= 3, `三带应各有 gap '4px 8px'（目录观测/对账/收养观测，实测 ${count} 处）`);
+  assert.ok(count >= 2, `目录观测与收养观测两带应各有 gap '4px 8px'（实测 ${count} 处）`);
 });

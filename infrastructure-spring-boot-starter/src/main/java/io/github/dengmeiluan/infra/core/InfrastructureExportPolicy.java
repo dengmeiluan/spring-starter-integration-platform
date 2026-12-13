@@ -1,14 +1,18 @@
 package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.common.BizException;
+import io.github.dengmeiluan.infra.model.PermissionProofFact;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.core.InfrastructureBatchSelectionResolver.ResolvedSelection;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureExportPreflightItemVO;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -31,14 +35,30 @@ final class InfrastructureExportPolicy {
     private final InfrastructureConnectionResolver resolver;
     private final InfrastructureConnectionTemplateRegistry templateRegistry;
     private final InfrastructureSecretAccessPolicy secretAccessPolicy;
+    private InfrastructurePermissionProofService permissionProofService;
+
+    @Autowired
+    InfrastructureExportPolicy(
+            InfrastructureConnectionResolver resolver,
+            InfrastructureConnectionTemplateRegistry templateRegistry,
+            InfrastructureConnectionPolicy connectionPolicy,
+            @org.springframework.lang.Nullable InfrastructurePermissionProofService permissionProofService) {
+        this.resolver = resolver;
+        this.templateRegistry = templateRegistry;
+        this.secretAccessPolicy = new InfrastructureSecretAccessPolicy(connectionPolicy);
+        this.permissionProofService = permissionProofService;
+    }
 
     InfrastructureExportPolicy(
             InfrastructureConnectionResolver resolver,
             InfrastructureConnectionTemplateRegistry templateRegistry,
             InfrastructureConnectionPolicy connectionPolicy) {
-        this.resolver = resolver;
-        this.templateRegistry = templateRegistry;
-        this.secretAccessPolicy = new InfrastructureSecretAccessPolicy(connectionPolicy);
+        this(resolver, templateRegistry, connectionPolicy, null);
+    }
+
+    @Autowired(required = false)
+    public void setPermissionProofService(InfrastructurePermissionProofService permissionProofService) {
+        this.permissionProofService = permissionProofService;
     }
 
     List<InfrastructureExportPreflightItemVO> classify(
@@ -69,9 +89,10 @@ final class InfrastructureExportPolicy {
                 category = EXPORTABLE;
             } else if (isProduction(record.getEnvironment())) {
                 if ("READ_ONLY".equals(record.getAccessMode())
+                        && !isProductionWritableBlocked(record)
                         && "REACHABLE".equals(record.getConnectivityStatus())
                         && resolvedCredentialCapability(selection.getLocators().get(
-                                record.getConnectionId()), true)) {
+                                record.getConnectionId()), record)) {
                     category = PRODUCTION_CONFIRMATION;
                     reasonCode = "PRODUCTION_READ_ONLY_CONFIRMATION_REQUIRED";
                 } else {
@@ -79,9 +100,11 @@ final class InfrastructureExportPolicy {
                     reasonCode = "PRODUCTION_SECRET_BLOCKED";
                 }
             } else if (isTestEnvironment(record.getEnvironment())
+                    && ("READ_ONLY".equals(record.getAccessMode())
+                            || "READ_WRITE".equals(record.getAccessMode()))
                     && record.getAllowedActions().contains("EXPORT_CREDENTIALS")
                     && resolvedCredentialCapability(selection.getLocators().get(
-                            record.getConnectionId()), false)) {
+                            record.getConnectionId()), record)) {
                 category = EXPORTABLE;
             } else {
                 category = METADATA_ONLY;
@@ -141,6 +164,21 @@ final class InfrastructureExportPolicy {
         return secretAccessPolicy.capabilitiesFor(resolved);
     }
 
+    InfrastructureSecretCapabilities secretCapabilities(
+            InfrastructureConnectionVO record,
+            ResolvedInfrastructureConnection resolved) {
+        if (record == null) {
+            return InfrastructureSecretCapabilities.empty();
+        }
+        if (isProduction(record.getEnvironment()) && isProductionWritableBlocked(record)) {
+            return InfrastructureSecretCapabilities.empty();
+        }
+        Instant now = Instant.now();
+        PermissionProofFact proof = effectiveProof(record, resolved, now);
+        return secretAccessPolicy.capabilitiesFor(
+                resolved, proof, record.getEnvironment(), now);
+    }
+
     private String displayNamespace(InfrastructureConnectionVO record) {
         String named = record.getNamespaceName();
         if (named != null && !named.trim().isEmpty()) {
@@ -154,36 +192,88 @@ final class InfrastructureExportPolicy {
             InfrastructureExportPreflightItemVO item,
             boolean requested,
             boolean productionConfirmed) {
-        if (!requested) {
+        if (!requested || record == null || item == null) {
+            return false;
+        }
+        if ("WRITABLE_SECRET_UI_FORBIDDEN".equals(item.getReasonCode())
+                || "PRODUCTION_SECRET_BLOCKED".equals(item.getReasonCode())) {
             return false;
         }
         if (EXPORTABLE.equals(item.getCategory())
                 && isTestEnvironment(record.getEnvironment())) {
             return true;
         }
+        if (isProductionWritableBlocked(record)) {
+            return false;
+        }
         return PRODUCTION_CONFIRMATION.equals(item.getCategory())
-                && productionConfirmed
-                && "READ_ONLY".equals(record.getAccessMode());
+                && productionConfirmed;
     }
 
-    private boolean resolvedCredentialCapability(SourceLocator locator, boolean readOnlyOnly) {
-        if (locator == null) {
+    private static boolean isProductionWritableBlocked(InfrastructureConnectionVO record) {
+        if (record == null || !"READ_ONLY".equals(record.getAccessMode())) {
+            return true;
+        }
+        if ("WRITABLE_UI_BLOCKED".equals(record.getCredentialHandoffProfile())
+                || "BLOCKED".equals(record.getCredentialHandoffProfile())) {
+            return true;
+        }
+        if ("WRITABLE_SECRET_UI_FORBIDDEN".equals(record.getReasonCode())
+                || "PRODUCTION_SECRET_BLOCKED".equals(record.getReasonCode())) {
+            return true;
+        }
+        return PermissionProofFact.PROVEN_READ_WRITE.equals(record.getPermissionProofStatus());
+    }
+
+    private boolean resolvedCredentialCapability(
+            SourceLocator locator, InfrastructureConnectionVO record) {
+        if (locator == null || record == null) {
+            return false;
+        }
+        boolean productionDomain = isProduction(record.getEnvironment());
+        if (productionDomain && isProductionWritableBlocked(record)) {
             return false;
         }
         try {
             return resolver.withResolvedConnection(locator, resolved -> {
-                InfrastructureSecretCapabilities capabilities =
-                        secretAccessPolicy.capabilitiesFor(resolved);
-                if (readOnlyOnly && !"READ_ONLY_PREFIX".equals(
-                        resolved.getSafeFields().get("credentialMode"))) {
+                Instant now = Instant.now();
+                PermissionProofFact proof = effectiveProof(record, resolved, now);
+                if (productionDomain
+                        && proof != null
+                        && PermissionProofFact.PROVEN_READ_WRITE.equals(proof.getProofStatus())) {
                     return false;
                 }
+                InfrastructureSecretCapabilities capabilities =
+                        secretAccessPolicy.capabilitiesFor(
+                                resolved, proof, record.getEnvironment(), now);
                 return !capabilities.getAllowedRevealFields().isEmpty()
                         || !capabilities.getAllowedCopyFormats().isEmpty();
             });
         } catch (RuntimeException exception) {
             return false;
         }
+    }
+
+    private PermissionProofFact effectiveProof(
+            InfrastructureConnectionVO record,
+            ResolvedInfrastructureConnection resolved,
+            Instant now) {
+        if (permissionProofService == null || record == null) {
+            return null;
+        }
+        PermissionProofFact stored = permissionProofService.currentProof(
+                record.getConnectionId(),
+                EnvironmentDomains.credentialDomainOf(record.getEnvironment()),
+                resolved.getPrincipalSummary(),
+                now);
+        if (stored == null) {
+            // Mockito 仅 stub 三参重载时的兼容兜底；真实服务永不返回 null
+            stored = permissionProofService.currentProof(
+                    record.getConnectionId(),
+                    EnvironmentDomains.credentialDomainOf(record.getEnvironment()),
+                    now);
+        }
+        return InfrastructureConnectionServiceImpl.degradeLegacyReadWriteProof(stored, resolved);
     }
 
     private String requiredCapability(InfrastructureTemplateKey key) {

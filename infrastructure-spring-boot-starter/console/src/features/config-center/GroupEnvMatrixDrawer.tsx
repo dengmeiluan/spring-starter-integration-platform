@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { Alert, Button, Drawer, Popconfirm, Progress, Space, Typography } from 'antd';
+import { Alert, Button, Progress, Space, Typography } from 'antd';
 import { ApiError } from '../../api/apiError';
 import { getConfigContent, listConfigEntries, type ConfigEntry } from '../../api/configCenter';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
+import { ConfirmButton } from '../../components/confirmAction';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
 import { notify } from '../../components/NoticeHost';
 import { downloadText } from '../table-align/tableExport';
@@ -25,7 +27,6 @@ import {
   type MatrixCell,
   type MatrixRowVerdict,
 } from './groupExport';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 组×环境矩阵抽屉（2026-11-21 波9 W-F2a）：一份文件 × N 环境的「有无 / md5 一致性」
@@ -102,9 +103,6 @@ export default function GroupEnvMatrixDrawer({
   const [exporting, setExporting] = useState(false);
   /** 防串台 epoch：关闭/换组作废在途回包（GroupDiffDrawer 同范式）。 */
   const epochRef = useRef(0);
-
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
-    useResizableDrawer('infra.config.diffDrawer.width.v1');
 
   /** 列序：基准最前（◆ 标），其余按 namespaces 顺序。 */
   const columnNamespaceIds = useMemo(() => [
@@ -291,12 +289,79 @@ export default function GroupEnvMatrixDrawer({
 
   const baseNamespaceName = namespaces.find((item) => item.namespaceId === baseNamespaceId)?.namespaceName;
 
+  type MatrixTableRow = { row: MatrixRow; verdict: MatrixRowVerdict };
+  const tableRows = useMemo<MatrixTableRow[]>(
+    () => rows.map((row, index) => ({ row, verdict: verdicts[index] ?? 'unknown' })),
+    [rows, verdicts],
+  );
+
+  const matrixColumns = useMemo<ConsoleTableColumn<MatrixTableRow>[]>(() => [
+    {
+      key: 'dataId',
+      title: 'Data ID',
+      width: 240,
+      fixed: 'left',
+      sortKind: 'text',
+      sortValue: ({ row }) => row.dataId,
+      render: (_value, { row }) => (
+        <Typography.Text className="cc-groupdiff-dataid" title={row.dataId}>
+          <SoftBreakText text={row.dataId} />
+        </Typography.Text>
+      ),
+    },
+    ...columnNamespaceIds.map<ConsoleTableColumn<MatrixTableRow>>((namespaceId, columnIndex) => ({
+      key: `ns:${namespaceId}`,
+      title: (
+        <Typography.Text
+          type="secondary"
+          strong
+          style={{ overflowWrap: 'break-word', fontFamily: 'var(--qh-mono)' }}
+          title={namespaceId}
+        >
+          {columnIndex === 0 ? '◆ ' : ''}{namespaceId}
+        </Typography.Text>
+      ),
+      width: 130,
+      render: (_value, { row }) => {
+        const cell = row.cells[namespaceId] ?? { state: 'running' as const, md5: null };
+        return (
+          <MatrixCellView
+            cell={cell}
+            isBase={columnIndex === 0}
+            diverged={cell.state === 'present'
+              && !!row.baseMd5
+              && !!cell.md5
+              && normalizeMatrixMd5(cell.md5) !== normalizeMatrixMd5(row.baseMd5)}
+            canCompare={Boolean(onCompare)}
+            onCompare={() => onCompare?.(row.dataId, namespaceId)}
+          />
+        );
+      },
+    })),
+    {
+      key: 'verdict',
+      title: '结论',
+      width: 110,
+      sortKind: 'status',
+      sortValue: ({ verdict }) => VERDICT_LABEL[verdict].text,
+      render: (_value, { verdict }) => {
+        const verdictLabel = VERDICT_LABEL[verdict];
+        return verdictLabel.tone ? (
+          <SemanticTag tone={verdictLabel.tone}>{verdictLabel.text}</SemanticTag>
+        ) : (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{verdictLabel.text}</Typography.Text>
+        );
+      },
+    },
+  ], [columnNamespaceIds, onCompare]);
+
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 'min(1080px, 100vw)'}
+      storageKey="infra.config.diffDrawer.width.v1"
+      defaultWidth="min(1080px, 100vw)"
       destroyOnHidden
       title={group ? `组 × 环境矩阵 · ${group}` : '组 × 环境矩阵'}
       extra={rows.length ? (
@@ -306,9 +371,13 @@ export default function GroupEnvMatrixDrawer({
             {summary.unknown ? ` · 未知 ${summary.unknown}` : ''}{summary.empty ? ` · 缺失 ${summary.empty}` : ''}
           </Typography.Text>
           {/* 整组导出接入点：预览（份数+大小估计）确认后串行逐文件下载（无 zip 库降级方案） */}
-          <Popconfirm
-            title={`导出整组（${exportPlan.items.length} 份）`}
-            description={`浏览器将每 300ms 依次触发 ${exportPlan.items.length} 次下载`
+          <ConfirmButton
+            size="small"
+            loading={exporting}
+            disabled={!exportPlan.items.length}
+            title={`逐文件下载（串行间隔 300ms，并发 ${GROUP_EXPORT_POOL_CONCURRENCY} 拉取原文）；脱敏内容会在文件头注释标注 MASKED`}
+            confirmTitle={`导出整组（${exportPlan.items.length} 份）`}
+            confirmDescription={`浏览器将每 300ms 依次触发 ${exportPlan.items.length} 次下载`
               + (exportPlan.estimatedBytes !== null
                 ? `，合计约 ${(exportPlan.estimatedBytes / 1024).toFixed(1)} KB`
                 : '（文件大小未知）')
@@ -316,18 +385,10 @@ export default function GroupEnvMatrixDrawer({
               + '。'}
             okText="开始下载"
             cancelText="取消"
-            disabled={exporting || !exportPlan.items.length}
             onConfirm={() => void runExport()}
           >
-            <Button
-              size="small"
-              loading={exporting}
-              disabled={!exportPlan.items.length}
-              title={`逐文件下载（串行间隔 300ms，并发 ${GROUP_EXPORT_POOL_CONCURRENCY} 拉取原文）；脱敏内容会在文件头注释标注 MASKED`}
-            >
-              导出整组（{exportPlan.items.length} 份）
-            </Button>
-          </Popconfirm>
+            导出整组（{exportPlan.items.length} 份）
+          </ConfirmButton>
           {running ? (
             <>
               <Button size="small" danger onClick={cancel}>取消（{settledCells}/{totalCells}）</Button>
@@ -339,7 +400,6 @@ export default function GroupEnvMatrixDrawer({
         </Space>
       ) : null}
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         基准环境 <Typography.Text strong>{baseNamespaceName || baseNamespaceId || '—'}</Typography.Text>（◆ 列，
         md5 比对锚）· 每格 = 该环境 getConfig 的 ETag 指纹（不拉原文渲染）；偏离格可点击发起与基准的对比。
@@ -364,84 +424,17 @@ export default function GroupEnvMatrixDrawer({
 
       {rows.length ? (
         <div aria-label="组环境矩阵" data-testid="cc-group-env-matrix">
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `minmax(200px, 1.6fr) repeat(${columnNamespaceIds.length}, minmax(110px, 1fr)) 110px`,
-              gap: 10,
-              padding: '6px 6px',
-              borderTop: '1px solid var(--qh-border-secondary)',
-              borderBottom: '1px solid var(--qh-border-secondary)',
-              fontSize: 12,
-            }}
-          >
-            <Typography.Text type="secondary" strong>Data ID</Typography.Text>
-            {columnNamespaceIds.map((namespaceId, index) => (
-              // R186 扁平高亮：namespaceId 是机器坐标（dev/qa/uat…），列头补 mono
-              // 与 .mcp-cell-mono 锚点同语义（.cc-groupdiff-dataid 同值判例）。
-              <Typography.Text
-                key={namespaceId}
-                type="secondary"
-                strong
-                style={{ overflowWrap: 'break-word', fontFamily: 'var(--qh-mono)' }}
-                title={namespaceId}
-              >
-                {index === 0 ? '◆ ' : ''}{namespaceId}
-              </Typography.Text>
-            ))}
-            <Typography.Text type="secondary" strong>结论</Typography.Text>
-          </div>
-          {rows.map((row, rowIndex) => {
-            const verdict = verdicts[rowIndex];
-            const verdictLabel = VERDICT_LABEL[verdict];
-            return (
-              <div
-                key={row.dataId}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: `minmax(200px, 1.6fr) repeat(${columnNamespaceIds.length}, minmax(110px, 1fr)) 110px`,
-                  gap: 10,
-                  padding: '6px 6px',
-                  borderTop: '1px solid var(--qh-border-secondary)',
-                  fontSize: 12,
-                  alignItems: 'baseline',
-                }}
-              >
-                {/* R186 扁平高亮：dataId 是机器坐标——复用 .cc-groupdiff-dataid
-                    （GroupDiffDrawer.tsx:548 同款，mono 定义在 config-center.css，此处零新 CSS） */}
-                <Typography.Text className="cc-groupdiff-dataid" title={row.dataId}>
-                  <SoftBreakText text={row.dataId} />
-                </Typography.Text>
-                {columnNamespaceIds.map((namespaceId, columnIndex) => {
-                  // cell 兜底（波9 兵蚁 P2）：矩阵打开期间 namespaces 数组变化（新增 ns）时
-                  // columnNamespaceIds 增列而 cells 未初始化——按 running 占位，探测段补齐。
-                  const cell = row.cells[namespaceId] ?? { state: 'running' as const, md5: null };
-                  return (
-                  <MatrixCellView
-                    key={namespaceId}
-                    cell={cell}
-                    isBase={columnIndex === 0}
-                    // 跨通道比对走归一（裸 entry.md5 vs ETag 带引号形态，
-                    // 与 matrixRowVerdict 同纪律——见 normalizeMatrixMd5 javadoc）
-                    diverged={cell.state === 'present'
-                      && !!row.baseMd5
-                      && !!cell.md5
-                      && normalizeMatrixMd5(cell.md5) !== normalizeMatrixMd5(row.baseMd5)}
-                    canCompare={Boolean(onCompare)}
-                    onCompare={() => onCompare?.(row.dataId, namespaceId)}
-                  />
-                  );
-                })}
-                <span>
-                  {verdictLabel.tone ? (
-                    <SemanticTag tone={verdictLabel.tone}>{verdictLabel.text}</SemanticTag>
-                  ) : (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{verdictLabel.text}</Typography.Text>
-                  )}
-                </span>
-              </div>
-            );
-          })}
+          <ConsoleTable<MatrixTableRow>
+            tableId="config|env-matrix"
+            density="compact"
+            rowKey={({ row }) => row.dataId}
+            data={tableRows}
+            columns={matrixColumns}
+            pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
+            scroll={{ x: 'max-content' }}
+            search="auto"
+            findTextOf={({ row, verdict }) => `${row.dataId} ${VERDICT_LABEL[verdict].text} ${columnNamespaceIds.map((id) => row.cells[id]?.md5 ?? '').join(' ')}`}
+          />
         </div>
       ) : running ? (
         <Typography.Text type="secondary">正在读取基准环境的分组文件清单…</Typography.Text>
@@ -453,7 +446,7 @@ export default function GroupEnvMatrixDrawer({
           description="行清单来自基准环境的组内配置列表——基准侧为空就没有可矩阵化的行。"
         />
       ) : null}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }
 

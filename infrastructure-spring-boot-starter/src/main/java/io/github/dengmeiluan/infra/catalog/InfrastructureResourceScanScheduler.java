@@ -5,6 +5,9 @@ import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
 import io.github.dengmeiluan.infra.vo.InfrastructureStaleRefreshVO;
+import io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseHub;
+import io.github.dengmeiluan.infra.web.ws.InfraEventMessage;
+import io.github.dengmeiluan.infra.web.ws.InfraEventType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.DependsOn;
@@ -56,12 +59,18 @@ public class InfrastructureResourceScanScheduler {
             new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicInteger roundCursor =
             new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong lastRoundCompletedAtEpochMs =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicInteger lastRoundSubmittedSources =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     /**
      * 2026-11-26（2.0.229 登记对账）：孤儿登记/状态行退役需要目录 mapper。
      * 与 {@link InfrastructureResourceScanCoordinator#setScanStateMapper} 同款可选注入——
      * 未注入（单测只覆盖派发路径）时退役整体跳过，不影响扫描主链路。
      */
     private io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper;
+    private InfrastructureResourceLocatorServiceImpl locatorService;
+    private InfrastructureStatusSseHub statusSseHub;
 
     public InfrastructureResourceScanScheduler(
             InfrastructureModuleProperties properties,
@@ -104,6 +113,28 @@ public class InfrastructureResourceScanScheduler {
     public void setCatalogMapper(
             io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper) {
         this.catalogMapper = catalogMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLocatorService(InfrastructureResourceLocatorServiceImpl locatorService) {
+        this.locatorService = locatorService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStatusSseHub(InfrastructureStatusSseHub statusSseHub) {
+        this.statusSseHub = statusSseHub;
+    }
+
+    public boolean isRoundRunning() {
+        return roundRunning.get();
+    }
+
+    public long getLastRoundCompletedAtEpochMs() {
+        return lastRoundCompletedAtEpochMs.get();
+    }
+
+    public int getLastRoundSubmittedSources() {
+        return lastRoundSubmittedSources.get();
     }
 
     // 1.0.8：initialDelay 可配（默认 0 保持产线启动即扫）——本地/调试栈可调大跳过首轮，
@@ -364,8 +395,33 @@ public class InfrastructureResourceScanScheduler {
             int submitted = dispatchScans(pending, bypassReuseCaches);
             roundCursor.addAndGet(Math.max(0, submitted));
             retireOrphanRegistrations(round);
+            long completedAt = System.currentTimeMillis();
+            lastRoundCompletedAtEpochMs.set(completedAt);
+            lastRoundSubmittedSources.set(submitted);
+            notifyBackgroundScanCompleted(submitted, bypassReuseCaches, completedAt);
         } finally {
             roundRunning.set(false);
+        }
+    }
+
+    private void notifyBackgroundScanCompleted(
+            int submittedSources, boolean forced, long completedAtEpochMs) {
+        if (submittedSources > 0 && locatorService != null) {
+            try {
+                // 标记聚合陈旧（绝不清缓存）并主动异步刷新默认 catalog-stats（刷新后推送 CATALOG_STATS_UPDATED）
+                locatorService.invalidateAggregates();
+                locatorService.refreshDefaultCatalogStatsAsync();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (statusSseHub != null) {
+            Map<String, Object> data = new LinkedHashMap<String, Object>();
+            data.put("submittedSources", Integer.valueOf(submittedSources));
+            data.put("forced", Boolean.valueOf(forced));
+            data.put("completedAtEpochMs", Long.valueOf(completedAtEpochMs));
+            statusSseHub.publish(
+                    InfraEventType.RESOURCE_SCAN_COMPLETED,
+                    new InfraEventMessage(InfraEventType.RESOURCE_SCAN_COMPLETED, null, null, data));
         }
     }
 

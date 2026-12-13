@@ -15,19 +15,32 @@ const read = (file: string) => stripComments(
 ).replace(/\r\n/g, '\n');
 
 const HOSTS = [
-  'features/connections/ToolbarFilters.tsx',
+  /* 2026-12-07：连接页 ToolbarFilters 与资源页 ResourceLocatorPage 的「保存视图」菜单
+     合并进唯一组件 SavedViewsMenu，行内加载由此承载。 */
+  'components/SavedViewsMenu.tsx',
   'pages/ConnectionsPage.tsx',
   'features/resource-locator/RefreshSourceDrawer.tsx',
-  /* 2026-12-02：资源页「保存视图」下拉是第四处同形实现（此前漏收编）——
-     同一 Spin + 次级文案手拼，现并入 InlineLoading 并纳入本守卫。 */
+];
+
+const SAVED_VIEWS_DELEGATORS = [
+  'features/connections/ToolbarFilters.tsx',
   'pages/ResourceLocatorPage.tsx',
 ];
 
-test('三处行内加载全部走 InlineLoading，不再 Spin+文案手拼', () => {
+test('行内加载全部走 InlineLoading，保存视图宿主委托 SavedViewsMenu，不再 Spin+文案手拼', () => {
   for (const file of HOSTS) {
     const source = read(file);
     assert.match(source, /import \{ InlineLoading \} from/, `${file}：未 import InlineLoading`);
     assert.match(source, /<InlineLoading\b/, `${file}：没有 InlineLoading 使用点`);
+    assert.doesNotMatch(
+      source,
+      /<Spin size="small" \/>\s*\n\s*<Typography\.Text type="secondary">/,
+      `${file}：又出现 Spin + 次级文案的手拼加载行`,
+    );
+  }
+  for (const file of SAVED_VIEWS_DELEGATORS) {
+    const source = read(file);
+    assert.match(source, /<SavedViewsMenu\b/, `${file}：未委托共享 SavedViewsMenu`);
     assert.doesNotMatch(
       source,
       /<Spin size="small" \/>\s*\n\s*<Typography\.Text type="secondary">/,
@@ -42,7 +55,7 @@ test('InlineLoading 基座：small 档 + status 语义 + 双根样式', () => {
   assert.match(source, /role="status"/, '必须带 status 角色');
   assert.match(source, /aria-label=\{text\}/, '缺无障碍标签');
   assert.match(source, /console-inline-loading/, '缺统一类名');
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
   assert.match(
     css,
     /body :is\(\.infra-console-shell, \.infra-console-layer, \.ant-dropdown, \.ant-select-dropdown, \.ant-popover, \.ant-modal\) \.console-inline-loading/,

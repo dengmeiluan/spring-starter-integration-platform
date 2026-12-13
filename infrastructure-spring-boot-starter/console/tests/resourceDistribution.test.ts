@@ -28,6 +28,7 @@ const {
   accumulateAdoptionAudit,
   adoptionAuditAbsent,
   adoptionGroupViews,
+  filterSourceReconcileRows,
   instanceTypeMatrixAbsent,
   matrixCellTone,
   memberHistogramAbsent,
@@ -37,6 +38,8 @@ const {
   orphanSuspectTone,
   pivotInstanceTypeMatrix,
   providerCountViews,
+  reconcileStatusPresentation,
+  summarizeSourceReconcile,
 } = await import('../src/features/resource-locator/resourceDistributionView.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -279,17 +282,18 @@ test('accumulateAdoptionAudit：旧后端截断无 nextOffset → truncatedWitho
   assert.equal(absent.truncatedWithoutPaging, false);
 });
 
-test('翻页契约：api 带 offset 入参与 nextOffset 类型；抽屉「加载更多」接线（Drawer 内取数，页面层禁改）', () => {
+test('翻页契约：api 带 offset 入参与 nextOffset 类型；抽屉走 ConsoleTable 统一翻页（自动拉取续页，无双控件）', () => {
   // api：offset 入参（首屏 undefined 不带参）+ nextOffset 可缺省类型（旧后端兼容）
-  assert.match(apiSource, /export function getAdoptionAudit\(offset\?: number\)/);
+  assert.match(apiSource, /export function getAdoptionAudit\(offset\?: number(?:,\s*signal\?: AbortSignal)?\)/);
   assert.match(apiSource, /params: offset === undefined \? undefined : \{ offset \}/);
   assert.match(apiSource, /nextOffset\?: number \| null/);
-  // 抽屉：nextOffset 存在才出按钮；取数把 nextOffset 原样回传（keyset nextCursor 同构）
+  // 抽屉：翻页触发服务端续页拉取，移除旧外部 ShowMoreRow 双控件冲突
   assert.match(drawersTsx, /getAdoptionAudit\(nextOffset\)/);
   assert.match(drawersTsx, /typeof nextOffset === 'number'/);
-  assert.match(drawersTsx, /ariaLabel="加载更多跨源同源组"/);
-  // 失败诚实：不吞错（可重试提示在场）
-  assert.match(drawersTsx, /加载下一页失败，可重试/);
+  assert.doesNotMatch(drawersTsx, /<ShowMoreRow\b/, '跨源同源组表不应再与表外 ShowMoreRow 双控件冲突');
+  // 失败诚实：通过 ConsoleTable loadError 暴露可重试提示
+  assert.match(drawersTsx, /加载下一页跨源同源组失败/);
+  assert.match(drawersTsx, /onRetry: loadMore/);
   // 首页重拉（props.audit 引用变化）清空追加页——不把上一轮会话的组错当本轮
   assert.match(drawersTsx, /setExtraPages\(\[\]\);/);
 });
@@ -371,11 +375,13 @@ test('契约④：矩阵点格回写主表资源类型筛选（updateFilter 单�
   assert.match(locatorPage, /applyKeyword\(displayName\)/, '点跨源组按 displayName 检索（applyKeyword 单口）');
 });
 
-test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 诚实标注 + 缺席空态', () => {
-  assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.matrixDrawer\.width\.v1'\)/);
-  assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.auditDrawer\.width\.v1'\)/);
-  // 2026-11-27：手柄收进 <DrawerResizeHandle />（两个抽屉各一处）
-  assert.equal((drawersTsx.match(/<DrawerResizeHandle /g) ?? []).length, 2, '两个抽屉都要挂统一手柄');
+test('契约⑤：抽屉形态——ConsoleDrawer 拖拽记忆 + ConsoleTable 矩阵 + truncated 诚实标注 + 缺席空态', () => {
+  assert.match(drawersTsx, /storageKey="infra\.locator\.matrixDrawer\.width\.v1"/);
+  assert.match(drawersTsx, /storageKey="infra\.locator\.auditDrawer\.width\.v1"/);
+  // 2026-12-07：两抽屉统一收编为 ConsoleDrawer（手柄与 useResizableDrawer 在外壳单源）
+  assert.equal((drawersTsx.match(/<ConsoleDrawer\b/g) ?? []).length, 2, '两个抽屉都要走 ConsoleDrawer');
+  const consoleDrawerSource = read('../src/components/ConsoleDrawer.tsx');
+  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
   // truncated 不得装全量（2026-11-22 翻页补缺随迁：静态标注只在旧后端无 nextOffset 时出）
   assert.match(drawersTsx, /accumulated\.truncatedWithoutPaging \? \(/);
   assert.match(drawersTsx, /结果已截断/);
@@ -385,9 +391,9 @@ test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 
   // 孤儿 hint 与活跃读数
   assert.match(drawersTsx, /源失联但资源仍活跃/);
   assert.match(drawersTsx, /orphan\.activeResources\.toLocaleString\(\)/);
-  // 矩阵克隆 HealthHeatGrid 形态：行=实例 title 全名、点格计数>0 才可点
-  assert.match(drawersTsx, /className="infra-health-grid-row"/);
-  assert.match(drawersTsx, /title=\{row\.instanceName\}/);
+  // 2026-12-07：矩阵收编为 ConsoleTable（resources|dist-matrix），实例列带 tooltip 全名、点格计数>0 才可点
+  assert.match(drawersTsx, /tableId="resources\|dist-matrix"/);
+  assert.match(drawersTsx, /ellipsis=\{\{ tooltip: row\.instanceName \}\}/);
   // R187 双维下推随迁：count<=0 不可点的语义不变；onPickCell 优先、缺席降级 onPickType
   assert.match(drawersTsx, /if \(count <= 0\) return;/);
   assert.match(drawersTsx, /if \(onPickCell\) onPickCell\(row\.instanceName, type\.resourceType\)/);
@@ -395,37 +401,26 @@ test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 
 });
 
 test('R187 板块打通：孤儿行→Sources 出口走 buildSourcesUrl 双轨；矩阵 onPickCell 双维缺席降级单维', () => {
-  // 孤儿行出口：sourceKey 此前零出口——经 buildSourcesUrl（全站唯一构造器，命令面板
-  // SOURCE 深链同款消费）出 /sources?source= 深链，双轨（postMessage + shim navigate）。
+  // 孤儿行出口：sourceKey 经 buildSourcesUrl 出 /sources?source= 深链，双轨（postMessage + shim navigate）
   assert.match(drawersTsx, /buildSourcesUrl\(orphan\.sourceKey\)/, '孤儿行必须经 buildSourcesUrl 构造深链');
   assert.match(drawersTsx, /postCrossModuleNavToHost\(url\)/, 'postMessage 轨必须在场（IAB 内 query 不丢）');
   assert.match(drawersTsx, /navigateInConsole\(url\)/, 'shim navigate 兜底轨必须在场');
-  // 按钮恒定行尾（位置恒定铁律：不随行内元数据多少漂移）
-  assert.match(drawersTsx, /marginLeft: 'auto'/);
-  // 双维 prop 签名：两维一起交页面（接线方=ResourceLocatorPage 归 W-F1，本批只造组件侧；
-  // 缺席降级断言见契约⑤随迁行）
+  // 操作按钮落在独立右对齐列（位置恒定铁律：列宽固定在行尾，不随元数据漂移）
+  assert.match(drawersTsx, /key: 'actions'[\s\S]{0,120}align: 'right'[\s\S]{0,650}去来源页/);
+  // 双维 prop 签名：两维一起交页面
   assert.match(drawersTsx, /onPickCell\?: \(instanceName: string, resourceType: string\) => void/);
 });
 
-test('2026-11-22 布局残余清零：三处固定高列表「展开全部/收起」+ 各自偏好键记忆', () => {
-  // 矩阵 460 / 同源组 380 / 孤儿 300 此前纯内滚，长清单只能小窗滚——展开后
-  // maxHeight 解除（undefined 分支）、列表随抽屉整体滚动，收起回原值。
-  // 键沿 infra.locator.*.v1 命名风格三处各自独立（矩阵与两张审计清单诉求互不相关）。
-  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.matrixExpanded\.v1'\)/);
-  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.auditGroupsExpanded\.v1'\)/);
-  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.auditOrphansExpanded\.v1'\)/);
-  // 展开解除上限 / 收起回原值（460/380/300 字面量钉死，不许顺手改档）
-  assert.match(drawersTsx, /maxHeight: matrixExpanded \? undefined : 460/);
-  assert.match(drawersTsx, /maxHeight: groupsExpanded \? undefined : 380/);
-  assert.match(drawersTsx, /maxHeight: orphansExpanded \? undefined : 300/);
-  // 切换钮：aria-expanded + 展开全部/收起文案（SourcesPage 收起钮同款形态）
-  assert.match(drawersTsx, /aria-expanded=\{matrixExpanded\}/);
-  assert.match(drawersTsx, /aria-expanded=\{groupsExpanded\}/);
-  assert.match(drawersTsx, /aria-expanded=\{orphansExpanded\}/);
-  assert.match(drawersTsx, /\{orphansExpanded \? '收起' : '展开全部'\}/);
-  // 偏好读写：'1'/'0' 载荷（useChromeCollapse 同款）+ 读写容错
-  assert.match(drawersTsx, /localStorage\.getItem\(storageKey\) === '1'/);
-  assert.match(drawersTsx, /localStorage\.setItem\(storageKey, next \? '1' : '0'\)/);
+test('2026-12-07 布局残余清零：三张分布清单收编为分页 ConsoleTable，折叠偏好收敛到 useExpandedPreference 单源', () => {
+  // 2026-12-07：矩阵 / 同源组 / 孤儿三处收编为统一 ConsoleTable（自带分页、切页长、搜索与自适应高度）
+  assert.match(drawersTsx, /tableId="resources\|dist-matrix"[\s\S]{0,240}pagination=\{\{ pageSize: 20, pageSizeOptions: \[20, 50, 100\], showSizeChanger: true, visibility: 'overflow' \}\}/);
+  assert.match(drawersTsx, /tableId="resources\|logical-groups"[\s\S]{0,520}pagination=\{\{[\s\S]{0,200}pageSize: groupPageSize,[\s\S]{0,120}pageSizeOptions: \[15, 30, 50\],/);
+  assert.match(drawersTsx, /tableId="resources\|orphan-sources"[\s\S]{0,240}pagination=\{\{ pageSize: 15, pageSizeOptions: \[15, 30, 50\], showSizeChanger: true, visibility: 'overflow' \}\}/);
+  assert.doesNotMatch(drawersTsx, /maxHeight:\s*(460|380|300)/, '不应残留固定高度小窗内滚容器');
+  // 共享展开偏好单源 hook（useExpandedPreference）保持 '1'/'0' 载荷与读写容错
+  const expandedHook = read('../src/hooks/useExpandedPreference.ts');
+  assert.match(expandedHook, /localStorage\.getItem\(storageKey\) === '1'/);
+  assert.match(expandedHook, /localStorage\.setItem\(storageKey, next \? '1' : '0'\)/);
 });
 
 test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 strong 对齐预览 infra-tag-key 语言', () => {
@@ -525,4 +520,112 @@ test('波8·providerCountViews：缺席→null；计数降序+同数名字典序
   assert.deepEqual(rows.map((row) => row.providerType), ['ALIYUN', 'NACOS']);
   assert.equal(rows[0].count, 24, '同名 provider 重复行合并计数（覆盖会静默丢组）');
   assert.equal(rows.length, 2, '空 provider 名剔除');
+});
+
+/* ═══ 2026-12-08 扫描对账四态归因 + 横向表格 Drawer + 工具栏 1280 防裁切 ═══ */
+
+test('扫描对账四态归因：normalizeSourceReconcile / summarizeSourceReconcile / filterSourceReconcileRows', () => {
+  const rows = normalizeSourceReconcile([
+    {
+      sourceKey: '1'.repeat(64),
+      sourceLabel: 'POLARDB_MYSQL · uat · polardb-a',
+      providerType: 'ALIYUN',
+      environment: 'uat',
+      scannedCount: 100,
+      catalogActiveCount: 100,
+      graceRetainedCount: 0,
+      delta: 0,
+      scanStatus: 'SUCCESS',
+      reconcileStatus: 'MATCHED',
+    },
+    {
+      sourceKey: '2'.repeat(64),
+      sourceLabel: 'MYSQL · qa',
+      providerType: 'NACOS',
+      environment: 'qa',
+      scannedCount: 500,
+      catalogActiveCount: 1200,
+      graceRetainedCount: 0,
+      delta: -700,
+      scanStatus: 'PARTIAL',
+      errorCode: 'SOURCE_PARTIAL',
+      reconcileStatus: 'PARTIAL_CAPPED',
+    },
+    {
+      sourceKey: '3'.repeat(64),
+      sourceLabel: 'ROCKETMQ · prod',
+      providerType: 'ALIYUN',
+      environment: 'prod',
+      scannedCount: 80,
+      catalogActiveCount: 85,
+      graceRetainedCount: 5,
+      delta: -5,
+      scanStatus: 'SUCCESS',
+      reconcileStatus: 'GRACE_RETAINED',
+    },
+    {
+      sourceKey: '4'.repeat(64),
+      providerType: 'NACOS',
+      environment: 'dev',
+      scannedCount: 80,
+      catalogActiveCount: 86,
+      graceRetainedCount: 2,
+      delta: -6,
+      scanStatus: 'SUCCESS',
+    },
+  ])!;
+
+  // 排序：真异常 DRIFT 最前 → 限流保留 → 宽限观察 → 一致
+  assert.deepEqual(
+    rows.map((row) => row.reconcileStatus),
+    ['DRIFT', 'PARTIAL_CAPPED', 'GRACE_RETAINED', 'MATCHED'],
+  );
+  assert.equal(rows[0].sourceLabel, 'NACOS · dev', '缺 sourceLabel 时自动拼 providerType · environment');
+  assert.equal(rows[1].sourceLabel, 'MYSQL · qa');
+  assert.equal(rows[1].errorCode, 'SOURCE_PARTIAL');
+  assert.equal(rows[2].graceRetainedCount, 5);
+
+  const summary = summarizeSourceReconcile(rows);
+  assert.deepEqual(summary, {
+    total: 4,
+    driftCount: 1,
+    partialCount: 1,
+    graceCount: 1,
+    matchedCount: 1,
+    diffCount: 3,
+  });
+
+  assert.equal(filterSourceReconcileRows(rows, 'ALL_DIFF').length, 3);
+  assert.equal(filterSourceReconcileRows(rows, 'DRIFT').length, 1);
+  assert.equal(filterSourceReconcileRows(rows, 'PARTIAL_CAPPED').length, 1);
+  assert.equal(filterSourceReconcileRows(rows, 'GRACE_RETAINED').length, 1);
+  assert.equal(filterSourceReconcileRows(rows, 'ALL').length, 4);
+
+  assert.equal(reconcileStatusPresentation('DRIFT').tone, 'error');
+  assert.equal(reconcileStatusPresentation('PARTIAL_CAPPED').tone, 'info');
+  assert.equal(reconcileStatusPresentation('GRACE_RETAINED').tone, 'neutral');
+  assert.equal(reconcileStatusPresentation('MATCHED').tone, 'success');
+});
+
+test('扫描对账横向表格抽屉与工具栏防裁切契约', () => {
+  const reconcileDrawer = read('../src/features/resource-locator/SourceReconcileDrawer.tsx');
+  const locatorCss = read('../src/styles/resource-locator.css');
+
+  // 抽屉外壳与横向 ConsoleTable 8 列
+  assert.match(reconcileDrawer, /<ConsoleDrawer\b/);
+  assert.match(reconcileDrawer, /tableId="resources\|source-reconcile"/);
+  assert.match(reconcileDrawer, /search="pinned"/);
+  for (const colTitle of ['来源名称', '提供方', '环境', '对账归因', '扫描数', '目录活跃', '宽限保留', '差值']) {
+    assert.ok(reconcileDrawer.includes(`title: '${colTitle}'`), `对账明细抽屉缺少列：${colTitle}`);
+  }
+  for (const tabLabel of ['全部差异', '异常差异', '限流保留', '宽限观察', '全部来源']) {
+    assert.ok(reconcileDrawer.includes(tabLabel), `对账明细抽屉缺少状态分段：${tabLabel}`);
+  }
+  assert.ok(prefsKeys.includes('infra.locator.reconcileDrawer.width.v1'), 'prefsKeys 未登记对账抽屉宽度键');
+
+  // 工具栏 1280px/1440px 防右裁切：搜索框弹性 180~340px + Space 允许换行
+  assert.match(locatorCss, /\.infra-resource-filters \.infra-locator-search \.infra-search-box \{[\s\S]{0,160}flex: 1 1 200px;[\s\S]{0,80}min-width: 180px;[\s\S]{0,80}max-width: 340px;/);
+  assert.match(locatorCss, /\.infra-toolbar-row \{[\s\S]{0,160}min-width: 0;[\s\S]{0,60}max-width: 100%;/);
+  assert.match(locatorPage, /<Space size=\{\[6, 6\]\} wrap className="infra-view-controls">/);
+  assert.match(locatorPage, /<Space size=\{\[6, 6\]\} wrap>/);
 });

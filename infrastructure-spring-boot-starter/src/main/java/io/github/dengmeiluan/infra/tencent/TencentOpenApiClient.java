@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.tencent;
 
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -130,6 +132,22 @@ public final class TencentOpenApiClient {
         return call("DescribeRabbitMQQueues", payload);
     }
 
+    /** TDMQ 专享版 RabbitMQ(amqp-*) VirtualHost 列表：trabbit(Serverless) 对专享实例报 instance does not exist 时的回退。 */
+    public String describeTdmqRabbitMqVirtualHosts(String instanceId, int limit, int offset) throws IOException {
+        return call("DescribeRabbitMQVirtualHosts", "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}");
+    }
+
+    /** TDMQ 专享版 RabbitMQ(amqp-*) 消费者列表：trabbit(Serverless) 对专享实例报 instance does not exist 时的回退。 */
+    public String describeTdmqRabbitMqConsumers(String instanceId, String virtualHost,
+                                                int limit, int offset) throws IOException {
+        String payload = "{\"InstanceId\":\"" + escape(instanceId) + "\""
+                + (virtualHost == null || virtualHost.isEmpty() ? ""
+                    : ",\"VirtualHost\":\"" + escape(virtualHost) + "\"")
+                + ",\"Limit\":" + limit + ",\"Offset\":" + offset + "}";
+        return call("DescribeRabbitMQConsumers", payload);
+    }
+
     public String describeTrocketTopic(String instanceId, String topic) throws IOException {
         return call("DescribeTopic", "{\"InstanceId\":\"" + escape(instanceId) + "\""
                 + ",\"Topic\":\"" + escape(topic) + "\"}");
@@ -190,14 +208,17 @@ public final class TencentOpenApiClient {
     }
 
     public String call(String action, String payloadJson) throws IOException {
+        InfrastructureCancelContext.checkCancelled();
         long timestamp = Instant.now().getEpochSecond();
         String body = payloadJson == null ? "{}" : payloadJson;
         String authorization = TencentOpenApiSigners.authorization(
                 secretId, secretKey, service, host, timestamp, action, body);
+        int connectTimeout = InfrastructureCancelContext.boundTimeoutMillis(CONNECT_TIMEOUT_MS);
+        int readTimeout = InfrastructureCancelContext.boundTimeoutMillis(READ_TIMEOUT_MS);
         HttpURLConnection connection = (HttpURLConnection) new URL("https://" + host + "/").openConnection();
-        try {
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            connection.setReadTimeout(READ_TIMEOUT_MS);
+        try (InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.registerHttpConnection(connection)) {
+            connection.setConnectTimeout(connectTimeout);
+            connection.setReadTimeout(readTimeout);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", TencentOpenApiSigners.contentType());
@@ -253,6 +274,7 @@ public final class TencentOpenApiClient {
             byte[] chunk = new byte[4096];
             int read;
             while ((read = stream.read(chunk)) >= 0) {
+                InfrastructureCancelContext.checkCancelled();
                 buffer.write(chunk, 0, read);
             }
             return new String(buffer.toByteArray(), StandardCharsets.UTF_8);

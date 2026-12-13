@@ -4,6 +4,8 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -16,6 +18,9 @@ import java.util.Set;
 /** 面板 provider 注册表：productType → provider 一对一，重复注册 fail-fast（同 scanner 注册表纪律）。 */
 @Component
 public class InfrastructureResourceDetailPanelProviderRegistry {
+    private static final Logger log =
+            LoggerFactory.getLogger(InfrastructureResourceDetailPanelProviderRegistry.class);
+
     private final Map<InfrastructureProductType, ResourceDetailPanelProvider> providers;
     private final Map<InfrastructureProductType, Set<InfrastructureResourceType>> supported;
 
@@ -32,7 +37,7 @@ public class InfrastructureResourceDetailPanelProviderRegistry {
         }
         this.providers = Collections.unmodifiableMap(registrations);
         this.supported = Collections.unmodifiableMap(types);
-        System.err.println("[PANEL-REGISTRY] registered=" + registrations.keySet());
+        log.debug("[PANEL-REGISTRY] registered={}", registrations.keySet());
     }
 
     /** 是否有 provider 支持该产品+资源类型出面板（无注册/无类型集均视为不支持，fail-closed）。 */

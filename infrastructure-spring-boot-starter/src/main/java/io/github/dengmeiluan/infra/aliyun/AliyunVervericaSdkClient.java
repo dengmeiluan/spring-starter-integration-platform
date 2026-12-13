@@ -13,6 +13,7 @@ import com.aliyun.sdk.service.ververica20220718.models.ListDeploymentsResponse;
 import com.aliyun.sdk.service.ververica20220718.models.ListJobsRequest;
 import com.aliyun.sdk.service.ververica20220718.models.ListJobsResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeoutException;
  */
 public final class AliyunVervericaSdkClient {
 
-    private static final long READ_TIMEOUT_SECONDS = 8L;
+    private static final int READ_TIMEOUT_MS = 3500;
 
     private final AsyncClient client;
     private final ObjectMapper mapper;
@@ -90,12 +91,19 @@ public final class AliyunVervericaSdkClient {
         return mapper.writeValueAsString(response.getBody());
     }
 
-    private static <T> T await(java.util.concurrent.CompletableFuture<T> future) throws Exception {
-        try {
-            return future.get(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    private static <T> T await(final java.util.concurrent.CompletableFuture<T> future) throws Exception {
+        InfrastructureCancelContext.checkCancelled();
+        int timeoutMs = InfrastructureCancelContext.boundTimeoutMillis(READ_TIMEOUT_MS);
+        try (InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.register(new Runnable() {
+            @Override
+            public void run() {
+                future.cancel(true);
+            }
+        })) {
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException timeout) {
             future.cancel(true);
-            throw new IllegalStateException("ververica 只读调用超时（" + READ_TIMEOUT_SECONDS + "s）");
+            throw new IllegalStateException("ververica 只读调用超时（" + timeoutMs + "ms）");
         } catch (ExecutionException failure) {
             Throwable cause = failure.getCause() == null ? failure : failure.getCause();
             throw new IllegalStateException(cause.getClass().getSimpleName() + ": " + cause.getMessage());

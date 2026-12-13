@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Popconfirm, Popover, Typography } from 'antd';
-import SemanticTag from '../../components/SemanticTag';
+import { Button, Popover, Typography } from 'antd';
+import { ConfirmButton } from '../../components/confirmAction';
+import { ReadoutBand } from '../../components/ReadoutBand';
+import SemanticTag, { ScanStatusBadge } from '../../components/SemanticTag';
+import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
+import { useExpandedPreference } from '../../hooks/useExpandedPreference';
 import { notify } from '../../components/NoticeHost';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatClock, formatDateTime, formatDuration } from '../../utils/datetime.ts';
 import { StatusDot } from '../../components/StatusDot';
-import { ReadoutCell } from '../../components/ReadoutCell';
 import {
   getInfrastructureResourceOptions,
   refreshStaleSources,
@@ -24,7 +27,6 @@ import {
   scanFailurePresentation,
   sourceOutcomeStatusText,
 } from './resourceLocatorView';
-import ScanStatusBadge from './ScanStatusBadge';
 import {
   hasScanSignal,
   isScanSnapshotTerminal,
@@ -35,9 +37,10 @@ import {
   scanPostureSummary,
   scanSnapshotCounts,
   scanSnapshotStatusPresentation,
+  scanStatusPresentation,
   saveScanSnapshot,
 } from './scanTimelineView';
-import type { ScanRefreshSnapshot } from './scanTimelineView';
+import type { ScanPostureRow, ScanRefreshSnapshot } from './scanTimelineView';
 
 
 
@@ -133,24 +136,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
   }, [fetchCoverage, onSourcesChanged]);
 
   // 失败优先（任务2）：偏好键 infra.scan.failedFirst.v1（'1'/'0'，未设置=目录序）。
-  // 写入在 toggle updater 内（ResourceDistributionDrawers.useListExpandedPreference
-  // 同款形态：幂等、隐私模式静默降级为仅本次会话生效）。
-  const [failedFirst, setFailedFirst] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('infra.scan.failedFirst.v1') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleFailedFirst = useCallback(() => {
-    setFailedFirst((current) => {
-      const next = !current;
-      try {
-        window.localStorage.setItem('infra.scan.failedFirst.v1', next ? '1' : '0');
-      } catch { /* 隐私模式：偏好写不进只影响「记忆」，不影响本次切换 */ }
-      return next;
-    });
-  }, []);
+  const { expanded: failedFirst, toggle: toggleFailedFirst } = useExpandedPreference('infra.scan.failedFirst.v1');
 
   // 快照归约：只认资源刷新任务（reduceScanSnapshotEvent 以 SCAN_SOURCE 逐源事件
   // 为锚，连接刷新/验证事件自然落空）。落盘放 effect——setState updater 里做
@@ -196,6 +182,53 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
   const snapshotCounts = snapshot ? scanSnapshotCounts(snapshot) : null;
   const snapshotTag = snapshot ? scanSnapshotStatusPresentation(snapshot.status) : null;
 
+  const sourceColumns = useMemo<ConsoleTableColumn<ScanPostureRow>[]>(() => [
+    {
+      key: 'status',
+      dataIndex: 'status',
+      title: '状态',
+      width: 100,
+      sortKind: 'status',
+      sortValue: (row) => scanStatusPresentation(row.status).label,
+      searchText: (row) => scanStatusPresentation(row.status).label,
+      render: (_value: unknown, row) => (
+        <ScanStatusBadge
+          status={row.status}
+          errorCode={row.errorCode}
+          errorSummary={row.errorSummary}
+          consecutiveFailures={row.consecutiveFailures}
+          nextAttemptAt={row.nextAttemptAt}
+        />
+      ),
+    },
+    {
+      key: 'sourceLabel',
+      dataIndex: 'sourceLabel',
+      title: '来源',
+      width: 220,
+      ellipsis: true,
+      sortKind: 'text',
+      sortValue: (row) => row.sourceLabel,
+      searchText: (row) => `${row.sourceLabel} ${row.sourceId}`,
+      render: (_value: unknown, row) => (
+        <span className="sources-posture-source-name" title={row.sourceId}>
+          {row.sourceLabel}
+        </span>
+      ),
+    },
+    {
+      key: 'lastSuccessAt',
+      dataIndex: 'lastSuccessAt',
+      title: '最近成功时间',
+      width: 136,
+      sortKind: 'time',
+      sortValue: (row) => row.lastSuccessAt ?? '',
+      render: (_value: unknown, row) => (
+        row.lastSuccessAt ? <RelativeTime value={row.lastSuccessAt} /> : '未扫描'
+      ),
+    },
+  ], []);
+
   const detail = (
     <div className="sources-posture-detail">
       <p className="sources-posture-detail-note">
@@ -210,15 +243,18 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
         </Typography.Text>
       ) : (
         <>
-          <div className="infra-readout-band scan-coverage-band" aria-label="扫描覆盖读数">
-            <ReadoutCell value={summary.success.toLocaleString()} label="扫描成功" />
-            <ReadoutCell value={summary.partial.toLocaleString()} label="部分成功" tone={summary.partial > 0 ? 'warn' : 'default'} />
-            <ReadoutCell value={summary.failed.toLocaleString()} label="扫描失败" tone={summary.failed > 0 ? 'warn' : 'default'} />
-            <ReadoutCell value={summary.unscheduled.toLocaleString()} label="尚未扫描" />
-            <span className="infra-readout-note">
-              共 {summary.total.toLocaleString()} 个来源
-            </span>
-          </div>
+          <ReadoutBand
+            compact
+            className="scan-coverage-band"
+            ariaLabel="扫描覆盖读数"
+            scope={`共 ${summary.total.toLocaleString()} 个来源`}
+            items={[
+              { key: 'success', value: summary.success.toLocaleString(), label: '扫描成功' },
+              { key: 'partial', value: summary.partial.toLocaleString(), label: '部分成功', tone: summary.partial > 0 ? 'warn' : 'default' },
+              { key: 'failed', value: summary.failed.toLocaleString(), label: '扫描失败', tone: summary.failed > 0 ? 'warn' : 'default' },
+              { key: 'unscheduled', value: summary.unscheduled.toLocaleString(), label: '尚未扫描' },
+            ]}
+          />
           {summary.stale > 0 ? (
             <Typography.Text type="warning" className="sources-posture-stale-note">
               其中 {summary.stale.toLocaleString()} 个来源最近一次成功（或部分/失败的最后尝试）已超过 30 分钟；
@@ -226,49 +262,30 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
             </Typography.Text>
           ) : null}
 
-          {/* 失败优先切换（任务2）：目录序保序但 308+ 长列里失败源被淹没——排障入口
-              一键浮顶。计数徽标与读数带「扫描失败」格同数（summary.failed），
-              零失败时不出（无聚焦意义）。 */}
-          <div className="sources-posture-detail-tools">
-            {summary.failed > 0 ? (
-              <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag>
-            ) : null}
-            <Button
-              type="text"
-              size="small"
-              style={{ marginLeft: 'auto' }}
-              aria-pressed={failedFirst}
-              title={failedFirst
-                ? '恢复来源目录序（当前失败源置顶）'
-                : '失败与部分成功来源置顶，其余保持目录序（同档相对顺序不变）'}
-              onClick={toggleFailedFirst}
-            >
-              {failedFirst ? '恢复目录序' : '失败优先'}
-            </Button>
-          </div>
-          <ul className="sources-posture-source-list">
-            {rows.map((row) => (
-              <li key={row.sourceId}>
-                <ScanStatusBadge
-                  status={row.status}
-                  errorCode={row.errorCode}
-                  errorSummary={row.errorSummary}
-                  consecutiveFailures={row.consecutiveFailures}
-                  nextAttemptAt={row.nextAttemptAt}
-                />
-                <span className="sources-posture-source-name" title={row.sourceId}>
-                  {row.sourceLabel}
-                </span>
-                <span className="sources-posture-source-time">
-                  {row.lastSuccessAt ? (
-                    <>上次成功 <RelativeTime value={row.lastSuccessAt} /></>
-                  ) : (
-                    '未扫描'
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ConsoleTable<ScanPostureRow>
+            tableId="sources|scan-timeline"
+            density="compact"
+            rowKey="sourceId"
+            data={rows}
+            columns={sourceColumns}
+            search="auto"
+            pagination={{ pageSize: 15 }}
+            toolbar={summary.failed > 0 ? <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag> : undefined}
+            toolbarExtra={(
+              <Button
+                type="text"
+                size="small"
+                aria-pressed={failedFirst}
+                title={failedFirst
+                  ? '恢复来源目录序（当前失败源置顶）'
+                  : '失败与部分成功来源置顶，其余保持目录序（同档相对顺序不变）'}
+                onClick={toggleFailedFirst}
+              >
+                {failedFirst ? '恢复目录序' : '失败优先'}
+              </Button>
+            )}
+            emptyDescription="暂无扫描来源"
+          />
         </>
       )}
 
@@ -341,18 +358,25 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
           </span>
         ) : (
           <>
-            <span className="sources-posture-counts">
-              <span className="is-ok"><StatusDot tone="ok" />成功 {summary.success.toLocaleString()}</span>
-              <span className={summary.partial > 0 ? 'is-warn' : ''}>部分 {summary.partial.toLocaleString()}</span>
-              <span className={summary.failed > 0 ? 'is-err' : ''}>失败 {summary.failed.toLocaleString()}</span>
-              <span>未扫 {summary.unscheduled.toLocaleString()}</span>
-              {summary.stale > 0 ? (
-                <span className="is-warn" title="最近一次成功（或部分/失败的最后尝试）已超过 30 分钟；「刷新陈旧」只刷这些（最旧优先、限量）">
-                  陈旧 {summary.stale.toLocaleString()}
-                </span>
-              ) : null}
-              <span className="sources-posture-note">共 {summary.total.toLocaleString()} 个来源</span>
-            </span>
+            <ReadoutBand
+              compact
+              className="sources-posture-counts"
+              ariaLabel="扫描态势计数"
+              scope={`共 ${summary.total.toLocaleString()} 个来源`}
+              items={[
+                { key: 'success', value: summary.success.toLocaleString(), label: '成功' },
+                { key: 'partial', value: summary.partial.toLocaleString(), label: '部分', tone: summary.partial > 0 ? 'warn' : 'default' },
+                { key: 'failed', value: summary.failed.toLocaleString(), label: '失败', tone: summary.failed > 0 ? 'warn' : 'default' },
+                { key: 'unscheduled', value: summary.unscheduled.toLocaleString(), label: '未扫' },
+                ...(summary.stale > 0 ? [{
+                  key: 'stale',
+                  value: summary.stale.toLocaleString(),
+                  label: '陈旧',
+                  tone: 'warn' as const,
+                  title: '最近一次成功（或部分/失败的最后尝试）已超过 30 分钟；「刷新陈旧」只刷这些（最旧优先、限量）',
+                }] : []),
+              ]}
+            />
             {summary.failed > 0 ? (
               <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag>
             ) : null}
@@ -372,15 +396,18 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
           </span>
         ) : null}
         {canRefresh ? (
-          <Popconfirm
-            title="刷新陈旧来源"
-            description="只重扫元数据超过 30 分钟未成功的测试域来源（最旧优先，最多 5 个）；生产来源不会被触发。"
+          <ConfirmButton
+            type="text"
+            size="small"
+            loading={refreshing}
+            confirmTitle="刷新陈旧来源"
+            confirmDescription="只重扫元数据超过 30 分钟未成功的测试域来源（最旧优先，最多 5 个）；生产来源不会被触发。"
             okText="开始刷新"
             cancelText="取消"
-            onConfirm={() => { void refreshStale(); }}
+            onConfirm={() => refreshStale()}
           >
-            <Button type="text" size="small" loading={refreshing}>刷新陈旧</Button>
-          </Popconfirm>
+            刷新陈旧
+          </ConfirmButton>
         ) : null}
         <Popover
           trigger="click"

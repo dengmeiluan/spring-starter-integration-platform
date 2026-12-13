@@ -70,15 +70,21 @@ test('面板①：两态诚实——accessible=false 渲染「无资源读权限
   assert.match(panel, /title="引用资源未加载"/, '非降级失败缺独立失败态 + 重试（失败 ≠ 空列表；2026-12-02 收敛到 LoadFailureAlert）');
 });
 
-test('面板②：行可点跳资源中心——走 goResourceLocatorFromConfigCenter（q=资源名 + from 返回条 + 双轨）', () => {
+test('面板②：行可点直开资源抽屉——走 goResourceLocatorFromConfigCenter（q + openKey + env + from + 双轨）', () => {
   assert.match(panel, /import \{ goResourceLocatorFromConfigCenter \} from '\.\.\/\.\.\/pages\/crossModuleNav';/, '跳转必须走 crossModuleNav 统一出口（勿私拼 URL）');
   assert.match(
     panel,
-    /goResourceLocatorFromConfigCenter\(row\.resourceName, navigateConsoleRoute\)/,
-    '行点击没有走 goResourceLocatorFromConfigCenter(row.resourceName)——resourceKey 深链资源页不认，名称检索是既有构造语义',
+    /goResourceLocatorFromConfigCenter\(row\.resourceName, navigateConsoleRoute, \{\s*openKey: row\.resourceKey,\s*env: row\.environment \?\? undefined,\s*\}\)/,
+    '行点击应携带 openKey 与 env 直达资源抽屉',
   );
-  // 资源名是检索锚：resourceKey 只进 title（悬停可见），不进检索词
+  assert.match(panel, /onRowActivate=\{openResourceDetail\}/, '整行点击应通过 ConsoleTable onRowActivate 直达资源抽屉');
   assert.match(panel, /title=\{\`在资源中心检索 \$\{row\.resourceName\}（resourceKey \$\{row\.resourceKey\}）\`\}/, '行 title 应说明跳转语义并带 resourceKey');
+  let navigated = '';
+  goResourceLocatorFromConfigCenter('quote_trade_order', (url) => { navigated = url; }, { openKey: 'res-001', env: 'prd' });
+  const parsed = new URL(navigated, 'https://console.local');
+  assert.equal(parsed.searchParams.get('q'), 'quote_trade_order');
+  assert.equal(parsed.searchParams.get('openKey'), 'res-001');
+  assert.equal(parsed.searchParams.get('env'), 'prod');
 });
 
 test('面板③：locationHealth 可空降级——缺席渲染「未验证」不编造，familyKey 缺席不渲染', () => {

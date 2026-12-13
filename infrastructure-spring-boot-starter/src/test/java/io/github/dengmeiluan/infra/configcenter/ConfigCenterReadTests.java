@@ -197,6 +197,34 @@ public final class ConfigCenterReadTests {
         }
 
         @Test
+        void groupIndexParallelPagingAggregatesMultiPageNamespaceCleanly() {
+            java.util.List<NacosConfigMetadata> page1Items = new java.util.ArrayList<NacosConfigMetadata>();
+            for (int i = 0; i < 200; i++) {
+                page1Items.add(new NacosConfigMetadata("p1-" + i + ".properties",
+                        i % 2 == 0 ? "GROUP_A" : "GROUP_B", "PROPERTIES"));
+            }
+            java.util.List<NacosConfigMetadata> page2Items = Arrays.asList(
+                    new NacosConfigMetadata("p2-1.properties", "GROUP_A", "PROPERTIES"),
+                    new NacosConfigMetadata("p2-2.properties", "GROUP_C", "PROPERTIES"));
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), eq(1), eq(200)))
+                    .thenReturn(page(page1Items, 202L));
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), eq(2), eq(200)))
+                    .thenReturn(page(page2Items, 202L));
+
+            List<InfrastructureConfigGroupVO> groups = service.listGroups(null, true);
+
+            assertEquals(3, groups.size());
+            assertEquals("GROUP_A", groups.get(0).getGroup());
+            assertEquals(101, groups.get(0).getConfigCount());
+            assertEquals("GROUP_B", groups.get(1).getGroup());
+            assertEquals(100, groups.get(1).getConfigCount());
+            assertEquals("GROUP_C", groups.get(2).getGroup());
+            assertEquals(1, groups.get(2).getConfigCount());
+        }
+
+        @Test
         void groupIndexRespectsGroupWhitelist() {
             props.setGroups(Collections.singletonList("DEFAULT_GROUP"));
             when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
@@ -407,6 +435,11 @@ public final class ConfigCenterReadTests {
             assertEquals("ALL", result.get(0).getScope());
             assertEquals("n1", result.get(0).getNamespaceId());
             assertEquals("n2", result.get(1).getNamespaceId());
+
+            // 60s 短缓存：重复调用 listNamespaces 不应重复打 MSE OpenAPI
+            List<InfrastructureConfigNamespaceVO> second = service.listNamespaces();
+            assertEquals(2, second.size());
+            verify(gateway, org.mockito.Mockito.times(1)).listNamespaces(any(), anyString(), anyString());
         }
 
         @Test
@@ -720,16 +753,23 @@ public final class ConfigCenterReadTests {
         }
 
         @Test
-        void getHistoryContentKeepsQaRawForDebugging() {
+        void getHistoryContentKeepsQaRawByDefaultAndMasksWhenMaskAllSecretsEnabled() {
             when(client.getConfigHistoryContent(any(), anyString(), anyString(), eq("n-qa"),
                     eq("DEFAULT_GROUP"), eq("app.properties"), eq(4021L)))
                     .thenReturn("password=qa-only-secret\n");
 
-            InfrastructureConfigHistoryContentVO vo =
+            // 2026-12-08（2.0.446）：默认仅生产脱敏（maskAllSecrets=false），qa 历史原文保持不脱敏
+            InfrastructureConfigHistoryContentVO defaultRaw =
                     service.getHistoryContent("n-qa", null, "app.properties", 4021L);
+            assertFalse(defaultRaw.isMasked(), "默认 maskAllSecrets=false 时非生产历史原文不脱敏");
+            assertTrue(defaultRaw.getContent().contains("qa-only-secret"));
 
-            assertFalse(vo.isMasked(), "非生产环境不脱敏（与 getConfig 同口径）");
-            assertTrue(vo.getContent().contains("qa-only-secret"));
+            // 显式开启 maskAllSecrets=true 时 qa 历史原文同样打码
+            props.setMaskAllSecrets(true);
+            InfrastructureConfigHistoryContentVO maskedWhenEnabled =
+                    service.getHistoryContent("n-qa", null, "app.properties", 4021L);
+            assertTrue(maskedWhenEnabled.isMasked(), "显式开启 maskAllSecrets=true 时 qa 历史原文必须打码");
+            assertFalse(maskedWhenEnabled.getContent().contains("qa-only-secret"));
         }
 
         @Test

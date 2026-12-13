@@ -23,13 +23,20 @@ const live = readFileSync(
 test('ChildTable 首列标识：足宽、非省略、软断行 + cell-wrap', () => {
   assert.match(panels, /width: columnIndex === 0 \? 200 : 120/, '首列未给足宽（其余列保持 120）');
   assert.match(panels, /ellipsis: columnIndex !== 0/, '首列仍挂 ellipsis（长名会被裁成同一前缀）');
-  assert.match(panels, /columnIndex === 0 \? \(\s*<span className="cell-wrap">/, '首列没走 .cell-wrap 换行通道');
+  assert.match(panels, /columnIndex === 0 \? \(\s*<span className="cell-wrap"[^>]*>/, '首列没走 .cell-wrap 换行通道');
   assert.match(panels, /<SoftBreakText text=\{text\} \/>/, '首列没按 [._-] 软断行');
 });
 
 test('ChildTable 检索阈值与实时卡子表同源（TABLE_SEARCH_MIN_ROWS）', () => {
-  assert.match(panels, /rows\.length >= TABLE_SEARCH_MIN_ROWS/, '字段表检索阈值仍写死数字');
-  assert.match(live, /rows\.length >= TABLE_SEARCH_MIN_ROWS/, '实时卡子表检索阈值未走同一常量');
+  // 2026-12-07：两处子表均经 ConsoleTable search="auto" 托管常驻检索阈值，由 ConsoleTable 统一按 TABLE_SEARCH_MIN_ROWS 判定。
+  const tableKit = readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(panels, /<ConsoleTable<PanelChildRow>[\s\S]{0,200}search="auto"/, 'ChildTable 未开启同源自动检索');
+  assert.match(live, /<ConsoleTable<ViewMap>[\s\S]{0,200}search="auto"/, 'LiveChildTable 未开启同源自动检索');
+  assert.match(tableKit, /export const TABLE_SEARCH_MIN_ROWS = 20;/, 'ConsoleTable 缺 TABLE_SEARCH_MIN_ROWS 单源常量');
+  assert.match(tableKit, /data\.length >= TABLE_SEARCH_MIN_ROWS/, 'ConsoleTable 自动检索阈值未走 TABLE_SEARCH_MIN_ROWS');
 });
 
 test('LiveChildTable 首列同样软断行（与 ChildTable 同一语言）', () => {

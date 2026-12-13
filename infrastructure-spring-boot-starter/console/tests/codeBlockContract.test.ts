@@ -24,7 +24,7 @@ test('MCP 与来源页：只读代码块都走 CodeBlock，不再自造 pre 容�
   const sources = read('pages/SourcesPage.tsx');
   assert.ok(sources.includes('<CodeBlock'), '来源页未使用共享 CodeBlock');
   assert.ok(!sources.includes('ContractCodeLines'), '来源页仍有第二套行渲染器');
-  const css = read('styles/wechat-flat.css');
+  const css = read('styles/control-plane.css');
   assert.match(css, /\.console-code-block \{/, '共享代码块基座样式缺失');
   assert.match(css, /\.console-code-block\.is-wrap \{/, '折行档缺失');
   assert.match(css, /\.infra-ddl-token-key \{/, '属性键色缺失');

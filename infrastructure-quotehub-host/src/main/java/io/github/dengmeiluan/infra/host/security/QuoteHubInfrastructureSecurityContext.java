@@ -51,6 +51,8 @@ public class QuoteHubInfrastructureSecurityContext implements InfrastructureSecu
         if (hostUser == null) {
             return null;
         }
-        return new InfraUser(hostUser.getId(), hostUser.getNickname(), hostUser.getPermissions());
+        // 保持 displayName()（优先 nickname，缺失回退登录名）作为审计展示名兼容既有契约；
+        // OAuth 导出票据等安全主体绑定在 starter 侧严格使用不可变的 hostUser.getId()。
+        return new InfraUser(hostUser.getId(), hostUser.displayName(), hostUser.getPermissions());
     }
 }

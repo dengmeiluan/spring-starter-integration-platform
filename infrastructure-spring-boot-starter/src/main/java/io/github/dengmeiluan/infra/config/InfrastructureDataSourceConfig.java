@@ -133,6 +133,12 @@ public class InfrastructureDataSourceConfig {
         // （线程转储实证：worker IN_NATIVE 挂死 + 提交者 BLOCKED）。socketTimeout=60s
         // 让挂死读取以异常返回，交给既有的一次重试与池淘汰恢复。
         dataSource.addDataSourceProperty("socketTimeout", "60");
+        // 2026-12-07 生产实测：PG 实例挂死（TCP 可连、SSLRequest 永不回包）时，建连阶段
+        // 只受上面 60s socketTimeout 看管——启动期 Flyway / pg_search 探针 / LIKE 索引顾问 /
+        // 逻辑组自检逐个串行吃满 60s，Infra 重启 8 分钟仍未监听端口（降级设计形同虚设）。
+        // 建连（TCP + SSL 协商 + 认证）单独限 10s / TCP 5s，查询期仍由 socketTimeout=60 看管。
+        dataSource.addDataSourceProperty("connectTimeout", "5");
+        dataSource.addDataSourceProperty("loginTimeout", "10");
         // 1.0.17 修正：不设 stringtype=unspecified——它让可空参数无法推断类型
         // （could not determine data type of parameter 实测）；jsonb 写入改由 mapper 显式 ::jsonb。
         // PG 检索对象落位独立 schema：连接级 search_path，mapper SQL 无需逐处限定

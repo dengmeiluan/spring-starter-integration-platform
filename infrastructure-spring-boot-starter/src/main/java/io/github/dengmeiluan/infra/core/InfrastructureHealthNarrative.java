@@ -34,6 +34,7 @@ public final class InfrastructureHealthNarrative {
         reasonText.put("REQUIRED_FIELDS_MISSING", "连接配置缺少必要字段，请检查来源配置结构");
         reasonText.put("PRODUCTION_READ_ONLY_APPROVAL_REQUIRED", "生产只读能力需要完成预检与二次确认");
         reasonText.put("PRODUCTION_SECRET_BLOCKED", "生产写权限或未知权限凭据禁止展示与导出");
+        reasonText.put("WRITABLE_SECRET_UI_FORBIDDEN", "生产环境可写连接凭据受安全隔离保护：控制台（含超级管理员）不可查看、复制或导出明文密码，仅允许已登记生产服务器通过受控内部通道使用");
         reasonText.put("SOURCE_UNREACHABLE", "来源当前不可达，可保留最近成功快照并稍后重试");
         reasonText.put("SOURCE_ACCESS_DENIED", "来源拒绝访问，请核对只读权限范围");
         reasonText.put("NAMESPACE_NOT_FOUND", "未找到登记的命名空间，请核对 Namespace ID");

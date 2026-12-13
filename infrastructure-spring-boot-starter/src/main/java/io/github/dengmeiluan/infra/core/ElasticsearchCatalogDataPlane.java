@@ -146,4 +146,31 @@ public interface ElasticsearchCatalogDataPlane {
             String baseUri, String username, char[] password, int timeoutSeconds) {
         return java.util.Collections.emptyMap();
     }
+
+    /**
+     * 单索引 _cat 行直查（{@code GET /_cat/indices/{index}?format=json&bytes=b}），
+     * 避免为了单个索引拉取全集群几千个索引。默认回退 {@link #listIndicesDetailed} 兼容测试 stub。
+     */
+    default java.util.Map<String, String> getIndexRow(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        java.util.List<java.util.Map<String, String>> rows =
+                listIndicesDetailed(baseUri, username, password, timeoutSeconds);
+        if (rows != null && index != null) {
+            for (java.util.Map<String, String> row : rows) {
+                if (index.equals(row.get("index"))) {
+                    return row;
+                }
+            }
+        }
+        return java.util.Collections.emptyMap();
+    }
+
+    /**
+     * 单索引只读设置（{@code GET /{index}/_settings}），提取 {@code number_of_shards}
+     * 与 {@code number_of_replicas}。fail-closed：失败返回空 Map。
+     */
+    default java.util.Map<String, String> getIndexSettings(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return java.util.Collections.emptyMap();
+    }
 }

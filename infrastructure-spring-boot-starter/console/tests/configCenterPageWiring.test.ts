@@ -17,17 +17,20 @@ const read = (rel: string) => stripComments(
   readFileSync(new URL(rel, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 const page = read('../src/pages/ConfigCenterPage.tsx');
+const commandPalette = read('../src/components/CommandPalette.tsx');
 
-// ── ① 读数带 ns 切换器 + 切 ns 保留同名组（单一事实源） ────────────────────
-test('W-F2b-1：读数带 ns Select——选中态从 activeNamespaceId 派生，切换走 switchNamespace 单一事实源', () => {
-  // rail 收起后切环境必须先展开分组栏——读数带此前只有分组下拉没有 ns 下拉。
-  assert.match(page, /aria-label="按命名空间切换"/, '缺 ns 切换下拉（或缺 aria-label）');
-  assert.match(page, /value=\{activeNamespaceId \?\? undefined\}/, 'ns 下拉选中态不是从 activeNamespaceId 派生（不得另立状态源）');
+// ── ① 顶部横向命名空间分段条 + 切 ns 保留同名组（单一事实源） ────────────────────
+test('W-F2b-1：顶部横向命名空间分段条——激活态从 activeNamespaceId 派生，切换走 switchNamespace 单一事实源', () => {
+  // 2026-12-08：拆除旧 240px 左侧双侧栏与重复 ns Select，改为顶部单行横向分段条（.config-center-ns-bar）。
+  assert.match(page, /className="config-center-ns-bar"/, '缺顶部单行横向命名空间分段条');
+  assert.match(page, /role="tablist" aria-label="按命名空间切换"/, '缺横向命名空间分段条 ARIA tablist 语义');
+  assert.match(page, /const isActive = !xnsMode && namespace\.namespaceId === activeNamespaceId;/, '命名空间激活态不是从 activeNamespaceId 派生');
   assert.match(
     page,
-    /onChange=\{\(value\) => switchNamespace\(value\)\}/,
-    'ns 下拉切换没有走 switchNamespace（与左栏 ns 按钮必须同一函数）',
+    /switchNamespace\(namespace\.namespaceId\);/,
+    '命名空间切换没有走 switchNamespace 单一事实源',
   );
+  assert.doesNotMatch(page, /config-center-tree/, '旧双侧栏 DOM 类名 config-center-tree 不得回潮');
 });
 
 test('W-F2b-2：switchNamespace 同名组裁决——新 ns 存在同名组保留，否则（含无快照）清空；groupFilter 无条件清', () => {
@@ -44,20 +47,19 @@ test('W-F2b-2：switchNamespace 同名组裁决——新 ns 存在同名组保�
   assert.match(slice, /setGroupFilter\(''\)/, '切 ns 没有清 groupFilter（旧字串过滤新空间=「看起来是空的」事故）');
 });
 
-test('W-F2b-3：左栏 ns 按钮与读数带 ns Select 接同一 switchNamespace（两入口零漂移）', () => {
-  // 左栏按钮 onClick：锚在 config-center-tree-item 渲染段
+test('W-F2b-3：顶部命名空间分段条是唯一 ns 切换入口（接入 switchNamespace，零重复下拉与旧左栏）', () => {
   const at = page.indexOf('switchNamespace(namespace.namespaceId);');
-  assert.ok(at > 0, '左栏 ns 按钮没有接 switchNamespace');
+  assert.ok(at > 0, '顶部命名空间分段条按钮没有接 switchNamespace');
   const around = page.slice(at - 700, at);
-  assert.match(around, /config-center-tree-item\$\{namespace\.namespaceId === activeNamespaceId/, '锚点不在左栏 ns 按钮渲染段');
-  // 单一事实源反向钉：左栏不得再自写 setActiveGroup(null) 一刀清（漂移源）
-  assert.doesNotMatch(around, /setActiveNamespaceId\(namespace\.namespaceId\);\s*setActiveGroup\(null\);/, '左栏还留着旧的内联切换链（与 switchNamespace 漂移）');
+  assert.match(around, /config-center-ns-tab\$\{isActive \? ' is-active' : ''\}/, '锚点不在顶部命名空间分段条渲染段');
+  assert.doesNotMatch(around, /setActiveNamespaceId\(namespace\.namespaceId\);\s*setActiveGroup\(null\);/, '不得使用旧的内联切换链（与 switchNamespace 漂移）');
+  assert.doesNotMatch(page, /onChange=\{\(value\) => switchNamespace\(value\)\}/, '旧的重复命名空间下拉必须移除');
 });
 
 // ── ② 搜索框弹性 ───────────────────────────────────────────────────────────
 test('W-F2b-4：两个主搜框 300px 死宽改弹性（220 保底 / 420 封顶），窄视口靠 actions flex-wrap 收缩换行', () => {
-  // 2026-12-03 收编 InlineSearch：弹性仍落在输入框上，只是从手写 Input 的 style 改为组件 inputStyle。
-  const flexible = (page.match(/inputStyle=\{\{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 \}\}/g) ?? []).length;
+  // 2026-12-07 紧凑单行工具条：两个主搜框维持弹性宽度（160 保底 / 320 封顶），1440px 单行不折行。
+  const flexible = (page.match(/inputStyle=\{\{ flex: '1 1 180px', minWidth: 160, maxWidth: 320 \}\}/g) ?? []).length;
   assert.equal(flexible, 2, `弹性宽度形态应恰有两处（坐标模式 + 内容模式），实际 ${flexible}`);
   assert.doesNotMatch(page, /(?:style|inputStyle)=\{\{ width: 300 \}\}/, '还有 300px 死宽残留');
 });
@@ -119,16 +121,16 @@ test('W-F2b-7b：行菜单 onClick blueprint 分支接 openBlueprintCreate', () 
 });
 
 // ── ⑤ 发布流水入口 ─────────────────────────────────────────────────────────
-test('W-F2b-8：读数带「发布流水」次级按钮（对齐「导出 CSV」档位）挂 ConfigPublishStreamDrawer', () => {
-  assert.match(page, /<Button onClick=\{\(\) => setPublishStreamOpen\(true\)\}>发布流水<\/Button>/, '缺「发布流水」入口按钮');
+test('W-F2b-8：工具栏「发布流水」次级按钮（对齐「导出 CSV」档位）挂 ConfigPublishStreamDrawer', () => {
+  assert.match(page, /<Button size="small" onClick=\{\(\) => setPublishStreamOpen\(true\)\}>发布流水<\/Button>/, '缺「发布流水」入口按钮');
   assert.match(page, /<ConfigPublishStreamDrawer\s+open=\{publishStreamOpen\}/, 'ConfigPublishStreamDrawer 没有挂载（或 open 没接会话态）');
   assert.match(page, /onClose=\{\(\) => setPublishStreamOpen\(false\)\}\s+namespaces=\{namespaces\}/, '发布流水抽屉 props 接线不完整');
 });
 
 // ── ⑥ 组×环境矩阵入口 ──────────────────────────────────────────────────────
-test('W-F2b-9：组头行「整组对比」旁挂「环境矩阵…」，GroupEnvMatrixDrawer 以当前 ns 为基准列', () => {
+test('W-F2b-9：组头行「整组对比」旁挂「环境矩阵」（全宽完整展示无省略），GroupEnvMatrixDrawer 以当前 ns 为基准列', () => {
   assert.match(page, /setEnvMatrixGroup\(row\.group\);\s*setEnvMatrixOpen\(true\);/, '组头行没有环境矩阵打开链');
-  assert.match(page, /环境矩阵…/, '组头缺「环境矩阵…」钮（文案与「整组对比…」同构）');
+  assert.match(page, />\s*环境矩阵\s*<\/button>/, '组头缺「环境矩阵」完整按钮（无尾随省略号截断）');
   const at = page.indexOf('<GroupEnvMatrixDrawer');
   assert.ok(at > 0, '缺 GroupEnvMatrixDrawer 挂载');
   const slice = page.slice(at, at + 420);
@@ -154,16 +156,19 @@ test('W-F2b-10：paletteRecent 载荷扩到 dataId 级（同键扩展、零新�
 });
 
 test('W-F2b-11：palette 最近条目两族分流——配置项直达重开内容抽屉（openConfig 链），分组项照旧 jumpToGroup', () => {
-  const at = page.indexOf('item.dataId ? (');
+  const at = page.indexOf('item.dataId');
   assert.ok(at > 0, '最近条目没有按 dataId 分流');
-  const slice = page.slice(at, at + 1500);
+  const quickAt = page.indexOf('const quickPaletteActions = useMemo');
+  assert.ok(quickAt > 0, '缺 quickPaletteActions（QuickCommandPalette 动作装配）');
+  const slice = page.slice(quickAt, quickAt + 1600);
   assert.match(slice, /openConfig\(\s*\{ dataId: item\.dataId \?\? '', group: item\.group, format: '', publicGroup: false, sizeBytes: null \},\s*item\.namespaceId,\s*\)/, '配置项没有合成最小 ConfigEntry 走 openConfig 链（ns 以条目为准）');
-  assert.match(slice, /setPaletteOpen\(false\);/, 'palette 命中后没有关面板');
   assert.match(slice, /jumpToGroup\(\{ namespaceId: item\.namespaceId, group: item\.group \} as ConfigGroupRef\)/, '分组项没有照旧走 jumpToGroup');
+  // 命中后收起面板由 QuickCommandPalette.runAction 统一负责（close() 清 open/query/expanded）
+  assert.match(commandPalette, /const runAction = useCallback\(\(action: QuickAction\) => \{\s*close\(\);\s*action\.run\(\);/, 'QuickCommandPalette 命中执行前未收起面板');
   // 主列表去重只认分组项（配置项不吞同坐标的分组索引行）
   assert.match(
-    page,
-    /paletteRecent\.some\(\s*\(item\) => item\.namespaceId === row\.namespaceId && item\.group === row\.group && !item\.dataId,/,
+    slice,
+    /paletteRecent\.filter\(\(item\) => !item\.dataId\)\.map\(\(item\) => `\$\{item\.namespaceId\}\\u0000\$\{item\.group\}`\)/,
     'palette 主列表去重没有排除配置项（最近看过某文件不该吞掉该组的分组行）',
   );
   // jumpToGroup 记账去重同样只压分组项（跳分组不得挤掉配置项账）
@@ -172,26 +177,23 @@ test('W-F2b-11：palette 最近条目两族分流——配置项直达重开内�
   assert.match(jumpSlice, /item\.group === row\.group && !item\.dataId/, 'jumpToGroup 记账没有保留配置项');
 });
 
-// ── ⑧ ⌘K 面板页面动作化（2026-11-22 波14 W-A6·任务5，PageQuickPalette 动作项范式） ──
+// ── ⑧ ⌘K 面板页面动作化（2026-11-22 波14 W-A6·任务5 → 2026-12-07 收编 QuickCommandPalette） ──
 
-/*
- * 面板此前只有分组/最近配置——页面级动作（新建/导入/导出/切检索模式/切 xns）
- * 键盘用户只能逐个找按钮。锁四件：动作五件全挂入且 run 接既有函数（不另起状态）、
- * 写路径两件与页头按钮同门（canWriteConfig + public/生产红线，palette 无置灰概念、
- * 缺席即置灰）、切模式互斥接线与页头 Select 原样复刻、回车/行数把动作段计入
- * （paletteRowCount 空态与展开阈值不因动作段漂移）。
- */
-test('W-A6-1：palette 页面动作五件——run 挂既有函数链，不另起第二套动作状态', () => {
+test('W-A6-1：palette 页面动作五件——run 挂既有函数链，关闭收复由 QuickCommandPalette 统一承担', () => {
   const at = page.indexOf('const paletteActions = useMemo');
   assert.ok(at > 0, '缺 paletteActions（页面动作段）');
   const slice = page.slice(at, at + 2600);
-  assert.match(slice, /openCreateConfig\(\);/, '新建配置动作必须走 openCreateConfig（页头按钮同一函数）');
-  assert.match(slice, /setImportOpen\(true\);/, '批量导入动作必须开同一个 importOpen 弹窗');
-  assert.match(slice, /exportListCsv\(\);/, '导出动作必须走 exportListCsv（页头按钮同一函数）');
+  assert.match(slice, /run: openCreateConfig/, '新建配置动作必须走 openCreateConfig（页头按钮同一函数）');
+  assert.match(slice, /run: \(\) => setImportOpen\(true\)/, '批量导入动作必须开同一个 importOpen 弹窗');
+  assert.match(slice, /run: exportListCsv/, '导出动作必须走 exportListCsv（页头按钮同一函数）');
   assert.match(slice, /setSearchMode\('content'\);/, '切内容检索动作必须 setSearchMode');
   assert.match(slice, /setXnsMode\(true\);/, '切 xns 动作必须 setXnsMode');
-  // 动作执行后关面板收复原（jumpToGroup 同款三连）
-  assert.match(slice, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*setPaletteQuery\(''\);/, '动作执行后未收回复原');
+  // 执行后关面板收复原（setOpen(false) + setQuery('') + setExpanded(false)）由共享 QuickCommandPalette.close 统一执行
+  assert.match(
+    commandPalette,
+    /const close = useCallback\(\(\) => \{\s*setOpen\(false\);\s*setQuery\(''\);\s*setExpanded\(false\);/,
+    'QuickCommandPalette 执行动作后未完整收回复原',
+  );
 });
 
 test('W-A6-2：写路径动作与页头按钮同门——canWriteConfig + public/生产红线（缺席即置灰）', () => {
@@ -211,11 +213,14 @@ test('W-A6-3：互斥接线原样复刻——切内容检索清 xns、开 xns �
   assert.match(slice, /setXnsMode\(true\);\s*setSearchMode\('coord'\);/, '开 xns 必须同时回坐标检索（互斥的另一侧）');
 });
 
-test('W-A6-4：动作段进结果区——回车首达动作、行数计入 paletteRowCount、空态条件含动作', () => {
-  assert.match(page, /if \(paletteActionMatches\[0\]\) \{\s*paletteActionMatches\[0\]\.run\(\);/, '回车必须先执行动作段第一个（渲染序最前）');
-  assert.match(page, /\(paletteQuery\.trim\(\) \? 0 : paletteRecent\.length\) \+ paletteActionMatches\.length \+ paletteMatchRows\.length/, 'paletteRowCount 必须计入动作段（展开阈值判据不漂移）');
-  assert.match(page, /paletteMatches\.length === 0 && paletteRecent\.length === 0 && paletteActionMatches\.length === 0/, '空态条件必须含动作段（动作在场不得显「没有匹配」）');
-  assert.match(page, /data-testid="cc-palette-action"/, '动作行缺测试锚');
-  // 动作匹配与分组行同一打分函数（面板手感一套，不另造评分）
-  assert.match(page, /paletteScore\(\[action\.label, action\.hint\], needle\)/, '动作匹配必须复用 paletteScore');
+test('W-A6-4：动作段置顶进 QuickCommandPalette——回车首达选中项、统一 paletteScore、空态与展开基于全量 matches', () => {
+  // 页面动作排在最前（paletteActions → recentActions → groupActions）
+  assert.match(page, /return \[\.\.\.paletteActions, \.\.\.recentActions, \.\.\.groupActions\];/, '动作段必须排在 quickPaletteActions 最前');
+  assert.match(page, /<QuickCommandPalette[\s\S]{0,200}?actions=\{quickPaletteActions\}/, 'quickPaletteActions 未接入 QuickCommandPalette');
+  // QuickCommandPalette 内部：paletteScore 统一打分、Enter 执行 matches[clampedIndex]（默认 0）、空态基于 matches.length === 0、展开计数基于 matches.length
+  const quickBody = commandPalette.slice(commandPalette.indexOf('export function QuickCommandPalette'));
+  assert.match(quickBody, /paletteScore\(\[action\.label, action\.hint, action\.badge, \.\.\.\(action\.keywords \?\? \[\]\)\], needle\)/, 'QuickCommandPalette 必须复用 paletteScore 统一打分');
+  assert.match(quickBody, /event\.key === 'Enter'[\s\S]{0,160}?const target = matches\[clampedIndex\];\s*if \(target\) runAction\(target\);/, '回车必须执行当前聚焦/首个匹配项');
+  assert.match(quickBody, /matches\.length === 0 \? \(\s*<EmptyState/, '空态条件必须基于全量 matches（含动作段）');
+  assert.match(quickBody, /count=\{matches\.length\}/, '展开按钮计数必须基于全量 matches');
 });

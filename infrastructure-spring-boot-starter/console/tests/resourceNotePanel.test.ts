@@ -73,13 +73,14 @@ test('note api uses GET/PUT on /note with resourceKey in the query string', () =
 // ---------------------------------------------------------------- 渲染层（分节）
 
 test('owner/note section renders read-only values with em-dash placeholders', () => {
-  // 缺席=null 是合法业务态：只读态空值以 '—' 弱化（secondary），不造默认；
+  // 缺席=null 是合法业务态：只读态经共享 KeyValueList 展示，空值以 '—' 弱化（secondary），不造默认；
   // 有值正色展示（备注保留 pre-wrap——用户写的换行是内容的一部分）。
   const section = noteSectionSource();
   assert.ok(section, 'ResourceNoteSection should exist');
   assert.match(section, /负责人 \/ 备注/);
-  assert.match(section, /note\.ownerName \? \(/);
-  assert.match(section, /note\.note \? \(/);
+  assert.match(section, /<KeyValueList/);
+  assert.match(section, /note\.ownerName\s*\?\s*<Typography\.Text>\{note\.ownerName\}<\/Typography\.Text>/);
+  assert.match(section, /note\.note\s*\?\s*<Typography\.Text style=\{\{ whiteSpace: 'pre-wrap' \}\}>\{note\.note\}<\/Typography\.Text>/);
   assert.equal((section.match(/type="secondary">—</g) ?? []).length, 2,
     '负责人与备注两行空值都要有弱化占位');
   assert.match(section, /whiteSpace: 'pre-wrap'/);
@@ -125,5 +126,5 @@ test('owner is annotation detail, not a main-table column (2026-11-23 user decis
   assert.doesNotMatch(columnsSource, /title: '负责人'/, 'resourceColumns 不得再装配负责人列');
   // 详情分节仍在（标注的查看/编辑入口没有被一起删掉）。
   assert.match(noteSectionSource(), /负责人 \/ 备注/);
-  assert.match(noteSectionSource(), /note\.ownerName \? \(/);
+  assert.match(noteSectionSource(), /note\.ownerName\s*\?\s*<Typography\.Text>\{note\.ownerName\}<\/Typography\.Text>/);
 });

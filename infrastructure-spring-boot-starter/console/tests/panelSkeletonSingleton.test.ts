@@ -58,7 +58,7 @@ test('PanelSkeleton 基座：antd Skeleton + status 语义 + 单一包装类（�
   assert.match(source, /role="status"/, '加载占位必须带 status 角色');
   assert.match(source, /aria-label=\{ariaLabel\}/, '缺无障碍标签透传');
   assert.match(source, /console-panel-skeleton/, '缺统一包装类');
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
   assert.match(
     css,
     /body :is\(\.infra-console-shell, \.infra-console-layer\) \.console-panel-skeleton/,

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {Alert, Button, Select, Tag, Tooltip, Typography} from 'antd';
+import { Button, Select, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
-import SearchBox from '../../components/SearchBox';
+import { SearchInput } from '../../components/SearchInput';
 import {
   fetchConnectionInstances,
   type InfrastructureConnectionInstanceListVO,
@@ -14,10 +14,12 @@ import { isRequestCancelled } from '../../api/apiError';
 import { copyWithToast } from '../../utils/manualCopy';
 import { buildConfigCenterUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { CONNECTION_TO_CONFIG_FROM } from './connectionColumnRenderers';
-import EnvTag from '../../components/EnvTag';
+import SemanticTag, { EnvTag } from '../../components/SemanticTag';
+import { productFamilyTone } from './connectionPagePresentation';
 import { CopyButton } from '../../components/CopyButton';
+import { EmptyState } from '../../components/EmptyState';
 import { ResetFiltersButton } from '../../components/console/ResetFiltersButton';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 
 /**
  * 连接中心「实例视图」（2026-11-25）：按 (productType, instanceId) 去重后的实例列表，
@@ -147,7 +149,8 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
         </div>
         <div className="connection-instances-filters">
           <div className="connection-instances-search">
-            <SearchBox
+            <SearchInput
+              size="small"
               value={keyword}
               placeholder="搜索实例 / 端点 / dataId / 命名空间"
               ariaLabel="搜索实例或连接配置"
@@ -155,7 +158,6 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
                 setKeyword(value);
                 setPageNum(1);
               }}
-              fetchSuggestions={async () => []}
             />
           </div>
           <Select
@@ -200,49 +202,30 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
         </div>
       </header>
 
-      {failed ? (
-        <Alert
-          type="warning"
-          showIcon
-          className="connection-instances-error"
-          message="实例列表加载失败"
-          description={failed}
-          action={(
-            <Button size="small" onClick={() => setReloadToken((token) => token + 1)}>
-              重试
-            </Button>
-          )}
-        />
-      ) : null}
-
-      {!failed && !loading && instances.length === 0 ? (
-        <div className="connection-instances-empty" role="status">
-          <Typography.Text>没有匹配当前条件的实例。</Typography.Text>
-          <ResetFiltersButton
-            variant="quiet"
-            onClick={() => {
-              setKeyword('');
-              setProductTypes([]);
-              setEnvironments([]);
-              setPageNum(1);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {/*
-        2026-12-01：实例聚合从自绘 grid（ul + 六轨 grid）迁入统一表格引擎。
-        旧实现有两个结构缺陷：①「未标注实例」标签与端点都是条件渲染，缺格时
-        grid 少一轨，整行左移（截图里 环境/配置 两列错轨正是此因）；
-        ② 表头是手写字面量，与行内容无宽度契约。引擎版一列一格恒存在（空值显
-        「—」），表头/行宽/键盘调宽/列宽记忆全部共享，与全站表格同一语言。
-      */}
-      <ConsoleTableSurface<InfrastructureConnectionInstanceVO>
+      <ConsoleTable<InfrastructureConnectionInstanceVO>
         tableId="connections|instances"
         className="connection-instances-table"
-        dataSource={instances}
-        /* 2026-12-01：补表内 Ctrl/⌘+F 快速定位（用户要求「数据多要能筛选定位」）。
-           取值器与列渲染对齐：产品 / 实例名 / 端点 / 环境 / 计数。 */
+        data={instances}
+        loading={loading}
+        loadError={failed ? {
+          title: '实例列表加载失败',
+          description: failed,
+          onRetry: () => setReloadToken((token) => token + 1),
+        } : null}
+        emptyText={(
+          <EmptyState description="没有匹配当前条件的实例。">
+            <ResetFiltersButton
+              variant="quiet"
+              onClick={() => {
+                setKeyword('');
+                setProductTypes([]);
+                setEnvironments([]);
+                setPageNum(1);
+              }}
+            />
+          </EmptyState>
+        )}
+        search="hotkey"
         findTextOf={(instance) => [
           instance.productType ?? '',
           instance.instanceName,
@@ -252,16 +235,16 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
           `${instance.connectionCount} 条配置`,
           instance.healthyCount > 0 ? `${instance.healthyCount} 健康` : '',
         ].join(' ')}
-        data-console-table="connections|instances"
         rowKey={(instance) => instance.instanceKey}
-        /* 2026-12-02 收编：分页条并入引擎（此前是表外自渲染 ConsolePager）。
-           粘底/间距仍由 .connection-instances-pager 承担；overflow 等价旧 total > pageSize。 */
         pagination={{
+          manual: true,
           total,
           page: pageNum,
           pageSize,
           size: 'small',
-          visibility: 'overflow',
+          showSizeChanger: true,
+          showQuickJumper: true,
+          visibility: 'always',
           className: 'connection-instances-pager',
           summary: `共 ${total.toLocaleString()} 个实例 · 第 ${pageNum}/${Math.max(1, Math.ceil(total / pageSize))} 页 · 每页 ${pageSize} 个`,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
@@ -271,31 +254,43 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
           },
         }}
         storageKey="infra.connections.instancesColWidths.v1"
-        widthKeyOf={(key) => `conn-instances|${key}`}
-        scroll={{ x: 936 }}
-        size="small"
+        tableLayout="fixed"
+        fitToContainer
+        scroll={{ x: 760 }}
         columns={[
           {
             key: 'product',
+            widthKey: 'conn-instances|product',
             title: '产品',
-            width: 120,
+            width: 112,
+            sortKind: 'text',
+            sortValue: (instance) => instance.productType ?? '',
             render: (_: unknown, instance) =>
-              instance.productType ? <Tag bordered={false}>{instance.productType}</Tag> : <span className="connection-instances-empty-cell">—</span>,
+              instance.productType
+                ? <SemanticTag tone={productFamilyTone(instance.productType)}>{instance.productType}</SemanticTag>
+                : <span className="connection-instances-empty-cell">—</span>,
           },
           {
             key: 'instance',
+            widthKey: 'conn-instances|instance',
             title: '实例',
-            width: 220,
+            width: 196,
+            ellipsis: true,
+            sortKind: 'text',
+            sortValue: (instance) => instance.instanceName,
             render: (_: unknown, instance) => (
               <span className="connection-instance-name-cell">
                 <span className="connection-instance-name" title={instance.instanceName}>{instance.instanceName}</span>
-                {instance.unassigned ? <Tag bordered={false} className="connection-instance-flag">未标注实例</Tag> : null}
+                {instance.unassigned ? <SemanticTag tone="neutral" className="connection-instance-flag">未标注实例</SemanticTag> : null}
               </span>
             ),
           },
           {
             key: 'endpoint',
+            widthKey: 'conn-instances|endpoint',
             title: '端点',
+            width: 'auto',
+            ellipsis: true,
             render: (_: unknown, instance) =>
               instance.endpointSummary
                 ? <span className="connection-instance-endpoint" title={instance.endpointSummary}>{instance.endpointSummary}</span>
@@ -303,8 +298,9 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
           },
           {
             key: 'environment',
+            widthKey: 'conn-instances|environment',
             title: '环境',
-            width: 132,
+            width: 108,
             render: (_: unknown, instance) => (
               <span className="connection-instance-envs">
                 {instance.environments.length
@@ -315,8 +311,11 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
           },
           {
             key: 'count',
+            widthKey: 'conn-instances|count',
             title: '配置',
-            width: 168,
+            width: 144,
+            sortKind: 'number',
+            sortValue: (instance) => instance.connectionCount,
             render: (_: unknown, instance) => (
               <span className="connection-instance-count">
                 {instance.connectionCount} 条配置
@@ -326,8 +325,11 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
           },
           {
             key: 'actions',
+            widthKey: 'conn-instances|actions',
             title: '动作',
-            width: 112,
+            width: 96,
+            searchable: false,
+            resizable: false,
             render: (_: unknown, instance) => (
               <CopyButton
                 label="复制实例坐标（名称 · 实例 ID · 端点）"
@@ -360,7 +362,7 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
                     <span className="connection-instance-child-tags">
                       {record.environment ? <EnvTag environment={record.environment} /> : null}
                       {record.healthState && record.healthState !== 'HEALTHY' ? (
-                        <Tag bordered={false} className="connection-instance-flag">{record.healthState}</Tag>
+                        <SemanticTag tone="warning" className="connection-instance-flag">{record.healthState}</SemanticTag>
                       ) : null}
                     </span>
                   </div>

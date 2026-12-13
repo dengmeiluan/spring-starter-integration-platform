@@ -180,7 +180,7 @@ public final class TopicPanelTests {
         }
 
         @Test
-        void selfHostedSourceIsHonestUnsupported() {
+        void selfHostedSourceReturnsGracefulDegradedPanel() {
             InfrastructureSource selfHosted = InfrastructureSource.builder()
                     .providerType(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.SELF_HOSTED)
                     .environment("uat").productType(InfrastructureProductType.ROCKETMQ)
@@ -188,12 +188,15 @@ public final class TopicPanelTests {
                     .clusterAlias("rmq-self")
                     .safeAttributes(Collections.emptyMap())
                     .build();
-            assertThrows(UnsupportedOperationException.class,
-                    () -> provider(probe(new RocketMqTopicPanelProbe.TopicPanelData(
-                            Collections.emptyList(), Collections.emptyMap(),
-                            Collections.emptyList(), false, 0, false)),
-                            catalogMapper(Collections.emptyList()), scanStateMapper(null))
-                            .buildPanels(selfHosted, target()));
+            InfrastructureResourcePanelVO panels = provider(probe(new RocketMqTopicPanelProbe.TopicPanelData(
+                    Collections.emptyList(), Collections.emptyMap(),
+                    Collections.emptyList(), false, 0, false)),
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null))
+                    .buildPanels(selfHosted, target());
+            assertEquals("ROCKETMQ_TOPIC", panels.getPanelKind());
+            assertTrue(panels.getSections().get(0).getEntries().stream().anyMatch(entry ->
+                    "实时面".equals(entry.getLabel())
+                            && entry.getState() == InfrastructureResourcePanelVO.EntryState.WARN));
         }
 
         @Test
@@ -285,7 +288,7 @@ public final class TopicPanelTests {
         }
 
         @Test
-        void selfHostedGroupIsHonestUnsupported() {
+        void selfHostedGroupReturnsGracefulDegradedPanel() {
             InfrastructureSource selfHosted = InfrastructureSource.builder()
                     .providerType(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.SELF_HOSTED)
                     .environment("uat").productType(InfrastructureProductType.ROCKETMQ)
@@ -293,13 +296,15 @@ public final class TopicPanelTests {
                     .clusterAlias("rmq-self")
                     .safeAttributes(Collections.emptyMap())
                     .build();
-            assertThrows(UnsupportedOperationException.class,
-                    () -> provider(groupProbe(new RocketMqTopicPanelProbe.GroupPanelData(
-                            Collections.emptyList(), Collections.emptyList(),
-                            0, false, false, 0, false)),
-                            catalogMapper(Collections.emptyList()), scanStateMapper(null))
-                            .buildPanels(selfHosted,
-                                    target(InfrastructureResourceType.CONSUMER_GROUP)));
+            InfrastructureResourcePanelVO panels = provider(groupProbe(new RocketMqTopicPanelProbe.GroupPanelData(
+                    Collections.emptyList(), Collections.emptyList(),
+                    0, false, false, 0, false)),
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null))
+                    .buildPanels(selfHosted, target(InfrastructureResourceType.CONSUMER_GROUP));
+            assertEquals("ROCKETMQ_CONSUMER_GROUP", panels.getPanelKind());
+            assertTrue(panels.getSections().get(0).getEntries().stream().anyMatch(entry ->
+                    "实时面".equals(entry.getLabel())
+                            && entry.getState() == InfrastructureResourcePanelVO.EntryState.WARN));
         }
 
         @Test

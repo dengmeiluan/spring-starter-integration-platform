@@ -5,12 +5,14 @@ import io.github.dengmeiluan.infra.core.ElasticsearchCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceKeyFactory;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureScanBatch;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanCacheBudget;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationResult;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationStatus;
@@ -74,6 +76,14 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
             new ConcurrentHashMap<>();
     /** 手动刷新穿透标记：ThreadLocal 防并发扫描的源互相串扰（scan 全程同线程）。 */
     private final ThreadLocal<Boolean> forceRescan = new ThreadLocal<>();
+    /**
+     * 2026-12-07 内存治理（与协调器批次复用缓存同批修复）：esScanCache 原先无条目上限、
+     * 无总量上限、过期条目永不移除（TTL 关闭时也照写不读），整源资源对象一直钉在堆里。
+     * 生产 OOM 证据见 InfrastructureScanCacheBudget。现：写入时主动清过期、条目数 256 +
+     * 资源总量 scan-batch-reuse-max-total-resources 双预算，超出按缓存时间从旧到新淘汰。
+     */
+    private final Object esScanCacheLock = new Object();
+    private static final int ES_SCAN_CACHE_MAX_ENTRIES = 256;
 
     public InfrastructureElasticsearchResourceScanner(
             AliyunCloudInventoryGateway cloudGateway,
@@ -120,6 +130,40 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
         long ttl = catalog == null ? 1800 : catalog.getScanStructureSkipTtlSeconds();
         long ageSeconds = Duration.between(cached.cachedAt, Instant.now()).getSeconds();
         return ageSeconds <= ttl;
+    }
+
+    /** 2026-12-07：ES 签名复用缓存写入（清过期 + 双预算淘汰），见 esScanCacheLock 注释。 */
+    private void storeEsScan(String sourceKey, CachedEsScan entry) {
+        if (!esSkipTtlEnabled()) {
+            // TTL 关闭时命中判定恒 false，缓存只写不读——不再持有任何条目。
+            esScanCache.clear();
+            return;
+        }
+        InfrastructureModuleProperties.ResourceCatalog catalog = properties.getResourceCatalog();
+        int maxTotal = catalog == null ? 0 : Math.max(0, catalog.getScanBatchReuseMaxTotalResources());
+        if (maxTotal > 0 && entry.resources.size() > maxTotal) {
+            log.info("[ES-DEEP-SCAN] skip signature cache: resources exceed total budget "
+                    + "sourceKey={} resources={} totalBudget={}",
+                    sourceKey, entry.resources.size(), maxTotal);
+            esScanCache.remove(sourceKey);
+            return;
+        }
+        synchronized (esScanCacheLock) {
+            int expired = InfrastructureScanCacheBudget.purgeExpired(
+                    esScanCache, cached -> !withinEsSkipTtl(cached));
+            esScanCache.put(sourceKey, entry);
+            int evicted = InfrastructureScanCacheBudget.evictOldestOverBudget(
+                    esScanCache,
+                    cached -> cached.cachedAt,
+                    cached -> cached.resources.size(),
+                    ES_SCAN_CACHE_MAX_ENTRIES,
+                    maxTotal,
+                    sourceKey);
+            if (expired > 0 || evicted > 0) {
+                log.info("[ES-DEEP-SCAN] signature cache trimmed expired={} evicted={} entries={}",
+                        expired, evicted, esScanCache.size());
+            }
+        }
     }
 
     @Override
@@ -363,7 +407,7 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
                             sigHolder[0] = esProbeSignature(baseUri, username,
                                     password, timeout, deep);
                             if (sigHolder[0] != null) {
-                                esScanCache.put(source.getSourceKey(),
+                                storeEsScan(source.getSourceKey(),
                                         new CachedEsScan(sigHolder[0], resources,
                                                 Instant.now()));
                             }
@@ -608,7 +652,8 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
 
         try {
             Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                    source.getRegionId(),
                     InfrastructureProductType.ELASTICSEARCH,
                     source.getInstanceId());
             if (found == null) {

@@ -502,8 +502,10 @@ class McpKeyAdminControllerTest {
         String configAfter = data.path("configAfter").asText();
         assertTrue(configAfter.contains("jdbc.password=******"), "密码键恒打码");
         assertTrue(configAfter.contains("jdbc.username=app_rw"), "username ∈ allowlist 保留");
-        assertTrue(configAfter.contains("jdbc.url=jdbc:mysql://sample-mysql.internal"),
-                "url ∈ allowlist 且 full 档不做值检测（值内嵌段照透，full 既有取舍）");
+        assertTrue(configAfter.contains("jdbc.url=******"),
+                "URL 值内嵌 password= 即使在 full 档也必须强制打码，绝不泄密");
+        assertFalse(configAfter.contains("embedded-secret"),
+                "URL 内嵌明文密码不得出现在试算结果中");
         // notes 必须含资源面诚实边界（不适用作用域不是说漏）
         boolean resourceFaceNoted = false;
         for (JsonNode note : data.path("notes")) {

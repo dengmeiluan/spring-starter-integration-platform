@@ -65,34 +65,39 @@ test('禁止再手写 th 级 separator 块（语义只能来自共享手柄）',
   assert.deepEqual(offenders, [], '发现手写 th 级列宽键盘块——手柄已统一，不得回退');
 });
 
-test('表格分页只允许 pagination={false}（分页统一 ConsolePager）', () => {
+test('裸 antd Table 只许在 ConsoleTable 中出现且 pagination={false}，宿主分页全走 ConsoleTable 通路', () => {
+  const rawTableFiles = ALL.filter((file) => /<Table[\s><]/.test(readSrc(file)));
+  assert.deepEqual(
+    rawTableFiles,
+    ['components/table/ConsoleTable.tsx'],
+    `全站只允许 ConsoleTable 渲染裸 antd <Table>：${rawTableFiles.join(', ')}`,
+  );
+  assert.match(
+    readSrc('components/table/ConsoleTable.tsx'),
+    /<Table<Row>[\s\S]{0,500}?pagination=\{false\}/,
+    'ConsoleTable 底层 antd <Table> 必须强制 pagination={false}（分页由 ConsolePager 单源承载）',
+  );
+
   const offenders: string[] = [];
   for (const file of ALL) {
+    if (file === 'components/table/ConsoleTable.tsx') continue;
     const source = readSrc(file);
     for (const match of source.matchAll(/pagination=\{\s*([^}]+?)\s*\}/g)) {
-      // 2026-12-01：ConsoleTable 的 pagination={...} 是「宿主把页码交给统一组件」，
-      // 由组件内渲染 ConsolePager——不是 ad-hoc 分页。只禁裸 antd Table 上的对象。
       const value = match[1].trim();
       if (value === 'false') continue;
-      /* 引擎本体：宿主交来的页码原样转交 ConsoleTableShell → ConsolePager（唯一渲染点），
-         这是「把页码交给统一组件」的通路本身，不是 ad-hoc 分页对象。
-         2026-12-02 放宽到引擎契约：宿主经 ConsoleTable/ConsoleTableSurface 传
-         { total, page, pageSize, onChange } 与传 { page: ... } 是同一通路；
-         裸 antd Table 的 pagination 对象仍被 tableSingleton 守卫整体禁掉。 */
-      if (file === 'components/table/ConsoleTable.tsx') continue;
-      /* 引擎宿主还包括把分页原样透传给 Surface 的包装组件（ConnectionsTable）。 */
-      const usesEngineTable = /<(ConsoleTable(Surface)?|ConnectionsTable)[\s><]/.test(source);
-      /* 引擎分页契约的两种合法形态：宿主内联 { total, page, pageSize, onChange }
-         （对象简写或长写均可），或把分页对象原样透传给引擎的 props.pagination。 */
+      /* 2026-12-07 单入口 ConsoleTable：分页契约允许本地切片 `{ pageSize, ... }`
+         与受控服务端 `{ manual: true, total, page, pageSize, onChange }`，或透传 `props.pagination`。
+         由于全站裸 `<Table>` 已被上面断言封死在 ConsoleTable.tsx 内，这里确保所有非 false
+         的 pagination 都落在 `<ConsoleTable>` / `<ConnectionsTable>` 宿主上并符合契约形态。 */
+      const usesEngineTable = /<(ConsoleTable|ConnectionsTable)[\s><]/.test(source);
       const isEnginePager = usesEngineTable
-        && (/props\.pagination/.test(value)
-          || (/\bpageSize\b/.test(value) && /\btotal\b/.test(value)));
+        && (/props\.pagination/.test(value) || /\bpageSize\b/.test(value));
       if (!isEnginePager) {
         offenders.push(`${file}: pagination=${value.slice(0, 40).replace(/\s+/g, ' ')}`);
       }
     }
   }
-  assert.deepEqual(offenders, [], '出现了 ad-hoc 分页对象——改用 ConsolePager');
+  assert.deepEqual(offenders, [], '出现了 ad-hoc 分页对象——改用 ConsoleTable pagination / ConsolePager');
 });
 
 test('分页条只有一个渲染点（统一表格引擎外壳）', () => {

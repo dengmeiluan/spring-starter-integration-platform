@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Value;
 
@@ -47,6 +48,14 @@ public class InfrastructureConfigDiffVO {
 
     List<DiffLineVO> lines;
 
+    /**
+     * 结构化跨环境 KV 差异（仅 .properties / .yml / .yaml / .json 配置提供；未配对或不可解析格式为 null）。
+     * 所有输出值均经脱敏，不会泄露明文凭据；同时在脱敏前基于 SHA-256 比对原文，
+     * 避免两侧不同密文因同被打码为 {@code ******} 而被误判为相同。
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    KeyDiffVO keyDiff;
+
     /** 并排展示的一行。left/right 为 null 表示该侧没有这一行。 */
     @Value
     @Builder
@@ -57,5 +66,33 @@ public class InfrastructureConfigDiffVO {
         int rightNumber;
         String left;
         String right;
+    }
+
+    /** 结构化 KV 对比汇总（面向控制台与 AI Agent）。 */
+    @Value
+    @Builder
+    public static class KeyDiffVO {
+        List<KeyValueEntryVO> onlyInLeft;
+        List<KeyValueEntryVO> onlyInRight;
+        List<ChangedKeyEntryVO> changed;
+        int sameCount;
+    }
+
+    /** 单侧独有键（值已脱敏）。 */
+    @Value
+    @Builder
+    public static class KeyValueEntryVO {
+        String key;
+        String value;
+    }
+
+    /** 两侧均存在但原文值不同的键（输出值已脱敏；若因脱敏遮蔽了差异，valueDiffMasked=true）。 */
+    @Value
+    @Builder
+    public static class ChangedKeyEntryVO {
+        String key;
+        String leftValue;
+        String rightValue;
+        boolean valueDiffMasked;
     }
 }

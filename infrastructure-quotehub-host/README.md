@@ -71,6 +71,10 @@ location ^~ /quotehub/infra/ {
 # 控制台 iframe：/quotehub/infra/console/index.html
 # MCP 外部接入：/quotehub/infra/mcp（鉴权是 starter 的 API key，不走用户 JWT）
 # 二者都在 /quotehub/infra/ 前缀下，无需单列 location。
+
+# 独立域名 https://infra.innodealing.com/mcp 需要额外一条（2026-12-03 已上线）：
+# location = /mcp { proxy_pass http://127.0.0.1:7791/quotehub/infra/mcp; ... }
+# 缺这条时兜底 location / 会把 /mcp 302 到控制台，外部 MCP 客户端表现为连不上。
 ```
 
 **不要转发** `/quotehub/infra/internal/sync/`：那是只给同机 ES 独立服务用的内部端点

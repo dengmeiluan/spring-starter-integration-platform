@@ -8,8 +8,7 @@ import SemanticTag from '../../components/SemanticTag';
 import { EmptyState } from '../../components/EmptyState';
 import { HighlightText } from '../../components/HighlightText';
 import { SoftBreakText } from '../../components/SoftBreakText';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
-import { rowInteractionProps } from '../table-align/rowInteraction';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 
 /*
  * 配置内容检索结果面板（2026-11-20 C1）。
@@ -96,9 +95,11 @@ export default function ContentSearchPanel({
   if (!result) {
     return (
       <section className="config-center-list" aria-label="配置内容检索结果">
-        <Typography.Text type="secondary">
-          输入关键词后按回车或稍候，将检索配置文件的内容原文（当前命名空间）——空关键词不发起检索。
-        </Typography.Text>
+        <EmptyState
+          compact
+          description="输入关键词检索配置内容"
+          hint="输入关键词后按回车或稍候，将检索配置文件的内容原文（当前命名空间）——空关键词不发起检索。"
+        />
       </section>
     );
   }
@@ -150,25 +151,24 @@ export default function ContentSearchPanel({
           hint={`已扫描 ${result.scannedConfigs} 份配置，没有一行包含该关键词；换个更短的词，或切回「按坐标」查 Data ID。`}
         />
       ) : (
-        <ConsoleTableSurface<ConfigContentMatch>
+        <ConsoleTable<ConfigContentMatch>
           tableId="config|content-search"
           density="compact"
           rowKey={(match) => `${match.namespaceId}/${match.group}/${match.dataId}/${match.lineNumber}`}
           storageKey="infra.configCenter.contentSearchColWidths.v1"
-          widthKeyOf={(key) => `config|content-search|${key}`}
-          defaultWidthOf={(key) => (key === 'dataId' ? 220 : key === 'group' ? 200 : key === 'position' ? 200 : 240)}
           fitToContainer
           findTextOf={(match) => `${match.dataId} ${match.group} ${match.namespaceId} ${match.lineNumber}`}
-          onRow={(match) => ({
-            className: 'config-center-data-row',
-            /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
-            ...rowInteractionProps(() => onOpenMatch(match)),
+          rowClassName={() => 'config-center-data-row'}
+          onRowActivate={onOpenMatch}
+          rowProps={(match) => ({
             title: `打开 ${match.namespaceId} / ${match.group} / ${match.dataId}（第 ${match.lineNumber} 行）`,
           })}
           data={result.matches}
+          pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
           columns={[
             {
               key: 'dataId',
+              widthKey: 'config|content-search|dataId',
               title: '数据文件',
               width: 220,
               render: (_value: unknown, match) => (
@@ -177,6 +177,7 @@ export default function ContentSearchPanel({
             },
             {
               key: 'group',
+              widthKey: 'config|content-search|group',
               title: '分组',
               width: 200,
               render: (_value: unknown, match) => (
@@ -185,6 +186,7 @@ export default function ContentSearchPanel({
             },
             {
               key: 'position',
+              widthKey: 'config|content-search|position',
               title: '位置',
               width: 200,
               render: (_value: unknown, match) => (
@@ -195,6 +197,7 @@ export default function ContentSearchPanel({
             },
             {
               key: 'preview',
+              widthKey: 'config|content-search|preview',
               title: '命中内容',
               width: 240,
               render: (_value: unknown, match) => {

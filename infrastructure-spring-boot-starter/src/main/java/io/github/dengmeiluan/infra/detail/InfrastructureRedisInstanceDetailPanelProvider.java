@@ -6,8 +6,11 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
+import io.github.dengmeiluan.infra.core.InfrastructureLettuceRedisReadOnlyProbe;
 import io.github.dengmeiluan.infra.core.RedisCatalogDataPlane;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
+import io.lettuce.core.resource.ClientResources;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -16,10 +19,21 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Redis 实例元信息面板（2026-09-04）：INFO server/clients/memory/stats/keyspace 分节。
- * 契约同数据面：仅 INFO 读；失败降级为少一节，不编造。
+ * 契约同数据面：仅 INFO 读；失败或超过 1,800ms 总预算时降级为少一节，不编造；
+ * 底层 Lettuce 客户端统一复用进程级单例 {@link ClientResources}（零每请求线程组重建）。
  *
  * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（版本/内存/连接数/
  * 键空间统计），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
@@ -31,6 +45,18 @@ import java.util.Set;
 public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceDetailPanelProvider {
 
     private static final long TTL_SECONDS = 30;
+    /** 实例实时面板硬上限：1,800ms 内必须返回（或取消），绝不拖死交互请求。 */
+    static final long PANEL_TIMEOUT_MS = 1_800L;
+
+    private static final AtomicInteger WORKER_SEQ = new AtomicInteger(0);
+    private static final ExecutorService PANEL_EXECUTOR = Executors.newCachedThreadPool(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "infra-redis-panel-" + WORKER_SEQ.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
 
     private final RedisCatalogDataPlane dataPlane;
     private final io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver resolver;
@@ -48,15 +74,23 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
         this.cloudGateway = cloudGateway;
     }
 
+    /** 复用进程级单例 Lettuce ClientResources（与只读探针共享同一套有界 Netty 线程组）。 */
+    static ClientResources sharedClientResources() {
+        return InfrastructureLettuceRedisReadOnlyProbe.sharedClientResources();
+    }
+
     /** ALIYUN 来源：云清单实例属性直出（INFO 分节不可达，消费组式的诚实降级）。 */
     private InfrastructureResourcePanelVO aliyunPanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        InfrastructureCancelContext.checkCancelled();
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudInfrastructureInstance>
                 found;
         try {
             found = cloudGateway.findInstance(
                     source.getEnvironment(), source.getRegionId(),
                     source.getProductType(), source.getInstanceId());
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
@@ -102,6 +136,7 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
     @Override
     public InfrastructureResourcePanelVO buildPanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
+        InfrastructureCancelContext.checkCancelled();
         if (source == null || target == null
                 || target.getResourceType() != InfrastructureResourceType.INSTANCE) {
             throw new UnsupportedOperationException("Redis panels support INSTANCE only");
@@ -118,6 +153,7 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
         }
         return resolver.withResolvedConnection(
                 source.getConnectionLocator(), connection -> {
+                    InfrastructureCancelContext.checkCancelled();
                     if (connection == null) {
                         throw new InfrastructureCatalogException(
                                 InfrastructureCatalogErrorCode.SOURCE_DISABLED);
@@ -128,19 +164,25 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
                         throw new InfrastructureCatalogException(
                                 InfrastructureCatalogErrorCode.SOURCE_DISABLED);
                     }
-                    int port = 6379;
+                    int parsedPort = 6379;
                     try {
-                        port = Integer.parseInt(
+                        parsedPort = Integer.parseInt(
                                 fields.getOrDefault("port", "6379").trim());
                     } catch (NumberFormatException ignored) {
                         // 非法端口按默认 6379，INFO 失败自然降级（与 scanner 同判）
                     }
-                    Map<String, Map<String, String>> sections = dataPlane.fetchInfoSections(
-                            host, port, Boolean.parseBoolean(fields.get("ssl")),
-                            fields.get("username"),
-                            hasText(fields.get("password"))
-                                    ? fields.get("password").toCharArray() : new char[0],
-                            5, 5);
+                    final int port = parsedPort;
+                    final boolean ssl = Boolean.parseBoolean(fields.get("ssl"));
+                    final String username = fields.get("username");
+                    String revealed = connection.supportsReveal("password")
+                            ? connection.reveal("password") : null;
+                    char[] rawPassword = hasText(revealed) ? revealed.toCharArray() : new char[0];
+                    Map<String, Map<String, String>> sections;
+                    try {
+                        sections = fetchInfoBounded(host, port, ssl, username, rawPassword);
+                    } finally {
+                        Arrays.fill(rawPassword, '\0');
+                    }
                     List<InfrastructureResourcePanelVO.Section> panel = new ArrayList<>();
                     addServer(panel, sections.get("server"), target.getResourceName());
                     addMemoryAndClients(panel, sections.get("memory"),
@@ -151,6 +193,97 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
                             "REDIS_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
                             Collections.unmodifiableList(panel));
                 });
+    }
+
+    private Map<String, Map<String, String>> fetchInfoBounded(
+            final String host, final int port, final boolean ssl,
+            final String username, char[] sourcePassword) {
+        InfrastructureCancelContext.checkCancelled();
+        long budgetMs = Math.min(PANEL_TIMEOUT_MS, Math.max(1L, InfrastructureCancelContext.remainingMillis()));
+        final int timeoutSeconds = Math.max(1, (int) Math.min(2L, (budgetMs + 999L) / 1000L));
+        final TaskSecret secret = new TaskSecret(sourcePassword);
+        Callable<Map<String, Map<String, String>>> task = InfrastructureCancelContext.wrapCallable(
+                new Callable<Map<String, Map<String, String>>>() {
+                    @Override
+                    public Map<String, Map<String, String>> call() {
+                        char[] pwd = secret.acquireForWorker();
+                        if (pwd == null) {
+                            return Collections.emptyMap();
+                        }
+                        try {
+                            InfrastructureCancelContext.checkCancelled();
+                            Map<String, Map<String, String>> fetched = dataPlane.fetchInfoSections(
+                                    host, port, ssl, username, pwd, timeoutSeconds, timeoutSeconds);
+                            return fetched == null ? Collections.<String, Map<String, String>>emptyMap() : fetched;
+                        } finally {
+                            secret.releaseAndWipeFromWorker();
+                        }
+                    }
+                });
+        Future<Map<String, Map<String, String>>> future = PANEL_EXECUTOR.submit(task);
+        try {
+            Map<String, Map<String, String>> result = future.get(budgetMs, TimeUnit.MILLISECONDS);
+            return result == null ? Collections.<String, Map<String, String>>emptyMap() : result;
+        } catch (TimeoutException ex) {
+            future.cancel(true);
+            InfrastructureCancelContext.checkCancelled();
+            return Collections.emptyMap();
+        } catch (InterruptedException ex) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            InfrastructureCancelContext.checkCancelled();
+            return Collections.emptyMap();
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof CancellationException) {
+                throw (CancellationException) cause;
+            }
+            if (cause instanceof InfrastructureCatalogException) {
+                throw (InfrastructureCatalogException) cause;
+            }
+            return Collections.emptyMap();
+        } catch (CancellationException cancelled) {
+            future.cancel(true);
+            throw cancelled;
+        } finally {
+            secret.wipeIfNotStarted();
+        }
+    }
+
+    /** 每任务独立密码拷贝：工作线程运行中绝不被主线程异步清零，任务取消/未启动时仍确保清零。 */
+    private static final class TaskSecret {
+        private final char[] copy;
+        private boolean inFlight;
+        private boolean wiped;
+
+        TaskSecret(char[] source) {
+            this.copy = source == null || source.length == 0
+                    ? new char[0]
+                    : Arrays.copyOf(source, source.length);
+        }
+
+        synchronized char[] acquireForWorker() {
+            if (wiped) {
+                return null;
+            }
+            inFlight = true;
+            return copy;
+        }
+
+        synchronized void releaseAndWipeFromWorker() {
+            inFlight = false;
+            if (!wiped) {
+                Arrays.fill(copy, '\0');
+                wiped = true;
+            }
+        }
+
+        synchronized void wipeIfNotStarted() {
+            if (!inFlight && !wiped) {
+                Arrays.fill(copy, '\0');
+                wiped = true;
+            }
+        }
     }
 
     private void addServer(

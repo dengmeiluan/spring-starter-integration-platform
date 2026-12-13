@@ -33,18 +33,17 @@ export type { ColumnDef, Density, TablePrefs };
 export const DEFAULT_COLUMNS: ColumnDef[] = [
   // 坐标台（2026-11-13）：身份先行——连接名是行的主角，本就在左侧冻结列，
   // 顺序上也要排第一。Provider/产品退到身份之后，读一行先读「这是什么」再读「它从哪来」。
-  // 2026-11-23 v3.2：252→248——1440 实测整表剩 4px 横滚（底部横条永远可见）；
-  // 名称列吃 4px 差值是零信息损失（长名本来就有 tooltip）。
-  { key: 'name', title: '连接名', width: 240, visible: true, fixed: 'left' },
-  { key: 'provider', title: '提供方', width: 108, visible: true },
-  { key: 'product', title: '产品', width: 100, visible: true },
-  { key: 'instance', title: '实例坐标', width: 164, visible: true },
-  // 2026-11-23 v3.2：健康列是「异常才说话」的例外列（健康行恒空），200px 是空列宽；
-  // 1440 实测整表恒溢出 18px、底部出现横滚条。收到 180 后 0 溢出。
-  { key: 'health', title: '健康', width: 180, visible: true },
-  { key: 'credential', title: '凭据', width: 150, visible: true },
+  // 2026-12-08：1280 档实测表内容宽 1006px，旧 7 列合计 1060 + 注入列 96 = 1156 把「凭据」腰斩、
+  // 「操作」推出视口。按内容真实底宽收敛至 900 + 96 = 996px（1280 档零裁切零横滚；1440+ 档由
+  // connectionColumns.computeLastColumnFill 将余宽全部自动补回「连接名」列），同时保住 PolarDB PostgreSQL（154px）完整展示。
+  { key: 'name', title: '连接名', width: 188, visible: true, fixed: 'left' },
+  { key: 'provider', title: '提供方', width: 84, visible: true },
+  { key: 'product', title: '产品', width: 154, visible: true },
+  { key: 'instance', title: '实例坐标', width: 134, visible: true },
+  { key: 'health', title: '健康', width: 142, visible: true },
+  { key: 'credential', title: '凭据', width: 116, visible: true },
   { key: 'architecture', title: '架构', width: 100, visible: false },
-  { key: 'actions', title: '操作', width: 64, visible: true },
+  { key: 'actions', title: '操作', width: 82, visible: true },
   { key: 'namespace', title: 'Namespace', width: 150, visible: false },
   { key: 'dataId', title: 'Data ID', width: 200, visible: false },
 ];
@@ -58,8 +57,26 @@ export function compactColumns<T extends { key: string }>(columns: T[], compact:
 }
 
 /** 持久化载荷合并：hidden 列名数组 + density；非法载荷回退默认。localStorage 读写由组件层做。 */
-export const mergeColumnPrefs = (raw: string | null): TablePrefs =>
-  mergeTablePrefs(DEFAULT_COLUMNS, raw);
+const RESTORED_COL_MIN_WIDTHS: Record<string, number> = {
+  product: 148,
+  actions: 76,
+};
+
+export const mergeColumnPrefs = (raw: string | null): TablePrefs => {
+  const merged = mergeTablePrefs(DEFAULT_COLUMNS, raw);
+  if (!merged.widths) {
+    return merged;
+  }
+  let adjusted: Record<string, number> | null = null;
+  for (const [key, floor] of Object.entries(RESTORED_COL_MIN_WIDTHS)) {
+    const saved = merged.widths[key];
+    if (typeof saved === 'number' && saved < floor) {
+      adjusted = adjusted ?? { ...merged.widths };
+      adjusted[key] = floor;
+    }
+  }
+  return adjusted ? { ...merged, widths: adjusted } : merged;
+};
 
 /* ── 列布局命名 preset（2026-11-19，CMP R6 内核先行：对标 ES 法则 7）──
    为什么：tablePrefs.v2 只有「当前一份」，列被调乱后没有「一键回到我上次调好的

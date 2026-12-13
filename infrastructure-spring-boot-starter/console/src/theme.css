@@ -1,13 +1,6 @@
-/* console 壳布局 —— 仪表台（2026-11-12 第二轮）：
-   56px 纸面顶栏（品牌标记 + 分段轨导航 + 右侧集群）· 底盘 canvas 上浮一张仪表面板。
-   页面内部滚动规则不变（见 styles/*.css）。
-
-   ⚠️ 设计令牌（--infra-* 与 --qh-* 两块 :root）已迁至 src/design/tokens.css，
-   而后者由 src/design/tokens.ts 生成——令牌只有一个来源，它同时喂 antd ConfigProvider
-   的 token 与这里所有的 var()。要改颜色/字阶/间距/动效/密度，改 tokens.ts 再跑
-   `npm run tokens`，别在本文件里加 :root 声明。
-   （原 2.0.30 暗色修复的结论一并搬过去了：自定义组件拿不到 var(--ant-*)，
-   两个主题必须成对供色。） */
+/* 基础设施控制台 · 精密控制面 v4 全局基座样式（2026-12-07）
+   设计令牌唯一来源：src/design/tokens.ts → src/design/tokens.css（npm run tokens）。
+   本文件只管文档根、浏览器原生表面（选区/光标/滚动条/焦点环）与壳层主骨架。 */
 
 html,
 body,
@@ -17,48 +10,70 @@ body,
   margin: 0;
 }
 
-/* ===== 扁平语言 v2 的两条全局重置（2026-11-17）=====
-   它们必须写在这里、且只有这一处——逐处缝补必然漏，这是引用项目
-   （ticket-monitoring test_flat_design_contract.py）用两次回归换来的结论。
-
-   ① `<i>` / `<em>` 全站正体：本项目把它们当**状态容器**用（单元格标签、计数徽标、
-      会话槽），浏览器默认 italic 会把这些本该是 UI 文本的东西渲染成斜体。
-      审计实测当时靠 6 处逐处 `font-style:normal` 撑着 20 个 `<i>/<em>`——
-      任何新增一处就立刻变斜，是「修完这页那页又露」的同款病灶。
-   ② 键盘焦点环单点：全站 16 处各写 `outline: 2px solid var(--qh-primary)`，
-      3 处写软环，另有 6 处「先 outline:none 再补环」的补丁。现在统一成
-      「元素用 outline、容器用软环」两套，且都从这一条派生。 */
 i,
 em {
   font-style: normal;
 }
+
+/* 浏览器原生表面同源化：选区、输入光标、焦点环、细滚动条都走设计令牌 */
+::selection {
+  background: var(--infra-primary-bg);
+  color: var(--infra-text);
+}
+
+input,
+textarea {
+  caret-color: var(--infra-primary);
+}
+
 :where(a, button, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
-  outline: 2px solid var(--qh-primary);
+  outline: 2px solid var(--infra-primary);
   outline-offset: 2px;
 }
 
+/* 细滚动条：全站统一，亮暗双主题自动随令牌切换 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--infra-border-secondary) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--infra-border-secondary);
+  border-radius: var(--infra-radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--infra-text-tertiary);
+}
+
 body {
-  background: var(--qh-shell-bg);
-  color: var(--qh-text);
+  background: var(--infra-shell-bg);
+  color: var(--infra-text);
   font-family: var(--infra-font-sans);
   font-size: var(--infra-font-size-body);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-/* 壳层预算单点：面板高度 = 视口 - 预算。坐标台把顶栏让给左轨后，预算归零——
-   面板贴底、贴右缘，整条视口高度都归数据面（分页器永远落在屏幕底端）。 */
 :root {
   --infra-shell-budget: 0px;
 }
 
-/* 纸面：贴左轨、贴边，不再是一张浮起的圆角卡片。
-   深度由「发丝 + 下沉带 + 量级」表达，纸面本身零投影零圆角——浮起的卡片是
-   后台模板的签名，不是仪器的。 */
 .page-panel {
   min-height: calc(100vh - var(--infra-shell-budget));
-  padding: 26px 30px 10px;
-  background: var(--qh-panel-bg);
+  padding: 20px 24px 12px;
+  background: var(--infra-panel-bg);
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -70,21 +85,21 @@ body {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 .toolbar-search {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
-/* 坐标台：左轨（spine）+ 纸面（main）。壳层不再有横向顶栏——垂直空间全部让给数据面。 */
+/* 精密控制面壳层：冷灰侧栏 + 工作区主面 */
 .infra-console-shell {
   display: flex;
   flex-direction: row;
   height: 100vh;
-  background: var(--qh-shell-bg);
+  background: var(--infra-shell-bg);
 }
 
 .infra-console-main {
@@ -93,6 +108,7 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   height: 100vh;
+  background: var(--infra-panel-bg);
 }
 
 .infra-console-body {

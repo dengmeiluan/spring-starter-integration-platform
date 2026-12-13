@@ -50,16 +50,53 @@ export function useResizableDrawer(storageKey: string) {
       DRAWER_WIDTH_RANGE[1],
       Math.max(DRAWER_WIDTH_RANGE[0], Math.round(value)),
     );
+    const target = event.currentTarget as HTMLElement | null;
+    const wrapper = target?.closest<HTMLElement>('.ant-drawer-content-wrapper')
+      ?? document.querySelector<HTMLElement>('.ant-drawer-open .ant-drawer-content-wrapper');
+    let rafId: number | null = null;
+    let pendingMove: Pick<MouseEvent, 'clientX'> | null = null;
+
+    const applyWrapperWidth = (move: Pick<MouseEvent, 'clientX'>) => {
+      const next = clamp(window.innerWidth - move.clientX);
+      if (wrapper) {
+        wrapper.style.width = `${next}px`;
+      }
+      return next;
+    };
+
     const onMouseMove = (move: MouseEvent) => {
-      // 抽屉靠右缘：宽 = 视口宽 - 鼠标 x
-      setWidth(clamp(window.innerWidth - move.clientX));
+      // 抽屉靠右缘：宽 = 视口宽 - 鼠标 x；拖拽期仅在 rAF 内直接写 wrapper.style.width，零 React 重渲染
+      pendingMove = move;
+      if (rafId !== null) {
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (pendingMove !== null) {
+            const latest = pendingMove;
+            pendingMove = null;
+            applyWrapperWidth(latest);
+          }
+        });
+      } else {
+        const latest = pendingMove;
+        pendingMove = null;
+        applyWrapperWidth(latest);
+      }
     };
     const onMouseUp = (up: MouseEvent) => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingMove = null;
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
+      document.documentElement.classList.remove('infra-drawer-resizing');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      const finalWidth = clamp(window.innerWidth - up.clientX);
+      const finalWidth = applyWrapperWidth(up);
       setWidth(finalWidth);
       try {
         window.localStorage.setItem(storageKey, String(finalWidth));
@@ -67,6 +104,7 @@ export function useResizableDrawer(storageKey: string) {
         /* 非浏览器环境/隐私模式：仅内存态 */
       }
     };
+    document.documentElement.classList.add('infra-drawer-resizing');
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
     document.body.style.cursor = 'ew-resize';

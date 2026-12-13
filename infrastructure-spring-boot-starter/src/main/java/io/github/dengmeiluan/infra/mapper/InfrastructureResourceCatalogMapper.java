@@ -287,4 +287,39 @@ public interface InfrastructureResourceCatalogMapper {
                     @Param("dataId") String dataId,
                     @Param("authzSourceKeys") List<String> authzSourceKeys,
                     @Param("limit") int limit);
+
+    /**
+     * 启动期云多环境存量自愈（第一步）：查询 {@code provider_type IN ('ALIYUN','TENCENT')} 且
+     * {@code environment='prod'} 的活跃来源去重快照（每 source_key 一行，优先 INSTANCE 行），
+     * 返回键为 {@code sourceKey} / {@code instanceName} / {@code safeAttributes}。
+     */
+    List<java.util.Map<String, Object>> selectActiveCloudSourcesForEnvHeal(
+            @Param("origin") InfrastructureCatalogOrigin origin);
+
+    /**
+     * 启动期云多环境存量自愈（第二步）：原子修正目录表中该 {@code source_key} 全部行的真实业务环境，
+     * 并在 {@code safe_attributes} 中补齐/保留凭据域 {@code cloudAccountEnv}。
+     */
+    int updateCloudSourceEnvironment(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey,
+            @Param("targetEnv") String targetEnv,
+            @Param("accountEnv") String accountEnv);
+
+    /**
+     * 启动期云多环境存量自愈（第三步）：同步修正源注册表中该 {@code source_key} 的环境列，
+     * 保证授权下推（{@code selectAuthorizedSourceKeysForWildcard}）与目录行完全对齐。
+     */
+    int updateSourceRegistryEnvironment(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey,
+            @Param("targetEnv") String targetEnv);
+
+    /**
+     * 启动期云多环境存量自愈（第四步）：收集该 {@code source_key} 下所有活跃的 {@code logical_identity}，
+     * 供 {@code InfrastructureLogicalGroupMaintenanceService.refreshIdentities} 原子刷新逻辑组与检索投影。
+     */
+    List<String> selectActiveIdentitiesBySourceKey(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey);
 }

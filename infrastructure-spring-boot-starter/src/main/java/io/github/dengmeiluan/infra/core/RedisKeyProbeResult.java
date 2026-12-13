@@ -20,11 +20,12 @@ public final class RedisKeyProbeResult {
     private final Long ttlSeconds;
     private final String value;
     private final boolean valueTruncated;
+    private final Long cardinality;
     private final String message;
 
     public RedisKeyProbeResult(String connectionId, String key, RedisKeyProbeOutcome outcome,
                                String type, Long ttlSeconds, String value,
-                               boolean valueTruncated, String message) {
+                               boolean valueTruncated, Long cardinality, String message) {
         this.connectionId = connectionId;
         this.key = key;
         this.outcome = outcome;
@@ -32,13 +33,20 @@ public final class RedisKeyProbeResult {
         this.ttlSeconds = ttlSeconds;
         this.value = value;
         this.valueTruncated = valueTruncated;
+        this.cardinality = cardinality;
         this.message = message;
+    }
+
+    public RedisKeyProbeResult(String connectionId, String key, RedisKeyProbeOutcome outcome,
+                               String type, Long ttlSeconds, String value,
+                               boolean valueTruncated, String message) {
+        this(connectionId, key, outcome, type, ttlSeconds, value, valueTruncated, null, message);
     }
 
     /** 无值形态（非 string 键 / 生产只读回执 / 各类失败）。 */
     public RedisKeyProbeResult(String connectionId, String key, RedisKeyProbeOutcome outcome,
                                String type, Long ttlSeconds, String message) {
-        this(connectionId, key, outcome, type, ttlSeconds, null, false, message);
+        this(connectionId, key, outcome, type, ttlSeconds, null, false, null, message);
     }
 
     public String getConnectionId() {
@@ -69,13 +77,18 @@ public final class RedisKeyProbeResult {
         return valueTruncated;
     }
 
+    public Long getCardinality() {
+        return cardinality;
+    }
+
     public String getMessage() {
         return message;
     }
 
     public RedisKeyProbeResultVO toVO() {
         return new RedisKeyProbeResultVO(
-                connectionId, key, outcome.name(), type, ttlSeconds, value, valueTruncated, message);
+                connectionId, key, outcome.name(), type, ttlSeconds,
+                value, valueTruncated, cardinality, message);
     }
 
     @Override
@@ -94,19 +107,21 @@ public final class RedisKeyProbeResult {
                 && Objects.equals(type, that.type)
                 && Objects.equals(ttlSeconds, that.ttlSeconds)
                 && Objects.equals(value, that.value)
+                && Objects.equals(cardinality, that.cardinality)
                 && Objects.equals(message, that.message);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(connectionId, key, outcome, type, ttlSeconds, value,
-                valueTruncated, message);
+                valueTruncated, cardinality, message);
     }
 
     @Override
     public String toString() {
         return "RedisKeyProbeResult(connectionId=" + connectionId + ", key=" + key
                 + ", outcome=" + outcome + ", type=" + type + ", ttlSeconds=" + ttlSeconds
-                + ", valueTruncated=" + valueTruncated + ", message=" + message + ")";
+                + ", valueTruncated=" + valueTruncated + ", cardinality=" + cardinality
+                + ", message=" + message + ")";
     }
 }

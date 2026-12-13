@@ -70,11 +70,12 @@ export function visibleResultGroups(
   groups: readonly { objectType: string; label: string; items: readonly PaletteResultItem[] }[] | null | undefined,
 ): PaletteResultGroup[] {
   const visible: PaletteResultGroup[] = [];
-  (groups || []).forEach((group) => {
-    if (!PALETTE_OBJECT_TYPES.includes(group.objectType)) {
+  (Array.isArray(groups) ? groups : []).forEach((group) => {
+    if (!group || !PALETTE_OBJECT_TYPES.includes(group.objectType)) {
       return;
     }
-    const items = (group.items || []).filter((item) => item && item.objectKey);
+    const rawItems: readonly PaletteResultItem[] = Array.isArray(group.items) ? group.items : [];
+    const items = rawItems.filter((item) => item && item.objectKey);
     if (items.length) {
       visible.push({ objectType: group.objectType, label: group.label, items });
     }
@@ -102,8 +103,8 @@ export function recentPaletteItems(
 ): PaletteResultItem[] {
   const seen = new Set<string>();
   const items: PaletteResultItem[] = [];
-  (rows || []).forEach((row) => {
-    if (!PALETTE_OBJECT_TYPES.includes(row.objectType) || !row.objectKey) {
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    if (!row || !PALETTE_OBJECT_TYPES.includes(row.objectType) || !row.objectKey) {
       return;
     }
     const key = `${row.objectType}:${row.objectKey}`;

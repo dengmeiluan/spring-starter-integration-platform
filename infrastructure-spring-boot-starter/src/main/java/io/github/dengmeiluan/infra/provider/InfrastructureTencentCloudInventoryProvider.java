@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 腾讯云 OpenAPI 来源盘点（2026-11-30）。
@@ -61,6 +63,7 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
 
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 50;
+    private static final long LIST_CACHE_TTL_MILLIS = 15_000L;
 
     private static final Map<InfrastructureProductType, String> CLOUD_PRODUCTS;
     private static final Set<InfrastructureProductType> SUPPORTED_PRODUCTS;
@@ -86,6 +89,8 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
             new InfrastructureResourceKeyFactory();
     private final SafeResourceAttributeValidator attributeValidator =
             new SafeResourceAttributeValidator();
+    private final ConcurrentHashMap<String, CachedInstances> instanceListCache =
+            new ConcurrentHashMap<String, CachedInstances>();
 
     public InfrastructureTencentCloudInventoryProvider(
             InfrastructureCloudMetadataService cloud,
@@ -114,7 +119,9 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
         }
         if (scope == null || scope.getRequestedResourceTypes() == null
                 || !scope.getRequestedResourceTypes().contains(
-                InfrastructureResourceType.INSTANCE)) {
+                InfrastructureResourceType.INSTANCE)
+                || (scope.getProviderTypes() != null && !scope.getProviderTypes().isEmpty()
+                && !scope.getProviderTypes().contains(InfrastructureProviderType.TENCENT))) {
             return InfrastructureSourceDiscovery.success(
                     Collections.<InfrastructureSource>emptyList(), attemptedAt);
         }
@@ -128,6 +135,7 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
         Map<String, InfrastructureSource> sources = new LinkedHashMap<String, InfrastructureSource>();
         int successfulCalls = 0;
         int failedCalls = 0;
+        int totalDiscoveredFromCloud = 0;
         for (Map.Entry<String, AliyunCatalogSourceRegistration> entry
                 : catalog.getTencentSources().entrySet()) {
             AliyunCatalogSourceRegistration registration = entry.getValue();
@@ -135,15 +143,16 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 continue;
             }
             String alias = canonical(entry.getKey());
+            String accountEnv = canonical(registration.getEnvironment());
             String regionId = canonical(registration.getRegionId());
             InfrastructureProductType productType = registration.getProductType();
-            if (!scopeMatches(scope, registration, alias, regionId, productType)
+            if (!scopeMatches(scope, registration, accountEnv, alias, regionId, productType)
                     || !productionAllowed(catalog, scope.getEnvironment(), productType)) {
                 continue;
             }
             List<CloudInstance> instances;
             try {
-                instances = listInstances(registration.getEnvironment(), regionId, productType);
+                instances = listInstancesCached(accountEnv, regionId, productType);
             } catch (RuntimeException exception) {
                 failedCalls++;
                 log.warn("[TENCENT-DISCOVERY] listInstances 失败 alias={} product={} msg={}",
@@ -155,6 +164,7 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 continue;
             }
             successfulCalls++;
+            totalDiscoveredFromCloud += instances.size();
             Set<String> allow = new LinkedHashSet<String>();
             if (registration.getInstanceIds() != null) {
                 for (String instanceId : registration.getInstanceIds()) {
@@ -162,17 +172,26 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 }
             }
             for (CloudInstance instance : instances) {
+                String instanceEnv = InfrastructureCloudEnvironmentResolver.resolvedCatalogEnvironment(
+                        accountEnv, instance.instanceName, instance.tags);
+                if (instanceEnv == null) {
+                    continue;
+                }
                 String instanceId;
                 try {
                     instanceId = canonical(instance.instanceId);
-                    identityValidator.validateSource(probe(registration, alias, instanceId));
+                    identityValidator.validateSource(probe(registration, instanceEnv, alias, instanceId));
                 } catch (InfrastructureCatalogException invalid) {
                     continue;
                 }
                 if (!allow.isEmpty() && !allow.contains(instanceId)) {
                     continue;
                 }
-                InfrastructureSource source = source(registration, alias, instance, instanceId);
+                if (!scope.getEnvironment().equals(instanceEnv)) {
+                    continue;
+                }
+                InfrastructureSource source = source(
+                        registration, accountEnv, instanceEnv, alias, instance, instanceId);
                 InfrastructureSource previous = sources.putIfAbsent(source.getSourceKey(), source);
                 if (previous != null && !previous.equals(source)) {
                     log.warn("[TENCENT-DISCOVERY] duplicate sourceKey alias={} instance={}",
@@ -188,8 +207,9 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
         List<InfrastructureSource> safeSources =
                 new ArrayList<InfrastructureSource>(sources.values());
         log.info("[TENCENT-DISCOVERY] env={} products={} discoveredSources={} "
-                        + "failedCalls={}",
-                scope.getEnvironment(), scope.getProductTypes(), safeSources.size(), failedCalls);
+                        + "totalFromCloud={} failedCalls={}",
+                scope.getEnvironment(), scope.getProductTypes(), safeSources.size(),
+                totalDiscoveredFromCloud, failedCalls);
         if (failedCalls > 0) {
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
@@ -197,7 +217,10 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                     attemptedAt);
         }
         if (safeSources.isEmpty()) {
-            // 调用成功却零来源：region 写错/账号在该区无实例，显式 PARTIAL 让 /sources 可见。
+            if (successfulCalls == 0 || totalDiscoveredFromCloud > 0) {
+                return InfrastructureSourceDiscovery.success(safeSources, attemptedAt);
+            }
+            // 调用成功却云 API 返回零实例：region 写错/账号在该区无实例，显式 PARTIAL 让 /sources 可见。
             return InfrastructureSourceDiscovery.partial(
                     safeSources,
                     InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_EMPTY,
@@ -208,9 +231,15 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
 
     private boolean scopeMatches(InfrastructureScanScope scope,
                                  AliyunCatalogSourceRegistration registration,
+                                 String accountEnv,
                                  String alias, String regionId,
                                  InfrastructureProductType productType) {
-        return scope.getEnvironment().equals(registration.getEnvironment())
+        String scopeEnv = scope.getEnvironment();
+        boolean envMatches = accountEnv.equals(scopeEnv)
+                || (InfrastructureCloudEnvironmentResolver.isMultiEnvironmentCloudAccount(
+                        accountEnv, registration.getInstanceIds())
+                    && InfrastructureCloudEnvironmentResolver.isCanonicalCatalogEnvironment(scopeEnv));
+        return envMatches
                 && SUPPORTED_PRODUCTS.contains(productType)
                 && (scope.getRegistrationAliases().isEmpty()
                 || scope.getRegistrationAliases().contains(alias))
@@ -218,6 +247,26 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 || scope.getRegionIds().contains(regionId))
                 && (scope.getProductTypes().isEmpty()
                 || scope.getProductTypes().contains(productType));
+    }
+
+    private List<CloudInstance> listInstancesCached(String accountEnv, String regionId,
+                                                    InfrastructureProductType productType) {
+        String cacheKey = accountEnv + "|" + regionId + "|" + productType.name();
+        Instant now = clock.instant();
+        CachedInstances cached = instanceListCache.get(cacheKey);
+        if (cached != null
+                && !now.isBefore(cached.cachedAt)
+                && now.isBefore(cached.cachedAt.plusMillis(LIST_CACHE_TTL_MILLIS))) {
+            return cached.instances;
+        }
+        List<CloudInstance> fetched = listInstances(accountEnv, regionId, productType);
+        if (fetched == null) {
+            return null;
+        }
+        List<CloudInstance> immutable =
+                Collections.unmodifiableList(new ArrayList<CloudInstance>(fetched));
+        instanceListCache.put(cacheKey, new CachedInstances(immutable, now));
+        return immutable;
     }
 
     private List<CloudInstance> listInstances(String environment, String regionId,
@@ -255,7 +304,8 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 if (id == null || id.isEmpty() || !seen.add(id)) {
                     continue;
                 }
-                all.add(new CloudInstance(id, text(item, "InstanceName"), text(item, "Status")));
+                all.add(new CloudInstance(
+                        id, text(item, "InstanceName"), text(item, "Status"), extractTags(item)));
                 added++;
             }
             long total = longValue(response, "TotalCount");
@@ -287,11 +337,37 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
         return value.isMissingNode() || value.isNull() ? -1L : value.asLong(-1L);
     }
 
+    private static Map<String, String> extractTags(JsonNode item) {
+        JsonNode tagList = item.path("TagList");
+        if (!tagList.isArray()) {
+            tagList = item.path("Tags");
+        }
+        if (!tagList.isArray() || tagList.size() == 0) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> tags = new LinkedHashMap<String, String>();
+        for (JsonNode tag : tagList) {
+            String key = text(tag, "TagKey");
+            if (key == null) {
+                key = text(tag, "Key");
+            }
+            String value = text(tag, "TagValue");
+            if (value == null) {
+                value = text(tag, "Value");
+            }
+            if (key != null && !key.trim().isEmpty() && value != null && !value.trim().isEmpty()) {
+                tags.put(key.trim(), value.trim());
+            }
+        }
+        return tags.isEmpty() ? Collections.<String, String>emptyMap() : Collections.unmodifiableMap(tags);
+    }
+
     private InfrastructureSource probe(AliyunCatalogSourceRegistration registration,
+                                       String instanceEnv,
                                        String alias, String instanceId) {
         return InfrastructureSource.builder()
                 .providerType(InfrastructureProviderType.TENCENT)
-                .environment(canonical(registration.getEnvironment()))
+                .environment(instanceEnv)
                 .regionId(canonical(registration.getRegionId()))
                 .productType(registration.getProductType())
                 .registrationAlias(alias)
@@ -301,10 +377,12 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
     }
 
     private InfrastructureSource source(AliyunCatalogSourceRegistration registration,
+                                        String accountEnv, String instanceEnv,
                                         String alias, CloudInstance instance,
                                         String instanceId) {
         Map<String, Object> attributes = new LinkedHashMap<String, Object>();
         putIfPresent(attributes, "displayName", instance.instanceName);
+        putIfPresent(attributes, InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, accountEnv);
         if (registration.getProductType() == InfrastructureProductType.ROCKETMQ
                 || registration.getProductType() == InfrastructureProductType.RABBITMQ) {
             putIfPresent(attributes, "cloudProduct",
@@ -316,7 +394,7 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
                 attributes);
         InfrastructureSource draft = InfrastructureSource.builder()
                 .providerType(InfrastructureProviderType.TENCENT)
-                .environment(canonical(registration.getEnvironment()))
+                .environment(instanceEnv)
                 .regionId(canonical(registration.getRegionId()))
                 .productType(registration.getProductType())
                 .registrationAlias(alias)
@@ -392,11 +470,23 @@ public class InfrastructureTencentCloudInventoryProvider implements Infrastructu
         final String instanceId;
         final String instanceName;
         final String status;
+        final Map<String, String> tags;
 
-        CloudInstance(String instanceId, String instanceName, String status) {
+        CloudInstance(String instanceId, String instanceName, String status, Map<String, String> tags) {
             this.instanceId = instanceId;
             this.instanceName = instanceName;
             this.status = status;
+            this.tags = tags == null ? Collections.<String, String>emptyMap() : tags;
+        }
+    }
+
+    private static final class CachedInstances {
+        final List<CloudInstance> instances;
+        final Instant cachedAt;
+
+        CachedInstances(List<CloudInstance> instances, Instant cachedAt) {
+            this.instances = instances;
+            this.cachedAt = cachedAt;
         }
     }
 }

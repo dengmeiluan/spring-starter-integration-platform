@@ -62,8 +62,13 @@ test('口令纪律：两个已知的密钥/口令复制点必须 preview:false�
   const mcp = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
   assert.match(
     mcp,
-    /copyText\(secret, `「\$\{key\.name\}」的完整 key`, \{ preview: false \}\)/,
+    /copyWithToast\(secret, `「\$\{key\.name\}」的完整 key`, \{ preview: false \}\)/,
     'MCP「完整 key」复制必须 preview:false（密文不回显进 toast）',
+  );
+  assert.match(
+    mcp,
+    /copyWithToast\(secret, '完整 key', \{ preview: false \}\)/,
+    'MCP 一次性明文弹层「完整 key」复制必须 preview:false（密文不回显进 toast）',
   );
 });
 

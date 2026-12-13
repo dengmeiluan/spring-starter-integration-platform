@@ -6,6 +6,7 @@ import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.RabbitMqCloudQueueInventory;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -239,11 +240,17 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());
         }
+        String cloudAccountEnv = source.getSafeAttributes() == null
+                ? null : source.getSafeAttributes().get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+        if (hasText(cloudAccountEnv)) {
+            carrier.put(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, cloudAccountEnv.trim());
+        }
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         boolean queueAbsent = false;
         if (wantsQueue) {
             List<String> queues;
             try {
-                queues = candidate.listQueues(source.getEnvironment(), source.getRegionId(),
+                queues = candidate.listQueues(credEnv, source.getRegionId(),
                         source.getInstanceId(), null);
             } catch (RuntimeException failure) {
                 log.warn("[RABBITMQ-DEEP-SCAN] aliyun queue enumeration failed sourceKey={} instance={} "
@@ -263,7 +270,7 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             // 腾讯侧默认空＝该云暂无接口，如实缺席、不臆造。
             List<String> exchanges;
             try {
-                exchanges = candidate.listExchanges(source.getEnvironment(), source.getRegionId(),
+                exchanges = candidate.listExchanges(credEnv, source.getRegionId(),
                         source.getInstanceId(), null);
             } catch (RuntimeException failure) {
                 log.warn("[RABBITMQ-DEEP-SCAN] aliyun exchange enumeration failed sourceKey={} instance={} "
@@ -300,9 +307,10 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             return success(resources, started);
         }
         List<String> queues;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
             queues = queueNames(tencentReader.listRabbitMqQueues(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), "/"));
         } catch (RuntimeException failure) {
             log.warn("[RABBITMQ-DEEP-SCAN] tencent queue enumeration failed sourceKey={} instance={} "
@@ -314,6 +322,11 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
         carrier.put("carrierInstanceId", source.getInstanceId());
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());
+        }
+        String cloudAccountEnv = source.getSafeAttributes() == null
+                ? null : source.getSafeAttributes().get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+        if (hasText(cloudAccountEnv)) {
+            carrier.put(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, cloudAccountEnv.trim());
         }
         if (queues.isEmpty()) {
             return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
@@ -387,15 +400,23 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                 return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
                             }
                             String cloudRegion = cloudRegionForCall(source.getRegionId(), host);
+                            String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
                             Map<String, String> carrier = new java.util.LinkedHashMap<String, String>();
                             carrier.put("carrierProvider", cloudInventoryProviderTag(cloudInventory));
                             carrier.put("carrierInstanceId", cloudInstanceId);
                             if (hasText(cloudRegion)) {
                                 carrier.put("carrierRegionId", cloudRegion);
                             }
+                            String cloudAccountEnv = source.getSafeAttributes() == null
+                                    ? null : source.getSafeAttributes().get(
+                                    InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+                            if (hasText(cloudAccountEnv)) {
+                                carrier.put(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY,
+                                        cloudAccountEnv.trim());
+                            }
                             if (deep.contains(InfrastructureResourceType.QUEUE)) {
                                 List<String> cloudQueues = cloudInventory.listQueues(
-                                        source.getEnvironment(), cloudRegion,
+                                        credEnv, cloudRegion,
                                         cloudInstanceId, fields.get("virtualHost"));
                                 log.info("[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api queues={} "
                                                 + "sourceKey={} host={} cloudInstance={} (registryInstance={})",
@@ -417,7 +438,7 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                                 // 2026-11-29：阿里云 ListExchanges 是官方只读接口（此前误判
                                 // 「云 OpenAPI 未提供读接口」）；腾讯默认空＝暂无接口，如实缺席。
                                 List<String> cloudExchanges = cloudInventory.listExchanges(
-                                        source.getEnvironment(), cloudRegion,
+                                        credEnv, cloudRegion,
                                         cloudInstanceId, fields.get("virtualHost"));
                                 log.info("[RABBITMQ-DEEP-SCAN] cloud-managed via cloud-api exchanges={} "
                                                 + "sourceKey={} host={} cloudInstance={}",
@@ -742,7 +763,8 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                             InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
                 }
                 boolean present = queueNames(tencentReader.listRabbitMqQueues(
-                        source.getEnvironment(), source.getRegionId(),
+                        InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                        source.getRegionId(),
                         source.getInstanceId(), "/")).contains(target.getResourceName());
                 return result(source, target,
                         present ? InfrastructureVerificationStatus.FOUND
@@ -852,13 +874,14 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudInfrastructureInstance> found;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
             if (tencentReader == null) {
                 throw new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.SOURCE_DISABLED);
             }
             Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> tencentInstance =
-                    tencentReader.findInstance("TRABBIT", source.getEnvironment(),
+                    tencentReader.findInstance("TRABBIT", credEnv,
                             source.getRegionId(), source.getInstanceId());
             found = tencentInstance.isPresent()
                     ? Optional.of(new CloudInfrastructureInstance(
@@ -867,7 +890,7 @@ public class InfrastructureRabbitMqResourceScanner implements InfrastructureReso
                     : Optional.<CloudInfrastructureInstance>empty();
         } else {
             found = cloudGateway.findInstance(
-                source.getEnvironment(), source.getRegionId(),
+                credEnv, source.getRegionId(),
                 InfrastructureProductType.RABBITMQ, source.getInstanceId());
         }
         if (found == null) {

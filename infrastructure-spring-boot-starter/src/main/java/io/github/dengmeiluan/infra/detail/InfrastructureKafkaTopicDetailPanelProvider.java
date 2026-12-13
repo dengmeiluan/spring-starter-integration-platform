@@ -2,12 +2,15 @@ package io.github.dengmeiluan.infra.detail;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.KafkaConsumerGroupPanelSnapshot;
@@ -20,10 +23,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * KAFKA 元信息面板（2026-09-04/05）：按产品聚合的 provider——TOPIC（分区路由/双端位点/
@@ -53,6 +63,12 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     /** 消费组扫描/展示上限（与数据面 maxGroups 同值，防病态集群拖垮面板）。 */
     private static final int MAX_GROUP_ROWS = 50;
     private static final long TTL_SECONDS = 60;
+    private static final long CLOUD_ENRICH_DEADLINE_MS = 1750L;
+    private static final ExecutorService CLOUD_PANEL_POOL = Executors.newFixedThreadPool(4, runnable -> {
+        Thread thread = new Thread(runnable, "infra-kafka-cloud-panel");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final InfrastructureConnectionResolver resolver;
     private final KafkaCatalogDataPlane dataPlane;
@@ -61,6 +77,7 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     /** 2026-11-30：云来源（ALIYUN/TENCENT）实时面板读链，可选装配。 */
     private io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway cloudGateway;
     private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+    private InfrastructureCloudMetadataService cloudMetadataService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setCloudGateway(
@@ -72,6 +89,11 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     public void setTencentReader(
             io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
         this.tencentReader = reader;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudMetadataService(InfrastructureCloudMetadataService cloudMetadataService) {
+        this.cloudMetadataService = cloudMetadataService;
     }
 
     public InfrastructureKafkaTopicDetailPanelProvider(
@@ -189,19 +211,297 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 "detail", title,
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                 entries, null, null, null, null));
-        InfrastructureResourcePanelVO.Section subscription =
-                kafkaSubscriptionSection(source, target, topic);
-        if (subscription != null) {
-            sections.add(subscription);
-        }
-        InfrastructureResourcePanelVO.Section members =
-                kafkaMemberSection(source, target, topic);
-        if (members != null) {
-            sections.add(members);
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN && cloudMetadataService != null) {
+            appendAliyunKafkaLiveSections(source, target, topic, entries, sections);
+        } else {
+            InfrastructureResourcePanelVO.Section subscription =
+                    kafkaSubscriptionSection(source, target, topic);
+            if (subscription != null) {
+                sections.add(subscription);
+            }
+            InfrastructureResourcePanelVO.Section members =
+                    kafkaMemberSection(source, target, topic);
+            if (members != null) {
+                sections.add(members);
+            }
         }
         return new InfrastructureResourcePanelVO(
                 topic ? "KAFKA_TOPIC" : "KAFKA_CONSUMER_GROUP",
                 System.currentTimeMillis(), TTL_SECONDS, sections);
+    }
+
+    /**
+     * 阿里云 ALIKAFKA 实时子表：
+     * - TOPIC：并行拉取 topic-detail（GetTopicStatus 分区位点表）与 topic-subscriptions（GetTopicSubscribeStatus 关联消费组表）；
+     * - CONSUMER_GROUP：拉取 consumer-detail（GetConsumerProgress 订阅 Topic 堆积 + 分区堆积 + 在线客户端 IP）。
+     */
+    private void appendAliyunKafkaLiveSections(
+            InfrastructureSource source, InfrastructureVerificationTarget target, boolean topic,
+            List<InfrastructureResourcePanelVO.Entry> overviewEntries,
+            List<InfrastructureResourcePanelVO.Section> sections) {
+        long deadline = Math.min(
+                System.currentTimeMillis() + CLOUD_ENRICH_DEADLINE_MS,
+                InfrastructureCancelContext.deadlineMillis());
+        if (topic) {
+            Future<Map<String, Object>> statusFuture = submitCloudQuery(
+                    "aliyun", "ALIKAFKA", "topic-detail", source, target.getResourceName(), null);
+            Future<Map<String, Object>> subsFuture = submitCloudQuery(
+                    "aliyun", "ALIKAFKA", "topic-subscriptions", source, target.getResourceName(), null);
+            Map<String, Object> statusResp = awaitCloudQuery(statusFuture, deadline);
+            Map<String, Object> subsResp = awaitCloudQuery(subsFuture, deadline);
+
+            List<List<String>> partitionRows = extractAliyunKafkaTopicPartitions(statusResp);
+            if (!partitionRows.isEmpty()) {
+                overviewEntries.add(new InfrastructureResourcePanelVO.Entry(
+                        "实时分区数", String.valueOf(partitionRows.size()), null,
+                        InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                sections.add(new InfrastructureResourcePanelVO.Section(
+                        "partitions", "分区与位点（" + partitionRows.size() + "）",
+                        InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                        null, null,
+                        Arrays.asList("分区", "最早位点", "最新位点", "消息数"),
+                        partitionRows, null));
+            }
+            List<String> subscribedGroups = extractAliyunKafkaTopicGroups(subsResp);
+            List<List<String>> groupTable = new ArrayList<>();
+            for (String grp : subscribedGroups) {
+                groupTable.add(Collections.singletonList(grp));
+            }
+            overviewEntries.add(new InfrastructureResourcePanelVO.Entry(
+                    "关联消费组数", String.valueOf(subscribedGroups.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "groups", "关联消费组（" + subscribedGroups.size() + "）",
+                    InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                    null, null,
+                    Collections.singletonList("消费组"),
+                    groupTable,
+                    subsResp == null ? "云 OpenAPI 暂不可用，未拉取订阅消费组"
+                            : (groupTable.isEmpty() ? "该 Topic 暂无订阅消费组" : null)));
+            return;
+        }
+        Map<String, Object> progressResp = queryCloudSync(
+                "aliyun", "ALIKAFKA", "consumer-detail", source, null, target.getResourceName());
+        if (progressResp == null || !(progressResp.get("result") instanceof Map)) {
+            return;
+        }
+        Object progressObj = ((Map<?, ?>) progressResp.get("result")).get("consumerProgress");
+        if (!(progressObj instanceof Map)) {
+            return;
+        }
+        Map<?, ?> progress = (Map<?, ?>) progressObj;
+        Object totalDiff = progress.get("totalDiff");
+        if (totalDiff != null) {
+            long lagNum = parseLongOr(String.valueOf(totalDiff), 0L);
+            overviewEntries.add(new InfrastructureResourcePanelVO.Entry(
+                    "消费总堆积", PanelTextFormats.formatCount(String.valueOf(totalDiff)), null,
+                    lagNum > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                            : InfrastructureResourcePanelVO.EntryState.OK));
+        }
+        List<List<String>> topicRows = new ArrayList<>();
+        List<List<String>> partRows = new ArrayList<>();
+        Map<String, List<String>> members = new LinkedHashMap<>();
+        Object topicListOuter = progress.get("topicList");
+        Object topicList = topicListOuter instanceof Map ? ((Map<?, ?>) topicListOuter).get("topicList") : topicListOuter;
+        if (topicList instanceof List) {
+            for (Object tObj : (List<?>) topicList) {
+                if (!(tObj instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> tm = (Map<?, ?>) tObj;
+                String tName = tm.get("topic") == null ? "" : String.valueOf(tm.get("topic"));
+                long tLag = 0L;
+                int pCount = 0;
+                Object offOuter = tm.get("offsetList");
+                Object offList = offOuter instanceof Map ? ((Map<?, ?>) offOuter).get("offsetList") : offOuter;
+                if (offList instanceof List) {
+                    for (Object oObj : (List<?>) offList) {
+                        if (!(oObj instanceof Map)) {
+                            continue;
+                        }
+                        Map<?, ?> om = (Map<?, ?>) oObj;
+                        long broker = parseLongOr(om.get("brokerOffset") == null ? null : String.valueOf(om.get("brokerOffset")), -1L);
+                        long consumed = parseLongOr(om.get("consumerOffset") == null ? null : String.valueOf(om.get("consumerOffset")), -1L);
+                        long pLag = (broker >= 0L && consumed >= 0L) ? Math.max(0L, broker - consumed) : -1L;
+                        if (pLag > 0L) {
+                            tLag += pLag;
+                        }
+                        String clientId = om.get("clientId") == null ? "" : String.valueOf(om.get("clientId")).trim();
+                        String clientIp = om.get("clientIp") == null ? "" : String.valueOf(om.get("clientIp")).trim();
+                        if (clientIp.startsWith("/")) {
+                            clientIp = clientIp.substring(1);
+                        }
+                        String memberId = om.get("memberId") == null ? "" : String.valueOf(om.get("memberId")).trim();
+                        if (partRows.size() < MAX_PARTITION_ROWS) {
+                            partRows.add(Arrays.asList(
+                                    tName,
+                                    om.get("partition") == null ? "—" : String.valueOf(om.get("partition")),
+                                    consumed >= 0L ? PanelTextFormats.formatCount(String.valueOf(consumed)) : "—",
+                                    broker >= 0L ? PanelTextFormats.formatCount(String.valueOf(broker)) : "—",
+                                    pLag >= 0L ? PanelTextFormats.formatCount(String.valueOf(pLag)) : "—",
+                                    clientIp.isEmpty() ? (clientId.isEmpty() ? "—" : clientId) : clientIp));
+                        }
+                        if (!clientId.isEmpty() && !members.containsKey(clientId)) {
+                            members.put(clientId, Arrays.asList(
+                                    clientId,
+                                    clientIp.isEmpty() ? "—" : clientIp,
+                                    memberId.isEmpty() ? "—" : memberId));
+                        }
+                        pCount++;
+                    }
+                }
+                topicRows.add(Arrays.asList(
+                        tName,
+                        String.valueOf(pCount),
+                        PanelTextFormats.formatCount(String.valueOf(tm.get("totalDiff") != null ? tm.get("totalDiff") : Long.valueOf(tLag)))));
+            }
+        }
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "subscriptions", "订阅 Topic 与堆积（" + topicRows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "分区数", "堆积量"),
+                topicRows, topicRows.isEmpty() ? "暂无订阅 Topic 消费进度" : null));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "partitions", "分区堆积明细（" + partRows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "分区", "提交位点", "最新位点", "堆积", "客户端"),
+                partRows, partRows.isEmpty() ? "暂无分区位点明细" : null));
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "members", "在线客户端（" + members.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Client ID", "客户端 IP", "Member ID"),
+                new ArrayList<>(members.values()),
+                members.isEmpty() ? "当前无在线客户端" : null));
+    }
+
+    private static List<List<String>> extractAliyunKafkaTopicPartitions(Map<String, Object> statusResp) {
+        List<List<String>> rows = new ArrayList<>();
+        if (statusResp == null || !(statusResp.get("result") instanceof Map)) {
+            return rows;
+        }
+        Object statusObj = ((Map<?, ?>) statusResp.get("result")).get("topicStatus");
+        if (!(statusObj instanceof Map)) {
+            return rows;
+        }
+        Object offOuter = ((Map<?, ?>) statusObj).get("offsetTable");
+        Object offList = offOuter instanceof Map ? ((Map<?, ?>) offOuter).get("offsetTable") : offOuter;
+        if (!(offList instanceof List)) {
+            return rows;
+        }
+        for (Object item : (List<?>) offList) {
+            if (!(item instanceof Map) || rows.size() >= MAX_PARTITION_ROWS) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            long min = parseLongOr(m.get("minOffset") == null ? null : String.valueOf(m.get("minOffset")), -1L);
+            long max = parseLongOr(m.get("maxOffset") == null ? null : String.valueOf(m.get("maxOffset")), -1L);
+            rows.add(Arrays.asList(
+                    m.get("partition") == null ? "—" : String.valueOf(m.get("partition")),
+                    min >= 0L ? PanelTextFormats.formatCount(String.valueOf(min)) : "—",
+                    max >= 0L ? PanelTextFormats.formatCount(String.valueOf(max)) : "—",
+                    (min >= 0L && max >= 0L) ? PanelTextFormats.formatCount(String.valueOf(Math.max(0L, max - min))) : "—"));
+        }
+        return rows;
+    }
+
+    private static List<String> extractAliyunKafkaTopicGroups(Map<String, Object> subsResp) {
+        List<String> groups = new ArrayList<>();
+        if (subsResp == null || !(subsResp.get("result") instanceof Map)) {
+            return groups;
+        }
+        Object statusObj = ((Map<?, ?>) subsResp.get("result")).get("topicSubscribeStatus");
+        if (!(statusObj instanceof Map)) {
+            return groups;
+        }
+        Object list = ((Map<?, ?>) statusObj).get("consumerGroups");
+        if (list instanceof List) {
+            for (Object item : (List<?>) list) {
+                if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                    groups.add(String.valueOf(item).trim());
+                }
+            }
+        }
+        Collections.sort(groups);
+        return groups;
+    }
+
+    private Future<Map<String, Object>> submitCloudQuery(
+            final String provider, final String product, final String operation,
+            final InfrastructureSource source, final String topic, final String groupId) {
+        return CLOUD_PANEL_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                new Callable<Map<String, Object>>() {
+                    @Override
+                    public Map<String, Object> call() {
+                        return queryCloudSync(provider, product, operation, source, topic, groupId);
+                    }
+                }));
+    }
+
+    private Map<String, Object> queryCloudSync(
+            String provider, String product, String operation,
+            InfrastructureSource source, String topic, String groupId) {
+        if (cloudMetadataService == null || source == null
+                || source.getRegionId() == null || source.getInstanceId() == null) {
+            return null;
+        }
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("region", source.getRegionId());
+        args.put("instanceId", source.getInstanceId());
+        args.put("environment", source.getEnvironment() == null ? "" : source.getEnvironment());
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
+        if (credEnv != null && !credEnv.isEmpty()) {
+            args.put("cloudAccountEnv", credEnv);
+        }
+        if (topic != null && !topic.isEmpty()) {
+            args.put("topic", topic);
+        }
+        if (groupId != null && !groupId.isEmpty()) {
+            args.put("groupId", groupId);
+        }
+        try {
+            Map<String, Object> resp = cloudMetadataService.query(provider, product, operation, args);
+            if (resp == null || resp.get("code") != null || !Boolean.TRUE.equals(resp.get("available"))) {
+                return null;
+            }
+            return resp;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static Map<String, Object> awaitCloudQuery(Future<Map<String, Object>> future, long deadline) {
+        if (future == null) {
+            return null;
+        }
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0L) {
+            future.cancel(true);
+            return null;
+        }
+        try {
+            return future.get(remaining, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            return null;
+        } catch (Exception ignored) {
+            future.cancel(true);
+            return null;
+        }
+    }
+
+    private static long parseLongOr(String raw, long fallback) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     /**
@@ -216,9 +516,10 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
             return null;
         }
         List<Map<String, String>> rows;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
             rows = tencentReader.listKafkaGroupMembers(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             return null;
@@ -262,12 +563,16 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
             return null;
         }
         List<Map<String, String>> rows;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
             rows = tencentReader.listKafkaGroupSubscriptions(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             return null;
+        }
+        if ((rows == null || rows.isEmpty()) && cloudMetadataService != null) {
+            rows = deriveCkafkaSubscriptionsFromMembers(source, target.getResourceName());
         }
         if (rows == null || rows.isEmpty()) {
             return null;
@@ -287,20 +592,88 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 rendered, rows.size() >= 200 ? "仅展示前 200 行" : null);
     }
 
+    private List<Map<String, String>> deriveCkafkaSubscriptionsFromMembers(
+            InfrastructureSource source, String groupName) {
+        Map<String, Object> resp = queryCloudSync("tencent", "CKAFKA", "consumer-members", source, null, groupName);
+        if (resp == null || !(resp.get("result") instanceof Map)) {
+            return Collections.emptyList();
+        }
+        Object response = ((Map<?, ?>) resp.get("result")).get("Response");
+        if (!(response instanceof Map)) {
+            return Collections.emptyList();
+        }
+        Object resultList = ((Map<?, ?>) response).get("Result");
+        if (!(resultList instanceof List)) {
+            return Collections.emptyList();
+        }
+        Map<String, Set<String>> byTopic = new LinkedHashMap<>();
+        for (Object grpObj : (List<?>) resultList) {
+            if (!(grpObj instanceof Map)) {
+                continue;
+            }
+            Object membersObj = ((Map<?, ?>) grpObj).get("Members");
+            if (!(membersObj instanceof List)) {
+                continue;
+            }
+            for (Object memObj : (List<?>) membersObj) {
+                if (!(memObj instanceof Map)) {
+                    continue;
+                }
+                Object assign = ((Map<?, ?>) memObj).get("Assignment");
+                if (!(assign instanceof Map)) {
+                    continue;
+                }
+                Object topicsObj = ((Map<?, ?>) assign).get("Topics");
+                if (!(topicsObj instanceof List)) {
+                    continue;
+                }
+                for (Object tObj : (List<?>) topicsObj) {
+                    if (!(tObj instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> tm = (Map<?, ?>) tObj;
+                    Object tn = tm.get("Topic") != null ? tm.get("Topic") : tm.get("TopicName");
+                    if (tn == null) {
+                        continue;
+                    }
+                    Set<String> parts = byTopic.computeIfAbsent(String.valueOf(tn), k -> new LinkedHashSet<String>());
+                    Object pObj = tm.get("Partitions");
+                    if (pObj instanceof List) {
+                        for (Object p : (List<?>) pObj) {
+                            if (p != null) {
+                                parts.add(String.valueOf(p));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        List<Map<String, String>> rows = new ArrayList<>();
+        for (Map.Entry<String, Set<String>> entry : byTopic.entrySet()) {
+            Map<String, String> row = new LinkedHashMap<>();
+            row.put("TopicName", entry.getKey());
+            row.put("TopicId", "—");
+            row.put("Partition", String.join(", ", entry.getValue()));
+            rows.add(row);
+        }
+        return rows;
+    }
+
     private io.github.dengmeiluan.infra.provider.model.CloudNamedResource findCloud(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
         try {
             java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
             boolean topic = target.getResourceType() == InfrastructureResourceType.TOPIC;
+            String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
             if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
                 if (tencentReader == null) {
                     throw new InfrastructureCatalogException(
                             InfrastructureCatalogErrorCode.SOURCE_DISABLED);
                 }
                 found = topic
-                        ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                        ? tencentReader.findKafkaTopic(credEnv, source.getRegionId(),
                         source.getInstanceId(), target.getResourceName())
-                        : tencentReader.findKafkaConsumerGroup(source.getEnvironment(),
+                        : tencentReader.findKafkaConsumerGroup(credEnv,
                         source.getRegionId(), source.getInstanceId(), target.getResourceName());
             } else {
                 if (cloudGateway == null) {
@@ -308,9 +681,9 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                             InfrastructureCatalogErrorCode.SOURCE_DISABLED);
                 }
                 found = topic
-                        ? cloudGateway.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                        ? cloudGateway.findKafkaTopic(credEnv, source.getRegionId(),
                         source.getInstanceId(), target.getResourceName())
-                        : cloudGateway.findKafkaConsumerGroup(source.getEnvironment(),
+                        : cloudGateway.findKafkaConsumerGroup(credEnv,
                         source.getRegionId(), source.getInstanceId(), target.getResourceName());
             }
             return found != null && found.isPresent() ? found.get() : null;
@@ -438,23 +811,15 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                         properties.getVerification().getConnectTimeoutSeconds();
                 int operationTimeout =
                         properties.getVerification().getOperationTimeoutSeconds();
-                List<String> topics = dataPlane.listTopics(bootstrap, securityProtocol,
-                        saslMechanism, fields.get("username"), password,
-                        connectTimeout, operationTimeout);
-                // topic 面空（不可达/真空集群）时不再发 describe——省一次注定空的手笔
-                Map<String, KafkaTopicMetadata> topicMetadata = topics.isEmpty()
-                        ? Collections.emptyMap()
-                        : dataPlane.describeTopicMetadata(bootstrap, securityProtocol,
+                KafkaCatalogDataPlane.InstancePanelSnapshot instanceSnapshot =
+                        dataPlane.describeInstancePanel(bootstrap, securityProtocol,
                                 saslMechanism, fields.get("username"), password,
                                 connectTimeout, operationTimeout);
-                List<String> groups = dataPlane.listConsumerGroups(bootstrap,
-                        securityProtocol, saslMechanism, fields.get("username"), password,
-                        connectTimeout, operationTimeout);
-                Map<String, String> cluster = dataPlane.describeClusterDetails(
-                        bootstrap, securityProtocol, saslMechanism,
-                        fields.get("username"), password, connectTimeout, operationTimeout);
-                return buildInstance(target.getResourceName(), topics, topicMetadata,
-                        groups, cluster);
+                return buildInstance(target.getResourceName(),
+                        instanceSnapshot.getTopics(),
+                        instanceSnapshot.getTopicMetadata(),
+                        instanceSnapshot.getGroups(),
+                        instanceSnapshot.getCluster());
             } finally {
                 Arrays.fill(password, '\0');
             }
@@ -542,9 +907,72 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
         List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
         sections.add(groupOverviewSection(groupId, snapshot));
         sections.add(groupPartitionSection(snapshot));
+        if (snapshot.hasMemberDetails()) {
+            if (!snapshot.getPartitions().isEmpty()) {
+                sections.add(groupTopicSummarySection(snapshot));
+            }
+            sections.add(groupMembersSection(snapshot));
+        }
         return new InfrastructureResourcePanelVO(
                 "KAFKA_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
+    }
+
+    private InfrastructureResourcePanelVO.Section groupTopicSummarySection(
+            KafkaConsumerGroupPanelSnapshot snapshot) {
+        Map<String, long[]> stats = new LinkedHashMap<>();
+        Map<String, Set<String>> consumersByTopic = new LinkedHashMap<>();
+        for (KafkaConsumerGroupPanelSnapshot.PartitionRow row : snapshot.getPartitions()) {
+            long[] agg = stats.computeIfAbsent(row.getTopic(), k -> new long[]{0L, 0L, 0L});
+            agg[0]++; // partition count
+            if (row.getLag() != null) {
+                agg[1] += row.getLag().longValue();
+                agg[2] = Math.max(agg[2], row.getLag().longValue());
+            }
+            Set<String> cset = consumersByTopic.computeIfAbsent(row.getTopic(), k -> new LinkedHashSet<String>());
+            if (row.getConsumerId() != null && !row.getConsumerId().isEmpty()) {
+                cset.add(row.getConsumerId());
+            }
+        }
+        List<Map.Entry<String, long[]>> ordered = new ArrayList<>(stats.entrySet());
+        ordered.sort((a, b) -> {
+            int byLag = Long.compare(b.getValue()[1], a.getValue()[1]);
+            return byLag != 0 ? byLag : a.getKey().compareTo(b.getKey());
+        });
+        List<List<String>> rows = new ArrayList<>();
+        for (Map.Entry<String, long[]> entry : ordered) {
+            Set<String> cset = consumersByTopic.get(entry.getKey());
+            rows.add(Arrays.asList(
+                    entry.getKey(),
+                    String.valueOf(entry.getValue()[0]),
+                    PanelTextFormats.formatCount(String.valueOf(entry.getValue()[1])),
+                    PanelTextFormats.formatCount(String.valueOf(entry.getValue()[2])),
+                    String.valueOf(cset == null ? 0 : cset.size())));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "topics", "按 Topic 汇总（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "分区数", "总堆积", "最大分区堆积", "活跃成员数"),
+                rows, null);
+    }
+
+    private InfrastructureResourcePanelVO.Section groupMembersSection(
+            KafkaConsumerGroupPanelSnapshot snapshot) {
+        List<List<String>> rows = new ArrayList<>();
+        for (KafkaConsumerGroupPanelSnapshot.MemberRow member : snapshot.getMembers()) {
+            rows.add(Arrays.asList(
+                    hasText(member.getClientId()) ? member.getClientId() : "—",
+                    hasText(member.getClientHost()) ? member.getClientHost() : "—",
+                    hasText(member.getConsumerId()) ? member.getConsumerId() : "—",
+                    String.valueOf(member.getAssignedPartitions())));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "members", "在线消费成员（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Client ID", "客户端 IP", "Consumer ID", "分配分区数"),
+                rows, rows.isEmpty() ? "当前无在线消费成员（组空闲或离线）" : null);
     }
 
     private InfrastructureResourcePanelVO.Section groupOverviewSection(
@@ -675,6 +1103,7 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                         "Σ(最新位点−最早位点)，重置过位点或压缩 topic 的口径偏差见官方文档",
                         InfrastructureResourcePanelVO.EntryState.NEUTRAL));
             }
+            appendConsumerHealthSummary(entries, snapshot);
         }
         Map<String, String> configs = snapshot.getConfigs();
         configEntry(entries, "清理策略", configs.get("cleanup.policy"), null);
@@ -757,6 +1186,84 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 null, null,
                 Arrays.asList("消费组", "状态", "成员", "堆积", "本 Topic 提交分区"),
                 table, note);
+    }
+
+    /**
+     * 归一化 Topic 消费健康摘要（供抽屉与 AI-Agent 直接回答「分区数/消费者数/是否在线/是否正常」）。
+     */
+    private static void appendConsumerHealthSummary(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            KafkaTopicPanelSnapshot snapshot) {
+        List<KafkaTopicPanelSnapshot.GroupRow> groups = snapshot.getGroups();
+        int groupCount = groups == null ? 0 : groups.size();
+        int onlineGroups = 0;
+        int onlineMembers = 0;
+        long totalLag = 0L;
+        boolean hasDead = false;
+        boolean hasRebalancing = false;
+        if (groups != null) {
+            for (KafkaTopicPanelSnapshot.GroupRow group : groups) {
+                if (group == null) {
+                    continue;
+                }
+                int members = Math.max(0, group.getMemberCount());
+                if (members > 0 || "Stable".equalsIgnoreCase(group.getState())) {
+                    onlineGroups++;
+                }
+                onlineMembers += members;
+                if (group.getLagTotal() > 0L) {
+                    totalLag += group.getLagTotal();
+                }
+                if ("Dead".equalsIgnoreCase(group.getState())) {
+                    hasDead = true;
+                } else if (group.getState() != null && group.getState().contains("Rebalance")) {
+                    hasRebalancing = true;
+                }
+            }
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "关联消费组数", String.valueOf(groupCount)
+                        + (snapshot.isGroupsTruncated() ? "+" : ""),
+                snapshot.isGroupsTruncated() ? "集群消费组超上限，仅统计前 " + MAX_GROUP_ROWS + " 个" : null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "在线消费者", onlineMembers > 0 || onlineGroups > 0
+                        ? onlineGroups + " 组在线 / " + onlineMembers + " 成员"
+                        : "0（无在线成员）",
+                "按消费组活跃成员数与 Stable 状态聚合",
+                onlineMembers > 0 ? InfrastructureResourcePanelVO.EntryState.OK
+                        : (groupCount > 0 ? InfrastructureResourcePanelVO.EntryState.WARN
+                                : InfrastructureResourcePanelVO.EntryState.NEUTRAL)));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费总堆积", PanelTextFormats.formatCount(String.valueOf(totalLag)),
+                "Σ 各关联消费组在本 Topic 的堆积量",
+                totalLag > 0L ? InfrastructureResourcePanelVO.EntryState.WARN
+                        : InfrastructureResourcePanelVO.EntryState.OK));
+        String healthText;
+        InfrastructureResourcePanelVO.EntryState healthState;
+        if (groupCount == 0) {
+            healthText = "无关联消费组";
+            healthState = InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        } else if (hasDead) {
+            healthText = "异常（存在已失效消费组）";
+            healthState = InfrastructureResourcePanelVO.EntryState.ERROR;
+        } else if (onlineMembers == 0 && onlineGroups == 0) {
+            healthText = "告警（无在线消费者" + (totalLag > 0L
+                    ? "，堆积 " + PanelTextFormats.formatCount(String.valueOf(totalLag)) : "") + "）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else if (hasRebalancing) {
+            healthText = "再平衡中（在线 " + onlineMembers + " 成员）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else if (totalLag > 0L) {
+            healthText = "存在堆积（在线 " + onlineMembers + " 成员，总堆积 "
+                    + PanelTextFormats.formatCount(String.valueOf(totalLag)) + "）";
+            healthState = InfrastructureResourcePanelVO.EntryState.WARN;
+        } else {
+            healthText = "正常（" + onlineGroups + " 组在线 / " + onlineMembers + " 成员，无堆积）";
+            healthState = InfrastructureResourcePanelVO.EntryState.OK;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费健康状态", healthText, "综合在线消费者、组状态与总堆积判定", healthState));
     }
 
     /** 配置键展示：优先人性化值，缺原始值时整行不发（fail-closed）。 */

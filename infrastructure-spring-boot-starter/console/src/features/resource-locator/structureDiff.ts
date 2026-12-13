@@ -153,3 +153,120 @@ export function structureDiffSummary(rows: readonly StructureDiffRow[]): string 
   }
   return `${added + removed + changed} 处差异：${added} 新增 / ${removed} 删除 / ${changed} 变更`;
 }
+
+/** 参与对比的索引最小形态（InfrastructureTableIndexVO 的结构子集）。 */
+export interface StructureIndexLike {
+  name: string;
+  primary?: boolean | null;
+  unique?: boolean | null;
+  columns?: readonly string[] | null;
+  prefixLengths?: readonly (number | null)[] | null;
+}
+
+/** 单索引差异行。 */
+export interface StructureIndexDiffRow {
+  name: string;
+  kind: 'added' | 'removed' | 'changed' | 'same';
+  summaryA: string | null;
+  summaryB: string | null;
+  columnsA: string[];
+  columnsB: string[];
+  primaryChanged: boolean;
+  uniqueChanged: boolean;
+  columnsChanged: boolean;
+}
+
+const formatIndexColumns = (index: StructureIndexLike): string[] => {
+  const cols = index.columns || [];
+  const prefixes = index.prefixLengths || [];
+  return cols.map((col, idx) => {
+    const len = prefixes[idx];
+    return typeof len === 'number' && Number.isFinite(len) && len > 0 ? `${col}(${len})` : col;
+  });
+};
+
+export function formatStructureIndexSummary(index: StructureIndexLike | null | undefined): string | null {
+  if (!index) return null;
+  const tag = index.primary ? 'PRIMARY' : index.unique ? 'UNIQUE' : 'INDEX';
+  const cols = formatIndexColumns(index);
+  return `${tag} (${cols.join(', ')})`;
+}
+
+/** 两份索引清单的逐行 diff：按索引名对齐，对比主/唯一约束与列序（含前缀长度）。 */
+export function diffStructureIndexes(
+  indexesA: readonly StructureIndexLike[] | null | undefined,
+  indexesB: readonly StructureIndexLike[] | null | undefined,
+): StructureIndexDiffRow[] {
+  const listA = indexesA || [];
+  const listB = indexesB || [];
+  const byNameB = new Map<string, StructureIndexLike>();
+  for (const idx of listB) {
+    if (idx && idx.name) {
+      byNameB.set(idx.name, idx);
+    }
+  }
+  const seenA = new Set<string>();
+  const rows: StructureIndexDiffRow[] = [];
+  for (const idxA of listA) {
+    if (!idxA || !idxA.name) continue;
+    seenA.add(idxA.name);
+    const colsA = formatIndexColumns(idxA);
+    const idxB = byNameB.get(idxA.name);
+    if (!idxB) {
+      rows.push({
+        name: idxA.name,
+        kind: 'removed',
+        summaryA: formatStructureIndexSummary(idxA),
+        summaryB: null,
+        columnsA: colsA,
+        columnsB: [],
+        primaryChanged: false,
+        uniqueChanged: false,
+        columnsChanged: false,
+      });
+      continue;
+    }
+    const colsB = formatIndexColumns(idxB);
+    const primaryChanged = Boolean(idxA.primary) !== Boolean(idxB.primary);
+    const uniqueChanged = Boolean(idxA.unique) !== Boolean(idxB.unique);
+    const columnsChanged = colsA.map((c) => c.toLowerCase()).join(',') !== colsB.map((c) => c.toLowerCase()).join(',');
+    const changed = primaryChanged || uniqueChanged || columnsChanged;
+    rows.push({
+      name: idxA.name,
+      kind: changed ? 'changed' : 'same',
+      summaryA: formatStructureIndexSummary(idxA),
+      summaryB: formatStructureIndexSummary(idxB),
+      columnsA: colsA,
+      columnsB: colsB,
+      primaryChanged,
+      uniqueChanged,
+      columnsChanged,
+    });
+  }
+  for (const idxB of listB) {
+    if (!idxB || !idxB.name || seenA.has(idxB.name)) continue;
+    rows.push({
+      name: idxB.name,
+      kind: 'added',
+      summaryA: null,
+      summaryB: formatStructureIndexSummary(idxB),
+      columnsA: [],
+      columnsB: formatIndexColumns(idxB),
+      primaryChanged: false,
+      uniqueChanged: false,
+      columnsChanged: false,
+    });
+  }
+  return rows;
+}
+
+/** 索引差异摘要。 */
+export function structureIndexDiffSummary(rows: readonly StructureIndexDiffRow[]): string {
+  const added = rows.filter((row) => row.kind === 'added').length;
+  const removed = rows.filter((row) => row.kind === 'removed').length;
+  const changed = rows.filter((row) => row.kind === 'changed').length;
+  if (!added && !removed && !changed) {
+    return '索引一致';
+  }
+  return `${added + removed + changed} 处索引差异：${added} 新增 / ${removed} 删除 / ${changed} 变更`;
+}

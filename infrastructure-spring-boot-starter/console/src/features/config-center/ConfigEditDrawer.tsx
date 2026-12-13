@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatClock } from '../../utils/datetime.ts';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Space, Typography } from 'antd';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { Alert, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { confirmAction } from '../../components/confirmAction';
 import {
   fetchConfigReferencingResources,
   getConfigContent,
+  isMaskedConfigWriteForbidden,
   isProductionPublishForbidden,
   isPublicWriteForbidden,
   isPublishConflict,
@@ -22,6 +24,7 @@ import {
   createRemoteSnapshot,
   diffDraftAgainstRemote,
   publishBlockNotice,
+  resolveMaskedConfigBadge,
   resolvePublishStep,
   summarizeDraftDiff,
   verdictBetaIps,
@@ -34,9 +37,8 @@ import { validateConfigContent, type ContentIssueLevel } from './contentValidato
 import EditorHighlightOverlay from './EditorHighlightOverlay';
 import { EDITOR_LINE_HEIGHT, EDITOR_OVERLAY_MAX_LINES, editorSharedGeometry } from './editorOverlay';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
-import { InlineSearch } from '../../components/InlineSearch';
+import { SearchInput } from '../../components/SearchInput';
 import { notify } from '../../components/NoticeHost';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 import { SplitterHandle } from '../../components/SplitterHandle';
 
 /**
@@ -163,9 +165,9 @@ export default function ConfigEditDrawer({
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<PublishBlockNotice | null>(null);
   const [focusLine, setFocusLine] = useState<number | null>(null);
-  /** 草稿保护弹层（2026-11-21 写侧闭环）：changed 时关抽屉先过这道确认。 */
-  const [closeGuardOpen, setCloseGuardOpen] = useState(false);
-  /** 草稿检索词与命中序号（InlineSearch 范式，命中行可跳转）。 */
+  /** 防重复打开关闭确认框（confirmAction 在场期间跳过二次触发）。 */
+  const closeGuardBusyRef = useRef(false);
+  /** 草稿检索词与命中序号（SearchInput 范式，命中行可跳转）。 */
   const [needle, setNeedle] = useState('');
   const [hitIndex, setHitIndex] = useState(0);
   /** 新建模式的坐标三件（表单受控值）。 */
@@ -225,13 +227,6 @@ export default function ConfigEditDrawer({
    */
   const [splitPct, setSplitPct] = useState(readDiffSplitPref);
   const diffBoxRef = useRef<HTMLDivElement | null>(null);
-  const applySplitFromX = (clientX: number, rect: DOMRect) => {
-    const contentWidth = rect.width - 88;
-    if (contentWidth <= 0) {
-      return;
-    }
-    setSplitPct(clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100));
-  };
   const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
     const box = diffBoxRef.current;
     if (!box) {
@@ -239,16 +234,54 @@ export default function ConfigEditDrawer({
     }
     event.preventDefault();
     const rect = box.getBoundingClientRect();
+    const contentWidth = rect.width - 88;
+    if (contentWidth <= 0) {
+      return;
+    }
     let latest = splitPct;
+    let rafId: number | null = null;
+    let pendingX: number | null = null;
+    const applyVisual = (clientX: number) => {
+      latest = clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100);
+      box.style.setProperty('--cc-diff-left', `${latest}fr`);
+      box.style.setProperty('--cc-diff-right', `${100 - latest}fr`);
+      box.style.setProperty('--diff-split-pct', String(latest));
+    };
     const onMove = (move: PointerEvent) => {
-      applySplitFromX(move.clientX, rect);
-      latest = clampDiffSplit(((move.clientX - rect.left - 44) / (rect.width - 88)) * 100);
+      pendingX = move.clientX;
+      if (rafId !== null) {
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (pendingX !== null) {
+            const x = pendingX;
+            pendingX = null;
+            applyVisual(x);
+          }
+        });
+      } else {
+        const x = pendingX;
+        pendingX = null;
+        applyVisual(x);
+      }
     };
     const onUp = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (pendingX !== null) {
+        applyVisual(pendingX);
+        pendingX = null;
+      }
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      // 松手才提交 React state 与落盘（拖拽中仅按 rAF 更新 CSS 变量，千行 diff 零重渲）
+      setSplitPct(latest);
       persistDiffSplit(latest);
     };
     document.addEventListener('pointermove', onMove);
@@ -269,21 +302,6 @@ export default function ConfigEditDrawer({
   };
   /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
-  /*
-   * 2026-11-22 波14 W-F10（S6 P0-3）：发布前置「引用资源健康摘要」的取数侧。
-   * 发布确认弹层打开时按**编辑坐标**（target 三段，非草稿态）调 referencing-resources
-   * （既有端点，ConfigReferencingResourcesPanel 已消费）——摘要行只提示不阻断：
-   * publishDisabled 判据不含它，发布红线仍由服务端守卫链裁决（前端摘要缺席/滞后
-   * 都不能变成放行或拦截）。无引用/无权/查询失败一律一行「无引用资源数据」——
-   * 三者在「发布前提示」这个语境下同后果（没有可提示的事实），不冒充健康也不冒充
-   * 无引用。refEpoch 防弹层开合竞态；nonce 供失败重试。
-   */
-  const refHealthEpochRef = useRef(0);
-  const [refHealth, setRefHealth] = useState<{
-    state: 'loading' | 'none' | 'ok';
-    total: number;
-    unhealthy: number;
-  } | null>(null);
 
   const createMode = target?.mode === 'create';
 
@@ -333,7 +351,6 @@ export default function ConfigEditDrawer({
     setDraft('');
     setDiffOpen(false);
     setConfirmOpen(false);
-    setCloseGuardOpen(false);
     setPublishing(false);
     setBlockNotice(null);
     setFocusLine(null);
@@ -372,43 +389,6 @@ export default function ConfigEditDrawer({
     namespaceIsPublic: target.namespaceIsPublic === true,
     namespaceIsProduction: target.namespaceIsProduction === true,
   }) : null), [target]);
-
-  /*
-   * 引用资源健康摘要取数（2026-11-22 波14 W-F10 S3/P0-3）：确认弹层打开才拉
-   * （不预取——摘要是发布时刻的提示，不是编辑态的面板）。新建模式没有编辑坐标
-   * （dataId 表单未定）不拉。accessible=false / errorCode / 空列表 / 查询失败统一
-   * 降级为 none（一行「无引用资源数据」）。unhealthy 只数 BLOCKED/DEGRADED
-   * （UNKNOWN 是「没做过连接验证」的事实，不是异常结论——与健康即沉默同口径不吓人）。
-   */
-  useEffect(() => {
-    if (!confirmOpen || !target || createMode) {
-      return;
-    }
-    const epoch = refHealthEpochRef.current + 1;
-    refHealthEpochRef.current = epoch;
-    setRefHealth({ state: 'loading', total: 0, unhealthy: 0 });
-    fetchConfigReferencingResources({
-      namespaceId: target.namespaceId,
-      group: target.group,
-      dataId: target.dataId,
-    }).then((result) => {
-      if (refHealthEpochRef.current !== epoch) {
-        return;
-      }
-      if (!result.accessible || result.errorCode || !result.resources.length) {
-        setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
-        return;
-      }
-      const unhealthy = result.resources.filter((row) => row.locationHealth === 'BLOCKED'
-        || row.locationHealth === 'DEGRADED').length;
-      setRefHealth({ state: 'ok', total: result.resources.length, unhealthy });
-    }).catch(() => {
-      if (refHealthEpochRef.current !== epoch) {
-        return;
-      }
-      setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
-    });
-  }, [confirmOpen, target, createMode]);
 
   /* ── 派生态（全部 memo：textarea 每键重渲只算必须算的） ── */
 
@@ -613,6 +593,8 @@ export default function ConfigEditDrawer({
       // 不让任何一种被伪装成「网络异常请重试」。
       if (isPublishConflict(error)) {
         setBlockNotice(publishBlockNotice('PUBLISH_CONFLICT'));
+      } else if (isMaskedConfigWriteForbidden(error)) {
+        setBlockNotice(publishBlockNotice('MASKED_CONFIG_WRITE_FORBIDDEN'));
       } else if (isPublicWriteForbidden(error)) {
         setBlockNotice(publishBlockNotice('PUBLIC_WRITE_FORBIDDEN'));
       } else if (isProductionPublishForbidden(error)) {
@@ -639,34 +621,94 @@ export default function ConfigEditDrawer({
   }, [target, loadRemote]);
 
   /*
-   * 草稿保护（2026-11-21 写侧闭环）：关闭前判「有未发布修改」。changed 含 seedDraft
-   * 回滚场景（回滚草稿 ≠ 远端现行版，天然算 changed）。发布中不允许关（请求在飞）。
+   * 草稿保护（2026-11-21 写侧闭环 → 2026-12-07 统一走 confirmAction）：关闭前判「有未发布修改」。
+   * changed 含 seedDraft 回滚场景（回滚草稿 ≠ 远端现行版，天然算 changed）。发布中不允许关（请求在飞）。
    */
   const requestClose = useCallback(() => {
-    if (publishing) {
+    if (publishing || closeGuardBusyRef.current) {
       return;
     }
     if (changed && !confirmOpen) {
-      setCloseGuardOpen(true);
+      closeGuardBusyRef.current = true;
+      void confirmAction({
+        title: '有未发布修改',
+        content: (
+          <Typography.Text>
+            草稿与远端（或新建初值）不一致——关闭后草稿将丢弃（草稿只在内存中，不落盘）。
+            {target?.seedDraft !== undefined
+              ? target.mode === 'create' ? ' 本次草稿来自其它环境蓝本。' : ' 本次草稿来自历史版本回滚。'
+              : ''}
+          </Typography.Text>
+        ),
+        okText: '放弃修改并关闭',
+        cancelText: '继续编辑',
+        danger: true,
+        focusCancel: true,
+      }).then((confirmed) => {
+        if (confirmed) {
+          onClose();
+        }
+      }).finally(() => {
+        closeGuardBusyRef.current = false;
+      });
       return;
     }
     onClose();
-  }, [publishing, changed, confirmOpen, onClose]);
+  }, [publishing, changed, confirmOpen, onClose, target]);
 
-  // 弹层宽度记忆（ConfigDiffDrawer 同款：左缘拖拽 + 双击恢复，偏好按键记忆）
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
-    useResizableDrawer('infra.config.editDrawer.width.v1');
+  /*
+   * 发布确认（2026-12-07 统一走 confirmAction）：confirmOpen 布尔继续参与 resolvePublishStep，
+   * 弹层内嵌 PublishRefHealthSummary 懒拉引用资源健康摘要，onConfirm 期间锁定取消/ESC/遮罩。
+   */
+  const openPublishConfirm = useCallback(() => {
+    if (confirmOpen || publishDisabled) {
+      return;
+    }
+    setConfirmOpen(true);
+    void confirmAction({
+      title: `${createMode ? '新建' : betaActive ? '灰度发布' : '发布'} ${effectiveDataId} 到 ${target?.namespaceId ?? ''}？`,
+      okText: betaActive ? '确认灰度发布' : '确认发布',
+      cancelText: '取消',
+      focusCancel: true,
+      content: (
+        <Space direction="vertical" size={6}>
+          <Typography.Text>
+            分组 <Typography.Text code>{effectiveGroup || 'DEFAULT_GROUP'}</Typography.Text>
+            ，变更 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}。
+          </Typography.Text>
+          <PublishRefHealthSummary target={target} createMode={createMode} />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {createMode
+              ? '携带 CREATE 哨兵新建：若远端已存在同名配置，服务端会拒绝（409），不会覆盖。'
+              : remote?.etag && remote.etag !== BASE_MD5_CREATE
+                ? '携带乐观锁 baseMd5 发布：若远端在你看完对比之后又被人改过，服务端会拒绝（409），草稿保留。'
+                : '当前网关未返回 ETag，发布不带乐观锁。'}
+          </Typography.Text>
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            {betaActive
+              ? `灰度只推送到 ${betaVerdict.valid.length} 个指定 IP（${betaVerdict.valid.join('、')}），正式内容不动——请再确认对比预览里的每一处变更都是有意的。`
+              : '发布后立即对全部监听客户端生效——请再确认对比预览里的每一处变更都是有意的。'}
+          </Typography.Text>
+        </Space>
+      ),
+      onConfirm: () => doPublish(),
+    }).finally(() => {
+      setConfirmOpen(false);
+    });
+  }, [
+    confirmOpen, publishDisabled, createMode, betaActive, effectiveDataId,
+    target, effectiveGroup, diffSummary, remote, betaVerdict, doPublish,
+  ]);
 
   const stepName = step === 'edit' ? '① 草稿' : step === 'preview' ? '② 对比预览' : '④ 受控发布';
 
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       open={open}
       onClose={requestClose}
-      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 960 在窄视口/606px iframe 直接溢出
-      // （ManualCopyDrawer 的 min(520px,100vw) 同款纪律；记忆值由 useResizableDrawer 钳制）。
-      width={drawerWidth ?? 'min(960px, 100vw)'}
+      storageKey="infra.config.editDrawer.width.v1"
+      defaultWidth="min(960px, 100vw)"
       destroyOnHidden
       title={createMode
         ? `新建配置 · ${target?.namespaceId ?? ''}`
@@ -702,19 +744,21 @@ export default function ConfigEditDrawer({
               betaIncomplete ? `灰度发布不可用：${betaVerdict.reason ?? 'IP 列表未就绪'}`
                 : createIncomplete ? '补全新建坐标（Data ID / 分组）后可发布'
                 : gateBlocked ? '校验门：有 error 级问题，修完再发'
-                  : publishLockedByMeta ? '原文被服务端脱敏/截断（或回滚草稿本身脱敏），禁止从这里发布（会把掩码/半截内容写回线上）'
+                  : publishLockedByMeta
+                    ? (remoteMeta?.masked === true || target?.seedMasked === true
+                      ? '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）'
+                      : '原文被服务端截断，禁止从这里发布（会把半截内容写回线上）')
                     : !changed ? '内容未变化' : createMode ? '受控发布：CREATE 哨兵新建（远端已存在会 409 拒绝）'
                       : betaActive ? `受控灰度发布：仅推送到 ${betaVerdict.valid.length} 个指定 IP，正式内容不动（携带乐观锁 baseMd5）`
                         : '受控发布：确认后携带乐观锁 baseMd5 发布'
             }
-            onClick={() => setConfirmOpen(true)}
+            onClick={openPublishConfirm}
           >
             {betaActive ? '灰度发布（仅指定实例）…' : '正式发布…'}
           </Button>
         </Space>
       )}
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
 
       {remoteLoading ? <PanelSkeleton rows={10} /> : null}
 
@@ -763,15 +807,23 @@ export default function ConfigEditDrawer({
         />
       ) : null}
 
-      {publishLockedByMeta ? (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 12 }}
-          message="原文被服务端脱敏或截断，本编辑器已禁发"
-          description="脱敏内容里的掩码（******）或半截原文一旦发布，会把掩码/残文当作新版本写回线上。请到数据面控制台或 MCP 通道处理这份配置。"
-        />
-      ) : null}
+      {publishLockedByMeta ? (() => {
+        const maskedMeta = resolveMaskedConfigBadge({
+          masked: remoteMeta?.masked === true || target?.seedMasked === true,
+          isProduction: target?.namespaceIsProduction,
+        });
+        return (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={maskedMeta ? maskedMeta.alertTitle : '原文被服务端截断，本编辑器已禁发'}
+            description={maskedMeta
+              ? '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）。当前配置包含服务端打码的 ****** 密钥，禁止经由编辑器写回，请到数据面控制台或通过安全流水线变更此配置。'
+              : '半截原文一旦发布，会把残文当作新版本写回线上。请到数据面控制台或 MCP 通道处理这份配置。'}
+          />
+        );
+      })() : null}
 
       {!remoteLoading && (!remoteFailed || createMode) && remote ? (
         <>
@@ -825,7 +877,7 @@ export default function ConfigEditDrawer({
             <div
               className="config-center-diff"
               data-testid="cc-edit-diff"
-              style={{ marginBottom: 12, '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr` } as React.CSSProperties}
+              style={{ marginBottom: 12, '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr`, '--diff-split-pct': String(splitPct) } as React.CSSProperties}
               ref={diffBoxRef}
             >
               {/* 左右列宽拖拽手柄（2026-11-22）：与 ConfigDiffDrawer 同构同键，见上方 splitPct 注释 */}
@@ -836,7 +888,7 @@ export default function ConfigEditDrawer({
                 value={splitPct}
                 min={DIFF_SPLIT_MIN}
                 max={DIFF_SPLIT_MAX}
-                style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
+                style={{ left: 'calc(44px + (100% - 88px) * var(--diff-split-pct, 50) / 100 - 4px)' }}
                 testId="cc-diff-split-handle"
                 onPointerDown={startSplitResize}
                 onDoubleClick={resetSplit}
@@ -913,7 +965,7 @@ export default function ConfigEditDrawer({
             草稿检索（2026-11-21 写侧闭环，复用 InlineSearch 组件——ConfigContentDrawer
             同一形态语言）：命中行号可跳转（textarea 选中该行），命中计数「第 n/m 处」。
           */}
-          <InlineSearch
+          <SearchInput
             value={needle}
             onChange={(next) => {
               setNeedle(next);
@@ -1148,96 +1200,72 @@ export default function ConfigEditDrawer({
           </div>
         </>
       ) : null}
+    </ConsoleDrawer>
+  );
+}
 
-      {/*
-        草稿保护弹层（2026-11-21 写侧闭环）：有未发布修改时关抽屉的确认——
-        「放弃」才真关（草稿丢弃）、「继续编辑」返回编辑。受控 Modal 而非
-        Modal.confirm：closeGuardOpen 与 publishing 等态要一起参与判定。
-      */}
-      <Modal
-        open={closeGuardOpen}
-        title="有未发布修改"
-        okText="放弃修改并关闭"
-        cancelText="继续编辑"
-        closable
-        // 2026-11-21 W-F1：Modal 默认 520 在 <520px 视口横向溢出——min(520px,100vw)
-        // 钳制（PageQuickPalette ⌘K 弹层同款纪律）。
-        width="min(520px, 100vw)"
-        onCancel={() => setCloseGuardOpen(false)}
-        onOk={() => {
-          setCloseGuardOpen(false);
-          onClose();
-        }}
-      >
-        <Typography.Text>
-          草稿与远端（或新建初值）不一致——关闭后草稿将丢弃（草稿只在内存中，不落盘）。
-          {target?.seedDraft !== undefined
-            ? target.mode === 'create' ? ' 本次草稿来自其它环境蓝本。' : ' 本次草稿来自历史版本回滚。'
-            : ''}
-        </Typography.Text>
-      </Modal>
+/**
+ * 发布确认框内嵌的「引用资源健康摘要」：打开确认框时才懒拉（不预取、新建模式不拉），
+ * 仅提示不阻断；无引用/无权/查询失败统一降级为一行「无引用资源数据」。
+ */
+function PublishRefHealthSummary({
+  target,
+  createMode,
+}: {
+  target: ConfigEditTarget | null;
+  createMode: boolean;
+}) {
+  const [refHealth, setRefHealth] = useState<{
+    state: 'loading' | 'none' | 'ok';
+    total: number;
+    unhealthy: number;
+  } | null>(null);
 
-      {/*
-        发布确认弹层（受控 Modal 而非命令式 Modal.confirm：步骤状态机的 confirmOpen
-        布尔要参与 resolvePublishStep，命令式弹层拿不到这个态）。
-        四要素齐备：右上关闭（closable）/ 取消按钮 / 主行动「确认发布」/ 说明文案
-        （坐标 + 变更摘要 + 乐观锁语义 + 即时生效警示）。
-      */}
-      <Modal
-        open={confirmOpen}
-        title={`${createMode ? '新建' : betaActive ? '灰度发布' : '发布'} ${effectiveDataId} 到 ${target?.namespaceId ?? ''}？`}
-        okText={betaActive ? '确认灰度发布' : '确认发布'}
-        cancelText="取消"
-        closable
-        // 2026-11-21 W-F1：Modal 默认 520 在 <520px 视口横向溢出——min(520px,100vw)
-        // 钳制（PageQuickPalette ⌘K 弹层同款纪律）。
-        width="min(520px, 100vw)"
-        confirmLoading={publishing}
-        onOk={() => void doPublish()}
-        onCancel={() => {
-          if (!publishing) {
-            setConfirmOpen(false);
-          }
-        }}
-      >
-        <Space direction="vertical" size={6}>
-          <Typography.Text>
-            分组 <Typography.Text code>{effectiveGroup || 'DEFAULT_GROUP'}</Typography.Text>
-            ，变更 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}。
-          </Typography.Text>
-          {/*
-            引用资源健康摘要（2026-11-22 波14 W-F10 S6 P0-3）：发布前的一眼提示——
-            「这份配置被哪些资源位置用着、其中几处连接异常」。仅提示不阻断（publishDisabled
-            不含它，红线走服务端守卫链）；无引用/无权/失败一行「无引用资源数据」。
-            有异常档走 type="warning"（黄条警示语义），无异常档 secondary 次要文案。
-          */}
-          <Typography.Text
-            type={refHealth?.state === 'ok' && refHealth.unhealthy > 0 ? 'warning' : 'secondary'}
-            style={{ fontSize: 12 }}
-            data-testid="cc-publish-ref-health"
-          >
-            {refHealth?.state === 'loading' ? '引用资源健康摘要加载中…'
-              : refHealth?.state === 'ok' && refHealth.unhealthy > 0
-                ? `引用资源 ${refHealth.total} 处，其中 ${refHealth.unhealthy} 处连接异常（BLOCKED/DEGRADED）——发布前请确认这些实例能拿到新配置；此处仅提示不阻断，红线仍由服务端守卫`
-                : refHealth?.state === 'ok'
-                  ? `引用资源 ${refHealth.total} 处，连接健康无异常——此处仅提示，发布红线仍由服务端守卫`
-                  : '无引用资源数据（无引用/无资源读权限）——不影响发布判据，红线仍由服务端守卫'}
-          </Typography.Text>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {createMode
-              ? '携带 CREATE 哨兵新建：若远端已存在同名配置，服务端会拒绝（409），不会覆盖。'
-              : remote?.etag && remote.etag !== BASE_MD5_CREATE
-                ? '携带乐观锁 baseMd5 发布：若远端在你看完对比之后又被人改过，服务端会拒绝（409），草稿保留。'
-                : '当前网关未返回 ETag，发布不带乐观锁。'}
-          </Typography.Text>
-          <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            {betaActive
-              ? `灰度只推送到 ${betaVerdict.valid.length} 个指定 IP（${betaVerdict.valid.join('、')}），正式内容不动——请再确认对比预览里的每一处变更都是有意的。`
-              : '发布后立即对全部监听客户端生效——请再确认对比预览里的每一处变更都是有意的。'}
-          </Typography.Text>
-        </Space>
-      </Modal>
-    </Drawer>
+  useEffect(() => {
+    if (!target || createMode) {
+      setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
+      return undefined;
+    }
+    let cancelled = false;
+    setRefHealth({ state: 'loading', total: 0, unhealthy: 0 });
+    fetchConfigReferencingResources({
+      namespaceId: target.namespaceId,
+      group: target.group,
+      dataId: target.dataId,
+    }).then((result) => {
+      if (cancelled) {
+        return;
+      }
+      if (!result.accessible || result.errorCode || !result.resources.length) {
+        setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
+        return;
+      }
+      const unhealthy = result.resources.filter((row) => row.locationHealth === 'BLOCKED'
+        || row.locationHealth === 'DEGRADED').length;
+      setRefHealth({ state: 'ok', total: result.resources.length, unhealthy });
+    }).catch(() => {
+      if (!cancelled) {
+        setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [target, createMode]);
+
+  return (
+    <Typography.Text
+      type={refHealth?.state === 'ok' && refHealth.unhealthy > 0 ? 'warning' : 'secondary'}
+      style={{ fontSize: 12 }}
+      data-testid="cc-publish-ref-health"
+    >
+      {refHealth?.state === 'loading' ? '引用资源健康摘要加载中…'
+        : refHealth?.state === 'ok' && refHealth.unhealthy > 0
+          ? `引用资源 ${refHealth.total} 处，其中 ${refHealth.unhealthy} 处连接异常（BLOCKED/DEGRADED）——发布前请确认这些实例能拿到新配置；此处仅提示不阻断，红线仍由服务端守卫`
+          : refHealth?.state === 'ok'
+            ? `引用资源 ${refHealth.total} 处，连接健康无异常——此处仅提示，发布红线仍由服务端守卫`
+            : '无引用资源数据（无引用/无资源读权限）——不影响发布判据，红线仍由服务端守卫'}
+    </Typography.Text>
   );
 }
 

@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.scanner;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -132,7 +133,8 @@ public class InfrastructureRedisMetadataScanner implements InfrastructureResourc
 
         try {
             Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                    source.getRegionId(),
                     InfrastructureProductType.REDIS,
                     source.getInstanceId());
             if (found == null) {
@@ -224,12 +226,19 @@ public class InfrastructureRedisMetadataScanner implements InfrastructureResourc
                         } catch (NumberFormatException ignored) {
                             // 非法端口按默认 6379，fetch 失败自然降级
                         }
-                        return dataPlane.fetchInstanceInfo(
-                                host, port, Boolean.parseBoolean(fields.get("ssl")),
-                                fields.get("username"),
-                                hasText(fields.get("password"))
-                                        ? fields.get("password").toCharArray() : new char[0],
-                                5, 5);
+                        String revealed = connection.supportsReveal("password")
+                                ? connection.reveal("password") : null;
+                        char[] password = hasText(revealed)
+                                ? revealed.toCharArray() : new char[0];
+                        try {
+                            return dataPlane.fetchInstanceInfo(
+                                    host, port, Boolean.parseBoolean(fields.get("ssl")),
+                                    fields.get("username"),
+                                    password,
+                                    5, 5);
+                        } finally {
+                            java.util.Arrays.fill(password, '\0');
+                        }
                     });
         } catch (RuntimeException exception) {
             // 2026-09-18 可观测性补口：INFO 回填失败降级语义不变（返回空 map 不编造），

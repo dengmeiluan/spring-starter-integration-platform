@@ -7,24 +7,118 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelSkeleton } from './console/PanelSkeleton';
-import { Alert, Button, Descriptions, Segmented, Select, Space, Tag, Tooltip } from 'antd';
+import { Alert, Button, Segmented, Select, Space, Tooltip } from 'antd';
 import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { fetchResourceCloudDetail, getInfrastructureResourcePanels, type ResourceCloudDetailParams } from '../api/infrastructure';
+import { CopyButton } from './CopyButton';
 import EmptyState from './EmptyState';
+import SemanticTag from './SemanticTag';
 import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
-import { useColumnWidths } from '../hooks/useColumnWidths';
-import { InlineSearch, TABLE_SEARCH_MIN_ROWS } from './InlineSearch';
 import { SoftBreakText } from './SoftBreakText';
 import { StatusDot } from './StatusDot';
-import { useLocalTableFilter } from '../features/table-align/useLocalTableFilter';
 import { formatClock, formatEpochMillis } from '../utils/datetime.ts';
 import { FoldSection } from './FoldSection';
+import {
+  chunkHorizontalColumns,
+  envToneOf,
+  isCopyWorthyEntry,
+  isMachineValueLabel,
+  localizeKvEnumValue,
+  localizeKvLabel,
+  normalizeDrawerEnvKey,
+  normalizeKvDisplayValue,
+  semanticTagOfKvValue,
+} from '../features/resource-locator/kvPresentation';
+
+export interface CloudLiveNavigateTarget {
+  keyword: string;
+  resourceType: 'TOPIC' | 'CONSUMER_GROUP' | 'QUEUE' | 'EXCHANGE';
+  environment?: string;
+}
+
+export interface CloudLiveLocationSelection {
+  environment?: string;
+  providerType?: string;
+}
+
+export interface CloudLiveActiveContext {
+  environment?: string;
+  providerType?: string;
+  providerLabel?: string;
+  product?: string;
+  region?: string;
+  instanceName?: string;
+  instanceId?: string;
+}
 
 interface ResourceCloudLiveSectionProps {
   resourceKey: string;
   resourceType?: string;
   environment?: string;
   active?: boolean;
+  /** 2026-12-08：抽屉顶栏统一环境/实例选择器同步传入的当前云位置。 */
+  selectedLocation?: CloudLiveLocationSelection | null;
+  /** 2026-12-08：实时卡内切换实例时回传给抽屉顶栏保持 100% 同步。 */
+  onSelectLocation?: (location: CloudLiveLocationSelection | undefined) => void;
+  /** 2026-12-08：实时解析出的生效环境与实例上下文上报给抽屉粘顶控制条。 */
+  onContextChange?: (context: CloudLiveActiveContext | null) => void;
+  /** 抽屉内跨资源直钻回调（Topic ↔ 消费组 / Queue ↔ Exchange） */
+  onNavigateResource?: (target: CloudLiveNavigateTarget) => void;
+  /** 2026-12-08：实时云数据就绪态上报，供宿主抑制冗余的本地直连失败告警条。 */
+  onLiveLoaded?: (ready: boolean) => void;
+  /** 2026-12-08：实时消费组表就绪态上报，供上方 ResourceDetailPanels 去重静态 groups 子表。 */
+  onLiveGroupsReady?: (hasGroups: boolean) => void;
+}
+
+function normalizeEnvKey(env?: string | null): string {
+  return normalizeDrawerEnvKey(env);
+}
+
+function providerLabelOf(provider: string): string {
+  return provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
+    : provider === 'NACOS' ? 'Nacos' : (provider || '未知');
+}
+
+function extractHostIp(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const cleaned = s.startsWith('/') ? s.slice(1) : s;
+  const ipMatch = cleaned.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+  if (ipMatch) return ipMatch[1];
+  const beforeAt = cleaned.split('@')[0];
+  return beforeAt.split(':')[0];
+}
+
+function clientRowIdentity(row: ViewMap): string {
+  const addr = String(row.ClientAddr ?? row.ClientIp ?? '').trim();
+  const id = String(row.ClientId ?? '').trim();
+  return addr || id;
+}
+
+function matchClientRow(row: ViewMap, selectedKey: string): boolean {
+  if (!selectedKey) return true;
+  const target = selectedKey.trim().toLowerCase();
+  const targetIp = extractHostIp(selectedKey).toLowerCase();
+  const candidates = [row.ClientId, row.ClientAddr, row.ClientIp]
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+  for (const val of candidates) {
+    const low = val.toLowerCase();
+    if (low === target || low.includes(target) || target.includes(low)) {
+      return true;
+    }
+    const ip = extractHostIp(val).toLowerCase();
+    if (targetIp && ip && ip === targetIp) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function toFiniteNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
 }
 
 interface LiveRow {
@@ -118,20 +212,21 @@ const ENUM_TEXT: Record<string, string> = {
 };
 
 function fieldLabel(key: string): string {
-  return FIELD_LABELS[key] ?? key;
+  return FIELD_LABELS[key] ?? localizeKvLabel(key);
 }
 
 function fieldValue(key: string, raw: unknown): string {
   if (raw === null || raw === undefined) return '';
-  const text = String(raw);
+  const text = String(raw).trim();
   if (ENUM_TEXT[text]) return ENUM_TEXT[text];
   if ((key.endsWith('Time') || key.endsWith('Timestamp') || key === 'CreatedTime')
-    && /^[0-9]{12,}$/.test(text)) {
+    && /^-?[0-9]+$/.test(text)) {
     const n = Number(text);
-    return n > 0 ? formatEpochMillis(n) : '—';
+    if (n <= 0) return '—';
+    if (text.length >= 12) return formatEpochMillis(n);
   }
   if (key === 'MsgTTL' && /^[0-9]+$/.test(text)) return `${text} 小时`;
-  return text;
+  return normalizeKvDisplayValue(fieldLabel(key), text);
 }
 
 type ViewMap = Record<string, unknown>;
@@ -169,8 +264,11 @@ function flatten(node: unknown, prefix = '', out: { k: string; v: string }[] = [
  */
 const SUPPORTED = new Set(['TOPIC', 'CONSUMER_GROUP', 'QUEUE']);
 
-/** 子表分页（复用 ConsolePager；一抽屉两表共用一个页码，切表时重置）。 */
+/** 子表分页大小（由 ConsoleTable 自持页码与检索）。 */
 const CHILD_PAGE_SIZE = 10;
+
+/** 实时卡三族表共享列宽持久化键（由 ConsoleTable 内置托管）。 */
+const LIVE_COL_WIDTHS_KEY = 'infra.cloudLive.colWidths.v1';
 
 /** 云侧队列名含未解析模板变量（${...} / $VAR）：真实存在于 broker 的脏名，警示而非隐藏。 */
 const TEMPLATE_NAME = /\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/;
@@ -185,6 +283,7 @@ interface QueueRow {
   messages: string;
   consumers: string;
   placeholder?: boolean;
+  raw?: Record<string, unknown>;
 }
 
 /**
@@ -200,24 +299,26 @@ function LiveChildTable({
   rows,
   columns,
   sectionKey,
-  widths,
-  onWidthsChange,
-  onWidthReset,
+  activeRowKey,
+  rowKeyOf,
+  onRowActivate,
+  toolbarExtra,
+  maxLagValue,
+  onCellAction,
+  rowAction,
 }: {
   title: string;
   rows: ViewMap[];
   columns: { title: string; key: string; align?: 'right' }[];
   sectionKey: string;
-  widths?: Record<string, number>;
-  onWidthsChange?: (next: Record<string, number>) => void;
-  onWidthReset?: (key: string) => void;
+  activeRowKey?: string | null;
+  rowKeyOf?: (row: ViewMap, index: number) => string;
+  onRowActivate?: (row: ViewMap) => void;
+  toolbarExtra?: React.ReactNode;
+  maxLagValue?: number;
+  onCellAction?: (colKey: string, row: ViewMap) => void;
+  rowAction?: { label: string; onClick: (row: ViewMap) => void };
 }) {
-  const filter = useLocalTableFilter(
-    rows,
-    (row) => columns.map((c) => String(row[c.key] ?? '')).join(' '),
-    CHILD_PAGE_SIZE,
-  );
-  const { needle, setNeedle, lowerNeedle, visibleRows } = filter;
   if (rows.length === 0) return null;
   const tableColumns: ConsoleTableColumn<ViewMap>[] = columns.map((c, index) => ({
     key: c.key,
@@ -249,7 +350,45 @@ function LiveChildTable({
           </span>
         );
       }
+      if (c.key === 'ConsumerLag' || c.key === 'ReadyCount') {
+        const num = toFiniteNumber(raw);
+        if (num !== null) {
+          if (num === 0) {
+            return (
+              <span className="infra-lag-zero">
+                <StatusDot tone="ok" spacing={false} />
+                {c.key === 'ConsumerLag' ? '0 · 无堆积' : '0'}
+              </span>
+            );
+          }
+          const severity = num >= 1000 ? 'is-err' : 'is-warn';
+          const pct = Math.min(100, Math.max(8, Math.round((num / Math.max(maxLagValue ?? num, 1)) * 100)));
+          return (
+            <span className={`infra-lag-meter ${severity}`} title={`堆积量：${num.toLocaleString('zh-CN')}`}>
+              <span className="infra-lag-num">{num.toLocaleString('zh-CN')}</span>
+              <span className="infra-lag-bar" aria-hidden="true">
+                <span className="infra-lag-fill" style={{ width: `${pct}%` }} />
+              </span>
+            </span>
+          );
+        }
+      }
       const text = fieldValue(c.key, raw);
+      if (onCellAction && (c.key === 'ClientIp' || c.key === 'ClientId') && text) {
+        return (
+          <button
+            type="button"
+            className="infra-live-link-btn"
+            title={`按 ${text} 联动高亮消费者实例`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onCellAction(c.key, row);
+            }}
+          >
+            {text}
+          </button>
+        );
+      }
       if (index === 0) {
         return (
           <span className="cell-wrap">
@@ -261,179 +400,316 @@ function LiveChildTable({
     },
     onCell: (row) => ({ title: String(fieldValue(c.key, row[c.key]) ?? '') } as React.TdHTMLAttributes<HTMLTableCellElement>),
   }));
+  if (rowAction) {
+    tableColumns.push({
+      key: '__action',
+      title: '',
+      width: 96,
+      align: 'right',
+      resizable: false,
+      searchable: false,
+      render: (_: unknown, row: ViewMap) => (
+        <Button
+          type="link"
+          size="small"
+          onClick={(e) => {
+            e.stopPropagation();
+            rowAction.onClick(row);
+          }}
+        >
+          {rowAction.label}
+        </Button>
+      ),
+    });
+  }
   return (
     <div style={{ marginTop: 12 }} data-live-child={sectionKey}>
-      <div className="infra-muted" style={{ marginBottom: 6 }}>
-        {title}（{rows.length}{lowerNeedle ? ` · 命中 ${visibleRows.length}` : ''}）
-      </div>
-      {rows.length >= TABLE_SEARCH_MIN_ROWS ? (
-        <InlineSearch
-          value={needle}
-          onChange={setNeedle}
-          ariaLabel={`在${title}里检索`}
-          placeholder={`在 ${rows.length} 行里搜${columns[0]?.title ?? '字段'} / 值（命中 ${visibleRows.length} 行）`}
-        />
-      ) : null}
       <ConsoleTable<ViewMap>
         tableId={`live|${sectionKey}`}
+        storageKey={LIVE_COL_WIDTHS_KEY}
         density="compact"
-        rowKey={(row, i) => `${String(row.TopicName ?? row.ConsumerGroup ?? row.QueueName ?? '')}-${i ?? 0}`}
-        data={visibleRows}
-        widths={widths}
-        onWidthsChange={onWidthsChange}
-        onWidthReset={onWidthReset}
-        findTextOf={(row) => (Object.values(row) as unknown[]).map((v) => String(v ?? '')).join(' ')}
-        pagination={{
-          page: filter.page,
-          pageSize: CHILD_PAGE_SIZE,
-          total: visibleRows.length,
-          summary: `共 ${visibleRows.length} 条`,
-          onChange: filter.setPage,
-        }}
+        fitToContainer
+        search="auto"
+        toolbar={<span className="infra-muted">{title}（{rows.length}）</span>}
+        toolbarExtra={toolbarExtra}
+        rowKey={(row, i) => (rowKeyOf ? rowKeyOf(row, i ?? 0) : `${String(row.TopicName ?? row.ConsumerGroup ?? row.QueueName ?? '')}-${i ?? 0}`)}
+        activeRowKey={activeRowKey}
+        onRowActivate={onRowActivate}
+        data={rows}
+        findTextOf={(row) => columns.map((c) => String(fieldValue(c.key, row[c.key]) ?? row[c.key] ?? '')).join(' ')}
+        pagination={{ pageSize: CHILD_PAGE_SIZE }}
         columns={tableColumns}
       />
     </div>
   );
 }
 
-/** 消费组列表（实时卡 groups 视图）：大表检索 + 独立分页，首列软断行。 */
+/** 消费组列表（实时卡 groups 视图）：ConsoleTable 统一承载检索、排序、分页与列宽记忆。 */
 function LiveGroupList({
   rows,
-  widths,
-  onWidthsChange,
-  onWidthReset,
+  activeName,
   onOpenDetail,
+  onNavigateGroup,
 }: {
   rows: LiveRow[];
-  widths?: Record<string, number>;
-  onWidthsChange?: (next: Record<string, number>) => void;
-  onWidthReset?: (key: string) => void;
+  activeName?: string | null;
   onOpenDetail: (name: string) => void;
+  onNavigateGroup?: (name: string) => void;
 }) {
-  const filter = useLocalTableFilter(rows, (row) => row.name, CHILD_PAGE_SIZE);
   return (
-    <>
-      {rows.length >= TABLE_SEARCH_MIN_ROWS ? (
-        <InlineSearch
-          value={filter.needle}
-          onChange={filter.setNeedle}
-          ariaLabel="在消费组列表里检索"
-          placeholder={`在 ${rows.length} 个消费组里搜名称（命中 ${filter.visibleRows.length} 个）`}
-        />
-      ) : null}
-      <ConsoleTable<LiveRow>
-        tableId="live|groups"
-        density="compact"
-        rowKey="key"
-        data={filter.visibleRows}
-        widths={widths}
-        onWidthsChange={onWidthsChange}
-        onWidthReset={onWidthReset}
-        findTextOf={(row) => (Object.values(row) as unknown[]).map((v) => String(v ?? '')).join(' ')}
-        pagination={{
-          page: filter.page,
-          pageSize: CHILD_PAGE_SIZE,
-          total: filter.visibleRows.length,
-          summary: `共 ${filter.visibleRows.length} 个`,
-          onChange: filter.setPage,
-        }}
-        columns={[
-          { key: 'name', widthKey: 'live|groups|name', title: '消费组', width: 220, ellipsis: false,
-            sortKind: 'text', sortValue: (row) => row.name,
-            // 与订阅 Group 子表同一标识列语言：软断行 + 换行兜底（长组名不裁成同前缀）。
-            render: (_: unknown, row: LiveRow) => (
-              <span className="cell-wrap" title={row.name}>
-                <SoftBreakText text={row.name} />
-              </span>
-            ) },
-          {
-            key: 'action', title: '', width: 72, align: 'right', resizable: false,
-            render: (_: unknown, row: LiveRow) => (
+    <ConsoleTable<LiveRow>
+      tableId="live|groups"
+      storageKey={LIVE_COL_WIDTHS_KEY}
+      density="compact"
+      search="auto"
+      rowKey="key"
+      activeRowKey={activeName}
+      data={rows}
+      findTextOf={(row) => row.name}
+      pagination={{ pageSize: CHILD_PAGE_SIZE }}
+      onRowActivate={(row) => onOpenDetail(row.name)}
+      columns={[
+        {
+          key: 'name',
+          widthKey: 'live|groups|name',
+          title: '消费组',
+          width: 'auto',
+          ellipsis: false,
+          sortKind: 'text',
+          sortValue: (row) => row.name,
+          // 与订阅 Group 子表同一标识列语言：软断行 + 换行兜底（长组名不裁成同前缀）。
+          render: (_: unknown, row: LiveRow) => (
+            <span className="cell-wrap" title={row.name}>
+              <SoftBreakText text={row.name} />
+            </span>
+          ),
+        },
+        {
+          key: 'action',
+          title: '',
+          width: onNavigateGroup ? 156 : 72,
+          align: 'right',
+          resizable: false,
+          searchable: false,
+          render: (_: unknown, row: LiveRow) => (
+            <Space size={4}>
               <Button type="link" size="small" onClick={() => onOpenDetail(row.name)}>位点</Button>
-            ),
-          },
-        ]}
-        emptyText={<EmptyState compact hint="该实例未返回消费组（不是加载失败）">暂无消费组</EmptyState>}
-      />
-    </>
+              {onNavigateGroup ? (
+                <Button type="link" size="small" onClick={() => onNavigateGroup(row.name)}>进入消费组 →</Button>
+              ) : null}
+            </Space>
+          ),
+        },
+      ]}
+      emptyDescription="暂无消费组"
+      emptyHint="该实例未返回消费组（不是加载失败）"
+    />
   );
 }
 
-/** 队列列表（QUEUE 资源）：大表检索 + 独立分页，首列软断行 + 未解析模板变量警示。 */
+/** 队列列表（QUEUE 资源）：ConsoleTable 统一承载检索、排序、分页与列宽记忆，首列软断行 + 未解析模板变量警示 + 行点击查看详情/钻取。 */
 function LiveQueueList({
   rows,
-  widths,
-  onWidthsChange,
-  onWidthReset,
+  activeName,
+  onSelectQueue,
+  onNavigateQueue,
 }: {
   rows: QueueRow[];
-  widths?: Record<string, number>;
-  onWidthsChange?: (next: Record<string, number>) => void;
-  onWidthReset?: (key: string) => void;
+  activeName?: string | null;
+  onSelectQueue?: (row: QueueRow) => void;
+  onNavigateQueue?: (name: string) => void;
 }) {
-  const filter = useLocalTableFilter(rows, (row) => row.name, CHILD_PAGE_SIZE);
   return (
-    <>
-      {rows.length >= TABLE_SEARCH_MIN_ROWS ? (
-        <InlineSearch
-          value={filter.needle}
-          onChange={filter.setNeedle}
-          ariaLabel="在队列列表里检索"
-          placeholder={`在 ${rows.length} 个队列里搜名称（命中 ${filter.visibleRows.length} 个）`}
-        />
-      ) : null}
-      <ConsoleTable<QueueRow>
-        tableId="live|queues"
-        density="compact"
-        rowKey="key"
-        data={filter.visibleRows}
-        widths={widths}
-        onWidthsChange={onWidthsChange}
-        onWidthReset={onWidthReset}
-        findTextOf={(row) => (Object.values(row) as unknown[]).map((v) => String(v ?? '')).join(' ')}
-        pagination={{
-          page: filter.page,
-          pageSize: CHILD_PAGE_SIZE,
-          total: filter.visibleRows.length,
-          summary: `共 ${filter.visibleRows.length} 个`,
-          onChange: filter.setPage,
-        }}
-        columns={[
-          {
-            key: 'name',
-            widthKey: 'live|queues|name',
-            title: '队列',
-            width: 220,
+    <ConsoleTable<QueueRow>
+      tableId="live|queues"
+      storageKey={LIVE_COL_WIDTHS_KEY}
+      density="compact"
+      fitToContainer
+      search="auto"
+      rowKey="key"
+      activeRowKey={activeName}
+      onRowActivate={onSelectQueue}
+      data={rows}
+      findTextOf={(row) => `${row.name} ${row.messages} ${row.consumers}`}
+      pagination={{ pageSize: CHILD_PAGE_SIZE }}
+      columns={[
+        {
+          key: 'name',
+          widthKey: 'live|queues|name',
+          title: '队列',
+          width: 'auto',
+          ellipsis: false,
+          sortKind: 'text',
+          sortValue: (row) => row.name,
+          render: (_: unknown, row: QueueRow) => (
+            <span className="cell-wrap" title={row.name}>
+              <SoftBreakText text={row.name} />
+              {row.placeholder ? (
+                <Tooltip title="名称含未解析模板变量（broker 上真实存在；请到来源端修正建队列配置）">
+                  <WarningOutlined
+                    aria-label="疑似未解析模板变量"
+                    style={{ color: 'var(--qh-warning)', marginLeft: 6 }}
+                  />
+                </Tooltip>
+              ) : null}
+            </span>
+          ),
+        },
+        {
+          key: 'messages',
+          widthKey: 'live|queues|messages',
+          title: '消息数',
+          align: 'right',
+          width: 96,
+          sortKind: 'number',
+          sortValue: (row) => row.messages,
+        },
+        {
+          key: 'consumers',
+          widthKey: 'live|queues|consumers',
+          title: '消费者',
+          align: 'right',
+          width: 88,
+          sortKind: 'number',
+          sortValue: (row) => row.consumers,
+        },
+        ...(onSelectQueue || onNavigateQueue ? [{
+          key: 'action',
+          title: '',
+          width: onNavigateQueue ? 148 : 72,
+          align: 'right' as const,
+          resizable: false,
+          searchable: false,
+          render: (_: unknown, row: QueueRow) => (
+            <Space size={4}>
+              {onSelectQueue ? (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectQueue(row);
+                  }}
+                >
+                  详情
+                </Button>
+              ) : null}
+              {onNavigateQueue ? (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNavigateQueue(row.name);
+                  }}
+                >
+                  进入队列 →
+                </Button>
+              ) : null}
+            </Space>
+          ),
+        }] : []),
+      ]}
+      emptyDescription="暂无队列"
+      emptyHint="该实例未返回队列（不是加载失败）"
+    />
+  );
+}
+
+interface LiveInfoRow {
+  key: string;
+  label: string;
+  value: string;
+}
+
+/** 实时卡属性表（2026-12-08 横向列头表格重构）：消灭竖向「属性项|当前值」堆叠与右侧大白边，按均衡列带展示完整横向列头表。 */
+function LiveInfoTable({
+  title,
+  sectionKey,
+  rows,
+}: {
+  title?: string;
+  sectionKey: string;
+  rows: LiveInfoRow[];
+}) {
+  if (rows.length === 0) return null;
+  const localizedRows = rows.map((row) => {
+    const label = localizeKvLabel(row.label);
+    const value = localizeKvEnumValue(normalizeKvDisplayValue(label, row.value));
+    return { ...row, label, value };
+  });
+  const bands = chunkHorizontalColumns(localizedRows, 4);
+  return (
+    <div style={{ marginTop: 12 }} data-live-info={sectionKey} className="infra-hkv-bands">
+      {bands.map((band, bandIdx) => {
+        const singleRow: Record<string, LiveInfoRow> = {};
+        const cols: ConsoleTableColumn<Record<string, LiveInfoRow>>[] = band.map((item, colIdx) => {
+          const colKey = `lf_${bandIdx}_${colIdx}`;
+          singleRow[colKey] = item;
+          return {
+            key: colKey,
+            title: <span className="infra-panel-kv-attr-label">{item.label}</span>,
+            width: 'auto',
+            resizable: false,
             ellipsis: false,
-            sortKind: 'text',
-            sortValue: (row) => row.name,
-            render: (_: unknown, row: QueueRow) => (
-              <span className="cell-wrap" title={row.name}>
-                <SoftBreakText text={row.name} />
-                {row.placeholder ? (
-                  <Tooltip title="名称含未解析模板变量（broker 上真实存在；请到来源端修正建队列配置）">
-                    <WarningOutlined
-                      aria-label="疑似未解析模板变量"
-                      style={{ color: 'var(--qh-warning)', marginLeft: 6 }}
+            render: () => {
+              const tag = semanticTagOfKvValue(item.label, item.value);
+              const mono = isMachineValueLabel(item.label);
+              const canCopy = isCopyWorthyEntry(item.label, item.value);
+              return (
+                <span className="cell-wrap infra-panel-kv-value-row">
+                  {tag ? (
+                    <SemanticTag tone={tag.tone}>{tag.text}</SemanticTag>
+                  ) : mono ? (
+                    <code>{item.value}</code>
+                  ) : (
+                    <span>{item.value}</span>
+                  )}
+                  {canCopy ? (
+                    <CopyButton
+                      className="infra-panel-kv-copy"
+                      label={`复制${item.label}`}
+                      value={item.value}
+                      subject={item.label}
+                      size="small"
+                      stopPropagation
                     />
-                  </Tooltip>
-                ) : null}
-              </span>
-            ),
-          },
-          { key: 'messages', widthKey: 'live|queues|messages', title: '消息数', align: 'right', width: 96,
-            sortKind: 'number', sortValue: (row) => row.messages },
-          { key: 'consumers', widthKey: 'live|queues|consumers', title: '消费者', align: 'right', width: 88,
-            sortKind: 'number', sortValue: (row) => row.consumers },
-        ]}
-        emptyText={<EmptyState compact hint="该实例未返回队列（不是加载失败）">暂无队列</EmptyState>}
-      />
-    </>
+                  ) : null}
+                </span>
+              );
+            },
+          };
+        });
+        return (
+          <ConsoleTable<Record<string, LiveInfoRow>>
+            key={`${sectionKey}-band-${bandIdx}`}
+            tableId={`live|info|${sectionKey}|b${bandIdx}`}
+            density="compact"
+            tableLayout="auto"
+            search={false}
+            pagination={false}
+            toolbar={bandIdx === 0 && title ? <span className="infra-muted">{title}</span> : undefined}
+            rowKey={() => `${sectionKey}-row-${bandIdx}`}
+            data={[singleRow]}
+            columns={cols}
+          />
+        );
+      })}
+    </div>
   );
 }
 
 const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
-  resourceKey, resourceType, environment, active = true,
+  resourceKey,
+  resourceType,
+  environment,
+  active = true,
+  selectedLocation,
+  onSelectLocation,
+  onContextChange,
+  onNavigateResource,
+  onLiveLoaded,
+  onLiveGroupsReady,
 }) => {
   const supported = resourceType ? SUPPORTED.has(resourceType) : false;
   const isGroup = resourceType === 'CONSUMER_GROUP';
@@ -446,30 +722,63 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const [rows, setRows] = useState<LiveRow[]>([]);
   const [queueRows, setQueueRows] = useState<QueueRow[]>([]);
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+  const [topicDetail, setTopicDetail] = useState<Record<string, unknown> | null>(null);
   const [detailName, setDetailName] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lastAt, setLastAt] = useState<string | null>(null);
+  /** 客户端 IP / ClientId 与分区堆积表的交互式联动筛选态 */
+  const [selectedClientKey, setSelectedClientKey] = useState<string | null>(null);
+  /** 订阅 Topic 与分区堆积表的联动筛选态 */
+  const [selectedTopicFilter, setSelectedTopicFilter] = useState<string | null>(null);
   const requestSeq = useRef(0);
+  const autoPickScopeRef = useRef<string | null>(null);
+  const topicDetailScopeRef = useRef<string | null>(null);
   /** AMQP 队列指标（CloudMonitor）取数状态：idle/loading/ok/miss（2026-11-30 E 项）。 */
   const [queueMetricState, setQueueMetricState] = useState<'idle' | 'loading' | 'ok' | 'miss'>('idle');
-  /** 同环境多云位置（2026-11-30 用户实报 prod/qa 混用）：不做默认猜测，交给用户选 provider。 */
+  /** 同环境多云位置（2026-11-30 用户实报 prod/qa 混用）：支持即时切换实例，按当前环境优先自动落位。 */
   const [locationCandidates, setLocationCandidates] = useState<Array<Record<string, unknown>>>([]);
-  /** 选中的云位置（环境+厂商）：抽屉未选环境时也能精确取数，不再默认取第一条。 */
-  const [chosenLocation, setChosenLocation] = useState<{ environment?: string; providerType?: string } | undefined>(undefined);
+  /** 选中的云位置（环境+厂商）：抽屉未选环境时也能精确取数。 */
+  const [chosenLocation, setChosenLocation] = useState<CloudLiveLocationSelection | undefined>(
+    () => (selectedLocation ? { environment: selectedLocation.environment, providerType: selectedLocation.providerType } : undefined),
+  );
+  const [resolvedContext, setResolvedContext] = useState<CloudLiveActiveContext | null>(null);
+  const selectedLocEnv = selectedLocation?.environment;
+  const selectedLocProvider = selectedLocation?.providerType;
+  const selectedLocationRef = useRef<CloudLiveLocationSelection | undefined>(undefined);
+  selectedLocationRef.current = (selectedLocEnv || selectedLocProvider)
+    ? { environment: selectedLocEnv, providerType: selectedLocProvider }
+    : undefined;
+
   useEffect(() => {
-    setChosenLocation(undefined);
+    const ext = selectedLocationRef.current;
+    const normEnv = normalizeEnvKey(environment);
+    const keepExt = Boolean(ext && (!normEnv || normalizeEnvKey(ext.environment) === normEnv));
+    setChosenLocation(keepExt ? ext : undefined);
     setLocationCandidates([]);
+    setResolvedContext(null);
+    setSelectedClientKey(null);
+    setSelectedTopicFilter(null);
+    setDetail(null);
+    setTopicDetail(null);
+    setDetailName(null);
+    setRows([]);
+    setQueueRows([]);
+    setView('groups');
+    autoPickScopeRef.current = null;
+    topicDetailScopeRef.current = null;
   }, [resourceKey, environment]);
 
-  /* 2026-11-30 用户实报「表格无法拖动」（表头拖拽变成选字）：实时卡三族表（队列/消费组/
-     子表）从未接列宽拖拽——无手柄、无 data-resizable。统一收编与扫描状态子表同一套
-     （DOM 实测右侧让位；列必须有显式宽，否则 rc-table 不渲染 colgroup，拖拽空转）。 */
-  const LIVE_COL_WIDTHS_KEY = 'infra.cloudLive.colWidths.v1';
-  const {
-    colWidths: liveColWidths,
-    resetColumnWidth: resetLiveColWidth,
-    setColumnWidths: setLiveColWidths,
-  } = useColumnWidths(LIVE_COL_WIDTHS_KEY);
+  // 外部抽屉粘顶条切换实例时同步 chosenLocation（不重置 locationCandidates，做到 100% 即时联动）
+  useEffect(() => {
+    if (!selectedLocEnv && !selectedLocProvider) return;
+    setChosenLocation((prev) => {
+      if (prev?.environment === selectedLocEnv && prev?.providerType === selectedLocProvider) {
+        return prev;
+      }
+      return { environment: selectedLocEnv, providerType: selectedLocProvider };
+    });
+  }, [selectedLocEnv, selectedLocProvider]);
+
   const run = useCallback(async (params: ResourceCloudDetailParams) => {
     const seq = ++requestSeq.current;
     setLoading(true);
@@ -495,6 +804,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         // 未取数前不得保留上一资源的旧详情（否则会显示「该实例未返回消费组」的假空态），
         // 也不能沿用上一资源的「最近刷新」——此时并没有任何实时数据。
         setDetail(null);
+        setTopicDetail(null);
         setLastAt(null);
         setResolvedBy(null);
         return null;
@@ -503,6 +813,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         setHint(String(body.hint || body.code || '暂无云坐标'));
         setRows([]);
         setDetail(null);
+        setTopicDetail(null);
         return null;
       }
       if (body.code) {
@@ -511,14 +822,27 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       if (body.provider) {
         const loc = (body.location && typeof body.location === 'object')
           ? body.location as Record<string, unknown> : {};
+        const providerStr = String(body.provider);
+        const locEnv = String(
+          loc.effectiveEnvironment || loc.inferredEnvironment || loc.environment || mergedParams.environment || '',
+        ).trim() || undefined;
         setResolvedBy([
-          `${String(body.provider)} / ${String(body.product || '')}`,
+          `${providerStr} / ${String(body.product || '')}`,
           body.region ? String(body.region) : '',
           loc.instanceId ? String(loc.instanceId) : '',
           loc.resolvedBy === 'namespace-inferred'
             ? `按命名空间 ${String(loc.namespace || '')} 推断 ${String(loc.inferredEnvironment || '')}`
             : '',
         ].filter(Boolean).join(' · '));
+        setResolvedContext({
+          environment: locEnv,
+          providerType: providerStr,
+          providerLabel: providerLabelOf(providerStr),
+          product: body.product ? String(body.product) : undefined,
+          region: body.region ? String(body.region) : undefined,
+          instanceName: loc.instanceName ? String(loc.instanceName) : undefined,
+          instanceId: loc.instanceId ? String(loc.instanceId) : undefined,
+        });
       }
       setLastAt(formatClock(Date.now()));
       return body;
@@ -532,65 +856,57 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [environment, resourceKey, chosenLocation]);
 
-  /** 位置环境标签与实例名疑似不符（2026-11-30 实报：uat2-rmq-5-tx 被来源登记为 prod）。 */
-  const envNameMismatch = (candidate: Record<string, unknown>): boolean => {
-    const env = String(candidate.environment || '').toLowerCase();
-    const name = `${String(candidate.instanceName || '')} ${String(candidate.physicalResourceName || '')}`.toLowerCase();
-    if (!env || !name.trim()) {
-      return false;
-    }
-    // 2026-11-30：只看实例名。physicalResourceName 是组/主题名，业务词里的 qa/test
-    // 会误报冲突（生产实测：onshore..._group 被判冲突）；且已按请求环境选中候选时
-    // 不再重复警示——后端已按实例名采用位置并在 location 标 environmentConflict。
-    const quoted = String(candidate.instanceName || '').toLowerCase();
-    if (!quoted.trim()) {
-      return false;
-    }
-    if (env === 'prod' || env === 'prd' || env === 'production') {
-      return /(uat|(?<![a-z])qa(?![a-z])|test|(?<![a-z])dev(?![a-z])|sit)/.test(quoted);
-    }
-    return /(prd|prod)/.test(quoted);
-  };
-  const providerLabelOf = (provider: string): string => (
-    provider === 'ALIYUN' ? '阿里云' : provider === 'TENCENT' ? '腾讯云'
-      : provider === 'NACOS' ? 'Nacos' : (provider || '未知')
-  );
-  // 云位置选项（2026-12-01）：按「真实环境 + 厂商 + 实例」去重；真实环境取实例名判定，
-  // 无判定才回登记环境。同环境同 provider 的重复 Nacos 行合并，选项标签保持紧凑
-  //（详细冲突解释在下方警示段，不再塞进选项文本撑爆控件）。
+  // 云位置选项（2026-12-08）：按 effectiveEnvironment 静默归类到真实环境，按「真实环境 + 厂商」去重；
+  // 彻底告别旧版「疑似登记环境写错」噪音条，直接以清晰的 [ENV] 实例名 · 厂商 胶囊呈现。
   const locationOptions = useMemo(() => {
-    // 选择态只承载 (environment, provider)（后端按这两维定位）；同一组合下的多个实例
-    // 合并为一个选项并标出数量，避免选项互不可区分却给出不同结果。
-    const grouped = new Map<string, { env: string; provider: string; names: string[]; conflict: boolean }>();
+    const grouped = new Map<string, { env: string; provider: string; names: string[]; instanceIds: string[] }>();
     for (const candidate of locationCandidates) {
       const declared = String(candidate.environment || '');
+      const effective = String(candidate.effectiveEnvironment || '');
       const hint = String(candidate.environmentHint || '');
-      const trueEnv = hint || declared;
+      const trueEnv = effective || hint || declared;
       const provider = String(candidate.providerType || '');
       const instance = String(candidate.instanceName || candidate.instanceId || candidate.regionId || '');
+      const instanceId = String(candidate.instanceId || '');
       const key = `${trueEnv}|${provider}`;
       const existing = grouped.get(key);
       if (existing) {
-        existing.names.push(instance);
-        existing.conflict = existing.conflict || candidate.environmentConflict === true;
+        if (instance && !existing.names.includes(instance)) existing.names.push(instance);
+        if (instanceId && !existing.instanceIds.includes(instanceId)) existing.instanceIds.push(instanceId);
       } else {
         grouped.set(key, {
           env: trueEnv,
           provider,
-          names: [instance],
-          conflict: candidate.environmentConflict === true || Boolean(hint && declared && hint !== declared),
+          names: instance ? [instance] : [],
+          instanceIds: instanceId ? [instanceId] : [],
         });
       }
     }
-    return [...grouped.entries()].map(([value, group]) => ({
-      value,
-      label: `${providerLabelOf(group.provider)} · ${group.names[0]}${group.names.length > 1 ? ` 等 ${group.names.length} 个` : ''}${group.env ? ` · ${group.env}` : ''}${group.conflict ? ' ⚠' : ''}`,
-      environment: group.env,
-      providerType: group.provider,
-    }));
+    return [...grouped.entries()].map(([value, group]) => {
+      const primaryName = group.names[0] || group.instanceIds[0] || providerLabelOf(group.provider);
+      const displayName = `${primaryName}${group.names.length > 1 ? ` 等 ${group.names.length} 个` : ''}`;
+      return {
+        value,
+        label: `${group.env ? `[${group.env.toUpperCase()}] ` : ''}${displayName} · ${providerLabelOf(group.provider)}`,
+        instanceName: displayName,
+        instanceId: group.instanceIds[0] || '',
+        providerLabel: providerLabelOf(group.provider),
+        environment: group.env,
+        providerType: group.provider,
+      };
+    });
   }, [locationCandidates]);
-  const selectedLocationKey = locationOptions.find((option) => (
-    option.environment === (chosenLocation?.environment || '')
+  const visibleLocationOptions = useMemo(() => {
+    const normEnv = normalizeEnvKey(environment);
+    if (!normEnv) return locationOptions;
+    const matched = locationOptions.filter((opt) => normalizeEnvKey(opt.environment) === normEnv);
+    return matched.length > 0 ? matched : locationOptions;
+  }, [locationOptions, environment]);
+  const selectedLocationKey = visibleLocationOptions.find((option) => (
+    normalizeEnvKey(option.environment) === normalizeEnvKey(chosenLocation?.environment || '')
+    && option.providerType === (chosenLocation?.providerType || '')
+  ))?.value ?? locationOptions.find((option) => (
+    normalizeEnvKey(option.environment) === normalizeEnvKey(chosenLocation?.environment || '')
     && option.providerType === (chosenLocation?.providerType || '')
   ))?.value;
 
@@ -804,6 +1120,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
 
   const loadGroups = useCallback(async () => {
     setDetail(null);
+    setTopicDetail(null);
+    topicDetailScopeRef.current = null;
     setDetailName(null);
     setQueueMetricState('idle');
     if (isQueue) {
@@ -819,6 +1137,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           messages: pick(it, ['messages', 'messageCount', 'Messages', 'msgCount', 'MessageHeapCount', 'MessagesCount']),
           consumers: pickConsumerCount(it),
           placeholder: raw ? looksLikeTemplate(raw) : false,
+          raw: it,
         };
       }).filter((r) => r.name !== '(未命名)'));
       void loadQueueMetrics(String(body.product || '').toUpperCase());
@@ -853,7 +1172,9 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         setView('topic');
         setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
         setLastAt(formatClock(Date.now()));
+        setTopicDetail(fallback);
         setDetail(fallback);
+        topicDetailScopeRef.current = `${resourceKey}|${chosenLocation?.environment || environment || ''}|${chosenLocation?.providerType || ''}`;
         setDetailName(resourceType === 'TOPIC' ? (body.topic as string) || null : null);
         return;
       }
@@ -868,7 +1189,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       key: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || `group-${i}`,
       name: pick(it, ['consumerGroupId', 'groupId', 'ConsumerGroup', 'GroupId', 'consumerId']) || '(未命名)',
     })).filter((r) => r.name !== '(未命名)'));
-  }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, loadSelfHostedTopic, enrichGroupView, resourceType]);
+  }, [isGroup, isQueue, run, loadQueueMetrics, loadSelfHostedGroup, loadSelfHostedTopic, enrichGroupView, resourceType, resourceKey, chosenLocation, environment]);
 
   const loadTopicDetail = useCallback(async () => {
     setDetailLoading(true);
@@ -884,11 +1205,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
             setHint(null);
             setResolvedBy('自建 RocketMQ · 按 Nacos 命名空间读取');
             setLastAt(formatClock(Date.now()));
-            setDetail(fallback);
+            setTopicDetail(fallback);
             return;
           }
         }
-        setDetail(body);
+        setTopicDetail(body);
       }
     } finally {
       setDetailLoading(false);
@@ -898,6 +1219,8 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
   const loadGroupDetail = useCallback(async (group: string) => {
     setDetailLoading(true);
     setDetailName(group);
+    setSelectedClientKey(null);
+    setSelectedTopicFilter(null);
     try {
       const body = await run({ operation: 'consumer-lag', groupId: group });
       if (body) setDetail(await enrichGroupView(body));
@@ -906,6 +1229,31 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     }
   }, [run, enrichGroupView]);
 
+  const inspectQueueRow = useCallback((row: QueueRow) => {
+    setDetailName(row.name);
+    const raw = row.raw && typeof row.raw === 'object' ? row.raw : {};
+    const queueInfo: ViewMap = {
+      QueueName: row.name,
+      ...(row.messages ? { MessageHeapCount: row.messages } : {}),
+      ...(row.consumers ? { ConsumerNum: row.consumers } : {}),
+    };
+    for (const key of ['VirtualHost', 'QueueType', 'Durable', 'AutoDelete', 'Exclusive', 'Policy', 'MessageRateIn', 'MessageRateOut', 'Remark']) {
+      if (raw[key] !== undefined && raw[key] !== null && String(raw[key]) !== '') {
+        queueInfo[key] = raw[key];
+      }
+    }
+    const bindings = Array.isArray(raw.bindings) ? raw.bindings
+      : Array.isArray(raw.Bindings) ? raw.Bindings : undefined;
+    setDetail({
+      available: true,
+      view: {
+        queueInfo,
+        ...(bindings ? { bindings } : {}),
+      },
+      result: row.raw ?? { name: row.name, messages: row.messages, consumers: row.consumers },
+    });
+  }, []);
+
   // 选中云位置后按「环境+厂商」重取：必须在状态提交后的渲染里调用 loadGroups——
   // 在 onChange 里 setState 后立刻调 loadGroups 会闭包到旧 chosenLocation（实测仍不带参数）。
   useEffect(() => {
@@ -913,46 +1261,320 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
     void loadGroups();
   }, [chosenLocation, loadGroups]);
 
+  // 多云/多环境候选到达且尚未选中时，按抽屉当前环境优先自动选中最佳实例，消灭「尚未取数」死空态。
+  useEffect(() => {
+    if (visibleLocationOptions.length <= 1 || chosenLocation) {
+      return;
+    }
+    const scope = `${resourceKey}|${environment || ''}`;
+    if (autoPickScopeRef.current === scope) {
+      return;
+    }
+    autoPickScopeRef.current = scope;
+    const normEnv = normalizeEnvKey(environment);
+    const preferred = (normEnv
+      ? visibleLocationOptions.find((opt) => normalizeEnvKey(opt.environment) === normEnv)
+      : undefined) ?? visibleLocationOptions[0];
+    if (preferred) {
+      setChosenLocation({
+        environment: preferred.environment || undefined,
+        providerType: preferred.providerType || undefined,
+      });
+    }
+  }, [visibleLocationOptions, chosenLocation, resourceKey, environment]);
+
   useEffect(() => {
     if (!supported || !active) return;
     void loadGroups();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resourceKey, supported, active]);
+  }, [resourceKey, environment, supported, active]);
+
+  const currentLocationScope = `${resourceKey}|${chosenLocation?.environment || environment || ''}|${chosenLocation?.providerType || ''}`;
 
   useEffect(() => {
-    if (!supported || !active || view !== 'topic' || detail) return;
+    if (!supported || !active || isGroup || isQueue || view !== 'topic') return;
+    if (topicDetail || topicDetailScopeRef.current === currentLocationScope) return;
+    topicDetailScopeRef.current = currentLocationScope;
     void loadTopicDetail();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+  }, [view, supported, active, isGroup, isQueue, topicDetail, currentLocationScope, loadTopicDetail]);
+
+  const isTopicView = !isGroup && !isQueue && view === 'topic';
+  const activeDetail = isTopicView ? topicDetail : detail;
+  const activeDetailName = isTopicView ? null : detailName;
+  const liveView = asView(activeDetail);
+  const detailRows = activeDetail && !liveView ? flatten((activeDetail as Record<string, unknown>).result ?? activeDetail) : [];
+  const activeEnvironment = chosenLocation?.environment || environment;
+
+  const hasLiveData = Boolean(
+    supported
+    && !error
+    && (liveView || topicDetail || detail || rows.length > 0 || queueRows.length > 0),
+  );
+  const subscriptionsRows = useMemo(() => objectRows(liveView?.subscriptions), [liveView]);
+  const hasLiveGroupTable = Boolean(
+    supported
+    && !error
+    && !isGroup
+    && !isQueue
+    && (rows.length > 0 || subscriptionsRows.length > 0),
+  );
+  useEffect(() => {
+    onLiveLoaded?.(hasLiveData);
+  }, [hasLiveData, onLiveLoaded]);
+  useEffect(() => {
+    onLiveGroupsReady?.(hasLiveGroupTable);
+  }, [hasLiveGroupTable, onLiveGroupsReady]);
+  useEffect(() => {
+    if (!supported) {
+      onContextChange?.(null);
+      return;
+    }
+    const matchedOpt = locationOptions.find((opt) => (
+      normalizeEnvKey(opt.environment) === normalizeEnvKey(resolvedContext?.environment || chosenLocation?.environment || environment || '')
+      && (!resolvedContext?.providerType || opt.providerType === resolvedContext.providerType)
+    ));
+    if (resolvedContext) {
+      onContextChange?.({
+        ...resolvedContext,
+        instanceName: resolvedContext.instanceName || matchedOpt?.instanceName,
+        instanceId: resolvedContext.instanceId || matchedOpt?.instanceId || undefined,
+      });
+    } else if (matchedOpt) {
+      onContextChange?.({
+        environment: matchedOpt.environment || undefined,
+        providerType: matchedOpt.providerType || undefined,
+        providerLabel: matchedOpt.providerLabel,
+        instanceName: matchedOpt.instanceName,
+        instanceId: matchedOpt.instanceId || undefined,
+      });
+    } else {
+      onContextChange?.(null);
+    }
+  }, [supported, resolvedContext, locationOptions, chosenLocation, environment, onContextChange]);
+  useEffect(() => () => {
+    onLiveLoaded?.(false);
+    onLiveGroupsReady?.(false);
+    onContextChange?.(null);
+  }, [onLiveLoaded, onLiveGroupsReady, onContextChange]);
+
+  const memberRows = useMemo(() => objectRows(liveView?.members), [liveView]);
+  const subscribedTopicRows = useMemo(() => objectRows(liveView?.subscribedTopics), [liveView]);
+  const topicLagRows = useMemo(() => objectRows(liveView?.topicLag), [liveView]);
+  const partitionLagRows = useMemo(() => objectRows(liveView?.partitionLag), [liveView]);
+  const topicPartitionRows = useMemo(() => objectRows(liveView?.topicPartitions), [liveView]);
+
+  const filteredPartitionLagRows = useMemo(() => {
+    return partitionLagRows.filter((row) => {
+      if (selectedTopicFilter && String(row.TopicName ?? '') !== selectedTopicFilter) {
+        return false;
+      }
+      if (selectedClientKey && !matchClientRow(row, selectedClientKey)) {
+        return false;
+      }
+      return true;
+    });
+  }, [partitionLagRows, selectedClientKey, selectedTopicFilter]);
+
+  const maxSubscriptionLag = useMemo(
+    () => subscriptionsRows.reduce((m, r) => Math.max(m, toFiniteNumber(r.ConsumerLag) ?? 0), 0),
+    [subscriptionsRows],
+  );
+  const maxTopicLag = useMemo(
+    () => topicLagRows.reduce((m, r) => Math.max(m, toFiniteNumber(r.ConsumerLag) ?? toFiniteNumber(r.ReadyCount) ?? 0), 0),
+    [topicLagRows],
+  );
+  const maxPartitionLag = useMemo(
+    () => partitionLagRows.reduce((m, r) => Math.max(m, toFiniteNumber(r.ConsumerLag) ?? 0), 0),
+    [partitionLagRows],
+  );
+
+  const activeClientRowKey = useMemo(() => {
+    if (!selectedClientKey) return null;
+    const matched = memberRows.find((r) => matchClientRow(r, selectedClientKey));
+    return matched ? clientRowIdentity(matched) : null;
+  }, [memberRows, selectedClientKey]);
+
+  const kpiItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; value: string; tone?: 'ok' | 'warn' | 'err' }> = [];
+    const topicInfo = (liveView?.topicInfo && typeof liveView.topicInfo === 'object')
+      ? liveView.topicInfo as ViewMap : null;
+    const groupInfo = (liveView?.groupInfo && typeof liveView.groupInfo === 'object')
+      ? liveView.groupInfo as ViewMap : null;
+
+    if (isQueue) {
+      if (queueRows.length > 0) {
+        items.push({ key: 'queues', label: '队列数', value: String(queueRows.length) });
+        const totalMsg = queueRows.reduce((sum, r) => sum + (toFiniteNumber(r.messages) ?? 0), 0);
+        const hasMsg = queueRows.some((r) => toFiniteNumber(r.messages) !== null);
+        if (hasMsg) {
+          items.push({
+            key: 'messages',
+            label: '队列消息',
+            value: totalMsg.toLocaleString('zh-CN'),
+            tone: totalMsg === 0 ? 'ok' : (totalMsg >= 1000 ? 'err' : 'warn'),
+          });
+        }
+        const totalConsumers = queueRows.reduce((sum, r) => sum + (toFiniteNumber(r.consumers) ?? 0), 0);
+        const hasConsumers = queueRows.some((r) => toFiniteNumber(r.consumers) !== null);
+        if (hasConsumers) {
+          items.push({
+            key: 'consumers',
+            label: '在线消费者',
+            value: String(totalConsumers),
+            tone: totalConsumers > 0 ? 'ok' : 'warn',
+          });
+        }
+      }
+      return items;
+    }
+
+    const partCount = topicPartitionRows.length
+      || partitionLagRows.length
+      || toFiniteNumber(topicInfo?.PartitionNum ?? topicInfo?.QueueNum ?? groupInfo?.TotalPartition);
+    if (partCount !== null && partCount > 0) {
+      items.push({ key: 'partitions', label: '分区/队列数', value: String(partCount) });
+    }
+
+    if (isGroup || activeDetailName) {
+      const topicCount = topicLagRows.length
+        || subscribedTopicRows.length
+        || toFiniteNumber(groupInfo?.TotalTopic);
+      if (topicCount !== null && topicCount > 0) {
+        items.push({ key: 'topics', label: '订阅 Topic', value: String(topicCount) });
+      }
+    } else {
+      const groupCount = subscriptionsRows.length
+        || rows.length
+        || toFiniteNumber(topicInfo?.SubscriptionCount);
+      if (groupCount !== null) {
+        items.push({ key: 'groups', label: '消费组数', value: String(groupCount) });
+      }
+    }
+
+    const onlineCount = memberRows.length
+      || toFiniteNumber(groupInfo?.memberCount ?? groupInfo?.ConsumerNum);
+    if (onlineCount !== null && (isGroup || activeDetailName || onlineCount > 0)) {
+      items.push({
+        key: 'online',
+        label: '在线实例 IP',
+        value: String(onlineCount),
+        tone: onlineCount > 0 ? 'ok' : 'warn',
+      });
+    }
+
+    const explicitLag = toFiniteNumber(
+      groupInfo?.TotalLag ?? groupInfo?.ConsumerLag ?? groupInfo?.TotalReadyCount,
+    );
+    const derivedLag = (() => {
+      if (explicitLag !== null) return explicitLag;
+      if (topicLagRows.length > 0) {
+        return topicLagRows.reduce((s, r) => s + (toFiniteNumber(r.ConsumerLag ?? r.ReadyCount) ?? 0), 0);
+      }
+      if (partitionLagRows.length > 0) {
+        return partitionLagRows.reduce((s, r) => s + (toFiniteNumber(r.ConsumerLag) ?? 0), 0);
+      }
+      if (subscriptionsRows.length > 0) {
+        return subscriptionsRows.reduce((s, r) => s + (toFiniteNumber(r.ConsumerLag) ?? 0), 0);
+      }
+      return null;
+    })();
+    if (derivedLag !== null) {
+      items.push({
+        key: 'lag',
+        label: '总堆积量',
+        value: derivedLag.toLocaleString('zh-CN'),
+        tone: derivedLag === 0 ? 'ok' : (derivedLag >= 1000 ? 'err' : 'warn'),
+      });
+    }
+
+    const rawState = String(groupInfo?.State ?? groupInfo?.state ?? '').trim();
+    if (rawState) {
+      const low = rawState.toLowerCase();
+      const stateTone: 'ok' | 'warn' | 'err' = (low === 'stable' || low === 'running')
+        ? 'ok'
+        : (low === 'dead' ? 'err' : 'warn');
+      items.push({
+        key: 'state',
+        label: '消费状态',
+        value: fieldValue('State', rawState),
+        tone: stateTone,
+      });
+    }
+    return items;
+  }, [
+    isQueue, isGroup, activeDetailName, liveView, queueRows, rows,
+    topicPartitionRows, partitionLagRows, topicLagRows, subscribedTopicRows,
+    subscriptionsRows, memberRows,
+  ]);
 
   if (!supported) return null;
 
-  const liveView = asView(detail);
-  const detailRows = detail && !liveView ? flatten((detail as Record<string, unknown>).result ?? detail) : [];
+  const showKpiStrip = kpiItems.length >= 2;
+  const singleKpiBadge = kpiItems.length === 1 ? kpiItems[0] : null;
+  const kpiCoveredKeys = (() => {
+    if (!showKpiStrip) return new Set<string>();
+    const covered = new Set<string>();
+    const kpiIds = new Set(kpiItems.map((i) => i.key));
+    if (kpiIds.has('online')) {
+      covered.add('ConsumerNum');
+      covered.add('memberCount');
+    }
+    if (kpiIds.has('lag')) {
+      covered.add('ConsumerLag');
+      covered.add('TotalLag');
+      covered.add('TotalReadyCount');
+    }
+    if (kpiIds.has('state')) {
+      covered.add('State');
+      covered.add('state');
+    }
+    if (kpiIds.has('partitions')) {
+      covered.add('PartitionNum');
+      covered.add('QueueNum');
+      covered.add('TotalPartition');
+    }
+    if (kpiIds.has('topics')) {
+      covered.add('TotalTopic');
+    }
+    if (kpiIds.has('groups')) {
+      covered.add('SubscriptionCount');
+    }
+    return covered;
+  })();
 
-  const renderInfoTable = (title: string, info: ViewMap | null | undefined) => {
+  const renderInfoTable = (
+    title: string,
+    sectionKey: string,
+    info: ViewMap | null | undefined,
+    dedupWithKpi = false,
+  ) => {
     if (!info) return null;
-    const rows = Object.entries(info)
-      .filter(([k, v]) => v !== null && v !== undefined && String(v) !== '' && fieldLabel(k) !== '')
-      .map(([k, v]) => ({ key: k, label: fieldLabel(k), value: fieldValue(k, v) }));
-    if (rows.length === 0) return null;
-    return (
-      <div style={{ marginTop: 12 }}>
-        <div className="infra-muted" style={{ marginBottom: 6 }}>{title}</div>
-        <Descriptions
-          bordered
-          size="small"
-          column={2}
-          items={rows.map((r) => ({ key: r.key, label: r.label, children: r.value }))}
-        />
-      </div>
-    );
+    const infoRows: LiveInfoRow[] = Object.entries(info)
+      .filter(([k, v]) => (
+        v !== null
+        && v !== undefined
+        && String(v) !== ''
+        && fieldLabel(k) !== ''
+        && !(dedupWithKpi && kpiCoveredKeys.has(k))
+      ))
+      .map(([k, v]) => ({
+        key: k,
+        label: fieldLabel(k),
+        value: normalizeKvDisplayValue(fieldLabel(k), fieldValue(k, v)),
+      }));
+    if (infoRows.length === 0) return null;
+    return <LiveInfoTable title={title} sectionKey={sectionKey} rows={infoRows} />;
   };
 
   // 同一张「Topic 堆积」表要同时承载两类产品：Kafka 回分区数/堆积量，RocketMQ5 回
   // 待消费/在途/投递耗时——列按本批行实际有的键裁剪，避免整列空白。
   const presentColumns = (rows: ViewMap[], cols: { title: string; key: string; align?: 'right' }[]) =>
     cols.filter((c) => rows.some((r) => r[c.key] !== undefined && r[c.key] !== null && String(r[c.key]) !== ''));
+
+  const handleSelectCloudLocation = (next: CloudLiveLocationSelection) => {
+    setChosenLocation(next);
+    onSelectLocation?.(next);
+  };
 
   // 子表渲染收敛到模块级 LiveChildTable（单一实现）：每表自持页码/检索词，
   // 不再共用父组件的一份 childPage（翻一张表会连带其它表跳页的操作 bug）。
@@ -962,7 +1584,13 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       <div className="infra-card-head">
         <Space size={8} wrap>
           <span className="infra-card-title">实时（云 OpenAPI）</span>
-          {resolvedBy ? <Tag>{resolvedBy}</Tag> : null}
+          {singleKpiBadge ? (
+            <span className="infra-cloud-head-count" data-note="cloud-live-head-count">
+              {singleKpiBadge.label}
+              <strong>{singleKpiBadge.value}</strong>
+            </span>
+          ) : null}
+          {resolvedBy ? <SemanticTag tone="neutral">{resolvedBy}</SemanticTag> : null}
           <span className="infra-muted">{lastAt ? `最近刷新 ${lastAt}` : (hint ? '待选择云位置' : '正在解析云坐标…')}</span>
         </Space>
         <Space size={8}>
@@ -979,7 +1607,18 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               size="small"
               icon={<ReloadOutlined />}
               loading={loading}
-              onClick={() => { setDetail(null); void loadGroups(); }}
+              onClick={() => {
+                if (isTopicView) {
+                  setTopicDetail(null);
+                  topicDetailScopeRef.current = null;
+                  void loadTopicDetail();
+                } else {
+                  setDetail(null);
+                  setTopicDetail(null);
+                  topicDetailScopeRef.current = null;
+                  void loadGroups();
+                }
+              }}
             >
               {loading ? '刷新中…' : '刷新'}
             </Button>
@@ -987,72 +1626,93 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         </Space>
       </div>
 
-      {locationOptions.length > 1 ? (
-        <Space size={8} wrap style={{ marginBottom: 8 }}>
-          <span className="infra-muted">云位置（选择后取该实例数据）：</span>
-          <Select
-            size="small"
-            data-note="cloud-location-select"
-            style={{ minWidth: 260, maxWidth: 460, width: '100%' }}
-            placeholder="选择云实例"
-            value={selectedLocationKey}
-            options={locationOptions}
-            onChange={(value: string) => {
-              const option = locationOptions.find((item) => item.value === value);
-              if (!option) return;
-              setChosenLocation({
-                environment: option.environment || undefined,
-                providerType: option.providerType || undefined,
-              });
-            }}
-          />
-        </Space>
+      {locationOptions.length > 1 && visibleLocationOptions.length > 1 ? (
+        visibleLocationOptions.length <= 4 ? (
+          <div className="infra-cloud-instance-bar" role="radiogroup" aria-label="选择云实例">
+            <span className="infra-muted">实例切换：</span>
+            <div className="infra-cloud-instance-pills">
+              {visibleLocationOptions.map((opt) => {
+                const isSelected = opt.value === selectedLocationKey;
+                const envTone = envToneOf(opt.environment);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    className={`infra-cloud-instance-pill${isSelected ? ' is-active' : ''}`}
+                    title={opt.label}
+                    onClick={() => handleSelectCloudLocation({
+                      environment: opt.environment || undefined,
+                      providerType: opt.providerType || undefined,
+                    })}
+                  >
+                    {opt.environment ? (
+                      <span className={`infra-env-mini is-${envTone}`}>
+                        {opt.environment.toUpperCase()}
+                      </span>
+                    ) : null}
+                    <span className="infra-cloud-instance-name">{opt.instanceName}</span>
+                    <span className="infra-cloud-instance-provider">{opt.providerLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <Space size={8} wrap style={{ marginBottom: 8 }}>
+            <span className="infra-muted">云位置（选择后取该实例数据）：</span>
+            <Select
+              size="small"
+              data-note="cloud-location-select"
+              style={{ minWidth: 260, maxWidth: 460, width: '100%' }}
+              placeholder="选择云实例"
+              value={selectedLocationKey}
+              options={visibleLocationOptions}
+              onChange={(value: string) => {
+                const option = visibleLocationOptions.find((item) => item.value === value);
+                if (!option) return;
+                handleSelectCloudLocation({
+                  environment: option.environment || undefined,
+                  providerType: option.providerType || undefined,
+                });
+              }}
+            />
+          </Space>
+        )
       ) : null}
 
-      {/* 2026-12-01 用户实报「这个好奇怪啊」：原来把三个不匹配候选逐条平铺成一段
-          （prod · 腾讯云 · qa2-rmq-5-tx（实例名判定 qa）；…），同一矛盾重复三遍、
-          既没说影响也没说下一步。改为一句结论 + 一个实例示例（完整名单在悬停里），
-          并说明实时数据按所选实例取、不受登记影响——否则读者会以为数据是错的。 */}
-      {(() => {
-        const mismatched = locationCandidates.filter(envNameMismatch);
-        if (!mismatched.length) return null;
-        const first = mismatched[0];
-        const detail = mismatched.map((candidate) => (
-          `${String(candidate.instanceName || candidate.instanceId || '?')}`
-          + `（${providerLabelOf(String(candidate.providerType || ''))}，登记 ${String(candidate.environment || '?')}`
-          + `${candidate.environmentHint ? `，实例名判定 ${String(candidate.environmentHint)}` : ''}）`
-        )).join('；');
-        return (
-          <div
-            className="infra-muted"
-            data-note="location-env-name-mismatch"
-            title={detail}
-            style={{ marginBottom: 8 }}
-          >
-            疑似登记环境写错：{String(first.instanceName || first.instanceId || '?')}
-            {' '}登记为 {String(first.environment || '?')}
-            {first.environmentHint ? `，实例名判定 ${String(first.environmentHint)}` : ''}
-            {mismatched.length > 1 ? `（共 ${mismatched.length} 个位置如此）` : ''}。
-            实时数据按所选实例取，不受登记影响；请核对来源配置里的环境字段。
-          </div>
-        );
-      })()}
-
-      {hint ? <Alert type="info" showIcon message={hint} /> : null}
-      {!lastAt && hint ? (
+      {hint && !chosenLocation ? <Alert type="info" showIcon message={hint} /> : null}
+      {!lastAt && hint && !loading && !chosenLocation ? (
         <div className="infra-muted" data-note="cloud-live-not-loaded" style={{ marginTop: 6 }}>
           尚未取数：选择云位置后显示该实例的实时数据
         </div>
       ) : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
 
+      {showKpiStrip ? (
+        <div className="infra-cloud-kpi-bar" role="region" aria-label="实时关键指标">
+          {kpiItems.map((item) => (
+            <div key={item.key} className={`infra-cloud-kpi-item${item.tone ? ` is-${item.tone}` : ''}`}>
+              <span className="infra-cloud-kpi-label">{item.label}</span>
+              <span className="infra-cloud-kpi-value">
+                {item.tone ? <StatusDot tone={item.tone} spacing={false} /> : null}
+                <span>{item.value}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {isQueue ? (
         loading && queueRows.length === 0 ? <PanelSkeleton rows={3} /> : (
           <LiveQueueList
             rows={queueRows}
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
+            activeName={activeDetailName}
+            onSelectQueue={inspectQueueRow}
+            onNavigateQueue={onNavigateResource
+              ? (name) => onNavigateResource({ keyword: name, resourceType: 'QUEUE', environment: activeEnvironment })
+              : undefined}
           />
         )
       ) : null}
@@ -1074,10 +1734,11 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         loading && rows.length === 0 ? <PanelSkeleton rows={3} /> : (
           <LiveGroupList
             rows={rows}
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
+            activeName={detailName}
             onOpenDetail={(name) => void loadGroupDetail(name)}
+            onNavigateGroup={onNavigateResource
+              ? (name) => onNavigateResource({ keyword: name, resourceType: 'CONSUMER_GROUP', environment: activeEnvironment })
+              : undefined}
           />
         )
       ) : null}
@@ -1085,15 +1746,68 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
       {detailLoading ? <PanelSkeleton rows={4} /> : null}
       {!detailLoading && liveView ? (
         <div>
-          <div className="infra-muted" style={{ marginTop: 8, fontWeight: 600 }}>
-            {detailName ? `详情 · ${detailName}` : '详情'}
+          <div className="infra-cloud-detail-bar">
+            <span className="infra-muted" style={{ fontWeight: 600 }}>
+              {activeDetailName ? `详情 · ${activeDetailName}` : (isTopicView ? 'Topic 详情' : '详情')}
+            </span>
+            {!isGroup && !isQueue && activeDetailName && onNavigateResource ? (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => onNavigateResource({
+                  keyword: activeDetailName,
+                  resourceType: 'CONSUMER_GROUP',
+                  environment: activeEnvironment,
+                })}
+              >
+                进入消费组详情 →
+              </Button>
+            ) : null}
+            {isQueue && activeDetailName && onNavigateResource ? (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => onNavigateResource({
+                  keyword: activeDetailName,
+                  resourceType: 'QUEUE',
+                  environment: activeEnvironment,
+                })}
+              >
+                进入队列详情 →
+              </Button>
+            ) : null}
           </div>
-          {renderInfoTable('基础信息', liveView.topicInfo as ViewMap | undefined)}
-          {renderInfoTable('消费进度', liveView.groupInfo as ViewMap | undefined)}
-          {renderInfoTable('队列信息', liveView.queueInfo as ViewMap | undefined)}
+          {renderInfoTable('基础信息', 'topicInfo', liveView.topicInfo as ViewMap | undefined, true)}
+          {renderInfoTable('消费进度', 'groupInfo', liveView.groupInfo as ViewMap | undefined, true)}
+          {renderInfoTable('队列信息', 'queueInfo', liveView.queueInfo as ViewMap | undefined, false)}
           <LiveChildTable
             title="订阅 Group"
-            rows={objectRows(liveView.subscriptions)}
+            rows={subscriptionsRows}
+            maxLagValue={maxSubscriptionLag}
+            activeRowKey={detailName}
+            rowKeyOf={(row, i) => String(row.ConsumerGroup ?? `sub-${i}`)}
+            onRowActivate={(row) => {
+              const g = String(row.ConsumerGroup ?? '').trim();
+              if (g) {
+                if (isTopicView) {
+                  setView('groups');
+                }
+                void loadGroupDetail(g);
+              }
+            }}
+            rowAction={onNavigateResource ? {
+              label: '进入消费组 →',
+              onClick: (row) => {
+                const g = String(row.ConsumerGroup ?? '').trim();
+                if (g) {
+                  onNavigateResource({
+                    keyword: g,
+                    resourceType: 'CONSUMER_GROUP',
+                    environment: activeEnvironment,
+                  });
+                }
+              },
+            } : undefined}
             columns={[
               { title: '消费组', key: 'ConsumerGroup' },
               { title: '状态', key: 'IsOnline' },
@@ -1103,33 +1817,55 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               { title: '堆积量', key: 'ConsumerLag', align: 'right' as const },
             ]}
             sectionKey="subscriptions"
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
           <LiveChildTable
             title="消费者实例（IP）"
-            rows={objectRows(liveView.members)}
-            columns={presentColumns(objectRows(liveView.members), [
+            rows={memberRows}
+            columns={presentColumns(memberRows, [
               { title: 'Client ID', key: 'ClientId' },
               { title: '客户端地址', key: 'ClientAddr' },
               { title: '语言', key: 'Language' },
               { title: '版本', key: 'Version' },
               { title: '消费模式', key: 'MessageModel' },
             ])}
+            rowKeyOf={(row, i) => clientRowIdentity(row) || `member-${i}`}
+            activeRowKey={activeClientRowKey}
+            toolbarExtra={partitionLagRows.length > 0 ? (
+              <span className="infra-muted">点击实例可按 IP 联动筛选下方分区堆积</span>
+            ) : undefined}
+            onRowActivate={(row) => {
+              const id = clientRowIdentity(row);
+              if (!id) return;
+              setSelectedClientKey((prev) => (prev === id ? null : id));
+            }}
             sectionKey="consumerInstances"
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
-          {(isGroup || detailName) && liveView.membersNote && objectRows(liveView.members).length === 0 ? (
+          {(isGroup || detailName) && liveView.membersNote && memberRows.length === 0 ? (
             <div className="infra-muted" data-note="consumer-members-unavailable" style={{ marginTop: 6 }}>
               {String(liveView.membersNote)}
             </div>
           ) : null}
           <LiveChildTable
             title="订阅 Topic"
-            rows={objectRows(liveView.subscribedTopics)}
+            rows={subscribedTopicRows}
+            activeRowKey={selectedTopicFilter}
+            rowKeyOf={(row, i) => String(row.TopicName ?? `sub-topic-${i}`)}
+            onRowActivate={(row) => {
+              const t = String(row.TopicName ?? '').trim();
+              if (!t) return;
+              if (partitionLagRows.length > 0) {
+                setSelectedTopicFilter((prev) => (prev === t ? null : t));
+              } else if (onNavigateResource) {
+                onNavigateResource({ keyword: t, resourceType: 'TOPIC', environment: activeEnvironment });
+              }
+            }}
+            rowAction={onNavigateResource ? {
+              label: '进入 Topic →',
+              onClick: (row) => {
+                const t = String(row.TopicName ?? '').trim();
+                if (t) onNavigateResource({ keyword: t, resourceType: 'TOPIC', environment: activeEnvironment });
+              },
+            } : undefined}
             columns={[
               { title: 'Topic', key: 'TopicName' },
               { title: 'Topic ID', key: 'TopicId' },
@@ -1137,14 +1873,30 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               { title: '提交位点', key: 'Offset', align: 'right' as const },
             ]}
             sectionKey="subscribedTopics"
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
           <LiveChildTable
             title={isGroup ? '订阅 Topic（按 Topic 堆积）' : 'Topic 堆积'}
-            rows={objectRows(liveView.topicLag)}
-            columns={presentColumns(objectRows(liveView.topicLag), isGroup ? [
+            rows={topicLagRows}
+            maxLagValue={maxTopicLag}
+            activeRowKey={selectedTopicFilter}
+            rowKeyOf={(row, i) => String(row.TopicName ?? `topic-lag-${i}`)}
+            onRowActivate={(row) => {
+              const t = String(row.TopicName ?? '').trim();
+              if (!t) return;
+              if (partitionLagRows.length > 0) {
+                setSelectedTopicFilter((prev) => (prev === t ? null : t));
+              } else if (onNavigateResource) {
+                onNavigateResource({ keyword: t, resourceType: 'TOPIC', environment: activeEnvironment });
+              }
+            }}
+            rowAction={onNavigateResource ? {
+              label: '进入 Topic →',
+              onClick: (row) => {
+                const t = String(row.TopicName ?? '').trim();
+                if (t) onNavigateResource({ keyword: t, resourceType: 'TOPIC', environment: activeEnvironment });
+              },
+            } : undefined}
+            columns={presentColumns(topicLagRows, isGroup ? [
               { title: 'Topic', key: 'TopicName' },
               { title: '待消费', key: 'ReadyCount', align: 'right' as const },
               { title: '在途', key: 'InflightCount', align: 'right' as const },
@@ -1163,13 +1915,38 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               { title: '最后消费时间', key: 'LastConsumeTimestamp' },
             ])}
             sectionKey={isGroup ? 'groupTopics' : 'topicLag'}
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
+          {partitionLagRows.length > 0 && (selectedClientKey || selectedTopicFilter) ? (
+            <div className="infra-live-filter-bar" role="status">
+              <span>
+                {selectedClientKey
+                  ? `已按实例 IP ${extractHostIp(selectedClientKey) || selectedClientKey} 联动筛选`
+                  : ''}
+                {selectedClientKey && selectedTopicFilter ? ' · ' : ''}
+                {selectedTopicFilter ? `Topic：${selectedTopicFilter}` : ''}
+                {`（命中 ${filteredPartitionLagRows.length}/${partitionLagRows.length} 个分区）`}
+              </span>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => {
+                  setSelectedClientKey(null);
+                  setSelectedTopicFilter(null);
+                }}
+              >
+                显示全部
+              </Button>
+            </div>
+          ) : null}
           <LiveChildTable
             title="分区堆积"
-            rows={objectRows(liveView.partitionLag)}
+            rows={filteredPartitionLagRows}
+            maxLagValue={maxPartitionLag}
+            onCellAction={(_colKey, row) => {
+              const target = String(row.ClientIp ?? row.ClientId ?? '').trim();
+              if (!target) return;
+              setSelectedClientKey((prev) => (prev === target ? null : target));
+            }}
             columns={[
               { title: 'Topic', key: 'TopicName' },
               { title: '分区', key: 'Partition', align: 'right' as const },
@@ -1180,13 +1957,10 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               { title: '客户端地址', key: 'ClientIp' },
             ]}
             sectionKey="partitionLag"
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
           <LiveChildTable
             title="分区位点"
-            rows={objectRows(liveView.topicPartitions)}
+            rows={topicPartitionRows}
             columns={[
               { title: 'Topic', key: 'TopicName' },
               { title: '分区', key: 'Partition', align: 'right' as const },
@@ -1196,9 +1970,6 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
               { title: '最后更新', key: 'LastUpdateTimestamp' },
             ]}
             sectionKey="topicPartitions"
-            widths={liveColWidths}
-            onWidthsChange={setLiveColWidths}
-            onWidthReset={resetLiveColWidth}
           />
           {liveView.subscriptionsNote
             ? <Alert style={{ marginTop: 8 }} type="info" showIcon message={String(liveView.subscriptionsNote)} />
@@ -1206,18 +1977,20 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
         </div>
       ) : null}
       {!detailLoading && !liveView && detailRows.length > 0 ? (
-        <Descriptions
-          bordered
-          size="small"
-          column={2}
-          title={detailName ? `详情 · ${detailName}` : undefined}
-          items={detailRows.slice(0, 32).map((kv, i) => ({ key: i, label: kv.k, children: kv.v }))}
+        <LiveInfoTable
+          title={activeDetailName ? `详情 · ${activeDetailName}` : '实时详情'}
+          sectionKey="rawDetail"
+          rows={detailRows.slice(0, 32).map((kv, i) => ({
+            key: `${kv.k}-${i}`,
+            label: fieldLabel(kv.k) || kv.k,
+            value: normalizeKvDisplayValue(fieldLabel(kv.k) || kv.k, fieldValue(kv.k, kv.v)),
+          }))}
         />
       ) : null}
-      {!detailLoading && !error && detail && detailRows.length === 0 && !liveView ? (
+      {!detailLoading && !error && activeDetail && detailRows.length === 0 && !liveView ? (
         <EmptyState compact hint="云侧返回了空结构（不是加载失败）">暂无位点数据</EmptyState>
       ) : null}
-      {detail && detail.result ? (
+      {activeDetail && activeDetail.result ? (
         /* 2026-12-02 折叠块单源：裸 details（内联样式版）收进 FoldSection。 */
         <FoldSection
           dataNote="cloud-raw-result"
@@ -1225,7 +1998,7 @@ const ResourceCloudLiveSection: React.FC<ResourceCloudLiveSectionProps> = ({
           summary="原始返回（未映射字段也在这里，排障用）"
         >
           <pre style={{ maxHeight: 220, overflow: 'auto', fontSize: 12, marginTop: 6 }}>
-            {JSON.stringify(detail.result, null, 2)}
+            {JSON.stringify(activeDetail.result, null, 2)}
           </pre>
         </FoldSection>
       ) : null}

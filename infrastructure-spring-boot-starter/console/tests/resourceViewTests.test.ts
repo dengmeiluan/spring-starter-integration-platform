@@ -1072,36 +1072,45 @@ test('renders the table comment above the field structure tabs', () => {
 });
 
 test('exposes a comment column in the field structure table', () => {
-  // 2026-12-01 收编 ConsoleTableSurface：列宽记忆由 widthKeyOf（def|*）提供，
-  // 备注列默认宽 220 保留（可拖拽覆盖）；意图不变，实现形态随引擎迁移。
-  assert.match(resourceLocatorPage, /key: 'comment',/);
-  assert.match(resourceLocatorPage, /width: 220, ellipsis: true,/);
-  assert.match(resourceLocatorPage, /widthKeyOf=\{\(key\) => `def\|\$\{key\}`\}/, '字段表列宽键未走 def| 命名空间');
-});
-
-test('the field search also matches column comments', () => {
+  // 2026-12-07 收编 ConsoleTable 单源：列宽记忆由逐列 widthKey（def|*）提供，
+  // 备注列默认宽 220 + ellipsis: true 保留（可拖拽覆盖）。
   assert.match(
     resourceLocatorPage,
-    /\(column\.comment \|\| ''\)\.toLowerCase\(\)\.includes\(normalizedColumnKeyword\)/,
+    /key: 'comment',\s*widthKey: 'def\|comment',[\s\S]{0,120}?width: 220,\s*ellipsis: true,/,
+    '字段表备注列应声明 def|comment 宽度键与 220 宽省略',
   );
 });
 
-test('field table fills the 720 drawer without a horizontal track (2.0.53)', () => {
-  // 2.0.53：抽屉 920→720 收窄后，字段表四列在内容宽内自适应（注释列仍有足宽），
-  // 横向滚动轨道在详情抽屉里是噪音——scroll 只保留纵滚。
-  assert.doesNotMatch(resourceLocatorPage, /scroll=\{\{ x: 920, y: 300 \}\}/);
-  assert.match(resourceLocatorPage, /scroll=\{\{ y: 300 \}\}/);
+test('the field search also matches column comments', () => {
+  // 2026-12-07：字段表检索收编进 ConsoleTable（search="pinned" + findTextOf），findTextOf 含 column.comment。
+  assert.match(
+    resourceLocatorPage,
+    /tableId="resources\|columns"[\s\S]{0,320}?search="pinned"[\s\S]{0,200}?findTextOf=\{\(column\) => `\$\{column\.name\} \$\{column\.type \?\? ''\} \$\{column\.comment \?\? ''\}/,
+  );
 });
 
-test('uses the Ant Design 6 Drawer width prop for the resource detail drawer', () => {
-  const drawerTag = resourceLocatorPage.match(/<Drawer[\s\S]*?>/)?.[0];
+test('field table fills the drawer without horizontal or nested vertical scroll traps (2026-12-07)', () => {
+  // 详情抽屉内字段表移除嵌套双滚与横滚轨道，交由 ConsoleTable 真分页承载长表。
+  assert.doesNotMatch(resourceLocatorPage, /scroll=\{\{ x: 920, y: 300 \}\}/);
+  const colsStart = resourceLocatorPage.indexOf('tableId="resources|columns"');
+  assert.ok(colsStart > 0);
+  const colsSlice = resourceLocatorPage.slice(colsStart, colsStart + 4200);
+  assert.doesNotMatch(colsSlice, /scroll=\{\{ y: 360 \}\}/);
+  assert.match(colsSlice, /pagination=\{\{ pageSize: 20, pageSizeOptions: \[20, 50, 100\], showSizeChanger: true, visibility: 'overflow' \}\}/);
+});
 
-  assert.ok(drawerTag);
-  // 第三十六轮：宽度可拖拽记忆（useResizableDrawer）——undefined 回退默认字符串；
-  // 第四十三轮：默认 720→1080（弹窗内表格空间，用户反馈「弹窗要做大一点」）
-  assert.match(drawerTag, /width=\{drawerWidth \?\? 'min\(1080px, 100vw\)'\}/);
-  // 手柄在 Drawer children 里（非开标签属性）——2026-11-27 统一为 <DrawerResizeHandle />
-  assert.match(resourceLocatorPage, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+test('uses the ConsoleDrawer single-source wrapper with 1080 default width and resize handle', () => {
+  const drawerTag = resourceLocatorPage.match(/<ConsoleDrawer[\s\S]*?>/)?.[0];
+  assert.ok(drawerTag, '资源详情抽屉应使用统一 ConsoleDrawer');
+  assert.match(drawerTag, /storageKey="infra\.locator\.drawerWidth\.v1"/);
+  assert.match(drawerTag, /defaultWidth="min\(1080px, 100vw\)"/);
+  // ConsoleDrawer 单源内部托管 Antd Drawer width 与 DrawerResizeHandle
+  const consoleDrawer = stripComments(readFileSync(
+    new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(consoleDrawer, /width=\{resolvedWidth\}/);
+  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('drawer title truncates the logical name and carries type/env/shard badges', () => {
@@ -1116,9 +1125,13 @@ test('drawer title truncates the logical name and carries type/env/shard badges'
 });
 
 test('drawer footer carries the primary find-connection action with resource context', () => {
-  // 2.0.53 第六轮：主操作从头部 extra 沉底 DrawerFooter（连接侧五抽屉同款语言）
+  // 2026-12-07：主操作经 ConsoleDrawer footer prop 沉底，ConsoleDrawer 统一包 .infra-drawer-footer。
   assert.match(resourceLocatorPage, /footer=\{detail \? \(/);
-  assert.match(resourceLocatorPage, /<DrawerFooter>/);
+  const consoleDrawer = stripComments(readFileSync(
+    new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(consoleDrawer, /infra-drawer-footer/);
   // Task 10：跳转携带来源元信息（from），连接中心据此渲染来源条并可返回本页。
   // B1：from.path 由 locatorReturnPath(query) 生成，带上当前完整筛选查询，返回时原样恢复搜索状态。
   // 220 批：navigate → goConnections（postMessage 门户桥+内部兜底双轨，IAB 丢 query 修复）

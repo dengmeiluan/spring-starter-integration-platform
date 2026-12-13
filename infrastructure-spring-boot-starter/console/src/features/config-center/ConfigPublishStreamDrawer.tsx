@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { Alert, Button, Drawer, Select, Space, Typography } from 'antd';
+import { Alert, Button, Select, Space, Typography } from 'antd';
 import { auditOpType, fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 // 行 dataId 可点（2026-11-22 波14 W-A6·任务1）：跳配置中心定位该配置——buildConfigCenterUrl
 // 单源构造器 + from 返回条；navigate 经 reactRouterShim（ConfigListenersPanel 同款先例，
 // pushState 后手动派发 hashchange，KeepAlive 下 ConfigCenterPage 的 usePageUrlParamSync
@@ -12,12 +12,10 @@ import { useNavigate } from '../../shell/reactRouterShim';
 import { buildConfigCenterUrl, CONFIG_CENTER_PATH, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { SoftBreakText } from '../../components/SoftBreakText';
 import { formatHistoryTimestamp, shortMd5 } from './history';
-import { ShowMoreRow } from '../../components/console/ShowMoreRow';
-import { InlineSearch } from '../../components/InlineSearch.tsx';
+import { SearchInput } from '../../components/SearchInput';
 import { EmptyState } from '../../components/EmptyState';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 import { isBetaAuditReason } from './configPublishFlow';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 页面级「发布流水」抽屉（2026-11-21 波9 W-F2a）：跨配置、全库按时间倒序的
@@ -66,15 +64,13 @@ export default function ConfigPublishStreamDrawer({
 }): React.JSX.Element {
   const [records, setRecords] = useState<ConfigPublishAuditRecord[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
   /** available=false：宿主没配 DataSource（只有 SPI 账）——与「没发布过」必须可区分。 */
   const [unavailable, setUnavailable] = useState(false);
   const [pageNum, setPageNum] = useState(1);
+  const [pageSize, setPageSize] = useState(STREAM_PAGE_SIZE);
   /** 末批条数：hasMore 推断依据（后端无 total，见头注释）。 */
   const [lastBatchSize, setLastBatchSize] = useState(0);
-  /** 翻页失败：保留已加载内容，按钮态如实提示（与首屏 failed 分开）。 */
-  const [appendFailed, setAppendFailed] = useState(false);
 
   // 服务端过滤项：命名空间（下拉即改即查）+ 组 / Data ID（回车/失焦提交，避免每键一请求）。
   // dataId 过滤（2026-11-22 波14 W-A6·任务1）：REST 契约本就收（头注释「后端只收
@@ -89,18 +85,12 @@ export default function ConfigPublishStreamDrawer({
   /** 防串台 epoch：翻页在途时筛选变更/关闭作废慢回包（GroupDiffDrawer 同范式）。 */
   const epochRef = useRef(0);
 
-  const load = useCallback(async (page: number, append: boolean) => {
+  const load = useCallback(async (page: number, size: number) => {
     const epoch = epochRef.current + 1;
     epochRef.current = epoch;
-    if (append) {
-      setLoadingMore(true);
-      setAppendFailed(false);
-    } else {
-      setLoading(true);
-      setFailed(false);
-      setUnavailable(false);
-      setAppendFailed(false);
-    }
+    setLoading(true);
+    setFailed(false);
+    setUnavailable(false);
     try {
       const result = await fetchPublishAudit({
         // 不传的坐标必须从 params 里整个消失（api 层按空串跳过）——全库流水就是三者全空
@@ -108,7 +98,7 @@ export default function ConfigPublishStreamDrawer({
         ...(groupApplied.trim() ? { group: groupApplied.trim() } : {}),
         ...(dataIdApplied.trim() ? { dataId: dataIdApplied.trim() } : {}),
         pageNum: page,
-        pageSize: STREAM_PAGE_SIZE,
+        pageSize: size,
       });
       if (epochRef.current !== epoch) {
         return;
@@ -119,22 +109,17 @@ export default function ConfigPublishStreamDrawer({
         setLastBatchSize(0);
         return;
       }
-      setRecords((prev) => (append ? [...prev, ...result.records] : result.records));
+      setRecords(result.records);
       setPageNum(page);
+      setPageSize(size);
       setLastBatchSize(result.records.length);
     } catch {
       if (epochRef.current === epoch) {
-        // 翻页失败保留已加载内容（按钮态如实提示可重试），首屏失败才有整屏 failed 态
-        if (!append) {
-          setFailed(true);
-        } else {
-          setAppendFailed(true);
-        }
+        setFailed(true);
       }
     } finally {
       if (epochRef.current === epoch) {
         setLoading(false);
-        setLoadingMore(false);
       }
     }
   }, [nsFilter, groupApplied, dataIdApplied]);
@@ -148,7 +133,7 @@ export default function ConfigPublishStreamDrawer({
     setRecords([]);
     setPageNum(1);
     setLastBatchSize(0);
-    void load(1, false);
+    void load(1, pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 打开动作与筛选项驱动重查；load 闭包已含 nsFilter/groupApplied/dataIdApplied
   }, [open, nsFilter, groupApplied, dataIdApplied]);
 
@@ -168,9 +153,10 @@ export default function ConfigPublishStreamDrawer({
       : records
   ), [records, operatorKeyword]);
 
-  const hasMore = lastBatchSize === STREAM_PAGE_SIZE;
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
-    useResizableDrawer('infra.config.drawerWidth.v1');
+  const hasMore = lastBatchSize === pageSize;
+  const estimatedTotal = hasMore
+    ? (pageNum + 1) * pageSize
+    : (pageNum - 1) * pageSize + records.length;
   const navigateConsoleRoute = useNavigate();
   /*
    * 行 dataId → 配置中心定位（2026-11-22 波14 W-A6·任务1）：buildConfigCenterUrl
@@ -192,25 +178,25 @@ export default function ConfigPublishStreamDrawer({
   }, [navigateConsoleRoute, onClose]);
 
   return (
-    <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 'min(1004px, 100vw)'}
+      storageKey="infra.config.drawerWidth.v1"
+      defaultWidth="min(1004px, 100vw)"
       destroyOnHidden
       title="发布流水 · 全库"
       extra={(
         <Space size={8}>
           <Typography.Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-            已加载 {records.length} 条
+            第 {pageNum} 页 · 本页 {records.length} 条
           </Typography.Text>
-          <Button size="small" onClick={() => void load(1, false)} title="回到第一页重新拉取当前筛选下的最新流水">
+          <Button size="small" onClick={() => void load(1, pageSize)} title="回到第一页重新拉取当前筛选下的最新流水">
             刷新
           </Button>
         </Space>
       )}
     >
-      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Space size={8} style={{ marginBottom: 8 }} wrap data-testid="cc-publish-stream-filters">
         <Select
           size="small"
@@ -229,8 +215,9 @@ export default function ConfigPublishStreamDrawer({
             title: item.namespaceName || item.namespaceId,
           }))}
         />
-        <InlineSearch
+        <SearchInput
           width={200}
+          marginBottom={0}
           ariaLabel="按分组筛选发布流水"
           placeholder="按分组过滤（回车应用）"
           value={groupDraft}
@@ -247,8 +234,9 @@ export default function ConfigPublishStreamDrawer({
           dataId 服务端过滤（2026-11-22 波14 W-A6·任务1）：与组同款 draft/applied 两段式
           （回车/失焦提交，避免每键一请求）；allowClear 清空同步应用的坑同上。
         */}
-        <InlineSearch
+        <SearchInput
           width={200}
+          marginBottom={0}
           ariaLabel="按数据文件筛选发布流水"
           placeholder="按 Data ID 过滤（回车应用）"
           value={dataIdDraft}
@@ -260,8 +248,9 @@ export default function ConfigPublishStreamDrawer({
           }}
           onPressEnter={() => setDataIdApplied(dataIdDraft)}
         />
-        <InlineSearch
+        <SearchInput
           width={180}
+          marginBottom={0}
           ariaLabel="按操作人过滤已加载的发布流水"
           placeholder="按操作人过滤（本地）"
           value={operatorFilter}
@@ -276,7 +265,7 @@ export default function ConfigPublishStreamDrawer({
         。每条只含内容 md5 摘要，无原文。点 Data ID 可在服务配置中定位该配置。
       </Typography.Paragraph>
 
-      {loading ? (
+      {loading && !records.length ? (
         <PanelSkeleton rows={8} />
       ) : unavailable ? (
         <Alert
@@ -285,13 +274,13 @@ export default function ConfigPublishStreamDrawer({
           message="该宿主未配置内置发布审计表"
           description="发布审计双写中的内置表（infra_config_publish_audit）需要宿主提供 DataSource；当前宿主只有 SPI 审计账（宿主侧审计链可查），控制台不可用。"
         />
-      ) : failed ? (
+      ) : failed && !records.length ? (
         <LoadFailureAlert
           title="发布流水未加载"
           description="请求失败或服务端超时——这不代表没有发布记录，请重试。"
-          onRetry={() => void load(1, false)}
+          onRetry={() => void load(pageNum, pageSize)}
         />
-      ) : !records.length ? (
+      ) : !records.length && pageNum === 1 ? (
         /* 2026-12-02 空态单源：面板级空态改用 EmptyState（compact 档），与全站同一视觉。 */
         <EmptyState
           compact
@@ -303,23 +292,49 @@ export default function ConfigPublishStreamDrawer({
       ) : (
         <div aria-label="发布流水列表" data-testid="cc-publish-stream-list">
           {/*
-            2026-12-02 收编引擎：发布流水此前是手写 8 列 grid 行模板（第二套表格形态）。
-            现与审计/历史/监听者同一张 ConsoleTableSurface：列宽可拖拽/记忆、表内查找、
-            统一空态；行仍是纯展示（无行点击），dataId 单元保留可点跳转 testid。
+            2026-12-07 统一真分页：发布流水改走 ConsoleTable 服务端翻页（manual pagination + ConsolePager），
+            移除旧「加载更多」追加模式。
           */}
-          <ConsoleTableSurface<{ record: ConfigPublishAuditRecord; index: number }>
+          <ConsoleTable<{ record: ConfigPublishAuditRecord; index: number }>
             tableId="config|publish-stream"
             density="compact"
+            loading={loading}
+            loadError={failed ? {
+              title: '本页发布流水加载失败',
+              description: '请求失败或服务端超时，当前展示的是上一页数据，可重试。',
+              onRetry: () => void load(pageNum, pageSize),
+            } : null}
             rowKey={(row) => `${row.record.atEpochMs}-${row.record.namespaceId ?? ''}-${row.record.dataId ?? ''}-${row.index}`}
             storageKey="infra.configCenter.publishStreamColWidths.v1"
-            widthKeyOf={(key) => `config|publish-stream|${key}`}
-            defaultWidthOf={(key) => (key === 'at' ? 150 : key === 'op' ? 60 : key === 'operator' ? 110 : key === 'ns' ? 130 : key === 'group' ? 150 : key === 'dataId' ? 190 : key === 'md5' ? 110 : 100)}
             fitToContainer
             findTextOf={(row) => `${formatHistoryTimestamp(row.record.atEpochMs)} ${row.record.operator ?? ''} ${row.record.namespaceId ?? ''} ${row.record.group ?? ''} ${row.record.dataId ?? ''} ${row.record.reasonCode ?? ''}`}
+            emptyDescription={operatorKeyword
+              ? `本页 ${records.length} 条中没有操作人含「${operatorFilter.trim()}」的记录`
+              : '本页暂无发布记录'}
+            emptyHint={operatorKeyword
+              ? '本地过滤只覆盖当前页记录，可翻页或放宽筛选。'
+              : undefined}
             data={visibleRecords.map((record, index) => ({ record, index }))}
+            pagination={{
+              manual: true,
+              page: pageNum,
+              pageSize,
+              total: estimatedTotal,
+              pageSizeOptions: [10, 20, 50, 100],
+              showSizeChanger: true,
+              visibility: 'always',
+              summary: hasMore
+                ? `第 ${pageNum} 页（本页 ${visibleRecords.length} 条，还有下一页） · 每页 ${pageSize} 条`
+                : `共 ${((pageNum - 1) * pageSize + records.length).toLocaleString()} 条 · 第 ${pageNum}/${pageNum} 页 · 每页 ${pageSize} 条`,
+              onChange: (nextPage, nextSize) => {
+                const targetPage = nextSize === pageSize ? nextPage : 1;
+                void load(targetPage, nextSize);
+              },
+            }}
             columns={[
               {
                 key: 'at',
+                widthKey: 'config|publish-stream|at',
                 title: '时间',
                 width: 150,
                 render: (_value: unknown, { record }) => (
@@ -330,6 +345,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'op',
+                widthKey: 'config|publish-stream|op',
                 title: '动作',
                 width: 60,
                 render: (_value: unknown, { record }) => {
@@ -356,6 +372,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'operator',
+                widthKey: 'config|publish-stream|operator',
                 title: '操作人',
                 width: 110,
                 render: (_value: unknown, { record }) => (
@@ -366,6 +383,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'ns',
+                widthKey: 'config|publish-stream|ns',
                 title: '命名空间',
                 width: 130,
                 render: (_value: unknown, { record }) => (
@@ -376,6 +394,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'group',
+                widthKey: 'config|publish-stream|group',
                 title: '分组',
                 width: 150,
                 render: (_value: unknown, { record }) => (
@@ -386,6 +405,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'dataId',
+                widthKey: 'config|publish-stream|dataId',
                 title: 'Data ID',
                 width: 190,
                 render: (_value: unknown, { record }) => (
@@ -415,6 +435,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'md5',
+                widthKey: 'config|publish-stream|md5',
                 title: '内容 md5',
                 width: 110,
                 render: (_value: unknown, { record }) => (
@@ -429,6 +450,7 @@ export default function ConfigPublishStreamDrawer({
               },
               {
                 key: 'result',
+                widthKey: 'config|publish-stream|result',
                 title: '结果',
                 width: 100,
                 render: (_value: unknown, { record }) => {
@@ -471,28 +493,8 @@ export default function ConfigPublishStreamDrawer({
               },
             ]}
           />
-          {operatorKeyword && visibleRecords.length === 0 ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
-              已加载的 {records.length} 条中没有操作人含「{operatorFilter.trim()}」的记录——
-              本地过滤只覆盖已加载部分，可「加载更多」或放宽筛选。
-            </Typography.Text>
-          ) : null}
-          {hasMore ? (
-            <ShowMoreRow
-              ariaLabel="加载更多发布流水"
-              busy={loadingMore}
-              onClick={() => void load(pageNum + 1, true)}
-              label={appendFailed
-                ? '本页加载失败，点击重试（已加载内容不受影响）'
-                : `加载更多（已加载 ${records.length} 条，每页 ${STREAM_PAGE_SIZE} 条）`}
-            />
-          ) : (
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
-              没有更多了（末页不足 {STREAM_PAGE_SIZE} 条）。
-            </Typography.Text>
-          )}
         </div>
       )}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

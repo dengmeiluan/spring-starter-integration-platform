@@ -95,19 +95,22 @@ public class SafeResourceAttributeValidator {
 
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
-                field("version", plainFormat()), field("specification", plainFormat()));
+                field("version", plainFormat()), field("specification", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.TOPIC,
                 field("partitionCount", integer(1_000_000)), field("replicaCount", integer(1_000)),
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.KAFKA, InfrastructureResourceType.CONSUMER_GROUP,
                 field("state", closed("STABLE", "EMPTY", "PREPARING_REBALANCE", "COMPLETING_REBALANCE",
                         "DEAD", "UNKNOWN")), field("memberCount", integer(1_000_000)),
                 field("subscriptionCount", integer(1_000_000)),
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
 
         register(rules, InfrastructureProductType.NACOS, InfrastructureResourceType.SERVICE,
                 field("displayName", displayText()),
@@ -118,7 +121,8 @@ public class SafeResourceAttributeValidator {
                 field("version", plainFormat()), field("specification", plainFormat()),
                 // 2026-11-28：云盘点把 4.0/5.0 并集时用 cloudProduct 标注来源版本（ROCKETMQ5）；
                 // 不在白名单会被判非法 → 6 个 5.0 实例全部 itemFailure，盘点恒 0。
-                field("cloudProduct", plainFormat()));
+                field("cloudProduct", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         // 2026-09-01：DLQ/RETRY 链路可见化——纯 topic 名约定派生，无新增数据面调用。
         // topicRole 标记该 topic 在投递链路中的角色，linkedGroup 为其归属消费组。
         // 2026-09-02：queueNum（写队列总数，name-server 路由查询）。
@@ -128,35 +132,41 @@ public class SafeResourceAttributeValidator {
                 field("queueNum", integer(1_000_000)),
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.CONSUMER_GROUP,
                 field("state", closed("ONLINE", "OFFLINE", "UNKNOWN")),
                 field("subscriptionCount", integer(1_000_000)),
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
 
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
                 field("version", plainFormat()), field("specification", plainFormat()),
                 // 同上：云盘点标 cloudProduct=AMQP。
-                field("cloudProduct", plainFormat()));
+                field("cloudProduct", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         // 2026-11-28：云托管 MQ（阿里云 AMQP / 腾讯 TDMQ）的队列由云 OpenAPI 枚举，目录行的
         // provider/instance 只能是**登记侧**（Nacos 配置实例 mse-*）。承载实例坐标另记这三个键，
         // 位置投影透出而不改 resourceKey（instanceId 参与 sourceKey，改它会重排全部既有资源键）。
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.QUEUE,
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         // 2026-11-29：交换机也可来自云名单（阿里云 ListExchanges），与队列同款承载坐标。
         register(rules, InfrastructureProductType.RABBITMQ, InfrastructureResourceType.EXCHANGE,
                 field("carrierProvider", plainFormat()),
                 field("carrierInstanceId", plainFormat()),
-                field("carrierRegionId", plainFormat()));
+                field("carrierRegionId", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
 
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
-                field("version", plainFormat()), field("specification", plainFormat()));
+                field("version", plainFormat()), field("specification", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.INDEX,
                 field("health", closed("GREEN", "YELLOW", "RED")),
                 field("primaryShards", integer(1_000_000)), field("replicaShards", integer(1_000_000)),
@@ -164,18 +174,22 @@ public class SafeResourceAttributeValidator {
                 field("uuid", plainFormat()),
                 // 2026-09-02：创建时间(epoch ms)/开关状态——同调用加列零额外负载
                 field("creationDate", integer(Long.MAX_VALUE)),
-                field("status", closed("OPEN", "CLOSE")));
+                field("status", closed("OPEN", "CLOSE")),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.ALIAS,
-                field("indexCount", integer(1_000_000)));
+                field("indexCount", integer(1_000_000)),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.ELASTICSEARCH, InfrastructureResourceType.DATA_STREAM,
-                field("generation", integer(Long.MAX_VALUE)), field("backingIndexCount", integer(1_000_000)));
+                field("generation", integer(Long.MAX_VALUE)), field("backingIndexCount", integer(1_000_000)),
+                field("cloudAccountEnv", plainFormat()));
 
         register(rules, InfrastructureProductType.REDIS, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("version", plainFormat()),
                 field("specification", plainFormat()), field("capacity", capacity()),
                 field("securityState", closed("ENABLED", "DISABLED", "UNKNOWN")),
                 // 2026-09-02：INFO 只读回填（keyspace 合计/server 版本）
-                field("keyCount", integer(Long.MAX_VALUE)), field("dbCount", integer(1_000_000)));
+                field("keyCount", integer(Long.MAX_VALUE)), field("dbCount", integer(1_000_000)),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.MILVUS, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("status", status()),
                 field("version", plainFormat()), field("specification", plainFormat()));
@@ -184,15 +198,18 @@ public class SafeResourceAttributeValidator {
         // 2026-11-29：OSS 桶即实例。只放行「端点地址」这一条无敏感信息，便于界面显示归属；
         // bucket 名本身是资源名，不重复进属性（与 Redis/ES 的 instance 同口径）。
         register(rules, InfrastructureProductType.OSS, InfrastructureResourceType.INSTANCE,
-                field("endpointUrl", plainFormat()));
+                field("endpointUrl", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("engine", closed("MYSQL", "POSTGRESQL", "MARIADB", "SQLSERVER")),
                 field("engineVersion", plainFormat()), field("status", status()),
-                field("instanceClass", plainFormat()));
+                field("instanceClass", plainFormat()),
+                field("cloudAccountEnv", plainFormat()));
         register(rules, InfrastructureProductType.POLARDB, InfrastructureResourceType.INSTANCE,
                 field("displayName", displayText()), field("engine", closed("MYSQL", "POSTGRESQL")),
                 field("engineVersion", plainFormat()), field("status", status()),
-                field("dbType", closed("MYSQL", "POSTGRESQL")));
+                field("dbType", closed("MYSQL", "POSTGRESQL")),
+                field("cloudAccountEnv", plainFormat()));
 
         return Collections.unmodifiableMap(rules);
     }

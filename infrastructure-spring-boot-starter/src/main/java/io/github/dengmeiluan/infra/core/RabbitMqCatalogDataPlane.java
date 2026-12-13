@@ -93,4 +93,50 @@ public interface RabbitMqCatalogDataPlane {
             int timeoutSeconds) {
         return null;
     }
+
+    /** 队列详情与消费者明细一次快照（单次 GET /api/queues/{vhost}/{name} 同时提取 KV 与 consumer_details）。 */
+    final class QueueDetailSnapshot {
+        private final java.util.Map<String, String> detail;
+        private final java.util.List<java.util.Map<String, String>> consumers;
+
+        public QueueDetailSnapshot(
+                java.util.Map<String, String> detail,
+                java.util.List<java.util.Map<String, String>> consumers) {
+            this.detail = detail;
+            this.consumers = consumers == null
+                    ? java.util.Collections.emptyList()
+                    : java.util.Collections.unmodifiableList(consumers);
+        }
+
+        public java.util.Map<String, String> getDetail() {
+            return detail;
+        }
+
+        public java.util.List<java.util.Map<String, String>> getConsumers() {
+            return consumers;
+        }
+    }
+
+    default QueueDetailSnapshot getQueueDetailSnapshot(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
+        return new QueueDetailSnapshot(
+                getQueueDetail(managementBaseUri, virtualHost, username, password, timeoutSeconds, queueName),
+                java.util.Collections.emptyList());
+    }
+
+    /** 队列入向绑定关系（read-only {@code GET /api/queues/{vhost}/{name}/bindings}）。 */
+    default java.util.List<java.util.Map<String, String>> listQueueBindings(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
+        return java.util.Collections.emptyList();
+    }
 }

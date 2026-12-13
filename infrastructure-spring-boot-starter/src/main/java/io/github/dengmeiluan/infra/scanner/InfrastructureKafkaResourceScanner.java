@@ -6,6 +6,7 @@ import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.KafkaTopicMetadata;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
@@ -133,24 +134,25 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
                 return InfrastructureScanBatch.failed(
                         InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
             }
+            String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
             if (deep.contains(InfrastructureResourceType.TOPIC)) {
                 appendNamed(resources, identities, InfrastructureResourceType.TOPIC, source,
                         source.getProviderType() == InfrastructureProviderType.TENCENT
                                 ? tencentReader.listKafkaTopics(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())
                                 : cloudGateway.listKafkaTopics(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId()));
             }
             if (deep.contains(InfrastructureResourceType.CONSUMER_GROUP)) {
                 appendNamed(resources, identities, InfrastructureResourceType.CONSUMER_GROUP, source,
                         source.getProviderType() == InfrastructureProviderType.TENCENT
                                 ? tencentReader.listKafkaConsumerGroups(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId())
                                 : cloudGateway.listKafkaConsumerGroups(
-                                source.getEnvironment(), source.getRegionId(),
+                                credEnv, source.getRegionId(),
                                 source.getInstanceId()));
             }
             return success(resources, started);
@@ -214,12 +216,13 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             InfrastructureVerificationTarget target,
             Instant started) {
         Optional<CloudInfrastructureInstance> found;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
             if (tencentReader == null) {
                 throw sourcePartial();
             }
             Optional<CloudNamedResource> tencentInstance = tencentReader.findInstance(
-                    "CKAFKA", source.getEnvironment(), source.getRegionId(),
+                    "CKAFKA", credEnv, source.getRegionId(),
                     source.getInstanceId());
             found = tencentInstance.isPresent()
                     ? Optional.of(new CloudInfrastructureInstance(
@@ -228,7 +231,7 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
                     : Optional.<CloudInfrastructureInstance>empty();
         } else {
             found = cloudGateway.findInstance(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     InfrastructureProductType.KAFKA, source.getInstanceId());
         }
         if (found == null) {
@@ -344,20 +347,21 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         if (tencent && tencentReader == null) {
             throw sourcePartial();
         }
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         if (target.getResourceType() == InfrastructureResourceType.TOPIC) {
             found = tencent
-                    ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                    ? tencentReader.findKafkaTopic(credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName())
                     : cloudGateway.findKafkaTopic(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         } else {
             found = tencent
                     ? tencentReader.findKafkaConsumerGroup(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName())
                     : cloudGateway.findKafkaConsumerGroup(
-                    source.getEnvironment(), source.getRegionId(),
+                    credEnv, source.getRegionId(),
                     source.getInstanceId(), target.getResourceName());
         }
         if (found == null) {
@@ -515,11 +519,12 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
         java.util.Optional<io.github.dengmeiluan.infra.provider.model.CloudNamedResource> found;
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
             found = topic
-                    ? tencentReader.findKafkaTopic(source.getEnvironment(), source.getRegionId(),
+                    ? tencentReader.findKafkaTopic(credEnv, source.getRegionId(),
                             source.getInstanceId(), target.getResourceName())
-                    : tencentReader.findKafkaConsumerGroup(source.getEnvironment(), source.getRegionId(),
+                    : tencentReader.findKafkaConsumerGroup(credEnv, source.getRegionId(),
                             source.getInstanceId(), target.getResourceName());
         } catch (RuntimeException exception) {
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
@@ -859,6 +864,11 @@ public class InfrastructureKafkaResourceScanner implements InfrastructureResourc
         carrier.put("carrierInstanceId", source.getInstanceId());
         if (hasText(source.getRegionId())) {
             carrier.put("carrierRegionId", source.getRegionId());
+        }
+        String cloudAccountEnv = source.getSafeAttributes() == null
+                ? null : source.getSafeAttributes().get(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY);
+        if (hasText(cloudAccountEnv)) {
+            carrier.put(InfrastructureCloudEnvironmentResolver.CLOUD_ACCOUNT_ENV_KEY, cloudAccountEnv.trim());
         }
         return carrier;
     }

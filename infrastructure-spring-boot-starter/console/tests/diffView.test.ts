@@ -41,3 +41,27 @@ test('空输入不抛', () => {
   assert.equal(view.changedCount, 0);
   assert.equal(view.identical, true);
 });
+
+test('后端 ConfigDiffEngine 返回 SAME 时只看差异必须准确过滤并给出真实差异行数（2.0.444 回归）', () => {
+  const backendLines = [
+    { kind: 'SAME', leftNumber: 1, rightNumber: 1, left: 'publish.site.name.list=...' },
+    { kind: 'CHANGED', leftNumber: 2, rightNumber: 2, left: 'url=prod', right: 'url=qa' },
+    { kind: 'SAME', leftNumber: 3, rightNumber: 3, left: 'tags=1' },
+    { kind: 'CHANGED', leftNumber: 4, rightNumber: 4, left: 'a=1', right: 'a=2' },
+    { kind: 'SAME', leftNumber: 5, rightNumber: 5, left: 'b=3' },
+    { kind: 'CHANGED', leftNumber: 6, rightNumber: 6, left: 'c=1', right: 'c=2' },
+  ];
+  const full = diffLinesForView(backendLines, false);
+  assert.equal(full.lines.length, 6);
+  assert.equal(full.changedCount, 3);
+  assert.equal(full.identical, false);
+
+  const only = diffLinesForView(backendLines, true);
+  assert.equal(only.lines.length, 3);
+  assert.equal(only.changedCount, 3);
+  assert.deepEqual(only.lines.map((l) => l.leftNumber), [2, 4, 6]);
+
+  const allSame = [{ kind: 'SAME' }, { kind: 'same' }];
+  assert.equal(diffLinesForView(allSame, true).lines.length, 0);
+  assert.equal(diffLinesForView(allSame, false).identical, true);
+});

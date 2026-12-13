@@ -57,10 +57,13 @@ test('R42: 登记表条目 ≥8（防删空）且字段完备、分组闭合', (
   assert.ok(HOTKEYS.some((entry) => entry.id === 'palette'));
 });
 
-test('R42: Esc 可关——Drawer 受控 open/onClose，ConsoleApp 唯一挂载回落 false', () => {
-  // antd Drawer 内建：Esc / 点遮罩触发 onClose，打开时 focus 进弹层——
-  // 契约是「受控接线不被拆」，不重复测 antd 自身
-  assert.match(hotkeyPanel, /<Drawer[\s\S]{0,120}?open=\{open\}[\s\S]{0,60}?onClose=\{onClose\}/);
+test('R42: Esc 可关——ConsoleDrawer 透传受控 open/onClose 到 antd Drawer，ConsoleApp 唯一挂载回落 false', () => {
+  // 2026-12-07：HotkeyPanel 走唯一抽屉外壳 ConsoleDrawer（内部透传 {...drawerProps} 给 antd Drawer）
+  assert.match(hotkeyPanel, /<ConsoleDrawer[\s\S]{0,120}?open=\{open\}[\s\S]{0,60}?onClose=\{onClose\}/);
+  const consoleDrawer = stripComments(
+    readFileSync(new URL('../src/components/ConsoleDrawer.tsx', import.meta.url), 'utf8'),
+  );
+  assert.match(consoleDrawer, /<Drawer[\s\S]{0,80}\{\.\.\.drawerProps\}/);
   // 不得显式关掉初始 focus（Esc 可关的前提是焦点已在弹层内）
   assert.doesNotMatch(hotkeyPanel, /autoFocus=\{false\}/);
   // 挂载接线：onClose 把开关回落 false；全站唯一实例

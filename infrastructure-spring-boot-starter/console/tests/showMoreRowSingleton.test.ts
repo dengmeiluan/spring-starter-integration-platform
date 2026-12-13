@@ -19,18 +19,25 @@ const read = (file: string) => stripComments(
   readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-const HOSTS: Array<[file: string, labels: string[]]> = [
-  ['features/config-center/ConfigHistoryPanel.tsx', ['显示更多（第 ']],
-  ['features/config-center/ConfigListenersPanel.tsx', ['显示更多（${revealed}/${listeners.length}）']],
-  ['features/config-center/ConfigPublishStreamDrawer.tsx', ['加载更多（已加载 ']],
-  ['features/resource-locator/ResourceDistributionDrawers.tsx', ['加载更多（已加载 ']],
-  ['pages/SourcesPage.tsx', ['显示更多（还有 ']],
-  ['pages/PlatformLinksPage.tsx', ['显示更多（还有 ']],
-  ['pages/ConfigCenterPage.tsx', ['显示更多分组（还有 ', '显示更多（还有 ${revealPlan.hiddenCount} 条）']],
+/** 仍保留轻量化「显示更多」出口的非表格 UI 列表（左侧导航栏 / 下拉筛选弹层）。
+ * 2026-12-08：ConfigCenterPage 已彻底拆除旧左侧分组栏，不再使用 ShowMoreRow。 */
+const NON_TABLE_HOSTS: Array<[file: string, labels: string[]]> = [
+  ['pages/ResourceLocatorPage.tsx', ['显示更多（还有 ']],
+  ['pages/McpAccessPage.tsx', ['显示全部 ']],
 ];
 
-test('七处出口全部走 ShowMoreRow（import + JSX 使用 + 宿主侧文案）', () => {
-  for (const [file, labels] of HOSTS) {
+/** 2026-12-08 已全面升级为 ConsoleTable 真分页（ConsolePager）的数据表格宿主，禁止回潮 ShowMoreRow。 */
+const PAGINATED_TABLE_HOSTS: string[] = [
+  'features/config-center/ConfigHistoryPanel.tsx',
+  'features/config-center/ConfigListenersPanel.tsx',
+  'features/config-center/ConfigPublishStreamDrawer.tsx',
+  'features/resource-locator/ResourceDistributionDrawers.tsx',
+  'pages/SourcesPage.tsx',
+  'pages/PlatformLinksPage.tsx',
+];
+
+test('非表格 UI 列表的展开出口统一走 ShowMoreRow（import + JSX 使用 + 宿主侧文案）', () => {
+  for (const [file, labels] of NON_TABLE_HOSTS) {
     const source = read(file);
     assert.match(
       source,
@@ -44,8 +51,16 @@ test('七处出口全部走 ShowMoreRow（import + JSX 使用 + 宿主侧文案�
   }
 });
 
+test('数据表格已统一走 ConsoleTable 真分页，不再使用 ShowMoreRow', () => {
+  for (const file of PAGINATED_TABLE_HOSTS) {
+    const source = read(file);
+    assert.doesNotMatch(source, /<ShowMoreRow\b/, `${file}：数据表已迁移为 ConsoleTable 真分页，不应再出现 <ShowMoreRow>`);
+    assert.match(source, /pagination=\{\{/, `${file}：数据表缺少统一 ConsoleTable pagination 配置`);
+  }
+});
+
 test('手写页脚按钮与死类名零残留', () => {
-  for (const [file] of HOSTS) {
+  for (const [file] of NON_TABLE_HOSTS) {
     const source = read(file);
     assert.doesNotMatch(
       source,
@@ -69,7 +84,7 @@ test('ShowMoreRow 基座：button 语义 + busy 语义 + 两种布局变体', ()
   assert.match(source, /console-show-more/, '缺统一类名 console-show-more');
   assert.match(source, /is-inline/, '缺 inline 布局变体');
   // 形制在 CSS：hover/焦点/禁用态必须落在类上（内联样式做不了 hover）
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
   assert.match(css, /\.console-show-more:hover:not\(:disabled\)/, '缺 hover 提亮');
   assert.match(css, /\.console-show-more:focus-visible/, '缺键盘焦点态');
   assert.match(css, /\.console-show-more:disabled/, '缺禁用态');
@@ -79,7 +94,7 @@ test('ShowMoreRow 基座：button 语义 + busy 语义 + 两种布局变体', ()
 test('portal 作用域：抽屉内页脚必须够得着样式（antd Drawer 挂 body，壳前缀选择器不穿透）', () => {
   // 2026-11-27 实测：.ant-drawer 的祖先链是 body（无 .infra-console-shell），
   // 页脚若只按壳前缀配色，落进抽屉就退回 UA 默认（14px/2px 边框）。
-  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
   assert.match(
     css,
     /body :is\(\.infra-console-shell, \.infra-console-layer\) \.console-show-more/,
@@ -91,12 +106,13 @@ test('portal 作用域：抽屉内页脚必须够得着样式（antd Drawer 挂 
     'features/resource-locator/ResourceDistributionDrawers.tsx',
   ]) {
     const source = read(drawer);
-    const opens = source.match(/<Drawer\b/g) ?? [];
+    const opens = source.match(/<ConsoleDrawer\b/g) ?? [];
     const roots = source.match(/rootClassName="infra-console-layer"/g) ?? [];
+    assert.ok(opens.length > 0, `${drawer}：未找到 <ConsoleDrawer> 渲染`);
     assert.equal(
       roots.length,
       opens.length,
-      `${drawer}：${opens.length} 个 Drawer 但只有 ${roots.length} 个挂了 infra-console-layer——漏挂的抽屉里页脚/代码块无样式`,
+      `${drawer}：${opens.length} 个 ConsoleDrawer 但只有 ${roots.length} 个挂了 infra-console-layer——漏挂的抽屉里页脚/代码块无样式`,
     );
   }
 });

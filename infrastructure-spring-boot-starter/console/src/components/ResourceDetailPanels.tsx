@@ -1,15 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Input, Tooltip, Typography } from 'antd';
+import { Alert, Button, Input, Tooltip, Typography } from 'antd';
 import { EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CopyButton } from './CopyButton';
 import { FoldSection } from './FoldSection';
+import { KeyValueList } from './KeyValueList';
 import { ApiError } from '../api/request';
 import { isRequestCancelled } from '../api/apiError';
 import EmptyState from './EmptyState';
 import { PanelSkeleton } from './console/PanelSkeleton';
 import { type SortKind } from './console/tableSort';
-import { InlineSearch, TABLE_SEARCH_MIN_ROWS } from './InlineSearch';
 import { SoftBreakText } from './SoftBreakText';
 import { StatusDot } from './StatusDot';
+import SemanticTag, { EnvTag } from './SemanticTag';
+import {
+  chunkHorizontalColumns,
+  isCopyWorthyEntry,
+  isMachineValueLabel,
+  localizeKvEnumValue,
+  localizeKvLabel,
+  normalizeKvDisplayValue,
+  partitionPanelKvEntries,
+  semanticTagOfKvValue,
+  shouldRenderSparkline,
+} from '../features/resource-locator/kvPresentation';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
   getInfrastructureResourcePanels,
@@ -33,8 +46,6 @@ import {
 } from '../features/resource-locator/panelTableView';
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
 import { EMPTY_VALUE } from '../utils/emptyValue.ts';
-import { useColumnWidths } from '../hooks/useColumnWidths';
-import { useLocalTableFilter } from '../features/table-align/useLocalTableFilter';
 import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
 
 /**
@@ -70,7 +81,33 @@ interface ResourceDetailPanelsProps {
   canEditNote?: boolean;
   /** 2026-11-22 V21：保存成功回调（页面刷新 detail——owner/note 随 detail 重新下发）。 */
   onNoteSaved?: () => void;
+  /** 2026-12-08：下方云 OpenAPI 实时卡已成功加载数据时为 true，用于抑制冗余的本地直连失败告警条。 */
+  cloudLiveReady?: boolean;
+  /** 2026-12-08：下方云 OpenAPI 实时卡已加载出交互式消费组表时为 true，隐藏重复静态 groups 子表。 */
+  cloudLiveHasGroups?: boolean;
 }
+
+const ENV_ENTRY_LABEL_PATTERN = /^(?:来源环境|当前环境|环境|environment)$/i;
+
+function inferEnvironmentFromPanels(panels?: InfrastructureResourcePanelVO): string | undefined {
+  if (!panels?.sections?.length) return undefined;
+  for (const section of panels.sections) {
+    if (section.type !== 'KV_TABLE' || !section.entries?.length) continue;
+    for (const entry of section.entries) {
+      if (ENV_ENTRY_LABEL_PATTERN.test((entry.label || '').trim())) {
+        const cleaned = normalizeKvDisplayValue(entry.label, entry.value);
+        if (cleaned !== EMPTY_VALUE) return cleaned;
+      }
+    }
+  }
+  return undefined;
+}
+
+const CLOUD_GROUPS_DEDUP_PANEL_KINDS = new Set([
+  'ROCKETMQ_TOPIC',
+  'ROCKETMQ_TOPIC_CLOUD',
+  'KAFKA_TOPIC',
+]);
 
 const TICK_MS = 1_000;
 
@@ -147,26 +184,27 @@ const PANEL_NAV_TARGETS: Record<string, Record<string, {
   ELASTICSEARCH_DATA_STREAM: {
     targets: { columnIndex: 0, resourceType: 'INDEX', label: '索引' },
   },
-  // 2026-11-21 波8 R166 B4·RabbitMQ：绑定子表目标列**刻意不登记导航**——QUEUE/EXCHANGE
-  // 不在资源中心 URL 白名单（URL_RESOURCE_TYPE_VALUES，features/resource-locator 归属
-  // 其它工蚁的文件锁），登记了 type 参数会被接收端静默丢弃（panelTests 钉住的死链防线）；
-  // 绑定值保留复制热区。白名单扩列 QUEUE 后，在此按既有形态补一条
-  // RABBITMQ_EXCHANGE 的 bindings 语义位（columnIndex 0 → QUEUE）即可点亮。
+  // 2026-12-08：QUEUE / EXCHANGE 已纳入资源中心类型枚举与 URL 白名单，点亮 RabbitMQ 双向钻取。
+  RABBITMQ_EXCHANGE: {
+    bindings: { columnIndex: 0, resourceType: 'QUEUE', label: '队列' },
+  },
+  RABBITMQ_QUEUE: {
+    bindings: { columnIndex: 0, resourceType: 'EXCHANGE', label: '交换机' },
+  },
 };
 
-export function ResourceDetailPanels({ resourceKey, environment, active, onCopy, onNavigate, onCopyJson, resourceNote, canEditNote, onNoteSaved }: ResourceDetailPanelsProps) {
+export function ResourceDetailPanels({ resourceKey, environment, active, onCopy, onNavigate, onCopyJson, resourceNote, canEditNote, onNoteSaved, cloudLiveReady, cloudLiveHasGroups }: ResourceDetailPanelsProps) {
   const [panels, setPanels] = useState<InfrastructureResourcePanelVO>();
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorCode, setErrorCode] = useState<string>();
+  const [errorMessage, setErrorMessage] = useState<string>();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const requestRef = useRef(0);
   const loadedKeyRef = useRef<string | undefined>(undefined);
   // 第四十二轮：堆积趋势采样历史（resourceKey→label→值序列，内存 ref——
   // 会话内趋势语义，抽屉关闭/刷新页面即从零积累）。TTL 与手动刷新统一在此采样。
   const historyRef = useRef<SparklineHistory>(new Map());
-  // 第四十七轮：子表列宽记忆（同类型面板共享，资源无关）
-  const { colWidths, resetColumnWidth: resetPanelColumnWidth, setColumnWidths } = useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY);
   // W3：分节收起记忆（默认全展开；坏存量/无 localStorage 静默回展开）
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(readCollapsedPanelSections);
   const togglePanelSection = useCallback((storageKey: string) => {
@@ -199,6 +237,7 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
       setRefreshing(true);
     }
     setErrorCode(undefined);
+    setErrorMessage(undefined);
     getInfrastructureResourcePanels(key, env, { signal: controller.signal }).then((result) => {
       if (requestId !== requestRef.current) {
         return;
@@ -212,8 +251,12 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
         return;
       }
       setPanels(undefined);
+      const diagMessage = error instanceof ApiError
+        ? error.message?.trim()
+        : (error instanceof Error ? error.message?.trim() : undefined);
       setErrorCode(error instanceof ApiError && error.domainCode
         ? error.domainCode : 'REQUEST_FAILED');
+      setErrorMessage(diagMessage || undefined);
     }).finally(() => {
       if (requestId === requestRef.current) {
         setLoading(false);
@@ -233,6 +276,7 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
     abortRef.current?.abort();
     setPanels(undefined);
     setErrorCode(undefined);
+    setErrorMessage(undefined);
     setLoading(false);
     setRefreshing(false);
     loadedKeyRef.current = undefined;
@@ -278,36 +322,51 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
     const bucket = historyRef.current.get(resourceKey);
     return bucket?.get(label) || [];
   };
+  const resolvedEnv = environment || inferEnvironmentFromPanels(panels);
+  const visibleSections = panels && Array.isArray(panels.sections)
+    ? panels.sections.filter((section) => !(
+      cloudLiveReady
+      && cloudLiveHasGroups
+      && section.type === 'CHILD_TABLE'
+      && section.key === 'groups'
+      && CLOUD_GROUPS_DEDUP_PANEL_KINDS.has(panels.panelKind)
+    ))
+    : [];
   return (
     <div className="infra-detail-stack" data-testid="resource-detail-panels">
       <div className="infra-panel-toolbar">
-        <Typography.Text type="secondary" className="infra-panel-freshness">
-          {panels
-            ? `${panelAgeText(ageSeconds) ?? ''} · 每 ${panels.ttlSeconds} 秒自动刷新`
-            : '实时元信息'}
-        </Typography.Text>
-        <Button
-          size="small"
-          icon={<ReloadOutlined />}
-          loading={refreshing}
-          disabled={loading || !!errorCode}
-          onClick={() => load(resourceKey, 'refresh', environment)}
-        >
-          刷新
-        </Button>
-        {onCopyJson && panels ? (
-          <Tooltip title="将整份面板数据（各分节 JSON）复制到剪贴板">
-            <Button
+        <span className="infra-panel-toolbar-meta">
+          {resolvedEnv ? <EnvTag environment={resolvedEnv} /> : null}
+          <Typography.Text type="secondary" className="infra-panel-freshness">
+            {panels
+              ? `${panelAgeText(ageSeconds) ?? ''} · 每 ${panels.ttlSeconds} 秒自动刷新`
+              : '实时元信息'}
+          </Typography.Text>
+        </span>
+        <span className="infra-panel-toolbar-actions">
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={refreshing}
+            disabled={loading || !!errorCode}
+            onClick={() => load(resourceKey, 'refresh', environment)}
+          >
+            刷新
+          </Button>
+          {onCopyJson && panels ? (
+            <CopyButton
               size="small"
-              onClick={() => onCopyJson(
+              type="default"
+              label="复制面板 JSON"
+              text="复制 JSON"
+              tooltip="将整份面板数据（各分节 JSON）复制到剪贴板"
+              onCopy={() => onCopyJson(
                 JSON.stringify(panels.sections, null, 2),
                 '面板 JSON',
               )}
-            >
-              复制 JSON
-            </Button>
-          </Tooltip>
-        ) : null}
+            />
+          ) : null}
+        </span>
       </div>
       {loading ? <PanelSkeleton rows={6} ariaLabel="正在加载资源详情面板" /> : null}
       {resourceNote ? (
@@ -320,33 +379,59 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
           onToggleCollapsed={() => togglePanelSection(NOTE_SECTION_STORAGE_KEY)}
         />
       ) : null}
-      {errorCode ? (
-        <Alert
-          showIcon
-          type="warning"
-          title="元信息加载失败"
-          description={errorCode === 'UNSUPPORTED_RESOURCE_TYPE'
-            ? '该资源类型暂未接入元信息面板（可反馈运营补充 provider）'
-            : errorCode === 'SOURCE_DISABLED'
-              ? '来源不可用或已登记来源未授权当前操作'
-              : '服务端实时取数失败，可点击重试'}
-          action={(
-            <Button
-              size="small"
-              loading={loading}
-              onClick={() => load(resourceKey, 'initial', environment)}
+      {errorCode ? (() => {
+        const isSupersededByCloud = Boolean(cloudLiveReady) && (
+          errorCode === 'SOURCE_DISABLED'
+          || errorCode === 'RESOURCE_LOCATION_MISSING'
+          || errorCode === 'LOCATION_NOT_FOUND'
+          || errorCode === 'ENVIRONMENT_NOT_FOUND'
+          || (Boolean(errorMessage) && /未找到该环境|无位置|未启用|location/i.test(errorMessage || ''))
+        );
+        if (isSupersededByCloud) {
+          return (
+            <div
+              className="infra-muted"
+              data-note="panels-superseded-by-cloud-live"
+              style={{ fontSize: 12, padding: '2px 0' }}
             >
-              重试
-            </Button>
-          )}
-        />
-      ) : null}
-      {panels && panels.sections.length === 0 ? (
+              本地直连元信息未开启或当前环境无直连位置
+              {errorMessage && errorMessage !== errorCode ? `（${errorMessage}）` : ''}
+              ，实时数据已由下方云 OpenAPI 面板提供。
+            </div>
+          );
+        }
+        const fallbackDescription = errorCode === 'UNSUPPORTED_RESOURCE_TYPE'
+          ? '该资源类型暂未接入元信息面板（可反馈运营补充 provider）'
+          : errorCode === 'SOURCE_DISABLED'
+            ? '来源不可用或已登记来源未授权当前操作'
+            : '服务端实时取数失败，可点击重试';
+        const resolvedDescription = errorMessage && errorMessage !== errorCode
+          ? (errorCode !== 'REQUEST_FAILED' ? `${errorMessage}（${errorCode}）` : errorMessage)
+          : fallbackDescription;
+        return (
+          <Alert
+            showIcon
+            type="warning"
+            title="元信息加载失败"
+            description={resolvedDescription}
+            action={(
+              <Button
+                size="small"
+                loading={loading}
+                onClick={() => load(resourceKey, 'initial', environment)}
+              >
+                重试
+              </Button>
+            )}
+          />
+        );
+      })() : null}
+      {panels && (!Array.isArray(panels.sections) || panels.sections.length === 0) ? (
         <EmptyState description={null}>
           <Typography.Text type="secondary">来源未返回任何面板数据</Typography.Text>
         </EmptyState>
       ) : null}
-      {panels ? panels.sections.map((section) => (
+      {panels && visibleSections.length > 0 ? visibleSections.map((section) => (
         <PanelSection
           key={section.key}
           section={section}
@@ -356,9 +441,6 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
           onCopy={onCopy}
           onNavigate={onNavigate}
           sparklineOf={sparklineOf}
-          colWidths={colWidths}
-          setColumnWidths={setColumnWidths}
-          resetPanelColumnWidth={resetPanelColumnWidth}
         />
       )) : null}
     </div>
@@ -499,28 +581,30 @@ function ResourceNoteSection({
             </div>
           </div>
         ) : (
-          <Descriptions
-            size="small"
-            column={1}
-            colon={false}
-            className="infra-panel-kv"
-            data-testid="resource-note-readonly"
-          >
-            <Descriptions.Item label="负责人">
-              {note.ownerName ? (
-                <Typography.Text>{note.ownerName}</Typography.Text>
-              ) : (
-                <Typography.Text type="secondary">—</Typography.Text>
-              )}
-            </Descriptions.Item>
-            <Descriptions.Item label="备注">
-              {note.note ? (
-                <Typography.Text style={{ whiteSpace: 'pre-wrap' }}>{note.note}</Typography.Text>
-              ) : (
-                <Typography.Text type="secondary">—</Typography.Text>
-              )}
-            </Descriptions.Item>
-          </Descriptions>
+          <div data-testid="resource-note-readonly">
+            <KeyValueList
+              columns={1}
+              density="compact"
+              className="infra-panel-kv"
+              ariaLabel="负责人与备注"
+              items={[
+                {
+                  key: 'ownerName',
+                  label: '负责人',
+                  value: note.ownerName
+                    ? <Typography.Text>{note.ownerName}</Typography.Text>
+                    : <Typography.Text type="secondary">—</Typography.Text>,
+                },
+                {
+                  key: 'note',
+                  label: '备注',
+                  value: note.note
+                    ? <Typography.Text style={{ whiteSpace: 'pre-wrap' }}>{note.note}</Typography.Text>
+                    : <Typography.Text type="secondary">—</Typography.Text>,
+                },
+              ]}
+            />
+          </div>
         )}
         {!editing && canEdit ? (
           <Button
@@ -545,9 +629,6 @@ function PanelSection({
   onCopy,
   onNavigate,
   sparklineOf,
-  colWidths,
-  setColumnWidths,
-  resetPanelColumnWidth,
 }: {
   section: InfrastructureResourcePanelSectionVO;
   panelKind: string;
@@ -557,15 +638,9 @@ function PanelSection({
   onCopy?: (value: string, label: string) => void;
   onNavigate?: (resourceName: string, resourceType: string) => void;
   sparklineOf?: (label: string) => number[];
-  colWidths?: Record<string, number>;
-  setColumnWidths?: (next: Record<string, number>) => void;
-  resetPanelColumnWidth?: (widthKey: string) => void;
 }) {
   return (
     <section className="infra-panel-section">
-      {/* W3：分节折叠（details/summary，SourcesPage 接入指引同款范式）——原生
-          summary 自带键盘可达性；preventDefault 后 open 完全由受控 state 驱动。
-          子表检索词等局部态收起不丢（display 隐藏而非卸载）。 */}
       {/* 2026-12-02 折叠块单源：details/summary 收进 FoldSection（› 指示符 + focus 环单源），
           受控开合语义不变（open={!collapsed} + onToggleCollapsed）。
           子表检索词等局部态收起不丢（display 隐藏而非卸载）。 */}
@@ -597,9 +672,6 @@ function PanelSection({
             panelKind={panelKind}
             onCopy={onCopy}
             onNavigate={onNavigate}
-            colWidths={colWidths}
-            setColumnWidths={setColumnWidths}
-            resetPanelColumnWidth={resetPanelColumnWidth}
           />
         ) : null}
         {section.type === 'METRICS' ? <Metrics section={section} /> : null}
@@ -610,19 +682,8 @@ function PanelSection({
 
 const COPYABLE_PLACEHOLDER = EMPTY_VALUE;
 
-function copyableSpanProps(
-  value: string | undefined,
-  label: string,
-  onCopy?: (value: string, label: string) => void,
-) {
-  if (!onCopy || !value || value === COPYABLE_PLACEHOLDER) {
-    return {};
-  }
-  return {
-    className: 'infra-panel-copyable',
-    title: `点击复制：${label}`,
-    onClick: () => onCopy(value, label),
-  };
+function isCopyableValue(value: string | undefined): value is string {
+  return Boolean(value) && value !== COPYABLE_PLACEHOLDER;
 }
 
 function stateType(state: InfrastructureResourcePanelEntryState | undefined) {
@@ -653,18 +714,20 @@ function StateDot({ state }: { state: InfrastructureResourcePanelEntryState | un
   return <StatusDot tone={tone} />;
 }
 
-/*
- * 波9 B1：KV 机器串值按键名识别（纯函数）——endpoint/uri/host/version 类键的值是
- * 可逐字符核对的标识（复制给同事/贴回终端），值走 --qh-mono 等宽；数字读数的
- * 竖读对齐由 detail-drawer.css 的 tabular-nums 全量承担，这里只注入字符串机器值，
- * 散文值（状态描述/负责人）保持正文字体不裹。键名含中文同义词；provider 将来
- * 改键名时静默降级为正文字体（可接受：可读性不受损，仅少一档等宽）。
- */
-const MACHINE_VALUE_KEY_PATTERN = /endpoint|uri|url|host|addr(ess)?|node|version|版本|地址|节点|接入点/i;
-function machineValueKeyOf(label: string): boolean {
-  return MACHINE_VALUE_KEY_PATTERN.test(label || '');
+interface KvEntryRow {
+  label: string;
+  value: string;
+  displayValue: string;
+  hint: string | null;
+  state: InfrastructureResourcePanelEntryState;
 }
 
+/**
+ * 2026-12-08 全局 KV 表格化重构：
+ * 1) 识别 ≤5 项核心计数/体量/健康指标提炼为顶部紧凑 KPI 指标带（无冗余复制按钮）；
+ * 2) 其余属性以全站统一标准表格（ConsoleTable）呈现，哨兵值 -1 清洗为 '—'，
+ *    布尔/状态挂 SemanticTag，机器标识走等宽 code，智能白名单按需展示 CopyButton。
+ */
 function KvTable({
   section,
   onCopy,
@@ -680,44 +743,137 @@ function KvTable({
        「Typography 暂无数据」，同文件两套空态。 */
     return <EmptyState compact description="暂无数据" />;
   }
+  const { kpiEntries, tableEntries } = partitionPanelKvEntries(entries);
+  const horizontalBands = chunkHorizontalColumns(tableEntries, 4);
   // 第四十四轮：数据/索引成对出现且可逆解析时，KV 下方补存储分布占比条
   const split = storageSplitOf(entries);
-  return (
-    <>
-      <Descriptions size="small" column={2} colon={false} className="infra-panel-kv">
-      {entries.map((entry) => {
-        const series = sparklineOf ? sparklineOf(entry.label) : [];
-        return (
-          <Descriptions.Item
-            key={entry.label}
-            label={entry.hint ? (
-              <span>
-                {entry.label}
-                <Tooltip title={entry.hint}>
-                  <QuestionCircleOutlined className="infra-panel-hint-icon" />
-                </Tooltip>
-              </span>
-            ) : entry.label}
+
+  const renderKvValue = (
+    entry: KvEntryRow,
+    options?: { allowCopy?: boolean; strong?: boolean },
+  ) => {
+    const series = sparklineOf ? sparklineOf(entry.label) : [];
+    const tag = semanticTagOfKvValue(entry.label, entry.displayValue);
+    const mono = isMachineValueLabel(entry.label);
+    const canCopy = Boolean(
+      options?.allowCopy !== false
+      && onCopy
+      && isCopyWorthyEntry(entry.label, entry.displayValue),
+    );
+    return (
+      <span className="infra-panel-kv-value-row">
+        <StateDot state={entry.state} />
+        {tag ? (
+          <SemanticTag tone={entry.state === 'ERROR' ? 'error' : entry.state === 'WARN' ? 'warning' : tag.tone}>
+            {tag.text}
+          </SemanticTag>
+        ) : (
+          <Typography.Text
+            type={stateType(entry.state)}
+            strong={options?.strong}
+            className="infra-panel-value"
           >
-            <span className="infra-panel-kv-value-row">
-              <Typography.Text type={stateType(entry.state)} className="infra-panel-value">
-                <StateDot state={entry.state} />
-                <span
-                  /* 波9 B1：机器串值（endpoint/version 形态键）等宽——判据见 machineValueKeyOf */
-                  style={machineValueKeyOf(entry.label) ? { fontFamily: 'var(--qh-mono)' } : undefined}
-                  {...copyableSpanProps(entry.value, entry.label, onCopy)}
-                >
-                  {entry.value}
+            {mono ? <code>{entry.displayValue}</code> : <span>{entry.displayValue}</span>}
+          </Typography.Text>
+        )}
+        {series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null}
+        {canCopy && onCopy ? (
+          <CopyButton
+            className="infra-panel-kv-copy"
+            label={`复制${entry.label}`}
+            size="small"
+            stopPropagation
+            onCopy={() => onCopy(entry.displayValue, entry.label)}
+          />
+        ) : null}
+      </span>
+    );
+  };
+
+  return (
+    <div className="infra-panel-kv">
+      {kpiEntries.length > 0 ? (
+        <div className="infra-panel-kpi-strip" role="region" aria-label={`${section.title}关键指标`}>
+          {kpiEntries.map((entry) => {
+            const kpiTone = entry.state === 'ERROR'
+              ? 'is-err'
+              : entry.state === 'WARN'
+                ? 'is-warn'
+                : (entry.label.includes('堆积') && entry.displayValue === '0')
+                  || entry.displayValue === '正常'
+                  || entry.displayValue === '健康'
+                  ? 'is-ok'
+                  : '';
+            return (
+              <div key={entry.label} className={`infra-panel-kpi-item${kpiTone ? ` ${kpiTone}` : ''}`}>
+                <span className="infra-panel-kpi-label">
+                  {entry.label}
+                  {entry.hint ? (
+                    <Tooltip title={entry.hint}>
+                      <QuestionCircleOutlined className="infra-panel-hint-icon" />
+                    </Tooltip>
+                  ) : null}
                 </span>
-              </Typography.Text>
-              {series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null}
-            </span>
-          </Descriptions.Item>
-        );
-      })}
-    </Descriptions>
+                <div className="infra-panel-kpi-value">
+                  {renderKvValue(entry, { allowCopy: false, strong: true })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {horizontalBands.length > 0 ? (
+        <div className="infra-hkv-bands">
+          {horizontalBands.map((band, bandIdx) => {
+            const singleRow: Record<string, KvEntryRow> = {};
+            const cols: ConsoleTableColumn<Record<string, KvEntryRow>>[] = band.map((entry, colIdx) => {
+              const colKey = `f_${bandIdx}_${colIdx}`;
+              singleRow[colKey] = entry;
+              const colLabel = localizeKvLabel(entry.label);
+              return {
+                key: colKey,
+                title: (
+                  <span className="infra-panel-kv-attr-label">
+                    {colLabel}
+                    {entry.hint ? (
+                      <Tooltip title={entry.hint}>
+                        <QuestionCircleOutlined className="infra-panel-hint-icon" />
+                      </Tooltip>
+                    ) : null}
+                  </span>
+                ),
+                width: 'auto',
+                resizable: false,
+                ellipsis: false,
+                render: () => (
+                  <span className="cell-wrap">
+                    {renderKvValue({
+                      ...entry,
+                      label: colLabel,
+                      displayValue: localizeKvEnumValue(entry.displayValue),
+                    }, { allowCopy: true })}
+                  </span>
+                ),
+              };
+            });
+            return (
+              <ConsoleTable<Record<string, KvEntryRow>>
+                key={`${section.key}-band-${bandIdx}`}
+                tableId={`panel|kv|${section.key}|b${bandIdx}`}
+                density="compact"
+                tableLayout="auto"
+                search={false}
+                pagination={false}
+                rowKey={() => `${section.key}-row-${bandIdx}`}
+                data={[singleRow]}
+                columns={cols}
+              />
+            );
+          })}
+        </div>
+      ) : null}
       {split && split.dataBytes + split.indexBytes > 0 ? <StorageSplitBar split={split} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -758,6 +914,9 @@ const SPARKLINE_HEIGHT = 18;
 const SPARKLINE_PAD = 2;
 
 function TrendSparkline({ values, label }: { values: number[]; label: string }) {
+  if (!shouldRenderSparkline(values)) {
+    return null;
+  }
   const points = sparklinePoints(values, SPARKLINE_WIDTH, SPARKLINE_HEIGHT, SPARKLINE_PAD);
   if (points.length === 0) {
     return null;
@@ -815,28 +974,14 @@ function ChildTable({
   panelKind,
   onCopy,
   onNavigate,
-  colWidths,
-  setColumnWidths,
-  resetPanelColumnWidth,
 }: {
   section: InfrastructureResourcePanelSectionVO;
   panelKind: string;
   onCopy?: (value: string, label: string) => void;
   onNavigate?: (resourceName: string, resourceType: string) => void;
-  colWidths?: Record<string, number>;
-  setColumnWidths?: (next: Record<string, number>) => void;
-  resetPanelColumnWidth?: (widthKey: string) => void;
 }) {
   const columns = section.columns || [];
   const rows = section.rows || [];
-  /*
-   * 2026-12-02 单源：检索/过滤交 useLocalTableFilter（与实时卡子表同一钩子）。
-   * 表结构动辄几十上百行（prd 里有 60+ 字段的表），找一个字段此前只能肉眼翻；
-   * **行数 ≥ 20 时**才给检索框（小表多一个输入框只是噪音），按「任意单元格子串命中」，
-   * 大小写不敏感。本表不翻页（抽屉里滚到底即可），故 pageSize 取全部。
-   */
-  const filter = useLocalTableFilter(rows, (row) => row.join(' '), Math.max(1, rows.length));
-  const { needle, setNeedle, visibleRows } = filter;
   if (columns.length === 0 || rows.length === 0) {
     // 空态只经共享 EmptyState（compact 档，抽屉 Tab 等嵌套位）——不直引 antd Empty。
     return <EmptyState compact description="暂无数据" />;
@@ -846,7 +991,7 @@ function ChildTable({
    * 排序三态 / caret / 文案 / aria 全部由 ConsoleTable 统一提供。
    */
   const columnSortKind = (columnIndex: number): SortKind => {
-    const values = visibleRows
+    const values = rows
       .map((row) => row[columnIndex] ?? '')
       .filter((value) => value !== '' && value !== '—');
     return values.length > 0 && values.every((value) => barValueOf(value) !== null) ? 'number' : 'text';
@@ -857,7 +1002,7 @@ function ChildTable({
       return;
     }
     let max = 0;
-    visibleRows.forEach((row) => {
+    rows.forEach((row) => {
       const value = barValueOf(row[columnIndex]);
       if (value !== null && value > max) {
         max = value;
@@ -867,65 +1012,52 @@ function ChildTable({
       barMaxByColumn.set(columnIndex, max);
     }
   });
-  const tableRows: PanelChildRow[] = visibleRows.map((row, rowIndex) => {
+  const tableRows: PanelChildRow[] = rows.map((row, rowIndex) => {
     const record: PanelChildRow = { key: String(rowIndex), cells: row };
     columns.forEach((_, columnIndex) => {
       record[`c${columnIndex}`] = row[columnIndex] ?? EMPTY_VALUE;
     });
     return record;
   });
-  const totalWidth = columns.reduce(
-    (sum, _title, index) => sum + (colWidths?.[panelWidthKey(panelKind, section.key, index)] ?? 120),
-    0,
-  );
   return (
-    <>
-      {rows.length >= TABLE_SEARCH_MIN_ROWS ? (
-        <InlineSearch
-          value={needle}
-          onChange={setNeedle}
-          ariaLabel="在字段表里检索"
-          placeholder={`在 ${rows.length} 行里搜字段 / 值（命中 ${visibleRows.length} 行）`}
-        />
-      ) : null}
-      <ConsoleTable<PanelChildRow>
-        tableId={`panel|${panelKind}|${section.key}`}
-        density="compact"
-        rowKey="key"
-        data={tableRows}
-        widths={colWidths}
-        onWidthsChange={setColumnWidths}
-        onWidthReset={resetPanelColumnWidth}
-        // 大表（字段表/订阅表）快速定位：Ctrl+F 命中行高亮，不过滤数据。
-        findTextOf={(row) => row.cells.join(' ')}
-        scroll={{ x: totalWidth }}
-        columns={columns.map((title, columnIndex): ConsoleTableColumn<PanelChildRow> => {
-          const widthKey = panelWidthKey(panelKind, section.key, columnIndex);
-          // 跳转语义位优先于复制（点击即查该资源，复制仍有 toast 链可用其余列）；
-          // 局部非可选量收窄，闭包内不含可空引用。
-          const navTarget = onNavigate ? PANEL_NAV_TARGETS[panelKind]?.[section.key] : undefined;
-          const navigable = !!(navTarget && onNavigate && navTarget.columnIndex === columnIndex);
-          const barMax = barMaxByColumn.get(columnIndex);
-          return {
-            key: `c${columnIndex}`,
-            widthKey,
-            dataIndex: `c${columnIndex}`,
-            title,
-            // 首列（标识列：消费组 / Topic / 字段名）给足宽并允许在 [._-] 处软断行——
-            // 截图实报：订阅 Group 表 5 行都显示 onshore-broker-quotat…，无法区分。
-            width: columnIndex === 0 ? 200 : 120,
-            ellipsis: columnIndex !== 0,
-            className: 'infra-panel-cell',
-            sortKind: columnSortKind(columnIndex),
-            sortValue: (row) => String(row[`c${columnIndex}`] ?? ''),
-            onCell: (record) => copyableSpanProps(
-              record[`c${columnIndex}`] as string | undefined, `${title}`, onCopy),
-            render: (value) => {
-              const text = String(value ?? '');
-              if (navigable && navTarget && onNavigate) {
-                const go = onNavigate;
-                const target = navTarget;
-                return (
+    <ConsoleTable<PanelChildRow>
+      tableId={`panel|${panelKind}|${section.key}`}
+      storageKey={PANEL_COL_WIDTHS_STORAGE_KEY}
+      density="compact"
+      search="auto"
+      pagination={{ pageSize: 20 }}
+      rowKey="key"
+      data={tableRows}
+      findTextOf={(row) => row.cells.join(' ')}
+      onRowCopy={onCopy
+        ? (row) => onCopy(columns.map((title, i) => `${title}: ${row.cells[i] ?? EMPTY_VALUE}`).join('\t'), section.title)
+        : undefined}
+      scroll={{ x: 'max-content' }}
+      columns={columns.map((title, columnIndex): ConsoleTableColumn<PanelChildRow> => {
+        const widthKey = panelWidthKey(panelKind, section.key, columnIndex);
+        // 跳转语义位优先于复制（点击即查该资源，复制仍经 CopyButton 与其余列可用）；
+        const navTarget = onNavigate ? PANEL_NAV_TARGETS[panelKind]?.[section.key] : undefined;
+        const navigable = !!(navTarget && onNavigate && navTarget.columnIndex === columnIndex);
+        const barMax = barMaxByColumn.get(columnIndex);
+        return {
+          key: `c${columnIndex}`,
+          widthKey,
+          dataIndex: `c${columnIndex}`,
+          title,
+          // 首列（标识列：消费组 / Topic / 字段名）给足宽并允许在 [._-] 处软断行
+          width: columnIndex === 0 ? 200 : 120,
+          ellipsis: columnIndex !== 0,
+          className: 'infra-panel-cell',
+          sortKind: columnSortKind(columnIndex),
+          sortValue: (row) => String(row[`c${columnIndex}`] ?? ''),
+          render: (value) => {
+            const text = normalizeKvDisplayValue(title, value);
+            const canCopy = Boolean(onCopy && isCopyableValue(text));
+            if (navigable && navTarget && onNavigate) {
+              const go = onNavigate;
+              const target = navTarget;
+              return (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <span
                     className="infra-panel-navigable"
                     title={`点击查看该${target.label}`}
@@ -933,56 +1065,77 @@ function ChildTable({
                   >
                     {text}
                   </span>
-                );
-              }
-              if (barMax) {
-                const numeric = barValueOf(text);
-                // 条最小 2% 保底可见（长尾小值仍有存在感），0/非数值不画
-                const ratio = numeric !== null && numeric > 0
-                  ? Math.max(0.02, numeric / barMax) : 0;
-                return (
-                  <span className="infra-panel-bar-cell">
-                    {ratio > 0 ? (
-                      <span
-                        className="infra-panel-bar"
-                        style={{ width: `${Math.round(ratio * 100)}%` }}
-                      />
-                    ) : null}
-                    <span className="infra-panel-bar-value">{text}</span>
-                  </span>
-                );
-              }
-              /*
-               * 2026-11-18：单元格语义色调。结构表里「主键 / 数字量值 / 占位符」此前全部同权，
-               * 而这是信息最密集的位置——层次靠字重、次级色与等宽数字拉开，不加边框不加底色块。
-               * 判据在纯函数 `panelCellTone` 里（值形态优先、列名只用于主键补充），有单测覆盖。
-               */
-              const tone = panelCellTone(title, text);
-              const toneStyle = panelCellStyle(tone);
-              const toneProps = {
-                strong: toneStyle.strong,
-                type: toneStyle.secondary ? ('secondary' as const) : undefined,
-                style: {
-                  ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
-                  ...(toneStyle.color ? { color: toneStyle.color } : null),
-                },
-              };
-              // 首列标识列软断行：断点只落在 [._-]（SoftBreakText 插 <wbr>），
-              // 换行由引擎 .cell-wrap 兜底——长名不被省略号裁成同一前缀。
-              return columnIndex === 0 ? (
-                <span className="cell-wrap">
-                  <Typography.Text {...toneProps}>
-                    <SoftBreakText text={text} />
-                  </Typography.Text>
+                  {canCopy && onCopy ? (
+                    <CopyButton
+                      label={`复制${title}`}
+                      size="small"
+                      stopPropagation
+                      onCopy={() => onCopy(text, title)}
+                    />
+                  ) : null}
                 </span>
-              ) : (
-                <Typography.Text {...toneProps}>{text}</Typography.Text>
               );
-            },
-          };
-        })}
-      />
-    </>
+            }
+            if (barMax) {
+              const numeric = barValueOf(text);
+              // 条最小 2% 保底可见（长尾小值仍有存在感），0/非数值不画
+              const ratio = numeric !== null && numeric > 0
+                ? Math.max(0.02, numeric / barMax) : 0;
+              return (
+                <span
+                  className={canCopy ? 'infra-panel-bar-cell infra-panel-copyable' : 'infra-panel-bar-cell'}
+                  title={canCopy ? `点击复制：${title}` : undefined}
+                  onClick={canCopy && onCopy ? () => onCopy(text, title) : undefined}
+                >
+                  {ratio > 0 ? (
+                    <span
+                      className="infra-panel-bar"
+                      style={{ width: `${Math.round(ratio * 100)}%` }}
+                    />
+                  ) : null}
+                  <span className="infra-panel-bar-value">{text}</span>
+                </span>
+              );
+            }
+            const tone = panelCellTone(title, text);
+            const toneStyle = panelCellStyle(tone);
+            const toneProps = {
+              strong: toneStyle.strong,
+              type: toneStyle.secondary ? ('secondary' as const) : undefined,
+              style: {
+                ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
+                ...(toneStyle.color ? { color: toneStyle.color } : null),
+              },
+            };
+            // 首列标识列软断行 + 显式 CopyButton；其余列保持点击复制
+            return columnIndex === 0 ? (
+              <span className="cell-wrap" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Typography.Text {...toneProps}>
+                  <SoftBreakText text={text} />
+                </Typography.Text>
+                {canCopy && onCopy ? (
+                  <CopyButton
+                    label={`复制${title}`}
+                    size="small"
+                    stopPropagation
+                    onCopy={() => onCopy(text, title)}
+                  />
+                ) : null}
+              </span>
+            ) : (
+              <Typography.Text
+                {...toneProps}
+                className={canCopy ? 'infra-panel-copyable' : undefined}
+                title={canCopy ? `点击复制：${title}` : undefined}
+                onClick={canCopy && onCopy ? () => onCopy(text, title) : undefined}
+              >
+                {text}
+              </Typography.Text>
+            );
+          },
+        };
+      })}
+    />
   );
 }
 

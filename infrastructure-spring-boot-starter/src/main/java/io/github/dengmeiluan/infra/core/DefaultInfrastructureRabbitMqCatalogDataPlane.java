@@ -35,7 +35,8 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
 
     private static final String QUEUES_PATH = "/api/queues";
     private static final String EXCHANGES_PATH = "/api/exchanges";
-    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private static final String QUEUE_LIST_COLUMNS_QUERY = "?columns=name,vhost";
+    private static final int MAX_RESPONSE_BYTES = 512 * 1024;
     private static final int MAX_ITEMS = 2000;
     private static final int MAX_ITEM_LENGTH = 256;
     private static final Pattern HOST = Pattern.compile(
@@ -64,7 +65,7 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             char[] password,
             int timeoutSeconds) {
         return request(managementBaseUri, virtualHost, username, password,
-                timeoutSeconds, QUEUES_PATH);
+                timeoutSeconds, QUEUES_PATH, QUEUE_LIST_COLUMNS_QUERY);
     }
 
     @Override
@@ -75,7 +76,7 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             char[] password,
             int timeoutSeconds) {
         return request(managementBaseUri, virtualHost, username, password,
-                timeoutSeconds, EXCHANGES_PATH);
+                timeoutSeconds, EXCHANGES_PATH, null);
     }
 
     /** 2026-11-21 波8 R166 B4：队列详情白名单键（面板口径收窄，不透传整份 JSON）。 */
@@ -92,15 +93,27 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             char[] password,
             int timeoutSeconds,
             String queueName) {
+        return getQueueDetailSnapshot(managementBaseUri, virtualHost, username,
+                password, timeoutSeconds, queueName).getDetail();
+    }
+
+    @Override
+    public QueueDetailSnapshot getQueueDetailSnapshot(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
         String body = detailRequest(managementBaseUri, virtualHost, username,
                 password, timeoutSeconds, QUEUES_PATH, queueName);
         if (body == null) {
-            return null;
+            return new QueueDetailSnapshot(null, Collections.emptyList());
         }
         try {
             JsonNode root = objectMapper.readTree(body);
             if (root == null || !root.isObject()) {
-                return null;
+                return new QueueDetailSnapshot(null, Collections.emptyList());
             }
             Map<String, String> row = new LinkedHashMap<String, String>();
             for (String field : QUEUE_DETAIL_FIELDS) {
@@ -115,13 +128,109 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
                 } else if (value.isTextual() && !value.textValue().isEmpty()) {
                     row.put(field, value.textValue());
                 } else if (value.isObject() && value.size() > 0) {
-                    // arguments 是对象：k=v 平铺进单值（面板 KV 一列一格的口径）
                     row.put(field, flattenArguments(value));
                 }
             }
-            return row.isEmpty() ? null : Collections.unmodifiableMap(row);
+            List<Map<String, String>> consumers = parseConsumerDetails(root.get("consumer_details"));
+            return new QueueDetailSnapshot(
+                    row.isEmpty() ? null : Collections.unmodifiableMap(row),
+                    consumers);
         } catch (java.io.IOException exception) {
-            return null;
+            return new QueueDetailSnapshot(null, Collections.emptyList());
+        }
+    }
+
+    private static List<Map<String, String>> parseConsumerDetails(JsonNode consumerDetails) {
+        if (consumerDetails == null || !consumerDetails.isArray() || consumerDetails.size() == 0) {
+            return Collections.emptyList();
+        }
+        List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+        int limit = Math.min(consumerDetails.size(), 100);
+        for (int i = 0; i < limit; i++) {
+            JsonNode item = consumerDetails.get(i);
+            if (item == null || !item.isObject()) {
+                continue;
+            }
+            Map<String, String> row = new LinkedHashMap<String, String>();
+            JsonNode channel = item.get("channel_details");
+            if (channel != null && channel.isObject()) {
+                putText(row, channel, "peer_host");
+                JsonNode port = channel.get("peer_port");
+                if (port != null && port.isNumber()) {
+                    row.put("peer_port", String.valueOf(port.asInt()));
+                }
+                putText(row, channel, "name");
+            }
+            putText(row, item, "consumer_tag");
+            JsonNode prefetch = item.get("prefetch_count");
+            if (prefetch != null && prefetch.isNumber()) {
+                row.put("prefetch_count", String.valueOf(prefetch.asInt()));
+            }
+            JsonNode ack = item.get("ack_required");
+            if (ack != null && ack.isBoolean()) {
+                row.put("ack_required", String.valueOf(ack.asBoolean()));
+            }
+            JsonNode active = item.get("active");
+            if (active != null && active.isBoolean()) {
+                row.put("active", String.valueOf(active.asBoolean()));
+            }
+            if (!row.isEmpty()) {
+                rows.add(Collections.unmodifiableMap(row));
+            }
+        }
+        return rows.isEmpty() ? Collections.emptyList() : Collections.unmodifiableList(rows);
+    }
+
+    @Override
+    public List<Map<String, String>> listQueueBindings(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
+        if (!safeItem(queueName)) {
+            return Collections.emptyList();
+        }
+        URI base = validateBaseUri(managementBaseUri);
+        if (base == null || username == null || username.trim().isEmpty()
+                || password == null || password.length == 0) {
+            return Collections.emptyList();
+        }
+        URI vhostUri = appendVhost(base, QUEUES_PATH, virtualHost);
+        if (vhostUri == null) {
+            return Collections.emptyList();
+        }
+        URI target = append(vhostUri, "/" + encodePathSegment(queueName) + "/bindings");
+        String body = executeForBody(target, username, password, timeoutSeconds);
+        if (body == null) {
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isArray() || root.size() > MAX_ITEMS) {
+                return Collections.emptyList();
+            }
+            List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+            for (JsonNode item : root) {
+                if (item == null || !item.isObject()) {
+                    continue;
+                }
+                Map<String, String> row = new LinkedHashMap<String, String>();
+                JsonNode source = item.get("source");
+                if (source != null && source.isTextual()) {
+                    row.put("source", source.textValue().isEmpty() ? "(AMQP default)" : source.textValue());
+                }
+                putText(row, item, "routing_key");
+                putText(row, item, "properties_key");
+                putText(row, item, "vhost");
+                if (!row.isEmpty()) {
+                    rows.add(Collections.unmodifiableMap(row));
+                }
+            }
+            return Collections.unmodifiableList(rows);
+        } catch (java.io.IOException exception) {
+            return Collections.emptyList();
         }
     }
 
@@ -177,7 +286,7 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             return null;
         }
         URI target = append(base, "/api/overview");
-        String body = executeForBody(target, username, password);
+        String body = executeForBody(target, username, password, timeoutSeconds);
         if (body == null) {
             return null;
         }
@@ -285,7 +394,7 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             return null;
         }
         URI target = append(vhostUri, "/" + encodePathSegment(name));
-        return executeForBody(target, username, password);
+        return executeForBody(target, username, password, timeoutSeconds);
     }
 
     /** 绑定请求（{@code GET /api/exchanges/{vhost}/{name}/bindings/source}）。 */
@@ -302,13 +411,17 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
         }
         URI target = append(appendVhost(base, EXCHANGES_PATH, virtualHost),
                 "/" + encodePathSegment(exchangeName) + "/bindings/source");
-        return executeForBody(target, username, password);
+        return executeForBody(target, username, password, timeoutSeconds);
     }
 
     /** 共享请求执行（basic auth + 体积上限 + UTF-8 读限），任何失败 null。 */
-    private String executeForBody(URI target, String username, char[] password) {
+    private String executeForBody(URI target, String username, char[] password, int timeoutSeconds) {
         if (target == null) {
             return null;
+        }
+        Integer previousTimeout = NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.get();
+        if (timeoutSeconds > 0) {
+            NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.set(Integer.valueOf(timeoutSeconds * 1000));
         }
         try {
             return restTemplate.execute(target, HttpMethod.GET,
@@ -330,6 +443,12 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
                     });
         } catch (RuntimeException exception) {
             return null;
+        } finally {
+            if (previousTimeout == null) {
+                NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.remove();
+            } else {
+                NoRedirectRequestFactory.TIMEOUT_OVERRIDE_MS.set(previousTimeout);
+            }
         }
     }
 
@@ -339,42 +458,25 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             String username,
             char[] password,
             int timeoutSeconds,
-            String path) {
+            String path,
+            String querySuffix) {
         URI base = validateBaseUri(managementBaseUri);
         if (base == null || username == null || username.trim().isEmpty()
                 || password == null || password.length == 0) {
             return Collections.emptyList();
         }
         URI requestUri = appendVhost(base, path, virtualHost);
+        if (requestUri != null && querySuffix != null && !querySuffix.isEmpty()) {
+            requestUri = append(requestUri, querySuffix);
+        }
         if (requestUri == null) {
             return Collections.emptyList();
         }
-        try {
-            String body = restTemplate.execute(requestUri, HttpMethod.GET,
-                    request -> {
-                        request.getHeaders().setBasicAuth(
-                                username, new String(password), StandardCharsets.UTF_8);
-                        request.getHeaders().setAccept(
-                                Collections.singletonList(
-                                        org.springframework.http.MediaType.APPLICATION_JSON));
-                    },
-                    response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
-                            return null;
-                        }
-                        long contentLength = response.getHeaders().getContentLength();
-                        if (contentLength > MAX_RESPONSE_BYTES) {
-                            return null;
-                        }
-                        return readLimited(response.getBody());
-                    });
-            if (body == null) {
-                return Collections.emptyList();
-            }
-            return parse(body, virtualHost);
-        } catch (RuntimeException exception) {
+        String body = executeForBody(requestUri, username, password, timeoutSeconds);
+        if (body == null) {
             return Collections.emptyList();
         }
+        return parse(body, virtualHost);
     }
 
     private List<String> parse(String body, String virtualHost) {
@@ -518,11 +620,16 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
     }
 
     static final class NoRedirectRequestFactory extends SimpleClientHttpRequestFactory {
+        private static final int DEFAULT_TIMEOUT_MS = 3_000;
+        static final ThreadLocal<Integer> TIMEOUT_OVERRIDE_MS = new ThreadLocal<Integer>();
+        private final ThreadLocal<java.net.HttpURLConnection> currentConnection =
+                new ThreadLocal<java.net.HttpURLConnection>();
+
         NoRedirectRequestFactory() {
             // 3s connect/read cap keeps fail-closed fast against brokers that do not
             // actually expose the RabbitMQ management API (e.g. Tencent TDMQ).
-            setConnectTimeout(3_000);
-            setReadTimeout(3_000);
+            setConnectTimeout(DEFAULT_TIMEOUT_MS);
+            setReadTimeout(DEFAULT_TIMEOUT_MS);
         }
 
         @Override
@@ -530,6 +637,60 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
                 throws java.io.IOException {
             super.prepareConnection(connection, httpMethod);
             connection.setInstanceFollowRedirects(false);
+            Integer overrideMs = TIMEOUT_OVERRIDE_MS.get();
+            int preferred = overrideMs != null && overrideMs.intValue() > 0
+                    ? Math.min(overrideMs.intValue(), DEFAULT_TIMEOUT_MS * 2) : DEFAULT_TIMEOUT_MS;
+            int bounded = InfrastructureCancelContext.boundTimeoutMillis(preferred);
+            connection.setConnectTimeout(bounded);
+            connection.setReadTimeout(bounded);
+            currentConnection.set(connection);
+        }
+
+        @Override
+        public org.springframework.http.client.ClientHttpRequest createRequest(
+                URI uri, HttpMethod httpMethod) throws java.io.IOException {
+            InfrastructureCancelContext.checkCancelled();
+            currentConnection.remove();
+            final org.springframework.http.client.ClientHttpRequest delegate =
+                    super.createRequest(uri, httpMethod);
+            final java.net.HttpURLConnection conn = currentConnection.get();
+            currentConnection.remove();
+            return new org.springframework.http.client.ClientHttpRequest() {
+                @Override
+                public org.springframework.http.client.ClientHttpResponse execute()
+                        throws java.io.IOException {
+                    try (InfrastructureCancelContext.Scope ignored =
+                            InfrastructureCancelContext.registerHttpConnection(conn)) {
+                        InfrastructureCancelContext.checkCancelled();
+                        return delegate.execute();
+                    }
+                }
+
+                @Override
+                public java.io.OutputStream getBody() throws java.io.IOException {
+                    return delegate.getBody();
+                }
+
+                @Override
+                public HttpMethod getMethod() {
+                    return delegate.getMethod();
+                }
+
+                @Override
+                public String getMethodValue() {
+                    return delegate.getMethodValue();
+                }
+
+                @Override
+                public URI getURI() {
+                    return delegate.getURI();
+                }
+
+                @Override
+                public org.springframework.http.HttpHeaders getHeaders() {
+                    return delegate.getHeaders();
+                }
+            };
         }
     }
 }

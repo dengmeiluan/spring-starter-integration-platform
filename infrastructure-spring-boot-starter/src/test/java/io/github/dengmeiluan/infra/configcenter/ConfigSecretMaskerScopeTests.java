@@ -164,8 +164,11 @@ class ConfigSecretMaskerScopeTests {
         // meta：url 键本身就打（ENDPOINT_KEY），无需值检测
         String meta = ConfigSecretMasker.mask(body, McpCredentialScope.META);
         assertEquals(set("jdbc.url", "url"), maskedKeys(meta));
-        // full：现行为不变（只按键名打码，不做值检测——2026-11-17 起的既定取舍，REST 面共用）
-        assertEquals(body, ConfigSecretMasker.mask(body), "full 档零变化：值检测只属于受限档");
+        // 2026-12-07 安全收口：FULL 档同样执行 URL_EMBEDDED_SECRET 值检测，防止内嵌口令泄露
+        String full = ConfigSecretMasker.mask(body);
+        assertEquals(set("jdbc.url", "url"), maskedKeys(full), "full 档同样必须打码内嵌凭据的 URL");
+        assertFalse(full.contains("secret@mysql"), "full 档不得透出 user:pass@ 凭据段");
+        assertFalse(full.contains("inline-secret"), "full 档不得透出 ?password= 查询参数");
     }
 
     @Test
@@ -193,8 +196,10 @@ class ConfigSecretMaskerScopeTests {
         }
         // meta：url 键本身已按 ENDPOINT_KEY 打码，无需值检测
         assertEquals(set("redis.url"), maskedKeys(ConfigSecretMasker.mask(body, McpCredentialScope.META)));
-        // full：现行为不变（只按键名打码，不做值检测）
-        assertEquals(body, ConfigSecretMasker.mask(body), "full 档零变化：值检测只属于受限档");
+        // 2026-12-07 安全收口：FULL 档同样打码 redis://:password@host 内嵌密码
+        String fullMasked = ConfigSecretMasker.mask(body);
+        assertEquals(set("redis.url"), maskedKeys(fullMasked), "full 档必须打码空用户名内嵌密码 URL");
+        assertFalse(fullMasked.contains("secret123"), "full 档不得透出 Redis 内嵌密码");
         // 空用户名+空密码（scheme://@host，无凭据段）与普通 redis://host:6379 不算凭据，
         // 保留档不得误伤——多打这份就把 endpoint 档降级成 meta 档
         String noCredential = "bare.url=scheme://@host\n"

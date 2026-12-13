@@ -1,9 +1,9 @@
-import {Tooltip} from 'antd';
+import { Tooltip } from 'antd';
 import { isProductionEnvironment } from './connectionCapabilities';
 import { useAuthStore } from '../../store/auth';
 import { kpiSharePct } from './connectionsView.ts';
 import SemanticTag from '../../components/SemanticTag';
-import { ReadoutCell } from '../../components/ReadoutCell';
+import { ReadoutBand } from '../../components/ReadoutBand';
 
 /**
  * Plan2-E1 壳瘦身：KPI 卡片行（2.0.22 引入、2.0.28 口径如实化、2.0.38 瘦身），
@@ -85,31 +85,30 @@ export function ConnectionKpiRow(props: ConnectionKpiRowProps) {
    * onClick/pressed，说明原语本身支持可点，这里是不用）。
    */
   return (
-        <div className="connection-kpi-row" aria-label={scopeSummary ? '筛选范围连接概览' : '本页连接概览'}>
-          {kpiCards.map((card) => (
-            /* 2026-12-02 收编：卡片主体走 components/ReadoutCell（与配置/MCP 同一原语）。
-               此前这五张卡的 value/label/占比条/无障碍名在本文件手拼，另两页各有一份，
-               三者字号已漂移。外壳（行布局/scope 标签）仍属本页信息架构，保留。 */
-            <ReadoutCell
-              key={card.key}
-              value={card.value}
-              label={card.label}
-              tooltip={card.tooltip}
-              sharePct={card.sharePct}
-              className={`connection-kpi-card ${card.className ?? ''}`.trim()}
-            />
-          ))}
-          <div className="connection-kpi-scope">
-            <Tooltip title={overviewScope.hint} placement="bottom">
-              <SemanticTag
-                className={`connection-overview-scope${overviewScope.scoped ? ' is-scoped' : ''}`}
-                tone={overviewScope.scoped ? 'info' : 'neutral'}
-                title={overviewScope.hint}
-              >
-                {overviewScope.label}
-              </SemanticTag>
-            </Tooltip>
-          </div>
+    <ReadoutBand
+      className="connection-kpi-row"
+      ariaLabel={scopeSummary ? '筛选范围连接概览' : '本页连接概览'}
+      items={kpiCards.map((card) => ({
+        key: card.key,
+        value: card.value,
+        label: card.label,
+        tooltip: card.tooltip,
+        sharePct: card.sharePct,
+        className: `connection-kpi-card ${card.className ?? ''}`.trim(),
+      }))}
+      scope={(
+        <div className="connection-kpi-scope">
+          <Tooltip title={overviewScope.hint} placement="bottom">
+            <SemanticTag
+              className={`connection-overview-scope${overviewScope.scoped ? ' is-scoped' : ''}`}
+              tone={overviewScope.scoped ? 'info' : 'neutral'}
+              title={overviewScope.hint}
+            >
+              {overviewScope.label}
+            </SemanticTag>
+          </Tooltip>
         </div>
+      )}
+    />
   );
 }

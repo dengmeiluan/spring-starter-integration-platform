@@ -313,6 +313,17 @@ public class InfrastructureModuleProperties {
          * 大源不进入批次复用缓存，但扫描状态摘要（digest）仍会跳过无变化的落库。</p>
          */
         private int scanBatchReuseMaxResources = 2_000;
+        /**
+         * 2026-12-07：批次复用缓存**全部条目合计**最多资源数（默认 10000，0 = 不限制）。
+         *
+         * <p>生产证据（infra 宿主 Xmx1024m，12-03 → 12-07 反复 Java heap space OOM、
+         * 打死 Tomcat NIO Poller 后僵死 4 天）：full GC 后仍有 18,877 个
+         * {@code ScannedInfrastructureResource} 被复用缓存钉住（≈400MB）。单条上限
+         * {@code scanBatchReuseMaxResources} 管不住「很多条中等批次叠加」，且过期条目
+         * 此前只在同源再扫时才移除。超过本预算按缓存时间从旧到新淘汰；ES 扫描器的签名
+         * 复用缓存同样按本预算封顶。</p>
+         */
+        private int scanBatchReuseMaxTotalResources = 10_000;
         /** V4 内存快照行数上限：超出拒载（防逻辑组暴涨压堆）。
          *  2.0.0：memory-search-enabled 开关已移除——投影维护链无条件装配，
          *  本上限仅剩快照加载的堆保护语义（维护链 diff 与批量选择缓存仍在用快照）。 */

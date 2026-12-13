@@ -51,6 +51,8 @@ public class InfrastructureResourceScanCoordinator {
      * TTL 内直接复用上轮批次（跳过 scanner.scan + reconcile），全扫描器一处生效——
      * DB/ES 内部还有更细的签名跳过，但协调器层先拦截可再省一轮连接+探针。
      * 上限 256 源防膨胀（超出整体清空退回一轮全量）。
+     * 2026-12-07：改为「写入时主动清过期 + 条目数/资源总量双预算、按 cachedAt 从旧到新淘汰」，
+     * 见 {@link #batchReuseMaxTotalResources}。
      */
     private final ConcurrentHashMap<String, CachedScanBatch> batchReuseCache =
             new ConcurrentHashMap<>();
@@ -62,6 +64,25 @@ public class InfrastructureResourceScanCoordinator {
      */
     private final int batchReuseMaxResources;
     private static final int BATCH_REUSE_CACHE_MAX = 256;
+    /**
+     * 2026-12-07 生产 OOM 根因修复：批次复用缓存**跨条目**资源总数上限（0 = 不限制）。
+     *
+     * <p>证据（infra 宿主 Xmx1024m，12-03 → 12-07）：深扫期间反复 Java heap space OOM，
+     * OOM 打死 Tomcat NIO Poller → 服务僵死 4 天。full GC 后直方图仍有 18,877 个
+     * ScannedInfrastructureResource、1,144,408 个 LinkedHashMap$Entry、229 万 String/char[]
+     * （≈400MB 存活，每个资源 safeAttributes 平均 ~57 项 ≈20KB）。两处缺口：① 过期条目
+     * 只在「同一来源再次扫描」时惰性移除，轮转扫描（每轮 64 源 / 共 358 源）下一个来源
+     * 数小时才轮回一次，过期批次全程滞留；② 只有单条上限（2000）与条目上限（256），
+     * 没有总量预算（理论 256 × 2000 = 51.2 万资源）。现：每次写入先主动清过期、
+     * 扫描入口节流清过期；超总量按 cachedAt 从旧到新淘汰（不再整体 clear）。</p>
+     */
+    private final int batchReuseMaxTotalResources;
+    /** 写入 + 淘汰串行化（每次扫描最多一次写入，锁竞争可忽略）；读路径不加锁。 */
+    private final Object batchReuseCacheLock = new Object();
+    /** 2026-12-07：扫描入口节流清过期的上次执行时刻（epoch 秒），间隔见下。 */
+    private final java.util.concurrent.atomic.AtomicLong lastBatchReuseSweepEpochSecond =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final long BATCH_REUSE_SWEEP_INTERVAL_SECONDS = 60L;
     /**
      * 2026-11-25：reconcile 写库全局闸门（读可并行、写有上限）。扫描器执行在协调器池里，
      * 但 reconcile 在**调用线程**——调度派发 4 路 + 周期陈旧刷新 1 路可同时写，实测把宿主 PG
@@ -97,7 +118,10 @@ public class InfrastructureResourceScanCoordinator {
                 reconcileConcurrency(properties),
                 properties.getResourceCatalog() == null
                         ? 2_000
-                        : properties.getResourceCatalog().getScanBatchReuseMaxResources());
+                        : properties.getResourceCatalog().getScanBatchReuseMaxResources(),
+                properties.getResourceCatalog() == null
+                        ? 10_000
+                        : properties.getResourceCatalog().getScanBatchReuseMaxTotalResources());
     }
 
     /** 历史 8 参构造（测试/宿主直建）：reconcile 闸门取默认 2。 */
@@ -139,6 +163,24 @@ public class InfrastructureResourceScanCoordinator {
             long batchReuseTtlSeconds,
             int reconcileConcurrency,
             int batchReuseMaxResources) {
+        // 历史 10 参构造（测试/宿主直建）：总量预算不限制，行为与 2026-12-07 之前一致。
+        this(scannerRegistry, catalogService, executor, clock, timeoutMillis, runtime,
+                resourceCountMaintainer, batchReuseTtlSeconds, reconcileConcurrency,
+                batchReuseMaxResources, 0);
+    }
+
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer,
+            long batchReuseTtlSeconds,
+            int reconcileConcurrency,
+            int batchReuseMaxResources,
+            int batchReuseMaxTotalResources) {
         if (scannerRegistry == null || catalogService == null || executor == null || clock == null) {
             throw new IllegalArgumentException("Infrastructure scan dependencies are required");
         }
@@ -154,6 +196,7 @@ public class InfrastructureResourceScanCoordinator {
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = batchReuseTtlSeconds;
         this.batchReuseMaxResources = Math.max(0, batchReuseMaxResources);
+        this.batchReuseMaxTotalResources = Math.max(0, batchReuseMaxTotalResources);
         this.reconcilePermits = new java.util.concurrent.Semaphore(
                 Math.max(1, reconcileConcurrency));
     }
@@ -202,6 +245,7 @@ public class InfrastructureResourceScanCoordinator {
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = 0;
         this.batchReuseMaxResources = 0;
+        this.batchReuseMaxTotalResources = 0;
         this.reconcilePermits = new java.util.concurrent.Semaphore(2);
     }
 
@@ -287,6 +331,9 @@ public class InfrastructureResourceScanCoordinator {
             Set<InfrastructureResourceType> requestedResourceTypes,
             Consumer<InfrastructureScanProgress> progressObserver) {
         Instant attemptedAt = clock.instant();
+        // 2026-12-07：扫描入口节流（≤1 次/60s）主动清过期复用批次——不依赖同源再扫，
+        // 轮转到别的来源时也会把早已过期的大批次放掉。
+        sweepExpiredBatchReuseThrottled();
         Consumer<InfrastructureScanProgress> observer = progressObserver == null
                 ? ignored -> { } : progressObserver;
         InfrastructureCatalogErrorCode inputError = validateSource(source);
@@ -413,17 +460,87 @@ public class InfrastructureResourceScanCoordinator {
         if (batch.getStatus() != InfrastructureScanStatus.SUCCESS) {
             return;
         }
+        String key = reuseKey(source);
+        int resourceCount = batch.getResources().size();
         if (batchReuseMaxResources > 0
-                && batch.getResources().size() > batchReuseMaxResources) {
+                && resourceCount > batchReuseMaxResources) {
             log.info("[SCAN-REUSE] skip cache for large batch sourceKey={} resources={} limit={}",
-                    source.getSourceKey(), batch.getResources().size(), batchReuseMaxResources);
+                    source.getSourceKey(), resourceCount, batchReuseMaxResources);
+            // 2026-12-07：本轮新批次已取代旧条目（手动刷新穿透时旧条目可能仍在），
+            // 不缓存新批次就同时放掉旧的——既释放堆，也避免下一轮复用到更旧的数据。
+            batchReuseCache.remove(key);
             return;
         }
-        if (batchReuseCache.size() >= BATCH_REUSE_CACHE_MAX) {
-            batchReuseCache.clear();
+        if (batchReuseMaxTotalResources > 0 && resourceCount > batchReuseMaxTotalResources) {
+            log.info("[SCAN-REUSE] skip cache: batch exceeds total budget sourceKey={} "
+                            + "resources={} totalBudget={}",
+                    source.getSourceKey(), resourceCount, batchReuseMaxTotalResources);
+            batchReuseCache.remove(key);
+            return;
         }
-        batchReuseCache.put(reuseKey(source),
-                new CachedScanBatch(batch, clock.instant()));
+        synchronized (batchReuseCacheLock) {
+            // 2026-12-07：写入前主动清过期（原实现只在同 key 读时惰性移除，过期批次长期滞留）。
+            int expired = purgeExpiredBatchReuse();
+            batchReuseCache.put(key, new CachedScanBatch(batch, clock.instant()));
+            // 条目数（256）与资源总量双预算：超出按 cachedAt 从旧到新淘汰，
+            // 取代原「满 256 整体 clear」（clear 会让所有源同时退回全量扫描，形成扫描波）。
+            int evicted = InfrastructureScanCacheBudget.evictOldestOverBudget(
+                    batchReuseCache,
+                    cached -> cached.cachedAt,
+                    cached -> cached.batch.getResources().size(),
+                    BATCH_REUSE_CACHE_MAX,
+                    batchReuseMaxTotalResources,
+                    key);
+            if (expired > 0 || evicted > 0) {
+                log.info("[SCAN-REUSE] cache trimmed expired={} evicted={} entries={} "
+                                + "cachedResources={} totalBudget={}",
+                        expired, evicted, batchReuseCache.size(),
+                        batchReuseCachedResourceCount(), batchReuseMaxTotalResources);
+            }
+        }
+    }
+
+    /** 2026-12-07：移除所有已过 TTL 的复用批次，返回移除条数。 */
+    private int purgeExpiredBatchReuse() {
+        if (batchReuseTtlSeconds <= 0 || batchReuseCache.isEmpty()) {
+            return 0;
+        }
+        return InfrastructureScanCacheBudget.purgeExpired(
+                batchReuseCache, cached -> !withinReuseTtl(cached));
+    }
+
+    /** 2026-12-07：节流版清过期（扫描入口调用，≤1 次/60s，O(条目数≤256)）。 */
+    private void sweepExpiredBatchReuseThrottled() {
+        if (batchReuseTtlSeconds <= 0 || batchReuseCache.isEmpty()) {
+            return;
+        }
+        long now = clock.instant().getEpochSecond();
+        long last = lastBatchReuseSweepEpochSecond.get();
+        if (now - last < BATCH_REUSE_SWEEP_INTERVAL_SECONDS
+                || !lastBatchReuseSweepEpochSecond.compareAndSet(last, now)) {
+            return;
+        }
+        int expired = purgeExpiredBatchReuse();
+        if (expired > 0) {
+            log.info("[SCAN-REUSE] expired entries swept count={} entries={} cachedResources={}",
+                    expired, batchReuseCache.size(), batchReuseCachedResourceCount());
+        }
+    }
+
+    /** 复用缓存当前条目数（测试/诊断可见）。 */
+    int batchReuseCacheSize() {
+        return batchReuseCache.size();
+    }
+
+    /** 复用缓存当前持有的资源总数（测试/诊断可见）。 */
+    long batchReuseCachedResourceCount() {
+        return InfrastructureScanCacheBudget.totalWeight(
+                batchReuseCache, cached -> cached.batch.getResources().size());
+    }
+
+    /** 该来源当前是否有复用批次（不判 TTL，测试可见）。 */
+    boolean hasBatchReuseEntry(InfrastructureSource source) {
+        return batchReuseCache.containsKey(reuseKey(source));
     }
 
     /** 统一批次复用缓存条目：仅最近一次 SUCCESS 批次（全扫描器统一生效）。 */

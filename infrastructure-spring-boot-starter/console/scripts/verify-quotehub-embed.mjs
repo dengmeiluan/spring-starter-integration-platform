@@ -203,7 +203,7 @@ record('宿主 606↔720 往返无跳动/滚动残留', mid.scrollY === 0 && bac
 const EMBED_ROUTES = [
   { route: 'connections', ready: `d.querySelectorAll('.connection-table-region tbody tr.ant-table-row').length > 0`, first: `.connection-table-region tbody tr.ant-table-row` },
   { route: 'resource-locator', ready: `d.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0`, first: `.infra-resource-table tbody tr.ant-table-row` },
-  { route: 'platform-links', ready: `d.querySelectorAll('.platform-link-card').length > 0`, first: `.platform-link-card` },
+  { route: 'platform-links', ready: `d.querySelectorAll('.platform-link-row').length > 0`, first: `.platform-link-row` },
   { route: 'sources', ready: `d.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0`, first: `.sources-row-ident, .sources-rule-list li, .sources-spi` },
   { route: 'config-center', ready: `d.querySelectorAll('.config-center-data-row, .config-center-row-wrap').length > 0`, first: `.config-center-data-row, .config-center-row-wrap` },
   { route: 'mcp', ready: `d.querySelectorAll('.mcp-kpi-row, .mcp-card, .mcp-stage-body').length > 0`, first: `.mcp-kpi-row, .mcp-card, .mcp-stage-body` },

@@ -3,6 +3,219 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+
+## [2.0.446.RELEASE] - 2026-12-08
+### 生产环境可写隔离精准收口、DBX 导出口径 1 与办公网 `/mcp` 同页体验对齐
+
+- **连接中心与批量导出精准收窄至仅生产环境可写隔离（未知/空环境 Fail-Closed）**：
+  - `InfrastructureSecretAccessPolicy` 新增 4 参权威方法 `capabilitiesFor(resolved, proof, environment, now)`（1 参/3 参重载维持 `environment = null` fail-closed），`InfrastructureConnectionCapabilityClassifier`、`InfrastructureConnectionServiceImpl`、`InfrastructureExportPolicy` 与 `InfrastructureBatchExportService` 统一对齐 `EnvironmentDomains.isTestEnvironment(env)`：
+    - **生产域（`prod`/`prd`/`intl-prd`/`spider` 及未标注环境）**：保持 `2.0.445` 全部红线——所有可写连接、单账号无只读语义产品及实证可写 `PROVEN_READ_WRITE` 账号对自然人（含超级管理员）永不暴露（直调 `/secret/reveal` / `/copy` 返回 `HTTP 403 WRITABLE_SECRET_UI_FORBIDDEN` + `Cache-Control: no-store` + `HIGH` 级 HMAC 审计），仅明确生产只读账号保留按需审计揭示；
+    - **非生产测试域（`dev`/`qa`/`uat`）**：恢复研发正常查看、复制与批量导出测试连接能力（`TEST_READ_WRITE` / `TEST_READ_ONLY`），解除对测试 Redis/MQ/ES/写库的误拦截。
+- **服务配置中心恢复默认仅生产脱敏（`maskAllSecrets = false`）**：
+  - `InfrastructureConfigCenterProperties.maskAllSecrets` 默认回调为 `false`（`maskProductionSecrets = true` 保持默认生效并完整保留 `ConfigSecretMasker` 对 YAML 块标量/PEM/JSON 转义与 `.properties` 续行的脱敏加固）；`qa`/`uat` 恢复原文可见与正常编辑/回滚/删除；当宿主显式开启 `maskAllSecrets = true` 时，`MASKED_CONFIG_WRITE_FORBIDDEN` 写保护护栏继续生效。
+- **DBX 导出口径 1 与控制台交互文案对齐**：
+  - `InfrastructureConnectionController.dbxConfig` 仅对含生产范围（`scope=all` / 默认）执行精确生产机 IP 白名单拦截（`HTTP 403 DBX_EXPORT_IP_DENIED` + HMAC 审计），`scope=non-production` 放开给办公网有权限研发导出测试连接；`/dbx-config/authorize`、`/token`、`/partners`、MCP 生产导出及 `/internal/sync/**` 继续严格锁死生产服务器 IP 白名单与抗 XFF 伪造校验。
+  - 控制台 `ConnectionsPage` / `ConnectionListControls` 仅在非生产机 IP 下禁用「含生产 DBX 导出」并保留「仅测试环境 DBX 导出」可用；`ConfigCenterPage` 按真实命名空间脱敏态展示「生产密钥脱敏」；`McpAccessPage` 态势条准确反映办公网同页体验与生产机边界（零裸 IP/CIDR 泄露）。
+
+## [2.0.445.RELEASE] - 2026-12-08
+### 可写连接凭据隔离（含超管）、全环境配置脱敏、抗 XFF 伪造双生产机精确 IP 白名单与审计/UX 深度加固
+
+- **统一抗 XFF 伪造来源 IP 解析与规范化 CIDR 匹配 (`IpAllowlistMatcher` / `TrustedClientIpResolver`)**：
+  - 纯字面量 IPv4/IPv6/CIDR 位掩码匹配（零 DNS 阻塞、fail-closed 空集全拒、IPv4-mapped `::ffff:x.x.x.x` 与未压缩 IPv6 回环 `0:0:0:0:0:0:0:1` ≡ `::1` 等价规范化）。
+  - 根治 4 处旧 `X-Forwarded-For` 首跳伪造漏洞：非可信直连对端 100% 忽略代理头；仅可信反代下从右向左取第一非可信跳，畸形末跳 fail-closed；精准识破直连带头或左侧注入回环/白名单特权 IP 企图（正常企业多跳代理零误报）。
+- **结构性彻底封死人类 UI 可写连接明文密码（含超级管理员）**：
+  - 全环境（`qa` / `uat` / `prod`）`InfrastructureSecretAccessPolicy`、`InfrastructureConnectionCapabilityClassifier`、`InfrastructureExportPolicy` 与 `InfrastructureConnectionServiceImpl` 对所有可写连接及任何实证可写账号（`PROVEN_READ_WRITE`，含名为 `ro_passwd` 实证可写的伪只读库）一票否决，UI 能力清空并标注 `WRITABLE_UI_BLOCKED`；直调 `/secret/reveal`、`/secret/copy` 返回 `HTTP 403 WRITABLE_SECRET_UI_FORBIDDEN` + `Cache-Control: no-store` + `HIGH` 级 HMAC 审计；合法纯只读账号（`READ_ONLY_PREFIX` 且非 `PROVEN_READ_WRITE` / 新鲜 `PROVEN_OBSERVE_ONLY` 数据库）继续支持按需审计揭示/复制/只读导出。
+  - 平台链接纵深防御：生产域平台链接拒绝控制台揭示/复制密码（`HTTP 403 PROD_PLATFORM_LINK_SECRET_FORBIDDEN`）。
+- **服务配置中心全环境密钥脱敏与防覆写护栏 (`maskAllSecrets=true`)**：
+  - `qa` / `uat` / `prod` 全环境读取、跨环境对比、历史原文、全文检索、MCP `infra://configs/*` 资源默认启用密钥与 URL 内嵌凭据脱敏；`ConfigSecretMasker` 补齐 YAML 多行块标量私钥/PEM 块、`.properties` `\` 续行、带注释 YAML 列表 URL、JSON 数组独立 URL 与 `\"` 转义引号 4 类边界。
+  - 含已脱敏密钥的配置文件在 `publish`（编辑）、`rollback`、`deleteConfig`（含无锁删除与批量操作）CAS 之前统一返回 `HTTP 403 MASKED_CONFIG_WRITE_FORBIDDEN`（MCP `-32003`）并写高危 HMAC 审计；不含密钥的普通非生产业务配置保持正常可编辑/回滚/删除。
+- **三通道 Fail-Closed 精确双生产机 IP 白名单与内部同步直连自动化通道**：
+  - `/mcp`（`POST` & `GET`，前置于 Bearer 认证与匿名发现卡）、`/api/infrastructure/connections/dbx-config/**`（覆盖 `scope=non-production` 与授权/伙伴密钥端点，保留 `/authorization` 200 零数据能力探测）、`/internal/sync/**`（前置于 `X-Infra-Sync-Token` 校验，200/403 统一附带 `Cache-Control: no-store`）全面启用 fail-closed 精确 IP 白名单与 HMAC 审计（`MCP_IP_DENIED` / `DBX_EXPORT_IP_DENIED` / `INTERNAL_SYNC_IP_DENIED`）。
+  - `EsConnectionSyncService`（及 `MysqlConnectionSyncService` 无只读账号非生产回落）直调 `revealForAutomation()`，消除内部同步撞击 UI 403 守卫产生的假告警风暴。
+- **统一安全审计零 DDL 增强与控制台 4 模块 UX 升级**：
+  - 统一安全审计新增 `guardTriggered` 与 `xffSpoofOnly` 参数化快筛与 `xffSpoofSuspected` 计算字段（零 DDL、100% 兼容存量 HMAC 封签），全链装配 `infrastructure.audit.trusted-proxies`。
+  - 连接中心、服务配置中心、MCP 接入页（紧凑 IP 访问边界态势条，零内网 IP 泄露）与统一安全审计页（守卫下拉快筛、疑似伪造 XFF 红标零裁剪、一键深链跳转）全面升级并保持横向列表头表格与双主题语义令牌一致。
+
+## [2.0.444.RELEASE] - 2026-12-08
+### 服务配置对比抽屉「只看差异」交互根治与双列表头对齐修复
+
+- **根治「只看差异」点击无效果与计数虚高**：后端 `ConfigDiffEngine` 返回的未变化行枚举为 `SAME`，前端 `diffView.ts` 此前仅过滤 `EQUAL`，导致所有未变化行都被误判为差异行（计数等于总行数且开启只看差异后返回原全部行）；新增 `isUnchangedDiffLine` 统一识别 `SAME`/`EQUAL` 并补齐回归单测（`diffView.test.ts`）。
+- **修复对比抽屉表头 2 列网格塞入 3 项的错位缺陷**：`ConfigDiffDrawer` 将「只看差异（N）」收口至上方「对比口径」工具行（与「忽略空白」「忽略注释」并列），`ConfigContentDrawer` 历史对比同步收口右侧统计，`.config-center-diff-head` 严格保持 2 列并与 `--cc-diff-left / --cc-diff-right` 拖拽比例实时对齐。
+
+## [2.0.443.RELEASE] - 2026-12-08
+### 资源中心对账四态治理、连接中心验证面板收口、服务配置去双侧栏与 MCP 接入四大视图 UX 深度重构
+
+- **资源中心 (`ResourceLocatorPage`) 扫描对账假告警根治 + 抽屉横向表格 + 工具栏防裁切**：
+  - 后端 `InfrastructureResourceScanStateMapper`（`selectCountReconciliation`）与 `InfrastructureResourceLocatorServiceImpl` 增补 `scanStatus`、`errorCode`、`graceRetainedCount`（宽限期观察行 `active=true AND consecutive_missing_count>0`）、人类可读 `sourceLabel` 与四态归因 `reconcileStatus`（`MATCHED` / `PARTIAL_CAPPED` / `GRACE_RETAINED` / `DRIFT`），彻底消除将超大库限流截断（`PARTIAL`）与失活宽限期观察行误报为红色异常的假告警。
+  - 前端彻底删除 2000px 纯黑巨柱 `<Tooltip>` 与行内堆叠标签，升级为 2 行摘要 + 点击弹出标准横向列头 `ConsoleTable` 抽屉（`SourceReconcileDrawer`，五分段筛选 + 检索 + 分页）；收紧搜索框宽度与工具栏换行策略，1280px 视口下查询行单行对齐、`命令面板 [Ctrl K]` 及全部按钮零裁切。
+- **连接中心 (`ConnectionsPage`) 验证面板重构与口径统一**：
+  - 将 `.infra-connection-verify-panel` 从 KPI 卡片上方下沉至 `ConnectionHealthBand` 正下方，并约束 `<Progress>` 固定宽度 `160px`，彻底消灭顶部悬空大粗蓝条；分页态健康带明确区分「本页」与「当前范围」待验证口径（`本页 37/122 待验证`），全部健康带 Tooltip 统一 `placement="bottom"` 向下弹出不再遮挡上方 KPI 卡片。
+- **服务配置 (`ConfigCenterPage`) 彻底拆除冗余双侧栏**：
+  - 移除常驻 240px 左侧树边栏、拖宽手柄与重复命名空间下拉，升级为顶部单行横向命名空间分段条（`.config-center-ns-bar`）+ 工具栏分组/前缀筛选下拉，主表格 100% 铺满内容区宽度，`整组对比` 与 `环境矩阵` 零省略号截断。
+- **MCP 接入 (`McpAccessPage` & `UnifiedSecurityAuditPanel`) 四大视图重构**：
+  - **工具目录**：拆除造成 800px 左侧空白与 50/50 挤压的分栏，升级为顶部子页签（`工具组 | 资源 | 提示词`）+ 顶部横向工具组切换网格 + 100% 全宽动作/入参/资源/提示词横向表；删除「工具面只有 5 组…」啰嗦自述文案，替换为单行可复制 CLI 探活条。
+  - **客户端接入**：统一 `33 家` 唯一数据源口径消灭 `33 vs 34` 矛盾，重构为 268px 紧凑可滚动左栏（含检索与接入方式筛选）+ 宽敞右工作区，4 列横向规格表舒展呈现不再折成窄竖条。
+  - **调用审计**：`统一安全审计` 彻底删除碰撞堆叠的 15 药丸墙，升级为主体分段 + 分组可搜索操作人下拉；`MCP 协议明细` 彻底删除占满半屏的 11 行密集蓝字链接墙，默认将 85%+ 首屏还给主审计表，按需点击「聚合分析」弹出 3-Tab 标准横向表格抽屉（按 Key / 按工具 / 按小时，支持一键筛选下钻）。
+
+## [2.0.442.RELEASE] - 2026-12-08
+### 全站横向列头表格深度重构（零左侧 K-V、零挤压、零右缘裁切）与国内大宗 MySQL 同步双端口根治
+
+- **国内大宗（期货合约发布）MySQL 同步 `CommunicationsException` 根治**：
+  - 修复 `infrastructure-quotehub-host` 中 `MysqlConnectionSyncService` 直接原样透传带端口的 `detailFields.roHost`（如 `pc-uf6ege2ca34ul92n0.rwlb.rds.aliyuncs.com:3306`）导致下游 JDBC 拼出双端口 `host:3306:3306` 抛出 `CommunicationsException` 的缺陷；新增规范化 `splitEndpoint`（统一剥离协议头 / 尾随路径 / 多节点首节点 / IPv6 与嵌入端口），同步保护 UAT 与生产只读坐标并补齐回归单测（24/24 PASS）。
+- **全站彻底清零左侧 K-V 布局 + `ConsoleTable` 列宽引擎根治**：
+  - `ConsoleTable` 将 `hasUserWidths` 严格限定为当前表自有列（彻底消除共享 `storageKey` 跨表污染），并在存在 `width: 'auto'` 列时以 `Math.max(containerWidth, fixedTotal + autoCount * 180)` 兜底，一举根治 `120px` 挤压与 `620px` 右侧大片空白。
+  - 全站彻底退役旧左侧 K-V（`detail-drawer.css` 88/120/160px、`sources.css` 84px、`mcp-tools.css` 64px、`polish.css` 单列虚线），将 `KeyValueList`、资源抽屉 `资源概览 / 承载连接坐标 / 物理成员与发现位置 / 元信息 / 云实时信息`、连接抽屉 `连接坐标 / 客户端属性 / 来源与解析元信息 / 安全解析结果`、接入约定、MCP 客户端接入规格、安全审计展开行全部升级为统一的**横向列头表格**（英文原始属性名自动中文化、枚举中文化、净删 286 行旧 CSS）。
+- **全站 7 页布局与列宽收口**：
+  - `平台链接` 从竖向分组卡片全面重构为顶部胶囊分组筛选条 + 8 列全宽横向列头 `ConsoleTable`，1280px/1440px 亮暗双主题全列零裁切零横滚展示完整 URL 与操作按钮。
+  - `服务配置` 修复顶栏右偏裁切、替换 8 颗浏览器原生丑按钮为语义胶囊钮，重调列宽使 `数据文件` 与 `格式（PROPERTIES + 非 public）` 零截断且分页条常驻可见。
+  - `接入链路 / 接入与规则 / 连接中心 / 资源中心` 统一消除 1280px 下的徽标/表头/读数带右缘裁切（2,860 项前端单测 + 31/31 列宽拖拽门禁全绿）。
+
+## [2.0.441.RELEASE] - 2026-12-08
+### 线上实测热修复（MySQL 安全审计 `LIKE ESCAPE '!'` 与历史后台行读侧归一化）
+
+- **修复 MySQL 宿主环境下安全审计 `?actor=` / `?keyword=` 检索报错**：`JdbcInfraSecurityAuditStore` 将 15 处 `ESCAPE '\\'` 统一切换为 ANSI 兼容的 `ESCAPE '!'`（同步调整 `escapeLike`），彻底根治 MySQL 默认开启反斜杠转义时 `ESCAPE '\'` 转义闭合单引号引发 `Parameter index out of range` 的缺陷。
+- **2.0.440 前存量后台任务行读侧无损归一化（零改库、HMAC 100% 完整）**：`JdbcInfraSecurityAuditStore`、`InMemoryInfraSecurityAuditStore` 与前端 `UnifiedSecurityAuditPanel` 对无 `actorId` 的历史 `system` / `internal-sync` 行在聚合、榜单与筛选时统一归类至 `SYSTEM / MACHINE`，彻底杜绝点击「仅人工操作」或活跃人榜单混入后台任务噪音，且不修改数据库既有行、保持所有历史 HMAC 封签完整有效。
+
+## [2.0.440.RELEASE] - 2026-12-08
+### 云资源多环境架构根治、统一安全审计人维度与工作台重构、全局抽屉环境切换与表格化升级
+
+- **云资源多环境登记错配架构级根治（彻底消灭「疑似登记环境写错」）**：
+  - `InfrastructureCloudEnvironmentResolver` 新增 fail-closed `resolvedCatalogEnvironment` 与 `isMultiEnvironmentCloudAccount`（非生产云账号严禁提升至 `prod`；企业共享 `prod` 云账号按云标签/实例名精准归类为 `dev/qa/uat/prod`）。
+  - `InfrastructureTencentCloudInventoryProvider` 与 `InfrastructureAliyunCloudInventoryProvider` 彻底分离「云账号凭据域（`safeAttributes.cloudAccountEnv`）」与「实例真实业务环境（`source.environment`）」，并引入 15s 账号级 `listInstances` 缓存避免跨环境轮扫重复打云 API；`InfrastructureResourcePolicy` 同步为通配 `prod` 云账号展开四环境只读坐标（`prod` 观测与写红线门禁保持 100% 不变）。
+  - 审计并升级全部 7 个资源扫描器（RocketMQ / Kafka / RabbitMQ / Database / Elasticsearch / Milvus / Redis）统一通过 `credentialEnvironment(source)` 鉴权、向子资源透传 `cloudAccountEnv`，并更新 `InfrastructureAliyunConsoleLinkBuilder` 与 `InfrastructureResourceCloudDetailService.describeLocations`（输出 `effectiveEnvironment` / `cloudAccountEnv`，根治误报 `environmentConflict`）。
+  - 新增启动期幂等存量自愈器 `InfrastructureCloudEnvironmentHealer`：`REAL` 启动时自动修复 `infra_resource_catalog` 与 `infra_resource_source_registry` 中存量误标为 `prod` 的 `qa2-* / uat2-*` 云实例并原子刷新逻辑组与检索投影。
+- **统一安全审计后端深度重构（人维度 + 根治 `_______` 与 `system UI` 污染）**：
+  - `InfrastructureConnectionAuditService` 新增 `clipAction` 保留中文/Unicode 动作名，彻底修复「显示只读秘密 / 复制只读连接 / 系统自动化凭据拉取 / 导出凭据文件」被替换成下划线 `_______` 的缺陷。
+  - `InfraSecurityAuditService` 严格隔离后台内部同步（`SYSTEM / MACHINE`）与真实人工页面操作（`UI / HUMAN`）；新增 `actorOwner` 字段（增量兼容加列 + 向后兼容 HMAC 封签）与 30s 缓存 `McpKeyStore` 归属人解析（支持 `keyId` / `prefix` / `name` / 6 位前缀），将每条 AI/MCP 调用与拒绝事件精准追溯到签发责任人。
+  - 升级双层 Spring Security 过滤器（外层 `-102` 401/403 兜底 + 内层 `-90` `HumanActivityAuditFilter`），在 `SecurityContextHolder` 有效期内捕获真实登录 `InfraUser` 的页面写操作与敏感只读动作；汇总接口新增 `humanCount` / `aiCount` / `machineCount` / `distinctHumanCount` / `topActors`，查询/导出与 `self` 隔离同步支持 `actorType` 与 `actorOwner`。
+- **MCP 接入布局重构与统一安全审计前端升级**：
+  - 彻底移除左侧与主导航重叠的垂直子侧栏与 150px 空白「展开工作台 ›」死列，升级为扁平化顶部单行水平工作台导航栏（`.mcp-workbench-bar`），释放 100% 全宽视口。
+  - `UnifiedSecurityAuditPanel` 补齐「活跃操作人」读数、交互式「按操作人筛选」高频人员条（含人工 / AI 密钥及归属人 / 后台系统图标区分与点击行内人名即筛）、`主体类型` 与 `后台系统` 筛选；重构为严格左对齐的 9 列宽防截字布局（1440px 零裁切、零列间裂谷），并对历史库遗留纯下划线动作提供人类可读兜底展示。
+- **全局抽屉环境筛选上下文、去重与标准表格化升级**：
+  - `ResourceLocatorPage` 抽屉顶栏升级为真正 `position: sticky` 常驻环境/实例上下文控制条（单环境亦常驻，标题栏环境标签可点击联动），明确标识当前处于生产只读或 QA/UAT 具体实例，与 `ResourceDetailPanels` 及 `ResourceCloudLiveSection` 100% 同步；消除 `订阅 Group` 与下方云实时消费组双表堆叠及「疑似登记环境写错」噪音。
+  - 全局重构 `KeyValueList` 为紧贴对齐的水平规格表（左弱底标签格 + 发丝分隔线 + 右值格 + 悬停复制钮），并将 `ResourceDetailPanels` 与 `ResourceCloudLiveSection`（含 `消费进度`）升级为「紧凑 KPI 指标带 + 标准 `ConsoleTable` 属性表」，同步清洗 `-1` 哨兵时间戳、隐藏全 `0` 空蓝线 sparkline，并以智能白名单杜绝普通计数/布尔值上的复制图标噪音。
+
+## [2.0.439.RELEASE] - 2026-12-08
+### 全站表头列宽拖拽丝滑重构（1:1 独立列宽 + GPU 引导线 + 零误排序 + 零回弹）
+
+- **1:1 独立列宽引擎（`tableColumnResize.ts` + `ConsoleTable.tsx`）**：
+  - 彻底取代旧「挤压右邻让位」模型：只调整被拖列宽度并同步表总宽，不再撞上右邻最小宽隐形墙、不再压碎邻列或拉伸空列、末列同样 1:1 自由调宽/收窄，超出视口自然启用横滚。
+  - 按下首帧锁定全表直属 `colgroup` 与表总宽（零首帧跳变，过滤嵌套展开子表），拖拽期每帧仅写被拖列 1–2 个 `<col>` 与 GPU `translate3d` 贯通引导线 / 实时像素胶囊（`px`，触界切换琥珀提示），并屏蔽表内 hover 过渡与 Tooltip 弹出（实测 60fps 零慢帧、光标漂移 0–1px）。
+  - 彻底根治拖拽可排序列 >240ms 松手误触发排序（改为 `mouseup` 落位瞬间挂一次性捕获期 click 吞噬器，并排除 `th[role="button"]` 误判）；支持 `Escape` 原样回滚与 `window.blur` 自动收尾。
+  - 修复 `Home` / 双击复位在 `widthsFromColumns` 宿主（连接中心/资源中心）与 `fitToContainer` 表格上不回位的缺陷，连接/资源列工厂存在用户偏好列宽时跳过自动填充/等比缩放杜绝松手回弹。
+- **表头视觉与光标打磨（`console-table.css`）**：
+  - 移除整个 `th[data-resizable]` 的 `col-resize` 噪点光标（正文回归平静 `default`，可排序列统一 `pointer`，仅右缘 12px 全高精准手柄显示 `col-resize`），预留右侧 16px 呼吸间距避免与右对齐表头/排序箭头/`?` 图标碰撞；补齐 31/31 Playwright 丝滑门禁（`verify-col-resize.mjs`）与专项契约测试。
+
+## [2.0.438.RELEASE] - 2026-12-08
+### 线上实测热修复（表元信息与跨环境表结构 Diff 源属性隔离）
+
+- **修复表元信息 `table-metadata` 与 `table-schema-diff` 在带行级属性表上误报 400**：`InfrastructureResourceLocatorServiceImpl.verificationSource` 收窄为仅向云来源（`ALIYUN`/`TENCENT`）透传 `cloudAccountEnv` 凭据域，不再将子资源（`TABLE`/`TOPIC`/`QUEUE`）行级 `safeAttributes`（如 `tableType`/`engine`）灌入 `InfrastructureSource`，彻底消除 NACOS/数据库表 `table-metadata` 与 `table-schema-diff` 触发源属性白名单 `INVALID_REQUEST` 的问题，并补齐专项回归单测。
+
+## [2.0.437.RELEASE] - 2026-12-08
+### 深度全栈迭代升级（云环境根因治理、全中间件闭环联动、6 大 MCP SRE 动作、统一安全审计加固与 1280px 极致打磨）
+
+- **云实例运行环境与账号凭据域分离（根治多环境单云账号误判与 `SOURCE_DISABLED` 报错）**：
+  - 新增统一 `InfrastructureCloudEnvironmentResolver`，拆离云账号凭据域（`cloudAccountEnv`）与实例运行环境（`effectiveEnvironment`），打通腾讯/阿里云盘点器、位置过滤与云 OpenAPI 凭据回退，彻底根治单云账号混管 `qa2-*`/`uat2-*`/`prd-*` 引发的环境错配与 `?environment=uat/qa` 误报 `503 SOURCE_DISABLED`。
+  - 前端 `ResourceDetailPanels` 保留后端真实诊断文案，当云 OpenAPI 实时面板已就绪时自动降噪为轻量提示；`ResourceCloudLiveSection` 拆分 `topicDetail` 与消费组 `detail` 状态，根治切「Topic 详情」卡在旧消费组的 Bug。
+- **全中间件深度联动与 2 秒 SLA 升级**：
+  - 打通阿里云 RocketMQ 4/5 与 ALIKAFKA `detail-panels`、腾讯云消费组在线客户端 IP、CKafka 成员分区反推订阅、自建 Kafka `MemberDescription.host()` 在线成员表与并行位点、RabbitMQ 消费者明细与绑定；修复 ES 别名反查路径（`GET /{index}/_alias`）与 ES/RabbitMQ 响应体截断上限（2 MB / 512 KB）；修复 PG `quote_ident(schemaname)` 并新增表总数与 1,500ms 面板预算。
+  - 新增多环境表结构差异接口 `GET /api/infrastructure/resource-locator/{resourceKey}/table-schema-diff`；首页无过滤 `search` 复用暖 `catalog-stats` 加速；`GET /{connectionId}/related-resources` 修正为 SQL `LIMIT` 下推；`topicConfigs`/`consumerGroupDetails`/`indexMapping` 接入 30s 缓存与多位置 failover。
+- **P0 红线加固、全链路审计补全、REST 真取消与 DBX/OAuth 增强**：
+  - Milvus 扫描器/面板与 QuoteHub Host `MysqlConnectionSyncService` 强制 `roUser`/`ro_passwd` 优先，严禁生产回落 `rwUser`；`McpProductionGuard` 拦截带编号生产词元（如 `qa-prod1`）；QuoteHub Host 补齐 `spring-boot-starter-validation`。
+  - 统一安全审计补全平台链接凭据查看/复制、MCP Key 明文取回、REST Redis 探活、非生产 DBX 导出、Partner 查询拒绝、资源管理写操作与 `/internal/sync/**` 全量落账，并按角色收紧统一审计查询/导出行级隔离。
+  - 新增 `InfrastructureCancelContextFilter`（`/api/infrastructure/*` 180s 硬上限真取消），覆盖 ConfigContentSearcher / Redis / Nacos / 云 OpenAPI 客户端；完善 DBX RabbitMQ SSL `15671` / Kafka SASL / RocketMQ ACL & 5.x / Redis Sentinel & Cluster / Nacos / MongoDB 导出字段，以及 `ProductionExportGuard` 原子防重放与 BYOK 公钥登记；清理 `pom.xml` 重复依赖。
+- **6 大一站式 MCP SRE 动作与跨实例可续传任务**：
+  - 修复 `infra_connections.instances` `endpointSummary` 凭据口径绕过与 `topic-health` 云兜底/RocketMQ 分区数解析；新增 `consumer-group-inspect`、`table-schema-diff`、`database-inspect`、`index-inspect`（ES + Milvus）、`connection-impact`、`namespace-drift` 并同步文档。
+  - `McpTaskStore` / `McpJsonRpcHandler` 支持进度/阶段/断点游标、幂等 `tasks/get`、跨实例 Redis `tasks/list` 与 `tasks/cancel`、超 512 KB 结构化摘要恢复及 Batch 上限（20）与共享预算。
+- **前端 1280px 极致打磨与抽屉全链路闭环**：
+  - 统一安全审计表收敛至 7 列 + `tableLayout="fixed"`（1280px `790px ≤ 802px` 零裁切）、根治双展开箭头并压缩 `#/mcp` 上部高度 ~100px；`ConnectionsTable` 旧缓存列宽保底防 `PolarDB PostgreSQL` 截断；`LiveTelemetryPill` 多态诊断挂载至接入与规则/接入链路页；连接抽屉合并单一「关联资源」真表且跨页跳转自动关闭零残影；资源抽屉统一原地压栈钻取（库→满宽「包含表」`ConsoleTable`、多环境列+索引 Schema Diff、Redis 原地探活抽屉、RabbitMQ Queue↔Exchange、ES 结构化 Mapping 表）并补全无后端交互式 Demo 站。
+
+## [2.0.436.RELEASE] - 2026-12-08
+### 视觉打磨（固定列实色防透字与统一安全审计表自适应）
+
+- **全站表格固定列实色防透字**：`console-table.css` 为固定列单元格（`ant-table-cell-fix-*`）改为实色基底 `var(--infra-table-fixed-bg)` 叠 `linear-gradient(var(--row-bg))` 混合层，彻底根治亮色/暗黑模式下选中行、悬停行与异常连接行在横向滚动时右侧列文本透字重叠的问题。
+- **统一安全审计表自适应**：`UnifiedSecurityAuditPanel` 启用 `ConsoleTable` `fitToContainer` 并收紧列宽配额（`scroll.x = 760`），避免 `#/mcp` 调用审计分栏在 `1280px` 桌面宽度下右侧列头裁切。
+
+## [2.0.435.RELEASE] - 2026-12-08
+### 重构与升级（全栈 2 秒 SLA、统一安全+MCP 审计底座、跨环境全中间件抽屉联动、实时状态 SSE 与 DBX 全中间件只读安全导出）
+
+- **前端 UI/UX、60fps 丝滑交互与全站真分页统一**：
+  - 根治抽屉内表格粘顶表头浮空错位（仅自带内部纵向滚动区启用 sticky 表头、移除刷新态表头半透明），消除暗黑模式可排序表头切换闪白与 `1280×800` MCP 接入面表溢出。
+  - 全站数据表彻底清零 `<ShowMoreRow>` 滚动追加与无分页长表，统一迁入单一 `ConsoleTable` 真分页（`ConsolePager` 统一摘要 + 页长切换器），同步修复 `ConnectionInstancesPanel` 单行等高工具栏与满宽铺展、`SourcesPage` 右侧契约表 440px 无裁切。
+  - 全链路拖拽 60fps 零卡顿重构：移除每列 `HeaderResizeGrip` 的 `ResizeObserver`，`ConsoleTable` 表头单元格组件身份稳定化、`tableColumnResize`/`beginDragResize`/`useResizableDrawer` rAF 合帧直写 DOM + 松手一次性提交与持久化、`usePanelSplitWidth` 零每帧写 `localStorage`，消除 `.infra-spine` 220ms 缩放风暴与切页闪屏。
+  - 深度交互体验重建：桌面端隐藏冗余 `PageFamilyTabs`（仅窄屏保留）、升级左轨激活指示与组间发丝线、修复 `ScanTimeline` 裁切；资源详情抽屉新增**粘顶多环境分段联动条**与**抽屉内钻取面包屑栈**（`← 返回`），重建 RocketMQ 5 / Kafka **Topic ↔ 消费组 ↔ 在线客户端 IP ↔ 分区位点/堆积**双向交叉筛选与一跳直钻，以及承载连接速览/库表互跳/连接抽屉承载资源一键开抽屉闭环。
+  - 全接口补齐 `AbortSignal` 取消透传与 `180s` 硬上限拦截。
+- **后端 P0 安全红线、2 秒 SLA 性能与实时状态 SSE**：
+  - **严格生产只读红线**：Redis 生产/预发探活下推 `readValue=false`（绝不向生产发送 `GET`）；配置中心 `FULL` 档补齐 URL 嵌入式凭据脱敏；MCP `findConnectionPage`/`redis-key-probe` 补齐受限 key 作用域校验；MCP Nacos 写操作显式接入 `McpProductionGuard.requireNonProductionConfigWrite` 硬禁令；`tasks/get` 强制 `ownerKeyId` 属主隔离。
+  - **2 秒 SLA 与零故障 `catalog-stats`**：`/resource-locator/sources`（原 2,045ms）与 `catalog-stats` 升级为永不清空旧健康值的 SWR 缓存 + 启动预热；`connections/{id}/related` SQL `LIMIT` 下推；`listInstances` 改非阻塞 `coordinatedRead`；`cloud-detail` 收紧至 1,750ms 并行探测且支持 RocketMQ 5 / CKafka 一跳并发富化成员 IP 与分区位点；修复 Redis 面板 `reveal("password")`、Nacos `shutDown()` 线程泄漏与 RabbitMQ 脱敏/vhost；补齐表存储字节与 Oracle/SQL Server 表元数据分支。
+  - **实时状态 SSE 流**：新增 `GET /api/infrastructure/events/stream`（`text/event-stream` + `X-Accel-Buffering: no` + 20s 心跳 + 零 DB 首帧快照），镜像 WS 连接/扫描进度并驱动前端 `useInfraStatusStream` 无 URL 令牌实时刷新。
+- **全链路 MCP 排障、真取消/跨实例续传、统一安全审计底座与 DBX 全中间件只读导出**：
+  - 新增 `InfrastructureCancelContext`（JDBC `Statement.cancel()` + HTTP `disconnect()` + 180s 守护定时硬上限），接入 `notifications/cancelled`、HTTP 断连与 `tasks/cancel`/`tasks/list`；`McpTaskStore` 支持 Redis 结果持久化（512 KB 护栏）与 2s 懒创建。
+  - 新增 MCP 一站式动作 `infra_resources.table-inspect`、`infra_resources.topic-health`、`infra_session.security-audit` 及配置中心结构化跨环境 KV Diff（`keyDiff` + `valueDiffMasked`）。
+  - 落地**统一基础设施安全审计底座**（`infra_security_audit` + `BridgingInfrastructureAuditLogger` + 401/403 拒绝过滤器 + `McpCallAuditRecorder` 双向回写宿主 `sys_audit_log` + HMAC 防篡改封签 + 前端统一 `ConsoleTable` 审计面板）。
+  - `InfrastructureDbxConfigExporter` 生产/保护环境优先 `roHost`/`roUser` 且永不暴露 `rwUser`，全覆盖 MySQL/PolarDB/PostgreSQL/Oracle/SQLServer/Redis/Elasticsearch/Milvus/Nacos/Kafka/RocketMQ/RabbitMQ/MongoDB/ClickHouse 等中间件；导出安全面新增 Partner 公钥列表/吊销、`RSA-OAEP-256+AES-256-GCM` 混合信封加密、不可变 `userId` OAuth 绑定、全链路审计与 `quotehub-host` 宿主配置。
+
+## [2.0.434.RELEASE] - 2026-12-07
+### 重构（精密控制面 v4 视觉重塑 + 全站组件绝对单源统一 · 2026-12-07）
+
+彻底退役旧「微信扁平 v3（`#07c160` 绿 + 1,820 行 `wechat-flat.css` 补丁栈）」与历史多套平行表格/抽屉/检索/键值实现，完成前端全站架构级单源重构与视觉体验深度升级：
+
+- **设计系统 v4「精密控制面（Precision Control Plane）」**：
+  - 亮色板三层冷灰石板（`#f1f5f9` 侧栏 / `#f8fafc` 画布 / `#ffffff` 面板）+ 精密钴蓝行动色（`#1d4ed8` / `#2563eb`）+ 色盲友好语义三色（青绿 `#0f766e` / 深琥珀 `#9a4e00` / 玫红 `#be185d`，WCAG AA ≥4.5:1 且红绿色盲 ΔE ≥ 9）；暗色板 Obsidian Slate（`#0b0f19` / `#0f1524` / `#131b2e` + 亮钴蓝 `#60a5fa`）。
+  - 桌面控件统一 `34px` 精密节奏、`150ms cubic-bezier(0.23, 1, 0.32, 1)` 动效、侧栏新增几何 SVG 品牌徽章与 `⌘K` 全局命令入口、全局关闭两字中文按钮插空格（`autoInsertSpace: false`）。
+  - 样式架构瘦身：删除 `wechat-flat.css`（1,820 行），收敛为唯一表格样式层 `console-table.css`（禁止跨文件 `.ant-table` 规则）与全局语言层 `control-plane.css`，总样式行数由 **12,350 → ~10,645 行**（净减 1,700+ 行）。
+- **全站组件绝对单源（「代码只保留一套」）**：
+  - **唯一表格引擎 `ConsoleTable`**（全站 7 大页面、所有子表与抽屉表统一，删除 `ConsoleTableSurface`、消除全部手写 `<table>`、伪表 div 网格与 `mcp-key-card` 平行视图；内建表内查找/只看命中行/三态排序/列宽拖拽/分页/空态/错态）。
+  - **共享原语全面合并并删除 18 份重复源码**：`ConsoleDrawer`（自动注入 `.infra-console-layer` portal 皮肤与拖拽调宽）、`KeyValueList`（全站零 `antd Descriptions`）、`SearchInput`、`ReadoutBand`、`SemanticTag`（收编 `EnvTag`/`ScanStatusBadge`/`DraftBadge`）、`CopyButton`、`confirmAction`/`ConfirmButton`、`SavedViewsMenu` + `useSavedViews`、`CommandPalette`/`QuickCommandPalette`、`ColumnSettingsPopover`、`useExpandedPreference`；新增 `componentSingleton.test.ts` 与强化 `tableSingleton.test.ts` 锁死零回潮。
+- **真实浏览器全链路验收与防线加固**：
+  - 修复 `index.html` 无域名限定的登录跳转（对齐 `hostLogin.ts`，仅在 `innodealing.com` / `*.innodealing.com` 自动跳登录，恢复开源宿主与 `dist/demo` 演示站 `6/6` 渲染）。
+  - 修复 `request.ts` 拦截非预期 `text/html` SPA 回落响应，并在 `commandPaletteView.ts` / `filterChipsView.ts` / `ConnectionsPage.tsx` / `ResourceDetailPanels.tsx` 补齐防御守卫，消除演示/异常响应下的 3 处白屏崩溃。
+  - 修复 1024px 侧栏折叠瞬态与分组标题 1px 分割线、连接页「刷新来源」按钮边框间距、产品列宽裁切（`PolarDB PostgreSQL`）及 MCP 检查器 ≥80% 用量 warning 告警高亮。
+
+### 修复（Infra 扫描批次复用缓存过期滞留 + 总量预算 + PG 故障熔断 · 2026-12-07）
+
+生产事故：infra 宿主（Xmx1024m）2026-12-03 → 12-07 深度扫描期间反复
+`OutOfMemoryError: Java heap space`（OOM 前日志紧挨 `[DEEP-SCAN] … InfrastructureDatabaseResourceScanner`），
+OOM 打死 Tomcat NIO Poller 线程，服务僵死 4 天。full GC 后 `jcmd GC.class_histogram`（存活 ≈450MB）：
+char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry` 1,144,408（45MB）、
+`Collections$UnmodifiableMap` 20,077、`ScannedInfrastructureResource` **18,877**——约 1.9 万个扫描资源被钉住，
+每个 `safeAttributes` 平均 ~57 项（≈20KB/个，合计 ≈400MB）。
+
+- 根因：`InfrastructureResourceScanCoordinator.batchReuseCache` 的过期条目**只在同一来源再次扫描时**
+  惰性移除；轮转扫描（每轮 64 源 / 共 358 源）下一个来源数小时才轮回一次，过期批次全程滞留。
+  且只有单条上限（2000）与条目上限（256），没有总量预算（理论 256 × 2000 = 51.2 万资源）。
+- 修复：写入时主动清过期 + 扫描入口节流清过期（≤1 次/60s）；新增
+  `infrastructure.resource-catalog.scan-batch-reuse-max-total-resources`（默认 **10000**，0 = 不限制），
+  超出按 cachedAt **从旧到新淘汰**；满 256 条也改为淘汰最旧一条，不再整体 `clear()`（clear 会让所有源同时
+  退回全量扫描形成扫描波）。单批超过总预算/单条上限时不缓存，并移除该源旧条目（防止手动刷新后复用更旧数据）。
+- 同类收口：ES 扫描器 `esScanCache`（持有整源 `ScannedInfrastructureResource` 列表）原无条目/总量上限、
+  过期永不移除、TTL 关闭时只写不读——改为同一套预算（清过期 + 256 条 + 共用总量预算，TTL 关闭不再写入）。
+- 宿主 quotehub-host 同步暴露 `QUOTEHUB_INFRA_SCAN_BATCH_REUSE_MAX_TOTAL_RESOURCES`（默认 10000）。
+- 启动期 PG 挂死时每个探针串行吃满 60s（`socketTimeout=60`）→ `InfrastructureDataSourceConfig`
+  补 pgjdbc `connectTimeout=5` / `loginTimeout=10`，建连限 10s；同时在 `InfrastructureConnectivityFailures`、
+  `InfrastructurePermissionProofService` 与 `InfrastructureVerificationAuditService` 中补齐 10s PG 连通性快速熔断，
+  避免底座库故障时同步请求级联阻塞。
+- 测试：协调器新增 5 条（过期条目无需同源再读即被清、扫描入口节流清理、总量预算按旧到新淘汰且全程不超预算、
+  256 条淘汰最旧而非清空、开预算后复用命中不变）+ `InfrastructureScanCacheBudgetTest` 5 条；
+  后端全量 **5,236 / 0 失败 / 0 错误（8 skipped）**（此前 5,226，+10）。
+
+### 修复（2.0.433 会话过期自动跳门户登录 · 2026-12-03）
+
+用户实报：infra 独立域名（infra.innodealing.com）下 token 过期后只显示「会话已失效」横幅，
+必须回 quotehub 重新进入才能恢复。
+
+- 新增 `utils/hostLogin.ts` 补**已进页面后**的失效链路：401 / WS 1008 统一经
+  `markSessionExpired` 跳 `quotehub /login?redirect=<当前地址>`（60s 防抖，回跳后仍 401
+  则停在横幅，不形成跨站死循环）；未识别宿主（本地 dev/预览/第三方宿主）不跳，保留横幅。
+- 分工保持单源：进入页面时的登录交接消费（`window.name = quotehub-auth:<token>`）与
+  无 token 顶层跳转仍由 `index.html` 内联引导脚本负责，本次不重复实现。
+- 失效横幅补「去登录」手动入口（防抖期内/宿主不可识别时的出路）；不新增 localStorage 键。
+- 另修生产接入面：`infra.innodealing.com` 的 nginx server 块补 `location = /mcp` /
+  `location ^~ /mcp/` → `127.0.0.1:7791/quotehub/infra/mcp`（此前 `/mcp` 落入兜底
+  `location /` 被 302 到控制台，外部 MCP 客户端连不上）。
+- 测试：console **2,836（2,835 pass / 1 skip，新增 hostLogin 6 条）**，`tsc` 0 错；
+  后端 5,226/0（8 skipped）。
+
 ### 修复（2.0.423 Topic 点组拉不到消费者实例 IP · 2026-12-01）
 
 用户追问「消费者都拉不到」：Topic 实时卡的组列表能出，但点「位点」只调 `consumer-lag`，

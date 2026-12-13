@@ -21,31 +21,20 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, '../src');
 const read = (rel: string) => stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
 
-test('两入口排序能力对等：Surface 读 sortKind/sortValue + aria-sort 三态（两条路径）', () => {
+test('唯一表格入口 ConsoleTable 统一消费 sortKind/sortValue + 三态 aria-sort（无第二入口）', () => {
   const engine = read('components/table/ConsoleTable.tsx');
   assert.match(engine, /sortKind\?: SortKind;/, 'ConsoleTableColumn 缺 sortKind');
-  assert.match(engine, /export type ConsoleSurfaceColumn<Row>[\s\S]{0,200}?sortKind\?: SortKind;/, 'Surface 列类型缺 sortKind（能力不对等的根因）');
-  assert.match(engine, /surfaceSortKind/, 'Surface 未消费 sortKind');
-  /* 2026-12-02 收编后：三态映射只允许存在一份（在 Surface），声明式经 surfaceColumns
-     把 sortKind/sortOrder/sortExternal 委托下去即获得同一能力。故改为「唯一映射 +
-     链路完整 + 禁止第二处」——比数出现两次更严：出现两次反而判失败（那就是重复实现回潮）。 */
+  assert.match(engine, /sortValue\?: \(row: Row\) => string \| number;/, 'ConsoleTableColumn 缺 sortValue');
+  assert.doesNotMatch(engine, /export (type|function) Console(SurfaceColumn|TableSurface)/, 'ConsoleTableSurface 第二入口不得回潮');
   assert.match(
     engine,
     /'aria-sort': order === 'ascend' \? 'ascending' : order === 'descend' \? 'descending' : 'none'/,
-    'Surface 缺三态 aria-sort 映射（ascending/descending/none）',
+    'ConsoleTable 缺三态 aria-sort 映射（ascending/descending/none）',
   );
   const tri = (engine.match(/'none'/g) ?? []).length;
-  assert.equal(tri, 1, `三态映射必须唯一在 Surface（实得 ${tri} 处）——第二处即重复实现回潮`);
-  assert.match(
-    engine,
-    /const surfaceColumns = useMemo<ConsoleSurfaceColumn<Row>\[\]>[\s\S]{0,1200}?sortOrder:/,
-    '声明式未把 sortOrder 经 surfaceColumns 委托给 Surface（能力对等的唯一通路断了）',
-  );
-  assert.match(
-    engine,
-    /const surfaceColumns = useMemo<ConsoleSurfaceColumn<Row>\[\]>[\s\S]{0,1200}?sortExternal: true/,
-    '声明式未声明 sortExternal（数据已在本层排好，不该再让 antd 二次比较）',
-  );
+  assert.equal(tri, 1, `三态 aria-sort 映射必须唯一在 ConsoleTable（实得 ${tri} 处）——第二处即重复实现回潮`);
+  assert.match(engine, /firstSortDirection\(column\.sortKind\)/, 'ConsoleTable 未按 sortKind 决定首点方向');
+  assert.match(engine, /sortCycleLabel\(titleText, column\.sortKind\)/, 'ConsoleTable 未走统一 tooltip 句法');
   assert.match(engine, /consoleSortIcon/, '排序图标必须走 tableKit 单源');
 });
 

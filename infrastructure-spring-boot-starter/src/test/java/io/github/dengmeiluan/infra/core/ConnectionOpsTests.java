@@ -1193,6 +1193,34 @@ public final class ConnectionOpsTests {
             assertFalse(event.getResource().contains("ro_passwd="));
         }
 
+        @Test
+        void chineseActionsArePreservedWithoutUnderscoreMojibakeWhileControlAndDelimitersAreStripped() {
+            // 回归：中文动作（显示只读秘密 / 复制只读连接 / 系统自动化凭据拉取 / 导出凭据文件）不得再被替换成 _______
+            service.recordHandoff(userWith(7L, "zhangsan"), "显示只读秘密",
+                    "conn-1", "prod", "MYSQL", "password", "PROVEN_OBSERVE_ONLY", true, null);
+            service.recordHandoff(null, "系统自动化凭据拉取",
+                    "conn-2", "prod", "ELASTICSEARCH", "all", "PROVEN_OBSERVE_ONLY", false, "HANDOFF_DENIED");
+            service.recordHandoff(userWith(8L, "lisi"), "复制只读连接\r\n;\"'测试:v1/a-b_2.0",
+                    "conn-3", "qa", "REDIS", "URI", "PROVEN_OBSERVE_ONLY", true, null);
+            service.recordWebSocket("infra-rcpt-zh", userWith(9L, "wangwu"),
+                    "连接状态同步", "req-zh", "job-zh", null, true);
+
+            ArgumentCaptor<InfraAuditEvent> captor = ArgumentCaptor.forClass(InfraAuditEvent.class);
+            verify(auditLogger, times(4)).audit(captor.capture());
+            List<InfraAuditEvent> events = captor.getAllValues();
+
+            assertEquals("显示只读秘密", events.get(0).getAction());
+            assertEquals("系统自动化凭据拉取", events.get(1).getAction());
+            assertFalse(events.get(1).getAction().contains("_"), "中文动作不得出现下划线乱码");
+            assertEquals("复制只读连接 测试:v1/a-b_2.0", events.get(2).getAction());
+            assertFalse(events.get(2).getAction().contains(";"));
+            assertFalse(events.get(2).getAction().contains("\""));
+            assertFalse(events.get(2).getAction().contains("'"));
+            assertFalse(events.get(2).getAction().contains("\r"));
+            assertFalse(events.get(2).getAction().contains("\n"));
+            assertEquals("连接状态同步", events.get(3).getAction());
+        }
+
         private static InfraUser userWith(Long id, String username) {
             return new InfraUser(id, username, Collections.emptySet());
         }

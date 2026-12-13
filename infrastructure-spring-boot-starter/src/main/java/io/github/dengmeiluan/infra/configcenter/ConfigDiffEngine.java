@@ -1,7 +1,23 @@
 package io.github.dengmeiluan.infra.configcenter;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.MappingIterator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
+
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Properties;
 
 /**
  * 配置对比的**纯函数核心**：行级差异 + 跨环境 Data ID 配对。
@@ -100,6 +116,13 @@ final class ConfigDiffEngine {
      * right {@code a=1/c=4} 开 ignoreComments，先合并会把 {@code # n} 与 {@code c=4}
      * 配成一行 CHANGED，注释行"吸收"了真实差异）。</p>
      */
+    /** Myers 最大编辑步数上限：典型配置差异在几十行内 O((N+M)D) 瞬时完成，极端大差异有界退化避免 OOM/卡顿。 */
+    private static final int MAX_MYERS_D = 2048;
+    private static final int MAX_KV_DEPTH = 64;
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+
     static List<DiffLine> diff(String left, String right,
             boolean ignoreWhitespace, boolean ignoreComments) {
         String[] leftLines = splitLines(left);
@@ -109,42 +132,363 @@ final class ConfigDiffEngine {
         int n = leftLines.length;
         int m = rightLines.length;
 
-        int[][] lcs = new int[n + 1][m + 1];
-        for (int i = n - 1; i >= 0; i--) {
-            for (int j = m - 1; j >= 0; j--) {
-                lcs[i][j] = leftKeys[i].equals(rightKeys[j])
-                        ? lcs[i + 1][j + 1] + 1
-                        : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+        // ① 剥离公共前缀与公共后缀（O(min(N, M))），大幅缩小实际对比窗口
+        int prefix = 0;
+        while (prefix < n && prefix < m && leftKeys[prefix].equals(rightKeys[prefix])) {
+            prefix++;
+        }
+        int suffix = 0;
+        while (suffix < (n - prefix) && suffix < (m - prefix)
+                && leftKeys[n - 1 - suffix].equals(rightKeys[m - 1 - suffix])) {
+            suffix++;
+        }
+
+        List<DiffLine> raw = new ArrayList<DiffLine>(Math.max(n, m));
+        for (int idx = 0; idx < prefix; idx++) {
+            raw.add(new DiffLine(LineKind.SAME, idx + 1, leftLines[idx], idx + 1, rightLines[idx]));
+        }
+
+        int nMid = n - prefix - suffix;
+        int mMid = m - prefix - suffix;
+        if (nMid == 0) {
+            for (int j = 0; j < mMid; j++) {
+                int r = prefix + j;
+                raw.add(new DiffLine(LineKind.ADDED, 0, null, r + 1, rightLines[r]));
+            }
+        } else if (mMid == 0) {
+            for (int i = 0; i < nMid; i++) {
+                int l = prefix + i;
+                raw.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
+            }
+        } else {
+            appendMyersDiff(raw, leftLines, rightLines, leftKeys, rightKeys, prefix, nMid, mMid);
+        }
+
+        for (int s = suffix - 1; s >= 0; s--) {
+            int l = n - 1 - s;
+            int r = m - 1 - s;
+            raw.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
+        }
+
+        return mergeAdjacentReplacements(
+                dissolveIgnorable(raw, ignoreWhitespace, ignoreComments));
+    }
+
+    /**
+     * Myers 最短编辑脚本（O((N+M)D)），带 {@link #MAX_MYERS_D} 有界退化护栏：
+     * 避免原 O(N*M) DP 在大配置文件上产生平方级内存/时间开销。
+     */
+    private static void appendMyersDiff(
+            List<DiffLine> out,
+            String[] leftLines,
+            String[] rightLines,
+            String[] leftKeys,
+            String[] rightKeys,
+            int prefix,
+            int nMid,
+            int mMid) {
+        int maxD = Math.min(nMid + mMid, MAX_MYERS_D);
+        int offset = maxD;
+        int[] v = new int[2 * maxD + 1];
+        List<int[]> trace = new ArrayList<int[]>();
+        int foundD = -1;
+
+        for (int d = 0; d <= maxD; d++) {
+            for (int k = -d; k <= d; k += 2) {
+                int x;
+                if (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1])) {
+                    x = v[offset + k + 1];
+                } else {
+                    x = v[offset + k - 1] + 1;
+                }
+                int y = x - k;
+                while (x < nMid && y < mMid
+                        && leftKeys[prefix + x].equals(rightKeys[prefix + y])) {
+                    x++;
+                    y++;
+                }
+                v[offset + k] = x;
+                if (x >= nMid && y >= mMid) {
+                    foundD = d;
+                    break;
+                }
+            }
+            int sliceLen = 2 * d + 1;
+            int[] snap = new int[sliceLen];
+            System.arraycopy(v, offset - d, snap, 0, sliceLen);
+            trace.add(snap);
+            if (foundD >= 0) {
+                break;
             }
         }
 
-        List<DiffLine> raw = new ArrayList<DiffLine>();
-        int i = 0;
-        int j = 0;
-        while (i < n && j < m) {
-            if (leftKeys[i].equals(rightKeys[j])) {
-                // SAME 行带两侧原文：键相等但原文可能不同（缩进漂移/注释文案漂移）
-                raw.add(new DiffLine(LineKind.SAME, i + 1, leftLines[i], j + 1, rightLines[j]));
-                i++;
-                j++;
-            } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
-                raw.add(new DiffLine(LineKind.REMOVED, i + 1, leftLines[i], 0, null));
-                i++;
+        if (foundD < 0) {
+            // 超过编辑距离上限：有界线性退化，杜绝平方级内存膨胀
+            for (int i = 0; i < nMid; i++) {
+                int l = prefix + i;
+                out.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
+            }
+            for (int j = 0; j < mMid; j++) {
+                int r = prefix + j;
+                out.add(new DiffLine(LineKind.ADDED, 0, null, r + 1, rightLines[r]));
+            }
+            return;
+        }
+
+        List<DiffLine> reversed = new ArrayList<DiffLine>(nMid + mMid);
+        int x = nMid;
+        int y = mMid;
+        for (int d = foundD; d >= 1; d--) {
+            int[] prev = trace.get(d - 1);
+            int prevOffset = d - 1;
+            int k = x - y;
+            int prevK;
+            if (k == -d || (k != d && prev[k - 1 + prevOffset] < prev[k + 1 + prevOffset])) {
+                prevK = k + 1;
             } else {
-                raw.add(new DiffLine(LineKind.ADDED, 0, null, j + 1, rightLines[j]));
-                j++;
+                prevK = k - 1;
+            }
+            int prevX = prev[prevK + prevOffset];
+            int prevY = prevX - prevK;
+            while (x > prevX && y > prevY) {
+                int l = prefix + x - 1;
+                int r = prefix + y - 1;
+                reversed.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
+                x--;
+                y--;
+            }
+            if (x == prevX) {
+                int r = prefix + prevY;
+                reversed.add(new DiffLine(LineKind.ADDED, 0, null, r + 1, rightLines[r]));
+            } else {
+                int l = prefix + prevX;
+                reversed.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
+            }
+            x = prevX;
+            y = prevY;
+        }
+        while (x > 0 && y > 0) {
+            int l = prefix + x - 1;
+            int r = prefix + y - 1;
+            reversed.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
+            x--;
+            y--;
+        }
+        Collections.reverse(reversed);
+        out.addAll(reversed);
+    }
+
+    // ── 结构化 KV 对比（面向控制台与 AI Agent）──────────────────────────────────
+
+    /**
+     * 对 .properties / .yml / .yaml / .json 两份<b>未脱敏原文</b>计算结构化 KV 差异。
+     *
+     * <p>安全与准确性双保证：
+     * <ol>
+     *   <li>比较在脱敏前基于原文 SHA-256 完成：两环境口令不同即使脱敏后同为 {@code ******}，
+     *       仍准确归入 {@code changed} 并置 {@code valueDiffMasked=true}，绝不误报 SAME；</li>
+     *   <li>所有出参值强制过 {@link ConfigSecretMasker#maskValue}，明文凭据绝不进入 {@code keyDiff}。</li>
+     * </ol>
+     * 任一侧为不支持格式或语法无法解析时返回 {@code null}（不阻断行级 diff）。
+     */
+    static InfrastructureConfigDiffVO.KeyDiffVO diffKeys(
+            String leftFormat, String rawLeft,
+            String rightFormat, String rawRight) {
+        String lf = normalizeStructuredFormat(leftFormat);
+        String rf = normalizeStructuredFormat(rightFormat);
+        if (lf == null || rf == null) {
+            return null;
+        }
+        Map<String, String> leftMap = parseStructuredMap(lf, rawLeft);
+        Map<String, String> rightMap = parseStructuredMap(rf, rawRight);
+        if (leftMap == null || rightMap == null) {
+            return null;
+        }
+
+        List<InfrastructureConfigDiffVO.KeyValueEntryVO> onlyInLeft =
+                new ArrayList<InfrastructureConfigDiffVO.KeyValueEntryVO>();
+        List<InfrastructureConfigDiffVO.KeyValueEntryVO> onlyInRight =
+                new ArrayList<InfrastructureConfigDiffVO.KeyValueEntryVO>();
+        List<InfrastructureConfigDiffVO.ChangedKeyEntryVO> changed =
+                new ArrayList<InfrastructureConfigDiffVO.ChangedKeyEntryVO>();
+        int sameCount = 0;
+
+        for (Map.Entry<String, String> entry : leftMap.entrySet()) {
+            String key = entry.getKey();
+            String leftRaw = entry.getValue();
+            if (!rightMap.containsKey(key)) {
+                onlyInLeft.add(InfrastructureConfigDiffVO.KeyValueEntryVO.builder()
+                        .key(key)
+                        .value(ConfigSecretMasker.maskValue(key, leftRaw))
+                        .build());
+                continue;
+            }
+            String rightRaw = rightMap.get(key);
+            if (rawHash(leftRaw).equals(rawHash(rightRaw))) {
+                sameCount++;
+            } else {
+                String maskedLeft = ConfigSecretMasker.maskValue(key, leftRaw);
+                String maskedRight = ConfigSecretMasker.maskValue(key, rightRaw);
+                boolean valueDiffMasked = !Objects.equals(leftRaw, maskedLeft)
+                        || !Objects.equals(rightRaw, maskedRight);
+                changed.add(InfrastructureConfigDiffVO.ChangedKeyEntryVO.builder()
+                        .key(key)
+                        .leftValue(maskedLeft)
+                        .rightValue(maskedRight)
+                        .valueDiffMasked(valueDiffMasked)
+                        .build());
             }
         }
-        while (i < n) {
-            raw.add(new DiffLine(LineKind.REMOVED, i + 1, leftLines[i], 0, null));
-            i++;
+
+        for (Map.Entry<String, String> entry : rightMap.entrySet()) {
+            String key = entry.getKey();
+            if (!leftMap.containsKey(key)) {
+                onlyInRight.add(InfrastructureConfigDiffVO.KeyValueEntryVO.builder()
+                        .key(key)
+                        .value(ConfigSecretMasker.maskValue(key, entry.getValue()))
+                        .build());
+            }
         }
-        while (j < m) {
-            raw.add(new DiffLine(LineKind.ADDED, 0, null, j + 1, rightLines[j]));
-            j++;
+
+        return InfrastructureConfigDiffVO.KeyDiffVO.builder()
+                .onlyInLeft(onlyInLeft)
+                .onlyInRight(onlyInRight)
+                .changed(changed)
+                .sameCount(sameCount)
+                .build();
+    }
+
+    private static String normalizeStructuredFormat(String format) {
+        if (format == null) {
+            return null;
         }
-        return mergeAdjacentReplacements(
-                dissolveIgnorable(raw, ignoreWhitespace, ignoreComments));
+        String f = format.trim().toLowerCase(Locale.ROOT);
+        if (f.startsWith(".")) {
+            f = f.substring(1);
+        }
+        if ("properties".equals(f)) {
+            return "properties";
+        }
+        if ("yml".equals(f) || "yaml".equals(f)) {
+            return "yaml";
+        }
+        if ("json".equals(f)) {
+            return "json";
+        }
+        return null;
+    }
+
+    private static Map<String, String> parseStructuredMap(String format, String content) {
+        if (content == null || content.trim().isEmpty()) {
+            return new LinkedHashMap<String, String>();
+        }
+        try {
+            if ("properties".equals(format)) {
+                final Map<String, String> ordered = new LinkedHashMap<String, String>();
+                Properties props = new Properties() {
+                    @Override
+                    public synchronized Object put(Object key, Object value) {
+                        if (key != null) {
+                            ordered.put(String.valueOf(key), value == null ? "" : String.valueOf(value));
+                        }
+                        return super.put(key, value);
+                    }
+                };
+                props.load(new StringReader(content));
+                return ordered;
+            }
+            if ("json".equals(format)) {
+                JsonNode root = JSON_MAPPER.readTree(content);
+                if (root == null || root.isMissingNode() || root.isNull()) {
+                    return new LinkedHashMap<String, String>();
+                }
+                if (!root.isObject() && !root.isArray()) {
+                    return null;
+                }
+                Map<String, String> flattened = new LinkedHashMap<String, String>();
+                flattenNode(root, "", 0, flattened);
+                return flattened;
+            }
+            if ("yaml".equals(format)) {
+                MappingIterator<JsonNode> docs = YAML_MAPPER.readerFor(JsonNode.class).readValues(content);
+                List<JsonNode> docList = new ArrayList<JsonNode>();
+                while (docs.hasNext()) {
+                    JsonNode doc = docs.next();
+                    if (doc != null && !doc.isMissingNode() && !doc.isNull()) {
+                        docList.add(doc);
+                    }
+                }
+                Map<String, String> flattened = new LinkedHashMap<String, String>();
+                for (int idx = 0; idx < docList.size(); idx++) {
+                    JsonNode doc = docList.get(idx);
+                    if (!doc.isObject() && !doc.isArray()) {
+                        return null;
+                    }
+                    String prefix = docList.size() > 1 ? "[" + idx + "]" : "";
+                    flattenNode(doc, prefix, 0, flattened);
+                }
+                return flattened;
+            }
+            return null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static void flattenNode(JsonNode node, String path, int depth, Map<String, String> out) {
+        if (depth > MAX_KV_DEPTH) {
+            out.put(path, node.toString());
+            return;
+        }
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            if (!fields.hasNext()) {
+                if (!path.isEmpty()) {
+                    out.put(path, "{}");
+                }
+                return;
+            }
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                String nextPath = path.isEmpty() ? field.getKey() : path + "." + field.getKey();
+                flattenNode(field.getValue(), nextPath, depth + 1, out);
+            }
+            return;
+        }
+        if (node.isArray()) {
+            if (node.size() == 0) {
+                if (!path.isEmpty()) {
+                    out.put(path, "[]");
+                }
+                return;
+            }
+            for (int i = 0; i < node.size(); i++) {
+                String nextPath = path + "[" + i + "]";
+                flattenNode(node.get(i), nextPath, depth + 1, out);
+            }
+            return;
+        }
+        if (!path.isEmpty()) {
+            out.put(path, node.isNull() ? null : node.asText());
+        }
+    }
+
+    private static String rawHash(String rawValue) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] input = rawValue == null
+                    ? new byte[]{0}
+                    : ("\u0001" + rawValue).getBytes(StandardCharsets.UTF_8);
+            byte[] hash = digest.digest(input);
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(Character.forDigit((b >>> 4) & 0x0f, 16));
+                sb.append(Character.forDigit(b & 0x0f, 16));
+            }
+            return sb.toString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     /**

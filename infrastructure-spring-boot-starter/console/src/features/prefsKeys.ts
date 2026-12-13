@@ -49,8 +49,9 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 同日写侧闭环：三轨→四轨（+「最近变更」列，默认 160/176/150/84）。
   { key: 'infra.config.colWidths.v1', usedBy: 'ConfigCenterPage', purpose: '主列表列宽四轨记忆（数组，逐列 96–480，默认 160/176/150/84）' },
   { key: 'infra.pipeline.colWidths.v1', usedBy: 'PipelinePage', purpose: '接入链路列表列宽记忆（键值 map，可见手柄/右侧让位/键盘 8/24/Home）' },
+  { key: 'infra.pipeline.overviewCollapsed.v1', usedBy: 'PipelinePage(useChromeCollapse)', purpose: '接入链路五段漏斗概览收起状态' },
   // 2026-11-19：接入与规则页契约侧栏三件套（拖宽/折行开关）
-  { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 380）' },
+  { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 440）' },
   { key: 'infra.sources.wrapLines.v1', usedBy: 'SourcesPage', purpose: '契约代码块折行开关（默认不折）' },
   // 2026-11-21 W-FIX-B 补登（W-SCAN 漏登）：setItem 走注入型 storage 参数，
   // localStorage.setItem 字面量扫描抓不到，靠人工对账补上
@@ -81,7 +82,6 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）列宽拖拽（兵蚁 P1-2 补登记）
   { key: 'infra.mcp.actionsColWidths.v1', usedBy: 'McpAccessPage(useTripleColWidths)', purpose: '工具详情动作策略三列表列宽记忆（数组，逐列钳制）' },
   { key: 'infra.mcp.paramsColWidths.v1', usedBy: 'McpAccessPage(useTripleColWidths)', purpose: '工具详情参数定义三列表列宽记忆（数组，逐列钳制）' },
-  { key: 'infra.mcp.toolsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '02 工具目录列表↔详情分栏宽度记忆（320–860，双击复位 560）' },
   // 2026-11-21 R117 尾批：拉伸能力补齐到剩余固定宽弹层——连接域两抽屉 + 全局两件套
   // 走 useResizableDrawer；复制诊断 Modal 是居中 Modal 形态（左缘手柄/视口算宽都是
   // Drawer 右贴几何专用），改三档宽度 S/M/L 切换钮 + 档位记忆（S=560 即原固定宽）
@@ -90,15 +90,15 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.app.manualCopyDrawer.width.v1', usedBy: 'ManualCopyDrawer(useResizableDrawer)', purpose: '手动复制兜底抽屉宽度记忆' },
   { key: 'infra.app.hotkeyPanel.width.v1', usedBy: 'HotkeyPanel(useResizableDrawer)', purpose: '键盘速查抽屉宽度记忆' },
   { key: 'infra.app.copyDiagModal.size.v1', usedBy: 'CopyDiagnosticsModal', purpose: '复制诊断 Modal 宽度档位（S/M/L，默认 S=560）' },
-  // 2026-11-21 波6（W-MCP-A）：MCP 页三处硬分栏补拖宽手柄——01 总览/02 资源面/03 客户端
-  // （同页 02 工具分栏与 05 台账分栏的 mcp-inspector-handle 范式收尾，用户实报「无法拉伸」）
+  // 2026-11-21 波6（W-MCP-A）+ 2026-12-08 MCP 四大模块 UX 重构：保留 01 总览与 03 客户端左导航分栏记忆，新增 05 聚合分析抽屉宽度记忆。
   { key: 'infra.mcp.overviewSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '01 总览 矩阵↔体检分栏宽度记忆（280–720，双击复位 400）' },
-  { key: 'infra.mcp.surfaceSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '02 资源面↔提示词面分栏宽度记忆（300–860，双击复位 540）' },
-  { key: 'infra.mcp.clientsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '03 客户端矩阵↔详情分栏宽度记忆（400–960，双击复位 640）' },
+  { key: 'infra.mcp.clientsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '03 客户端紧凑左目录宽度记忆（220–380，双击复位 268）' },
+  { key: 'infra.mcp.auditAnalyticsDrawer.width.v1', usedBy: 'McpAccessPage(ConsoleDrawer)', purpose: '05 MCP 调用聚合分析抽屉宽度记忆' },
   // 2026-11-21 波7 K5（聚合识别三件套）：实例×类型矩阵 / 跨源审计两抽屉拖宽记忆
   // + 接入与规则页读数带收起（六页读数带收起补齐的最后一块）
   { key: 'infra.locator.matrixDrawer.width.v1', usedBy: 'InstanceTypeMatrixDrawer(useResizableDrawer)', purpose: '实例×类型热力矩阵抽屉宽度记忆' },
   { key: 'infra.locator.auditDrawer.width.v1', usedBy: 'AdoptionAuditDrawer(useResizableDrawer)', purpose: '跨源与孤儿审计抽屉宽度记忆' },
+  { key: 'infra.locator.reconcileDrawer.width.v1', usedBy: 'SourceReconcileDrawer(ConsoleDrawer)', purpose: '扫描计数对账明细抽屉宽度记忆' },
   { key: 'infra.sources.overviewCollapsed.v1', usedBy: 'SourcesPage(useChromeCollapse)', purpose: '接入与规则页读数带收起状态' },
   // 2026-11-21 R159 布局弹性（工蚁 A1）：导出预检明细表列宽拖拽 + 平台链接分组
   // 标签列拖宽——两处都是 cc 左树/def 表同款「拖拽记忆」范式的补齐。

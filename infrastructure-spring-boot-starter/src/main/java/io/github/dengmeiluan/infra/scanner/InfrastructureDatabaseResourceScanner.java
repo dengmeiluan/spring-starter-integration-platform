@@ -3,11 +3,13 @@ package io.github.dengmeiluan.infra.scanner;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.detail.PanelTextFormats;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCommentText;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
@@ -294,25 +296,121 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     + "('information_schema','mysql','performance_schema','sys') "
                     + "ORDER BY ordinal_position";
     /**
-     * v3.3 数据量估算（MySQL/MariaDB）：statistics 目录一条 SELECT。
-     * TABLE_ROWS 是 InnoDB 的采样估算，**不是 COUNT(*)**；视图/权限不足时不可得。
+     * v3.3 数据量估算 + 存储体量（MySQL/MariaDB）：statistics 目录一条 SELECT。
+     * TABLE_ROWS 是 InnoDB 的采样估算，**不是 COUNT(*)**；DATA_LENGTH/INDEX_LENGTH 供 AI-Agent
+     * 与抽屉评估表体积；视图/权限不足时不可得。
      */
     public static final String MYSQL_TABLE_ROW_ESTIMATE_SQL =
-            "SELECT t.table_rows, NULL FROM information_schema.tables t "
+            "SELECT t.table_rows, NULL, t.data_length, t.index_length FROM information_schema.tables t "
                     + "WHERE t.table_schema = ? AND t.table_name = ? "
                     + "AND t.table_type = 'BASE TABLE'";
 
     /**
-     * v3.3 数据量估算（PostgreSQL）：pg_class.reltuples（ANALYZE/VACUUM 后统计）
-     * + 最近统计时间。同样**不是 COUNT(*)**。
+     * v3.3 数据量估算 + 存储体量（PostgreSQL）：pg_class.reltuples（ANALYZE/VACUUM 后统计）
+     * + 最近统计时间 + pg_relation_size/pg_indexes_size/pg_total_relation_size。同样**不是 COUNT(*)**。
      */
     public static final String POSTGRES_TABLE_ROW_ESTIMATE_SQL =
             "SELECT c.reltuples::bigint AS estimated_rows, "
-                    + "GREATEST(s.last_analyze, s.last_vacuum, s.last_autovacuum) AS stats_at "
+                    + "GREATEST(s.last_analyze, s.last_vacuum, s.last_autovacuum) AS stats_at, "
+                    + "pg_relation_size(c.oid) AS data_bytes, "
+                    + "pg_indexes_size(c.oid) AS index_bytes, "
+                    + "pg_total_relation_size(c.oid) AS total_bytes "
                     + "FROM pg_catalog.pg_class c "
                     + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
                     + "LEFT JOIN pg_catalog.pg_stat_user_tables s ON s.relid = c.oid "
                     + "WHERE n.nspname = ? AND c.relname = ?";
+
+    /** Oracle 只读表结构（列/注释/默认/虚拟列/自增列）。 */
+    public static final String ORACLE_TABLE_COLUMNS_SQL =
+            "SELECT c.column_id, c.column_name, c.data_type, "
+                    + "c.char_length, c.data_precision, c.data_scale, "
+                    + "c.nullable, c.virtual_column, c.identity_column, "
+                    + "m.comments, c.data_default "
+                    + "FROM all_tab_columns c "
+                    + "LEFT JOIN all_col_comments m "
+                    + "ON m.owner = c.owner AND m.table_name = c.table_name AND m.column_name = c.column_name "
+                    + "WHERE c.owner = ? AND c.table_name = ? "
+                    + "ORDER BY c.column_id";
+    /** Oracle &lt; 12c 兼容回退（无 identity_column 列）。 */
+    public static final String ORACLE_TABLE_COLUMNS_SQL_LEGACY =
+            "SELECT c.column_id, c.column_name, c.data_type, "
+                    + "c.char_length, c.data_precision, c.data_scale, "
+                    + "c.nullable, c.virtual_column, 'NO' AS identity_column, "
+                    + "m.comments, c.data_default "
+                    + "FROM all_tab_columns c "
+                    + "LEFT JOIN all_col_comments m "
+                    + "ON m.owner = c.owner AND m.table_name = c.table_name AND m.column_name = c.column_name "
+                    + "WHERE c.owner = ? AND c.table_name = ? "
+                    + "ORDER BY c.column_id";
+    public static final String ORACLE_TABLE_COMMENT_SQL =
+            "SELECT comments FROM all_tab_comments WHERE owner = ? AND table_name = ?";
+    public static final String ORACLE_TABLE_INDEXES_SQL =
+            "SELECT i.index_name, "
+                    + "CASE WHEN cons.constraint_type = 'P' THEN 'true' ELSE 'false' END AS is_primary, "
+                    + "CASE WHEN i.uniqueness = 'UNIQUE' THEN 'true' ELSE 'false' END AS is_unique, "
+                    + "ic.column_position, ic.column_name "
+                    + "FROM all_indexes i "
+                    + "JOIN all_ind_columns ic "
+                    + "ON ic.index_owner = i.owner AND ic.index_name = i.index_name "
+                    + "AND ic.table_owner = i.table_owner AND ic.table_name = i.table_name "
+                    + "LEFT JOIN all_constraints cons "
+                    + "ON cons.owner = i.table_owner AND cons.table_name = i.table_name "
+                    + "AND cons.index_name = i.index_name AND cons.constraint_type = 'P' "
+                    + "WHERE i.table_owner = ? AND i.table_name = ? "
+                    + "ORDER BY i.index_name, ic.column_position";
+    public static final String ORACLE_TABLE_ROW_ESTIMATE_SQL =
+            "SELECT num_rows, last_analyzed, NVL(blocks, 0) * 8192 AS data_bytes "
+                    + "FROM all_tables WHERE owner = ? AND table_name = ?";
+
+    /** SQL Server 只读表结构（INFORMATION_SCHEMA.COLUMNS + sys.columns/extended_properties）。 */
+    public static final String SQLSERVER_TABLE_COLUMNS_SQL =
+            "SELECT c.ORDINAL_POSITION, c.COLUMN_NAME, c.DATA_TYPE, "
+                    + "c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE, "
+                    + "c.IS_NULLABLE, "
+                    + "CASE WHEN sc.is_computed = 1 THEN 'COMPUTED' ELSE '' END AS generation_kind, "
+                    + "CASE WHEN sc.is_identity = 1 THEN 'IDENTITY' ELSE '' END AS identity_kind, "
+                    + "CAST(ep.value AS NVARCHAR(4000)) AS column_comment, "
+                    + "c.COLUMN_DEFAULT "
+                    + "FROM INFORMATION_SCHEMA.COLUMNS c "
+                    + "LEFT JOIN sys.schemas s ON s.name = c.TABLE_SCHEMA "
+                    + "LEFT JOIN sys.tables t ON t.schema_id = s.schema_id AND t.name = c.TABLE_NAME "
+                    + "LEFT JOIN sys.columns sc ON sc.object_id = t.object_id AND sc.name = c.COLUMN_NAME "
+                    + "LEFT JOIN sys.extended_properties ep "
+                    + "ON ep.major_id = t.object_id AND ep.minor_id = sc.column_id "
+                    + "AND ep.name = 'MS_Description' AND ep.class = 1 "
+                    + "WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ? "
+                    + "ORDER BY c.ORDINAL_POSITION";
+    public static final String SQLSERVER_TABLE_COMMENT_SQL =
+            "SELECT CAST(ep.value AS NVARCHAR(4000)) "
+                    + "FROM sys.tables t "
+                    + "JOIN sys.schemas s ON s.schema_id = t.schema_id "
+                    + "JOIN sys.extended_properties ep "
+                    + "ON ep.major_id = t.object_id AND ep.minor_id = 0 "
+                    + "AND ep.name = 'MS_Description' AND ep.class = 1 "
+                    + "WHERE s.name = ? AND t.name = ?";
+    public static final String SQLSERVER_TABLE_INDEXES_SQL =
+            "SELECT i.name AS index_name, "
+                    + "CASE WHEN i.is_primary_key = 1 THEN 'true' ELSE 'false' END AS is_primary, "
+                    + "CASE WHEN i.is_unique = 1 THEN 'true' ELSE 'false' END AS is_unique, "
+                    + "ic.key_ordinal AS column_position, col.name AS column_name "
+                    + "FROM sys.indexes i "
+                    + "JOIN sys.tables t ON t.object_id = i.object_id "
+                    + "JOIN sys.schemas s ON s.schema_id = t.schema_id "
+                    + "JOIN sys.index_columns ic "
+                    + "ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0 "
+                    + "JOIN sys.columns col "
+                    + "ON col.object_id = ic.object_id AND col.column_id = ic.column_id "
+                    + "WHERE s.name = ? AND t.name = ? AND i.name IS NOT NULL "
+                    + "ORDER BY i.is_primary_key DESC, i.name, ic.key_ordinal";
+    public static final String SQLSERVER_TABLE_ROW_ESTIMATE_SQL =
+            "SELECT SUM(CASE WHEN ps.index_id IN (0, 1) THEN ps.row_count ELSE 0 END) AS estimated_rows, "
+                    + "SUM(CASE WHEN ps.index_id IN (0, 1) THEN ps.used_page_count ELSE 0 END) * 8192 AS data_bytes, "
+                    + "SUM(CASE WHEN ps.index_id > 1 THEN ps.used_page_count ELSE 0 END) * 8192 AS index_bytes, "
+                    + "SUM(ps.used_page_count) * 8192 AS total_bytes "
+                    + "FROM sys.dm_db_partition_stats ps "
+                    + "JOIN sys.tables t ON t.object_id = ps.object_id "
+                    + "JOIN sys.schemas s ON s.schema_id = t.schema_id "
+                    + "WHERE s.name = ? AND t.name = ?";
 
     public static final String MYSQL_TABLE_INDEXES_SQL =
             "SELECT index_name, non_unique, seq_in_index, column_name, sub_part "
@@ -911,7 +1009,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             // 末参 provenPrincipal = 探针实际认证的账号（证明账号维度：历史残留
             // 证明曾因无账号维度永久误杀）。传值与 openConnection 的账号选择分支一致。
             permissionProofService.proveAndStore(resolved,
-                    credentialDomain(source.getEnvironment()), connection, null,
+                    credentialDomain(source.getEnvironment()), unwrapConnection(connection), null,
                     provenPrincipal(resolved));
         } catch (RuntimeException exception) {
             // proof capture must never fail the verification itself
@@ -987,7 +1085,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         }
         try {
             Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
-                    source.getEnvironment(), source.getRegionId(),
+                    InfrastructureCloudEnvironmentResolver.credentialEnvironment(source),
+                    source.getRegionId(),
                     source.getProductType(), source.getInstanceId());
             if (!found.isPresent()) {
                 return result(source, target, InfrastructureVerificationStatus.NOT_FOUND,
@@ -1168,6 +1267,41 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
      * 不在 scanner 外重建第二套 JDBC 纪律）。只发元数据 SELECT/SHOW，无任何写语义。
      * detail 包的面板 provider 是 SPI 薄壳，领域逻辑在此。
      */
+    static final long PANEL_QUERY_BUDGET_MS = 1500L;
+    private static final int PANEL_QUERY_TIMEOUT_SECONDS = 2;
+    private static final java.util.concurrent.ScheduledExecutorService PANEL_DEADLINE_WATCHDOG =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "infra-db-panel-watchdog");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private static InfrastructureCancelContext.Scope enterPanelQueryBudget() {
+        long budgetMs = Math.min(PANEL_QUERY_BUDGET_MS, Math.max(1L, InfrastructureCancelContext.remainingMillis()));
+        final InfrastructureCancelContext.CancelToken token =
+                InfrastructureCancelContext.create(null, budgetMs);
+        final InfrastructureCancelContext.Scope scope = InfrastructureCancelContext.enter(token);
+        final java.util.concurrent.ScheduledFuture<?> watchdog = PANEL_DEADLINE_WATCHDOG.schedule(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        token.cancel("database panel query exceeded " + PANEL_QUERY_BUDGET_MS + "ms budget");
+                    }
+                }, budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        return new InfrastructureCancelContext.Scope() {
+            @Override
+            public void close() {
+                watchdog.cancel(false);
+                scope.close();
+            }
+        };
+    }
+
+    private static InfrastructureCancelContext.Scope bindPanelStatement(Statement statement) {
+        InfrastructureCancelContext.applyQueryTimeout(statement, PANEL_QUERY_TIMEOUT_SECONDS);
+        return InfrastructureCancelContext.registerStatement(statement);
+    }
+
     public InfrastructureResourcePanelVO databaseDetailPanels(
             InfrastructureSource source,
             InfrastructureVerificationTarget target) {
@@ -1180,7 +1314,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             throw requiredCredential();
         }
         return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
-            try (Connection connection = openConnection(source, resolved)) {
+            try (InfrastructureCancelContext.Scope panelBudget = enterPanelQueryBudget();
+                 Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
                 if (isOracle(source.getProductType())) {
@@ -1218,7 +1353,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             throw requiredCredential();
         }
         return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
-            try (Connection connection = openConnection(source, resolved)) {
+            try (InfrastructureCancelContext.Scope panelBudget = enterPanelQueryBudget();
+                 Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
                 if (isOracle(source.getProductType())) {
@@ -1260,7 +1396,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             throw requiredCredential();
         }
         return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
-            try (Connection connection = openConnection(source, resolved)) {
+            try (InfrastructureCancelContext.Scope panelBudget = enterPanelQueryBudget();
+                 Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
                 if (isOracle(source.getProductType())) {
@@ -1297,7 +1434,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             throw requiredCredential();
         }
         return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
-            try (Connection connection = openConnection(source, resolved)) {
+            try (InfrastructureCancelContext.Scope panelBudget = enterPanelQueryBudget();
+                 Connection connection = openConnection(source, resolved)) {
                 prepareReadOnlySession(source, connection);
                 requireProductionObservation(source, resolved, connection);
                 if (isOracle(source.getProductType())) {
@@ -1329,8 +1467,9 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         long totalBytes = 0;
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT count(1), coalesce(sum(n_live_tup), 0), "
-                        + "coalesce(sum(pg_total_relation_size(schemaname || '.' || quote_ident(relname))), 0) "
-                        + "FROM pg_stat_user_tables WHERE schemaname = ?")) {
+                        + "coalesce(sum(pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(relname))), 0) "
+                        + "FROM pg_stat_user_tables WHERE schemaname = ?");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             statement.setString(1, schema);
             try (ResultSet rs = statement.executeQuery()) {
                 if (rs.next()) {
@@ -1361,10 +1500,11 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         boolean truncated = false;
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT relname, n_live_tup, "
-                        + "pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
+                        + "pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(relname)) "
                         + "FROM pg_stat_user_tables WHERE schemaname = ? "
-                        + "ORDER BY pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
-                        + "DESC LIMIT 21")) {
+                        + "ORDER BY pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(relname)) "
+                        + "DESC LIMIT 21");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             statement.setString(1, schema);
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
@@ -1398,7 +1538,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         try (PreparedStatement statement = connection.prepareStatement(
                 "SHOW GLOBAL STATUS WHERE Variable_name IN "
                         + "('Threads_connected','Connections','Max_used_connections',"
-                        + "'Questions','Slow_queries','Uptime')")) {
+                        + "'Questions','Slow_queries','Uptime')");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
                     status.put(rs.getString(1), rs.getString(2));
@@ -1407,6 +1548,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         }
         String version = null;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery("SELECT VERSION()")) {
             if (rs.next()) {
                 version = rs.getString(1);
@@ -1440,6 +1582,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         long rollbackCount = 0;
         int backends = 0;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery(
                      "SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read "
                              + "FROM pg_stat_database WHERE datname = current_database()")) {
@@ -1453,6 +1596,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         }
         String version = null;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery("SHOW server_version")) {
             if (rs.next()) {
                 version = rs.getString(1);
@@ -1496,7 +1640,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
     private static List<List<String>> panelRows(Connection connection, String sql,
                                                 int maxRows, String... params) {
         List<List<String>> rows = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             for (int i = 0; i < params.length; i++) {
                 statement.setString(i + 1, params[i]);
             }
@@ -1961,7 +2106,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 "SELECT TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, ENGINE, TABLE_COLLATION, "
                         + "CREATE_TIME, UPDATE_TIME, TABLE_COMMENT "
                         + "FROM information_schema.TABLES "
-                        + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")) {
+                        + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             bindTable(statement, target);
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
@@ -2008,7 +2154,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             InfrastructureVerificationTarget target) throws SQLException {
         Map<String, String> typeByIndex = new LinkedHashMap<>();
         Map<String, StringBuilder> columnsByIndex = new LinkedHashMap<>();
-        try (PreparedStatement statement = connection.prepareStatement(MYSQL_TABLE_INDEXES_SQL)) {
+        try (PreparedStatement statement = connection.prepareStatement(MYSQL_TABLE_INDEXES_SQL);
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             bindTable(statement, target);
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
@@ -2040,7 +2187,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                         + "pg_indexes_size(c.oid), c.relkind, "
                         + "obj_description(c.oid, 'pg_class') "
                         + "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                        + "WHERE n.nspname = ? AND c.relname = ?")) {
+                        + "WHERE n.nspname = ? AND c.relname = ?");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             bindTable(statement, target);
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
@@ -2082,7 +2230,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             InfrastructureVerificationTarget target) throws SQLException {
         Map<String, String> typeByIndex = new LinkedHashMap<>();
         Map<String, StringBuilder> columnsByIndex = new LinkedHashMap<>();
-        try (PreparedStatement statement = connection.prepareStatement(POSTGRES_TABLE_INDEXES_SQL)) {
+        try (PreparedStatement statement = connection.prepareStatement(POSTGRES_TABLE_INDEXES_SQL);
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             bindTable(statement, target);
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
@@ -2181,7 +2330,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         long indexBytes;
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT COUNT(1), COALESCE(SUM(data_length),0), COALESCE(SUM(index_length),0) "
-                        + "FROM information_schema.tables WHERE table_schema = ?")) {
+                        + "FROM information_schema.tables WHERE table_schema = ?");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             statement.setString(1, database);
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
@@ -2213,7 +2363,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 "SELECT table_name, table_rows, data_length, index_length "
                         + "FROM information_schema.tables "
                         + "WHERE table_schema = ? "
-                        + "ORDER BY (data_length + index_length) DESC LIMIT 21")) {
+                        + "ORDER BY (data_length + index_length) DESC LIMIT 21");
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement)) {
             statement.setString(1, database);
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
@@ -2254,6 +2405,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         long rollbackCount = 0;
         int backends = 0;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery(
                      "SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read "
                              + "FROM pg_stat_database WHERE datname = current_database()")) {
@@ -2267,6 +2419,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         }
         String version = null;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery("SHOW server_version")) {
             if (rs.next()) {
                 version = rs.getString(1);
@@ -2288,13 +2441,29 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 entries, null, null, null, null));
         long totalBytes = 0;
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery(
                      "SELECT pg_database_size(current_database())")) {
             if (rs.next()) {
                 totalBytes = rs.getLong(1);
             }
         }
+        Long totalTables = null;
+        try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
+             ResultSet rs = statement.executeQuery("SELECT count(1) FROM pg_stat_user_tables")) {
+            if (rs != null && rs.next()) {
+                totalTables = Long.valueOf(rs.getLong(1));
+            }
+        } catch (SQLException | RuntimeException ignored) {
+            totalTables = null;
+        }
         List<InfrastructureResourcePanelVO.Entry> summary = new ArrayList<>();
+        if (totalTables != null) {
+            summary.add(new InfrastructureResourcePanelVO.Entry(
+                    "表数量", PanelTextFormats.formatCount(String.valueOf(totalTables.longValue())), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
         summary.add(new InfrastructureResourcePanelVO.Entry(
                 "库总大小", PanelTextFormats.formatBytes(totalBytes), null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
@@ -2303,13 +2472,14 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 summary, null, null, null, null));
         List<List<String>> rows = new ArrayList<>();
         boolean truncated = false;
-        // 用户表体量（pg_stat_user_tables 只含用户 schema；n_live_tup 为统计器估算值）
+        // 用户表体量（pg_stat_user_tables 只含用户 schema；quote_ident(schemaname) 避免大小写/连字符 schema 名报错）
         try (Statement statement = connection.createStatement();
+             InfrastructureCancelContext.Scope stmtScope = bindPanelStatement(statement);
              ResultSet rs = statement.executeQuery(
                      "SELECT schemaname, relname, n_live_tup, "
-                             + "pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
+                             + "pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(relname)) "
                              + "FROM pg_stat_user_tables "
-                             + "ORDER BY pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
+                             + "ORDER BY pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(relname)) "
                              + "DESC LIMIT 21")) {
             while (rs.next()) {
                 if (rows.size() >= PANEL_TABLE_ROWS) {
@@ -2477,6 +2647,12 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             InfrastructureSource source,
             InfrastructureVerificationTarget target,
             Connection connection) throws SQLException {
+        if (isOracle(source.getProductType())) {
+            return readOracleTableMetadata(source, target, connection);
+        }
+        if (isSqlServer(source.getProductType())) {
+            return readSqlServerTableMetadata(source, target, connection);
+        }
         boolean postgres = isPostgres(source.getProductType());
         if (postgres) {
             /* Day 4:PG 视图/物化视图列结构——命中(v/m)即按视图组装返回(无索引),
@@ -2578,7 +2754,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         DdlFetch ddlFetch = postgres
                 ? readPostgresDdl(target, connection, tableComment)
                 : readMysqlDdl(target, connection);
-        // v3.3：数据量估算——只读统计目录一条 SELECT，绝不对业务表 COUNT(*)。
+        // v3.3：数据量估算 + 存储体量——只读统计目录一条 SELECT，绝不对业务表 COUNT(*)。
         RowEstimate estimate = readRowEstimate(target, connection, postgres);
         return new InfrastructureTableMetadataVO(
                 target.getResourceName(), source.getEnvironment(),
@@ -2586,29 +2762,320 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                 source.getInstanceName(), target.getParentPath(), clock.instant(),
                 tableComment, columnVOs, indexVOs,
                 ddlFetch.text, ddlFetch.sections, ddlFetch.truncated,
-                estimate.rows, estimate.source, estimate.statisticsUpdatedAt);
+                estimate.rows, estimate.source, estimate.statisticsUpdatedAt,
+                estimate.dataBytes, estimate.indexBytes, estimate.totalBytes);
     }
 
-    /** 行数估算（统计目录口径）；任何一步不可得都返回全 null——不伪填 0。 */
+    /** Oracle 只读表结构（ALL_TAB_COLUMNS / ALL_INDEXES / ALL_IND_COLUMNS / ALL_TABLES.NUM_ROWS）。 */
+    private InfrastructureTableMetadataVO readOracleTableMetadata(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) throws SQLException {
+        String tableComment = readSimpleTableComment(target, connection, ORACLE_TABLE_COMMENT_SQL);
+        List<TableColumnMetadata> columns = new ArrayList<>();
+        Map<String, TableColumnMetadata> columnsByName = new LinkedHashMap<>();
+        try {
+            loadOracleColumns(target, connection, ORACLE_TABLE_COLUMNS_SQL, columns, columnsByName);
+        } catch (SQLException exception) {
+            if (!isOracleUnknownColumn(exception)) {
+                throw exception;
+            }
+            columns.clear();
+            columnsByName.clear();
+            loadOracleColumns(target, connection, ORACLE_TABLE_COLUMNS_SQL_LEGACY, columns, columnsByName);
+        }
+        if (columns.isEmpty()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        Map<String, TableIndexMetadata> indexes = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(ORACLE_TABLE_INDEXES_SQL)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String name = required(rows.getString(1));
+                    boolean primary = Boolean.parseBoolean(rows.getString(2));
+                    boolean unique = Boolean.parseBoolean(rows.getString(3)) || primary;
+                    int position = requiredPositiveInt(rows.getString(4));
+                    String columnName = required(rows.getString(5));
+                    TableColumnMetadata column = columnsByName.get(columnName);
+                    if (column == null) {
+                        continue;
+                    }
+                    TableIndexMetadata index = indexes.computeIfAbsent(
+                            name, ignored -> new TableIndexMetadata(name, primary, unique));
+                    index.add(position, columnName, null);
+                    if (primary) {
+                        column.primaryKeyPosition = position;
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // ALL_INDEXES / ALL_CONSTRAINTS 权限受限时保留列信息，不阻断表结构展示
+        }
+        RowEstimate estimate = readOracleRowEstimate(target, connection);
+        return buildMetadataVO(source, target, tableComment, columns, indexes,
+                DdlFetch.empty(), estimate);
+    }
+
+    private void loadOracleColumns(
+            InfrastructureVerificationTarget target,
+            Connection connection,
+            String sql,
+            List<TableColumnMetadata> columns,
+            Map<String, TableColumnMetadata> columnsByName) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    boolean nullable = "Y".equalsIgnoreCase(rows.getString(7))
+                            || "YES".equalsIgnoreCase(rows.getString(7));
+                    boolean generated = "YES".equalsIgnoreCase(rows.getString(8));
+                    boolean autoIncrement = "YES".equalsIgnoreCase(rows.getString(9));
+                    TableColumnMetadata column = new TableColumnMetadata(
+                            requiredPositiveInt(rows.getString(1)),
+                            required(rows.getString(2)),
+                            required(rows.getString(3)).toLowerCase(Locale.ROOT),
+                            optionalLong(rows.getString(4)),
+                            optionalInt(rows.getString(5)),
+                            optionalInt(rows.getString(6)),
+                            nullable,
+                            generated,
+                            autoIncrement,
+                            InfrastructureCommentText.sanitize(
+                                    rows.getString(10),
+                                    InfrastructureCommentText.MAX_COMMENT_LENGTH),
+                            rows.getString(11));
+                    if (!columns.isEmpty()
+                            && columns.get(columns.size() - 1).position >= column.position
+                            || columnsByName.putIfAbsent(column.name, column) != null) {
+                        throw verificationFailure();
+                    }
+                    columns.add(column);
+                }
+            }
+        }
+    }
+
+    /** SQL Server 只读表结构（INFORMATION_SCHEMA.COLUMNS / sys.indexes / sys.dm_db_partition_stats）。 */
+    private InfrastructureTableMetadataVO readSqlServerTableMetadata(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) throws SQLException {
+        String tableComment = readSimpleTableComment(target, connection, SQLSERVER_TABLE_COMMENT_SQL);
+        List<TableColumnMetadata> columns = new ArrayList<>();
+        Map<String, TableColumnMetadata> columnsByName = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(SQLSERVER_TABLE_COLUMNS_SQL)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    boolean nullable = "YES".equalsIgnoreCase(rows.getString(7));
+                    boolean generated = hasText(rows.getString(8));
+                    boolean autoIncrement = hasText(rows.getString(9));
+                    TableColumnMetadata column = new TableColumnMetadata(
+                            requiredPositiveInt(rows.getString(1)),
+                            required(rows.getString(2)),
+                            required(rows.getString(3)).toLowerCase(Locale.ROOT),
+                            optionalLong(rows.getString(4)),
+                            optionalInt(rows.getString(5)),
+                            optionalInt(rows.getString(6)),
+                            nullable,
+                            generated,
+                            autoIncrement,
+                            InfrastructureCommentText.sanitize(
+                                    rows.getString(10),
+                                    InfrastructureCommentText.MAX_COMMENT_LENGTH),
+                            rows.getString(11));
+                    if (!columns.isEmpty()
+                            && columns.get(columns.size() - 1).position >= column.position
+                            || columnsByName.putIfAbsent(column.name, column) != null) {
+                        throw verificationFailure();
+                    }
+                    columns.add(column);
+                }
+            }
+        }
+        if (columns.isEmpty()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND);
+        }
+        Map<String, TableIndexMetadata> indexes = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(SQLSERVER_TABLE_INDEXES_SQL)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String name = required(rows.getString(1));
+                    boolean primary = Boolean.parseBoolean(rows.getString(2));
+                    boolean unique = Boolean.parseBoolean(rows.getString(3)) || primary;
+                    int position = requiredPositiveInt(rows.getString(4));
+                    String columnName = required(rows.getString(5));
+                    TableColumnMetadata column = columnsByName.get(columnName);
+                    if (column == null) {
+                        continue;
+                    }
+                    TableIndexMetadata index = indexes.computeIfAbsent(
+                            name, ignored -> new TableIndexMetadata(name, primary, unique));
+                    index.add(position, columnName, null);
+                    if (primary) {
+                        column.primaryKeyPosition = position;
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // sys.indexes 权限受限时保留列信息
+        }
+        RowEstimate estimate = readSqlServerRowEstimate(target, connection);
+        return buildMetadataVO(source, target, tableComment, columns, indexes,
+                DdlFetch.empty(), estimate);
+    }
+
+    private InfrastructureTableMetadataVO buildMetadataVO(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            String tableComment,
+            List<TableColumnMetadata> columns,
+            Map<String, TableIndexMetadata> indexes,
+            DdlFetch ddlFetch,
+            RowEstimate estimate) {
+        List<InfrastructureTableColumnVO> columnVOs = new ArrayList<>(columns.size());
+        for (TableColumnMetadata column : columns) {
+            columnVOs.add(column.toVO());
+        }
+        List<InfrastructureTableIndexVO> indexVOs = new ArrayList<>(indexes.size());
+        for (TableIndexMetadata index : indexes.values()) {
+            indexVOs.add(index.toVO());
+        }
+        return new InfrastructureTableMetadataVO(
+                target.getResourceName(), source.getEnvironment(),
+                source.getProviderType(), source.getInstanceId(),
+                source.getInstanceName(), target.getParentPath(), clock.instant(),
+                tableComment, columnVOs, indexVOs,
+                ddlFetch.text, ddlFetch.sections, ddlFetch.truncated,
+                estimate.rows, estimate.source, estimate.statisticsUpdatedAt,
+                estimate.dataBytes, estimate.indexBytes, estimate.totalBytes);
+    }
+
+    private String readSimpleTableComment(
+            InfrastructureVerificationTarget target, Connection connection, String sql) {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    return null;
+                }
+                return InfrastructureCommentText.sanitize(
+                        rows.getString(1), InfrastructureCommentText.MAX_COMMENT_LENGTH);
+            }
+        } catch (SQLException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private RowEstimate readOracleRowEstimate(
+            InfrastructureVerificationTarget target, Connection connection) {
+        try (PreparedStatement statement = connection.prepareStatement(ORACLE_TABLE_ROW_ESTIMATE_SQL)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    return RowEstimate.empty();
+                }
+                Long estimatedRows = nonNegativeLong(optionalLong(safeColumnString(rows, 1)));
+                java.time.Instant statsAt = safeTimestamp(rows, 2);
+                Long dataBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 3)));
+                return new RowEstimate(
+                        estimatedRows,
+                        estimatedRows != null ? "ALL_TABLES.NUM_ROWS" : null,
+                        statsAt,
+                        dataBytes,
+                        null,
+                        dataBytes);
+            }
+        } catch (SQLException | RuntimeException ignored) {
+            return RowEstimate.empty();
+        }
+    }
+
+    private RowEstimate readSqlServerRowEstimate(
+            InfrastructureVerificationTarget target, Connection connection) {
+        try (PreparedStatement statement = connection.prepareStatement(SQLSERVER_TABLE_ROW_ESTIMATE_SQL)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    return RowEstimate.empty();
+                }
+                Long estimatedRows = nonNegativeLong(optionalLong(safeColumnString(rows, 1)));
+                Long dataBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 2)));
+                Long indexBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 3)));
+                Long totalBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 4)));
+                if (totalBytes == null && (dataBytes != null || indexBytes != null)) {
+                    totalBytes = Long.valueOf((dataBytes == null ? 0L : dataBytes.longValue())
+                            + (indexBytes == null ? 0L : indexBytes.longValue()));
+                }
+                return new RowEstimate(
+                        estimatedRows,
+                        estimatedRows != null ? "sys.dm_db_partition_stats" : null,
+                        null,
+                        dataBytes,
+                        indexBytes,
+                        totalBytes);
+            }
+        } catch (SQLException | RuntimeException ignored) {
+            return RowEstimate.empty();
+        }
+    }
+
+    /** 行数估算 + 存储体量（统计目录口径）；任何一步不可得都返回 null——不伪填 0。 */
     private static final class RowEstimate {
         final Long rows;
         final String source;
         final java.time.Instant statisticsUpdatedAt;
+        final Long dataBytes;
+        final Long indexBytes;
+        final Long totalBytes;
 
-        private RowEstimate(Long rows, String source, java.time.Instant statisticsUpdatedAt) {
+        private RowEstimate(Long rows, String source, java.time.Instant statisticsUpdatedAt,
+                            Long dataBytes, Long indexBytes, Long totalBytes) {
             this.rows = rows;
             this.source = source;
             this.statisticsUpdatedAt = statisticsUpdatedAt;
+            this.dataBytes = dataBytes;
+            this.indexBytes = indexBytes;
+            this.totalBytes = totalBytes;
+        }
+
+        private static RowEstimate empty() {
+            return new RowEstimate(null, null, null, null, null, null);
+        }
+    }
+
+    private static Long nonNegativeLong(Long value) {
+        return value == null || value.longValue() < 0L ? null : value;
+    }
+
+    private static String safeColumnString(ResultSet rows, int columnIndex) {
+        try {
+            return rows.getString(columnIndex);
+        } catch (SQLException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static java.time.Instant safeTimestamp(ResultSet rows, int columnIndex) {
+        try {
+            java.sql.Timestamp timestamp = rows.getTimestamp(columnIndex);
+            return timestamp == null ? null : timestamp.toInstant();
+        } catch (SQLException | RuntimeException ignored) {
+            return null;
         }
     }
 
     /**
-     * 2026-11-23 v3.3：表数据量**估算**（用户问「这个表预估数据量多少」）。
+     * 2026-11-23 v3.3：表数据量**估算** + 存储体量（用户问「这个表预估数据量多少/多大」）。
      *
      * <p>口径与纪律：
      * <ul>
-     *   <li>MySQL/MariaDB：{@code information_schema.tables.TABLE_ROWS}（InnoDB 采样估算）；</li>
-     *   <li>PostgreSQL：{@code pg_class.reltuples} + {@code pg_stat_user_tables.last_analyze/last_vacuum}；</li>
+     *   <li>MySQL/MariaDB：{@code information_schema.tables}（TABLE_ROWS + DATA_LENGTH + INDEX_LENGTH）；</li>
+     *   <li>PostgreSQL：{@code pg_class.reltuples} + {@code pg_stat_user_tables} + {@code pg_relation_size/pg_indexes_size/pg_total_relation_size}；</li>
      *   <li>只发统计目录 SELECT（元数据表，秒级）；**不对业务表发 COUNT(*)** ——
      *       大表 COUNT 在生产会打爆 IO 与连接池，这是硬纪律。</li>
      *   <li>权限不足/视图/统计缺失 → 返回 null（诚实留白），不吞异常成 0。</li>
@@ -2621,26 +3088,28 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             bindTable(statement, target);
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
-                    return new RowEstimate(null, null, null);
+                    return RowEstimate.empty();
                 }
                 // 用 getString + optionalLong（与本类列属性读取同款），不用 getLong：
                 // 驱动在某些统计列上返回科学计数/空串，getLong 会静默给 0（把未知当空表）。
-                Long value = optionalLong(rows.getString(1));
-                if (value == null || value < 0) {
-                    return new RowEstimate(null, null, null);
+                Long value = nonNegativeLong(optionalLong(safeColumnString(rows, 1)));
+                java.time.Instant statsAt = postgres ? safeTimestamp(rows, 2) : null;
+                Long dataBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 3)));
+                Long indexBytes = nonNegativeLong(optionalLong(safeColumnString(rows, 4)));
+                Long totalBytes = postgres
+                        ? nonNegativeLong(optionalLong(safeColumnString(rows, 5)))
+                        : null;
+                if (totalBytes == null && (dataBytes != null || indexBytes != null)) {
+                    totalBytes = Long.valueOf((dataBytes == null ? 0L : dataBytes.longValue())
+                            + (indexBytes == null ? 0L : indexBytes.longValue()));
                 }
-                java.time.Instant statsAt = null;
-                if (postgres) {
-                    java.sql.Timestamp timestamp = rows.getTimestamp(2);
-                    statsAt = timestamp == null ? null : timestamp.toInstant();
-                }
-                return new RowEstimate(value,
-                        postgres ? "pg_class.reltuples" : "information_schema.tables.TABLE_ROWS",
-                        statsAt);
+                String rowsSource = value == null ? null
+                        : (postgres ? "pg_class.reltuples" : "information_schema.tables.TABLE_ROWS");
+                return new RowEstimate(value, rowsSource, statsAt, dataBytes, indexBytes, totalBytes);
             }
         } catch (SQLException | RuntimeException ignored) {
             // 统计不可得是常态（权限/视图/未 ANALYZE）：留白不断链。
-            return new RowEstimate(null, null, null);
+            return RowEstimate.empty();
         }
     }
 
@@ -4464,7 +4933,115 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         if (password.trim().isEmpty()) {
             throw requiredCredential();
         }
-        return connectionFactory.open(endpoint, username, password);
+        InfrastructureCancelContext.checkCancelled();
+        Connection raw = connectionFactory.open(endpoint, username, password);
+        return wrapCancellableConnection(raw, 30);
+    }
+
+    private static boolean isOracleUnknownColumn(SQLException exception) {
+        if (exception == null) {
+            return false;
+        }
+        if (exception.getErrorCode() == 904) {
+            return true;
+        }
+        String msg = exception.getMessage();
+        if (msg == null) {
+            return false;
+        }
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("ora-00904")
+                || lower.contains("invalid identifier")
+                || lower.contains("unknown column");
+    }
+
+    /**
+     * 为底层 JDBC {@link Connection} 套一层轻量级动态代理：
+     * 每次创建 {@link Statement}/{@link PreparedStatement} 时按 {@link InfrastructureCancelContext}
+     * 剩余截止时间设置 {@code queryTimeout}，并在 {@code execute*} 期间自动注册
+     * {@link InfrastructureCancelContext#registerStatement(Statement)}，确保取消请求真正下发
+     * {@code Statement.cancel()} 终止数据库侧查询。
+     */
+    private static final class CancellableConnectionHandler implements java.lang.reflect.InvocationHandler {
+        final Connection delegate;
+        final int preferredTimeoutSeconds;
+
+        CancellableConnectionHandler(Connection delegate, int preferredTimeoutSeconds) {
+            this.delegate = delegate;
+            this.preferredTimeoutSeconds = preferredTimeoutSeconds;
+        }
+
+        @Override
+        public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            boolean createsStatement = "createStatement".equals(name)
+                    || "prepareStatement".equals(name)
+                    || "prepareCall".equals(name);
+            if (createsStatement) {
+                InfrastructureCancelContext.checkCancelled();
+            }
+            Object result;
+            try {
+                result = method.invoke(delegate, args);
+            } catch (java.lang.reflect.InvocationTargetException invocation) {
+                throw invocation.getTargetException();
+            }
+            if (createsStatement && result instanceof Statement) {
+                Statement rawStmt = (Statement) result;
+                InfrastructureCancelContext.applyQueryTimeout(rawStmt, preferredTimeoutSeconds);
+                return wrapCancellableStatement(rawStmt, method.getReturnType());
+            }
+            return result;
+        }
+    }
+
+    static Connection wrapCancellableConnection(final Connection delegate, final int preferredTimeoutSeconds) {
+        if (delegate == null) {
+            return null;
+        }
+        return (Connection) java.lang.reflect.Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                new CancellableConnectionHandler(delegate, preferredTimeoutSeconds));
+    }
+
+    private static Connection unwrapConnection(Connection connection) {
+        if (connection != null && java.lang.reflect.Proxy.isProxyClass(connection.getClass())) {
+            java.lang.reflect.InvocationHandler handler =
+                    java.lang.reflect.Proxy.getInvocationHandler(connection);
+            if (handler instanceof CancellableConnectionHandler) {
+                return ((CancellableConnectionHandler) handler).delegate;
+            }
+        }
+        return connection;
+    }
+
+    private static Statement wrapCancellableStatement(
+            final Statement delegate, Class<?> declaredType) {
+        Class<?> iface = PreparedStatement.class.isAssignableFrom(declaredType)
+                || delegate instanceof PreparedStatement
+                ? PreparedStatement.class : Statement.class;
+        return (Statement) java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(),
+                new Class<?>[]{iface},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if (name.startsWith("execute")) {
+                        InfrastructureCancelContext.checkCancelled();
+                        try (InfrastructureCancelContext.Scope ignored =
+                                InfrastructureCancelContext.registerStatement(delegate)) {
+                            InfrastructureCancelContext.checkCancelled();
+                            return method.invoke(delegate, args);
+                        } catch (java.lang.reflect.InvocationTargetException invocation) {
+                            throw invocation.getTargetException();
+                        }
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (java.lang.reflect.InvocationTargetException invocation) {
+                        throw invocation.getTargetException();
+                    }
+                });
     }
 
     private String jdbcUrl(InfrastructureProductType product, String endpoint, String database) {

@@ -37,16 +37,27 @@ test('导航中断：只挂 GET、调用方 signal 优先、hashchange/popstate 
   );
 });
 
-test('POST 读查询必须显式 opt-in（列表/检索因 URL 长度走 body，语义仍是读）', () => {
+test('POST 读查询必须显式 opt-in（列表/检索/预检/只读探针语义仍是读，换页可断）', () => {
   const infraApi = read('../src/api/infrastructure.ts');
+  const mcpApi = read('../src/api/mcp.ts');
   // 不用 `<[^>]*>` 匹配泛型：`request.post<unknown, { total: number; ... }>` 里有 `>`，
   // 正则会在泛型中途截断（2026-11-25 实测只数到 2/3）。只钉两件：条数 + 各自靠近对应端点。
   const marked = (infraApi.match(/readOnlyPost: true/g) ?? []).length;
-  assert.equal(marked, 3, `应有三处 POST 读查询标记 readOnlyPost，实际 ${marked} 处`);
+  assert.equal(marked, 7, `infrastructure.ts 应有 7 处只读 POST 标记 readOnlyPost，实际 ${marked} 处`);
   const nearConnections = /'\/infrastructure\/connections'[\s\S]{0,200}?readOnlyPost: true/;
   const nearSearch = /'\/infrastructure\/resource-locator\/search'[\s\S]{0,200}?readOnlyPost: true/;
+  const nearVerify = /'\/infrastructure\/resource-locator\/verify'[\s\S]{0,200}?readOnlyPost: true/;
+  const nearPreview = /\/template-preview`[\s\S]{0,200}?readOnlyPost: true/;
+  const nearProbe = /\/redis-key\/probe`[\s\S]{0,200}?readOnlyPost: true/;
+  const nearConsoleLink = /'\/infrastructure\/resource-locator\/console-link'[\s\S]{0,200}?readOnlyPost: true/;
   assert.match(infraApi, nearConnections, '连接列表 POST 读未标记 readOnlyPost');
   assert.match(infraApi, nearSearch, '资源检索 POST 读未标记 readOnlyPost');
+  assert.match(infraApi, nearVerify, '资源只读验证 POST 未标记 readOnlyPost');
+  assert.match(infraApi, nearPreview, '模板预览 POST 未标记 readOnlyPost');
+  assert.match(infraApi, nearProbe, 'Redis 探活 POST 未标记 readOnlyPost');
+  assert.match(infraApi, nearConsoleLink, '控制台链接 POST 未标记 readOnlyPost');
+  assert.match(mcpApi, /\/keys\/scope-preview`[\s\S]{0,200}?readOnlyPost: true/, 'MCP 口径试算 POST 未标记 readOnlyPost');
+  assert.match(requestSource, /config\.timeout = clampRequestTimeout\(config\.timeout\);/, '请求拦截器必须强制 180s 超时硬上限');
 });
 
 test('取消静默：取消不弹 toast，但仍 reject 且带 cancelled 标记', () => {

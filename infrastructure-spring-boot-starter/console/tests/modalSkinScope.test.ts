@@ -13,7 +13,7 @@ import test from 'node:test';
  * 实测两处选择器坑：antd v6 容器类名是 `.ant-modal-container`（`.ant-modal-content`
  * 已不存在）；遮罩被 `.ant-modal-root .ant-modal-mask`（0,2,0）压过，须带 root 前缀。
  */
-const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../src/styles/control-plane.css', import.meta.url), 'utf8');
 
 test('Modal 皮肤为文档级（声明式与静态 confirm 同一套）', () => {
   assert.match(
@@ -29,8 +29,8 @@ test('Modal 皮肤为文档级（声明式与静态 confirm 同一套）', () =>
   assert.match(css, /body \.ant-modal \.ant-modal-title \{/, '标题字阶必须是文档级');
   assert.match(
     css,
-    /body \.ant-modal-root \.ant-modal-mask,[\s\S]{0,120}background: rgba\(0, 0, 0, 0\.35\);/,
-    '遮罩必须文档级且带 root 前缀（0,2,0）——单类会被 antd 压掉（实测 0.45 残留）',
+    /body \.ant-modal-root \.ant-modal-mask,[\s\S]{0,120}background: rgba\(11, 15, 25, 0\.42\);/,
+    '遮罩必须文档级且带 root 前缀（0,2,0）——单类会被 antd 压掉',
   );
   assert.doesNotMatch(
     css,

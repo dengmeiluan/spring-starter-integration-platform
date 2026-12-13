@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.configcenter;
 
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
@@ -13,6 +15,7 @@ import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.config.InfrastructureConfigCenterProperties;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.EnvironmentDomains;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
@@ -20,12 +23,17 @@ import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
+import io.github.dengmeiluan.infra.mcp.McpCallContext;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
+import io.github.dengmeiluan.infra.security.IpAllowlistMatcher;
+import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
+import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
@@ -35,6 +43,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -45,12 +54,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 服务配置中心默认实现。
@@ -79,9 +91,22 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      */
     static final String ALL_GROUPS = "*";
 
-    /** 生产环境判定：宿主里环境名由 instances 的 environment 字段给出（quotehub 用 prod）。 */
+    /**
+     * 生产域判定统一委托 {@link EnvironmentDomains#isProductionDomain(String)}：
+     * 白名单 DEV/QA/UAT 为测试，其余（含 prod/prd/production/intl-prd/spider/staging/pre/gray/未知）
+     * 一律 fail-closed 按生产对待。
+     */
     private static boolean isProductionEnvironment(String environment) {
-        return environment != null && "prod".equalsIgnoreCase(environment.trim());
+        return EnvironmentDomains.isProductionDomain(environment);
+    }
+
+    /**
+     * 当前环境下读取/对比配置时是否对密钥类键与 URL 内嵌凭据脱敏：
+     * 默认仅生产域（{@code maskProductionSecrets=true}）脱敏，显式开启 {@code maskAllSecrets=true} 时扩展至全环境。
+     */
+    private boolean shouldMaskSecrets(String environment) {
+        return properties != null && (properties.isMaskAllSecrets()
+                || (properties.isMaskProductionSecrets() && isProductionEnvironment(environment)));
     }
 
     private static final int MAX_PAGE_SIZE = 200;
@@ -99,14 +124,59 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      * 此时 publish 照常工作、只是不记 INTERNAL 账（HTTP 切面的 enrichment 审计仍在）。
      */
     private final InfrastructureConfigPublishAuditService publishAudit;
+    /** 统一安全审计与安全上下文（2026-12-08 W3 可选软注入，不破坏既有构造器）。 */
+    private volatile InfraSecurityAuditService securityAuditService;
+    private volatile InfrastructureSecurityContext securityContext;
 
-    /** 分组索引缓存（2026-11-18）：volatile 双字段，读写都在本类内，不需要锁。 */
+    @Autowired(required = false)
+    public void setSecurityAuditService(InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
+    }
+
+    @Autowired(required = false)
+    public void setSecurityContext(InfrastructureSecurityContext securityContext) {
+        this.securityContext = securityContext;
+    }
+
+    /** 分组索引缓存（单飞构建 + 30s 短 TTL + 有界并行翻页，控延迟在 500ms 内）。 */
+    private final Object groupIndexLock = new Object();
     private volatile java.util.List<InfrastructureConfigGroupVO> groupIndexCache;
     private volatile long groupIndexCachedAt;
-    /** 索引 TTL：60s。新建分组最多延迟一个 TTL 出现，VO 里带 staleAfterMillis 如实告知。 */
-    private static final long GROUP_INDEX_TTL_MS = 60_000L;
+    private volatile CompletableFuture<java.util.List<InfrastructureConfigGroupVO>> groupIndexInFlight;
+    /** 索引 TTL：30s。新建分组最多延迟一个 TTL 出现，VO 里带 staleAfterMillis 如实告知。 */
+    private static final long GROUP_INDEX_TTL_MS = 30_000L;
     /** 索引构建时每命名空间最多翻多少页（×200）——防 total 异常时失控。 */
     private static final int GROUP_INDEX_MAX_PAGES = 40;
+
+    /** scope=ALL 时 MSE OpenAPI 命名空间发现短缓存（60s），避免每次请求重复打 MSE OpenAPI。 */
+    private static final long NAMESPACE_DISCOVERY_TTL_MS = 60_000L;
+    private volatile DiscoveredNamespaces discoveredNamespacesCache;
+
+    /** diff 并发拉取预算（≤1.8s，确保 2s SLA 内有余量给 diff 算法与脱敏）。 */
+    private static final long DIFF_FETCH_BUDGET_MS = 1800L;
+
+    /** 有界 I/O 并发池：服务 listGroups 并行翻页与 diff 双侧并发读取（daemon 线程不阻断停机）。 */
+    private static final ExecutorService CONFIG_IO_POOL = Executors.newFixedThreadPool(6, new ThreadFactory() {
+        private int index = 0;
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "infra-config-io-" + (++index));
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+
+    private static final class DiscoveredNamespaces {
+        final long cachedAt;
+        final String instanceSignature;
+        final List<NamespaceRef> refs;
+
+        DiscoveredNamespaces(long cachedAt, String instanceSignature, List<NamespaceRef> refs) {
+            this.cachedAt = cachedAt;
+            this.instanceSignature = instanceSignature;
+            this.refs = refs;
+        }
+    }
 
     /*
      * ── 命名空间配置条数（2026-11-23 v3.2）──────────────────────────────────
@@ -322,6 +392,9 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      */
     @Override
     public Map<String, Integer> configCounts(boolean bypassCache) {
+        if (bypassCache) {
+            discoveredNamespacesCache = null;
+        }
         Map<String, Integer> cached = bypassCache ? null : configCountCache;
         long now = System.currentTimeMillis();
         if (cached != null && now - configCountCachedAt <= CONFIG_COUNT_TTL_MS) {
@@ -433,14 +506,25 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         return result;
     }
 
-    @Override
-    public InfrastructureConfigContentVO getConfig(String namespaceId, String group, String dataId) {
-        NamespaceRef ref = requireVisibleNamespace(namespaceId);
+    private static final class RawConfig {
+        final String body;
+        final int sizeBytes;
+        final boolean truncated;
+        final String format;
+
+        RawConfig(String body, int sizeBytes, boolean truncated, String format) {
+            this.body = body;
+            this.sizeBytes = sizeBytes;
+            this.truncated = truncated;
+            this.format = format;
+        }
+    }
+
+    private RawConfig readRawConfig(NamespaceRef ref, String resolvedGroup, String dataId) {
         if (isBlank(dataId)) {
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
         }
-        String resolvedGroup = isBlank(group) ? PUBLIC_GROUP : group;
         if (!groupVisible(resolvedGroup)) {
             // 未在白名单的分组连原文都读不到：可见性开关必须同时管住「列表」与「原文」
             throw new InfrastructureConfigCenterException(
@@ -461,10 +545,19 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         int maxChars = properties.getMaxContentChars() <= 0 ? 512 * 1024 : properties.getMaxContentChars();
         boolean truncated = content.length() > maxChars;
         String body = truncated ? content.substring(0, maxChars) : content;
+        return new RawConfig(body, content.length(), truncated, formatOf(dataId));
+    }
+
+    @Override
+    public InfrastructureConfigContentVO getConfig(String namespaceId, String group, String dataId) {
+        NamespaceRef ref = requireVisibleNamespace(namespaceId);
+        String resolvedGroup = isBlank(group) ? PUBLIC_GROUP : group;
+        RawConfig raw = readRawConfig(ref, resolvedGroup, dataId);
+        String body = raw.body;
         // 生产命名空间默认脱敏（见 ConfigSecretMasker 的类注释：配置原文不能成为
         // 「凭据不外泄」这条纪律的旁路）。
         boolean masked = false;
-        if (properties.isMaskProductionSecrets() && isProductionEnvironment(ref.environment)) {
+        if (shouldMaskSecrets(ref.environment)) {
             String maskedBody = ConfigSecretMasker.mask(body);
             masked = !maskedBody.equals(body);
             body = maskedBody;
@@ -473,10 +566,10 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 .namespaceId(ref.namespaceId)
                 .group(resolvedGroup)
                 .dataId(dataId)
-                .format(formatOf(dataId))
+                .format(raw.format)
                 .content(body)
-                .sizeBytes(content.length())
-                .truncated(truncated)
+                .sizeBytes(raw.sizeBytes)
+                .truncated(raw.truncated)
                 .publicGroup(isPublicGroup(resolvedGroup))
                 .masked(masked)
                 .build();
@@ -498,14 +591,14 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             String leftNamespaceId, String leftGroup, String leftDataId,
             String rightNamespaceId, String rightGroup, String rightDataId,
             boolean ignoreWhitespace, boolean ignoreComments) {
-        NamespaceRef leftRef = requireVisibleNamespace(leftNamespaceId);
-        NamespaceRef rightRef = requireVisibleNamespace(rightNamespaceId);
+        final NamespaceRef leftRef = requireVisibleNamespace(leftNamespaceId);
+        final NamespaceRef rightRef = requireVisibleNamespace(rightNamespaceId);
         if (isBlank(leftDataId)) {
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
         }
 
-        Pairing pairing = resolvePairing(leftRef, leftGroup, leftDataId,
+        final Pairing pairing = resolvePairing(leftRef, leftGroup, leftDataId,
                 rightRef, rightGroup, rightDataId);
         if (!pairing.paired) {
             // 配不上 ≠ 无差异。这里必须显式返回 paired=false，让页面/MCP 说「未配对」，
@@ -525,20 +618,25 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     .build();
         }
 
-        InfrastructureConfigContentVO left = getConfig(
-                leftRef.namespaceId, pairing.leftGroup, leftDataId);
-        InfrastructureConfigContentVO right = getConfig(
-                rightRef.namespaceId, pairing.rightGroup, pairing.rightDataId);
+        // 并发拉取左右两侧未脱敏原文（总预算 ≤1.8s），满足 2s 端到端 SLA。
+        CompletableFuture<RawConfig> leftFuture = CompletableFuture.supplyAsync(
+                () -> readRawConfig(leftRef, pairing.leftGroup, leftDataId), CONFIG_IO_POOL);
+        CompletableFuture<RawConfig> rightFuture = CompletableFuture.supplyAsync(
+                () -> readRawConfig(rightRef, pairing.rightGroup, pairing.rightDataId), CONFIG_IO_POOL);
 
-        // 对比两侧的凭据口径必须一致：只要**任一侧是生产**，另一侧也要脱敏。
-        // 否则「生产 vs 联调」的对比会把联调侧真实口令原样显示出来——虽然那不是生产值，
-        // 但凭据纪律的落点是「真实口令不出现在任何返回体里」，不是「只护生产那一侧」。
-        // 生产侧在 getConfig 里已脱敏，重复施加是幂等的。
-        String leftContent = left.getContent();
-        String rightContent = right.getContent();
-        if (properties.isMaskProductionSecrets()
-                && (isProductionEnvironment(leftRef.environment)
-                        || isProductionEnvironment(rightRef.environment))) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DIFF_FETCH_BUDGET_MS);
+        RawConfig leftRaw = awaitWithinBudget(leftFuture, rightFuture, deadlineNanos);
+        RawConfig rightRaw = awaitWithinBudget(rightFuture, leftFuture, deadlineNanos);
+
+        // 先在未脱敏原文上做结构化 KV diff：比较基于原文 SHA-256，但所有出参值强制过 ConfigSecretMasker，
+        // 绝不泄露明文凭据，同时用 valueDiffMasked=true 准确报告两侧不同的密文差异。
+        InfrastructureConfigDiffVO.KeyDiffVO keyDiff = ConfigDiffEngine.diffKeys(
+                leftRaw.format, leftRaw.body, rightRaw.format, rightRaw.body);
+
+        // 对比两侧的凭据口径必须一致：只要任一侧启用脱敏（默认全环境启用），两侧行级展示原文都脱敏。
+        String leftContent = leftRaw.body;
+        String rightContent = rightRaw.body;
+        if (shouldMaskSecrets(leftRef.environment) || shouldMaskSecrets(rightRef.environment)) {
             leftContent = ConfigSecretMasker.mask(leftContent);
             rightContent = ConfigSecretMasker.mask(rightContent);
         }
@@ -573,9 +671,48 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 .removedLines(summary.removed)
                 .changedLines(summary.changed)
                 .identical(summary.identical())
-                .truncated(left.isTruncated() || right.isTruncated())
+                .truncated(leftRaw.truncated || rightRaw.truncated)
                 .lines(lines)
+                .keyDiff(keyDiff)
                 .build();
+    }
+
+    private <T> T awaitWithinBudget(
+            CompletableFuture<T> primary,
+            CompletableFuture<?> sibling,
+            long deadlineNanos) {
+        long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+        try {
+            return primary.get(remainingMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            primary.cancel(true);
+            if (sibling != null) {
+                sibling.cancel(true);
+            }
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT, ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            primary.cancel(true);
+            if (sibling != null) {
+                sibling.cancel(true);
+            }
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT, ex);
+        } catch (ExecutionException ex) {
+            if (sibling != null) {
+                sibling.cancel(true);
+            }
+            Throwable cause = ex.getCause();
+            if (cause instanceof InfrastructureConfigCenterException) {
+                throw (InfrastructureConfigCenterException) cause;
+            }
+            if (cause instanceof RuntimeException) {
+                throw translate((RuntimeException) cause, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+            }
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND, cause);
+        }
     }
 
     /** 配对结果：右侧到底看哪一条、依据什么规则。 */
@@ -683,13 +820,21 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     }
 
     private List<NamespaceRef> resolveVisibleNamespaces() {
-        List<NamespaceRef> refs = new ArrayList<NamespaceRef>();
         InfrastructureConfigCenterProperties.ConfigCenterScope scope = properties.getScope() == null
                 ? InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED
                 : properties.getScope();
 
         if (scope == InfrastructureConfigCenterProperties.ConfigCenterScope.ALL) {
-            for (DataPlaneInstance instance : dataPlaneInstances()) {
+            List<DataPlaneInstance> instances = dataPlaneInstances();
+            String signature = instancesSignature(instances);
+            DiscoveredNamespaces cached = discoveredNamespacesCache;
+            long now = System.currentTimeMillis();
+            if (cached != null && signature.equals(cached.instanceSignature)
+                    && now - cached.cachedAt <= NAMESPACE_DISCOVERY_TTL_MS) {
+                return cached.refs;
+            }
+            List<NamespaceRef> refs = new ArrayList<NamespaceRef>();
+            for (DataPlaneInstance instance : instances) {
                 for (MseNamespace discovered : discoverNamespaces(instance)) {
                     if (discovered == null || isBlank(discovered.getNamespaceId())) {
                         continue;
@@ -699,9 +844,13 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                             instance.serverAddress, instance.instanceId, instance.domain));
                 }
             }
-            return refs;
+            List<NamespaceRef> snapshot = Collections.unmodifiableList(refs);
+            discoveredNamespacesCache = new DiscoveredNamespaces(
+                    System.currentTimeMillis(), signature, snapshot);
+            return snapshot;
         }
 
+        List<NamespaceRef> refs = new ArrayList<NamespaceRef>();
         for (InfrastructureConfigCenterProperties.Namespace registered : properties.getNamespaces()) {
             if (registered == null || isBlank(registered.getNamespaceId())) {
                 continue;
@@ -717,6 +866,18 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     instance.serverAddress, instance.instanceId, instance.domain));
         }
         return refs;
+    }
+
+    private static String instancesSignature(List<DataPlaneInstance> instances) {
+        StringBuilder sb = new StringBuilder();
+        for (DataPlaneInstance inst : instances) {
+            sb.append(inst.domain).append('|')
+                    .append(inst.regionId).append('|')
+                    .append(inst.instanceId).append('|')
+                    .append(inst.serverAddress).append('|')
+                    .append(inst.environment).append(';');
+        }
+        return sb.toString();
     }
 
     private NamespaceRef requireVisibleNamespace(String namespaceId) {
@@ -935,17 +1096,14 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         return listGroups(keyword, false);
     }
 
-    /** {@code bypassCache=true}（页面「刷新」）：强制重建分组索引，不吃 60s 缓存。 */
+    /** {@code bypassCache=true}（页面「刷新」）：强制重建分组索引，不吃 30s 缓存；并发请求单飞复用。 */
     @Override
     public java.util.List<InfrastructureConfigGroupVO> listGroups(
             String keyword, boolean bypassCache) {
-        long now = System.currentTimeMillis();
-        java.util.List<InfrastructureConfigGroupVO> index = groupIndexCache;
-        if (bypassCache || index == null || now - groupIndexCachedAt > GROUP_INDEX_TTL_MS) {
-            index = buildGroupIndex();
-            groupIndexCache = index;
-            groupIndexCachedAt = System.currentTimeMillis();
+        if (bypassCache) {
+            discoveredNamespacesCache = null;
         }
+        java.util.List<InfrastructureConfigGroupVO> index = resolveGroupIndex(bypassCache);
         String needle = keyword == null ? "" : keyword.trim().toLowerCase();
         if (needle.isEmpty()) {
             return index;
@@ -959,38 +1117,197 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         return hits;
     }
 
-    /** 构建分组索引：逐命名空间分页扫一遍（每页 MAX_PAGE_SIZE），只统计可见分组。 */
-    private java.util.List<InfrastructureConfigGroupVO> buildGroupIndex() {
-        java.util.List<InfrastructureConfigGroupVO> all = new ArrayList<InfrastructureConfigGroupVO>();
-        long builtAt = System.currentTimeMillis();
-        for (NamespaceRef ref : resolveVisibleNamespaces()) {
-            java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
-            for (int page = 1; page <= GROUP_INDEX_MAX_PAGES; page++) {
-                PageFetch fetched = fetchPage(ref, null, null, page, MAX_PAGE_SIZE);
-                if (fetched.items == null || fetched.items.isEmpty()) {
-                    break;
+    /** 单飞 + 30s 短 TTL 解析分组索引，消除冷启动/过期瞬间并发击穿数据面。 */
+    private java.util.List<InfrastructureConfigGroupVO> resolveGroupIndex(boolean bypassCache) {
+        long now = System.currentTimeMillis();
+        java.util.List<InfrastructureConfigGroupVO> cached = groupIndexCache;
+        if (!bypassCache && cached != null && now - groupIndexCachedAt <= GROUP_INDEX_TTL_MS) {
+            return cached;
+        }
+        CompletableFuture<java.util.List<InfrastructureConfigGroupVO>> flight;
+        boolean owner = false;
+        synchronized (groupIndexLock) {
+            long checkNow = System.currentTimeMillis();
+            if (!bypassCache && groupIndexCache != null
+                    && checkNow - groupIndexCachedAt <= GROUP_INDEX_TTL_MS) {
+                return groupIndexCache;
+            }
+            if (!bypassCache && groupIndexInFlight != null && !groupIndexInFlight.isDone()) {
+                flight = groupIndexInFlight;
+            } else {
+                flight = new CompletableFuture<java.util.List<InfrastructureConfigGroupVO>>();
+                groupIndexInFlight = flight;
+                owner = true;
+            }
+        }
+        if (owner) {
+            try {
+                java.util.List<InfrastructureConfigGroupVO> built = buildGroupIndex();
+                groupIndexCache = built;
+                groupIndexCachedAt = System.currentTimeMillis();
+                flight.complete(built);
+                return built;
+            } catch (Throwable ex) {
+                flight.completeExceptionally(ex);
+                if (ex instanceof RuntimeException) {
+                    throw (RuntimeException) ex;
                 }
-                for (NacosConfigMetadata item : fetched.items) {
-                    if (item == null || isBlank(item.getGroup()) || !groupVisible(item.getGroup())) {
-                        continue;
+                if (ex instanceof Error) {
+                    throw (Error) ex;
+                }
+                throw new IllegalStateException(ex);
+            } finally {
+                synchronized (groupIndexLock) {
+                    if (groupIndexInFlight == flight) {
+                        groupIndexInFlight = null;
                     }
-                    Integer prev = counts.get(item.getGroup());
-                    counts.put(item.getGroup(), prev == null ? 1 : prev + 1);
-                }
-                if (fetched.items.size() < MAX_PAGE_SIZE) {
-                    break;
                 }
             }
-        for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
-            all.add(InfrastructureConfigGroupVO.builder()
-                    .namespaceId(ref.namespaceId)
-                    .group(entry.getKey())
-                    .configCount(entry.getValue())
-                    .staleAfterMillis(System.currentTimeMillis() - builtAt)
-                    .build());
+        }
+        try {
+            return flight.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * 构建分组索引（两阶段有界并行翻页，零嵌套死锁风险）：
+     * 1) 各命名空间并行取第 1 页；
+     * 2) 已知 totalCount > MAX_PAGE_SIZE 的后续页扁平并行拉取，未给 totalCount 的按页序兜底；
+     * 3) 按原命名空间与分组出现顺序汇总，只统计可见分组。
+     */
+    private java.util.List<InfrastructureConfigGroupVO> buildGroupIndex() {
+        List<NamespaceRef> refs = resolveVisibleNamespaces();
+        if (refs.isEmpty()) {
+            return Collections.emptyList();
+        }
+        long builtAt = System.currentTimeMillis();
+
+        // Phase 1: 拉取各命名空间第 1 页（多命名空间并发，单命名空间直调免线程切换）
+        List<PageFetch> firstPages = new ArrayList<PageFetch>(refs.size());
+        if (refs.size() == 1) {
+            firstPages.add(fetchPage(refs.get(0), null, null, 1, MAX_PAGE_SIZE));
+        } else {
+            List<CompletableFuture<PageFetch>> futures = new ArrayList<CompletableFuture<PageFetch>>(refs.size());
+            for (final NamespaceRef ref : refs) {
+                futures.add(CompletableFuture.supplyAsync(
+                        () -> fetchPage(ref, null, null, 1, MAX_PAGE_SIZE), CONFIG_IO_POOL));
+            }
+            for (CompletableFuture<PageFetch> future : futures) {
+                firstPages.add(unwrapFuture(future));
+            }
+        }
+
+        // Phase 2: 收集已知总数的后续页（扁平并行提交到同一线程池，无嵌套阻塞）
+        final class FollowUpKey {
+            final int nsIndex;
+            final int pageNum;
+
+            FollowUpKey(int nsIndex, int pageNum) {
+                this.nsIndex = nsIndex;
+                this.pageNum = pageNum;
+            }
+        }
+        List<FollowUpKey> followUpKeys = new ArrayList<FollowUpKey>();
+        List<CompletableFuture<PageFetch>> followUpFutures = new ArrayList<CompletableFuture<PageFetch>>();
+        for (int idx = 0; idx < refs.size(); idx++) {
+            final NamespaceRef ref = refs.get(idx);
+            PageFetch p1 = firstPages.get(idx);
+            if (p1 == null || p1.items == null || p1.items.size() < MAX_PAGE_SIZE) {
+                continue;
+            }
+            if (p1.totalCount > MAX_PAGE_SIZE) {
+                int totalPages = (int) Math.min(GROUP_INDEX_MAX_PAGES,
+                        (p1.totalCount + MAX_PAGE_SIZE - 1L) / MAX_PAGE_SIZE);
+                for (int page = 2; page <= totalPages; page++) {
+                    final int targetPage = page;
+                    followUpKeys.add(new FollowUpKey(idx, targetPage));
+                    followUpFutures.add(CompletableFuture.supplyAsync(
+                            () -> fetchPage(ref, null, null, targetPage, MAX_PAGE_SIZE), CONFIG_IO_POOL));
+                }
+            }
+        }
+
+        Map<Integer, Map<Integer, PageFetch>> extraPagesByNs = new LinkedHashMap<Integer, Map<Integer, PageFetch>>();
+        for (int i = 0; i < followUpKeys.size(); i++) {
+            FollowUpKey key = followUpKeys.get(i);
+            PageFetch fetched = unwrapFuture(followUpFutures.get(i));
+            Map<Integer, PageFetch> pages = extraPagesByNs.get(key.nsIndex);
+            if (pages == null) {
+                pages = new LinkedHashMap<Integer, PageFetch>();
+                extraPagesByNs.put(key.nsIndex, pages);
+            }
+            pages.put(key.pageNum, fetched);
+        }
+
+        // Phase 3: 按命名空间顺序汇总（未知 totalCount 且满页时退回顺序续页）
+        java.util.List<InfrastructureConfigGroupVO> all = new ArrayList<InfrastructureConfigGroupVO>();
+        for (int idx = 0; idx < refs.size(); idx++) {
+            NamespaceRef ref = refs.get(idx);
+            java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+            PageFetch p1 = firstPages.get(idx);
+            accumulateGroupCounts(p1, counts);
+            if (p1 != null && p1.items != null && p1.items.size() >= MAX_PAGE_SIZE) {
+                if (p1.totalCount > MAX_PAGE_SIZE) {
+                    Map<Integer, PageFetch> extras = extraPagesByNs.get(idx);
+                    if (extras != null) {
+                        for (PageFetch extra : extras.values()) {
+                            accumulateGroupCounts(extra, counts);
+                        }
+                    }
+                } else if (p1.totalCount < 0) {
+                    for (int page = 2; page <= GROUP_INDEX_MAX_PAGES; page++) {
+                        PageFetch fetched = fetchPage(ref, null, null, page, MAX_PAGE_SIZE);
+                        if (fetched.items == null || fetched.items.isEmpty()) {
+                            break;
+                        }
+                        accumulateGroupCounts(fetched, counts);
+                        if (fetched.items.size() < MAX_PAGE_SIZE) {
+                            break;
+                        }
+                    }
+                }
+            }
+            for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+                all.add(InfrastructureConfigGroupVO.builder()
+                        .namespaceId(ref.namespaceId)
+                        .group(entry.getKey())
+                        .configCount(entry.getValue())
+                        .staleAfterMillis(System.currentTimeMillis() - builtAt)
+                        .build());
             }
         }
         return all;
+    }
+
+    private void accumulateGroupCounts(PageFetch fetched, Map<String, Integer> counts) {
+        if (fetched == null || fetched.items == null) {
+            return;
+        }
+        for (NacosConfigMetadata item : fetched.items) {
+            if (item == null || isBlank(item.getGroup()) || !groupVisible(item.getGroup())) {
+                continue;
+            }
+            Integer prev = counts.get(item.getGroup());
+            counts.put(item.getGroup(), prev == null ? 1 : prev + 1);
+        }
+    }
+
+    private static <T> T unwrapFuture(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw ex;
+        }
     }
 
     // ── 配置历史（Nacos v1 history 端点，数据面能力不确定 → 诚实降级）─────────
@@ -1090,7 +1407,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         boolean truncated = content.length() > maxChars;
         String body = truncated ? content.substring(0, maxChars) : content;
         boolean masked = false;
-        if (properties.isMaskProductionSecrets() && isProductionEnvironment(ref.environment)) {
+        if (shouldMaskSecrets(ref.environment)) {
             String maskedBody = ConfigSecretMasker.mask(body);
             masked = !maskedBody.equals(body);
             body = maskedBody;
@@ -1284,6 +1601,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 throw new InfrastructureConfigCenterException(
                         InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
             }
+            requireNotMaskedConfigWrite(ref, resolvedGroup, request.getDataId(), current,
+                    InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH);
             String currentMd5 = md5Hex(current);
             if (!currentMd5.equalsIgnoreCase(baseMd5)) {
                 // 乐观锁不命中：远端内容已被别人修改——语义是「刷新后重试」，不是「发布失败」。
@@ -1528,6 +1847,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
         }
+        requireNotMaskedConfigWrite(ref, resolvedGroup, request.getDataId(), current,
+                InfrastructureConfigPublishAuditService.OP_TYPE_ROLLBACK);
         String currentMd5 = md5Hex(current);
         String expectedMd5 = stripPairedQuotes(request.getExpectedMd5().trim());
         if (!currentMd5.equalsIgnoreCase(expectedMd5)) {
@@ -1671,6 +1992,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
         }
+        requireNotMaskedConfigWrite(ref, resolvedGroup, request.getDataId(), current,
+                InfrastructureConfigPublishAuditService.OP_TYPE_DELETE);
         String currentMd5 = md5Hex(current);
         if (!isBlank(request.getExpectedMd5())) {
             String expectedMd5 = stripPairedQuotes(request.getExpectedMd5().trim());
@@ -1731,6 +2054,114 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(),
                 currentMd5, true, null);
         return result;
+    }
+
+    /**
+     * 含脱敏密钥配置的统一写锁守卫（2026-12-08 W3）：
+     * 只要当前环境下远端配置在脱敏策略下实际发生打码，禁止经控制台/MCP 覆盖发布、回滚或删除
+     * （无论 expectedMd5 是否为空），并写内部审计与 HIGH 级 HMAC 安全审计。
+     */
+    private void requireNotMaskedConfigWrite(
+            NamespaceRef ref, String resolvedGroup, String dataId, String rawCurrent, String opType) {
+        if (ref == null || rawCurrent == null || !shouldMaskSecrets(ref.environment)) {
+            return;
+        }
+        if (ConfigSecretMasker.mask(rawCurrent).equals(rawCurrent)) {
+            return;
+        }
+        String code = InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN.getCode();
+        if (InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH.equals(opType)) {
+            auditPublish(ref.namespaceId, resolvedGroup, dataId, false, code);
+        } else if (publishAudit != null) {
+            publishAudit.recordPublish(ref.namespaceId, resolvedGroup, dataId, null, false, code, opType);
+        }
+        recordMaskedConfigWriteDenial(ref, resolvedGroup, dataId, opType);
+        throw new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN);
+    }
+
+    private void recordMaskedConfigWriteDenial(
+            NamespaceRef ref, String resolvedGroup, String dataId, String opType) {
+        InfraSecurityAuditService audit = this.securityAuditService;
+        if (audit == null) {
+            return;
+        }
+        try {
+            McpCallContext mcpContext = McpCallContext.current();
+            boolean isMcp = mcpContext != null;
+            String channel = isMcp ? InfraSecurityAuditRecord.CHANNEL_MCP : InfraSecurityAuditRecord.CHANNEL_UI;
+            String actorType = isMcp ? InfraSecurityAuditRecord.ACTOR_AI_AGENT : InfraSecurityAuditRecord.ACTOR_HUMAN;
+            String userId = null;
+            String username = null;
+            TrustedClientIpResolver.ResolvedClientIp mcpResolvedIp = null;
+            if (isMcp) {
+                userId = mcpContext.getActorKeyId();
+                username = mcpContext.getActorKeyName();
+                mcpResolvedIp = resolveMcpClientIp(mcpContext);
+            } else if (securityContext != null) {
+                try {
+                    InfraUser user = securityContext.currentUser();
+                    if (user != null) {
+                        userId = user.getId() == null ? null : String.valueOf(user.getId());
+                        username = user.getUsername();
+                    }
+                } catch (RuntimeException ignored) {
+                    // 安全上下文未就绪时交由 recordGuardDenial 从 HttpServletRequest 兜底提取
+                }
+            }
+            String effectiveOp = opType == null ? InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH : opType;
+            String action = "CONFIG_" + effectiveOp;
+            String resource = "namespaceId=" + ref.namespaceId + ";group=" + resolvedGroup + ";dataId=" + dataId;
+            String errorSummary = "Config containing masked secrets is read-only from console/MCP (" + effectiveOp + ")";
+            audit.recordGuardDenial(
+                    channel,
+                    actorType,
+                    userId,
+                    username,
+                    InfraSecurityAuditRecord.DOMAIN_CONFIG_CENTER,
+                    "infrastructure-config-center",
+                    action,
+                    resource,
+                    ref.environment,
+                    InfraSecurityAuditService.GUARD_MASKED_CONFIG_WRITE_FORBIDDEN,
+                    InfraSecurityAuditRecord.RISK_HIGH,
+                    errorSummary,
+                    null,
+                    mcpResolvedIp,
+                    false);
+        } catch (RuntimeException ignored) {
+            // 审计落盘异常不得阻断安全拒绝响应
+        }
+    }
+
+    private TrustedClientIpResolver.ResolvedClientIp resolveMcpClientIp(McpCallContext ctx) {
+        if (ctx == null) {
+            return null;
+        }
+        String remoteIp = ctx.getRemoteIp();
+        String ip = ctx.getIp();
+        boolean hasRemote = !isBlank(remoteIp);
+        boolean hasIp = !isBlank(ip);
+        if (!hasRemote && !hasIp) {
+            return null;
+        }
+        InfraSecurityAuditService audit = this.securityAuditService;
+        TrustedClientIpResolver resolver = audit != null && audit.getClientIpResolver() != null
+                ? audit.getClientIpResolver()
+                : TrustedClientIpResolver.defaultLocalProxy();
+        if (!hasRemote) {
+            return resolver.resolve(ip.trim(), null, null);
+        }
+        String trimmedRemote = remoteIp.trim();
+        if (!hasIp) {
+            return resolver.resolve(trimmedRemote, null, null);
+        }
+        String trimmedIp = ip.trim();
+        String normRemote = IpAllowlistMatcher.normalizeLiteralIp(trimmedRemote);
+        String normIp = IpAllowlistMatcher.normalizeLiteralIp(trimmedIp);
+        boolean sameIp = trimmedIp.equals(trimmedRemote)
+                || (normRemote != null && normRemote.equals(normIp));
+        return resolver.resolve(trimmedRemote, sameIp ? null : trimmedIp, null);
     }
 
     /** 删除内部审计（opType=DELETE；成功带被删内容 MD5 摘要，原文绝不进账）。 */

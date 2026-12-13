@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import EmptyState from '../../components/EmptyState';
-import { Alert, Button, Drawer, Space, Typography } from 'antd';
-import { DrawerFooter } from '../../components/DrawerFooter';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
-// R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
-import { useColumnWidths } from '../../hooks/useColumnWidths';
-import { widthOf } from '../tablePrefs';
+import { Alert, Button, Space, Typography } from 'antd';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { ReadoutBand } from '../../components/ReadoutBand';
+import { KeyValueList } from '../../components/KeyValueList';
 import {
+  PRODUCTION_SECRET_BLOCKED_CODE,
+  WRITABLE_SECRET_UI_FORBIDDEN_CODE,
+  WRITABLE_SECRET_UI_FORBIDDEN_REASON,
   connectionEnvironmentLabel,
   connectionProviderLabel,
   connectionReasonText,
@@ -24,10 +25,8 @@ import { localDebugProviderStrategyDescription } from './connectionLocalDebugPla
 import SemanticTag from '../../components/SemanticTag';
 import { CopyButton } from '../../components/CopyButton';
 import { copyWithToast } from '../../utils/manualCopy';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
-// 2026-11-22 波14 W-A5：DDL 预览 420px 固定高的「展开」偏好 hook
-import { useExpandedPreference } from './expandedPreference.ts';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
+import { useExpandedPreference } from '../../hooks/useExpandedPreference';
 
 /**
  * Plan2-E1：导出预检抽屉（自 1040px 巨弹窗降级而来的右侧抽屉），自 ConnectionsPage
@@ -61,20 +60,6 @@ export interface ExportDrawerProps {
   PREFLIGHT_CATEGORY_LABELS: Record<string, string>;
 }
 
-/* R159-C2：预检明细表 7 列默认宽注册表（widthOf 键 = onHeaderCell 拖拽键）。
- * 此前 7 列全固定宽（合计 908=scroll.x），「连接」列长名被 268px 截到两行 tooltip
- * 也只能看一半——列宽交用户拖（热区 th[data-panel-resizable]，detail-drawer.css
- * 全局伪元素手柄），记忆键独立于抽屉宽度。 */
-const PREFLIGHT_ITEM_COLUMN_BASE: Record<string, number> = {
-  'pre|connection': 268,
-  'pre|provider': 160,
-  'pre|product': 130,
-  'pre|refs': 110,
-  'pre|compat': 150,
-  'pre|preview': 90,
-  'pre|category': 180,
-};
-
 export function ExportDrawer(props: ExportDrawerProps) {
   const {
     preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting, cancelExport,
@@ -91,42 +76,11 @@ export function ExportDrawer(props: ExportDrawerProps) {
   }>({ open: false, loading: false, result: null });
   // 2026-09-03 行级 loading：点中的「预览」钮转圈，其余行不受影响
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
-  // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接详情抽屉同款三行接线；键为 Lead 预登记）
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.exportDrawer.width.v1');
-  // R159-C2：明细表列宽拖拽+记忆（与资源中心 def 表同一 hook/热区范式，独立命名空间）。
-  // widthOf 白拿 40..1200 合法值钳制；scroll.x 随记忆联动（拖宽后横向滚动范围同步）。
-  const {
-    colWidths: preColWidths,
-    resetColumnWidth: resetPreColWidth,
-    setColumnWidths: setPreColumnWidths,
-  } = useColumnWidths('infra.connections.exportPreflightColWidths.v1');
-  /* 2026-11-22 波14 W-A5：模板内容预览（.infra-ddl-text）max-height 420 内滚的展开
-   * 出口。键裁决——**独立键** infra.conn.ddlExpanded.v1，不与验证历史的
-   * infra.conn.verificationHistoryExpanded.v1 共用：两处在不同抽屉（导出预检 vs
-   * 详情·诊断 tab），诉求互不相关（想常开 DDL 预览的人不该被迫也常开历史内滚），
-   * 同 2026-11-22 资源分布抽屉三列表「各自记键」判例。 */
   const { expanded: ddlExpanded, toggle: toggleDdlExpanded } =
     useExpandedPreference('infra.conn.ddlExpanded.v1');
-  /* 2026-11-27 分页统一：预检明细表原 ad-hoc antd Pagination（每页 8）→ ConsolePager（同全站语言）。 */
   const [prePage, setPrePage] = useState(1);
   const [prePageSize, setPrePageSize] = useState(8);
   const preItems = useMemo(() => preflight?.items ?? [], [preflight]);
-  const pagedPreItems = useMemo(
-    () => preItems.slice((prePage - 1) * prePageSize, prePage * prePageSize),
-    [preItems, prePage, prePageSize],
-  );
-  const preColWidth = useCallback(
-    (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
-      widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths),
-    [preColWidths],
-  );
-  /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
-   * 分组手柄范式给 th 挂 ←/→ ±8、Shift ±24、Home 复位（与双击同语义）；钳制与
-   * 鼠标拖拽同界（PANEL_COL_MIN/MAX_WIDTH 60..800，nudgeColumnWidth 内收敛）。 */
-  /* 2026-12-01 收编：列序锚/可见手柄/整格拖拽/键盘让位全部由 ConsoleTableSurface 注入，
-   * 本页只保留列宽注册表与记忆（preColWidths）。 */
-  const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
-    .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
   useEffect(() => {
     setPrePage(1);
@@ -150,51 +104,43 @@ export function ExportDrawer(props: ExportDrawerProps) {
     }
   };
   return (
-    <>
-  {/* 2.0.36 交互产品化：预检从 1040px 巨弹窗改为右侧抽屉——点遮罩/ESC 即关，
-      弹窗遮挡全表且关闭路径单一的"关闭很麻烦"根治（用户指令：不要弹窗）。
-      2.0.53：宽度钳制 100vw——窄视口/iframe 下固定 1040px 溢出出横向滚动。
-      2026-11-20 W3：宽度可拖（左缘手柄，双击复位），记忆 infra.connections.exportDrawer.width.v1。 */}
-  <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
-    width={drawerWidth ?? 'min(1040px, 100vw)'}
-    title="本地调试方案 · 导出预检"
-    open={preflightOpen}
-    footer={(
-      <DrawerFooter>
-        <Button onClick={() => { setPreflightOpen(false); setPreflight(null); }} disabled={exporting}>
-          返回调整
-        </Button>
-        {exporting ? (
-          // 进行中：主位换成「取消导出」——用户必须能看见进度并可停下，
-          // 而不是对着一个转圈按钮无从下手（v3.4）。
-          <Button danger onClick={cancelExport}>
-            取消导出
+      storageKey="infra.connections.exportDrawer.width.v1"
+      defaultWidth="min(1040px, 100vw)"
+      title="本地调试方案 · 导出预检"
+      open={preflightOpen}
+      footer={(
+        <>
+          <Button onClick={() => { setPreflightOpen(false); setPreflight(null); }} disabled={exporting}>
+            返回调整
           </Button>
-        ) : (
-        <Button
-          type="primary"
-          disabled={!preflight
-            || snapshotExpired
-            || preflight.status !== 'READY'
-            || preflightSummary.downloadable === 0
-            || preflightSummary.snapshotChanged}
-          onClick={() => void confirmAndExport()}
-
-        >
-          {preflight?.productionConfirmationRequired ? '进入生产只读确认' : '生成调试包'}
-        </Button>
-        )}
-      </DrawerFooter>
-    )}
-    onClose={() => {
-      if (!exporting) {
-        setPreflightOpen(false);
-        setPreflight(null);
-      }
-    }}
-  >
-    <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
+          {exporting ? (
+            <Button danger onClick={cancelExport}>
+              取消导出
+            </Button>
+          ) : (
+            <Button
+              type="primary"
+              disabled={!preflight
+                || snapshotExpired
+                || preflight.status !== 'READY'
+                || preflightSummary.downloadable === 0
+                || preflightSummary.snapshotChanged}
+              onClick={() => void confirmAndExport()}
+            >
+              {preflight?.productionConfirmationRequired ? '进入生产只读确认' : '生成调试包'}
+            </Button>
+          )}
+        </>
+      )}
+      onClose={() => {
+        if (!exporting) {
+          setPreflightOpen(false);
+          setPreflight(null);
+        }
+      }}
+    >
     {preflight ? (
       <div className="connection-preflight">
         <Alert
@@ -279,16 +225,16 @@ export function ExportDrawer(props: ExportDrawerProps) {
             ))}
           </Space>
         </div>
-        <div className="connection-preflight-counts">
-          {PREFLIGHT_CATEGORIES.map((category) => (
-            <div key={category}>
-              <Typography.Text type="secondary">
-                {PREFLIGHT_CATEGORY_LABELS[category]}
-              </Typography.Text>
-              <strong>{(preflight.counts as Record<string, number>)[category] || 0}</strong>
-            </div>
-          ))}
-        </div>
+        <ReadoutBand
+          compact
+          className="connection-preflight-counts"
+          ariaLabel="预检分类统计"
+          items={PREFLIGHT_CATEGORIES.map((category) => ({
+            key: category,
+            label: PREFLIGHT_CATEGORY_LABELS[category],
+            value: ((preflight.counts as Record<string, number>)[category] || 0).toLocaleString(),
+          }))}
+        />
         <section className="connection-preflight-items" aria-label="唯一连接明细">
           <div className="infra-detail-section-heading">
             <Typography.Text strong>唯一连接明细</Typography.Text>
@@ -296,27 +242,27 @@ export function ExportDrawer(props: ExportDrawerProps) {
               每行只代表一个最终连接；来源引用显示它被多少个 Nacos 配置复用
             </Typography.Text>
           </div>
-          <ConsoleTableSurface<InfrastructureExportPreflightItemVO>
+          <ConsoleTable<InfrastructureExportPreflightItemVO>
             tableId="connections|export-preflight"
             density="compact"
             rowKey="connectionId"
-            data={pagedPreItems}
-            widths={preColWidths}
-            onWidthsChange={setPreColumnWidths}
-            onWidthReset={resetPreColWidth}
+            data={preItems}
+            storageKey="infra.connections.exportPreflightColWidths.v1"
             findTextOf={(row) => [
               row.displayName, row.connectionId, row.providerType, row.productType,
-              row.environment, row.category,
+              row.environment, row.category, row.reasonCode, row.reasonText,
             ].map((v) => String(v ?? '')).join(' ')}
-            widthKeyOf={(key) => key}
-            defaultWidthOf={(key) => PREFLIGHT_ITEM_COLUMN_BASE[key as keyof typeof PREFLIGHT_ITEM_COLUMN_BASE]}
-            scroll={{ x: preScrollX, y: 240 }}
+            scroll={{ x: 'max-content', y: 240 }}
             emptyText={<EmptyState compact description="暂无数据" />}
             columns={[
               {
+                key: 'displayName',
+                widthKey: 'pre|connection',
                 title: '连接',
                 dataIndex: 'displayName',
-                width: preColWidth('pre|connection'),
+                width: 268,
+                sortKind: 'text',
+                sortValue: (item) => item.displayName || item.connectionId,
                 render: (value: string | null, item) => {
                   // 这张表没有 Data ID / Namespace 列，又是确认导出凭据的最后一道关口：
                   // 只写“配置名 + 环境”会把同一环境下不同实例的同名配置渲染成一模一样的几行。
@@ -337,27 +283,40 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 },
               },
               {
+                key: 'providerType',
+                widthKey: 'pre|provider',
                 title: 'Provider',
                 dataIndex: 'providerType',
-                width: preColWidth('pre|provider'),
+                width: 160,
+                sortKind: 'text',
+                sortValue: (item) => connectionProviderLabel(item.providerType),
                 render: (value: string | null) => connectionProviderLabel(value),
               },
               {
+                key: 'productType',
+                widthKey: 'pre|product',
                 title: '产品',
                 dataIndex: 'productType',
-                width: preColWidth('pre|product'),
+                width: 130,
+                sortKind: 'text',
+                sortValue: (item) => connectionProductLabel(item.productType || ''),
                 render: (value: string | null) => connectionProductLabel(value || ''),
               },
               {
+                key: 'sourceReferenceCount',
+                widthKey: 'pre|refs',
                 title: '来源引用',
                 dataIndex: 'sourceReferenceCount',
-                width: preColWidth('pre|refs'),
+                width: 110,
+                sortKind: 'number',
+                sortValue: (item) => item.sourceReferenceCount,
                 render: (value: number) => <SemanticTag tone={value > 1 ? 'info' : 'neutral'}>{value}</SemanticTag>,
               },
               {
-                title: '适配工具',
                 key: 'templateCompatibility',
-                width: preColWidth('pre|compat'),
+                widthKey: 'pre|compat',
+                title: '适配工具',
+                width: 150,
                 render: (_, item) => (
                   <Typography.Text>
                     {item.compatibleTemplateCount.toLocaleString()} 可用
@@ -366,9 +325,12 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 ),
               },
               {
-                title: '内容',
                 key: 'templatePreview',
-                width: preColWidth('pre|preview'),
+                widthKey: 'pre|preview',
+                title: '内容',
+                width: 90,
+                searchable: false,
+                resizable: false,
                 render: (_, item) => (
                   <Button
                     size="small"
@@ -381,18 +343,38 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 ),
               },
               {
+                key: 'category',
+                widthKey: 'pre|category',
                 title: '预检结果',
                 dataIndex: 'category',
-                width: preColWidth('pre|category'),
-                render: (value: InfrastructureExportPreflightCategory) => (
-                  <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[value]}</SemanticTag>
-                ),
+                width: 280,
+                sortKind: 'status',
+                sortValue: (item) => PREFLIGHT_CATEGORY_LABELS[item.category] ?? item.category,
+                render: (value: InfrastructureExportPreflightCategory, item) => {
+                  const isWritableBlocked = item.reasonCode === WRITABLE_SECRET_UI_FORBIDDEN_CODE
+                    || item.reasonCode === PRODUCTION_SECRET_BLOCKED_CODE;
+                  const reasonCopy = isWritableBlocked
+                    ? (item.reasonText || WRITABLE_SECRET_UI_FORBIDDEN_REASON)
+                    : '';
+                  return (
+                    <Space size={4} wrap>
+                      <SemanticTag tone={isWritableBlocked ? 'warning' : 'neutral'}>
+                        {PREFLIGHT_CATEGORY_LABELS[value]}
+                      </SemanticTag>
+                      {isWritableBlocked ? (
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {reasonCopy}
+                        </Typography.Text>
+                      ) : null}
+                    </Space>
+                  );
+                },
               },
             ]}
             pagination={{
               page: prePage,
               pageSize: prePageSize,
-              total: preItems.length,
+              showSizeChanger: true,
               onChange: (nextPage, nextSize) => {
                 setPrePage(nextPage);
                 setPrePageSize(nextSize);
@@ -441,31 +423,27 @@ export function ExportDrawer(props: ExportDrawerProps) {
         {(preflightReasons || []).length ? (
           <section className="connection-preflight-reasons" aria-label="受限原因">
             <Typography.Text strong>受限原因</Typography.Text>
-            <div>
-              {(preflightReasons || []).map((reason) => (
-                <div
-                  className="connection-preflight-reason"
-                  key={`${reason.category}:${reason.reasonCode}`}
-                >
-                  <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[reason.category]}</SemanticTag>
-                  <div>
-                    <Typography.Text strong>
-                      {reason.reasonText || connectionReasonText(reason.reasonCode) || connectionGenericReasonText}
-                    </Typography.Text>
-                    <Typography.Text type="secondary">
-                      环境：{reason.environments.length
-                        ? reason.environments.map(connectionEnvironmentLabel).join('、')
-                        : '未标注'}
-                      {' · '}
-                      产品：{reason.productTypes.length
-                        ? reason.productTypes.map(connectionProductLabel).join('、')
-                        : '未标注'}
-                    </Typography.Text>
-                  </div>
-                  <strong>{reason.count.toLocaleString()}</strong>
-                </div>
-              ))}
-            </div>
+            <KeyValueList
+              columns={1}
+              density="compact"
+              bordered
+              ariaLabel="受限原因明细"
+              items={(preflightReasons || []).map((reason) => ({
+                key: `${reason.category}:${reason.reasonCode}`,
+                label: (
+                  <Space size={6} wrap>
+                    <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[reason.category]}</SemanticTag>
+                    <strong>{reason.count.toLocaleString()}</strong>
+                  </Space>
+                ),
+                value: reason.reasonText || connectionReasonText(reason.reasonCode) || connectionGenericReasonText,
+                hint: `环境：${reason.environments.length
+                  ? reason.environments.map(connectionEnvironmentLabel).join('、')
+                  : '未标注'} · 产品：${reason.productTypes.length
+                  ? reason.productTypes.map(connectionProductLabel).join('、')
+                  : '未标注'}`,
+              }))}
+            />
           </section>
         ) : null}
         {preflight.productionConfirmationRequired ? (
@@ -500,7 +478,6 @@ export function ExportDrawer(props: ExportDrawerProps) {
       </div>
     )}
 
-  </Drawer>
-    </>
+    </ConsoleDrawer>
   );
 }

@@ -190,6 +190,29 @@ class ConnectionRelationSqlContractTest {
         assertTrue(rows.isEmpty(), "空集=同源坐标下确实没有（不是 null=不可得）");
     }
 
+    @Test
+    void resourceLocationsPushDownLimit201AndExactDistinctCount() {
+        insert("INSERT INTO infra_connection_snapshot VALUES (100, 'v1', 'PUBLISHED', CURRENT_TIMESTAMP)");
+        insert("INSERT INTO infra_connection_snapshot_record VALUES (1, 100, 'conn-big', 'sk-BIG',"
+                + " 'ns-1', 'NS', 'DEFAULT_GROUP', 'big_conn.properties', 'properties', 'prod')");
+        for (int i = 1; i <= 230; i++) {
+            String rk = String.format("rk-%04d", i);
+            insert("INSERT INTO infra_resource_catalog VALUES (" + (1000 + i) + ", 'REAL', '" + rk
+                    + "', 'sk-BIG', 'tbl_" + i + "', null, null, 'MYSQL', 'prod', TRUE)");
+        }
+        List<InfrastructureConnectionResourceLocationProjection> defaultCapped =
+                mapper.selectResourceLocationsByConnectionId("REAL", "conn-big");
+        assertEquals(201, defaultCapped.size(),
+                "默认 SQL 必须直接下推 LIMIT 201，绝不把 4 万行物化进 JVM");
+
+        List<InfrastructureConnectionResourceLocationProjection> customLimited =
+                mapper.selectResourceLocationsByConnectionIdLimited("REAL", "conn-big", 15);
+        assertEquals(15, customLimited.size(), "有界查询必须严格服从 LIMIT #{limit}");
+
+        long totalDistinct = mapper.countDistinctResourcesByConnectionId("REAL", "conn-big");
+        assertEquals(230L, totalDistinct, "COUNT(DISTINCT resource_key) 必须返回精确总数");
+    }
+
     // ── 端点2：selectConfigCoordinatesByConnectionId ──
 
     @Test

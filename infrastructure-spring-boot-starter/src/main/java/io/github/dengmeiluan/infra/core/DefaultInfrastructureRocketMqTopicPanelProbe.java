@@ -23,6 +23,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * DefaultMQAdminExt 只读面板探针实现（2026-09-04）。与 InfrastructureRocketMqAdminReadOnlyProbe
@@ -37,14 +42,21 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
     private static final Logger log =
             LoggerFactory.getLogger(DefaultInfrastructureRocketMqTopicPanelProbe.class);
     private static final int OPERATION_TIMEOUT_MILLIS = 10_000;
+    static final long GROUP_STATS_DEADLINE_MS = 1750L;
+    private static final ExecutorService GROUP_STATS_POOL = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "infra-rmq-group-stats");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     @Override
     public RocketMqTopicPanelProbe.TopicPanelData collect(
             String namesrvAddr, String accessKey, char[] secretKey, char[] token,
             String topic, int maxGroups) {
+        InfrastructureCancelContext.checkCancelled();
         String firstNamesrv = namesrvAddr.split("[,;]")[0].trim();
         RPCHook rpcHook = rpcHook(accessKey, secretKey, token);
-        DefaultMQAdminExt admin = newAdmin(rpcHook, firstNamesrv, "infra-topic-panel-");
+        final DefaultMQAdminExt admin = newAdmin(rpcHook, firstNamesrv, "infra-topic-panel-");
         try {
             admin.start();
         } catch (MQClientException exception) {
@@ -62,7 +74,12 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
-        try {
+        try (InfrastructureCancelContext.Scope cancelScope = InfrastructureCancelContext.register(new Runnable() {
+            @Override
+            public void run() {
+                closeAdminQuietly(admin);
+            }
+        })) {
             TopicRouteData route;
             try {
                 route = admin.examineTopicRouteInfo(topic);
@@ -115,7 +132,7 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
     }
 
     private RocketMqTopicPanelProbe.TopicPanelData groupRows(
-            DefaultMQAdminExt admin, String topic, int maxGroups,
+            final DefaultMQAdminExt admin, final String topic, int maxGroups,
             List<Map<String, String>> routeRows, Map<String, String> config) {
         List<Map<String, String>> groupRows = new ArrayList<>();
         boolean truncated = false;
@@ -123,6 +140,7 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
         int total = 0;
         org.apache.rocketmq.common.protocol.body.GroupList consumeByWho;
         try {
+            InfrastructureCancelContext.checkCancelled();
             consumeByWho = admin.queryTopicConsumeByWho(topic);
         } catch (Exception exception) {
             log.info("[RMQ-PANEL] consumeByWho failed topic={} reason={}",
@@ -131,22 +149,65 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
                     routeRows, config, groupRows, false, 0, true);
         }
         Set<String> groups = consumeByWho == null ? null : consumeByWho.getGroupList();
-        if (groups != null) {
+        if (groups != null && !groups.isEmpty()) {
             total = groups.size();
             List<String> ordered = new ArrayList<>(groups);
             Collections.sort(ordered);
-            for (String group : ordered) {
-                if (groupRows.size() >= maxGroups) {
-                    truncated = true;
-                    break;
+            if (ordered.size() > maxGroups) {
+                ordered = ordered.subList(0, maxGroups);
+                truncated = true;
+            }
+            long deadline = Math.min(
+                    System.currentTimeMillis() + GROUP_STATS_DEADLINE_MS,
+                    InfrastructureCancelContext.deadlineMillis());
+            List<Future<Map<String, String>>> futures = new ArrayList<>(ordered.size());
+            for (final String group : ordered) {
+                futures.add(GROUP_STATS_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                        new Callable<Map<String, String>>() {
+                            @Override
+                            public Map<String, String> call() {
+                                InfrastructureCancelContext.checkCancelled();
+                                try {
+                                    ConsumeStats stats = admin.examineConsumeStats(group, topic);
+                                    return groupRow(group, stats);
+                                } catch (Exception exception) {
+                                    // 该组对当前 topic 无有效位点（未订阅/无权限）：跳过该组不编造
+                                    log.debug("[RMQ-PANEL] group stats unavailable topic={} group={} reason={}",
+                                            topic, group, exception.getMessage());
+                                    return null;
+                                }
+                            }
+                        })));
+            }
+            try {
+                for (Future<Map<String, String>> future : futures) {
+                    InfrastructureCancelContext.checkCancelled();
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0L) {
+                        truncated = true;
+                        break;
+                    }
+                    try {
+                        Map<String, String> row = future.get(remaining, TimeUnit.MILLISECONDS);
+                        if (row != null) {
+                            groupRows.add(row);
+                        }
+                    } catch (java.util.concurrent.TimeoutException timeout) {
+                        truncated = true;
+                        break;
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        truncated = true;
+                        break;
+                    } catch (Exception ignored) {
+                        // 单个消费组统计失败不阻断其余消费组
+                    }
                 }
-                try {
-                    ConsumeStats stats = admin.examineConsumeStats(group, topic);
-                    groupRows.add(groupRow(group, stats));
-                } catch (Exception exception) {
-                    // 该组对当前 topic 无有效位点（未订阅/无权限）：跳过该组不编造
-                    log.debug("[RMQ-PANEL] group stats unavailable topic={} group={} reason={}",
-                            topic, group, exception.getMessage());
+            } finally {
+                for (Future<Map<String, String>> future : futures) {
+                    if (!future.isDone()) {
+                        future.cancel(true);
+                    }
                 }
             }
         }
@@ -253,9 +314,10 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
     public RocketMqTopicPanelProbe.GroupPanelData collectGroup(
             String namesrvAddr, String accessKey, char[] secretKey, char[] token,
             String group, int maxQueueRows) {
+        InfrastructureCancelContext.checkCancelled();
         String firstNamesrv = namesrvAddr.split("[,;]")[0].trim();
         RPCHook rpcHook = rpcHook(accessKey, secretKey, token);
-        DefaultMQAdminExt admin = newAdmin(rpcHook, firstNamesrv, "infra-group-panel-");
+        final DefaultMQAdminExt admin = newAdmin(rpcHook, firstNamesrv, "infra-group-panel-");
         try {
             admin.start();
         } catch (MQClientException | RuntimeException exception) {
@@ -265,22 +327,29 @@ public class DefaultInfrastructureRocketMqTopicPanelProbe implements RocketMqTop
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
         }
-        try {
+        try (InfrastructureCancelContext.Scope cancelScope = InfrastructureCancelContext.register(new Runnable() {
+            @Override
+            public void run() {
+                closeAdminQuietly(admin);
+            }
+        })) {
             // 组粒度全量位点（topic=null 聚合全部订阅）。判据按异常形态分（本仓 rocketmq
             // 构件为公司 nexus 精简版，ResponseCode 无 CONSUME_STATS_NOT_EXIST 常量）：
             // broker 业务拒绝（组不存在/无位点/不允许查询，MQClientException|MQBrokerException
-            // 携业务码）=离线组或集群策略，按缺块降级不 fail-over（与「0 文档索引无 segment」
-            // 同款语义）；连通性失败（RemotingException 等）=源侧错误，上抛触发 fail-over。
+            // 携业务码）=离线组或集群策略，按缺块降级不 fail-over；但仍须调用 examineConsumerConnectionInfo，
+            // 确保在线客户端 IP 永不因 consumeStats 报错而丢失！
             ConsumeStats stats;
             try {
+                InfrastructureCancelContext.checkCancelled();
                 stats = admin.examineConsumeStats(group, null);
             } catch (org.apache.rocketmq.client.exception.MQClientException
                     | org.apache.rocketmq.client.exception.MQBrokerException exception) {
-                log.info("[RMQ-GROUP-PANEL] group stats business-denied (offline form) "
+                log.info("[RMQ-GROUP-PANEL] group stats business-denied (fetching live connections anyway) "
                                 + "nameserver={} group={} reason={}",
                         firstNamesrv, group, String.valueOf(exception.getMessage()));
+                List<Map<String, String>> connections = connectionRows(admin, group);
                 return new RocketMqTopicPanelProbe.GroupPanelData(
-                        new ArrayList<>(), new ArrayList<>(), 0, true, false, 0, false);
+                        new ArrayList<>(), connections, 0, true, false, 0, false);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 log.warn("[RMQ-GROUP-PANEL] consumeStats interrupted nameserver={} group={}",

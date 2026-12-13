@@ -18,52 +18,50 @@ import { stripComments } from './helpers/sourceText.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcOf = (relative: string) => stripComments(readFileSync(path.resolve(here, relative), 'utf8'));
 
-/** 四个走 useResizableDrawer 的弹层：文件 → 偏好键 + 默认宽回退串。 */
+/** 四个走 ConsoleDrawer 拖拽记忆的弹层：文件 → 偏好键 + 默认宽。 */
 const RESIZABLE_POPUPS = [
   {
     file: '../src/features/connections/FieldCopyDrawer.tsx',
     key: 'infra.connections.fieldCopyDrawer.width.v1',
-    fallback: "width={drawerWidth ?? 'min(520px, 100vw)'}",
+    defaultWidth: 'defaultWidth="min(520px, 100vw)"',
   },
   {
     file: '../src/features/connections/RedisProbeDrawer.tsx',
     key: 'infra.connections.redisProbeDrawer.width.v1',
-    fallback: "width={drawerWidth ?? 'min(520px, 100vw)'}",
+    defaultWidth: 'defaultWidth="min(520px, 100vw)"',
   },
   {
     file: '../src/components/ManualCopyDrawer.tsx',
     key: 'infra.app.manualCopyDrawer.width.v1',
-    fallback: "width={drawerWidth ?? 'min(520px, 100vw)'}",
+    defaultWidth: 'defaultWidth="min(520px, 100vw)"',
   },
   {
     file: '../src/components/HotkeyPanel.tsx',
     key: 'infra.app.hotkeyPanel.width.v1',
-    fallback: 'width={drawerWidth ?? \'min(380px, 100vw)\'}',
+    defaultWidth: 'defaultWidth="min(380px, 100vw)"',
   },
 ] as const;
 
-test('四个弹层：useResizableDrawer 三件套接线（键字面量/左缘手柄/双击复位/默认宽回退）', () => {
+test('四个弹层：ConsoleDrawer 拖拽记忆三件套接线（键字面量/默认宽/共享左缘手柄与双击复位）', () => {
+  const consoleDrawer = srcOf('../src/components/ConsoleDrawer.tsx');
+  assert.ok(consoleDrawer.includes('useResizableDrawer('), 'ConsoleDrawer 未接 useResizableDrawer');
+  assert.ok(
+    consoleDrawer.includes('<DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />'),
+    'ConsoleDrawer 缺统一左缘拖拽手柄与双击复位',
+  );
   for (const popup of RESIZABLE_POPUPS) {
     const source = srcOf(popup.file);
     assert.ok(
-      source.includes(`useResizableDrawer('${popup.key}'`),
-      `${popup.file} 未接 useResizableDrawer('${popup.key}')`,
+      source.includes('<ConsoleDrawer'),
+      `${popup.file} 未走唯一抽屉外壳 ConsoleDrawer`,
     );
     assert.ok(
-      source.includes(popup.fallback),
-      `${popup.file} 缺默认宽回退 ${popup.fallback}`,
+      source.includes(`storageKey="${popup.key}"`),
+      `${popup.file} 未传 storageKey="${popup.key}"`,
     );
     assert.ok(
-      source.includes('<DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />'),
-      `${popup.file} 缺左缘拖拽手柄`,
-    );
-    assert.ok(
-      source.includes('onMouseDown={startDrawerResize}'),
-      `${popup.file} 手柄未绑拖拽`,
-    );
-    assert.ok(
-      source.includes('onDoubleClick={resetDrawerWidth}'),
-      `${popup.file} 手柄未绑双击复位`,
+      source.includes(popup.defaultWidth),
+      `${popup.file} 缺默认宽 ${popup.defaultWidth}`,
     );
   }
 });

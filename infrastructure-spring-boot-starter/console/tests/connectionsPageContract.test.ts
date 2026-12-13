@@ -95,6 +95,8 @@ const combinedSource = [
 ].join(String.fromCharCode(10));
 
 const styles = [
+  'console-table.css',
+  'control-plane.css',
   'connections.css',
   'detail-drawer.css',
   'resource-locator.css',
@@ -143,7 +145,7 @@ const connectionColumnsSource = stripComments(readFileSync(
 ));
 // W3：搜索框（防抖/斜杠聚焦/建议下拉）已组件化（Task 12），行为断言读组件源码。
 const searchBoxSource = stripComments(readFileSync(
-  new URL('../src/components/SearchBox.tsx', import.meta.url),
+  new URL('../src/components/SearchInput.tsx', import.meta.url),
   'utf8',
 ));
 
@@ -267,7 +269,7 @@ test('the invisible measure row never puts a select-all checkbox in the tab orde
   // the tab order while still letting rc-table measure the column widths.
   assert.match(
     styles,
-    /\.infrastructure-connections-page \.ant-table-measure-row\s*\{[^}]*visibility: hidden;/,
+    /\.console-table \.ant-table-measure-row\s*\{[^}]*visibility:\s*hidden;/,
   );
 });
 
@@ -478,7 +480,7 @@ test('connection table paginates on the server with a standalone pager', () => {
   assert.match(combinedSource, /useServerPagination/);
   assert.match(combinedSource, /fetchConnectionsPage/);
   assert.match(combinedSource, /pagination=\{props\.pagination \?\? false\}/);
-  assert.match(combinedSource, /pagination=\{\{[\s\S]{0,200}?total: Number\(table\.total\)/);
+  assert.match(combinedSource, /pagination=\{\{[\s\S]{0,200}?total: pagedTotal/);
   // 2.0.18 产品化：默认 100，档位 100/200/500/1000
   // 2026-11-14 修正：原来断言的是 `pageSizeOptions={[...table.pageSizeOptions]}` ——
   // 那个**展开字面量每次渲染都新建数组**，会让 antd Pagination 内部的 Select 持续 setState，
@@ -518,7 +520,7 @@ test('table density and column visibility persist under one prefs key', () => {
   assert.match(combinedSource, /visibleColumns\(tablePrefs\)/);
   // 71 轮续：scroll.x 按最终列宽合计推导（列定义已含宽屏末列填充，
   // 窄视口无填充时与 scrollXOf 同值）
-  assert.match(combinedSource, /\(columns \?\? \[\]\)\.reduce\(\(sum, column\) => sum \+ \(Number\(column\.width\) \|\| 0\), 0\)/);
+  assert.match(combinedSource, /columns\.reduce\(\(sum, column\) => sum \+ \(typeof column\.width === 'number' \? column\.width : 0\), 0\)/);
   // 2026-12-02 密度切换单源：选项映射收进 DensitySwitch（DENSITIES 只在特征层一份），
   // 这里锁「连接中心经同一组件接受密度选择」而非旧的字面 DENSITIES 引用。
   assert.match(combinedSource, /<DensitySwitch variant="icon" value=\{tablePrefs\.density\} onChange=\{applyTableDensity\} \/>/);
@@ -617,7 +619,12 @@ test('connection table exposes one primary client copy action and keeps secondar
   assert.match(combinedSource, /copyWithToast\(value, label\)/);
   assert.match(combinedSource, /copyWithManualFallback\(result\.text, 'Nacos 安全坐标'\)/);
   assert.doesNotMatch(combinedSource, /复制失败，请检查浏览器剪贴板权限/);
-  assert.match(combinedSource, /className="connection-detail-copy"/);
+  assert.match(combinedSource, /onCopy: copyable \? \(\) => void copySafeDetailValue\(rendered, label\) : undefined/);
+  const kvSource = stripComments(readFileSync(
+    new URL('../src/components/KeyValueList.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(kvSource, /<CopyButton/);
   assert.doesNotMatch(combinedSource, /normalized === MASKED_SECRET/, '单值复制的掩码守卫收进 copyWithToast，页面不许手写第二套');
 });
 
@@ -637,12 +644,12 @@ test('connection table uses opaque fixed cells and non-wrapping headers', () => 
   // --row-bg，使斑马/悬停/异常/勾选与滚动格同色——常量底会把一条行带切成列块。
   assert.match(
     styles,
-    /td\.ant-table-cell\[class\*='ant-table-cell-fix-'\][\s\S]{0,140}background-color:\s*var\(--row-bg,\s*var\(--qh-table-fixed-bg\)\)\s*!important;/,
+    /\.console-table \.ant-table-tbody > tr > td\.ant-table-cell\[class\*='ant-table-cell-fix-'\][\s\S]{0,140}background-color:\s*var\(--row-bg,\s*var\(--infra-table-fixed-bg\)\)\s*!important;/,
   );
-  assert.match(styles, /\.ant-table-tbody > tr\.ant-table-row > td \{\s*background-color:\s*var\(--row-bg\);/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr > td \{[\s\S]{0,200}background-color:\s*var\(--row-bg,\s*var\(--infra-panel-bg\)\);/);
   assert.match(
     styles,
-    /\.infrastructure-table \.ant-table-column-title\s*{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/,
+    /\.console-table \.ant-table-column-title\s*{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/,
   );
 });
 
@@ -785,8 +792,8 @@ test('connection page keeps the 1280 by 720 workbench dense enough for an intern
   );
   // 首屏状态收敛为单行健康带，替代原 10 格 KPI 卡片网格（min-height:50px 卡片已随网格删除）。
   assert.match(styles, /\.infra-connection-health-band\s*{[^}]*flex:\s*0 0 auto;/);
-  // 2026-12-01：连接表改由 ConsoleTableSurface 承载（同一引擎，size="small" 由引擎下发）。
-  assert.match(combinedSource, /<ConsoleTableSurface<InfrastructureConnectionVO>/);
+  // 2026-12-07：连接表收编为全站唯一表格组件 ConsoleTable（size="small" 由引擎统一下发）。
+  assert.match(combinedSource, /<ConsoleTable<InfrastructureConnectionVO>/);
   const surface = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
   assert.match(surface, /size="small"/, '统一引擎必须以 small 密度渲染（与 1280×720 视口口径一致）');
 });
@@ -822,7 +829,7 @@ test('connection action column stays reachable and cannot reveal scrolled conten
   assert.doesNotMatch(columnPrefsSource, /fixed: 'right'/);
   assert.match(
     styles,
-    /\.ant-table-tbody > tr\.ant-table-row > td\.ant-table-cell\[class\*='ant-table-cell-fix-'\][\s\S]{0,140}var\(--row-bg,\s*var\(--qh-table-fixed-bg\)\)/,
+    /\.console-table \.ant-table-tbody > tr > td\.ant-table-cell\[class\*='ant-table-cell-fix-'\][\s\S]{0,140}var\(--row-bg,\s*var\(--infra-table-fixed-bg\)\)/,
   );
 });
 
@@ -835,11 +842,11 @@ test('connection table region keeps pager visible via flex chain with sticky hea
   );
   assert.match(
     styles,
-    /\.connection-table-region \.ant-table-content\s*{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*auto;/,
+    /\.connection-table-region \.ant-table-content[^{]*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*auto;/,
   );
   assert.match(
     styles,
-    /\.connection-table-region \.ant-table-thead > tr > th\s*{[^}]*position:\s*sticky;/,
+    /\.connection-table-region \.console-table \.ant-table-thead > tr > th[^{]*\{[^}]*position:\s*sticky;/,
   );
   // scroll.y 不得回归（JS 量高已删）；硬编码宽度 2860 不得以任何形态回归（W3 scrollXOf）
   assert.doesNotMatch(combinedSource, /scroll=\{\{ x: 2860, y:/);
@@ -932,7 +939,13 @@ test('connection drawer and vertical stacks use the Ant Design 6 component APIs'
   // Task 6：抽屉宽度由 760 收敛为 720，为底部固定动作区让出纵向空间。
   // 第三十六轮：宽度可拖拽记忆（useResizableDrawer）——width={drawerWidth ?? 默认}
   // 第四十三轮：默认 720→1080（弹窗内表格空间；记忆值优先、窄视口 100vw 兜底不变）
-  assert.match(combinedSource, /width=\{drawerWidth \?\? 'min\(1080px, 100vw\)'\}/);
+  // 2026-12-07：抽屉外壳收编为 ConsoleDrawer（useResizableDrawer + width 透传 antd Drawer）
+  assert.match(detailDrawerSource, /<ConsoleDrawer[\s\S]{0,200}storageKey="infra\.connections\.drawerWidth\.v1"[\s\S]{0,120}defaultWidth="min\(1080px, 100vw\)"/);
+  const consoleDrawerSource = stripComments(readFileSync(
+    new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(consoleDrawerSource, /<Drawer[\s\S]{0,120}width=\{resolvedWidth\}/);
   assert.doesNotMatch(combinedSource, /<Drawer[\s\S]{0,180}\bsize=\{760\}/);
   assert.doesNotMatch(combinedSource, /<Drawer[\s\S]{0,180}\bwidth=\{760\}/);
   // v6 竖排拼写是 orientation（导出确认等抽屉/弹层内容仍在用）；
@@ -1070,8 +1083,14 @@ test('the diagnostics grid hides parser rows the backend never fills', () => {
   // parserType / observedFieldNames only exist on the metadata-only and parse-failure
   // paths, so a parsed record used to read "解析器 -" and "已检测字段 0 个" right above a
   // populated 安全解析结果 list.
-  assert.match(combinedSource, /\{selected\.parserType \? \(/);
-  assert.match(combinedSource, /\{selected\.observedFieldNames\.length \? \(/);
+  // 2026-12-07：诊断键值网格收编为 KeyValueList，按 hidden 属性条件隐藏空字段
+  assert.match(combinedSource, /key: 'parserType'[\s\S]{0,120}hidden: !selected\.parserType/);
+  assert.match(combinedSource, /key: 'observedFields'[\s\S]{0,160}hidden: !selected\.observedFieldNames\.length/);
+  const kvSource = stripComments(readFileSync(
+    new URL('../src/components/KeyValueList.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(kvSource, /items\.filter\(\(item\) => !item\.hidden\)/);
   assert.doesNotMatch(combinedSource, /<dd>\{displayValue\(selected\.parserType\)\}<\/dd>/);
 });
 
@@ -1085,13 +1104,13 @@ test('filter changes load immediately; keyword debounce is owned by SearchBox', 
   );
   assert.match(combinedSource, /setLoading\(true\);\s*setQuery\(nextQuery\)/);
   assert.doesNotMatch(combinedSource, /void loadConnections\(query\);\s*\}\)?, \[loadConnections, query\]\)\n\s*const replaceQuery/);
-  // 守卫前提正向锁：防抖必须由 SearchBox 内建承担（删掉它=每击键直发请求，测试也绿）
-  const searchBoxSource = stripComments(readFileSync(
-    new URL('../src/components/SearchBox.tsx', import.meta.url),
+  // 守卫前提正向锁：防抖必须由 SearchInput 内建承担（删掉它=每击键直发请求，测试也绿）
+  const searchInputSource = stripComments(readFileSync(
+    new URL('../src/components/SearchInput.tsx', import.meta.url),
     'utf8',
   ));
-  assert.match(searchBoxSource, /debounceRef\.current = window\.setTimeout/);
-  assert.match(searchBoxSource, /window\.clearTimeout\(debounceRef\.current\)/);
+  assert.match(searchInputSource, /debounceRef\.current = window\.setTimeout/);
+  assert.match(searchInputSource, /window\.clearTimeout\(debounceRef\.current\)/);
 });
 
 test('keyword search moves into SearchBox with server-recognized syntax', () => {
@@ -1099,10 +1118,10 @@ test('keyword search moves into SearchBox with server-recognized syntax', () => 
   // applyKeyword 提交路径（关键词变化必须重置页码）。后端自行识别 ~/* 语法——
   // syntax.value 仅展示，前端不再自行解析。连接侧 suggest 端点未上线，V1 降级为
   // 空建议（关键词即搜已够快，后端补 suggest 后接入）。
-  assert.match(combinedSource, /<SearchBox/);
+  assert.match(combinedSource, /<SearchInput/);
   assert.match(combinedSource, /value=\{query\.keyword \|\| ''\}/);
   assert.match(combinedSource, /onDebouncedChange=\{applyKeyword\}/);
-  assert.match(combinedSource, /fetchSuggestions=\{async \(\) => \[\]\}/);
+  assert.match(searchBoxSource, /fetchSuggestionsRef\.current\?\.\(q, signal\) \?\? Promise\.resolve\(\[\]\)/);
   assert.match(combinedSource, /placeholder="搜索连接名 \/ Data ID \/ 实例 \/ Namespace（按 \/ 聚焦）"/);
   assert.doesNotMatch(combinedSource, /keywordDebounceRef/);
   assert.doesNotMatch(combinedSource, /handleKeywordChange/);
@@ -1153,13 +1172,11 @@ test('W20 code-chip 原语落 polish.css，两表名称列一处规则两页套�
   assert.ok(nameRule, '找不到两表名称列的 strong 等宽规则');
   assert.match(nameRule[1], /background:\s*var\(--qh-bg-code\)/, '连接表/资源表名称列未套 chip 底');
   assert.match(nameRule[1], /border-radius:\s*var\(--infra-radius-md\)/, '名称列 chip 圆角未走 md 档');
-  // TOP5-4：读数带格距同径——connection-kpi-card 横向 32px 档对齐 .infra-readout-cell
-  const kpi = /\.connection-kpi-card\s*\{([^}]*)\}/.exec(styles);
-  assert.ok(kpi, '找不到 .connection-kpi-card 规则');
-  assert.match(kpi[1], /padding:\s*12px 32px 12px 0/, 'KPI 卡横向格距必须对齐 readout-cell 的 32px 档（16px 是旧档）');
-  // 波15 W-B4 随迁（64 实效修正）：margin-right 32 退役——32 padding + 32 margin
-  // 实效 64px，与「格间距 32px」注释不符；格距由 padding-right 单独承担，实效 32。
-  assert.doesNotMatch(kpi[1], /margin-right:/, 'KPI 卡不得再有 margin-right——32+32=64 实效回潮');
+  // TOP5-4：读数带格距同径——control-plane.css 让 .infra-readout-cell 与 .connection-kpi-card 同规则同距，零 margin-right
+  const kpi = /body \.infra-console-shell \.infra-readout-cell,\s*body \.infra-console-shell \.connection-kpi-card\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(kpi, '找不到 .infra-readout-cell 与 .connection-kpi-card 共享规则');
+  assert.match(kpi[1], /padding:\s*4px 10px/, 'KPI 卡应与 readout-cell 共用精密控制面紧凑内距');
+  assert.doesNotMatch(kpi[1], /margin-right:/, 'KPI 卡不得再有 margin-right');
 });
 
 test('connection table pushes sorting to the server across pages', () => {
@@ -1172,18 +1189,15 @@ test('connection table pushes sorting to the server across pages', () => {
   assert.match(combinedSource, /sortOrder: sort\?\.order === 'ascend' \? 'asc' : 'desc'/);
   // Plan2-B3：验证列退役后 verifiedAt 一度无表头入口；2026-09-04 表格交互轮有意恢复
   // ——入口挂健康列（key=health→verifiedAt 映射），后端白名单未动。name+health 两列可排序
-  // 2026-12-01 合并：sorter 标记由 consoleSortColumnProps 单源产出（宿主不再各写一份）。
-  assert.equal(
-    (combinedSource.match(/consoleSortColumnProps\(\{\s*kind: 'text', current: null, label: '连接名'/g) ?? []).length,
-    1,
-    '连接名列没有走统一排序列属性',
-  );
-  assert.equal(
-    (combinedSource.match(/consoleSortColumnProps\(\{ kind: 'time', current: null, label: '健康'/g) ?? []).length,
-    1,
-    '健康列（→verifiedAt）没有走统一排序列属性',
-  );
-  assert.match(combinedSource, /const next = Array\.isArray\(sorter\) \? sorter\[0\] : sorter/);
+  // 2026-12-07 表格统一：列声明 sortKind（name=text / health=time），排序受控态与三态图标由 ConsoleTable 承载
+  assert.match(columnRenderersSource, /key: 'name'[\s\S]{0,120}sortKind: 'text'/);
+  assert.match(columnRenderersSource, /key: 'health'[\s\S]{0,120}sortKind: 'time'/);
+  const consoleTableSource = stripComments(readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /const single = Array\.isArray\(sorter\) \? sorter\[0\] : sorter;/);
+  assert.match(combinedSource, /handleConsoleSortChange/);
   assert.match(combinedSource, /setTableSort\(/);
   assert.doesNotMatch(combinedSource, /sortConnections/);
   assert.doesNotMatch(combinedSource, /compareConnectionField/);
@@ -1202,7 +1216,7 @@ test('Plan2-D1 抽屉两态：tab 退休，主动作常驻顶部，四折叠区�
   // 2.0.53 折叠头摘要：四折叠区默认收起，头部即带该区关键值（坐标摘要/最近验证/资源数）
   assert.match(combinedSource, /label: \(<span className="connection-drawer-fold-head">连接坐标\{foldHint\(safeEndpointSummary\(selected\.endpointSummary\)\)\}<\/span>\)/);
   assert.match(combinedSource, /验证历史\{foldHint\(lastVerified\)\}/);
-  assert.match(combinedSource, /关联资源\{foldHint\(connectionResourceCountLabel\(selected\?\.resourceCount\)\)\}/);
+  assert.match(combinedSource, /关联资源\{foldHint\(relatedCounts\.resources == null \? \(connectionResourceCountLabel\(selected\?\.resourceCount\) \?\? EMPTY_VALUE\)/);
   // 记忆性审计#2（2026-09-04）：折叠区改受控 activeKey（useState<string[]>([]) 初始
   // 仍为全收起）——展开态跨抽屉开合保留，默认收起语义不变
   assert.match(combinedSource, /useState<string\[\]>\(\[\]\)/, '折叠区受控且初始全收起');
@@ -1338,7 +1352,7 @@ test('connections search box wires slash-focus, autofocus and the promised hint'
   // W3：/ 聚焦与挂载自动聚焦已内建于 SearchBox 组件（Task 12），页面不再自持 inputRef。
   assert.match(searchBoxSource, /bindSlashFocus/);
   assert.match(searchBoxSource, /shouldAutoSelectKeyword/);
-  assert.match(combinedSource, /<SearchBox/);
+  assert.match(combinedSource, /<SearchInput/);
   assert.match(combinedSource, /按 \/ 聚焦/);
   assert.doesNotMatch(combinedSource, /searchInputRef/);
 });
@@ -1398,7 +1412,7 @@ test('L4: 首屏加载完成前不播报快照/空态结论（listLoadedOnce 门
   assert.match(combinedSource, /snapshotDetail=\{listLoadedOnce \? connectionSnapshotFreshnessText\(\{/);
   // 空态叙事：加载完成前不播报空态结论——首载渲染骨架行×8（可感知的加载态，
   // 不遮分页器/工具栏），加载失败让位错误位；加载完成后才进入 emptyState 二分。
-  assert.match(tableComponentSource, /emptyText: /);
+  assert.match(tableComponentSource, /emptyText=\{emptyNode\}/);
   assert.match(tableComponentSource, /if \(listLoadFailed\) \{/);
   // 2026-12-02：骨架统一走 PanelSkeleton（首载 8 行 + 原包裹类保留）。
   assert.match(combinedSource, /<PanelSkeleton rows=\{8\} className="connection-table-loading"/);
@@ -1553,11 +1567,26 @@ test('health band refresh hint attributes the disabled reason in five tiers', ()
   assert.match(combinedSource, /connectionRefreshHint\(\{ sessionExpired, socketConnected, longJobActive, snapshotExpired \}\)/);
   assert.doesNotMatch(combinedSource, /refreshHint=\{snapshotExpired \?/);
   // 禁用归因只在 disabled 时出现，原生 title 在 disabled 按钮上不显示——必须 Tooltip+span；
-  // 2.0.53：disabled 时守卫 span 才进 tab 序（quick-action-guard 同款），focus 触发可读归因
-  assert.match(bandSource, /<Tooltip title=\{props\.refreshHint\} trigger=\{\['hover', 'focus'\]\}>/);
+  // 2.0.53：disabled 时守卫 span 才进 tab 序（quick-action-guard 同款），focus 触发可读归因；
+  // 2026-12-08：健康带全部 Tooltip 统一向下弹出（placement="bottom"），避免遮挡上方 KPI 卡片。
+  assert.match(bandSource, /<Tooltip title=\{props\.refreshHint\} placement="bottom" trigger=\{\['hover', 'focus'\]\}>/);
   assert.match(bandSource, /tabIndex=\{props\.refreshDisabled \? 0 : -1\}/);
   assert.match(bandSource, /aria-label=\{props\.refreshDisabled \? `刷新来源不可用：\$\{props\.refreshHint\}` : undefined\}/);
   assert.doesNotMatch(bandSource, /disabled=\{props\.refreshDisabled\}\s*\n\s*title=/);
+});
+
+test('2026-12-08 健康带全量 Tooltip 向下弹出且分页态显式区分本页与当前范围口径', () => {
+  const tooltips = [...bandSource.matchAll(/<Tooltip\b[\s\S]*?>/g)].map((m) => m[0]);
+  assert.ok(tooltips.length >= 5, `ConnectionHealthBand 应至少含 5 个 Tooltip，实际 ${tooltips.length}`);
+  for (const tag of tooltips) {
+    assert.match(tag, /placement="bottom"/, `健康带 Tooltip 缺少 placement="bottom"（会向上盖住 KPI 卡片）：${tag}`);
+  }
+  assert.match(bandSource, /scopeTotalCount\?: number;/, '健康带缺少 scopeTotalCount 范围总数入参');
+  assert.match(bandSource, /scopePendingCount\?: number;/, '健康带缺少 scopePendingCount 范围待验证入参');
+  assert.match(bandSource, /const meterPrefix = isPagedScope \? '本页验证' : '验证';/, '分页态验证指标未标明「本页验证」');
+  assert.match(bandSource, /本页 \$\{props\.pendingCount\}\/\$\{scopePending\.toLocaleString\(\)\} 待验证/, '分页态待验证入口未区分本页与范围口径');
+  assert.match(combinedSource, /scopeTotalCount=\{total\}/, 'ConnectionsPage 未向健康带传入 scopeTotalCount={total}');
+  assert.match(combinedSource, /scopePendingCount=\{scopeSummary\?\.notVerified\}/, 'ConnectionsPage 未向健康带传入 scopePendingCount');
 });
 
 test('B2 snapshot rotation wiring keeps its three page-side anchors connected', () => {
@@ -1625,9 +1654,9 @@ test('Plan2-B3 健康即沉默的机械守卫：HEALTHY 行零状态元素、异
   assert.doesNotMatch(columnPrefsSource, /title: '凭据来源'/);
   assert.match(combinedSource, /connection-compact-cell-stacked/);
   assert.match(combinedSource, /connection-name-tags/);
-  // 异常行样式三件套在连接中心切片内（底色已收口到 --row-bg，色带仍逐格）
-  assert.match(styles, /tr\.ant-table-row\.connection-row-unhealthy \{[^}]*--row-bg:\s*rgba\(207, 143, 3/);
-  assert.match(styles, /inset 3px 0 0 var\(--qh-warning\)/);
+  // 异常行样式三件套在唯一表格样式层 console-table.css（底色走 --infra-warning-bg，色带走 --infra-warning）
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row\.connection-row-unhealthy \{[^}]*--row-bg:\s*var\(--infra-warning-bg\)/);
+  assert.match(styles, /inset 3px 0 0 var\(--infra-warning\)/);
 });
 
 test('connection table cells pack primary and secondary text on one line', () => {
@@ -1715,20 +1744,18 @@ test('Plan2-C3 命令面板：四态组件接线、快捷键、最近使用与�
 });
 
 test('Plan2-C4 常用视图：GET/POST/DELETE 接线、应用=反解回 replaceQuery', () => {
-  // 2026-11-13：四段编排搬进 hooks/useConnectionSavedViews（「原始 urlFragment 缓存 /
-  // 失败必须回响 / 空名不可存」三条语义随之搬走）。断言按归属改读 hook，强度不变。
+  // 2026-12-07：常用视图收编为通用单源 hooks/useSavedViews（连接/资源共用）。
   const savedViewsSource = stripComments(readFileSync(
-    new URL('../src/hooks/useConnectionSavedViews.ts', import.meta.url), 'utf8',
+    new URL('../src/hooks/useSavedViews.ts', import.meta.url), 'utf8',
   )).replace(/\r\n/g, '\n');
-  assert.match(savedViewsSource, /listSavedViews\('connections'\)/);
-  // 保存端点 consumes=!json：筛选走 query string（saveSavedView 内部拼接），不发请求体
-  assert.match(savedViewsSource, /saveSavedView\(name, query\)/);
+  assert.match(savedViewsSource, /listSavedViews\(scope\)/);
+  assert.match(savedViewsSource, /saveRef\.current\(name, query\)/);
   assert.match(savedViewsSource, /deleteSavedView\(view\.id\)/);
   // 应用视图 = urlFragment 反解回筛选 query，交 replaceQuery 落地（同一台状态机）
-  assert.match(savedViewsSource, /replaceQuery\(queryFromSavedView\(\{/);
+  assert.match(savedViewsSource, /replaceQuery\(parseRef\.current\(\{/);
   assert.match(savedViewsSource, /rawFragmentRef\.current\.get\(view\.id\)/);
-  // 页面侧只允许通过 hook 取得这组能力（不得再直接调三个端点）
-  assert.match(source, /useConnectionSavedViews\(\{ query, replaceQuery/);
+  // 页面侧通过单源 hook 接入 connections 域（不得再直接调 listSavedViews）
+  assert.match(source, /useSavedViews<InfrastructureConnectionQuery>\(\{[\s\S]{0,160}scope: 'connections'[\s\S]{0,160}save: saveSavedView[\s\S]{0,120}parseFragment: queryFromSavedView[\s\S]{0,120}replaceQuery/);
   assert.doesNotMatch(source, /listSavedViews\('connections'\)/,
     '页面又直接调了 saved-views 端点——编排只应存在于 hook 里');
 });
@@ -1745,7 +1772,7 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
     new URL('../src/components/CommandPalette.tsx', import.meta.url),
     'utf8',
   ));
-  assert.match(paletteSource, /ref=\{inputRef\}/);
+  assert.match(paletteSource, /inputRef=\{inputRef\}/);
   assert.match(paletteSource, /inputRef\.current\?\.focus\(\)/);
   // 搜索失败与真实零结果不可同貌；二级态 Esc 先退回结果列表
   assert.match(paletteSource, /searchFailed/);
@@ -1755,16 +1782,14 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(kpiRowSource, /loaded\?: boolean/);
   assert.match(kpiRowSource, /paused \|\| !loaded/);
   assert.match(source, /loaded=\{listLoadedOnce\}/);
-  // ④ 筛选下拉与常用视图下拉：加载/失败/空三态不再同貌
-  // 2026-11-13：optionsLoading 的「在途≠没数据」语义随装配搬进 useConnectionToolbarProps
+  // ④ 筛选下拉与常用视图下拉：加载/失败/空三态不再同貌（常用视图菜单收编为 SavedViewsMenu）
   assert.match(stripComments(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8')), /optionsLoading,/);
-  // 工具栏 props 契约里 optionsLoading 是可选布尔位（装配处在 hook 里）
   assert.match(stripComments(readFileSync(new URL('../src/features/connections/toolbarFiltersProps.ts', import.meta.url), 'utf8')), /optionsLoading\?: boolean/);
-  assert.match(toolbarSource, /savedViewsLoading/);
-  assert.match(toolbarSource, /savedViewsFailed/);
-  assert.match(toolbarSource, /还没有保存过视图/);
-  // 2026-11-13：装配搬进 useConnectionToolbarProps —— 这条「在途≠没数据」的算式随之外移。
-  // 断言按归属改指 hook，算式本身**一字不改**。
+  const savedViewsMenuSource = stripComments(readFileSync(new URL('../src/components/SavedViewsMenu.tsx', import.meta.url), 'utf8'));
+  assert.match(toolbarSource, /<SavedViewsMenu/);
+  assert.match(savedViewsMenuSource, /savedViewsLoading/);
+  assert.match(savedViewsMenuSource, /savedViewsFailed/);
+  assert.match(savedViewsMenuSource, /还没有保存过视图/);
   assert.match(
     stripComments(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8')).length > 0
       ? stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'))
@@ -1772,25 +1797,28 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
     /optionsLoading: !listLoadedOnce && !listLoadFailed/,
   );
   // 保存空名 disabled + 保存失败有 toast（此前 .catch(() => undefined) 静默吞）
-  assert.match(toolbarSource, /disabled=\{!String\(savedViewName \|\| ''\)\.trim\(\)\}/);
-  // 保存失败必须有回响——文案随编排搬进 hook，断言按归属改读 hook（强度不变）
+  assert.match(savedViewsMenuSource, /disabled=\{!savedViewName\.trim\(\)\}/);
+  // 保存失败必须有回响——文案在通用单源 hook useSavedViews
   assert.match(
-    stripComments(readFileSync(new URL('../src/hooks/useConnectionSavedViews.ts', import.meta.url), 'utf8')),
+    stripComments(readFileSync(new URL('../src/hooks/useSavedViews.ts', import.meta.url), 'utf8')),
     /视图保存失败，请稍后重试/,
   );
   // ⑤ 常用视图菜单孤儿骨架消失：单 divider + 空表不出组头
-  assert.match(toolbarSource, /\.\.\.\(savedViews\.length \? \[\{ type: 'divider' as const \}\] : \[\]\)/);
-  // ⑥ 生产只读确认框在途锁（instance.update——Modal.confirm props 调用时快照）
-  assert.match(source, /modal\.update\(\{\s*\n\s*cancelButtonProps: \{ disabled: true \}/);
+  assert.match(savedViewsMenuSource, /\.\.\.\(savedViews\.length \? \[\{ type: 'divider' as const \}\] : \[\]\)/);
+  // ⑥ 生产只读确认框在途锁（2026-12-07 收编进唯一确认原语 confirmAction，内部 instance.update 锁取消/遮罩/ESC）
+  assert.match(source, /confirmAction\(\{[\s\S]{0,200}title: '确认导出生产只读连接'/);
+  const confirmActionSource = stripComments(readFileSync(
+    new URL('../src/components/confirmAction.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(confirmActionSource, /instance\.update\(\{\s*cancelButtonProps: \{ disabled: locked \}/);
   // ⑦ 复制所选字段在途 loading + 关闭守卫
   assert.match(fieldCopyDrawerSource, /loading=\{copyingFields\}/);
   assert.match(fieldCopyDrawerSource, /if \(copyingFields\) \{/);
-  // 2026-11-21 波6 随迁（W-DRAWERS）：接 useResizableDrawer 后默认宽回退仍是
-  // 同一 min() 钳制；记忆值在 hook 内另有视口平衡钳制（同 ⑧ ExportDrawer 判例）
-  assert.match(fieldCopyDrawerSource, /width=\{drawerWidth \?\? 'min\(520px, 100vw\)'\}/);
-  // ⑧ 导出预检抽屉宽度钳制（2026-11-20 W3 随迁：接 useResizableDrawer 后默认宽
-  //    回退仍是同一 min() 钳制；记忆值在 hook 内另有视口平衡钳制）
-  assert.match(exportDrawerSource, /width=\{drawerWidth \?\? 'min\(1040px, 100vw\)'\}/);
+  // 2026-12-07：接 ConsoleDrawer 后默认宽回退仍是同一 min() 钳制
+  assert.match(fieldCopyDrawerSource, /defaultWidth="min\(520px, 100vw\)"/);
+  // ⑧ 导出预检抽屉宽度钳制
+  assert.match(exportDrawerSource, /defaultWidth="min\(1040px, 100vw\)"/);
 });
 
 test('2.0.53 第三十轮：可疑点 7 透明化——策略阻断徽标自解释+双通道 Tooltip', () => {
@@ -1828,8 +1856,17 @@ test('二百四十六批：测量行按列宽签名重挂——表头 colgroup �
   // （滑移只重渲表格子树的结构性收敛），断言改读表组件源码。
   // 2026-12-02：装配下沉 features/windowedTableTbody（与资源中心共用）——
   // 表组件只留签名 memo + 共享 hook 调用，ref 镜像机制读装配本体。
-  assert.match(tableComponentSource, /const declaredWidthSignature = useMemo\(/);
-  assert.match(tableComponentSource, /useWindowedTbodyComponents<InfrastructureConnectionVO>\(/);
+  // 2026-12-07：签名计算与测量行重挂下沉 ConsoleTable + useTableWindow（两表共用唯一引擎）
+  const consoleTableSource = stripComments(readFileSync(
+    new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
+    'utf8',
+  ));
+  const tableWindowSource = stripComments(readFileSync(
+    new URL('../src/components/table/useTableWindow.ts', import.meta.url),
+    'utf8',
+  ));
+  assert.match(consoleTableSource, /const widthSignature = useMemo\(/);
+  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(spacers, widthSignature\)/);
   const tbodySource = stripComments(readFileSync(
     new URL('../src/features/windowedTableTbody.tsx', import.meta.url),
     'utf8',
@@ -1848,8 +1885,15 @@ test('第三十四轮：恢复默认列宽入口——实现收进 useColumnPref
   const hookSource = stripComments(readFileSync(new URL('../src/features/table-align/useColumnPrefs.ts', import.meta.url), 'utf8')).replace(/\s+/g, ' ');
   assert.ok(hookSource.includes('applyTablePrefs({ ...tablePrefs, widths: undefined })'), '共享钩子丢了「只清 widths」语义');
   assert.match(source, /resetColumnWidths=\{resetColumnWidths\}/);
-  assert.match(combinedSource, /tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length \? \(/);
-  assert.match(combinedSource, /恢复默认列宽/);
+  // 2026-12-07：列设置弹层收编为 ColumnSettingsPopover，列表控制栏透传 hasCustomWidths / onResetWidths
+  assert.match(listControlsSource, /hasCustomWidths=\{Boolean\(tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length\)\}/);
+  assert.match(listControlsSource, /onResetWidths=\{resetColumnWidths\}/);
+  const colSettingsSource = stripComments(readFileSync(
+    new URL('../src/components/table/ColumnSettingsPopover.tsx', import.meta.url),
+    'utf8',
+  ));
+  assert.match(colSettingsSource, /hasCustomWidths && onResetWidths/);
+  assert.match(colSettingsSource, /恢复默认列宽/);
 });
 
 
@@ -1865,8 +1909,11 @@ test('KPI cards embed per-card share bars (round 45, overlap-safe)', () => {
   // 2026-12-02：五卡主体收编 components/ReadoutCell，占比条由共享原语渲染
   // （.infra-readout-share），本页只传 sharePct。各档色不再按卡名私有（那是「五格各染一色」，
   // 早已被单一信号纪律否决），统一为弱编码。
-  assert.ok(kpiSource.includes('sharePct={card.sharePct}'), '占比应经 ReadoutCell 的 sharePct 传入');
-  assert.ok(kpiSource.includes('ReadoutCell'), '读数格必须复用 components/ReadoutCell');
+  // 2026-12-07：五卡容器收编为 ReadoutBand（内部渲染 ReadoutCell 并透传 sharePct）
+  assert.ok(kpiSource.includes('sharePct: card.sharePct'), '占比应经 ReadoutBand items 的 sharePct 传入');
+  assert.ok(kpiSource.includes('ReadoutBand'), '读数带必须复用 components/ReadoutBand');
+  const bandComponentSource = stripComments(readFileSync(new URL('../src/components/ReadoutBand.tsx', import.meta.url), 'utf8'));
+  assert.ok(bandComponentSource.includes('<ReadoutCell key={key} {...cellProps} />'), 'ReadoutBand 内部应复用 ReadoutCell');
   const polish = stripComments(readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8'));
   assert.ok(polish.includes('.infra-readout-share'), '共享原语缺占比条样式');
   assert.ok(polish.includes('.infra-readout-share-fill'));
@@ -1894,15 +1941,13 @@ test('perf root-cause guards: no content-visibility on rows, no theme transition
   assert.doesNotMatch(appSource, /setDark/);
   assert.match(appSource, /wave=\{\{ disabled: true \}\}/);
 });
-test('行底单一来源：斑马/悬停/异常/勾选都写 --row-bg，格子只读变量', () => {
-  // 2026-11-12：行内两截色的根因是「tr 染斑马 + fixed 常量底 + td 各自覆写」。
-  // 契约改为：状态只在 tr 上声明 --row-bg，数据格（含固定格）只读该变量。
-  assert.match(styles, /tr\.ant-table-row \{ --row-bg: var\(--qh-card-bg\); \}/);
-  // 坐标台：斑马取值回到卡底（分隔改极细行线），偶行仍显式声明 --row-bg，单一来源不许退化。
-  assert.match(styles, /tr\.ant-table-row:nth-child\(even\) \{ --row-bg: var\(--qh-card-bg\); \}/);
-  assert.match(styles, /tr\.ant-table-row:hover \{ --row-bg: var\(--qh-row-hover-bg\); \}/);
-  assert.match(styles, /tr\.ant-table-row\.ant-table-row-selected \{ --row-bg: color-mix/);
-  assert.match(styles, /tr\.ant-table-row\.connection-row-unhealthy \{ --row-bg: rgba\(207, 143, 3, 0\.07\)/);
+test('行底单一来源：默认/悬停/异常/勾选都写 --row-bg，格子只读变量', () => {
+  // 2026-12-07：表格行底收编进唯一表格样式层 console-table.css，
+  // 状态只在 tr.console-table-row 上声明 --row-bg，普通格与冻结格统一读该变量。
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row \{[^}]*--row-bg:\s*var\(--infra-panel-bg\);/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row:hover \{[^}]*--row-bg:\s*var\(--infra-row-hover-bg\);/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row\.ant-table-row-selected[^{]*\{[^}]*--row-bg:\s*var\(--infra-primary-bg\);/);
+  assert.match(styles, /\.console-table \.ant-table-tbody > tr\.console-table-row\.connection-row-unhealthy \{[^}]*--row-bg:\s*var\(--infra-warning-bg\);/);
   // 旧写法不得回潮：状态直属 td 的背景与固定列常量底都会重新制造两截色
   assert.doesNotMatch(styles, /\.infrastructure-connections-page[^{]*tr\.ant-table-row-selected > td \{\s*background:/);
   assert.doesNotMatch(styles, /\.infrastructure-connections-page[^{]*tr\.connection-row-unhealthy > td \{\s*background:/);
@@ -1937,55 +1982,63 @@ test('页面行数预算：连接页不得静默膨胀（当前 3646，上限 36
 // dt 与 dd 同为主色、值无强调、机器值无等宽。两条契约守住两刀不回潮：
 // 刀1 键降次色/值维持主色+500 轻强调（CSS 灰阶与字重，不做 ES 的右对齐大改）；
 // 刀2 坐标类机器值包 <code> 走 --qh-mono（JSX 按行注入 mono，CSS 提供等宽）。
-test('连接抽屉 kv 键灰值亮：dt 次色、dd 主色+500 轻强调（对标 ES 两档范式）', () => {
+test('连接抽屉 kv 全面收编为 KeyValueList 横向列头表格（列头次色柔底、值主色等宽、零左侧 K-V 窄列）', () => {
   const drawerCss = stripComments(readFileSync(
     new URL('../src/styles/detail-drawer.css', import.meta.url),
     'utf8',
   ));
-  assert.match(
+  const tableCss = stripComments(readFileSync(
+    new URL('../src/styles/console-table.css', import.meta.url),
+    'utf8',
+  ));
+  assert.doesNotMatch(
     drawerCss,
-    /\.infrastructure-detail-grid dt,\s*\.infrastructure-detail-list dt\s*\{[^}]*color:\s*var\(--qh-text-secondary\)[^}]*--qh-muted-bg/s,
-    'dt（键）必须是 --qh-text-secondary 次色——与 infra-panel-kv 标签、资源定位页元信息 kv 同源；'
-      + '退回主色就是回到「一片灰」',
+    /\.infrastructure-detail-(?:grid|list)\s*>\s*div\s*\{[^}]*grid-template-columns:\s*(?:88|120|160)px/s,
+    'detail-drawer.css 不得残留 88px/120px/160px 左侧 K-V 覆写，否则会劫持 KeyValueList 横向列头表格',
   );
   assert.match(
-    drawerCss,
-    /\.infrastructure-detail-grid dd,\s*\.infrastructure-detail-list dd\s*\{[^}]*color:\s*var\(--qh-text\)\s*;[^}]*font-weight:\s*500/s,
-    'dd（值）维持主色并加 500 轻强调——扫读时值先跳出来、键只作定位',
+    tableCss,
+    /\.infra-kv-label\s*\{[^}]*background:\s*var\(--infra-muted-bg\)[^}]*color:\s*var\(--infra-text-secondary\)/s,
+    'KeyValueList 列头必须是 --infra-muted-bg 柔底 + --infra-text-secondary 次色',
+  );
+  assert.match(
+    tableCss,
+    /\.infra-kv-value\s*\{[^}]*color:\s*var\(--infra-text\)[^}]*font-variant-numeric:\s*tabular-nums/s,
+    'KeyValueList 值格必须维持 --infra-text 主色并启用 tabular-nums',
   );
 });
 
-test('连接抽屉机器值等宽：坐标/实例名/端点/账号包 <code> 走 --qh-mono', () => {
-  const drawerCss = stripComments(readFileSync(
-    new URL('../src/styles/detail-drawer.css', import.meta.url),
+test('连接抽屉机器值等宽：坐标/实例名/端点/账号走 KeyValueList mono 等宽档', () => {
+  // 2026-12-07：详情键值收编为 KeyValueList，页面侧以 safeDetailKvItem(..., { mono: true }) 注入等宽
+  assert.match(
+    source,
+    /safeDetailKvItem\('nacosServerAddress', 'Nacos 地址', safeEndpointSummary\(selected\.nacosServerAddress\), \{ mono: true \}\)/,
+    'Nacos 坐标串应传 mono: true',
+  );
+  assert.match(
+    source,
+    /safeDetailKvItem\('instance', '实例', selected\.instanceName \|\| selected\.instanceId, \{ mono: true \}\)/,
+    '实例名应传 mono: true',
+  );
+  assert.match(
+    source,
+    /safeDetailKvItem\('endpointSummary', '安全端点', safeEndpointSummary\(selected\.endpointSummary\), \{ mono: true \}\)/,
+    'host:port 端点应传 mono: true',
+  );
+  // KeyValueList 消费 mono 标志并落 .is-mono 等宽类
+  const kvSource = stripComments(readFileSync(
+    new URL('../src/components/KeyValueList.tsx', import.meta.url),
     'utf8',
   ));
-  // 页面侧：坐标类机器值以 mono=true 注入（renderSafeDetailValue 第 4 参）
-  assert.match(
-    source,
-    /renderSafeDetailValue\(safeEndpointSummary\(selected\.nacosServerAddress\), 'Nacos 地址', '-', true\)/,
-    'Nacos 坐标串应传 mono=true',
-  );
-  assert.match(
-    source,
-    /renderSafeDetailValue\(selected\.instanceName \|\| selected\.instanceId, '实例', '-', true\)/,
-    '实例名应传 mono=true',
-  );
-  assert.match(
-    source,
-    /renderSafeDetailValue\(safeEndpointSummary\(selected\.endpointSummary\), '安全端点', '-', true\)/,
-    'host:port 端点应传 mono=true',
-  );
-  // mono 分支渲染原生 <code>（等宽交给 CSS token，不引 antd code 变体的自带底色）
-  assert.match(source, /mono \? <code>\{rendered\}<\/code> : rendered/);
+  assert.match(kvSource, /item\.mono \? ' is-mono' : ''/);
   // 人读文本不得裹进等宽（负向契约）：Namespace 名称是人起名、配置格式是枚举标签
-  assert.doesNotMatch(source, /'Namespace 名称', '-', true\)/);
-  assert.doesNotMatch(source, /'配置格式', '-', true\)/);
-  // 样式侧：detail-list/grid 内 code 走 --qh-mono
+  assert.doesNotMatch(source, /'Namespace 名称'[^)]*mono:\s*true/);
+  assert.doesNotMatch(source, /'配置格式'[^)]*mono:\s*true/);
+  // 样式侧：.infra-kv-value.is-mono 走 --infra-font-mono
   assert.match(
-    drawerCss,
-    /\.infrastructure-detail-grid code,\s*\.infrastructure-detail-list code\s*\{[^}]*var\(--qh-mono\)/s,
-    'kv 内 code 必须走 --qh-mono 等宽——机器值要能逐字符核对',
+    styles,
+    /\.infra-kv-value\.is-mono\s*\{[^}]*font-family:\s*var\(--infra-font-mono\)/s,
+    'kv 内 is-mono 必须走 --infra-font-mono 等宽——机器值要能逐字符核对',
   );
 });
 

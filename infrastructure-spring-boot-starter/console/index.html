@@ -19,7 +19,9 @@
           var raw = localStorage.getItem(KEY);
           token = raw ? (JSON.parse(raw).state || {}).token || '' : '';
         } catch (e) {}
-        if (!token && window.top === window) {
+        var host = (location.hostname || '').toLowerCase();
+        var isInnodealing = host === 'innodealing.com' || host.endsWith('.innodealing.com');
+        if (!token && window.top === window && isInnodealing) {
           location.replace('https://quotehub.innodealing.com/login?redirect=' + encodeURIComponent(location.href));
         }
       })();

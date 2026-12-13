@@ -42,18 +42,32 @@ test('rowNavKeyOf：导航动作 → targetRowIndex 算法键，其余 null', ()
   assert.equal(rowNavKeyOf('copy'), null);
 });
 
-test('三件套与分派单源接线：非窗口化表用 rowInteractionProps，窗口化表用 rowKeyAction', () => {
+test('行交互与键盘分派单源：唯一在 ConsoleTable 内接线，宿主只传 onRowActivate', () => {
+  const engine = readSrc('components/table/ConsoleTable.tsx');
+  assert.match(engine, /rowKeyAction\(event\)/, 'ConsoleTable 必须用 rowKeyAction 分派行键盘');
+  assert.match(engine, /rowNavKeyOf\(action\)/, 'ConsoleTable 必须用 rowNavKeyOf 映射导航键');
+  assert.match(engine, /targetRowIndex\(/, 'ConsoleTable 必须用 targetRowIndex 算目标行');
+  assert.match(engine, /INTERACTIVE_SELECTOR/, 'ConsoleTable 行点击必须让位行内交互控件');
+  assert.match(engine, /tabIndex: 0/, '可交互行必须可聚焦');
+
+  // 宿主只通过 onRowActivate 声明点击+Enter/Space 行为，不再各自接 rowInteractionProps / rowKeyAction
   const page = readSrc('pages/ConfigCenterPage.tsx');
-  // 主列表 + xns 两处可点行
-  assert.ok((page.match(/rowInteractionProps\(/g) ?? []).length >= 2, '配置中心主列表/xns 行未接 rowInteractionProps');
-  assert.match(readSrc('features/config-center/ContentSearchPanel.tsx'), /rowInteractionProps\(\(\) => onOpenMatch\(match\)\)/);
-  assert.match(readSrc('features/config-center/ConfigHistoryPanel.tsx'), /rowInteractionProps\(\(\) => onPick\(row\.entry\)\)/);
-  // 窗口化表：方向键动作经 rowNavKeyOf 转键后走各自补偿链
-  assert.match(readSrc('features/connections/ConnectionsTable.tsx'), /rowKeyAction\(event\)/);
-  assert.match(readSrc('features/connections/ConnectionsTable.tsx'), /handleRowNavigate\(record, rowNavKeyOf\(action\) as RowNavKey\)/);
-  const rl = readSrc('pages/ResourceLocatorPage.tsx');
-  assert.match(rl, /rowKeyAction\(event\)/);
-  assert.match(rl, /navRowFocus\(record, rowNavKeyOf\(action\) as RowNavKey\)/);
+  assert.ok((page.match(/onRowActivate=/g) ?? []).length >= 2, '配置中心主列表/xns 行未接 onRowActivate');
+  assert.match(readSrc('features/config-center/ContentSearchPanel.tsx'), /onRowActivate=\{onOpenMatch\}/);
+  assert.match(readSrc('features/config-center/ConfigHistoryPanel.tsx'), /onRowActivate=\{\(row\) =>/);
+  assert.match(readSrc('features/connections/ConnectionsTable.tsx'), /onRowActivate=\{props\.onOpenDetails\}/);
+  assert.match(readSrc('pages/ResourceLocatorPage.tsx'), /onRowActivate=\{\(record\) => openDetail\(record\)\}/);
+
+  // rowKeyAction 只允许在 ConsoleTable 与 rowNav 自身出现，不得回潮到宿主
+  const keyActionUsers = readdirSync(SRC, { recursive: true })
+    .map((p) => String(p).replace(/\\/g, '/'))
+    .filter((p) => /\.tsx?$/.test(p) && p !== 'features/table-align/rowNav.ts')
+    .filter((rel) => /\browKeyAction\(/.test(readSrc(rel)));
+  assert.deepEqual(
+    keyActionUsers,
+    ['components/table/ConsoleTable.tsx'],
+    `rowKeyAction 只允许由 ConsoleTable 单点调用：${keyActionUsers.join(', ')}`,
+  );
 });
 
 test('onRow 内不得再手写 Enter/Space 分派（第二套键盘语言回潮）', () => {

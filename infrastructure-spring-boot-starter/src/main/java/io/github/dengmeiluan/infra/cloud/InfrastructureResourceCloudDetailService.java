@@ -1,6 +1,8 @@
 package io.github.dengmeiluan.infra.cloud;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
@@ -13,6 +15,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 资源级「实时数据」（2026-11-27）：拿到已入库的 TOPIC / CONSUMER_GROUP 资源 → 用其坐标
@@ -24,6 +33,22 @@ import java.util.Map;
  */
 @Component
 public class InfrastructureResourceCloudDetailService {
+
+    /** 并行候选产品探测总预算（严格低于 2s SLA）。 */
+    static final long CANDIDATE_PROBE_DEADLINE_MS = 1750L;
+    private static final long PRIORITY_GRACE_MS = 150L;
+
+    private static final ExecutorService CANDIDATE_POOL = Executors.newFixedThreadPool(7, runnable -> {
+        Thread thread = new Thread(runnable, "infra-cloud-detail-probe");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 组合富化专用池：与 CANDIDATE_POOL 物理隔离，杜绝父子任务共享池导致的饥饿或死锁。 */
+    private static final ExecutorService COMPOSITE_ENRICH_POOL = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "infra-cloud-detail-enrich");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private static final List<String[]> ALL_CANDIDATES = Arrays.asList(
             new String[]{"aliyun", "ROCKETMQ5"},
@@ -103,7 +128,13 @@ public class InfrastructureResourceCloudDetailService {
             out.put("hint", "该资源登记了多个云位置（不同环境或不同厂商），请先选定一个位置再取实时数据");
             return out;
         }
-        String env = blank(environment) ? loc.getEnvironment() : environment;
+        String effectiveEnv = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(loc);
+        if (blank(effectiveEnv)) {
+            effectiveEnv = loc.getEnvironment();
+        }
+        String env = blank(environment) ? effectiveEnv : environment;
+        String cloudAccountEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(loc);
+        String virtualHost = resolveVirtualHost(loc);
         // 2026-11-28：RabbitMQ 队列等云承载资源的 location 记的是**配置中心实例**（mse-*），
         // 真正的云 MQ 实例 id 写在 safeAttributes.carrierInstanceId（扫描时落库）。
         // 不换算就会拿 mse-* 去调云 OpenAPI，五个候选全灭——表现为「RabbitMQ 资源
@@ -111,8 +142,9 @@ public class InfrastructureResourceCloudDetailService {
         String[] coords = resolveCloudCoords(loc);
         String effectiveInstanceId = coords[0];
         String effectiveRegionId = coords[1];
-        String op = blank(operation) || "auto".equalsIgnoreCase(operation)
-                ? defaultOperation(resourceType) : operation;
+        String requestedOp = blank(operation) || "auto".equalsIgnoreCase(operation)
+                ? defaultOperation(resourceType) : operation.trim().toLowerCase(java.util.Locale.ROOT);
+        String op = normalizeOperation(requestedOp);
         // 2026-11-29 2.0.378：CONSUMER_GROUP 未显式带 topic 时不得回退成资源名——
         // 组名当 topic 传给 GetConsumerGroupLag 会静默返回 totalLag=0（产线实测：
         // onshore-clearing-venus_trd_asset_flow_divide 组名≠topic 名，位点恒「无堆积」）。
@@ -127,14 +159,18 @@ public class InfrastructureResourceCloudDetailService {
         location.put("instanceId", effectiveInstanceId);
         location.put("instanceName", loc.getInstanceName());
         location.put("environment", env);
+        location.put("effectiveEnvironment", effectiveEnv);
+        if (!blank(cloudAccountEnv)) {
+            location.put("cloudAccountEnv", cloudAccountEnv);
+        }
         location.put("providerType", loc.getProviderType() == null ? null : loc.getProviderType().name());
         location.put("productType", loc.getProductType() == null ? null : loc.getProductType().name());
         location.put("physicalResourceName", loc.getPhysicalResourceName());
         String envHint = environmentHintOf(loc.getInstanceName());
         if (envHint != null) {
             location.put("environmentHint", envHint);
-            location.put("environmentConflict", !envHint.equals(normalizeEnvironment(env)));
         }
+        location.put("environmentConflict", isEnvironmentConflict(loc, effectiveEnv, envHint));
         if (!effectiveInstanceId.equals(loc.getInstanceId())) {
             location.put("carrierInstanceId", effectiveInstanceId);
         }
@@ -151,18 +187,18 @@ public class InfrastructureResourceCloudDetailService {
             out.put("code", "TOPIC_NAME_UNRESOLVED");
             return out;
         }
-        if ("consumer-detail".equals(op) && blank(groupName)) {
+        if (("consumer-detail".equals(op) || "consumer-lag".equals(op)) && blank(groupName)) {
             out.put("available", Boolean.FALSE);
             out.put("code", "GROUP_ID_UNRESOLVED");
-            out.put("hint", "消费组详情需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
+            out.put("hint", "consumer-detail".equals(op)
+                    ? "消费组详情需要 groupId 参数（TOPIC 面板的消费组行会显式带上）"
+                    : "实时位点需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
             return out;
         }
-        if ("consumer-lag".equals(op) && blank(groupName)) {
-            out.put("available", Boolean.FALSE);
-            out.put("code", "GROUP_ID_UNRESOLVED");
-            out.put("hint", "实时位点需要 groupId 参数（TOPIC 面板的消费组行会显式带上）");
-            return out;
-        }
+
+        long detailDeadline = Math.min(
+                System.currentTimeMillis() + CANDIDATE_PROBE_DEADLINE_MS,
+                InfrastructureCancelContext.deadlineMillis());
 
         // 目录里的 TOPIC 常来自 Nacos 配置文本，位置记的是配置实例（mse-*）——对云 MQ 实例
         // 逐个试必然全灭。此处先按 topic 反查承载它的云实例（只读、有界、带缓存），
@@ -191,6 +227,12 @@ public class InfrastructureResourceCloudDetailService {
                     resolvedArgs.put("region", located.get("region"));
                     resolvedArgs.put("instanceId", located.get("instanceId"));
                     resolvedArgs.put("environment", env == null ? "" : env);
+                    if (!blank(cloudAccountEnv)) {
+                        resolvedArgs.put("cloudAccountEnv", cloudAccountEnv);
+                    }
+                    if (!blank(virtualHost)) {
+                        resolvedArgs.put("virtualHost", virtualHost);
+                    }
                     resolvedArgs.put("limit", 20);
                     resolvedArgs.put("offset", 0);
                     if (consumerOnly) {
@@ -201,8 +243,16 @@ public class InfrastructureResourceCloudDetailService {
                     if (!consumerOnly && groupName != null) {
                         resolvedArgs.put("groupId", groupName);
                     }
-                    Map<String, Object> result = cloud.query((String) located.get("provider"),
-                            (String) located.get("product"), op, resolvedArgs);
+                    String locatedProvider = (String) located.get("provider");
+                    String locatedProduct = (String) located.get("product");
+                    String locatedRegion = text(located.get("region"));
+                    String locatedInstanceId = text(located.get("instanceId"));
+                    String dispatchOp = resolveProductOperation(requestedOp, op, locatedProduct, topicName);
+                    long locateDeadline = Math.min(
+                            System.currentTimeMillis() + CANDIDATE_PROBE_DEADLINE_MS,
+                            InfrastructureCancelContext.deadlineMillis());
+                    Map<String, Object> result = cloud.query(locatedProvider,
+                            locatedProduct, dispatchOp, resolvedArgs);
                     if (result.get("code") == null && !hasErrorEnvelope(result)) {
                         location.put("regionId", located.get("region"));
                         location.put("instanceId", located.get("instanceId"));
@@ -217,11 +267,15 @@ public class InfrastructureResourceCloudDetailService {
                             location.put("namespace", loc.getNamespace());
                         }
                         out.put("available", Boolean.TRUE);
-                        out.put("provider", located.get("provider"));
-                        out.put("product", located.get("product"));
+                        out.put("provider", locatedProvider);
+                        out.put("product", locatedProduct);
                         out.put("result", result);
                         out.put("attempts", new ArrayList<Map<String, Object>>());
                         attachView(out);
+                        enrichGroupCompositeParallel(
+                                out, locatedProvider, locatedProduct, dispatchOp,
+                                locatedRegion, locatedInstanceId, env, cloudAccountEnv, virtualHost,
+                                topicName, groupName, locateDeadline);
                         return out;
                     }
                     out.put("locateQuery", result);
@@ -240,47 +294,214 @@ public class InfrastructureResourceCloudDetailService {
         }
 
         List<String[]> candidates = orderedByInstance(candidates(provider, product), effectiveInstanceId);
-        List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>();
-        Map<String, Object> last = null;
-        for (String[] candidate : candidates) {
-            Map<String, Object> args = new LinkedHashMap<String, Object>();
-            args.put("region", effectiveRegionId);
-            args.put("instanceId", effectiveInstanceId);
-            args.put("environment", env == null ? "" : env);
-            args.put("limit", 20);
-            args.put("offset", 0);
-            if (topicName != null) {
-                args.put("topic", topicName);
+        return probeCandidates(candidates, effectiveRegionId, effectiveInstanceId, env, cloudAccountEnv, virtualHost,
+                requestedOp, op, topicName, groupName, detailDeadline, out);
+    }
+
+    private static String resolveVirtualHost(InfrastructureResourceLocationVO loc) {
+        if (loc == null || loc.getSafeAttributes() == null) {
+            return null;
+        }
+        String vh = loc.getSafeAttributes().get("vhost");
+        if (blank(vh)) {
+            vh = loc.getSafeAttributes().get("virtualHost");
+        }
+        return blank(vh) ? null : vh.trim();
+    }
+
+    private static final class CandidateOutcome {
+        final int index;
+        final String[] candidate;
+        final Map<String, Object> attempt;
+        final Map<String, Object> result;
+        final boolean success;
+
+        CandidateOutcome(int index, String[] candidate, Map<String, Object> attempt,
+                         Map<String, Object> result, boolean success) {
+            this.index = index;
+            this.candidate = candidate;
+            this.attempt = attempt;
+            this.result = result;
+            this.success = success;
+        }
+    }
+
+    private CandidateOutcome invokeCandidate(int index, String[] candidate,
+                                             String regionId, String instanceId, String env,
+                                             String cloudAccountEnv, String virtualHost,
+                                             String op, String topicName, String groupName) {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("region", regionId);
+        args.put("instanceId", instanceId);
+        args.put("environment", env == null ? "" : env);
+        if (!blank(cloudAccountEnv)) {
+            args.put("cloudAccountEnv", cloudAccountEnv);
+        }
+        if (!blank(virtualHost)) {
+            args.put("virtualHost", virtualHost);
+        }
+        args.put("limit", 20);
+        args.put("offset", 0);
+        if (topicName != null) {
+            args.put("topic", topicName);
+        }
+        if (groupName != null) {
+            args.put("groupId", groupName);
+        }
+        Map<String, Object> attempt = new LinkedHashMap<String, Object>();
+        attempt.put("provider", candidate[0]);
+        attempt.put("product", candidate[1]);
+        long startedAt = System.currentTimeMillis();
+        try {
+            InfrastructureCancelContext.checkCancelled();
+            Map<String, Object> result = cloud.query(candidate[0], candidate[1], op, args);
+            boolean errorEnvelope = hasErrorEnvelope(result);
+            attempt.put("code", result.get("code") == null && errorEnvelope
+                    ? "ERROR_ENVELOPE" : result.get("code"));
+            attempt.put("ms", System.currentTimeMillis() - startedAt);
+            boolean ok = result.get("code") == null && !errorEnvelope;
+            return new CandidateOutcome(index, candidate, attempt, result, ok);
+        } catch (IllegalArgumentException e) {
+            attempt.put("code", "INVALID_ARGUMENTS");
+            attempt.put("message", e.getMessage());
+            attempt.put("ms", System.currentTimeMillis() - startedAt);
+            return new CandidateOutcome(index, candidate, attempt, null, false);
+        }
+    }
+
+    /**
+     * 共享总预算（{@link #CANDIDATE_PROBE_DEADLINE_MS}）内并行探测多候选产品，
+     * 取代旧 7 产品串行探测循环（避免首几个不匹配产品把延迟拖破 2s SLA）；
+     * 对消费组位点/详情单请求并行聚合在线客户端、组配置与订阅 Topic 堆积。
+     */
+    private Map<String, Object> probeCandidates(
+            List<String[]> candidates, String regionId, String instanceId, String env,
+            String cloudAccountEnv, String virtualHost,
+            String requestedOp, String op, String topicName, String groupName,
+            long detailDeadline, Map<String, Object> out) {
+        if (candidates.size() == 1) {
+            String[] singleCand = candidates.get(0);
+            String dispatchOp = resolveProductOperation(requestedOp, op, singleCand[1], topicName);
+            List<String> compOps = complementaryGroupOps(singleCand[0], singleCand[1], dispatchOp, groupName);
+            if (!compOps.isEmpty()) {
+                return executeSingleCandidateComposite(
+                        singleCand, regionId, instanceId, env, cloudAccountEnv, virtualHost,
+                        dispatchOp, topicName, groupName, compOps, detailDeadline, out);
             }
-            if (groupName != null) {
-                args.put("groupId", groupName);
+            CandidateOutcome single = invokeCandidate(
+                    0, singleCand, regionId, instanceId, env, cloudAccountEnv, virtualHost,
+                    dispatchOp, topicName, groupName);
+            List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>(1);
+            attempts.add(single.attempt);
+            if (single.success) {
+                out.put("available", Boolean.TRUE);
+                out.put("provider", single.candidate[0]);
+                out.put("product", single.candidate[1]);
+                out.put("result", single.result);
+                out.put("attempts", attempts);
+                attachView(out);
+                finalizeCompositeGroupView(out, groupName);
+                return out;
             }
-            Map<String, Object> attempt = new LinkedHashMap<String, Object>();
-            attempt.put("provider", candidate[0]);
-            attempt.put("product", candidate[1]);
-            long startedAt = System.currentTimeMillis();
-            try {
-                Map<String, Object> result = cloud.query(candidate[0], candidate[1], op, args);
-                boolean errorEnvelope = hasErrorEnvelope(result);
-                attempt.put("code", result.get("code") == null && errorEnvelope ? "ERROR_ENVELOPE" : result.get("code"));
-                attempt.put("ms", System.currentTimeMillis() - startedAt);
-                attempts.add(attempt);
-                if (result.get("code") == null && !errorEnvelope) {
-                    out.put("available", Boolean.TRUE);
-                    out.put("provider", candidate[0]);
-                    out.put("product", candidate[1]);
-                    out.put("result", result);
-                    out.put("attempts", attempts);
-                    attachView(out);
-                    return out;
+            out.put("available", Boolean.TRUE);
+            out.put("code", "CLOUD_LOCATION_PRODUCT_MISMATCH");
+            out.put("hint", "所有候选产品都未取到数据；可用 provider/product 显式指定（见 attempts）");
+            out.put("attempts", attempts);
+            if (single.result != null) {
+                out.put("last", single.result);
+            }
+            return out;
+        }
+        int total = candidates.size();
+        long deadline = detailDeadline;
+        CompletionService<CandidateOutcome> completion =
+                new ExecutorCompletionService<CandidateOutcome>(CANDIDATE_POOL);
+        List<Future<CandidateOutcome>> futures = new ArrayList<Future<CandidateOutcome>>(total);
+        for (int i = 0; i < total; i++) {
+            final int idx = i;
+            final String[] cand = candidates.get(i);
+            final String candOp = resolveProductOperation(requestedOp, op, cand[1], topicName);
+            futures.add(completion.submit(InfrastructureCancelContext.wrapCallable(
+                    new Callable<CandidateOutcome>() {
+                        @Override
+                        public CandidateOutcome call() {
+                            return invokeCandidate(idx, cand, regionId, instanceId, env,
+                                    cloudAccountEnv, virtualHost, candOp, topicName, groupName);
+                        }
+                    })));
+        }
+        CandidateOutcome[] outcomes = new CandidateOutcome[total];
+        int completed = 0;
+        CandidateOutcome bestWinner = null;
+        long graceDeadline = deadline;
+        try {
+            while (completed < total) {
+                InfrastructureCancelContext.checkCancelled();
+                if (bestWinner != null && allEarlierDone(outcomes, bestWinner.index)) {
+                    break;
                 }
-                last = result;
-            } catch (IllegalArgumentException e) {
-                attempt.put("code", "INVALID_ARGUMENTS");
-                attempt.put("message", e.getMessage());
-                attempt.put("ms", System.currentTimeMillis() - startedAt);
-                attempts.add(attempt);
+                long effectiveDeadline = bestWinner == null
+                        ? deadline : Math.min(deadline, graceDeadline);
+                long waitMs = effectiveDeadline - System.currentTimeMillis();
+                if (waitMs <= 0L) {
+                    break;
+                }
+                Future<CandidateOutcome> done;
+                try {
+                    done = completion.poll(waitMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                if (done == null) {
+                    break;
+                }
+                completed++;
+                try {
+                    CandidateOutcome outcome = done.get();
+                    if (outcome != null) {
+                        outcomes[outcome.index] = outcome;
+                        if (outcome.success && (bestWinner == null || outcome.index < bestWinner.index)) {
+                            if (bestWinner == null) {
+                                graceDeadline = System.currentTimeMillis() + PRIORITY_GRACE_MS;
+                            }
+                            bestWinner = outcome;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // 单个候选异常不阻断其他候选
+                }
             }
+        } finally {
+            for (Future<CandidateOutcome> future : futures) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
+        }
+        List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>(total);
+        Map<String, Object> last = null;
+        for (int i = 0; i < total; i++) {
+            CandidateOutcome outcome = outcomes[i];
+            if (outcome != null) {
+                attempts.add(outcome.attempt);
+                if (outcome.result != null) {
+                    last = outcome.result;
+                }
+            }
+        }
+        if (bestWinner != null) {
+            out.put("available", Boolean.TRUE);
+            out.put("provider", bestWinner.candidate[0]);
+            out.put("product", bestWinner.candidate[1]);
+            out.put("result", bestWinner.result);
+            out.put("attempts", attempts);
+            attachView(out);
+            String winnerOp = resolveProductOperation(requestedOp, op, bestWinner.candidate[1], topicName);
+            enrichGroupCompositeParallel(
+                    out, bestWinner.candidate[0], bestWinner.candidate[1], winnerOp,
+                    regionId, instanceId, env, cloudAccountEnv, virtualHost, topicName, groupName, deadline);
+            return out;
         }
         out.put("available", Boolean.TRUE);
         out.put("code", "CLOUD_LOCATION_PRODUCT_MISMATCH");
@@ -290,6 +511,544 @@ public class InfrastructureResourceCloudDetailService {
             out.put("last", last);
         }
         return out;
+    }
+
+    /**
+     * 单候选已确定产品时的全并行组合查询：主操作与补充操作（在线客户端/组配置/订阅 Topic）同时发起，
+     * 总延迟取 {@code max(...)} 而非串行叠加，严格受 {@code detailDeadline}（1750ms）封顶。
+     */
+    private Map<String, Object> executeSingleCandidateComposite(
+            final String[] candidate, final String regionId, final String instanceId, final String env,
+            final String cloudAccountEnv, final String virtualHost,
+            final String primaryOp, final String topicName, final String groupName,
+            final List<String> compOps, long detailDeadline, Map<String, Object> out) {
+        Future<CandidateOutcome> primaryFuture = COMPOSITE_ENRICH_POOL.submit(
+                InfrastructureCancelContext.wrapCallable(new Callable<CandidateOutcome>() {
+                    @Override
+                    public CandidateOutcome call() {
+                        return invokeCandidate(0, candidate, regionId, instanceId, env,
+                                cloudAccountEnv, virtualHost, primaryOp, topicName, groupName);
+                    }
+                }));
+        Map<String, Future<Map<String, Object>>> compFutures =
+                new LinkedHashMap<String, Future<Map<String, Object>>>();
+        for (final String compOp : compOps) {
+            compFutures.put(compOp, submitComplementaryQuery(
+                    candidate[0], candidate[1], compOp, regionId, instanceId, env,
+                    cloudAccountEnv, virtualHost, topicName, groupName));
+        }
+        CandidateOutcome single = null;
+        try {
+            long waitMs = Math.max(1L, detailDeadline - System.currentTimeMillis());
+            single = primaryFuture.get(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            primaryFuture.cancel(true);
+        }
+        if (single == null) {
+            cancelAll(compFutures.values());
+            Map<String, Object> timeoutAttempt = new LinkedHashMap<String, Object>();
+            timeoutAttempt.put("provider", candidate[0]);
+            timeoutAttempt.put("product", candidate[1]);
+            timeoutAttempt.put("code", "DEADLINE_EXCEEDED");
+            out.put("available", Boolean.TRUE);
+            out.put("code", "CLOUD_LOCATION_PRODUCT_MISMATCH");
+            out.put("hint", "云实时查询超出 SLA 预算（1750ms）；可稍后重试");
+            out.put("attempts", java.util.Collections.singletonList(timeoutAttempt));
+            return out;
+        }
+        List<Map<String, Object>> attempts = new ArrayList<Map<String, Object>>(1);
+        attempts.add(single.attempt);
+        if (!single.success) {
+            cancelAll(compFutures.values());
+            out.put("available", Boolean.TRUE);
+            out.put("code", "CLOUD_LOCATION_PRODUCT_MISMATCH");
+            out.put("hint", "所有候选产品都未取到数据；可用 provider/product 显式指定（见 attempts）");
+            out.put("attempts", attempts);
+            if (single.result != null) {
+                out.put("last", single.result);
+            }
+            return out;
+        }
+        out.put("available", Boolean.TRUE);
+        out.put("provider", single.candidate[0]);
+        out.put("product", single.candidate[1]);
+        out.put("result", single.result);
+        out.put("attempts", attempts);
+        attachView(out);
+        collectAndMergeComplementary(out, groupName, compFutures, detailDeadline);
+        return out;
+    }
+
+    /** 候选探测命中或 topicLocator 解析后，在剩余 1750ms 预算内并行拉取消费组补充面（不阻断主结果）。 */
+    private void enrichGroupCompositeParallel(
+            Map<String, Object> out, String provider, String product, String primaryOp,
+            String regionId, String instanceId, String env, String cloudAccountEnv, String virtualHost,
+            String topicName, String groupName, long detailDeadline) {
+        List<String> compOps = complementaryGroupOps(provider, product, primaryOp, groupName);
+        if (compOps.isEmpty()) {
+            finalizeCompositeGroupView(out, groupName);
+            return;
+        }
+        long remaining = detailDeadline - System.currentTimeMillis();
+        if (remaining <= 50L) {
+            finalizeCompositeGroupView(out, groupName);
+            return;
+        }
+        Map<String, Future<Map<String, Object>>> compFutures =
+                new LinkedHashMap<String, Future<Map<String, Object>>>();
+        for (String compOp : compOps) {
+            compFutures.put(compOp, submitComplementaryQuery(
+                    provider, product, compOp, regionId, instanceId, env,
+                    cloudAccountEnv, virtualHost, topicName, groupName));
+        }
+        collectAndMergeComplementary(out, groupName, compFutures, detailDeadline);
+    }
+
+    private Future<Map<String, Object>> submitComplementaryQuery(
+            final String provider, final String product, final String compOp,
+            final String regionId, final String instanceId, final String env,
+            final String cloudAccountEnv, final String virtualHost,
+            final String topicName, final String groupName) {
+        return COMPOSITE_ENRICH_POOL.submit(InfrastructureCancelContext.wrapCallable(
+                new Callable<Map<String, Object>>() {
+                    @Override
+                    public Map<String, Object> call() {
+                        Map<String, Object> args = new LinkedHashMap<String, Object>();
+                        args.put("region", regionId);
+                        args.put("instanceId", instanceId);
+                        args.put("environment", env == null ? "" : env);
+                        if (!blank(cloudAccountEnv)) {
+                            args.put("cloudAccountEnv", cloudAccountEnv);
+                        }
+                        if (!blank(virtualHost)) {
+                            args.put("virtualHost", virtualHost);
+                        }
+                        args.put("limit", 20);
+                        args.put("offset", 0);
+                        if (topicName != null && ("consumer-lag".equals(compOp)
+                                || "consumer-subscriptions".equals(compOp))) {
+                            args.put("topic", topicName);
+                        }
+                        if (groupName != null) {
+                            args.put("groupId", groupName);
+                        }
+                        try {
+                            InfrastructureCancelContext.checkCancelled();
+                            Map<String, Object> res = cloud.query(provider, product, compOp, args);
+                            if (res == null || res.get("code") != null || hasErrorEnvelope(res)) {
+                                return null;
+                            }
+                            return res;
+                        } catch (RuntimeException ignored) {
+                            return null;
+                        }
+                    }
+                }));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void collectAndMergeComplementary(
+            Map<String, Object> out,
+            String groupName,
+            Map<String, Future<Map<String, Object>>> compFutures,
+            long detailDeadline) {
+        List<String> enrichedOps = new ArrayList<String>();
+        Map<String, Map<String, Object>> partitionOwners = new LinkedHashMap<String, Map<String, Object>>();
+        try {
+            for (Map.Entry<String, Future<Map<String, Object>>> entry : compFutures.entrySet()) {
+                long remaining = detailDeadline - System.currentTimeMillis();
+                if (remaining <= 0L) {
+                    break;
+                }
+                Map<String, Object> compResult;
+                try {
+                    compResult = entry.getValue().get(remaining, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (Exception ignored) {
+                    continue;
+                }
+                if (compResult == null) {
+                    continue;
+                }
+                Map<String, Object> compOut = new LinkedHashMap<String, Object>();
+                compOut.put("result", compResult);
+                if (groupName != null) {
+                    compOut.put("groupId", groupName);
+                }
+                attachView(compOut, groupName);
+                extractPartitionOwners(compResult, partitionOwners);
+                Object compViewObj = compOut.get("view");
+                if (compViewObj instanceof Map && !((Map<?, ?>) compViewObj).isEmpty()) {
+                    mergeCompositeView(out, (Map<String, Object>) compViewObj);
+                    enrichedOps.add(entry.getKey());
+                }
+            }
+        } finally {
+            cancelAll(compFutures.values());
+        }
+        applyPartitionOwners(out, partitionOwners);
+        finalizeCompositeGroupView(out, groupName);
+        if (!enrichedOps.isEmpty()) {
+            Object viewObj = out.get("view");
+            if (viewObj instanceof Map) {
+                Map<String, Object> view = (Map<String, Object>) viewObj;
+                view.put("compositeEnriched", Boolean.TRUE);
+                view.put("compositeOps", enrichedOps);
+            }
+        }
+    }
+
+    private static void cancelAll(java.util.Collection<Future<Map<String, Object>>> futures) {
+        for (Future<Map<String, Object>> future : futures) {
+            if (future != null && !future.isDone()) {
+                future.cancel(true);
+            }
+        }
+    }
+
+    private static List<String> complementaryGroupOps(
+            String provider, String product, String primaryOp, String groupName) {
+        if (blank(groupName) || (!"consumer-lag".equals(primaryOp) && !"consumer-detail".equals(primaryOp))) {
+            return java.util.Collections.emptyList();
+        }
+        String p = provider == null ? "" : provider.toLowerCase(java.util.Locale.ROOT);
+        String prod = product == null ? "" : product.toUpperCase(java.util.Locale.ROOT);
+        if ("aliyun".equals(p) && "ROCKETMQ5".equals(prod)) {
+            return "consumer-lag".equals(primaryOp)
+                    ? Arrays.asList("consumer-connections", "consumer-detail", "consumer-subscriptions")
+                    : Arrays.asList("consumer-lag", "consumer-connections", "consumer-subscriptions");
+        }
+        if ("tencent".equals(p) && "CKAFKA".equals(prod)) {
+            return java.util.Collections.singletonList("consumer-members");
+        }
+        if ("tencent".equals(p) && "TROCKET".equals(prod)) {
+            return Arrays.asList("consumer-connections", "consumer-client-topics");
+        }
+        if ("aliyun".equals(p) && "ONS".equals(prod)) {
+            return java.util.Collections.singletonList("consumer-connections");
+        }
+        if ("aliyun".equals(p) && "ALIKAFKA".equals(prod)) {
+            return java.util.Collections.singletonList("consumer-groups");
+        }
+        return java.util.Collections.emptyList();
+    }
+
+    private static String normalizeOperation(String requestedOp) {
+        if ("group-detail".equals(requestedOp)) {
+            return "consumer-lag";
+        }
+        if ("topic-groups".equals(requestedOp)) {
+            return "consumer-groups";
+        }
+        return requestedOp;
+    }
+
+    private static String resolveProductOperation(
+            String requestedOp, String normalizedOp, String product, String topicName) {
+        if (("topic-groups".equals(requestedOp) || "topic-subscriptions".equals(requestedOp)) && !blank(topicName)) {
+            if ("TROCKET".equalsIgnoreCase(product)) {
+                // TROCKET DescribeTopic 直接携带本 Topic 的 SubscriptionData（含在线/堆积/消费类型），比全实例列举更精准
+                return "topic-detail";
+            }
+            if ("ROCKETMQ5".equalsIgnoreCase(product) || "ONS".equalsIgnoreCase(product)
+                    || "ALIKAFKA".equalsIgnoreCase(product)) {
+                return "topic-subscriptions";
+            }
+        }
+        return normalizedOp;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void mergeCompositeView(Map<String, Object> out, Map<String, Object> compView) {
+        Object baseObj = out.get("view");
+        Map<String, Object> baseView;
+        if (baseObj instanceof Map) {
+            baseView = (Map<String, Object>) baseObj;
+        } else {
+            baseView = new LinkedHashMap<String, Object>();
+            out.put("view", baseView);
+        }
+        if (compView.get("groupInfo") instanceof Map) {
+            Map<String, Object> baseInfo = groupInfo(baseView);
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) compView.get("groupInfo")).entrySet()) {
+                String key = text(entry.getKey());
+                if (key != null && !baseInfo.containsKey(key) && entry.getValue() != null) {
+                    baseInfo.put(key, entry.getValue());
+                }
+            }
+        }
+        copyListIfAbsent(baseView, compView, "members", "membersSource");
+        copyListIfAbsent(baseView, compView, "topicLag", "topicLagSource");
+        copyListIfAbsent(baseView, compView, "partitionLag", null);
+        copyListIfAbsent(baseView, compView, "subscribedTopics", null);
+    }
+
+    private static void copyListIfAbsent(
+            Map<String, Object> target, Map<String, Object> source, String listKey, String sourceKey) {
+        Object existing = target.get(listKey);
+        boolean existingEmpty = !(existing instanceof List) || ((List<?>) existing).isEmpty();
+        Object incoming = source.get(listKey);
+        if (existingEmpty && incoming instanceof List && !((List<?>) incoming).isEmpty()) {
+            target.put(listKey, incoming);
+            if (sourceKey != null && source.get(sourceKey) != null) {
+                target.put(sourceKey, source.get(sourceKey));
+            }
+        }
+    }
+
+    /** 从 CKafka DescribeGroupInfo.Result[].Members[].Assignment 提取 topic:partition → (ClientId, ClientIp, MemberId)。 */
+    private static void extractPartitionOwners(
+            Map<String, Object> compResult, Map<String, Map<String, Object>> partitionOwners) {
+        Map<?, ?> response = payloadOf(compResult);
+        if (response == null) {
+            return;
+        }
+        Object resultArray = response.get("Result");
+        if (!(resultArray instanceof List)) {
+            return;
+        }
+        for (Object groupObj : (List<?>) resultArray) {
+            if (!(groupObj instanceof Map)) {
+                continue;
+            }
+            Object membersObj = ((Map<?, ?>) groupObj).get("Members");
+            if (!(membersObj instanceof List)) {
+                continue;
+            }
+            for (Object memberObj : (List<?>) membersObj) {
+                if (!(memberObj instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> member = (Map<?, ?>) memberObj;
+                Object assignmentObj = member.get("Assignment");
+                if (!(assignmentObj instanceof Map)) {
+                    continue;
+                }
+                Object topicsObj = ((Map<?, ?>) assignmentObj).get("Topics");
+                if (!(topicsObj instanceof List)) {
+                    continue;
+                }
+                String clientId = text(member.get("ClientId"));
+                String clientIp = stripLeadingSlash(text(member.get("ClientHost")));
+                String memberId = text(member.get("MemberId"));
+                for (Object topicObj : (List<?>) topicsObj) {
+                    if (!(topicObj instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> topicMap = (Map<?, ?>) topicObj;
+                    String tName = text(first(topicMap, "Topic", "TopicName"));
+                    Object partitionsObj = topicMap.get("Partitions");
+                    if (blank(tName) || !(partitionsObj instanceof List)) {
+                        continue;
+                    }
+                    for (Object part : (List<?>) partitionsObj) {
+                        if (part == null) {
+                            continue;
+                        }
+                        Map<String, Object> owner = new LinkedHashMap<String, Object>();
+                        putIfPresent(owner, "ClientId", clientId);
+                        putIfPresent(owner, "ClientIp", clientIp);
+                        putIfPresent(owner, "MemberId", memberId);
+                        partitionOwners.put(tName + "#" + String.valueOf(part), owner);
+                    }
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void applyPartitionOwners(
+            Map<String, Object> out, Map<String, Map<String, Object>> partitionOwners) {
+        if (partitionOwners.isEmpty()) {
+            return;
+        }
+        Object viewObj = out.get("view");
+        Map<String, Object> view;
+        if (viewObj instanceof Map) {
+            view = (Map<String, Object>) viewObj;
+        } else {
+            view = new LinkedHashMap<String, Object>();
+            out.put("view", view);
+        }
+        Object partObj = view.get("partitionLag");
+        List<Map<String, Object>> partitionRows;
+        if (partObj instanceof List) {
+            partitionRows = (List<Map<String, Object>>) partObj;
+        } else {
+            partitionRows = new ArrayList<Map<String, Object>>();
+            view.put("partitionLag", partitionRows);
+        }
+        LinkedHashSet<String> seenKeys = new LinkedHashSet<String>();
+        for (Object item : partitionRows) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> row = (Map<String, Object>) item;
+            String key = text(row.get("TopicName")) + "#" + text(row.get("Partition"));
+            seenKeys.add(key);
+            Map<String, Object> owner = partitionOwners.get(key);
+            if (owner != null) {
+                if (row.get("ClientId") == null) {
+                    putIfPresent(row, "ClientId", owner.get("ClientId"));
+                }
+                if (row.get("ClientIp") == null) {
+                    putIfPresent(row, "ClientIp", owner.get("ClientIp"));
+                }
+                if (row.get("MemberId") == null) {
+                    putIfPresent(row, "MemberId", owner.get("MemberId"));
+                }
+            }
+        }
+        // 即使 CKafka DescribeConsumerGroup.SubscribedInfo 为空或遗漏未提交分区，也从
+        // DescribeGroupInfo.Members[].Assignment.Topics 补全 partitionLag 与 subscribedTopics
+        Map<String, List<Object>> assignedByTopic = new LinkedHashMap<String, List<Object>>();
+        for (Map.Entry<String, Map<String, Object>> entry : partitionOwners.entrySet()) {
+            String key = entry.getKey();
+            int sep = key.lastIndexOf('#');
+            if (sep <= 0 || sep >= key.length() - 1) {
+                continue;
+            }
+            String topicName = key.substring(0, sep);
+            String partStr = key.substring(sep + 1);
+            Object partVal = parsePartitionNumber(partStr);
+            List<Object> parts = assignedByTopic.get(topicName);
+            if (parts == null) {
+                parts = new ArrayList<Object>();
+                assignedByTopic.put(topicName, parts);
+            }
+            if (!parts.contains(partVal)) {
+                parts.add(partVal);
+            }
+            if (!seenKeys.contains(key)) {
+                Map<String, Object> owner = entry.getValue();
+                Map<String, Object> synth = new LinkedHashMap<String, Object>();
+                synth.put("TopicName", topicName);
+                synth.put("Partition", partVal);
+                putIfPresent(synth, "ClientId", owner.get("ClientId"));
+                putIfPresent(synth, "ClientIp", owner.get("ClientIp"));
+                putIfPresent(synth, "MemberId", owner.get("MemberId"));
+                partitionRows.add(synth);
+                seenKeys.add(key);
+            }
+        }
+        Object subObj = view.get("subscribedTopics");
+        if ((!(subObj instanceof List) || ((List<?>) subObj).isEmpty()) && !assignedByTopic.isEmpty()) {
+            List<Map<String, Object>> derivedSubs = new ArrayList<Map<String, Object>>();
+            for (Map.Entry<String, List<Object>> entry : assignedByTopic.entrySet()) {
+                Map<String, Object> subRow = new LinkedHashMap<String, Object>();
+                subRow.put("TopicName", entry.getKey());
+                subRow.put("Partition", entry.getValue());
+                subRow.put("PartitionCount", Integer.valueOf(entry.getValue().size()));
+                derivedSubs.add(subRow);
+            }
+            view.put("subscribedTopics", derivedSubs);
+            view.remove("subscriptionsNote");
+        }
+    }
+
+    private static Object parsePartitionNumber(String raw) {
+        try {
+            return Integer.valueOf(Integer.parseInt(raw));
+        } catch (NumberFormatException ignored) {
+            return raw;
+        }
+    }
+
+    /** 统一收口消费组组合视图：补全 subscribedTopics / topicLag 互通、MemberCount 与规范 ClientIp。 */
+    @SuppressWarnings("unchecked")
+    private static void finalizeCompositeGroupView(Map<String, Object> out, String groupName) {
+        Object viewObj = out.get("view");
+        if (!(viewObj instanceof Map)) {
+            return;
+        }
+        Map<String, Object> view = (Map<String, Object>) viewObj;
+        Object membersObj = view.get("members");
+        if (membersObj instanceof List && !((List<?>) membersObj).isEmpty()) {
+            List<?> members = (List<?>) membersObj;
+            Map<String, Object> info = groupInfo(view);
+            if (info.get("MemberCount") == null && info.get("memberCount") == null) {
+                info.put("MemberCount", Integer.valueOf(members.size()));
+            }
+            if (groupName != null && info.get("ConsumerGroupName") == null) {
+                info.put("ConsumerGroupName", groupName);
+            }
+            for (Object item : members) {
+                if (item instanceof Map) {
+                    Map<String, Object> row = (Map<String, Object>) item;
+                    if (row.get("ClientIp") == null) {
+                        String addr = stripLeadingSlash(text(first(row, "ClientAddr", "ClientHost")));
+                        putIfPresent(row, "ClientIp", addr);
+                    }
+                }
+            }
+        }
+        Object topicLagObj = view.get("topicLag");
+        Object subscribedObj = view.get("subscribedTopics");
+        if (topicLagObj instanceof List && !((List<?>) topicLagObj).isEmpty()
+                && (!(subscribedObj instanceof List) || ((List<?>) subscribedObj).isEmpty())) {
+            List<Map<String, Object>> derived = new ArrayList<Map<String, Object>>();
+            for (Object item : (List<?>) topicLagObj) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> lag = (Map<?, ?>) item;
+                Map<String, Object> sub = new LinkedHashMap<String, Object>();
+                putIfPresent(sub, "TopicName", lag.get("TopicName"));
+                putIfPresent(sub, "ConsumerLag", first(lag, "ConsumerLag", "ReadyCount"));
+                putIfPresent(sub, "PartitionCount", first(lag, "PartitionCount", "QueueNum"));
+                putIfPresent(sub, "SubString", lag.get("SubString"));
+                if (!sub.isEmpty()) {
+                    derived.add(sub);
+                }
+            }
+            if (!derived.isEmpty()) {
+                view.put("subscribedTopics", derived);
+            }
+        } else if (subscribedObj instanceof List && !((List<?>) subscribedObj).isEmpty()
+                && (!(topicLagObj instanceof List) || ((List<?>) topicLagObj).isEmpty())) {
+            List<Map<String, Object>> derivedLag = new ArrayList<Map<String, Object>>();
+            for (Object item : (List<?>) subscribedObj) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> sub = (Map<?, ?>) item;
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                putIfPresent(row, "TopicName", sub.get("TopicName"));
+                Object partitions = sub.get("Partition");
+                if (partitions instanceof List) {
+                    row.put("PartitionCount", Integer.valueOf(((List<?>) partitions).size()));
+                }
+                putIfPresent(row, "ConsumerLag", sub.get("ConsumerLag"));
+                putIfPresent(row, "Offset", sub.get("Offset"));
+                if (!row.isEmpty()) {
+                    derivedLag.add(row);
+                }
+            }
+            if (!derivedLag.isEmpty()) {
+                view.put("topicLag", derivedLag);
+            }
+        }
+    }
+
+    private static String stripLeadingSlash(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.startsWith("/") ? trimmed.substring(1) : trimmed;
+    }
+
+    private static boolean allEarlierDone(CandidateOutcome[] outcomes, int winnerIndex) {
+        for (int i = 0; i < winnerIndex; i++) {
+            if (outcomes[i] == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -325,19 +1084,25 @@ public class InfrastructureResourceCloudDetailService {
                     }
                     Map<?, ?> m = (Map<?, ?>) item;
                     Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    String clientHost = stripLeadingSlash(text(m.get("ClientHost")));
                     putIfPresent(row, "ClientId", m.get("ClientId"));
-                    putIfPresent(row, "ClientHost", m.get("ClientHost"));
-                    putIfPresent(row, "ClientAddr", m.get("ClientHost"));
+                    putIfPresent(row, "ClientHost", clientHost);
+                    putIfPresent(row, "ClientAddr", clientHost);
+                    putIfPresent(row, "ClientIp", clientHost);
                     putIfPresent(row, "MemberId", m.get("MemberId"));
                     rows.add(row);
                 }
                 Map<String, Object> info = new LinkedHashMap<String, Object>();
                 putIfPresent(info, "state", first.get("State"));
+                putIfPresent(info, "State", first.get("State"));
                 putIfPresent(info, "protocol", first.get("Protocol"));
+                putIfPresent(info, "Protocol", first.get("Protocol"));
                 putIfPresent(info, "memberCount", rows.size());
+                putIfPresent(info, "MemberCount", rows.size());
                 Map<String, Object> groupView = new LinkedHashMap<String, Object>();
                 groupView.put("groupInfo", info);
                 groupView.put("members", rows);
+                groupView.put("membersSource", "cloud-api");
                 out.put("view", groupView);
                 return;
             }
@@ -350,13 +1115,16 @@ public class InfrastructureResourceCloudDetailService {
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         attachConsumerConnections(response, view);
         attachGroupTopicsView(response, view);
+        attachTopicSubscriptionsView(response, view, requestedGroup);
 
         attachTopicView(response, view);
         attachKafkaTopicStatusView(response, view);
+        attachConsumerGroupsView(response, view);
         attachGroupView(response, view, requestedGroup);
         attachKafkaProgressView(response, view);
         attachRocketMqLagView(response, view);
-        attachQueueView(response, view);
+        attachOnsAccumulateView(response, view);
+        attachQueueView(response, view, requestedQueueName(out));
         Object info = view.get("groupInfo");
         if (requestedGroup != null && info instanceof Map
                 && ((Map<?, ?>) info).get("ConsumerGroupName") == null) {
@@ -413,11 +1181,20 @@ public class InfrastructureResourceCloudDetailService {
                 list = ((Map<?, ?>) data).get("connections");
             }
         }
-        // ONS OnsConsumerGetConnection：Data.ConnectionList.ConnectionDo[]（ClientAddr 带 ip:port）。
-        if (!(list instanceof List) && response.get("Data") instanceof Map) {
-            Object connList = ((Map<?, ?>) response.get("Data")).get("ConnectionList");
+        // ONS OnsConsumerGetConnection：兼容 PascalCase (Data.ConnectionList.ConnectionDo) 与 Jackson camelCase (data.connectionList.connectionDo / connectionList.connectionDo)
+        if (!(list instanceof List)) {
+            Object connList = response.get("connectionList");
+            if (connList == null) {
+                connList = response.get("ConnectionList");
+            }
+            if (connList == null && response.get("Data") instanceof Map) {
+                connList = first((Map<?, ?>) response.get("Data"), "ConnectionList", "connectionList");
+            }
+            if (connList == null && response.get("data") instanceof Map) {
+                connList = first((Map<?, ?>) response.get("data"), "connectionList", "ConnectionList");
+            }
             if (connList instanceof Map) {
-                Object dos = ((Map<?, ?>) connList).get("ConnectionDo");
+                Object dos = first((Map<?, ?>) connList, "ConnectionDo", "connectionDo");
                 if (dos instanceof List) {
                     list = dos;
                 }
@@ -432,9 +1209,16 @@ public class InfrastructureResourceCloudDetailService {
                 continue;
             }
             Map<?, ?> m = (Map<?, ?>) item;
+            Object clientId = first(m, "clientId", "ClientId");
+            Object clientAddr = first(m, "hostname", "ClientAddr", "clientAddr", "ClientIp", "clientIp", "address");
+            if (clientId == null && clientAddr == null) {
+                continue;
+            }
             Map<String, Object> row = new LinkedHashMap<String, Object>();
-            putIfPresent(row, "ClientId", first(m, "clientId", "ClientId"));
-            putIfPresent(row, "ClientAddr", first(m, "hostname", "ClientAddr", "ClientIp", "clientIp", "address"));
+            String normalizedIp = stripLeadingSlash(text(clientAddr));
+            putIfPresent(row, "ClientId", clientId);
+            putIfPresent(row, "ClientAddr", clientAddr);
+            putIfPresent(row, "ClientIp", normalizedIp);
             putIfPresent(row, "EgressIp", first(m, "egressIp", "EgressIp"));
             putIfPresent(row, "Language", first(m, "language", "Language"));
             putIfPresent(row, "Version", first(m, "version", "Version"));
@@ -535,13 +1319,214 @@ public class InfrastructureResourceCloudDetailService {
     }
 
     private static boolean hasTeaBusinessKeys(Map<?, ?> node) {
-        return node.get("consumerProgress") != null || node.get("topicLagMap") != null
+        if (node.get("consumerProgress") != null || node.get("topicLagMap") != null
                 || node.get("topicStatus") != null
+                || node.get("topicSubscribeStatus") != null
+                || node.get("consumerList") != null
+                // RocketMQ5 ListTopicSubscriptions / ListConsumerGroupSubscriptions 顶层 data 是 List
+                || node.get("data") instanceof List
                 // TROCKET 组→订阅 Topic 聚合载荷（consumer-client-topics）也需被识别
                 || node.get("topics") instanceof List
-                // ONS OnsConsumerGetConnection：{"Data":{"ConnectionList":{"ConnectionDo":[...]}}}
-                || (node.get("Data") instanceof Map
-                    && ((Map<?, ?>) node.get("Data")).get("ConnectionList") instanceof Map);
+                // Tencent / Aliyun RabbitMQ 队列列表
+                || node.get("QueueInfoList") instanceof List
+                || node.get("queues") instanceof List
+                || node.get("Queues") instanceof List) {
+            return true;
+        }
+        Object upperData = node.get("Data");
+        if (upperData instanceof Map) {
+            Map<?, ?> d = (Map<?, ?>) upperData;
+            if (d.get("ConnectionList") instanceof Map || d.get("TotalDiff") != null
+                    || d.get("DetailInTopicList") instanceof Map || d.get("SubscribeInfoDo") instanceof List
+                    || d.get("SubscriptionDataList") instanceof Map || d.get("Queues") instanceof List) {
+                return true;
+            }
+        }
+        Object lowerData = node.get("data");
+        if (lowerData instanceof Map) {
+            Map<?, ?> d = (Map<?, ?>) lowerData;
+            if (d.get("connectionList") instanceof Map || d.get("totalDiff") != null
+                    || d.get("detailInTopicList") instanceof Map || d.get("subscribeInfoDo") instanceof List
+                    || d.get("subscriptionDataList") instanceof Map || d.get("queues") instanceof List) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 解析跨云 Topic 订阅消费组 & RocketMQ5 消费组订阅关系：
+     * - RocketMQ5 ListTopicSubscriptions / ListConsumerGroupSubscriptions: {@code data[]}
+     * - ONS OnsTopicSubDetail: {@code data.subscriptionDataList.subscriptionDataList[]}
+     * - ALIKAFKA GetTopicSubscribeStatus: {@code topicSubscribeStatus.consumerGroups[]}
+     */
+    private static void attachTopicSubscriptionsView(Map<?, ?> response, Map<String, Object> view,
+                                                     String requestedGroup) {
+        // 1) ALIKAFKA GetTopicSubscribeStatus
+        Object kafkaSub = first(response, "topicSubscribeStatus", "TopicSubscribeStatus");
+        if (kafkaSub instanceof Map) {
+            Map<?, ?> ks = (Map<?, ?>) kafkaSub;
+            Object groupsObj = first(ks, "consumerGroups", "ConsumerGroups");
+            String topicName = text(first(ks, "topic", "Topic"));
+            if (groupsObj instanceof List) {
+                List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+                for (Object item : (List<?>) groupsObj) {
+                    String grp = text(item);
+                    if (blank(grp)) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    row.put("ConsumerGroup", grp);
+                    rows.add(row);
+                }
+                Map<String, Object> info = new LinkedHashMap<String, Object>();
+                putIfPresent(info, "TopicName", topicName);
+                info.put("GroupCount", Integer.valueOf(rows.size()));
+                if (!view.containsKey("topicInfo")) {
+                    view.put("topicInfo", info);
+                }
+                view.put("subscriptions", rows);
+                if (!view.containsKey("groups")) {
+                    view.put("groups", rows);
+                }
+                putGroupSummary(view, rows.size(), 0, 0, 0L);
+                return;
+            }
+        }
+        // 2) ONS OnsTopicSubDetail
+        Object onsSubList = null;
+        Object subDataList = first(response, "subscriptionDataList", "SubscriptionDataList");
+        if (subDataList == null && response.get("data") instanceof Map) {
+            subDataList = first((Map<?, ?>) response.get("data"), "subscriptionDataList", "SubscriptionDataList");
+        }
+        if (subDataList == null && response.get("Data") instanceof Map) {
+            subDataList = first((Map<?, ?>) response.get("Data"), "SubscriptionDataList", "subscriptionDataList");
+        }
+        if (subDataList instanceof Map) {
+            onsSubList = first((Map<?, ?>) subDataList, "subscriptionDataList", "SubscriptionDataList");
+        } else if (subDataList instanceof List) {
+            onsSubList = subDataList;
+        }
+        if (onsSubList instanceof List) {
+            List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+            int onlineCount = 0;
+            int offlineCount = 0;
+            for (Object item : (List<?>) onsSubList) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> m = (Map<?, ?>) item;
+                Object grp = first(m, "groupId", "GroupId", "consumerGroupId", "ConsumerGroup");
+                if (grp == null) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                row.put("ConsumerGroup", grp);
+                Boolean online = asBoolean(first(m, "online", "Online"));
+                if (online != null) {
+                    row.put("IsOnline", online);
+                    row.put("OnlineStatus", online.booleanValue() ? "ONLINE" : "OFFLINE");
+                    if (online.booleanValue()) {
+                        onlineCount++;
+                    } else {
+                        offlineCount++;
+                    }
+                }
+                putIfPresent(row, "ConsumeModel", first(m, "messageModel", "MessageModel"));
+                putIfPresent(row, "SubString", first(m, "subString", "SubString"));
+                rows.add(row);
+            }
+            if (!rows.isEmpty()) {
+                view.put("subscriptions", rows);
+                if (!view.containsKey("groups")) {
+                    view.put("groups", rows);
+                }
+                putGroupSummary(view, rows.size(), onlineCount, offlineCount, 0L);
+            }
+            return;
+        }
+        // 3) RocketMQ5 ListTopicSubscriptions / ListConsumerGroupSubscriptions: data[]
+        Object dataList = response.get("data");
+        if (dataList instanceof List && !((List<?>) dataList).isEmpty()
+                && ((List<?>) dataList).get(0) instanceof Map) {
+            Map<?, ?> sample = (Map<?, ?>) ((List<?>) dataList).get(0);
+            if (sample.get("consumerGroupId") == null && sample.get("topicName") == null) {
+                return;
+            }
+            boolean isGroupSubQuery = !blank(requestedGroup) || sample.containsKey("topicCreated");
+            if (isGroupSubQuery) {
+                List<Map<String, Object>> subTopics = new ArrayList<Map<String, Object>>();
+                for (Object item : (List<?>) dataList) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> m = (Map<?, ?>) item;
+                    Object tName = first(m, "topicName", "TopicName");
+                    if (tName == null) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    row.put("TopicName", tName);
+                    putIfPresent(row, "SubString", first(m, "filterExpression", "subString"));
+                    putIfPresent(row, "ExpressionType", first(m, "filterExpressionType", "expressionType"));
+                    putIfPresent(row, "ConsumeModel", first(m, "messageModel", "MessageModel"));
+                    putIfPresent(row, "SubscriptionStatus", first(m, "subscriptionStatus", "status"));
+                    putIfPresent(row, "Consistency", m.get("consistency"));
+                    subTopics.add(row);
+                }
+                if (!subTopics.isEmpty()) {
+                    view.put("subscribedTopics", subTopics);
+                }
+            } else {
+                List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+                int onlineCount = 0;
+                int offlineCount = 0;
+                for (Object item : (List<?>) dataList) {
+                    if (!(item instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> m = (Map<?, ?>) item;
+                    Object grp = first(m, "consumerGroupId", "ConsumerGroup", "groupId");
+                    if (grp == null) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    row.put("ConsumerGroup", grp);
+                    String status = text(first(m, "subscriptionStatus", "status"));
+                    putIfPresent(row, "Status", status);
+                    if ("ONLINE".equalsIgnoreCase(status)) {
+                        row.put("IsOnline", Boolean.TRUE);
+                        row.put("OnlineStatus", "ONLINE");
+                        onlineCount++;
+                    } else if ("OFFLINE".equalsIgnoreCase(status)) {
+                        row.put("IsOnline", Boolean.FALSE);
+                        row.put("OnlineStatus", "OFFLINE");
+                        offlineCount++;
+                    }
+                    putIfPresent(row, "ConsumeModel", first(m, "messageModel", "MessageModel"));
+                    putIfPresent(row, "SubString", first(m, "filterExpression", "subString"));
+                    putIfPresent(row, "ExpressionType", first(m, "filterExpressionType", "expressionType"));
+                    putIfPresent(row, "Consistency", m.get("consistency"));
+                    rows.add(row);
+                }
+                if (!rows.isEmpty()) {
+                    view.put("subscriptions", rows);
+                    if (!view.containsKey("groups")) {
+                        view.put("groups", rows);
+                    }
+                    putGroupSummary(view, rows.size(), onlineCount, offlineCount, 0L);
+                }
+            }
+        }
+    }
+
+    private static void putGroupSummary(Map<String, Object> view, int total, int online, int offline, long totalLag) {
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        summary.put("TotalCount", Integer.valueOf(total));
+        summary.put("OnlineCount", Integer.valueOf(online));
+        summary.put("OfflineCount", Integer.valueOf(offline));
+        summary.put("TotalLag", Long.valueOf(totalLag));
+        view.put("groupSummary", summary);
     }
 
     private static boolean hasResourceIdentity(Map<?, ?> node) {
@@ -584,6 +1569,8 @@ public class InfrastructureResourceCloudDetailService {
         Object subs = response.get("SubscriptionData");
         if (subs instanceof List) {
             List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+            int onlineCount = 0;
+            long totalLag = 0L;
             for (Object item : (List<?>) subs) {
                 if (!(item instanceof Map)) {
                     continue;
@@ -595,10 +1582,152 @@ public class InfrastructureResourceCloudDetailService {
                         "MaxRetryTimes", "ConsumeMessageOrderly"}) {
                     putIfPresent(row, key, m.get(key));
                 }
+                Boolean online = asBoolean(m.get("IsOnline"));
+                if (online != null) {
+                    row.put("OnlineStatus", online.booleanValue() ? "ONLINE" : "OFFLINE");
+                    if (online.booleanValue()) {
+                        onlineCount++;
+                    }
+                }
+                long lagVal = number(m.get("ConsumerLag"));
+                if (lagVal > 0L) {
+                    totalLag += lagVal;
+                }
                 rows.add(row);
             }
             view.put("subscriptions", rows);
+            if (!view.containsKey("groups")) {
+                view.put("groups", rows);
+            }
+            info.put("GroupCount", Integer.valueOf(rows.size()));
+            info.put("OnlineGroupCount", Integer.valueOf(onlineCount));
+            info.put("TotalConsumerLag", Long.valueOf(totalLag));
         }
+    }
+
+    /**
+     * topic-groups / consumer-groups 列表标准化视图：当云 API 已返回在线态、堆积量、消费类型等字段时，
+     * 规范化输出 {@code view.groups} 与 {@code view.groupSummary}，前端打开即见实时健康摘要。
+     */
+    private static void attachConsumerGroupsView(Map<?, ?> response, Map<String, Object> view) {
+        if (view.containsKey("groups")) {
+            return;
+        }
+        Object rawList = null;
+        if (response.get("list") instanceof List) {
+            rawList = response.get("list");
+        } else if (response.get("Data") instanceof List) {
+            rawList = response.get("Data");
+        } else if (response.get("GroupList") instanceof List) {
+            rawList = response.get("GroupList");
+        } else if (nested(response, "consumerList", "consumerVO") instanceof List) {
+            rawList = nested(response, "consumerList", "consumerVO");
+        } else if (nested(response, "Data", "SubscribeInfoDo") instanceof List) {
+            rawList = nested(response, "Data", "SubscribeInfoDo");
+        }
+        if (!(rawList instanceof List) || ((List<?>) rawList).isEmpty()) {
+            return;
+        }
+        // CKafka DescribeConsumerGroup（单组详情）的 GroupList 含 ConsumerGroupName/SubscribedInfo，留给 attachGroupView
+        Object firstElem = ((List<?>) rawList).get(0);
+        if (firstElem instanceof Map) {
+            Map<?, ?> firstMap = (Map<?, ?>) firstElem;
+            if (firstMap.get("ConsumerGroupName") != null || firstMap.get("SubscribedInfo") != null
+                    || firstMap.get("ClientId") != null || firstMap.get("clientId") != null) {
+                return;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        int onlineCount = 0;
+        int offlineCount = 0;
+        long totalLag = 0L;
+        for (Object item : (List<?>) rawList) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            Object groupName = first(m, "ConsumerGroup", "consumerGroupId", "Group", "GroupId", "consumerId");
+            if (groupName == null) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("ConsumerGroup", groupName);
+            Boolean online = inferGroupOnline(m);
+            if (online != null) {
+                row.put("IsOnline", online);
+                row.put("OnlineStatus", online.booleanValue() ? "ONLINE" : "OFFLINE");
+                if (online.booleanValue()) {
+                    onlineCount++;
+                } else {
+                    offlineCount++;
+                }
+            }
+            Object lag = first(m, "ConsumerLag", "consumerLag", "readyCount", "totalDiff");
+            putIfPresent(row, "ConsumerLag", lag);
+            long lagNum = number(lag);
+            if (lagNum > 0L) {
+                totalLag += lagNum;
+            }
+            putIfPresent(row, "ConsumerNum", first(m, "ConsumerNum", "consumerNum"));
+            putIfPresent(row, "ConsumeType", first(m, "ConsumeType", "consumeType",
+                    "deliveryOrderType", "GroupType", "Protocol"));
+            putIfPresent(row, "ConsumeModel", first(m, "ConsumeModel", "MessageModel", "messageModel"));
+            putIfPresent(row, "Status", first(m, "Status", "status", "State", "state"));
+            putIfPresent(row, "Tps", first(m, "Tps", "tps"));
+            putIfPresent(row, "SubString", first(m, "SubString", "subString"));
+            putIfPresent(row, "ExpressionType", first(m, "ExpressionType", "expressionType"));
+            putIfPresent(row, "Remark", first(m, "Remark", "remark"));
+            rows.add(row);
+        }
+        if (rows.isEmpty()) {
+            return;
+        }
+        view.put("groups", rows);
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        summary.put("TotalCount", Integer.valueOf(rows.size()));
+        summary.put("OnlineCount", Integer.valueOf(onlineCount));
+        summary.put("OfflineCount", Integer.valueOf(offlineCount));
+        summary.put("TotalLag", Long.valueOf(totalLag));
+        view.put("groupSummary", summary);
+    }
+
+    private static Boolean inferGroupOnline(Map<?, ?> group) {
+        Boolean explicit = asBoolean(first(group, "IsOnline", "isOnline", "Online", "online"));
+        if (explicit != null) {
+            return explicit;
+        }
+        Object consumerNum = first(group, "ConsumerNum", "consumerNum");
+        long num = number(consumerNum);
+        if (num >= 0L) {
+            return Boolean.valueOf(num > 0L);
+        }
+        String state = text(first(group, "State", "state"));
+        if (state != null) {
+            if ("STABLE".equalsIgnoreCase(state) || "ONLINE".equalsIgnoreCase(state)) {
+                return Boolean.TRUE;
+            }
+            if ("EMPTY".equalsIgnoreCase(state) || "DEAD".equalsIgnoreCase(state)
+                    || "OFFLINE".equalsIgnoreCase(state)) {
+                return Boolean.FALSE;
+            }
+        }
+        return null;
+    }
+
+    private static Boolean asBoolean(Object value) {
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if (value instanceof String) {
+            String s = ((String) value).trim();
+            if ("true".equalsIgnoreCase(s)) {
+                return Boolean.TRUE;
+            }
+            if ("false".equalsIgnoreCase(s)) {
+                return Boolean.FALSE;
+            }
+        }
+        return null;
     }
 
     /**
@@ -650,6 +1779,11 @@ public class InfrastructureResourceCloudDetailService {
     /** CONSUMER_GROUP：Group 概要 + 订阅 Topic 表（RocketMQ5 data 驼峰键一并识别）。 */
     private static void attachGroupView(Map<?, ?> source, Map<String, Object> view, String requestedGroup) {
         Map<?, ?> response = source;
+        if (view.containsKey("groups") && response.get("GroupList") instanceof List
+                && first(response, "ConsumerGroup", "ConsumerGroupName", "consumerGroupId") == null) {
+            // consumer-groups 列表响应已由 attachConsumerGroupsView 规范化，不误识别成单组 groupInfo
+            return;
+        }
         boolean groupLike = first(response, "ConsumerGroup", "ConsumerGroupName", "consumerGroupId",
                 "GroupList", "GroupListForMonitor") != null;
         if (!groupLike && requestedGroup != null
@@ -718,7 +1852,8 @@ public class InfrastructureResourceCloudDetailService {
         }
         view.put("groupInfo", info);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
-        collectKafkaSubscribed(response, rows);
+        List<Map<String, Object>> partitionRows = new ArrayList<Map<String, Object>>();
+        collectKafkaSubscribed(response, rows, partitionRows);
         if (!rows.isEmpty()) {
             view.put("subscribedTopics", rows);
         } else if (groupSource != response) {
@@ -728,6 +1863,9 @@ public class InfrastructureResourceCloudDetailService {
             view.put("subscriptionsNote",
                     "云侧未返回订阅明细（DescribeConsumerGroup 只回了组计数）；"
                             + "订阅 Topic 可在实例的 Topic 列表里按组反查");
+        }
+        if (!partitionRows.isEmpty() && !view.containsKey("partitionLag")) {
+            view.put("partitionLag", partitionRows);
         }
     }
 
@@ -844,6 +1982,7 @@ public class InfrastructureResourceCloudDetailService {
                 Map<String, Object> row = new LinkedHashMap<String, Object>();
                 putIfPresent(row, "TopicName", entry.getKey());
                 putIfPresent(row, "ReadyCount", lag.get("readyCount"));
+                putIfPresent(row, "ConsumerLag", lag.get("readyCount"));
                 putIfPresent(row, "InflightCount", lag.get("inflightCount"));
                 putIfPresent(row, "DeliveryDuration", lag.get("deliveryDuration"));
                 putIfPresent(row, "LastConsumeTimestamp", lag.get("lastConsumeTimestamp"));
@@ -855,18 +1994,208 @@ public class InfrastructureResourceCloudDetailService {
         }
     }
 
-    /** QUEUE（TRABBIT）：队列实时指标。 */
-    private static void attachQueueView(Map<?, ?> response, Map<String, Object> view) {
-        if (response.get("QueueName") == null && response.get("QueueInfoList") == null) {
+    /**
+     * ONS OnsConsumerAccumulate：同时兼容 PascalCase ({@code Data.{Online,TotalDiff,ConsumeTps,LastTimestamp,DetailInTopicList}})
+     * 与 Jackson camelCase ({@code data.{online,totalDiff,consumeTps,lastTimestamp,detailInTopicList}}) 及 {@code payloadOf} 解包后的直出结构，
+     * 并展开 {@code DetailInTopicDo}（若含队列位点/堆积字段亦展开至 {@code partitionLag}）。
+     */
+    private static void attachOnsAccumulateView(Map<?, ?> response, Map<String, Object> view) {
+        Map<?, ?> data = null;
+        if (response.get("Data") instanceof Map) {
+            data = (Map<?, ?>) response.get("Data");
+        } else if (response.get("data") instanceof Map) {
+            data = (Map<?, ?>) response.get("data");
+        } else if (first(response, "TotalDiff", "totalDiff", "DetailInTopicList", "detailInTopicList") != null) {
+            data = response;
+        }
+        if (data == null) {
+            return;
+        }
+        if (first(data, "TotalDiff", "totalDiff", "DetailInTopicList", "detailInTopicList") == null) {
+            return;
+        }
+        Map<String, Object> info = groupInfo(view);
+        putIfPresent(info, "IsOnline", first(data, "Online", "online"));
+        putIfPresent(info, "TotalLag", first(data, "TotalDiff", "totalDiff"));
+        putIfPresent(info, "Tps", first(data, "ConsumeTps", "consumeTps"));
+        putIfPresent(info, "DelayTime", first(data, "DelayTime", "delayTime"));
+        putIfPresent(info, "LastConsumeTimestamp", first(data, "LastTimestamp", "lastTimestamp"));
+        Object detailList = nested(data, "DetailInTopicList", "DetailInTopicDo");
+        if (!(detailList instanceof List)) {
+            detailList = nested(data, "detailInTopicList", "detailInTopicDo");
+        }
+        if (detailList instanceof List) {
+            List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+            List<Map<String, Object>> queueRows = new ArrayList<Map<String, Object>>();
+            for (Object item : (List<?>) detailList) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> t = (Map<?, ?>) item;
+                Object topicName = first(t, "Topic", "topic", "TopicName", "topicName");
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                putIfPresent(row, "TopicName", topicName);
+                putIfPresent(row, "ConsumerLag", first(t, "TotalDiff", "totalDiff", "Lag", "lag"));
+                putIfPresent(row, "DelayTime", first(t, "DelayTime", "delayTime"));
+                putIfPresent(row, "LastConsumeTimestamp", first(t, "LastTimestamp", "lastTimestamp"));
+                rows.add(row);
+
+                // 若 DetailInTopicDo 携带单队列堆积明细，同步展开至 partitionLag
+                Object nestedQueues = first(t, "QueueStatInfoList", "queueStatInfoList",
+                        "OffsetTable", "offsetTable", "QueueList", "queueList");
+                if (nestedQueues instanceof Map) {
+                    nestedQueues = first((Map<?, ?>) nestedQueues, "QueueStatInfoDo", "queueStatInfoDo",
+                            "OffsetTable", "offsetTable", "Queue", "queue");
+                }
+                if (nestedQueues instanceof List) {
+                    for (Object qObj : (List<?>) nestedQueues) {
+                        if (!(qObj instanceof Map)) {
+                            continue;
+                        }
+                        Map<?, ?> qm = (Map<?, ?>) qObj;
+                        Map<String, Object> qRow = new LinkedHashMap<String, Object>();
+                        putIfPresent(qRow, "TopicName", topicName);
+                        putIfPresent(qRow, "BrokerName", first(qm, "BrokerName", "brokerName"));
+                        putIfPresent(qRow, "Partition", first(qm, "QueueId", "queueId", "Partition", "partition"));
+                        long brokerOff = number(first(qm, "BrokerOffset", "brokerOffset", "MaxOffset", "maxOffset"));
+                        long consOff = number(first(qm, "ConsumerOffset", "consumerOffset"));
+                        if (brokerOff >= 0L) {
+                            qRow.put("BrokerOffset", Long.valueOf(brokerOff));
+                        }
+                        if (consOff >= 0L) {
+                            qRow.put("ConsumerOffset", Long.valueOf(consOff));
+                        }
+                        Object qLag = first(qm, "Diff", "diff", "TotalDiff", "totalDiff", "ConsumerLag", "consumerLag");
+                        if (qLag != null) {
+                            qRow.put("ConsumerLag", qLag);
+                        } else if (brokerOff >= 0L && consOff >= 0L) {
+                            qRow.put("ConsumerLag", Long.valueOf(Math.max(0L, brokerOff - consOff)));
+                        }
+                        putIfPresent(qRow, "ClientIp", stripLeadingSlash(text(first(qm, "ClientInfo", "clientInfo", "ClientIp", "clientIp"))));
+                        queueRows.add(qRow);
+                    }
+                } else if (first(t, "QueueId", "queueId", "BrokerOffset", "brokerOffset") != null) {
+                    Map<String, Object> qRow = new LinkedHashMap<String, Object>();
+                    putIfPresent(qRow, "TopicName", topicName);
+                    putIfPresent(qRow, "BrokerName", first(t, "BrokerName", "brokerName"));
+                    putIfPresent(qRow, "Partition", first(t, "QueueId", "queueId"));
+                    putIfPresent(qRow, "BrokerOffset", first(t, "BrokerOffset", "brokerOffset"));
+                    putIfPresent(qRow, "ConsumerOffset", first(t, "ConsumerOffset", "consumerOffset"));
+                    putIfPresent(qRow, "ConsumerLag", first(t, "TotalDiff", "totalDiff", "Diff", "diff"));
+                    queueRows.add(qRow);
+                }
+            }
+            if (!rows.isEmpty()) {
+                view.put("topicLag", rows);
+            }
+            if (!queueRows.isEmpty() && !view.containsKey("partitionLag")) {
+                view.put("partitionLag", queueRows);
+            }
+        }
+    }
+
+    private static String requestedQueueName(Map<String, Object> out) {
+        if (out == null) {
+            return null;
+        }
+        String topic = text(out.get("topic"));
+        if (!blank(topic)) {
+            return topic;
+        }
+        Object locObj = out.get("location");
+        if (locObj instanceof Map) {
+            String physical = text(((Map<?, ?>) locObj).get("physicalResourceName"));
+            if (!blank(physical)) {
+                return physical;
+            }
+        }
+        Object resObj = out.get("resource");
+        if (resObj instanceof Map) {
+            return text(((Map<?, ?>) resObj).get("resourceName"));
+        }
+        return null;
+    }
+
+    /** QUEUE（Tencent TRABBIT/TDMQ QueueInfoList[] 与 Aliyun AMQP Data.Queues[]）：按队列名匹配并填充 queueInfo。 */
+    private static void attachQueueView(Map<?, ?> response, Map<String, Object> view, String requestedQueueName) {
+        List<?> queueList = null;
+        if (response.get("QueueInfoList") instanceof List) {
+            queueList = (List<?>) response.get("QueueInfoList");
+        } else if (response.get("Queues") instanceof List) {
+            queueList = (List<?>) response.get("Queues");
+        } else if (response.get("queues") instanceof List) {
+            queueList = (List<?>) response.get("queues");
+        } else if (response.get("Data") instanceof Map) {
+            Object q = first((Map<?, ?>) response.get("Data"), "Queues", "queues");
+            if (q instanceof List) {
+                queueList = (List<?>) q;
+            }
+        } else if (response.get("data") instanceof Map) {
+            Object q = first((Map<?, ?>) response.get("data"), "queues", "Queues");
+            if (q instanceof List) {
+                queueList = (List<?>) q;
+            }
+        }
+        Map<?, ?> targetQueue = null;
+        if (response.get("QueueName") != null) {
+            targetQueue = response;
+        } else if (queueList != null && !queueList.isEmpty()) {
+            targetQueue = matchQueueByName(queueList, requestedQueueName);
+            if (targetQueue == null && queueList.size() == 1 && queueList.get(0) instanceof Map) {
+                targetQueue = (Map<?, ?>) queueList.get(0);
+            }
+        }
+        if (targetQueue == null && queueList == null) {
             return;
         }
         Map<String, Object> info = new LinkedHashMap<String, Object>();
-        for (String key : new String[]{"QueueName", "QueueType", "MessageHeapCount",
-                "MessageRateIn", "MessageRateOut", "Durable", "AutoDelete", "Exclusive",
-                "Policy", "VirtualHost", "CreateTime", "ModifyTime"}) {
-            putIfPresent(info, key, response.get(key));
+        if (targetQueue != null) {
+            putIfPresent(info, "QueueName", first(targetQueue, "QueueName", "Name", "name"));
+            putIfPresent(info, "QueueType", first(targetQueue, "QueueType", "queueType"));
+            putIfPresent(info, "MessageHeapCount", first(targetQueue, "MessageHeapCount", "messageHeapCount"));
+            putIfPresent(info, "MessageRateIn", first(targetQueue, "MessageRateIn", "messageRateIn"));
+            putIfPresent(info, "MessageRateOut", first(targetQueue, "MessageRateOut", "messageRateOut"));
+            putIfPresent(info, "Consumers", first(targetQueue, "Consumers", "consumers", "ConsumerCount"));
+            putIfPresent(info, "Durable", first(targetQueue, "Durable", "durable"));
+            putIfPresent(info, "AutoDelete", first(targetQueue, "AutoDelete", "AutoDeleteState", "autoDeleteState"));
+            putIfPresent(info, "Exclusive", first(targetQueue, "Exclusive", "ExclusiveState", "exclusiveState"));
+            putIfPresent(info, "Policy", first(targetQueue, "Policy", "policy"));
+            putIfPresent(info, "VirtualHost", first(targetQueue, "VirtualHost", "VHostName", "vHostName", "virtualHost"));
+            putIfPresent(info, "CreateTime", first(targetQueue, "CreateTime", "createTime"));
+            putIfPresent(info, "ModifyTime", first(targetQueue, "ModifyTime", "modifyTime", "LastConsumeTime", "lastConsumeTime"));
+            putIfPresent(info, "Remark", first(targetQueue, "Remark", "remark"));
         }
-        view.put("queueInfo", info);
+        if (queueList != null) {
+            info.put("MatchedQueueCount", Integer.valueOf(queueList.size()));
+        }
+        if (!info.isEmpty()) {
+            view.put("queueInfo", info);
+        }
+    }
+
+    private static Map<?, ?> matchQueueByName(List<?> queueList, String requestedQueueName) {
+        if (blank(requestedQueueName)) {
+            return null;
+        }
+        String needle = requestedQueueName.trim();
+        Map<?, ?> caseInsensitiveMatch = null;
+        for (Object item : queueList) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> q = (Map<?, ?>) item;
+            String name = text(first(q, "QueueName", "Name", "name"));
+            if (name == null) {
+                continue;
+            }
+            if (needle.equals(name)) {
+                return q;
+            }
+            if (caseInsensitiveMatch == null && needle.equalsIgnoreCase(name)) {
+                caseInsensitiveMatch = q;
+            }
+        }
+        return caseInsensitiveMatch;
     }
 
     @SuppressWarnings("unchecked")
@@ -928,7 +2257,10 @@ public class InfrastructureResourceCloudDetailService {
         putIfPresent(target, targetKey, value);
     }
 
-    private static void collectKafkaSubscribed(Map<?, ?> response, List<Map<String, Object>> rows) {
+    private static void collectKafkaSubscribed(
+            Map<?, ?> response,
+            List<Map<String, Object>> rows,
+            List<Map<String, Object>> partitionRows) {
         Object groups = response.get("GroupList");
         if (!(groups instanceof List)) {
             return;
@@ -951,9 +2283,46 @@ public class InfrastructureResourceCloudDetailService {
                 putIfPresent(row, "TopicId", m.get("TopicId"));
                 putIfPresent(row, "Partition", m.get("Partition"));
                 Object offsets = m.get("PartitionOffset");
-                if (offsets instanceof List && !((List<?>) offsets).isEmpty()
-                        && ((List<?>) offsets).get(0) instanceof Map) {
-                    putIfPresent(row, "Offset", ((Map<?, ?>) ((List<?>) offsets).get(0)).get("Offset"));
+                if (offsets instanceof List && !((List<?>) offsets).isEmpty()) {
+                    if (((List<?>) offsets).get(0) instanceof Map) {
+                        putIfPresent(row, "Offset", ((Map<?, ?>) ((List<?>) offsets).get(0)).get("Offset"));
+                    }
+                    long lagSum = 0L;
+                    boolean hasLag = false;
+                    for (Object offsetObj : (List<?>) offsets) {
+                        if (!(offsetObj instanceof Map)) {
+                            continue;
+                        }
+                        Map<?, ?> om = (Map<?, ?>) offsetObj;
+                        Map<String, Object> partRow = new LinkedHashMap<String, Object>();
+                        putIfPresent(partRow, "TopicName", m.get("TopicName"));
+                        putIfPresent(partRow, "Partition", om.get("Partition"));
+                        putIfPresent(partRow, "ConsumerOffset", om.get("Offset"));
+                        putIfPresent(partRow, "BrokerOffset", first(om, "EndOffset", "BrokerOffset", "LogEndOffset"));
+                        Object partLag = first(om, "Lag", "ConsumerLag");
+                        long lagNum = number(partLag);
+                        if (lagNum < 0L) {
+                            long broker = number(partRow.get("BrokerOffset"));
+                            long consumed = number(partRow.get("ConsumerOffset"));
+                            if (broker >= 0L && consumed >= 0L) {
+                                lagNum = Math.max(0L, broker - consumed);
+                                partLag = Long.valueOf(lagNum);
+                            }
+                        }
+                        if (partLag != null) {
+                            partRow.put("ConsumerLag", partLag);
+                            if (lagNum >= 0L) {
+                                lagSum += lagNum;
+                                hasLag = true;
+                            }
+                        }
+                        putIfPresent(partRow, "ClientId", first(om, "ClientId", "clientId"));
+                        putIfPresent(partRow, "ClientIp", stripLeadingSlash(text(first(om, "ClientIp", "ClientHost", "clientIp"))));
+                        partitionRows.add(partRow);
+                    }
+                    if (hasLag) {
+                        row.put("ConsumerLag", Long.valueOf(lagSum));
+                    }
                 }
                 rows.add(row);
             }
@@ -1125,7 +2494,9 @@ public class InfrastructureResourceCloudDetailService {
     static boolean ambiguousCandidates(List<InfrastructureResourceLocationVO> locations) {
         LinkedHashSet<String> keys = new LinkedHashSet<String>();
         for (InfrastructureResourceLocationVO location : locations) {
-            String envKey = location.getEnvironment() == null ? "" : location.getEnvironment();
+            String effectiveEnv = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(location);
+            String envKey = !blank(effectiveEnv) ? effectiveEnv
+                    : (location.getEnvironment() == null ? "" : location.getEnvironment());
             String providerKey = location.getProviderType() == null ? "" : location.getProviderType().name();
             keys.add(envKey + "|" + providerKey);
         }
@@ -1162,7 +2533,8 @@ public class InfrastructureResourceCloudDetailService {
             // 2026-11-30 用户裁决：来源侧把 uat2-*/qa2-* 实例登记成 prod（生产实报）。
             // 实例名是第一手环境证据——登记环境与请求一致、但实例名判定为别的环境时，
             // 以实例名判定的环境为准；只有登记与实例名都不指向请求环境才排除。
-            String hint = environmentHintOf(location.getInstanceName());
+            String hint = InfrastructureCloudEnvironmentResolver.inferredEnvironment(
+                    location.getInstanceName(), location.getSafeAttributes());
             String requested = normalizeEnvironment(environment);
             if (hint != null) {
                 if (hint.equalsIgnoreCase(requested)) {
@@ -1170,7 +2542,7 @@ public class InfrastructureResourceCloudDetailService {
                 }
                 continue;
             }
-            if (environment.equalsIgnoreCase(location.getEnvironment())) {
+            if (requested.equalsIgnoreCase(normalizeEnvironment(location.getEnvironment()))) {
                 envMatching.add(location);
             }
         }
@@ -1201,7 +2573,7 @@ public class InfrastructureResourceCloudDetailService {
         return pool.get(0);
     }
 
-    /** 位置候选（不含凭据；environment/provider/product/region/instance/physicalName）。 */
+    /** 位置候选（不含凭据；environment/effectiveEnvironment/cloudAccountEnv/provider/product/region/instance/physicalName）。 */
     static List<Map<String, Object>> describeLocations(List<InfrastructureResourceLocationVO> locations) {
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
         if (locations == null) {
@@ -1209,7 +2581,16 @@ public class InfrastructureResourceCloudDetailService {
         }
         for (InfrastructureResourceLocationVO location : locations) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("environment", location.getEnvironment());
+            String effectiveEnv = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(location);
+            if (blank(effectiveEnv)) {
+                effectiveEnv = location.getEnvironment();
+            }
+            String accountEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(location);
+            item.put("environment", effectiveEnv);
+            item.put("effectiveEnvironment", effectiveEnv);
+            if (!blank(accountEnv)) {
+                item.put("cloudAccountEnv", accountEnv);
+            }
             item.put("providerType", location.getProviderType() == null ? null : location.getProviderType().name());
             item.put("productType", location.getProductType() == null ? null : location.getProductType().name());
             item.put("regionId", location.getRegionId());
@@ -1219,21 +2600,36 @@ public class InfrastructureResourceCloudDetailService {
             String hint = environmentHintOf(location.getInstanceName());
             if (hint != null) {
                 item.put("environmentHint", hint);
-                item.put("environmentConflict", !hint.equals(normalizeEnvironment(location.getEnvironment())));
             }
+            item.put("environmentConflict", isEnvironmentConflict(location, effectiveEnv, hint));
             out.add(item);
         }
         return out;
     }
 
-    /** 目录登记的环境集合（去重，保持出现顺序；用于跨环境提示）。 */
+    /**
+     * 多环境云账号（ALIYUN/TENCENT）单凭据域同时托管 dev/qa/uat/prod 实例属于正常架构，
+     * 展示环境已统一为 {@code effectiveEnvironment}，绝不再误报 {@code environmentConflict=true}。
+     */
+    private static boolean isEnvironmentConflict(
+            InfrastructureResourceLocationVO location, String effectiveEnv, String hint) {
+        if (location == null || hint == null || isCloudLocation(location)) {
+            return false;
+        }
+        return !hint.equals(normalizeEnvironment(effectiveEnv));
+    }
+
+    /** 目录真实生效的环境集合（去重，保持出现顺序；用于跨环境提示）。 */
     static List<String> environmentNames(List<InfrastructureResourceLocationVO> locations) {
         List<String> out = new ArrayList<String>();
         if (locations == null) {
             return out;
         }
         for (InfrastructureResourceLocationVO location : locations) {
-            String env = location.getEnvironment();
+            String env = InfrastructureCloudEnvironmentResolver.effectiveEnvironment(location);
+            if (blank(env)) {
+                env = location.getEnvironment();
+            }
             if (!blank(env) && !out.contains(env)) {
                 out.add(env);
             }

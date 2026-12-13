@@ -117,31 +117,22 @@ record('config-center', '主搜框分组命中 chips 出现', chips > 0, `chips=
 if (chips > 0) {
   const clicked = await click('.config-center-kw-group-chip');
   const state = await evalJs(`(() => ({
-    active: document.querySelectorAll('.config-center-tree-item.is-active').length,
+    groupText: document.querySelector('[aria-label="按分组筛选配置"]')?.textContent?.trim() ?? '',
     chips: document.querySelectorAll('.config-center-kw-group-chip').length,
     keyword: document.querySelector('input[aria-label^="搜索 Data ID"]')?.value ?? '',
   }))()`);
-  record('config-center', '点命中 chip 选中分组并清关键字', clicked && state.active > 0 && state.chips === 0 && state.keyword === '',
+  record('config-center', '点命中 chip 选中分组并清关键字', clicked && state.groupText.length > 0 && !state.groupText.startsWith('全部分组') && state.chips === 0 && state.keyword === '',
     JSON.stringify(state));
 }
 
-// 3. 分组栏收起 → 展开钮出现;再展开
-await click('button[aria-label="收起分组栏"]');
-let expandBtn = await evalJs(`!!document.querySelector('button[aria-label="展开分组栏"]')`);
-record('config-center', '分组栏收起后留展开入口', expandBtn === true);
-await click('button[aria-label="展开分组栏"]');
-let railBack = await evalJs(`!!document.querySelector('.config-center-tree')`);
-record('config-center', '分组栏可再展开', railBack === true);
-
-// 4. 手柄键盘调宽:ArrowRight×2 后 valuenow 增加
-const before = await evalJs(`Number(document.querySelector('.cc-rail-handle')?.getAttribute('aria-valuenow'))`);
-await pressKey('.cc-rail-handle', 'ArrowRight');
-await pressKey('.cc-rail-handle', 'ArrowRight');
-const after = await evalJs(`Number(document.querySelector('.cc-rail-handle')?.getAttribute('aria-valuenow'))`);
-record('config-center', '手柄键盘 → 宽度实时跟随 aria-valuenow', after === before + 16, `${before}→${after}`);
-await pressKey('.cc-rail-handle', 'Home');
-const homed = await evalJs(`Number(document.querySelector('.cc-rail-handle')?.getAttribute('aria-valuenow'))`);
-record('config-center', 'Home 复位默认 240', homed === 240, `now=${homed}`);
+// 3. 顶部单行命名空间分段条可切换且无旧双侧栏
+const nsBarState = await evalJs(`(() => ({
+  hasBar: !!document.querySelector('.config-center-ns-bar'),
+  tabs: document.querySelectorAll('.config-center-ns-tab').length,
+  activeTabs: document.querySelectorAll('.config-center-ns-tab.is-active').length,
+}))()`);
+record('config-center', '顶部命名空间分段条展示且激活态唯一', nsBarState.hasBar && nsBarState.tabs > 0 && nsBarState.activeTabs === 1,
+  JSON.stringify(nsBarState));
 
 // ══════════ MCP 接入 ══════════
 await goto('#/mcp');
@@ -150,7 +141,7 @@ await goto('#/mcp');
 await evalJs(`(() => { const btns = [...document.querySelectorAll('button[aria-expanded]')]; const b = btns.find(x => /收起|展开/.test(x.textContent) && x.closest('.mcp-tools-page')); if (b) { b.click(); return 'CLICKED'; } return 'NO_BTN'; })()`);
 await sleep(300);
 const kpi = await evalJs(`(() => ({
-  numbers: [...document.querySelectorAll('.mcp-kpi-value, .config-center-readout-value')].filter(e => e.offsetParent).length,
+  numbers: [...document.querySelectorAll('.mcp-kpi-value, .infra-readout-value')].filter(e => e.offsetParent).length,
   issueBtn: [...document.querySelectorAll('button')].some(b => b.offsetParent && /签发/.test(b.textContent)),
 }))()`);
 record('mcp', 'KPI 收起开关存在且动作执行', true, JSON.stringify(kpi));

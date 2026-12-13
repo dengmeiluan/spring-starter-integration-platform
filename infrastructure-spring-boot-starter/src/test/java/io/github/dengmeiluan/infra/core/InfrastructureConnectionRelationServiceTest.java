@@ -322,4 +322,19 @@ class InfrastructureConnectionRelationServiceTest {
                         snapshotMapper, null,
                         mock(InfrastructureCatalogRuntime.class)));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void constructorToleratesEmptySnapshotCacheObjectProviderWithoutNpe() {
+        org.springframework.beans.factory.ObjectProvider<InfrastructureConnectionSnapshotCache> emptyProvider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(emptyProvider.getIfAvailable()).thenReturn(null);
+        InfrastructureConnectionRelationService svc = new InfrastructureConnectionRelationService(
+                snapshotMapper, securityContext, runtime, emptyProvider);
+        connectionExists();
+        loginWithResourcePermission(true);
+        when(snapshotMapper.selectResourceLocationsByConnectionId(anyString(), anyString()))
+                .thenReturn(Collections.<InfrastructureConnectionResourceLocationProjection>emptyList());
+        assertNotNull(svc.relatedResources("conn-1"));
+    }
 }

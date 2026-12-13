@@ -30,56 +30,46 @@ const page = stripComments(
 );
 const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-// ───────────────────────────── 批1：三处分栏拖宽 ─────────────────────────────
+// ───────────────────────────── 批1：保留分栏拖宽（01 总览 / 03 客户端紧凑左栏 / 04 密钥检查器） ─────────────────────────────
 
-test('W6 批1·手柄在场：三处新分栏各有一把 6px 手柄（aria-label 逐一可寻）', () => {
-  // 三把新手柄的可访问名（与既有「检查器宽度」「工具详情宽度」两把不撞名）
-  for (const label of ['拖拽调整体检栏宽度', '拖拽调整提示词面宽度', '拖拽调整客户端详情宽度']) {
-    assert.ok(page.includes(`label="${label}`), `缺「${label}」手柄（01/02/03 三处硬分栏仍不可拖）`);
+test('W6 批1·手柄在场：01 总览与 03 客户端接入各有一把 6px 手柄（02 工具/资源面已升级全宽零分栏）', () => {
+  for (const label of ['拖拽调整体检栏宽度', '拖拽调整客户端列表宽度']) {
+    assert.ok(page.includes(`label="${label}`), `缺「${label}」手柄`);
   }
-  // 全页 .mcp-inspector-handle 手柄总数：既有 2（02 工具详情 + 04 检查器）+ 本批 3
+  assert.doesNotMatch(page, /拖拽调整工具详情宽度|拖拽调整提示词面宽度/, '02 工具目录与资源/提示词面已升级全宽布局，不应残留旧分栏手柄');
   const handles = (page.match(/className="mcp-inspector-handle"/g) ?? []).length;
-  assert.ok(handles >= 5, `分栏手柄只有 ${handles} 处，应为 5（既有 2 + W6 新增 3）`);
+  assert.equal(handles, 3, `全页分栏手柄应为 3 处（01 体检 / 03 客户端左栏 / 04 检查器），实际 ${handles}`);
 });
 
-test('W6 批1·列模板变量化：三处右栏宽经 CSS 变量下发（默认值声明在组件层，JSX 只发取值）', () => {
-  // 默认值 + 6px 手柄列 + var() 取值：三处同构（对齐 --mcp-inspector-w 纪律）
+test('W6 批1·列模板变量化：01 右栏体检与 03 紧凑左栏目录经 CSS 变量下发', () => {
   for (const [decl, template] of [
     ['--mcp-overview-w: 400px;', 'grid-template-columns: minmax(0, 1fr) 6px var(--mcp-overview-w);'],
-    ['--mcp-surface-w: 540px;', 'grid-template-columns: minmax(0, 1fr) 6px var(--mcp-surface-w);'],
-    ['--mcp-clients-w: 640px;', 'grid-template-columns: minmax(0, 1fr) 6px var(--mcp-clients-w);'],
+    ['--mcp-clients-w: 268px;', 'grid-template-columns: var(--mcp-clients-w) 6px minmax(0, 1fr);'],
   ] as const) {
     assert.ok(css.includes(decl), `CSS 缺默认值声明 ${decl}（var() 引用守卫要求可解析）`);
     assert.ok(css.includes(template), `CSS 缺列模板 ${template}（缺 6px 手柄列或未变量化）`);
   }
-  // JSX 按变量下发取值（不能内联 gridTemplateColumns——会压过 ≤1024 单列降级）
   for (const expr of [
     "'--mcp-overview-w': `${overviewSplitWidth}px`",
-    "'--mcp-surface-w': `${surfaceSplitWidth}px`",
     "'--mcp-clients-w': `${clientsSplitWidth}px`",
   ]) {
     assert.ok(page.includes(expr), `JSX 没有下发宽度变量 ${expr}`);
   }
-  // 窄档单列降级：变量模板已并回 .mcp-split-clients 原行（Lead 改约后 -resizable
-  // 附加类退役），四分栏名单覆盖即可；漏登会让窄档被拖出的宽度顶爆
   assert.match(
     css,
-    /\.mcp-split, \.mcp-split-tools, \.mcp-split-clients, \.mcp-split-ledger \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+    /\.mcp-split, \.mcp-split-clients, \.mcp-split-ledger \{ grid-template-columns: minmax\(0, 1fr\); \}/,
     '≤1024 单列降级名单缺 .mcp-split-clients',
   );
 });
 
-test('W6 批1·钳制常量：三处 min/max 与默认值齐备（键盘/拖拽/读回共用同一套边界）', () => {
+test('W6 批1·钳制常量：01 与 03 分栏 min/max 与默认值齐备（键盘/拖拽/读回共用同一套边界）', () => {
   for (const [min, max, def] of [
     ['OVERVIEW_SPLIT_MIN_WIDTH = 280', 'OVERVIEW_SPLIT_MAX_WIDTH = 720', 'OVERVIEW_SPLIT_DEFAULT_WIDTH = 400'],
-    ['CLIENTS_SPLIT_MIN_WIDTH = 400', 'CLIENTS_SPLIT_MAX_WIDTH = 960', 'CLIENTS_SPLIT_DEFAULT_WIDTH = 640'],
-    ['SURFACE_SPLIT_MIN_WIDTH = 300', 'SURFACE_SPLIT_MAX_WIDTH = 860', 'SURFACE_SPLIT_DEFAULT_WIDTH = 540'],
+    ['CLIENTS_SPLIT_MIN_WIDTH = 220', 'CLIENTS_SPLIT_MAX_WIDTH = 380', 'CLIENTS_SPLIT_DEFAULT_WIDTH = 268'],
   ] as const) {
     assert.ok(page.includes(min), `缺 ${min}`);
     assert.ok(page.includes(max), `缺 ${max}`);
     assert.ok(page.includes(def), `缺 ${def}`);
-    // aria 值域绑定同一对常量（读屏播报的界与实际钳制界必须同源）
-    // 2026-11-27 SplitterHandle：值域经 min/max props 绑定同一对常量
     const stem = min.split(' = ')[0].replace('_MIN_WIDTH', '');
     assert.ok(
       page.includes(`min={${stem}_MIN_WIDTH}`) && page.includes(`max={${stem}_MAX_WIDTH}`),
@@ -88,20 +78,15 @@ test('W6 批1·钳制常量：三处 min/max 与默认值齐备（键盘/拖拽/
   }
 });
 
-test('W6 批1·双击复位：三处手柄双击回默认宽（与键盘 Home 同语义）', () => {
-  for (const [dbl, home] of [
-    ['setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)', 'setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)'],
-    ['setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH)', 'setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH)'],
-    ['setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH)', 'setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH)'],
+test('W6 批1·双击复位：01 与 03 手柄双击回默认宽（与键盘 Home 同语义）', () => {
+  for (const dbl of [
+    'setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)',
+    'setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH)',
   ] as const) {
     const onDbl = `onDoubleClick={() => ${dbl}}`;
     assert.ok(page.includes(onDbl), `手柄没有双击复位（缺 ${onDbl}）`);
-    void home;
   }
-  // Home 键复位走同一 setter：键盘路径与鼠标双击是同一语义，不许两套默认值。
-  // 2026-12-02：宽度机关收进 usePanelSplitWidth（单一实现），Home 复位=钩子的
-  // defaultWidth 入参；断言改读钩子调用切片。
-  for (const handler of ['onOverviewSplitKeyDown', 'onClientsSplitKeyDown', 'onSurfaceSplitKeyDown']) {
+  for (const handler of ['onOverviewSplitKeyDown', 'onClientsSplitKeyDown']) {
     const at = page.indexOf(`onHandleKeyDown: ${handler}`);
     assert.ok(at > 0, `缺键盘处理函数 ${handler}`);
     const slice = page.slice(at, at + 600);
@@ -109,53 +94,51 @@ test('W6 批1·双击复位：三处手柄双击回默认宽（与键盘 Home �
   }
 });
 
-test('W6 批1·键盘调宽：←/→ ±16、Shift ±48，方向与检查器手柄一致（← = 右栏加宽）', () => {
-  for (const handler of ['onOverviewSplitKeyDown', 'onClientsSplitKeyDown', 'onSurfaceSplitKeyDown']) {
+test('W6 批1·键盘调宽：←/→ ±16、Shift ±48（01 右栏 ← 加宽；03 左栏 ← 收窄）', () => {
+  for (const [handler, expectedDelta] of [
+    ['onOverviewSplitKeyDown', 'leftDelta: 1'],
+    ['onClientsSplitKeyDown', 'leftDelta: -1'],
+  ] as const) {
     const at = page.indexOf(`onHandleKeyDown: ${handler}`);
     assert.ok(at > 0, `缺键盘处理函数 ${handler}`);
     const slice = page.slice(at, at + 900);
     assert.ok(page.includes(`onKeyDown={${handler}}`), `手柄没有绑键盘处理 ${handler}`);
-    // 2026-12-02：步长/方向经 usePanelSplitWidth 入参传给 handleResizeKeydown（单一实现）。
     assert.match(slice, /step: 16,\s*shiftStep: 48,/, `${handler} 缺键盘步长（±16 / Shift ±48）`);
-    // 右栏宽手柄：← 是加宽（leftDelta +1）——「箭头 = 手柄几何移动」的既有惯例，防被改反
-    assert.match(slice, /leftDelta: 1/, `${handler} 键盘方向被改反`);
+    assert.match(slice, new RegExp(expectedDelta), `${handler} 键盘方向不对（期望 ${expectedDelta}）`);
   }
 });
 
-test('W6 批1·拖拽路径：mousedown 起算 + min/max 钳制（右栏手柄向左拖 = 加宽）', () => {
-  for (const starter of ['startOverviewSplitResize', 'startClientsSplitResize', 'startSurfaceSplitResize']) {
+test('W6 批1·拖拽路径：mousedown 起算 + min/max 钳制（01 右栏 direction -1；03 左栏 direction 1）', () => {
+  for (const [starter, expectedDir] of [
+    ['startOverviewSplitResize', 'direction: -1,'],
+    ['startClientsSplitResize', 'direction: 1,'],
+  ] as const) {
     const at = page.indexOf(`startResize: ${starter}`);
     assert.ok(at > 0, `缺拖拽处理器 ${starter}`);
     const slice = page.slice(at, at + 900);
-    // 2026-12-02：拖拽循环收进 usePanelSplitWidth（内部仍走 beginDragResize），
-    // 方向与边界经钩子入参传入；与检查器同向 direction -1（手柄左移 → 右栏加宽）。
-    assert.match(slice, /direction: -1,/, `${starter} 的拖拽方向与检查器手柄不一致`);
+    assert.match(slice, new RegExp(expectedDir), `${starter} 拖拽方向不对（期望 ${expectedDir}）`);
     assert.match(slice, /minWidth: [A-Z_]+,/, `${starter} 缺下限`);
     assert.match(slice, /maxWidth: [A-Z_]+,/, `${starter} 缺上限`);
     assert.ok(page.includes(`onMouseDown={${starter}}`), `手柄没有绑 ${starter}`);
   }
-  // 机制本体单源：beginDragResize 只在共享钩子（与其它非分栏站点）里被调用。
   const panelHook = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
   assert.match(panelHook, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');
 });
 
-test('W6 批1·记忆持久化：三处宽度记忆 localStorage（键名对齐 infra.mcp.* 命名空间，读回过钳制）', () => {
+test('W6 批1·记忆持久化：01 与 03 宽度记忆 localStorage（键名对齐 infra.mcp.* 命名空间，读回过钳制）', () => {
   for (const key of [
     'infra.mcp.overviewSplitWidth.v1',
     'infra.mcp.clientsSplitWidth.v1',
-    'infra.mcp.surfaceSplitWidth.v1',
   ]) {
     assert.ok(page.includes(`'${key}'`), `宽度记忆键 ${key} 不在页面源码里（刷新即丢）`);
   }
-  // 读回消毒：越界载荷回落默认而不是丢弃报错（2026-12-02 起单源在 usePanelSplitWidth）。
   const panelHook = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
   assert.match(
     panelHook,
     /Number\.isFinite\(raw\) && raw >= minWidth && raw <= maxWidth \? Math\.round\(raw\) : defaultWidth/,
     '共享钩子的读回没有按钳制界消毒',
   );
-  // 每个面板的钩子调用必须带自己的钳制入参（越界界值不许各写一份）
-  for (const def of ['OVERVIEW_SPLIT_DEFAULT_WIDTH', 'CLIENTS_SPLIT_DEFAULT_WIDTH', 'SURFACE_SPLIT_DEFAULT_WIDTH']) {
+  for (const def of ['OVERVIEW_SPLIT_DEFAULT_WIDTH', 'CLIENTS_SPLIT_DEFAULT_WIDTH']) {
     const at = page.indexOf(`defaultWidth: ${def}`);
     assert.ok(at > 0, `缺钩子调用 ${def}`);
     const slice = page.slice(at, at + 200);
@@ -181,7 +164,7 @@ test('W6 批2·模板折叠：≥3 个模板收成「N 个模板」details/summa
   );
   // 展开态保留 join(' · ') 完整串与「复制模板」钮（契约 mcpAccessPageContract 钉的复制入口不回退）
   assert.match(page, /resourceTemplates\.map\(\(template\) => template\.uriTemplate\)\.join\(' · '\)/, '展开态丢了完整模板串');
-  assert.match(page, /aria-label="复制全部资源模板地址"/, '展开态丢了「复制模板」钮（契约钉着的复制入口）');
+  assert.match(page, /<CopyButton[\s\S]{0,200}?label="复制全部资源模板地址"/, '展开态丢了「复制模板」钮（契约钉着的复制入口）');
 });
 
 // ─────────────────────────── 批2·刀2：审计→带参重放 ───────────────────────────
@@ -253,7 +236,7 @@ test('W6 批2·重放命令出口：合法 JSON 对象才生成 curl（本页不
   // 命令是 tools/call 的 JSON-RPC 形状（与 02 示例调用同一协议）
   assert.match(slice, /method\\?":\\?"tools\/call/, '命令不是 tools/call 形状');
   assert.match(page, /当前参数不是合法的 JSON 对象，修正后自动生成重放命令。/, '非法参数缺行内错误提示');
-  assert.match(page, />\s*复制重放命令\s*<\/Button>/, '缺「复制重放命令」出口');
+  assert.match(page, /<CopyButton[\s\S]{0,220}?text="复制重放命令"/, '缺「复制重放命令」出口');
   assert.match(page, /disabled=\{!replayCommand\}/, '命令未生成时复制钮没有禁用（防复制空串）');
 });
 

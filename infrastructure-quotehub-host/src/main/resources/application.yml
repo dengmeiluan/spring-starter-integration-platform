@@ -75,11 +75,18 @@ quotehub:
   infra:
     # 内部同步端点服务令牌（X-Infra-Sync-Token）。留空 = 一律 403（fail closed）。
     sync-token: ${QUOTEHUB_INFRA_SYNC_TOKEN:}
+    # 内部同步端点精确来源 IP 白名单（fail closed：留空或无有效地址 = 一律 403）。
+    sync-allowed-cidrs: ${QUOTEHUB_INFRA_SYNC_ALLOWED_CIDRS:}
+    # 可信反代 IP/CIDR（仅在 TCP 直连命中时从右向左解析 XFF/X-Real-IP）。
+    trusted-proxies: ${QUOTEHUB_INFRA_TRUSTED_PROXIES:127.0.0.1,::1}
 
 infrastructure:
   # client 模式（默认）：鉴权由本宿主的 InfrastructureSecurityContext 提供。
   # 绝不设 mode=console —— 那是内置全权限账号，只能用于本机演示。
   enabled: true
+  # 系统自动化凭据通道开关（规范键 infrastructure.credential-automation.enabled）。
+  credential-automation:
+    enabled: ${QUOTEHUB_INFRA_CREDENTIAL_AUTOMATION_ENABLED:false}
   # 独立服务拥有 infra PG schema 的迁移权（主站已不跑这套迁移）。
   # locations 只取 starter 默认 classpath:infra-schema-pg，不要覆盖成旧的 MySQL 目录。
   flyway:
@@ -137,6 +144,16 @@ infrastructure:
   export:
     max-records: ${QUOTEHUB_INFRA_EXPORT_MAX_RECORDS:1000}
     max-bytes: ${QUOTEHUB_INFRA_EXPORT_MAX_BYTES:10485760}
+  # DBX 生产连接导出安全闸门（默认全关 fail-closed：需显式启用 + 允许网段 + 超管权限 + OAuth 票据或 RSA 签名）
+  connection-export:
+    enabled: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_ENABLED:false}
+    allowed-cidrs: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_ALLOWED_CIDRS:}
+    trust-forwarded-for: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_TRUST_FORWARDED_FOR:false}
+    trusted-proxies: ${QUOTEHUB_INFRA_TRUSTED_PROXIES:127.0.0.1,::1}
+    require-signature: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_REQUIRE_SIGNATURE:false}
+    allow-mcp-production-export: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_ALLOW_MCP_PROD:false}
+    allow-partner-key-generation: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_ALLOW_PARTNER_KEYGEN:false}
+    partner-key-file: ${QUOTEHUB_INFRA_CONNECTION_EXPORT_PARTNER_KEY_FILE:}
   jobs:
     max-jobs: ${QUOTEHUB_INFRA_JOB_MAX_JOBS:200}
     retention-seconds: ${QUOTEHUB_INFRA_JOB_RETENTION_SECONDS:300}
@@ -166,6 +183,10 @@ infrastructure:
     # key 明文回显主密钥。留空 = 进程内随机（重启后旧密文不可解，只能轮换重签）。
     # 生产必须注入固定值；与 QuoteHub 现用键保持一致。
     key-encryption-key: ${QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY:}
+    # MCP 网关 IP 白名单（quotehub-host 默认开启且空表 fail-closed，须注入精确服务器白名单）。
+    ip-allowlist-enabled: ${QUOTEHUB_INFRA_MCP_IP_ALLOWLIST_ENABLED:true}
+    allowed-cidrs: ${QUOTEHUB_INFRA_MCP_ALLOWED_CIDRS:}
+    trusted-proxies: ${QUOTEHUB_INFRA_TRUSTED_PROXIES:127.0.0.1,::1}
   config-center:
     enabled: ${QUOTEHUB_INFRA_CONFIG_CENTER_ENABLED:false}
     scope: ${QUOTEHUB_INFRA_CONFIG_CENTER_SCOPE:ALL}
@@ -249,6 +270,8 @@ infrastructure:
     scan-round-budget-seconds: ${QUOTEHUB_INFRA_SCAN_ROUND_BUDGET_SECONDS:1800}
     scan-structure-max-tables: ${QUOTEHUB_INFRA_SCAN_STRUCTURE_MAX_TABLES:2000}
     scan-batch-reuse-max-resources: ${QUOTEHUB_INFRA_SCAN_BATCH_REUSE_MAX_RESOURCES:2000}
+    # 2026-12-07：复用缓存跨条目资源总量预算（OOM 根因：过期批次滞留，1.9 万资源 ≈400MB）
+    scan-batch-reuse-max-total-resources: ${QUOTEHUB_INFRA_SCAN_BATCH_REUSE_MAX_TOTAL_RESOURCES:10000}
     scan-source-budget-seconds: ${QUOTEHUB_INFRA_SCAN_SOURCE_BUDGET_SECONDS:600}
     stale-refresh-enabled: ${QUOTEHUB_INFRA_STALE_REFRESH_ENABLED:false}
     stale-refresh-fixed-delay-millis: ${QUOTEHUB_INFRA_STALE_REFRESH_FIXED_DELAY_MILLIS:300000}
@@ -272,6 +295,7 @@ infrastructure:
     clusters: {}
   audit:
     hmac-key: ${QUOTEHUB_INFRA_AUDIT_HMAC_KEY:}
+    trusted-proxies: ${QUOTEHUB_INFRA_TRUSTED_PROXIES:127.0.0.1,::1}
 
 logging:
   level:

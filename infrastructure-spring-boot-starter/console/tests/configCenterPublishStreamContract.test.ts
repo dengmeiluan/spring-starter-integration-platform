@@ -26,9 +26,8 @@ test('契约①：跨配置全库流水——坐标三键全可选过滤（空�
   assert.match(call, /dataIdApplied\.trim\(\) \? \{ dataId: dataIdApplied\.trim\(\) \} : \{\}/,
     'dataId 过滤必须空值不发');
   // dataId 输入存在且是 draft/applied 两段式（回车应用，不逐键一请求——group 同款）。
-  // 2026-12-02 内联检索框收编：手写 <Input.Search> 全部迁到 InlineSearch（ariaLabel 属性），
-  // 回车提交口是 onPressEnter——断言随之锁组件接线而非旧字面。
-  assert.match(drawer, /<InlineSearch[\s\S]{0,600}?ariaLabel="按数据文件筛选发布流水"/, '缺 dataId 服务端过滤输入（InlineSearch）');
+  // 2026-12-07 搜索框统一收编到唯一 SearchInput（原 InlineSearch 退役）。
+  assert.match(drawer, /<SearchInput[\s\S]{0,600}?ariaLabel="按数据文件筛选发布流水"/, '缺 dataId 服务端过滤输入（SearchInput）');
   assert.match(drawer, /onPressEnter=\{\(\) => setDataIdApplied\(dataIdDraft\)\}/, 'dataId 过滤必须回车应用（两段式）');
 });
 
@@ -39,27 +38,28 @@ test('契约②：md5 只摘要不渲染原文——shortMd5 接线 + mono 令�
   assert.match(drawer, /fontVariantNumeric: 'tabular-nums'/);
 });
 
-test('契约③：分页 append 范式——固定 20/页 + 「加载更多」+ 末批推断 hasMore', () => {
+test('契约③：统一服务端真分页——默认 20/页 + ConsoleTable manual 分页 + 末批推断 hasMore', () => {
   assert.match(drawer, /STREAM_PAGE_SIZE = 20/, '页长常量必须是 20');
-  assert.match(drawer, /load\(pageNum \+ 1, true\)/, '加载更多必须 append 下一页（ConfigHistoryPanel 范式）');
-  assert.match(drawer, /lastBatchSize === STREAM_PAGE_SIZE/, 'hasMore 必须按末批条数推断（后端无 total，如实实现）');
+  assert.match(drawer, /manual: true,[\s\S]{0,200}?pageSizeOptions: \[10, 20, 50, 100\],[\s\S]{0,80}?showSizeChanger: true,[\s\S]{0,80}?visibility: 'always',/, '发布流水必须接入统一 ConsoleTable 服务端分页');
+  assert.match(drawer, /lastBatchSize === pageSize/, 'hasMore 必须按末批条数推断（后端无 total，如实实现）');
+  assert.doesNotMatch(drawer, /<ShowMoreRow\b/, '数据表分页已统一到 ConsoleTable，不应残留 ShowMoreRow');
 });
 
 test('契约④：四态齐备——首屏 Skeleton / failed+重试 / unavailable（无 DataSource）/ 空', () => {
   // 2026-12-02：首屏骨架统一走 PanelSkeleton（原裸 <Skeleton> 退役）。
   assert.match(drawer, /<PanelSkeleton /, '缺首屏骨架');
   assert.match(drawer, /<LoadFailureAlert[\s\S]{0,120}?title="发布流水未加载"/, '缺失败态（2026-12-02 收敛到 LoadFailureAlert）');
-  assert.match(drawer, /onRetry=\{\(\) => void load\(1, false\)\}/, '失败态必须可重试');
+  assert.match(drawer, /onRetry=\{\(\) => void load\(pageNum, pageSize\)\}/, '失败态必须可重试');
   assert.match(drawer, /message="该宿主未配置内置发布审计表"/, 'available=false 必须与空列表可区分');
   assert.match(drawer, /description="暂无发布记录"/, '缺空态（2026-12-02 起空态走 EmptyState）');
 });
 
-test('契约⑤：宽度记忆零新键——复用 infra.config.drawerWidth.v1 + 默认 min(1004px, 100vw)', () => {
-  assert.match(drawer, /useResizableDrawer\('infra\.config\.drawerWidth\.v1'\)/,
-    '必须复用 ConfigContentDrawer 宽度键（零新键判例，GroupDiffDrawer 同款）');
+test('契约⑤：宽度记忆零新键——经 ConsoleDrawer 复用 infra.config.drawerWidth.v1 + 默认 min(1004px, 100vw)', () => {
+  assert.match(drawer, /<ConsoleDrawer[\s\S]{0,200}?storageKey="infra\.config\.drawerWidth\.v1"/,
+    '必须经 ConsoleDrawer 复用 ConfigContentDrawer 宽度键（零新键判例，GroupDiffDrawer 同款）');
   // 2026-11-22 波15：默认宽 860→1004——8 轨列模板最小宽合计 978px，860 下末两列
   // （内容 md5/结果）恒落横滚=「平铺后不对齐」病族；1004 恰容纳（978+内边距）。
-  assert.match(drawer, /drawerWidth \?\? 'min\(1004px, 100vw\)'/, '默认宽必须是 min(1004px, 100vw)（列模板 978px 的容纳档）');
+  assert.match(drawer, /defaultWidth="min\(1004px, 100vw\)"/, '默认宽必须是 min(1004px, 100vw)（列模板 978px 的容纳档）');
 });
 
 test('契约⑥：操作人筛选如实——本地过滤（后端无此参数）且 UI 明示口径', () => {

@@ -1,10 +1,18 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord;
+import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import javax.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -43,25 +53,55 @@ import java.util.Map;
 @ResponseBody
 public class McpController {
 
+    private static final Logger log = LoggerFactory.getLogger(McpController.class);
+    private static final String ATTR_REQUEST_ID = McpController.class.getName() + ".requestId";
+
     private final McpJsonRpcHandler handler;
     /** 实际端点路径（来自 infrastructure.mcp.path）——发现文档必须如实回报，不能写死。 */
     private final String endpointPath;
     private final McpProperties properties;
     /** 可为 null（未装配审计时仍要能出服务卡）。 */
     private final McpCallAuditRecorder auditRecorder;
+    private volatile McpIpAllowlistGuard ipAllowlistGuard;
+    private volatile InfraSecurityAuditService securityAuditService;
 
     public McpController(McpJsonRpcHandler handler, String endpointPath) {
-        this(handler, endpointPath, null, null);
+        this(handler, endpointPath, null, null, null, null);
     }
 
     public McpController(McpJsonRpcHandler handler,
                          @Value("${infrastructure.mcp.path:/mcp}") String endpointPath,
                          McpProperties properties,
                          McpCallAuditRecorder auditRecorder) {
+        this(handler, endpointPath, properties, auditRecorder, null, null);
+    }
+
+    public McpController(McpJsonRpcHandler handler,
+                         @Value("${infrastructure.mcp.path:/mcp}") String endpointPath,
+                         McpProperties properties,
+                         McpCallAuditRecorder auditRecorder,
+                         McpIpAllowlistGuard ipAllowlistGuard,
+                         InfraSecurityAuditService securityAuditService) {
         this.handler = handler;
         this.endpointPath = endpointPath;
         this.properties = properties;
         this.auditRecorder = auditRecorder;
+        this.ipAllowlistGuard = ipAllowlistGuard != null
+                ? ipAllowlistGuard
+                : (properties == null ? null : new McpIpAllowlistGuard(properties));
+        this.securityAuditService = securityAuditService;
+    }
+
+    @Autowired(required = false)
+    public void setIpAllowlistGuard(McpIpAllowlistGuard ipAllowlistGuard) {
+        if (ipAllowlistGuard != null) {
+            this.ipAllowlistGuard = ipAllowlistGuard;
+        }
+    }
+
+    @Autowired(required = false)
+    public void setSecurityAuditService(InfraSecurityAuditService securityAuditService) {
+        this.securityAuditService = securityAuditService;
     }
 
     /**
@@ -80,9 +120,38 @@ public class McpController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
         // 传输事实在这里抽取一次：requestId 由 ensureRequestId 定案，后续审计/日志/响应头同源
-        McpCallContext context = McpCallContext.of(request);
+        McpIpAllowlistGuard effectiveGuard = this.ipAllowlistGuard;
+        McpCallContext context = effectiveGuard != null
+                ? McpCallContext.of(request, effectiveGuard.getClientIpResolver())
+                : McpCallContext.of(request);
         String requestId = context.ensureRequestId();
-        Object response = handler.handle(body, authorization, context);
+        if (request != null) {
+            request.setAttribute(ATTR_REQUEST_ID, requestId);
+        }
+        if (effectiveGuard != null) {
+            McpIpAllowlistGuard.Decision decision = effectiveGuard.evaluate(request);
+            if (!decision.allowed) {
+                String method = request != null && request.getMethod() != null ? request.getMethod() : "POST";
+                recordIpDenial(request, context, requestId, method, decision);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .cacheControl(CacheControl.noStore())
+                        .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body((Object) ipDeniedBody());
+            }
+        }
+        Object response;
+        try {
+            response = handler.handle(body, authorization, context);
+        } catch (RuntimeException ex) {
+            if (isClientDisconnect(ex) || Thread.currentThread().isInterrupted()) {
+                InfrastructureCancelContext.cancelByRequestId(requestId, "http-client-disconnect");
+            }
+            throw ex;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            InfrastructureCancelContext.cancelByRequestId(requestId, "http-request-interrupted");
+        }
         if (response == null) {
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .header(McpCallContext.REQUEST_ID_HEADER, requestId)
@@ -118,9 +187,27 @@ public class McpController {
             @RequestHeader(value = "X-MCP-Surface", required = false) String surfaceHeader,
             @RequestParam(value = "surface", required = false) String surfaceParam,
             HttpServletRequest request) {
-        McpCallContext context = McpCallContext.of(request);
+        McpIpAllowlistGuard effectiveGuard = this.ipAllowlistGuard;
+        McpCallContext context = effectiveGuard != null
+                ? McpCallContext.of(request, effectiveGuard.getClientIpResolver())
+                : McpCallContext.of(request);
         context.setCompact(McpCallContext.isCompact(surfaceParam, surfaceHeader));
         String requestId = context.ensureRequestId();
+        if (request != null) {
+            request.setAttribute(ATTR_REQUEST_ID, requestId);
+        }
+        if (effectiveGuard != null) {
+            McpIpAllowlistGuard.Decision decision = effectiveGuard.evaluate(request);
+            if (!decision.allowed) {
+                String method = request != null && request.getMethod() != null ? request.getMethod() : "GET";
+                recordIpDenial(request, context, requestId, method, decision);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .cacheControl(CacheControl.noStore())
+                        .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(ipDeniedBody());
+            }
+        }
 
         // 匿名可用（客户端先协商再带 key）；带了 key 时工具面按白名单收窄
         McpPrincipal principal = null;
@@ -135,6 +222,119 @@ public class McpController {
                 // 同一 URL 对不同 key 看到的面不同（工具白名单会收窄）→ private
                 .header("Cache-Control", "private, max-age=" + (McpProtocol.TTL_MS / 1000L))
                 .body(card);
+    }
+
+    /**
+     * 客户端 HTTP 断连（broken pipe / ClientAbortException）时立即取消绑定的底层 CancelToken，
+     * 触发 JDBC Statement.cancel() / HttpURLConnection.disconnect()，杜绝断连后孤儿查询。
+     */
+    @ExceptionHandler(IOException.class)
+    public void onClientIoDisconnect(IOException ex, HttpServletRequest request) {
+        Object attr = request == null ? null : request.getAttribute(ATTR_REQUEST_ID);
+        if (attr instanceof String && !((String) attr).isEmpty()) {
+            InfrastructureCancelContext.cancelByRequestId((String) attr, "http-client-disconnect");
+        }
+    }
+
+    private static boolean isClientDisconnect(Throwable throwable) {
+        Throwable cursor = throwable;
+        for (int depth = 0; cursor != null && depth < 12; depth++) {
+            if (cursor instanceof IOException) {
+                return true;
+            }
+            String name = cursor.getClass().getSimpleName();
+            if (name.contains("ClientAbort") || name.contains("EOFException")) {
+                return true;
+            }
+            String message = cursor.getMessage();
+            if (message != null && (message.contains("Broken pipe")
+                    || message.contains("Connection reset")
+                    || message.contains("An established connection was aborted"))) {
+                return true;
+            }
+            if (cursor.getCause() == cursor) {
+                break;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private void recordIpDenial(HttpServletRequest request,
+                                McpCallContext context,
+                                String requestId,
+                                String method,
+                                McpIpAllowlistGuard.Decision decision) {
+        InfraSecurityAuditService audit = resolveSecurityAuditService();
+        String effectiveEndpoint = endpointPath == null || endpointPath.trim().isEmpty()
+                ? "/mcp" : endpointPath.trim();
+        if (audit != null) {
+            McpCallContext previous = McpCallContext.enter(context);
+            try {
+                audit.recordGuardDenial(
+                        InfraSecurityAuditRecord.CHANNEL_MCP,
+                        InfraSecurityAuditRecord.ACTOR_MACHINE,
+                        null,
+                        "mcp-untrusted-ip",
+                        InfraSecurityAuditRecord.DOMAIN_MCP_ACCESS,
+                        "infrastructure-mcp",
+                        "MCP_IP_BLOCKED",
+                        "path=" + effectiveEndpoint + ";method=" + method,
+                        null,
+                        InfraSecurityAuditService.GUARD_MCP_IP_DENIED,
+                        InfraSecurityAuditRecord.RISK_HIGH,
+                        "MCP 来源 IP 不在允许白名单内",
+                        request,
+                        decision == null ? null : decision.resolvedIp,
+                        decision != null && decision.spoofSuspected);
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] 统一安全审计 MCP IP 拒绝落盘失败（不影响 403 拦截）：{}", ex.getMessage());
+            } finally {
+                McpCallContext.restore(previous);
+            }
+        }
+        String clientIp = decision != null && decision.resolvedIp != null
+                ? decision.resolvedIp.getClientIp() : context.getIp();
+        if (audit == null && auditRecorder != null) {
+            auditRecorder.logDenied(
+                    403,
+                    -32003,
+                    null,
+                    new McpCallAuditRecorder.McpCallContextView(
+                            requestId, clientIp, context.getUa(), context.getHttp()),
+                    method,
+                    effectiveEndpoint);
+        } else {
+            log.warn("[mcp-denied] status=403 code=-32003 keyPrefix=- requestId={} ip={} method={} path={} ua={}",
+                    requestId,
+                    clientIp == null ? "-" : clientIp,
+                    method,
+                    effectiveEndpoint,
+                    context.getUa() == null ? "-" : context.getUa());
+        }
+    }
+
+    private InfraSecurityAuditService resolveSecurityAuditService() {
+        if (securityAuditService != null) {
+            return securityAuditService;
+        }
+        return auditRecorder == null ? null : auditRecorder.getSecurityAuditService();
+    }
+
+    private static Map<String, Object> ipDeniedBody() {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("errorCode", McpIpAllowlistGuard.REASON_IP_DENIED);
+
+        Map<String, Object> error = new LinkedHashMap<String, Object>();
+        error.put("code", Integer.valueOf(-32003));
+        error.put("message", "当前来源 IP 不在 MCP 允许访问的登记服务器白名单内");
+        error.put("data", data);
+
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("jsonrpc", "2.0");
+        body.put("id", null);
+        body.put("error", error);
+        return body;
     }
 
     private boolean isRateLimited(Map<String, Object> response) {

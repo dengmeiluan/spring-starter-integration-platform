@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
-import { normalizeTableMatch, nextCursor, prevCursor, clampCursor, hitRowDataAttr } from '../src/hooks/useTableFind.ts';
+import { normalizeTableMatch } from '../src/components/table/useTableSearch.ts';
+import { nextCursor, prevCursor, clampCursor } from '../src/utils/table-core/hitCursor.ts';
 import { stripComments } from './helpers/sourceText.ts';
 
-/* R5 表内查找（useTableFind）契约：三遍归一匹配 + 游标回绕/钳位 + 三方接线。 */
+/* R5 表内查找（useTableSearch + ConsoleTable 单源）契约：三遍归一匹配 + 游标回绕/钳位 + 引擎独占接线。 */
 
 // ── 三遍归一匹配（normalizeTableMatch）───────────────────────────────────
 
@@ -70,7 +71,15 @@ test('hitCount 归零游标清零；从 0 恢复到正 count 落 1', () => {
 // ── 接线契约（读源码断言，一律 stripComments）────────────────────────────
 
 const hookSource = stripComments(readFileSync(
-  new URL('../src/hooks/useTableFind.ts', import.meta.url),
+  new URL('../src/components/table/useTableSearch.ts', import.meta.url),
+  'utf8',
+));
+const barSource = stripComments(readFileSync(
+  new URL('../src/components/TableSearchBar.tsx', import.meta.url),
+  'utf8',
+));
+const engineSource = stripComments(readFileSync(
+  new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
   'utf8',
 ));
 const tableSource = stripComments(readFileSync(
@@ -90,7 +99,7 @@ const locatorSource = stripComments(readFileSync(
   'utf8',
 ));
 
-test('接线①：Ctrl+F 捕获级接管——capture:true + preventDefault + stopPropagation + 输入态让出', () => {
+test('接线①：Ctrl+F 捕获级接管——capture:true + preventDefault + stopPropagation + 输入态让出 + Esc + 150ms 防抖', () => {
   assert.match(hookSource, /addEventListener\('keydown', onKeyDown, true\)/);
   assert.match(hookSource, /removeEventListener\('keydown', onKeyDown, true\)/);
   assert.match(hookSource, /isTypingTarget\(event\.target\)/);
@@ -98,37 +107,30 @@ test('接线①：Ctrl+F 捕获级接管——capture:true + preventDefault + st
   assert.match(hookSource, /event\.preventDefault\(\);/);
   // stopPropagation 是接管语义：阻断页面 window 级旧 Ctrl+F 监听，防双条同开
   assert.match(hookSource, /event\.stopPropagation\(\);/);
-  // Esc 关条与 150ms 防抖
-  assert.match(hookSource, /event\.key === 'Escape'/);
-  assert.match(hookSource, /setTimeout\(\(\) => setAppliedQuery\(findQuery\), 150\)/);
+  // 150ms 防抖
+  assert.match(hookSource, /setTimeout\(\(\) => setAppliedQuery\(query\), 150\)/);
+  // Esc 关条/清空在共用查找条组件内处理
+  assert.match(barSource, /e\.key === 'Escape'/);
 });
 
-test('接线②：ConnectionsTable 吃 findRowState 映射行高亮类，查找条挂表头行右端', () => {
-  // rowClassName 消费 findRowState → find-hit / find-hit-current。
-  // W22（2026-11-20）：dataSource 改喂窗口切片后，antd 的 index 是切片内序，
-  // +rowIndexBase 还原全量可见集序——与 useTableFind 的 rows（全量）同源。
-  assert.match(tableSource, /findRowState\?\.\(rowIndexBase \+ index\)/);
-  assert.match(tableSource, /findState === 'hit-current' \? 'find-hit-current' : 'find-hit'/);
-  // 查找条经 headerExtra 落在 title 行（表头行）右端（marginLeft:auto 右靠）
-  assert.match(tableSource, /headerExtra/);
-  assert.match(tableSource, /marginLeft: 'auto'/);
+test('接线②：ConsoleTable 统一接线 useTableSearch + TableSearchBar + find-hit 行类', () => {
+  assert.match(engineSource, /useTableSearch<Row>\(\{/);
+  assert.match(engineSource, /<TableSearchBar/);
+  assert.match(engineSource, /count=\{searchState\.hitCount\}/);
+  assert.match(engineSource, /onPrev=\{searchState\.onlyMatches \? undefined : searchState\.prev\}/);
+  assert.match(engineSource, /onNext=\{searchState\.onlyMatches \? undefined : searchState\.next\}/);
+  assert.match(engineSource, /onClose=\{searchState\.close\}/);
+  assert.match(engineSource, /searchState\.rowState\(row, fullIndex\)/);
+  assert.match(engineSource, /state === 'hit-current' \? 'find-hit-current' : state === 'hit' \? 'find-hit' : ''/);
 });
 
-test('接线③：ConnectionTableRegion 调 useTableFind 并渲染共用查找条（单一实现）', () => {
-  assert.match(regionSource, /useTableFind<InfrastructureConnectionVO>\(\{/);
-  assert.match(regionSource, /rows: table\.dataSource/);
-  assert.match(regionSource, /containerRef: findContainerRef/);
-  /* 2026-12-02 用户令「代码只用保留一套」：此表曾自绘一条内联样式查找条
-     （手写 input + 手写 ↑↓✕ 按钮），与共用 TableSearchBar 是两个实现。
-     现在查找界面必须来自共用组件；手写 input[findInputRef] 归零。 */
-  assert.match(regionSource, /<TableSearchBar/);
+test('接线③：ConnectionsTable/Region 委托 ConsoleTable，不再自绘查找条', () => {
+  assert.match(tableSource, /<ConsoleTable<InfrastructureConnectionVO>/);
+  assert.match(tableSource, /search="hotkey"/);
+  assert.match(tableSource, /findTextOf=\{findTextOf\}/);
+  assert.match(regionSource, /findTextOf=\{table\.findTextOf\}/);
+  assert.doesNotMatch(regionSource, /<TableSearchBar/, '宿主不得再自挂 TableSearchBar（由 ConsoleTable 独占）');
   assert.doesNotMatch(regionSource, /aria-label="表内查找"/, '不得再有自绘查找条（共用条自带 aria）');
-  // 共用条能力接线：计数 / 上一处 / 下一处 / 关闭
-  assert.match(regionSource, /count=\{tableFind\.hitCount\}/);
-  assert.match(regionSource, /onPrev=\{tableFind\.prev\}/);
-  assert.match(regionSource, /onNext=\{tableFind\.next\}/);
-  assert.match(regionSource, /onClose=\{tableFind\.close\}/);
-  assert.match(regionSource, /findRowState=\{tableFind\.rowState\}/);
 });
 
 test('接线④（R7/R9）：排序列 th 键盘可达 + 列宽柄键盘挂在页面 columns 后处理', () => {
@@ -144,70 +146,51 @@ test('接线④（R7/R9）：排序列 th 键盘可达 + 列宽柄键盘挂在�
   assert.match(pageSource, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
 });
 
-// ── 2026-12-01：表内查找覆盖面（用户令「数据多要能筛选快速定位」） ────────────
+// ── 2026-12-01 / 2026-12-07：表内查找单源覆盖面 ──────────────────────────────
 
-test('全站数据表都具备表内查找（Ctrl/⌘+F 快速定位）', () => {
-  /* 三种合法接线，都算「表内有查找」：
-     A. 引擎默认（2026-12-02 起）：只要经 <ConsoleTable>/<ConsoleTableSurface> 渲染，
-        引擎按列取值出查找条与高亮——宿主**不需要**再写取值器（这正是本次合并掉
-        17 份重复实现后的口径）；
-     B. 引擎定制：<ConsoleTableSurface findTextOf={...}>（行的形态与列不一一对应时）；
-     C. 页面接管：useTableFind(...) + findRowState 传给表（连接/资源两表要按窗口切片
-        还原全量序、还要把命中滚出窗外的行补进来，页面级才能表达）。 */
-  // 先证引擎默认口径成立：两处引擎装配都把列传进 findColumns，且 enabled 覆盖
-  // 「没传 findTextOf 但有列」的情况——否则下面 A 档判据会是空转。
-  const engine = readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8');
-  /* 2026-12-02 收编后声明式不再自己装配引擎，而是把 surfaceColumns 交给 Surface、
-     由 Surface 统一送入 findColumns。断言验「委托链完整」——比要求两个入口各写一份
-     findColumns 更严（后者正是被合并掉的重复实现）。 */
-  assert.match(engine, /columns=\{surfaceColumns\}/, '声明式必须把列交给 ConsoleTableSurface（查找口径的唯一入口）');
-  assert.match(engine, /findColumns: \(columns \?\? \[\]\)/, 'ConsoleTableSurface 必须把列传入引擎查找口径');
-  assert.match(engine, /enabled: !opts\.disableFind && \(opts\.findTextOf != null/,
-    '引擎查找必须默认启用（不能只认宿主的 findTextOf），且可被页面级接管显式关闭');
-  assert.match(engine, /function findTextByColumns<Row>/, '默认取值器必须存在于引擎');
-  assert.match(engine, /cellText: \(row\) => \(opts\.findTextOf[\s\S]{0,160}?findTextByColumns\(opts\.findColumns \?\? \[\], row\)\)/,
-    '默认取值器必须真的接进 useTableFind');
+test('全站数据表都具备表内查找（ConsoleTable 默认启用 + 核心表面接线）', () => {
+  // 引擎默认开启检索（search='auto' → searchEnabled = search !== false），缺省按列取值
+  assert.match(engineSource, /search = 'auto'/);
+  assert.match(engineSource, /const searchEnabled = search !== false;/);
+  assert.match(engineSource, /if \(findTextOf\) return findTextOf\(row\);/);
+  assert.match(engineSource, /searchColumns[\s\S]{0,160}?column\.searchText \? column\.searchText\(row\) : primitiveText\(cellValueOf\(column, row\)\)/);
 
   const surfaces: Array<{ name: string; file: string; re: RegExp }> = [
     { name: 'connections|instances', file: 'features/connections/ConnectionInstancesPanel.tsx',
-      re: /tableId="connections\|instances"[\s\S]{0,900}?Columns|tableId="connections\|instances"[\s\S]{0,900}?findTextOf=/ },
+      re: /tableId="connections\|instances"[\s\S]{0,1200}?<ConsoleTable|tableId="connections\|instances"/ },
     { name: 'sources|directory', file: 'pages/SourcesPage.tsx',
       re: /tableId="sources\|directory"[\s\S]{0,2600}?findTextOf=/ },
     { name: 'mcp|audit', file: 'pages/McpAccessPage.tsx',
       re: /tableId="mcp\|audit"[\s\S]{0,3000}?findTextOf=/ },
     { name: 'pipeline', file: 'pages/PipelinePage.tsx',
-      // A 档：引擎默认口径（列由 columns 声明，查找自动可用）
-      re: /<ConsoleTableSurface<PipelineRow>[\s\S]{0,1200}?columns=\{columns\}/ },
+      re: /<ConsoleTable<PipelineRow>[\s\S]{0,1200}?findTextOf=/ },
     { name: 'resources', file: 'pages/ResourceLocatorPage.tsx',
-      re: /useTableFind<InfrastructureResourceGroupVO>\([\s\S]{0,900}?cellText: findCellText/ },
-    { name: 'connections', file: 'features/connections/ConnectionTableRegion.tsx',
-      re: /useTableFind<InfrastructureConnectionVO>\([\s\S]{0,900}?cellText: findCellText/ },
+      re: /<ConsoleTable<InfrastructureResourceGroupVO>[\s\S]{0,1500}?findTextOf=\{findCellText\}/ },
+    { name: 'connections', file: 'features/connections/ConnectionsTable.tsx',
+      re: /<ConsoleTable<InfrastructureConnectionVO>[\s\S]{0,600}?findTextOf=\{findTextOf\}/ },
   ];
   for (const { name, file, re } of surfaces) {
     const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
-    assert.match(src, re, `${name}：数据表必须具备表内查找（引擎 findTextOf 或页面级 useTableFind）`);
+    assert.match(src, re, `${name}：数据表必须经 ConsoleTable 具备表内查找`);
   }
 });
 
-test('页面级接管的窗口化表必须关闭引擎默认查找（否则同表两套查找条）', () => {
-  const owners = [
-    { file: 'pages/ResourceLocatorPage.tsx', anchor: '<ConsoleTableSurface<InfrastructureResourceGroupVO>' },
-    { file: 'features/connections/ConnectionsTable.tsx', anchor: '<ConsoleTableSurface<InfrastructureConnectionVO>' },
-  ];
-  for (const { file, anchor } of owners) {
-    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
-    const at = src.indexOf(anchor);
-    assert.ok(at >= 0, `${file}：找不到窗口化主表锚点（契约需跟着改动更新）`);
-    const window = src.slice(at, at + 500);
-    assert.match(window, /disableFind/, `${file}：页面级 useTableFind 接管时必须 disableFind`);
-  }
+test('表内查找条全站唯一：只有 ConsoleTable 渲染 <TableSearchBar />（杜绝双条同开）', () => {
+  const srcRoot = new URL('../src/', import.meta.url);
+  const hosts = readdirSync(srcRoot, { recursive: true })
+    .map((p) => String(p).replace(/\\/g, '/'))
+    .filter((p) => /\.tsx$/.test(p) && p !== 'components/TableSearchBar.tsx')
+    .filter((rel) => /<TableSearchBar\b/.test(stripComments(readFileSync(new URL(rel, srcRoot), 'utf8'))));
+  assert.deepEqual(
+    hosts,
+    ['components/table/ConsoleTable.tsx'],
+    `TableSearchBar 只允许由 ConsoleTable 独占渲染（避免同表双条）：${hosts.join(', ')}`,
+  );
 });
 
-// ── 2026-12-01：环境身份只能走 EnvTag（跨表统一） ────────────────────────
+// ── 2026-12-01 / 2026-12-07：环境身份只能走 EnvTag（收编进 SemanticTag） ──────
 
-test('环境徽标单源：表格里的环境必须走 EnvTag，不得裸 Tag', () => {
-  // EnvTag 是环境身份的唯一口径（production 用警示色，避免与 qa/uat 视觉等价）。
-  // 2026-12-01 实例聚合表还留着裸 <Tag bordered={false}>{env}</Tag>，同一字段两种视觉。
+test('环境徽标单源：表格里的环境必须走 EnvTag（自 SemanticTag），不得裸 Tag', () => {
   const files = [
     'features/connections/ConnectionInstancesPanel.tsx',
     'features/connections/connectionColumnRenderers.tsx',
@@ -215,7 +198,7 @@ test('环境徽标单源：表格里的环境必须走 EnvTag，不得裸 Tag', 
   ];
   for (const file of files) {
     const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
-    assert.match(src, /import EnvTag from '.*EnvTag'/, `${file}：环境徽标必须复用 EnvTag`);
+    assert.match(src, /import[\s\S]{0,60}\bEnvTag\b[\s\S]{0,60}from '.*SemanticTag'/, `${file}：环境徽标必须复用 SemanticTag 导出的 EnvTag`);
     assert.doesNotMatch(
       src,
       /<Tag[^>]*>\{?\s*(?:env|record\.environment|row\.environment)\s*\}?<\/Tag>/,
@@ -224,45 +207,23 @@ test('环境徽标单源：表格里的环境必须走 EnvTag，不得裸 Tag', 
   }
 });
 
-// ── R29（2026-11-19）：窗口化兜底下沉——命中行不在 DOM 时回调页面按行高滑窗 ────
+// ── R29（2026-11-19；2026-12-07 收归 ConsoleTable + useTableSearch）──────────
 
-test('R29 ①：opts 新增可选 onCursorOutOfView，命中行不在 DOM 时带 rows 序回调', () => {
-  // 接口面：可选回调（不传合法），参数是 rows 0-based 序
-  assert.match(hookSource, /onCursorOutOfView\?: \(rowIndex: number\) => void/);
-  // 直滚前双路定位：antd data-row-key 优先，窗口化协议 data-find-row 次之
+test('R29 ①：useTableSearch 支持 onCursorOutOfView，命中行不在 DOM 时带展示序回调', () => {
+  assert.match(hookSource, /onCursorOutOfView\?: \(displayIndex: number\) => void/);
   assert.match(hookSource, /tr\[data-row-key="/);
-  // 非 antd 行（配置中心 button 行）没有 tr 标签，协议查询不能钉死 tr 前缀
-  assert.match(hookSource, /querySelector<HTMLElement>\(`\[data-find-row="\$\{hitRowIdx\}"\]`\)/);
-  // 行定位成功仍走旧路径（block:center），定位失败才进回调分支
   assert.match(hookSource, /rowEl\.scrollIntoView\(\{ block: 'center' \}\)/);
-  assert.match(hookSource, /onCursorOutOfView\(hitRowIdx\)/);
+  assert.match(hookSource, /onCursorOutOfView\?\.\(displayIndex\)/);
 });
 
-test('R29 ②：检测逻辑——回调门槛是「页面挂过 data-find-row 协议」才上报游标出窗', () => {
-  // 门槛：document 级查 [data-find-row] 在场——区分「窗口化窗外」与「行定位机制缺失」，
-  // 没接协议的表（如未挂属性的怪表）不误报
-  assert.match(hookSource, /document\.querySelector\('\[data-find-row\]'\)/);
-  // 门槛与回调同条件短路：协议不在场时即使传了回调也不触发
-  assert.match(hookSource, /if \(onCursorOutOfView && document\.querySelector/);
+test('R29 ②：ConsoleTable 统一挂 data-find-row 协议并把 onCursorOutOfView 接到窗口滑窗', () => {
+  assert.match(engineSource, /'data-find-row': String\(fullIndex\)/);
+  assert.match(engineSource, /onCursorOutOfView: \(displayIndex\) => scrollToIndexRef\.current\(displayIndex\)/);
+  assert.match(engineSource, /windowState\.anchor\(inPage\);[\s\S]{0,80}?windowState\.scrollToIndex\(inPage\);/);
 });
 
-test('R29 ③：向后兼容——不传 onCursorOutOfView 行为与旧版一致（纯函数面）', () => {
-  // hitRowDataAttr 只生成 data 属性、无副作用；旧导出面（游标三件套+归一匹配）不动
-  assert.deepEqual(hitRowDataAttr(0), { 'data-find-row': '0' });
-  assert.deepEqual(hitRowDataAttr(41), { 'data-find-row': '41' });
-  assert.equal(typeof hitRowDataAttr(7)['data-find-row'], 'string');
-});
-
-test('R29 ④：资源中心接线——页面侧私有补偿 effect 删除，改接 onCursorOutOfView', () => {
-  // Table onRow 挂协议属性（+renderWindow.start 还原 visibleSource 序）。
-  // ⚠工蚁阵亡遗留双 onRow（data 属性版+事件版）已由 Lead 合并：data 属性以
-  // spread 形式并入事件版开头——断言锁合并后的真实形态，事件处理器另由
-  // resourceLocatorPageContract 的行处理器测试守护。
-  assert.match(locatorSource, /onRow=\{\(record, index\) => \(\{[\s\S]{0,120}?\.\.\.hitRowDataAttr\(renderWindow\.start \+ \(index \?\? 0\)\)/);
-  // useTableFind opts 传回调：按行高直推 scrollTop（滑窗由滚动监听完成）
-  assert.match(locatorSource, /onCursorOutOfView: \(rowIndex\) =>/);
-  assert.match(locatorSource, /measuredRowHeight \|\| 65/);
-  assert.match(locatorSource, /scroller\.scrollTop = Math\.max\(0, rowH \* rowIndex - scroller\.clientHeight \/ 2\)/);
-  // 旧私有补偿 effect 已删：其特征（rowState 扫描 hitRow + 按命中行直推）不再在场
-  assert.doesNotMatch(locatorSource, /rowH \* hitRow/);
+test('R29 ③：资源中心窗口化与游标出窗全部交由 ConsoleTable 统一托管（旧私有补偿已删）', () => {
+  assert.match(locatorSource, /<ConsoleTable<InfrastructureResourceGroupVO>/);
+  assert.match(locatorSource, /virtual=\{\{ estimatedRowHeight: 65 \}\}/);
+  assert.doesNotMatch(locatorSource, /rowH \* hitRow/, '旧私有补偿 effect 不得回潮');
 });

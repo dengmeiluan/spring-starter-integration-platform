@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
@@ -12,6 +13,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -112,6 +114,7 @@ public final class ConfigContentSearcher {
         if (keyword == null || keyword.trim().isEmpty()) {
             throw new IllegalArgumentException("keyword 必填（配置原文的子串匹配关键词）");
         }
+        InfrastructureCancelContext.checkCancelled();
         String needle = keyword.trim();
         String loweredNeedle = needle.toLowerCase(Locale.ROOT);
         List<String> namespaces = new ArrayList<String>();
@@ -137,7 +140,9 @@ public final class ConfigContentSearcher {
         List<Callable<ScanOutcome>> tasks = new ArrayList<Callable<ScanOutcome>>();
         List<InfrastructureConfigEntryVO> taskEntries = new ArrayList<InfrastructureConfigEntryVO>();
         for (String ns : namespaces) {
+            InfrastructureCancelContext.checkCancelled();
             for (InfrastructureConfigEntryVO entry : catalogOf(service, ns, group)) {
+                InfrastructureCancelContext.checkCancelled();
                 if (tasks.size() >= SCAN_LIMIT) {
                     // 候选超出扫描上限：只扫前 500 份，剩余的如实标注（scanLimited）引导收窄
                     scanLimited = true;
@@ -145,23 +150,34 @@ public final class ConfigContentSearcher {
                 }
                 final String taskNamespace = ns;
                 taskEntries.add(entry);
-                tasks.add(() -> fetchAndMatch(service, taskNamespace, entry, needle, loweredNeedle));
+                tasks.add(InfrastructureCancelContext.wrapCallable(
+                        () -> fetchAndMatch(service, taskNamespace, entry, needle, loweredNeedle)));
             }
             if (scanLimited) {
                 break;
             }
         }
+        InfrastructureCancelContext.checkCancelled();
+        long remainingMs = InfrastructureCancelContext.remainingMillis();
+        long effectiveBudgetMs = Math.min(SCAN_BUDGET_MS, Math.max(1L, remainingMs));
         // 2026-11-23 全栈审计 P1：逐份串行 getConfig 会持线程数分钟（500 份 × 每份一次
-        // 数据面往返）。改为固定 4 路并发 + 20s 总预算；invokeAll 保序，命中/错误仍按
+        // 数据面往返）。改为固定 4 路并发 + 2s 总预算；invokeAll 保序，命中/错误仍按
         // 扫描序落盘，语义与串行版逐字一致。超预算的份如实记 TIMEOUT 并标 scanLimited。
         List<Future<ScanOutcome>> futures;
         try {
-            futures = SCAN_POOL.invokeAll(tasks, SCAN_BUDGET_MS, TimeUnit.MILLISECONDS);
+            futures = SCAN_POOL.invokeAll(tasks, effectiveBudgetMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            InfrastructureCancelContext.checkCancelled();
             throw new IllegalStateException("配置内容检索被中断", ex);
         }
         for (int i = 0; i < futures.size(); i++) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                for (int j = i; j < futures.size(); j++) {
+                    futures.get(j).cancel(true);
+                }
+                InfrastructureCancelContext.checkCancelled();
+            }
             Future<ScanOutcome> future = futures.get(i);
             InfrastructureConfigEntryVO entry = taskEntries.get(i);
             if (future.isCancelled()) {
@@ -174,8 +190,12 @@ public final class ConfigContentSearcher {
                 outcome = future.get();
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                InfrastructureCancelContext.checkCancelled();
                 throw new IllegalStateException("配置内容检索被中断", ex);
             } catch (java.util.concurrent.ExecutionException ex) {
+                if (ex.getCause() instanceof CancellationException) {
+                    throw (CancellationException) ex.getCause();
+                }
                 errors.add(new ConfigContentSearchResult.SearchError(entry.getDataId(), "INTERNAL"));
                 continue;
             }
@@ -204,12 +224,18 @@ public final class ConfigContentSearcher {
     private static ScanOutcome fetchAndMatch(
             InfrastructureConfigCenterService service, String namespaceId,
             InfrastructureConfigEntryVO entry, String needle, String loweredNeedle) {
+        InfrastructureCancelContext.checkCancelled();
         InfrastructureConfigContentVO vo;
         try {
             vo = service.getConfig(namespaceId, entry.getGroup(), entry.getDataId());
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (InfrastructureConfigCenterException ex) {
             return new ScanOutcome(null, ex.getCode());
         } catch (RuntimeException ex) {
+            if (InfrastructureCancelContext.isCancelled()) {
+                InfrastructureCancelContext.checkCancelled();
+            }
             return new ScanOutcome(null, "INTERNAL");
         }
         return new ScanOutcome(matchOf(namespaceId, entry, vo, needle, loweredNeedle), null);
@@ -224,6 +250,7 @@ public final class ConfigContentSearcher {
         List<InfrastructureConfigEntryVO> entries = new ArrayList<InfrastructureConfigEntryVO>();
         int pageNum = 1;
         while (true) {
+            InfrastructureCancelContext.checkCancelled();
             PageResult<InfrastructureConfigEntryVO> page = service.listConfigs(
                     namespaceId, group, null, pageNum, CATALOG_PAGE_SIZE);
             List<InfrastructureConfigEntryVO> records = page == null ? null : page.getRecords();

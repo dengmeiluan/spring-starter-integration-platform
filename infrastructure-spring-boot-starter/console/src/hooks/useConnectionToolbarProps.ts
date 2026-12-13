@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ToolbarFiltersProps } from '../features/connections/toolbarFiltersProps';
-import type { ConnectionSavedViews } from './useConnectionSavedViews';
+import type { SavedViewsState } from './useSavedViews';
 import type {
   ConnectionFacets,
   InfrastructureConnectionOptionsVO,
@@ -69,8 +69,8 @@ export interface ToolbarAssemblyInputs {
   credentialStatusFilterOptions: ToolbarFiltersProps['CREDENTIAL_STATUS_FILTER_OPTIONS'];
   credentialStatusLabels: ToolbarFiltersProps['CREDENTIAL_STATUS_LABELS'];
 
-  // 常用视图（整块来自 useConnectionSavedViews）
-  savedViewsState: ConnectionSavedViews;
+  // 常用视图（整块来自 useSavedViews）
+  savedViewsState: SavedViewsState;
 
   // 标签函数
   labels: {

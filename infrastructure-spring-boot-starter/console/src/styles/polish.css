@@ -48,31 +48,6 @@
   max-width: 100%;
 }
 
-/* 4) 表格：行悬浮高亮、单元格纵向呼吸。
-   坐标台：悬停是「中性提亮」而不是「信号色染色」——品牌色只留给选中与可交互元素，
-   悬停染色会让指针每移过一行都亮一次重点。 */
-/* 表头字重 + 底色。
-   ⚠ 2026-11-16 修「冻结表头透数据」：这里原来对**连接页**也写 `background: transparent`，
-   而连接页表头是 `position: sticky`（滚动时冻结在表区顶部）。透明表头 = 冻结期间
-   下面滚过的数据行从表头文字里**透出来**，视觉上就是「表头没冻住、行压表头」
-   （宿主实况截图痛点）。改成不透明令牌（深色模式同一令牌自动跟随），
-   资源页表头不冻结，保持透明不变。 */
-.infrastructure-connections-page .ant-table-thead > tr > th {
-  font-weight: 600;
-  background: var(--qh-table-fixed-bg);
-}
-
-.infra-resource-table.ant-table-wrapper .ant-table-thead > tr > th {
-  font-weight: 600;
-  background: transparent;
-}
-
-.infrastructure-connections-page .ant-table-tbody > tr:hover > td,
-.infra-resource-table .ant-table-tbody > tr:hover > td {
-  background: var(--qh-row-hover-bg);
-  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-
 /* 5) 分页栏：与表体明确分区 */
 .connection-table-pager,
 .infra-resource-table-pager {
@@ -710,14 +685,6 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   flex: 0 0 auto;
 }
 
-/* 审计#6（表格交互轮）：排序/翻页在途时唯一信号是 1px 顶线——列头箭头乐观点亮但
-   数据几百 ms 未到，用户会重复点击。表头降透明度补 in-flight 反馈；不用 antd 全表
-   遮罩（盖住旧数据违背「保留旧数据」纪律）。两页 Table 绑 is-refetching */
-.infrastructure-table.is-refetching .ant-table-thead > tr > th {
-  opacity: 0.55;
-  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-
 /* ===== 2.0.31 实时交互 ===== */
 
 /* ① 后台在途细进度条：2px 滑动光条（不定进度），数据到达即消失 */
@@ -762,20 +729,6 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   position: relative;
 }
 
-/* 2.0.34 表头防裂：列头文字+?图标强制单行（窄列下 icon 曾把文字挤折行，
-   表头行高被撑成两行视觉"裂开"）；排序指示与标题同行不换行 */
-.infrastructure-table .ant-table-thead th .ant-table-column-title,
-.infrastructure-table .ant-table-thead th .infra-column-title {
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-}
-
-.infrastructure-table .ant-table-thead th {
-  vertical-align: bottom;
-}
-
-
 /* ===== 微信扁平化（2026-11-12）：面板去投影去描边 ===== */
 /* r364-flat：卡片/面板不出投影，层级靠 canvas(壳底) 与 surface(面板) 的色阶建立。
    原 250 批两级投影退役——玻璃感的主要残留面。 */
@@ -793,33 +746,6 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   min-width: 132px;
 }
 
-/* ===== 二百六十六批（架构修正）：密度三档迁入共享切片——双页共用规则
-   不住单页切片；!important 压 antd small 基线 padding（特异性战争实录）。 */
-/* 密度（规格 D6）：紧凑 36px / 标准 48px 行高口径——antd Table 无行高 prop，
-   在 size="small" 基线上用 cell 垂直 padding 档位驱动；双行 cell
-   （.connection-compact-cell）天然更高，密度只控单行内容的呼吸感。
-   二百六十批：!important 压 antd small 基线 padding（其经 :where 归零后仍以
-   (0,4,1) 胜出密度规则 (0,2,1)，密度切换自 2.0.53 起visual dead——用户实报） */
-/* 密度三档（**2026-11-14 v3 全线上调**）。
-   诊断：旧值标准档只有 8px 上下内边距 → 单行 cell 约 40px 行高。40px 在 14px 正文下
-   显得挤，且与上方已经拉开的 32px 段落留白形成反差（上半屏很空、表格很密）。
-   上调后：紧凑 6 / 标准 12 / 宽松 18 —— 标准档行高约 48px，是当代管理界面的舒适值。
-   注意：这是 `!important` 的（要压 antd `size="small"` 基线），改动会同时影响三档，
-   必须一起调，否则密度切换会出现「紧凑比标准还高」的错乱。 */
-.connection-density-compact .ant-table-tbody > tr > td {
-  padding-top: 6px !important;
-  padding-bottom: 6px !important;
-}
-
-.connection-density-standard .ant-table-tbody > tr > td {
-  padding-top: 12px !important;
-  padding-bottom: 12px !important;
-}
-
-.connection-density-loose .ant-table-tbody > tr > td {
-  padding-top: 16px !important;
-  padding-bottom: 16px !important;
-}
 /* 二百八十六批架构修正：.infra-kbd-hint 从 connections.css 迁入——消费者是
    资源中心命令面板钮与全局 HotkeyPanel（跨页组件，266 裁决：跨页共用规则住
    共享切片）。2.0.53：快捷键角标——aria 承诺了 Ctrl+K，界面也要可发现 */
@@ -835,42 +761,6 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   font-family: inherit;
   font-size: var(--infra-font-size-tag);
   line-height: 16px;
-}
-
-/* 表内查找条（Ctrl+F，两页共用）：软底工具条，与筛选带同一扁平语言。
-   2026-12-02：窄容器（配置中心 xns/内容检索面板新增查找条后右缘更紧）里
-   checkbox 文案曾被压成竖排「只看命中行」——勾选与关闭钮固定内容宽，输入框
-   让出剩余空间。 */
-.infra-tsb {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 8px;
-  margin: 0 0 6px;
-  padding: 4px 10px;
-  border-radius: var(--infra-radius-lg);
-  background: var(--qh-muted-bg);
-  font-size: var(--infra-font-size-group);
-}
-.infra-tsb .ant-checkbox-wrapper {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.infra-tsb .ant-input-affix-wrapper {
-  background: var(--qh-card-bg);
-}
-.infra-tsb-count {
-  min-width: 52px;
-  color: var(--qh-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.infra-tsb-capped {
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-warning);
-}
-/* 关闭钮贴条带右缘：左簇输入/命中/过滤，右侧一个退出动作 */
-.infra-tsb .ant-btn[aria-label='关闭查找'] {
-  margin-left: auto;
 }
 
 /* 行/列右键菜单：条目 hover 反馈（此前只有内联壳样式，按钮无 hover）+ 暗色投影 */
@@ -1011,68 +901,6 @@ html[data-theme='dark'] .ant-empty-image {
   border-radius: var(--infra-radius-md);
 }
 
-/* ===== 坐标台：表头是「标签板」，数据行是「刻度」 ===== */
-/* 表头退为标签层：10.5px/600 弱色 + 字距，无底色，只留一条结构发丝——
-   下沉表头带在纯白纸面上会形成第二条横带，与读数带抢层级。antd 运行时同级更高，
-   带 .ant-table 抬级后才会真正命中（否则行底/表头描边仍是 antd 默认灰）。 */
-.ant-table-wrapper .ant-table .ant-table-thead > tr > th {
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--qh-text-tertiary);
-  background: transparent;
-  border-bottom: 1px solid var(--qh-border-secondary);
-  padding-top: 8px;
-  padding-bottom: 8px;
-  white-space: nowrap;
-}
-/* antd 把可见标题放在 .ant-table-column-title（自带 14px），th 降档管不到它 */
-.ant-table-wrapper .ant-table .ant-table-thead > tr > th .ant-table-column-title {
-  font-size: var(--infra-font-size-group);
-  font-weight: 600;
-  color: inherit;
-  letter-spacing: inherit;
-}
-
-/* ===== 统一表格引擎的单元格文本策略（2026-12-02）=====
-   各页曾各写一套（sources.css td nowrap、mcp-tools td ellipsis…），实测同一批表
-   有的单行省略、有的被压成每行一两个字。引擎是唯一表格组件，排版在此单点声明；
-   需要多行展示的宿主用 .cell-wrap 在单元格内自行换行。 */
-[data-console-table] .ant-table-tbody > tr > td:not(.ant-table-selection-column):not(.ant-table-row-expand-icon-cell) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
-/* 选择/展开列不是文本：overflow:hidden 会把 44px 宽格里的复选框裁掉一半。 */
-[data-console-table] .ant-table-tbody > tr > td.ant-table-selection-column, [data-console-table] .ant-table-tbody > tr > td.ant-table-row-expand-icon-cell { overflow: visible; white-space: nowrap; }
-[data-console-table] .ant-table-thead > tr > th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-[data-console-table] .ant-table-tbody > tr > td .cell-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
-
-/* ===== 表内查找命中行（2026-12-03 收口引擎）=====
-   引擎对所有表注入 find-hit / find-hit-current 行类（ConsoleTable withFindClass），
-   但底色此前只在连接/资源两页各自写一遍，config/MCP/来源/管线四页命中后行不变色。
-   这里定义唯一色源令牌；窗口化两表经 --row-bg 引用同一对令牌，不再各写色值。 */
-[data-console-table] {
-  --console-find-hit-bg: color-mix(in srgb, var(--qh-primary) 8%, var(--qh-card-bg, var(--qh-panel-bg)));
-  --console-find-hit-current-bg: color-mix(in srgb, var(--qh-primary) 18%, var(--qh-card-bg, var(--qh-panel-bg)));
-}
-[data-console-table] .ant-table-tbody > tr.ant-table-row.find-hit > td { background-color: var(--console-find-hit-bg); }
-[data-console-table] .ant-table-tbody > tr.ant-table-row.find-hit-current > td { background-color: var(--console-find-hit-current-bg); }
-
-/* ===== 扁平语言 v2：数据行不再画线（2026-11-17）=====
-   上一版是「行透明 + 一条 1px 4% 墨刻度线（inset 阴影）」，注释写着「斑马纹是表格
-   皮肤的廉价来源」。**这个判断被引用项目推翻了**：ticket-monitoring 实测把明细页横线
-   从 121 条压到 1 条后，长表的可读性反而更好——线是给「表格框」看的，底色是给「列表」
-   读的，控制台要的是后者。
-
-   所以 td 不画任何线（border 与 inset 阴影都不画）。**分隔信号在这里只有一条，就是留白**：
-   全局不再铺斑马——两个大表（连接中心 / 资源中心）都是**窗口化渲染**
-   （features/windowedTable.ts 只挂可视窗口），DOM 奇偶随滚动起点漂移，
-   `:nth-child(even)` 的色带会跟着滚动「爬」（实测：固定列拿到 --row-bg、滚动列拿到斑马，
-   同一条行带被切成白|灰|白三块）。
-   需要斑马的列表（抽屉、来源目录、配置中心行、MCP 台账、结构预览）各自在组件层声明，
-   它们都是整表渲染、奇偶稳定。 */
-.ant-table-wrapper .ant-table .ant-table-tbody > tr > td {
-  border-bottom: 0;
-  box-shadow: none;
-}
-
 /* ===== 坐标台：空态与失败态（antd Result / Empty）=====
    72px 状态插画 + 居中大标题是「模板空态」的签名，在数据控制台里比内容还响。
    这里只保留一句话标题 + 一句解释 + 动作：眼睛先看到「发生了什么」，再看到「怎么办」。 */
@@ -1126,12 +954,6 @@ html[data-theme='dark'] .ant-empty-image {
 /* 行内动作统一 28px（资源表 30→28；连接表图标钮已是 28）——同表内不再两种节奏。 */
 .infra-resource-row-action.ant-btn, .infra-resource-name-cell .ant-btn { height: 28px; }
 .infra-resource-name-cell .ant-btn { width: 28px; }
-.ant-table-row:hover .connection-quick-actions,
-.ant-table-row:focus-within .connection-quick-actions,
-.ant-table-row:hover .infra-resource-row-action,
-.ant-table-row:focus-within .infra-resource-row-action {
-  opacity: 1;
-}
 @media (hover: none) {
   .connection-quick-actions,
   .infra-resource-row-action { opacity: 1; }
@@ -1227,7 +1049,7 @@ body :is(summary.infra-fold-summary, summary.sources-guide-title, .mcp-details-s
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
   .infra-resource-summary-chip, .ant-switch-small,
   .mcp-sort-button,
-  .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
+  .config-center-row-diff,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
   .ant-tag[role='button'], .ant-tag[tabindex]) {
   position: relative;
@@ -1235,7 +1057,7 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
 body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
   .infra-resource-summary-chip, .ant-switch-small,
   .mcp-sort-button,
-  .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
+  .config-center-row-diff,
   .config-center-list-head > button, .config-center-list-head [aria-sort],
   .ant-tag[role='button'], .ant-tag[tabindex])::after {
   content: "";
@@ -1246,29 +1068,6 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
   width: max(100%, 24px);
   height: max(100%, 24px);
 }
-/* 2026-12-01：antd 展开图标（+/-）由自身 ::before/::after 绘制，不能像链接钮那样用
-   ::after 铺命中盒——那会把符号整块替换成实心方块（实例聚合表实测）。改为自绘 24px 圆形热区 + 十字。 */
-body .infra-console-shell .ant-table-row-expand-icon {
-  /* 2026-12-02：antd6 给展开钮内建 transform: scale(.952)，把自绘 24px 命中盒缩到
-     22.9px（键盘/目标尺寸门禁实测）；自绘圆必须显式清掉缩放。 */
-  transform: none;
-  position: relative; box-sizing: border-box; width: 24px; height: 24px; border: 0; border-radius: 50%;
-  background: var(--qh-fill-secondary); color: var(--qh-text-secondary);
-  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-body .infra-console-shell .ant-table-row-expand-icon::before,
-body .infra-console-shell .ant-table-row-expand-icon::after {
-  content: ''; position: absolute; left: 50%; top: 50%; background: currentcolor;
-  transform: translate(-50%, -50%); transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-body .infra-console-shell .ant-table-row-expand-icon::before { width: 8px; height: 1.5px; }
-body .infra-console-shell .ant-table-row-expand-icon::after { width: 1.5px; height: 8px; }
-body .infra-console-shell .ant-table-row-expand-icon-expanded::after { transform: translate(-50%, -50%) rotate(90deg); opacity: 0; }
-body .infra-console-shell .ant-table-row-expand-icon:hover {
-  background: var(--qh-row-hover-bg);
-  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
-body .infra-console-shell .ant-table-row-expand-icon:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
 /* antd6 勾选/单选命中区：input 本就 absolute+透明；宿主盒 20px 含 1px 描边，
    定位包含块是 18px 的 padding box → inset -3px 恰好 24px 命中，零布局位移。 */
 body .infra-console-shell :is(.ant-checkbox-input, .ant-radio-input) { inset: -3px; }
@@ -1281,11 +1080,6 @@ body .infra-console-shell :is(.ant-checkbox-input, .ant-radio-input) { inset: -3
 .ant-alert-info { background: var(--qh-primary-bg); }
 .ant-alert-error { background: color-mix(in srgb, var(--qh-error) 10%, transparent); }
 .ant-alert-success { background: color-mix(in srgb, var(--qh-success) 10%, transparent); }
-
-/* 数据行 hover 轻过渡（滚动路径零 React，纯 CSS） */
-.ant-table-tbody > tr.ant-table-row {
-  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
-}
 
 /* ===== 坐标台：窄视口的读数带重排 =====
    ≤760px 时横向带放不下（读数 + 出处簇总宽 > 视口），改为：读数 3 列栅格在上、
@@ -1445,8 +1239,6 @@ body .infra-console-shell .ant-btn-primary:disabled, body .infra-console-shell .
 body .infra-console-shell .ant-pagination-item-active,
 body .infra-console-shell .ant-segmented-item-selected,
 body .infra-console-shell .ant-segmented-thumb { outline: 1px solid var(--qh-control-border); outline-offset: -1px; }
-/* 表头排序箭头用 tertiary（原 0.294 透明度仅 2.1–2.7:1） */
-html body .ant-table-column-sorter .anticon { color: var(--qh-text-tertiary); }
 
 /* ══ 减少动效的全局兜底（2026-11-14 v3）══════════════════════════════════
    全站有 34 处 transition / 12 处 animation，但有 reduced-motion 保护块的只有 5 处
@@ -1600,25 +1392,6 @@ html body .ant-table-column-sorter .anticon { color: var(--qh-text-tertiary); }
 .infra-type-tag[data-tone='datetime'] { color: var(--infra-type-datetime); background: var(--infra-type-datetime-bg); }
 .infra-type-tag[data-tone='boolean'] { color: var(--infra-type-boolean); background: var(--infra-type-boolean-bg); }
 
-/* ══ tabular-nums 全局基线（2026-11-21 R160，对标 ES theme.css 的 .num/.pill/.chip）══
-   高频数值容器一律等宽数字：轮询刷新/排序变化时比例字宽（1 比 4 窄）会让读数
-   横向跳字。此前靠逐点补（readout-value / kpi-value / tsb-count / panel-cell 等
-   十余处判例散落六个切片），漏点只能靠肉眼发现——这里收敛为一条基线；
-   各切片旧声明**不删**（语义等价重复无害，逐处删是大 diff 无收益）。 */
-.infra-readout-value,
-.infra-readout-note,
-.connection-kpi-value,
-.infra-panel-cell,
-.infra-panel-metric-value,
-.infra-tsb-count,
-.infra-code-chip,
-/* R186 扁平高亮追加：导出预检 dedup 七格与分类计数格的 strong 计数（此前紧邻的
-   Provider 分布计数已内联 tabular——同抽屉两样口径，并入基线统一；TSX 零改动）。 */
-.connection-preflight-dedup strong,
-.connection-preflight-counts strong {
-  font-variant-numeric: tabular-nums;
-}
-
 /* ══ LocatorHero 计数档（2026-11-21 R186 扁平高亮）═══════════════════════
    标题「搜索 N 个逻辑资源 · N 个物理成员」与 chip 计数是数值读法——比例字宽下
    轮询/统计变化会横向跳字（tabular-nums 基线判例的页面级补点）；chip 计数
@@ -1630,6 +1403,17 @@ html body .ant-table-column-sorter .anticon { color: var(--qh-text-tertiary); }
 }
 .infra-locator-hero-chip .infra-locator-hero-count {
   color: var(--qh-text-secondary);
+}
+
+/* ── 全局等宽数字基线（高频数值容器统一防跳字） ── */
+.infra-readout-value,
+.infra-readout-note,
+.connection-kpi-value,
+.infra-panel-cell,
+.infra-panel-metric-value,
+.infra-tsb-count,
+.infra-code-chip {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 裸 <mark> 全站兜底（2026-11-21 R160）：mark 是检索命中词的唯一视觉信号，
@@ -1652,18 +1436,7 @@ mark {
 .infra-copy-diag-line[data-tone='ok'] .infra-copy-diag-val { color: var(--qh-success); }
 .infra-copy-diag-line[data-tone='bad'] .infra-copy-diag-val { color: var(--qh-error); }
 
-/* 抽屉 kv 行 dashed 分隔（2026-11-19 刀2，扁平 v2「行线归零」立法的**定向豁免**）：
-   .infrastructure-detail-list 是抽屉里的单列长 kv 链（Nacos 坐标/安全解析结果，动辄十几行），
-   无行线时整片灰成一坨、逐行扫读会串行——dashed 比实线轻、比无线有节奏（ES SettingsGrid 同款）。
-   豁免只此一处：窗口化表格行线仍归零（斑马/留白承担分隔），紧凑元数据变体
-   （.infra-metadata-location 内 2px 行距）排除在外。行距 8px→10px 让虚线呼吸感成立。 */
-.infrastructure-detail-list:not(.infra-metadata-location *) > div + div {
-  border-top: 1px dashed var(--qh-border-secondary);
-}
-.infrastructure-detail-list:not(.infra-metadata-location *) dt,
-.infrastructure-detail-list:not(.infra-metadata-location *) dd {
-  padding-block: 10px;
-}
+/* 2026-12-08：抽屉键值已全面升级为 KeyValueList 横向列头表格（带分带分隔线），旧单列长 kv 链虚线豁免随之退役（行线归零彻底收口）。 */
 
 /* ══ 窄视口（≤900px）换行兜底（2026-11-15）════════════════════════════════
    768px 实测发现两处溢出：
@@ -1761,8 +1534,8 @@ html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(ci
    both-edges 反而常驻吃 2×17px；资源表 .ant-table-body 由 antd scroll.y 内联
    overflow-y:scroll 槽位天然常驻，不重复接。 */
 :where(
+  .ant-drawer-body,
   .infrastructure-connections-page.page-panel,
-  .infrastructure-connections-page .connection-table-region .ant-table-content,
   .sources-page,
   .platform-links-page,
   .infra-ddl-text,
@@ -1775,7 +1548,6 @@ html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(ci
   .connection-verification-history-list,
   .command-palette-scroll,
   .infra-refresh-outcomes,
-  .infra-structure-preview,
   .infra-copy-diag-report,
   .infrastructure-resource-locator.page-panel,
   .infrastructure-config-center-page.page-panel,
@@ -1811,46 +1583,6 @@ body .infra-console-shell .infra-list-page.page-panel {
   position: relative;
   overflow: clip;
 }
-/* 2026-12-02：统一表格引擎在 region 与 antd 各层之间加了一层 .console-table
-   （data-console-table 锚 + 表内查找条 + 分页器）；它必须同样参与 flex 收缩链，
-   否则表体撑高 region、分页器被 overflow:clip 裁掉（连接页实测过同型问题）。 */
-.infra-list-region > .console-table,
-.infra-list-region .ant-table-wrapper,
-.infra-list-region .ant-spin,
-.infra-list-region .ant-spin-nested-loading,
-.infra-list-region .ant-spin-container,
-.infra-list-region .ant-table,
-.infra-list-region .ant-table-container {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-.infra-list-region .ant-table-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  /* rc-table 仅传 scroll.x 时给 content 打内联 overflow-y:hidden——压回，纵向滚动归表区。 */
-  overflow-y: auto !important;
-}
-.infra-list-region .ant-table-content > table { min-width: 0 !important; }
-/* 粘性表头：特异性必须 > wechat-flat.css 的 th position:relative 兜底 (0,3,1)。 */
-body .infra-console-shell .infra-list-region .ant-table-thead > tr > th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  /* 粘性表头必须不透明：透明 = 滚动时数据行从表头文字里透出来（「行压表头」实测痛点）。 */
-  background-color: var(--qh-table-fixed-bg) !important;
-  border-bottom: 1px solid var(--qh-border);
-}
-/* antd6 fixed 列 z-index 高于表头（列数+2），压回表头之下，避免固定格整格盖住列头。 */
-.infra-list-region .ant-table-tbody > tr > td.ant-table-cell-fix { z-index: 2; }
-.infra-list-page > .infra-list-pager,
-.infra-list-region .console-table > .infra-list-pager {
-  flex: 0 0 auto;
-  padding: 6px 0 4px;
-  border-top: 1px solid var(--qh-border-secondary);
-}
 .infra-list-page > .infra-list-footnote {
   flex: 0 0 auto;
   margin: 4px 0 0;
@@ -1858,18 +1590,6 @@ body .infra-console-shell .infra-list-region .ant-table-thead > tr > th {
   line-height: 16px;
 }
 
-/* 深色下抽屉「连接坐标」描述列表整块发白（2026-11-24 用户实拍，kafka_csci_conn 抽屉）：
-   与上方 Alert 同一根因——Descriptions 的 label/content 底色与输入框色都取宿主 antd
-   令牌，而生成表只覆盖带 `css-var-` 类的容器，宿主自有主题在暗色下可能仍是亮值。
-   按语义令牌显式兜底（不硬编码颜色）。 */
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-view,
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-view table,
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-label,
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content {
-  background: transparent;
-}
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-label { color: var(--qh-text-tertiary); }
-html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content { color: var(--qh-text); }
 html[data-theme='dark'] .infra-detail-kv .ant-input,
 html[data-theme='dark'] .infra-detail-kv .ant-input-affix-wrapper,
 html[data-theme='dark'] .infra-detail-kv .ant-select-selector {

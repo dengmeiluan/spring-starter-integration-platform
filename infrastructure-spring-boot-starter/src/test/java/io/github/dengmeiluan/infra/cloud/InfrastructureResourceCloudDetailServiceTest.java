@@ -585,4 +585,32 @@ public class InfrastructureResourceCloudDetailServiceTest {
         assertEquals(10L, row.get("MessageCount"));
         assertEquals(1790079280000L, row.get("LastUpdateTimestamp"));
     }
+
+    @Test
+    public void describeLocationsExposesEffectiveEnvCloudAccountEnvAndNeverFalseConflicts() {
+        // 存量未自愈行（environment=prod, instanceName=qa2-rmq-5-tx）
+        InfrastructureResourceLocationVO legacyCloud = new InfrastructureResourceLocationVO(
+                "rk", "prod", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.TENCENT,
+                io.github.dengmeiluan.infra.catalog.InfrastructureProductType.ROCKETMQ,
+                "tencent-prod-rocketmq", "ap-shanghai", "rmq-qa2", "qa2-rmq-5-tx",
+                null, null, null, null, null, Collections.<String, String>emptyMap(), null);
+        // 新架构/自愈后行（environment=qa, safeAttributes.cloudAccountEnv=prod）
+        InfrastructureResourceLocationVO healedCloud = new InfrastructureResourceLocationVO(
+                "rk", "qa", io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.TENCENT,
+                io.github.dengmeiluan.infra.catalog.InfrastructureProductType.ROCKETMQ,
+                "tencent-prod-rocketmq", "ap-shanghai", "rmq-qa2", "qa2-rmq-5-tx",
+                null, null, null, null, null,
+                Collections.singletonMap("cloudAccountEnv", "prod"), null);
+
+        List<Map<String, Object>> described = InfrastructureResourceCloudDetailService.describeLocations(
+                Arrays.asList(legacyCloud, healedCloud));
+        assertEquals(2, described.size());
+        for (Map<String, Object> item : described) {
+            assertEquals("qa", item.get("environment"));
+            assertEquals("qa", item.get("effectiveEnvironment"));
+            assertEquals("prod", item.get("cloudAccountEnv"));
+            assertEquals("qa", item.get("environmentHint"));
+            assertEquals(Boolean.FALSE, item.get("environmentConflict"));
+        }
+    }
 }

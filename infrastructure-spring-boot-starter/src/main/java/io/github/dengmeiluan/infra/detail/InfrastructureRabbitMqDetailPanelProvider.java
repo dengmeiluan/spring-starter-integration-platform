@@ -2,14 +2,17 @@ package io.github.dengmeiluan.infra.detail;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCloudEnvironmentResolver;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.cloud.InfrastructureCloudMetadataService;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
+import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.springframework.stereotype.Component;
 
@@ -17,10 +20,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -52,6 +57,8 @@ import java.util.regex.Pattern;
 public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetailPanelProvider {
 
     private static final long TTL_SECONDS = 60;
+    static final long TENCENT_QUEUE_LIST_CACHE_TTL_MS = 20_000L;
+    private static final int MAX_TENCENT_QUEUE_CACHE_ENTRIES = 128;
     /** 绑定子表行数上限：单 exchange 绑定通常个位数到几十，上限只防病态声明。 */
     private static final int MAX_BINDING_ROWS = 100;
 
@@ -77,11 +84,31 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
 
     /** 2026-11-30：腾讯云 TRABBIT 读链（可选装配）。 */
     private io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader tencentReader;
+    /** 云 OpenAPI 元数据服务（可选装配）：为阿里云 AMQP 队列/交换机/实例提供实时属性与指标。 */
+    private InfrastructureCloudMetadataService cloudMetadataService;
+
+    private static final class CachedQueueList {
+        final List<CloudNamedResource> queues;
+        final long expiresAtMillis;
+
+        CachedQueueList(List<CloudNamedResource> queues, long expiresAtMillis) {
+            this.queues = queues;
+            this.expiresAtMillis = expiresAtMillis;
+        }
+    }
+
+    private final ConcurrentHashMap<String, CachedQueueList> tencentQueueCache =
+            new ConcurrentHashMap<String, CachedQueueList>();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setTencentReader(
             io.github.dengmeiluan.infra.provider.InfrastructureTencentCloudReader reader) {
         this.tencentReader = reader;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudMetadataService(InfrastructureCloudMetadataService cloudMetadataService) {
+        this.cloudMetadataService = cloudMetadataService;
     }
     private final RabbitMqCatalogDataPlane dataPlane;
     private final InfrastructureModuleProperties properties;
@@ -138,31 +165,43 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         if (source.getProviderType() == InfrastructureProviderType.TENCENT) {
             return tencentQueuePanels(source, target);
         }
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            if (cloudMetadataService == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            return aliyunQueuePanels(source, target);
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
-            // ALIYUN 无队列/交换机 API、SELF_HOSTED 无管理通道：如实不可用
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
-        // 云托管（阿里云 AMQP / 腾讯 TDMQ）没有 15672 管理面。队列**已经经云 OpenAPI 入库**
-        // （2.0.298/2.0.300），点开却抛 SOURCE_DISABLED 等于「有行、无解释、无下一步」——
-        // 改为如实面板：说明这是云托管队列、给出承载实例坐标与可用的读取路径。
         String cloudHost = cloudManagedHost(source);
         if (cloudHost != null) {
-            return cloudQueuePanels(textOrDash(target.getResourceName()), cloudHost);
+            return cloudQueuePanels(source, textOrDash(target.getResourceName()), cloudHost);
         }
         return withManagementContext(source, (context, name) -> {
-            Map<String, String> detail = dataPlane.getQueueDetail(
+            RabbitMqCatalogDataPlane.QueueDetailSnapshot snapshot = dataPlane.getQueueDetailSnapshot(
+                    context.base, context.virtualHost, context.username,
+                    context.password, context.timeout, name);
+            List<Map<String, String>> queueBindings = dataPlane.listQueueBindings(
                     context.base, context.virtualHost, context.username,
                     context.password, context.timeout, name);
             List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
-            sections.add(queueSection(name, detail));
+            sections.add(queueSection(name, snapshot.getDetail()));
+            if (!snapshot.getConsumers().isEmpty()) {
+                sections.add(queueConsumersSection(snapshot.getConsumers()));
+            }
+            if (queueBindings != null && !queueBindings.isEmpty()) {
+                sections.add(queueBindingsSection(name, queueBindings));
+            }
             return new InfrastructureResourcePanelVO(
                     "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
                     Collections.unmodifiableList(sections));
         }, target.getResourceName());
     }
 
-    /** 腾讯云 TRABBIT 队列面板：云清单属性（QueueName/ConsumerNum 等，能取到什么给什么）。 */
+    /** 腾讯云 TRABBIT 队列面板：短 TTL 缓存 listRabbitMqQueues 避免同实例重复翻页。 */
     private InfrastructureResourcePanelVO tencentQueuePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
         if (tencentReader == null) {
@@ -176,10 +215,11 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "承载方式", "腾讯云 TDMQ RabbitMQ（云 OpenAPI 只读）", null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        String virtualHost = resolveVirtualHost(source);
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
         try {
-            for (io.github.dengmeiluan.infra.provider.model.CloudNamedResource queue
-                    : tencentReader.listRabbitMqQueues(source.getEnvironment(),
-                    source.getRegionId(), source.getInstanceId(), "/")) {
+            for (CloudNamedResource queue
+                    : listTencentQueuesCached(credEnv, source.getRegionId(), source.getInstanceId(), virtualHost)) {
                 if (queue != null && target.getResourceName() != null
                         && target.getResourceName().equals(queue.getName())) {
                     java.util.List<String> keys =
@@ -204,6 +244,173 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                 Collections.singletonList(new InfrastructureResourcePanelVO.Section(
                         "queue", "队列元信息", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                         entries, null, null, null, null)));
+    }
+
+    private List<CloudNamedResource> listTencentQueuesCached(
+            String credEnv, String regionId, String instanceId, String virtualHost) {
+        String key = (credEnv == null ? "" : credEnv) + "|" + (regionId == null ? "" : regionId)
+                + "|" + (instanceId == null ? "" : instanceId) + "|" + (virtualHost == null ? "/" : virtualHost);
+        long now = System.currentTimeMillis();
+        CachedQueueList cached = tencentQueueCache.get(key);
+        if (cached != null && now < cached.expiresAtMillis) {
+            return cached.queues;
+        }
+        List<CloudNamedResource> fetched = tencentReader.listRabbitMqQueues(
+                credEnv, regionId, instanceId, virtualHost);
+        List<CloudNamedResource> safe = fetched == null ? Collections.<CloudNamedResource>emptyList() : fetched;
+        if (tencentQueueCache.size() >= MAX_TENCENT_QUEUE_CACHE_ENTRIES) {
+            tencentQueueCache.clear();
+        }
+        tencentQueueCache.put(key, new CachedQueueList(safe, now + TENCENT_QUEUE_LIST_CACHE_TTL_MS));
+        return safe;
+    }
+
+    /** 阿里云 AMQP 队列实时面板（经 InfrastructureCloudMetadataService 查 queues 与 queue-metrics）。 */
+    private InfrastructureResourcePanelVO aliyunQueuePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        String virtualHost = resolveVirtualHost(source);
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "队列", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "承载方式", "阿里云 AMQP（云 OpenAPI 只读）", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        addEntry(entries, "实例 ID", source.getInstanceId());
+        addEntry(entries, "VirtualHost", virtualHost);
+        enrichAliyunAmqpQueueEntries(entries, source, source.getInstanceId(), virtualHost, target.getResourceName());
+        return new InfrastructureResourcePanelVO(
+                "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.singletonList(new InfrastructureResourcePanelVO.Section(
+                        "queue", "队列元信息（阿里云 AMQP）", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                        entries, null, null, null, null)));
+    }
+
+    private void enrichAliyunAmqpQueueEntries(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            InfrastructureSource source, String instanceId, String virtualHost, String queueName) {
+        if (cloudMetadataService == null || !hasText(instanceId) || !hasText(source.getRegionId())) {
+            return;
+        }
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("region", source.getRegionId());
+        args.put("instanceId", instanceId);
+        args.put("environment", source.getEnvironment() == null ? "" : source.getEnvironment());
+        String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
+        if (hasText(credEnv)) {
+            args.put("cloudAccountEnv", credEnv);
+        }
+        args.put("virtualHost", virtualHost);
+        args.put("limit", 100);
+        try {
+            Map<String, Object> resp = cloudMetadataService.query("aliyun", "AMQP", "queues", args);
+            Map<?, ?> matched = findAliyunAmqpQueue(resp, queueName);
+            if (matched != null) {
+                addEntry(entries, "自动删除", booleanText(strObj(firstVal(matched, "autoDeleteState", "AutoDeleteState"))));
+                addEntry(entries, "独占队列", booleanText(strObj(firstVal(matched, "exclusiveState", "ExclusiveState"))));
+                addEntry(entries, "创建时间", strObj(firstVal(matched, "createTime", "CreateTime")));
+                addEntry(entries, "最近消费时间", strObj(firstVal(matched, "lastConsumeTime", "LastConsumeTime")));
+            }
+        } catch (RuntimeException ignored) {
+            // 实时面增强失败不阻断身份面板
+        }
+        try {
+            Map<String, Object> metricsResp = cloudMetadataService.query("aliyun", "AMQP", "queue-metrics", args);
+            Object res = metricsResp == null ? null : metricsResp.get("result");
+            if (res instanceof Map) {
+                Object qMetrics = ((Map<?, ?>) res).get(queueName);
+                if (qMetrics instanceof Map) {
+                    Map<?, ?> qm = (Map<?, ?>) qMetrics;
+                    addEntry(entries, "消息堆积（云监控）", formatCount(strObj(firstVal(qm, "messageAccumulation", "messages", "ready"))));
+                    addEntry(entries, "在线消费者（云监控）", strObj(firstVal(qm, "consumers", "consumerCount")));
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 云监控指标可选增强
+        }
+    }
+
+    private static Map<?, ?> findAliyunAmqpQueue(Map<String, Object> resp, String queueName) {
+        if (resp == null || resp.get("code") != null || !(resp.get("result") instanceof Map)) {
+            return null;
+        }
+        Map<?, ?> result = (Map<?, ?>) resp.get("result");
+        Object data = firstVal(result, "data", "Data");
+        Object queues = data instanceof Map ? firstVal((Map<?, ?>) data, "queues", "Queues") : firstVal(result, "queues", "Queues");
+        if (!(queues instanceof List)) {
+            return null;
+        }
+        for (Object item : (List<?>) queues) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> m = (Map<?, ?>) item;
+            String name = strObj(firstVal(m, "name", "Name"));
+            if (queueName != null && queueName.equals(name)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private InfrastructureResourcePanelVO.Section queueConsumersSection(List<Map<String, String>> consumers) {
+        List<List<String>> rows = new ArrayList<>();
+        for (Map<String, String> c : consumers) {
+            String host = c.get("peer_host");
+            String port = c.get("peer_port");
+            String clientAddr = hasText(host) ? (hasText(port) ? host + ":" + port : host) : "—";
+            rows.add(Arrays.asList(
+                    clientAddr,
+                    value(c.get("consumer_tag")),
+                    value(c.get("prefetch_count")),
+                    booleanText(c.get("ack_required")) == null ? "—" : booleanText(c.get("ack_required")),
+                    booleanText(c.get("active")) == null ? "—" : booleanText(c.get("active"))));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "consumers", "消费者明细（" + rows.size() + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("客户端地址", "Consumer Tag", "Prefetch", "需要 Ack", "活跃"),
+                rows, null);
+    }
+
+    private InfrastructureResourcePanelVO.Section queueBindingsSection(
+            String queueName, List<Map<String, String>> bindings) {
+        List<List<String>> rows = new ArrayList<>();
+        int limit = Math.min(bindings.size(), MAX_BINDING_ROWS);
+        for (int i = 0; i < limit; i++) {
+            Map<String, String> b = bindings.get(i);
+            rows.add(Arrays.asList(
+                    value(b.get("source")),
+                    value(b.get("routing_key")),
+                    value(b.get("properties_key"))));
+        }
+        String note = bindings.size() > MAX_BINDING_ROWS
+                ? "共 " + bindings.size() + " 条绑定，仅展示前 " + MAX_BINDING_ROWS + " 条"
+                : null;
+        return new InfrastructureResourcePanelVO.Section(
+                "bindings", "入向绑定关系（来源 Exchange → " + queueName + "）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("来源 Exchange", "Routing Key", "绑定属性键"),
+                rows, note);
+    }
+
+    private static Object firstVal(Map<?, ?> map, String... keys) {
+        if (map == null) {
+            return null;
+        }
+        for (String key : keys) {
+            Object v = map.get(key);
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static String strObj(Object value) {
+        return value == null ? null : String.valueOf(value).trim();
     }
 
     private InfrastructureResourcePanelVO.Section queueSection(
@@ -241,15 +448,14 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
      * 但队列已通过云 OpenAPI 枚举入库（2.0.298/2.0.300）。点开不该是 SOURCE_DISABLED，
      * 而是说明「这是云托管队列 + 承载实例 + 实时指标走 cloud-api」，让用户知道下一步。
      */
-    private InfrastructureResourcePanelVO cloudQueuePanels(String queueName, String host) {
+    private InfrastructureResourcePanelVO cloudQueuePanels(
+            InfrastructureSource source, String queueName, String host) {
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "队列", queueName, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "承载方式", "云托管 RabbitMQ（无标准 15672 管理面）", null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
-        // 承载实例：目录已把云实例 id 写入 carrier*（2.0.300），面板这里直接从 host 首段回显，
-        // 让用户看到「这个队列到底落在哪个云实例」，而不是只有一串域名。
         String carrierInstance = carrierInstanceFromHost(host);
         if (carrierInstance != null) {
             entries.add(new InfrastructureResourcePanelVO.Entry(
@@ -257,10 +463,15 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                     InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         }
         entries.add(new InfrastructureResourcePanelVO.Entry(
-                "接入主机", host, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
-        entries.add(new InfrastructureResourcePanelVO.Entry(
-                "实时指标", "经云 OpenAPI（cloud-api）读取，不在本面板", null,
-                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                "接入主机", maskHost(host), null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (cloudMetadataService != null && host != null && host.toLowerCase(Locale.ROOT).contains(".mq-amqp.")
+                && carrierInstance != null) {
+            enrichAliyunAmqpQueueEntries(entries, source, carrierInstance, resolveVirtualHost(source), queueName);
+        } else {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时指标", "经云 OpenAPI（cloud-api）读取，不在本面板", null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
         InfrastructureResourcePanelVO.Section section = new InfrastructureResourcePanelVO.Section(
                 "queue", "队列元信息",
                 InfrastructureResourcePanelVO.SectionType.KV_TABLE,
@@ -353,6 +564,13 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         if (cloudHost != null) {
             return cloudExchangePanels(target.getResourceName(), cloudHost);
         }
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            if (cloudMetadataService == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            return aliyunInstancePanels(source, target);
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
@@ -384,7 +602,7 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                     InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         }
         entries.add(new InfrastructureResourcePanelVO.Entry(
-                "接入主机", host, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+                "接入主机", maskHost(host), null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "绑定关系", "经云 OpenAPI（cloud-api）读取，不在本面板", null,
                 InfrastructureResourcePanelVO.EntryState.NEUTRAL));
@@ -462,6 +680,13 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                             InfrastructureResourcePanelVO.SectionType.KV_TABLE,
                             entries, null, null, null, null)));
         }
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            if (cloudMetadataService == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            return aliyunInstancePanels(source, target);
+        }
         if (source.getProviderType() != InfrastructureProviderType.NACOS) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
@@ -497,6 +722,70 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                     "RABBITMQ_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
                     Collections.unmodifiableList(sections));
         }, target.getResourceName());
+    }
+
+    private InfrastructureResourcePanelVO aliyunInstancePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例", target.getResourceName(), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        for (Map.Entry<String, String> attribute : source.getSafeAttributes().entrySet()) {
+            if (attribute.getValue() != null && !attribute.getValue().isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        attribute.getKey(), attribute.getValue(), null,
+                        InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            }
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "承载方式", "阿里云 AMQP（云 OpenAPI 只读）", null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        List<List<String>> vhostRows = new ArrayList<>();
+        if (hasText(source.getRegionId()) && hasText(source.getInstanceId())) {
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("region", source.getRegionId());
+            args.put("instanceId", source.getInstanceId());
+            args.put("environment", source.getEnvironment() == null ? "" : source.getEnvironment());
+            String credEnv = InfrastructureCloudEnvironmentResolver.credentialEnvironment(source);
+            if (hasText(credEnv)) {
+                args.put("cloudAccountEnv", credEnv);
+            }
+            args.put("limit", 100);
+            try {
+                Map<String, Object> resp = cloudMetadataService.query("aliyun", "AMQP", "virtual-hosts", args);
+                if (resp != null && resp.get("code") == null && resp.get("result") instanceof Map) {
+                    Map<?, ?> res = (Map<?, ?>) resp.get("result");
+                    Object data = firstVal(res, "data", "Data");
+                    Object vhosts = data instanceof Map ? firstVal((Map<?, ?>) data, "virtualHosts", "VirtualHosts") : null;
+                    if (vhosts instanceof List) {
+                        for (Object item : (List<?>) vhosts) {
+                            if (item instanceof Map) {
+                                String vhName = strObj(firstVal((Map<?, ?>) item, "name", "Name"));
+                                if (hasText(vhName)) {
+                                    vhostRows.add(Collections.singletonList(vhName));
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // vhost 列表获取失败不阻断实例概览
+            }
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "overview", "实例概览（阿里云 AMQP）",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        if (!vhostRows.isEmpty()) {
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "vhosts", "Virtual Hosts（" + vhostRows.size() + "）",
+                    InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                    null, null, Collections.singletonList("VirtualHost"), vhostRows, null));
+        }
+        return new InfrastructureResourcePanelVO(
+                "RABBITMQ_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
     }
 
     // ───────────────────────── 连接上下文（scanner 同判） ─────────────────────────
@@ -549,11 +838,13 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                 throw new InfrastructureCatalogException(
                         InfrastructureCatalogErrorCode.SOURCE_DISABLED);
             }
-            char[] password = connection.supportsReveal("password")
-                    ? connection.reveal("password").toCharArray() : new char[0];
+            String revealed = connection.supportsReveal("password")
+                    ? connection.reveal("password") : null;
+            char[] password = hasText(revealed) ? revealed.toCharArray() : new char[0];
+            String virtualHost = resolveVirtualHost(fields, source.getSafeAttributes());
             try {
                 ManagementContext context = new ManagementContext(
-                        managementBase, fields.get("virtualHost"), fields.get("username"),
+                        managementBase, virtualHost, fields.get("username"),
                         password,
                         properties.getVerification().getOperationTimeoutSeconds());
                 return body.build(context, resourceName);
@@ -587,6 +878,88 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         return value.contains(".amqp.tencenttdmq.com")
                 || value.startsWith("amqp-")
                 || value.startsWith("amqps-");
+    }
+
+    /**
+     * 从连接安全字段与来源安全属性解析 vhost（兼容 {@code vhost} 与 {@code virtualHost}），
+     * 仅在完全缺失或为空白时回退默认 {@code "/"}。
+     */
+    static String resolveVirtualHost(
+            Map<String, String> connectionFields, Map<String, ?> sourceAttributes) {
+        if (connectionFields != null) {
+            String vhost = connectionFields.get("vhost");
+            if (hasText(vhost)) {
+                return vhost.trim();
+            }
+            String virtualHost = connectionFields.get("virtualHost");
+            if (hasText(virtualHost)) {
+                return virtualHost.trim();
+            }
+        }
+        if (sourceAttributes != null) {
+            Object vhost = sourceAttributes.get("vhost");
+            if (vhost != null && hasText(String.valueOf(vhost))) {
+                return String.valueOf(vhost).trim();
+            }
+            Object virtualHost = sourceAttributes.get("virtualHost");
+            if (virtualHost != null && hasText(String.valueOf(virtualHost))) {
+                return String.valueOf(virtualHost).trim();
+            }
+        }
+        return "/";
+    }
+
+    private String resolveVirtualHost(InfrastructureSource source) {
+        if (source == null) {
+            return "/";
+        }
+        Map<String, String> fields = null;
+        if (source.getConnectionLocator() != null) {
+            try {
+                fields = resolver.withResolvedConnection(source.getConnectionLocator(),
+                        connection -> connection == null ? null : connection.getSafeFields());
+            } catch (RuntimeException ignored) {
+                fields = null;
+            }
+        }
+        return resolveVirtualHost(fields, source.getSafeAttributes());
+    }
+
+    /**
+     * 对面板中展示的接入主机做脱敏，绝不暴露原始生产 IP 或完整内网域名：
+     * - IPv4 ({@code a.b.c.d}) -> {@code a.*.*.d}
+     * - IPv6 -> 首段 + {@code :*** }
+     * - 多段 FQDN（>= 3 段）-> 保留首段与末两段，中间全部折叠为 {@code ***}
+     * - 两段域名 -> 首段截断打码 + 末段
+     * - 单段主机名 -> 最多保留前 3 字符 + {@code ***}
+     */
+    static String maskHost(String host) {
+        if (!hasText(host)) {
+            return "***";
+        }
+        String trimmed = host.trim();
+        if (trimmed.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+            String[] octets = trimmed.split("\\.");
+            return octets[0] + ".*.*." + octets[3];
+        }
+        int colon = trimmed.indexOf(':');
+        if (colon >= 0) {
+            return trimmed.substring(0, Math.min(colon, 4)) + ":***";
+        }
+        String[] parts = trimmed.split("\\.");
+        if (parts.length >= 4) {
+            return parts[0] + ".***." + parts[parts.length - 2] + "." + parts[parts.length - 1];
+        }
+        if (parts.length == 3) {
+            return parts[0] + ".***." + parts[2];
+        }
+        if (parts.length == 2) {
+            String head = parts[0];
+            String prefix = head.length() > 3 ? head.substring(0, 3) : head.substring(0, 1);
+            return prefix + "***." + parts[1];
+        }
+        String prefix = trimmed.length() > 3 ? trimmed.substring(0, 3) : trimmed.substring(0, 1);
+        return prefix + "***";
     }
 
     private static boolean hasText(String value) {

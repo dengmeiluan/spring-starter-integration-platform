@@ -33,6 +33,12 @@ public class RedisInfrastructureCache implements InfrastructureCache {
     }
 
     @Override
+    public boolean putIfAbsent(String key, String value, long ttlSeconds) {
+        Boolean inserted = redisTemplate.opsForValue().setIfAbsent(key, value, ttlSeconds, TimeUnit.SECONDS);
+        return Boolean.TRUE.equals(inserted);
+    }
+
+    @Override
     public String getAndDelete(String key) {
         Object value = redisTemplate.opsForValue().get(key);
         if (value != null) {

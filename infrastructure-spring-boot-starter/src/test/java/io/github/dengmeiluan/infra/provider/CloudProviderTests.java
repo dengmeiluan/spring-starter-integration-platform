@@ -226,7 +226,10 @@ public final class CloudProviderTests {
                             instance(invalidId, "Unsafe ID", "RUNNING", "8.0",
                                     "rds.mysql.s1", attrs("engine", "MYSQL"))));
 
-                    InfrastructureSourceDiscovery result = provider.discoverSources(scope(
+                    InfrastructureAliyunCloudInventoryProvider isolatedProvider =
+                            new InfrastructureAliyunCloudInventoryProvider(
+                                    gateway, properties, Clock.fixed(NOW, ZoneOffset.UTC), null);
+                    InfrastructureSourceDiscovery result = isolatedProvider.discoverSources(scope(
                             "uat", InfrastructureProductType.RDS,
                             "cn-hangzhou", "rds-a"));
 
@@ -432,6 +435,92 @@ public final class CloudProviderTests {
                     result.getErrorCode());
             assertTrue(result.getSources().isEmpty());
             assertFalse(result.toString().contains("raw sdk response"));
+        }
+
+        @Test
+        void multiEnvProdWildcardAccountRoutesInstancesToTrueEnvAndReuses15sCache() {
+            properties.getResourceCatalog().setAliyunSources(Collections.singletonMap(
+                    "aliyun-prod-kafka", registration("prod", InfrastructureProductType.KAFKA)));
+            properties.getResourceCatalog().setProductionObservationEnabled(true);
+            properties.getResourceCatalog().setProductionObservationProducts(
+                    Collections.singletonList("KAFKA"));
+            gateway.instances.put(InfrastructureProductType.KAFKA, Arrays.asList(
+                    instance("alikafka-qa", "qa2-kafka-ali", "RUNNING", "2.2.0", "normal", Collections.emptyMap()),
+                    instance("alikafka-uat", "uat2-kafka-ali", "RUNNING", "2.2.0", "normal", Collections.emptyMap()),
+                    instance("alikafka-prd", "prd-kafka-ali", "RUNNING", "2.2.0", "normal", Collections.emptyMap())));
+
+            java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
+                    new java.util.concurrent.atomic.AtomicReference<>(NOW);
+            Clock mutableClock = new Clock() {
+                @Override
+                public java.time.ZoneId getZone() {
+                    return ZoneOffset.UTC;
+                }
+
+                @Override
+                public Clock withZone(java.time.ZoneId zone) {
+                    return this;
+                }
+
+                @Override
+                public Instant instant() {
+                    return clockRef.get();
+                }
+            };
+            InfrastructureAliyunCloudInventoryProvider cachedProvider =
+                    new InfrastructureAliyunCloudInventoryProvider(gateway, properties, mutableClock, null);
+
+            InfrastructureSourceDiscovery qa = cachedProvider.discoverSources(
+                    scope("qa", InfrastructureProductType.KAFKA, "cn-hangzhou", "aliyun-prod-kafka"));
+            InfrastructureSourceDiscovery uat = cachedProvider.discoverSources(
+                    scope("uat", InfrastructureProductType.KAFKA, "cn-hangzhou", "aliyun-prod-kafka"));
+            InfrastructureSourceDiscovery prod = cachedProvider.discoverSources(
+                    scope("prod", InfrastructureProductType.KAFKA, "cn-hangzhou", "aliyun-prod-kafka"));
+            InfrastructureSourceDiscovery dev = cachedProvider.discoverSources(
+                    scope("dev", InfrastructureProductType.KAFKA, "cn-hangzhou", "aliyun-prod-kafka"));
+
+            assertEquals(1, qa.getSources().size());
+            assertEquals("qa", qa.getSources().get(0).getEnvironment());
+            assertEquals("prod", qa.getSources().get(0).getSafeAttributes().get("cloudAccountEnv"));
+            assertEquals("alikafka-qa", qa.getSources().get(0).getInstanceId());
+
+            assertEquals(1, uat.getSources().size());
+            assertEquals("uat", uat.getSources().get(0).getEnvironment());
+            assertEquals("alikafka-uat", uat.getSources().get(0).getInstanceId());
+
+            assertEquals(1, prod.getSources().size());
+            assertEquals("prod", prod.getSources().get(0).getEnvironment());
+            assertEquals("alikafka-prd", prod.getSources().get(0).getInstanceId());
+
+            // dev 过滤后为空但云 API 返回了实例 -> SUCCESS 而非 SOURCE_DISCOVERY_EMPTY
+            assertEquals(InfrastructureScanStatus.SUCCESS, dev.getStatus());
+            assertTrue(dev.getSources().isEmpty());
+
+            // 连续 4 轮共享 15 秒账号级缓存，仅调 1 次云 listInstances API
+            assertEquals(1, gateway.calls(InfrastructureProductType.KAFKA));
+            assertEquals(Collections.singletonList("prod"), gateway.environments);
+
+            // 15 秒后缓存过期触发新一轮云调用
+            clockRef.set(NOW.plusSeconds(15));
+            cachedProvider.discoverSources(
+                    scope("qa", InfrastructureProductType.KAFKA, "cn-hangzhou", "aliyun-prod-kafka"));
+            assertEquals(2, gateway.calls(InfrastructureProductType.KAFKA));
+        }
+
+        @Test
+        void nonProdAccountNeverPromotesInstanceNamedPrdToProd() {
+            properties.getResourceCatalog().setAliyunSources(Collections.singletonMap(
+                    "uat-rds", registration("uat", InfrastructureProductType.RDS)));
+            gateway.instances.put(InfrastructureProductType.RDS, Collections.singletonList(
+                    instance("rds-1", "prd-looking-in-uat", "RUNNING", "8.0", "rds.mysql.s1",
+                            attrs("engine", "MYSQL"))));
+
+            InfrastructureSourceDiscovery uat = provider.discoverSources(
+                    scope("uat", InfrastructureProductType.RDS, "cn-hangzhou", "uat-rds"));
+            assertEquals(InfrastructureScanStatus.SUCCESS, uat.getStatus());
+            assertEquals(1, uat.getSources().size());
+            assertEquals("uat", uat.getSources().get(0).getEnvironment(),
+                    "Fail-Closed 生产红线：非 prod 凭据域绝不允许因实例名含 prd 而提升为 prod");
         }
 
         private static List<InfrastructureProductType> productTypes(

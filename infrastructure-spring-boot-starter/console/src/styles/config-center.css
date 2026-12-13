@@ -5,6 +5,7 @@
   display: flex;
   flex-direction: column;
   height: max(calc(100vh - var(--infra-shell-budget)), 400px);
+  overflow-x: hidden;
   overflow-y: auto;
   min-width: 0;
 }
@@ -30,113 +31,130 @@
 /* 2026-12-02：读数格三套私有实现（值/标签/词语型基线）收编到 components/ReadoutCell +
    polish.css 的 .infra-readout-* 跨页原语。此处只留读数带里的动作区。 */
 .config-center-readout-actions {
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  /* 2026-11-21 W-F1：行内控件窄视口可换行防溢出（gap 两轴同管，行距仍在 8px 标尺；≤720px 的 width:100% 规则无需随迁——wrap 挂基础规则，宽窄两态同享）。 */
+  gap: 6px;
+  padding: 6px 0 2px;
   flex-wrap: wrap;
 }
 /* 2026-12-02：次级动作组（发布流水/导出/刷新）在换行时整组右对齐，第二行不再贴左留白。 */
-.config-center-secondary-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.config-center-secondary-actions { display:flex; align-items:center; gap:6px; margin-left:auto; }
 
 .config-center-scope-banner {
   margin: 10px 0 0;
 }
 
-.config-center-body {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 16px;
-  padding-top: 12px;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.config-center-tree {
-  position: relative; /* 2026-11-18：右缘拖宽手柄的定位父级 */
+/* 顶部单行横向命名空间分段条（2026-12-08：彻底替代旧 240px 左侧双侧栏嵌套与重复下拉） */
+.config-center-ns-bar {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  border-right: 1px solid var(--qh-fill);
-  padding-right: 12px;
-  /* 2026-12-02：滚动条走主题令牌——Chrome 默认亮条在暗色里是一条刺眼白杠。 */
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 4px 6px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--qh-border) transparent;
 }
-body .infra-console-shell .config-center-tree::-webkit-scrollbar { width: 8px; }
-body .infra-console-shell .config-center-tree::-webkit-scrollbar-thumb { background: var(--qh-border); border-radius: var(--infra-radius-md); }
-body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { background: transparent; }
-
-/* 左树条目：目录导航项，圆角走控件档 lg（徽标才用 md）。
-   扁平语言 v2（2026-11-17）：上一版是 md(4px)——同一个视觉族在壳层左轨用 lg、
-   这里用 md，是越档而非层级。 */
-.config-center-tree-item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+.config-center-ns-tabs {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-  padding: 8px 10px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.config-center-ns-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
   border: 0;
   background: transparent;
-  text-align: left;
+  border-radius: var(--infra-radius-md);
+  color: var(--qh-text-secondary);
+  font: inherit;
+  font-size: var(--infra-font-size-muted);
+  line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
-  color: var(--qh-text);
-  border-radius: var(--infra-radius-lg);
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
-
-.config-center-tree-item:hover {
+.config-center-ns-tab:hover {
   background: var(--qh-row-hover-bg);
+  color: var(--qh-text);
 }
-
-/* 选中态：与左轨 / 来源目录同一条语言——柔底（通道一）+ 2×16px 品牌短竖条
-   （通道二），零投影。扁平语言 v2（2026-11-17）：上一版给 `border-left` 上色，
-   而左缘边框会随 lg 圆角弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，
-   高度不随条目内容变化。 */
-.config-center-tree-item.is-active {
+.config-center-ns-tab.is-active {
   background: var(--qh-primary-bg);
-  box-shadow: none;
+  color: var(--qh-primary);
+  font-weight: 600;
 }
-
-.config-center-tree-item.is-active::before {
+.config-center-ns-tab.is-active::after {
   content: '';
   position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2px;
-  height: 16px;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
   border-radius: var(--infra-radius-sm);
   background: var(--qh-primary);
 }
-
-.config-center-tree-name {
-  font-size: var(--infra-font-size-muted);
+.config-center-ns-tab.is-prod:not(.is-active) .config-center-ns-tab-name {
+  color: var(--qh-warning);
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.config-center-ns-tab-env {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-fill-secondary);
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-tag);
+  line-height: 1.5;
+}
+.config-center-ns-tab.is-prod .config-center-ns-tab-env {
+  background: var(--qh-warning-bg);
+  color: var(--qh-warning);
+}
+.config-center-ns-tab-count {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.config-center-ns-tab.is-active .config-center-ns-tab-count {
+  color: var(--qh-primary);
+}
+.config-center-ns-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--qh-border-secondary);
+}
+.config-center-ns-status {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
   white-space: nowrap;
 }
 
-.config-center-tree-meta {
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.config-center-groups {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.config-center-groups-title {
-  font-size: var(--infra-font-size-tag);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 4px 10px;
+/* 2026-12-08：主区单列 100% 全宽铺满（彻底移除旧 240px 左侧双侧栏嵌套）。 */
+.config-center-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .config-center-list {
@@ -176,33 +194,6 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
   color: var(--qh-text);
 }
 .config-center-row .ant-space { overflow: hidden; white-space: nowrap; }
-/* 2026-12-01 收编引擎：行内容自己带 8px/10px 内衬（.config-center-row），
-   单元格只做容器——不再叠一层 td padding，否则右缘与表头错位、行高虚胖。 */
-[data-console-table="config|list"] .ant-table-tbody > tr > td { padding: 0; }
-[data-console-table="config|list"] .ant-table-tbody > tr > td > .ant-dropdown-trigger { display: block; }
-/* 组头行：colSpan 独占整行，同样零内衬（组头自带 padding）。 */
-[data-console-table="config|list"] tr.config-center-group-row > td { padding: 0; }
-/* 2026-12-01 收编引擎后表头/行动作高度归标（跨页表格一致性门禁）：
-   表头 40±1（排序按钮是单元格内 inline-flex，行高会把它撑到 42）；
-   行内动作 ≤30（对比钮是轻钮，不是主控件）。 */
-/* 特异性要与 polish.css 的 `.ant-table-wrapper .ant-table .ant-table-thead > tr > th`
-   （三类 + 结构，8px×2 padding）对齐或更高，否则被压回 42px。 */
-.console-table[data-console-table="config|list"] .ant-table-thead > tr > th {
-  height: 40px;
-  padding-top: 0;
-  padding-bottom: 0;
-  line-height: 24px;
-}
-.console-table[data-console-table="config|list"] .ant-table-thead > tr > th button {
-  height: 24px;
-  padding: 0;
-  line-height: 24px;
-}
-.console-table[data-console-table="config|list"] .config-center-row-diff {
-  height: 28px;
-  padding: 0;
-  line-height: 1;
-}
 /* 2026-11-24 用户实报「类列表格式不对齐 / 状态按钮位置漂移」：格式轨此前用
    Space justifySelf:end + 可变宽度子项（size 出现与否），整组右对齐导致每行
    胶囊起始 x 漂移（实测 1060/1118/1067 三值）。改为固定子轨左对齐：
@@ -219,17 +210,18 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
   /* 2026-12-02：短枚举标识（PROPERTIES 实测 94px）在窄容器下被首轨 minmax(0,104px)
      压到 68px → 硬裁成「PROPE…」。首轨改 max-content 优先取胶囊内容宽（标识不可裁），
      public 签与字符数让位；.infra-code-chip 单独豁免省略号，保证整串读出。 */
-  grid-template-columns: max-content minmax(0, 56px) minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 64px) minmax(0, 1fr);
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding-left: 8px;
+  padding-left: 4px;
 }
 .config-center-row-format > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 胶囊按内容宽（grid 项默认 stretch 会把 YML 也撑成 96px 大长条）。
-   2026-12-02：胶囊是固定短枚举，不参与省略（靠格式列 minWidthOf=192 保证首轨容得下
-   PROPERTIES 94px），此处放开省略号但不逸出格子。 */
-.config-center-row-format > .infra-code-chip { justify-self: start; width: max-content; max-width: 100%; overflow: hidden; text-overflow: clip; }
+   2026-12-02：胶囊是固定短枚举，不参与省略（靠格式列 minWidthOf=144 保证首轨容得下
+   PROPERTIES 74px），此处放开省略号但不逸出格子。 */
+.config-center-row-format > .infra-code-chip { justify-self: start; width: max-content; max-width: 100%; font-size: var(--infra-font-size-tag); padding: 1px 4px; overflow: hidden; text-overflow: clip; }
+.config-center-row-format .infra-semantic-tag.ant-tag { padding-inline: 6px; }
 /* 2026-11-19 刀4 核实注明（AI 视觉审记「public 徽标两形态并存」的结论）：同屏的
    「绿徽标」与「灰徽标」不是同一语义的两种渲染，而是 publicGroup 布尔**正反两态**——
    true → SemanticTag neutral「public」（灰）、false → SemanticTag info「非 public」
@@ -240,7 +232,8 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
    的一行改动，留给后批（本刀不动 ConfigCenterPage.tsx）。 */
 /* ── 右侧主区包裹层/列头/分组命中 chips（2026-11-19 实拍修复，紧凑写法守样式预算） ── */
 /* 包裹层：列头与 chips 在滚动容器外（滚列表时表头钉住）；min-height:0 供列表收缩滚动 */
-.config-center-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.config-center-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.config-center-table-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
 .config-center-main .config-center-list { flex: 1 1 auto; min-height: 0; }
 /* 列头轨道与行同参（1fr/160px/176px + 尾列 84px 对齐常显对比钮），右缘 padding 与行容器一致。
    sticky + 不透明底（兵蚁审查修正）：在滚动容器内钉顶，且与行同宽同偏移——
@@ -317,15 +310,6 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
 }
 
 @media (max-width: 1024px) {
-  /* 2026-12-02：主列表列头已由统一引擎渲染（旧 .config-center-list-head 退役）。
-     ≤1024 行结构不再是四轨网格，列头失去对应关系——整行隐藏（沿旧判例）。 */
-  [data-console-table="config|list"] .ant-table-thead {
-    display: none;
-  }
-
-  .config-center-body {
-    grid-template-columns: 180px minmax(0, 1fr);
-  }
 
   .config-center-row {
     /* 2026-11-23 v3.2：≤1024 原「1fr + auto」两轨装三件（dataId / 格式簇 / 最近变更），
@@ -401,24 +385,7 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
     width: 100%;
   }
 
-  .config-center-tree {
-    /* 2026-11-23 v3.2：≤720 树不再是「首屏内容」——它与主列表上下堆叠会把列表推到
-       600px 以下（390 实测树 480px + 主列表 9000px，首屏只剩目录）。顶部
-       命名空间/分组/排序三选择器已承担同一过滤面，树整体退场，列表全宽。 */
-    display: none;
-  }
-
-  .cc-rail-handle {
-    display: none;
-  }
-
-  .config-center-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* 组头在 390 内只剩 336：折叠钮需要给「DEFAULT_GROUP + 5 条」留 240+，
-     两个降组入口让位——保留「整组对比…」，环境矩阵在窄档收起（矩阵需要宽表，
-     手机上本来就读不全）；组头保持一行。 */
+  /* 组头在 390 内保持单行：折叠钮收缩，窄档保留「整组对比」，环境矩阵收起。 */
   .config-center-group-head {
     /* 尾轨 84→76：组头一行容得下「DEFAULT_GROUP + 5 条 + 整组对比」。 */
     --cc-col-w-4: 76px;
@@ -471,7 +438,10 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
    row-diff 的 18.2px 差是主控件 vs 行内轻钮的层级语言，保留不动（豁免记档）。 */
 /* 2026-12-01：组头两个降组入口此前共用行内那条 100px 尾轨 → 「整组对比…」「环境矩阵…」
    都被裁成省略号（截图实报）。组头语境改为各自吃内容宽，不再受行轨约束。 */
-.config-center-group-head .config-center-row-diff { align-self: stretch; padding: 8px var(--infra-space-2); flex: 0 0 auto; width: auto; white-space: nowrap; }
+/* 2026-12-08：组头容器与「整组对比 / 环境矩阵」双钮 100% 完整展示、零省略截断。 */
+.config-center-group-head { width: 100%; min-width: 0; box-sizing: border-box; }
+.config-center-group-head-toggle { min-width: 0; overflow: hidden; }
+.config-center-group-head .config-center-row-diff { align-self: stretch; padding: 8px var(--infra-space-2); flex: 0 0 auto; width: auto; white-space: nowrap; overflow: visible; text-overflow: clip; }
 
 /* 并排对比：左右各自一列行号 + 内容 */
 .config-center-diff {
@@ -487,13 +457,28 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
    唯一分组线，也是全页最后一条横向发丝线。 */
 .config-center-diff-head {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, var(--cc-diff-left)) minmax(0, var(--cc-diff-right));
+  align-items: center;
   gap: 8px;
   padding: 8px 10px;
   background: var(--qh-muted-bg);
   border-bottom: 1px solid var(--qh-border-secondary);
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-secondary);
+}
+
+.config-center-diff-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-center-diff-head-right {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .config-center-diff-body {
@@ -611,15 +596,11 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
 .config-center-content .cc-val.is-masked{opacity:.55}
 .config-center-content.is-wrapped .cc-line{white-space:pre-wrap;word-break:break-word}
 
-/* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px）。
-   2026-11-19：手柄常态给一根 2px 中线——实拍反馈"左右两栏缺乏分隔、边界模糊"，
-   6px 空白手柄不悬停时不可见，分栏关系全靠猜；中线即分隔线也是拖拽暗示。 */
-.cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
-/* 2026-11-19：键盘调宽可达（tabIndex 后必须有可见焦点，照仓内 focus-visible 先例）。2026-11-21 K12：列宽柄 .cc-col-handle 复用本族反馈件（分组共享，mcp 两柄同判例），几何独占下方一行，relative 锚走 JSX 内联。 */
-.cc-rail-handle:focus-visible,.cc-col-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
-.cc-rail-handle::before,.cc-col-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border-secondary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
-.cc-rail-handle:hover,.cc-col-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
-.cc-rail-handle:hover::before,.cc-col-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+/* 2026-12-08：旧左栏拖拽柄 .cc-rail-handle 已随双侧栏退役；仅保留 .cc-col-handle 列宽反馈件。 */
+.cc-col-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
+.cc-col-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border-secondary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-col-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-col-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
 .cc-col-handle{position:absolute;top:0;right:-7px;bottom:0;width:14px;cursor:col-resize;z-index:1}
 
 /* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer）。
@@ -702,17 +683,4 @@ body .infra-console-shell .config-center-tree::-webkit-scrollbar-track { backgro
 }
 .config-content-drawer .ant-drawer-extra > .ant-space {
   width: 100%;
-}
-/* 2026-12-01 收编引擎：组头两枚操作钮（整组对比/环境矩阵）是行内轻钮，
-   高度归标 ≤28（跨页表格一致性门禁：行内动作 ≤30）。 */
-.console-table[data-console-table="config|list"] .config-center-group-head-toggle {
-  height: 28px;
-  padding: 0 4px;
-  line-height: 28px;
-}
-.console-table[data-console-table="config|list"] .config-center-group-head .config-center-row-diff {
-  align-self: center;
-  height: 28px;
-  padding: 0 var(--infra-space-2);
-  line-height: 28px;
 }

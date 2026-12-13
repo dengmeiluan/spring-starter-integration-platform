@@ -28,9 +28,10 @@ test('beginDragResize：方向/取整/上下限/光标/禁选与退出复位', (
 });
 
 test('三页不再手写 mousemove 循环，全部走 beginDragResize', () => {
-  // 2026-12-02：分栏宽度机关再收敛——三页分栏全部改走 usePanelSplitWidth（单一实现），
+  // 2026-12-02：分栏宽度机关再收敛——保留分栏的页面全部改走 usePanelSplitWidth（单一实现），
   // 页面不再直接 import beginDragResize（机制只在共享钩子里）。
-  for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
+  // 2026-12-08：ConfigCenterPage 已彻底移除左侧双侧栏，不再使用分栏宽度钩子。
+  for (const file of ['pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
     assert.match(read(file), /usePanelSplitWidth\(\{/, `${file}：分栏宽度未走共享钩子`);
   }
   for (const file of ['pages/ConfigCenterPage.tsx', 'pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
@@ -44,18 +45,20 @@ test('三页不再手写 mousemove 循环，全部走 beginDragResize', () => {
 });
 
 test('分栏站点传方向与边界（左右分栏方向相反）', () => {
-  // 2026-12-02：六个分栏点共用一个钩子（usePanelSplitWidth）——方向/边界/光标
-  // 经钩子入参进入唯一的 beginDragResize 调用。
+  // 2026-12-08：MCP 接入页拆除 02 工具/资源左右分栏后保留三处分栏：
+  // 04 检查器与 01 体检在右栏（direction: -1），03 客户端目录在左栏（direction: 1）。
   const mcp = read('pages/McpAccessPage.tsx');
-  for (const fn of ['startRailResize', 'startInspectorResize', 'startToolsResize', 'startOverviewSplitResize', 'startClientsSplitResize', 'startSurfaceSplitResize']) {
+  for (const [fn, dir] of [
+    ['startInspectorResize', 'direction: -1,'],
+    ['startOverviewSplitResize', 'direction: -1,'],
+    ['startClientsSplitResize', 'direction: 1,'],
+  ] as const) {
     const at = mcp.indexOf(`startResize: ${fn}`);
     assert.ok(at > 0, `缺 ${fn} 的钩子接线`);
     const slice = mcp.slice(at, at + 400);
     assert.match(slice, /minWidth: [A-Z_]+,/, `${fn} 缺下限`);
     assert.match(slice, /maxWidth: [A-Z_]+,/, `${fn} 缺上限`);
-    if (fn !== 'startRailResize') {
-      assert.match(slice, /direction: -1,/, `${fn} 方向应为向右收窄（-1）`);
-    }
+    assert.match(slice, new RegExp(dir), `${fn} 方向应为 ${dir}`);
   }
   const hook = read('features/usePanelSplitWidth.ts');
   assert.match(hook, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');

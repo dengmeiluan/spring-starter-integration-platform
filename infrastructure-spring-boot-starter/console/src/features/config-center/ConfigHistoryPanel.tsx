@@ -8,11 +8,9 @@ import {
   type ConfigHistoryEntry,
 } from '../../api/configCenter';
 import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
-import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import { EmptyState } from '../../components/EmptyState';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 import { SectionHint } from '../../components/SectionHint';
-import { rowInteractionProps } from '../table-align/rowInteraction';
 
 /*
  * 抽屉内嵌的配置历史面板（2026-11-20 W19）。
@@ -58,6 +56,7 @@ export default function ConfigHistoryPanel({
   onPick,
   onRollback,
   canRollback,
+  masked,
   onDiffPair,
 }: {
   namespaceId: string;
@@ -75,6 +74,8 @@ export default function ConfigHistoryPanel({
   onRollback?: (entry: ConfigHistoryEntry) => void;
   /** 回滚权限门（infra:config:write，页面层判定）；false 不渲染回滚钮。 */
   canRollback?: boolean;
+  /** 服务端返回 masked=true 时锁定只读（默认保护生产配置；宿主显式开启 maskAllSecrets=true 时同样生效）。 */
+  masked?: boolean;
   /**
    * 双选对比（2026-11-22 波14 W-F10）：凑齐 A/B 对时上抛（抽屉调 /diff-history）；
    * 不足一对时上抛 null（抽屉清空结果）。不传则整组对比交互不渲染（单选语义零变化）。
@@ -83,11 +84,16 @@ export default function ConfigHistoryPanel({
 }): React.JSX.Element {
   const [entries, setEntries] = React.useState<ConfigHistoryEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [loadingMore, setLoadingMore] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [unavailable, setUnavailable] = React.useState(false);
-  const [page, setPage] = React.useState(0);
+  /** 1-based UI 页码（后端 /history 契约为 0-based，调用时转 page - 1）。 */
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(HISTORY_PAGE_SIZE);
   const [totalPages, setTotalPages] = React.useState(1);
+  /** 防串台 epoch：快速翻页/换坐标作废慢回包。 */
+  const epochRef = React.useRef(0);
+  /** 跨页版本对比标签缓存（A 选在第 1 页、B 选在第 2 页时仍可展示 A 的时间戳）。 */
+  const labelByNidRef = React.useRef<Map<string, string>>(new Map());
   /*
    * 双选对比态（2026-11-22 波14 W-F10）：值为 nid 或 CURRENT_NID 哨兵。
    * 面板自有会话态——关抽屉随 destroyOnHidden 卸载重置，不落盘。
@@ -95,31 +101,39 @@ export default function ConfigHistoryPanel({
   const [diffPickA, setDiffPickA] = React.useState<string | null>(null);
   const [diffPickB, setDiffPickB] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async (pageNum: number, append: boolean) => {
-    if (append) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
-      setFailed(false);
-      setUnavailable(false);
-    }
+  const load = React.useCallback(async (targetPage: number, targetPageSize: number) => {
+    const epoch = epochRef.current + 1;
+    epochRef.current = epoch;
+    setLoading(true);
+    setFailed(false);
+    setUnavailable(false);
     try {
       const result = await listConfigHistory({
         namespaceId,
         group,
         dataId,
-        pageNum,
-        pageSize: HISTORY_PAGE_SIZE,
+        pageNum: Math.max(0, targetPage - 1),
+        pageSize: targetPageSize,
       });
+      if (epochRef.current !== epoch) {
+        return;
+      }
       if (!result.available) {
         // 200 但服务端声明不支持：与 409 同一条降级路径（防御位，见 api 注释）
         setUnavailable(true);
         return;
       }
-      setTotalPages(result.totalPages);
-      setPage(pageNum);
-      setEntries((prev) => (append ? [...prev, ...result.records] : result.records));
+      for (const entry of result.records) {
+        labelByNidRef.current.set(entry.nid, formatHistoryTimestamp(entry.lastModifiedAt));
+      }
+      setTotalPages(Math.max(1, result.totalPages));
+      setPage(targetPage);
+      setPageSize(targetPageSize);
+      setEntries(result.records);
     } catch (error) {
+      if (epochRef.current !== epoch) {
+        return;
+      }
       if (isHistoryNotAvailable(error)) {
         setUnavailable(true);
         return;
@@ -127,18 +141,20 @@ export default function ConfigHistoryPanel({
       // 其它失败（超时/5xx）按 failed 态呈现 + 重试，与原文抽屉同范式
       setFailed(true);
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (epochRef.current === epoch) {
+        setLoading(false);
+      }
     }
   }, [namespaceId, group, dataId]);
 
   React.useEffect(() => {
-    void load(0, false);
+    labelByNidRef.current.clear();
+    void load(1, HISTORY_PAGE_SIZE);
   }, [load]);
 
   const retry = () => {
     setFailed(false);
-    void load(0, false);
+    void load(page, pageSize);
   };
 
   /* ── 双选对比（2026-11-22 波14 W-F10 S3 P0）────────────────────────── */
@@ -147,6 +163,10 @@ export default function ConfigHistoryPanel({
   const diffPickLabel = React.useCallback((nid: string): string => {
     if (nid === CURRENT_NID) {
       return '当前版';
+    }
+    const cached = labelByNidRef.current.get(nid);
+    if (cached) {
+      return cached;
     }
     const entry = entries.find((candidate) => candidate.nid === nid);
     return entry ? formatHistoryTimestamp(entry.lastModifiedAt) : `nid ${nid}`;
@@ -224,7 +244,7 @@ export default function ConfigHistoryPanel({
     );
   };
 
-  if (loading) {
+  if (loading && !entries.length) {
     return <PanelSkeleton rows={6} />;
   }
   if (unavailable) {
@@ -237,7 +257,7 @@ export default function ConfigHistoryPanel({
       />
     );
   }
-  if (failed) {
+  if (failed && !entries.length) {
     return (
       <LoadFailureAlert
         title="历史列表未加载"
@@ -257,14 +277,15 @@ export default function ConfigHistoryPanel({
       />
     );
   }
-  const hasMore = page < totalPages - 1;
+  const total = totalPages <= 1
+    ? entries.length
+    : (page >= totalPages ? (totalPages - 1) * pageSize + entries.length : totalPages * pageSize);
   /*
-   * 2026-12-02 收编引擎：历史列表此前是自绘 flex 行（第二套列表渲染，无列宽/无表内查找）。
-   * 现与主列表/监听者同一张 ConsoleTableSurface：哨兵「当前版」并入行数据，列为
-   * 版本 / 操作人 / md5 / 对比 / 回滚，行点击仍走 onPick（查看该版原文，既有语义）。
+   * 2026-12-07 统一真分页：历史列表切到服务端真实翻页（ConsoleTable manual pagination + ConsolePager），
+   * 替换旧「显示更多」追加模式；哨兵「当前版」在首页置顶呈现。
    */
   const historyRows: Array<{ kind: 'current' } | { kind: 'entry'; entry: ConfigHistoryEntry }> = [];
-  if (onDiffPair && entries.length) {
+  if (onDiffPair && entries.length && page === 1) {
     historyRows.push({ kind: 'current' });
   }
   for (const entry of entries) {
@@ -278,28 +299,49 @@ export default function ConfigHistoryPanel({
           点行=查看该版原文；勾「对比」选两版（可含当前版）在下方出两版差异。
         </SectionHint>
       ) : null}
-      <ConsoleTableSurface<{ kind: 'current' } | { kind: 'entry'; entry: ConfigHistoryEntry }>
+      <ConsoleTable<{ kind: 'current' } | { kind: 'entry'; entry: ConfigHistoryEntry }>
         tableId="config|history"
         density="compact"
+        loading={loading}
+        loadError={failed ? {
+          title: '历史列表未加载',
+          description: '请求失败或数据面超时——这不代表该配置没有历史，请重试。',
+          onRetry: retry,
+        } : null}
         rowKey={(row) => (row.kind === 'current' ? CURRENT_NID : row.entry.nid)}
         storageKey="infra.configCenter.historyColWidths.v1"
-        widthKeyOf={(key) => `config|history|${key}`}
-        defaultWidthOf={(key) => (key === 'version' ? 200 : key === 'actor' ? 200 : key === 'md5' ? 130 : key === 'diff' ? 90 : 110)}
         fitToContainer
         findTextOf={(row) => (row.kind === 'current'
           ? '当前版 current'
           : `${formatHistoryTimestamp(row.entry.lastModifiedAt)} ${historyActorText(row.entry)} ${row.entry.md5}`)}
-        onRow={(row) => (row.kind === 'current'
-          ? { className: 'config-center-data-row' }
-          : {
-            className: 'config-center-data-row',
-            /* 行交互三件套单源（2026-12-02）：点击/Enter/Space 激活 + ↑↓/Home/End 行导航。 */
-            ...rowInteractionProps(() => onPick(row.entry)),
-          })}
+        activeRowKey={activeNid}
+        rowClassName={() => 'config-center-data-row'}
+        onRowActivate={(row) => {
+          if (row.kind === 'entry') {
+            onPick(row.entry);
+          }
+        }}
         data={historyRows}
+        pagination={{
+          manual: true,
+          page,
+          pageSize,
+          total,
+          pageSizeOptions: [10, 20, 50],
+          showSizeChanger: true,
+          visibility: 'always',
+          summary: totalPages <= 1
+            ? `共 ${entries.length.toLocaleString()} 条 · 第 1/1 页 · 每页 ${pageSize} 条`
+            : `第 ${page}/${totalPages} 页 · 每页 ${pageSize} 条（本页 ${entries.length} 条）`,
+          onChange: (nextPage, nextSize) => {
+            const target = nextSize === pageSize ? nextPage : 1;
+            void load(target, nextSize);
+          },
+        }}
         columns={[
           {
             key: 'version',
+            widthKey: 'config|history|version',
             title: '版本',
             width: 200,
             sortKind: 'time',
@@ -331,6 +373,7 @@ export default function ConfigHistoryPanel({
           },
           {
             key: 'actor',
+            widthKey: 'config|history|actor',
             title: '操作人',
             width: 200,
             sortKind: 'text',
@@ -347,6 +390,7 @@ export default function ConfigHistoryPanel({
           },
           {
             key: 'md5',
+            widthKey: 'config|history|md5',
             title: '内容 md5',
             width: 130,
             render: (_value: unknown, row) => (row.kind === 'current'
@@ -355,29 +399,43 @@ export default function ConfigHistoryPanel({
           },
           {
             key: 'diff',
+            widthKey: 'config|history|diff',
             title: '对比',
             width: 90,
+            searchable: false,
             render: (_value: unknown, row) => diffToggleButton(row.kind === 'current' ? CURRENT_NID : row.entry.nid),
           },
           {
             key: 'rollback',
+            widthKey: 'config|history|rollback',
             title: '回滚',
             width: 110,
+            searchable: false,
             render: (_value: unknown, row) => {
               if (row.kind === 'current' || !onRollback || !canRollback) return null;
+              const lockedByMask = masked === true;
               return (
                 <button
                   type="button"
-                  onClick={(event) => { event.stopPropagation(); onRollback(row.entry); }}
-                  title={`以 ${formatHistoryTimestamp(row.entry.lastModifiedAt)} 的版本内容为草稿打开编辑器，走对比预览+校验门后受控发布`}
+                  disabled={lockedByMask}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (!lockedByMask) {
+                      onRollback(row.entry);
+                    }
+                  }}
+                  title={lockedByMask
+                    ? '含已脱敏密钥 · 控制台锁定只读（防 ****** 覆盖或误删真实凭据）'
+                    : `以 ${formatHistoryTimestamp(row.entry.lastModifiedAt)} 的版本内容为草稿打开编辑器，走对比预览+校验门后受控发布`}
                   style={{
                     padding: '2px 8px',
                     background: 'transparent',
                     border: '1px solid var(--qh-border-secondary)',
                     borderRadius: 'var(--infra-radius-md)',
-                    cursor: 'pointer',
+                    cursor: lockedByMask ? 'not-allowed' : 'pointer',
+                    opacity: lockedByMask ? 0.45 : 1,
                     fontSize: 12,
-                    color: 'var(--qh-primary)',
+                    color: lockedByMask ? 'var(--qh-text-tertiary)' : 'var(--qh-primary)',
                     whiteSpace: 'nowrap',
                   }}
                 >
@@ -388,14 +446,6 @@ export default function ConfigHistoryPanel({
           },
         ]}
       />
-      {hasMore ? (
-        <ShowMoreRow
-          ariaLabel="加载更多历史版本"
-          busy={loadingMore}
-          onClick={() => void load(page + 1, true)}
-          label={`显示更多（第 ${page + 1}/${totalPages} 页）`}
-        />
-      ) : null}
     </div>
   );
 }

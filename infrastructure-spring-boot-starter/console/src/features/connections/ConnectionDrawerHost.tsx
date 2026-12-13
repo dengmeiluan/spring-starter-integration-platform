@@ -55,6 +55,8 @@ export interface ConnectionDrawerHostProps {
     openConnectionInResourceLocator: (record: InfrastructureConnectionVO) => void;
     /** Redis 探活：DetailDrawer 以 openRedisKeyProbe(selected) 调用。 */
     openRedisKeyProbe: (record: InfrastructureConnectionVO) => void;
+    /** 可写隔离连接一键直达安全审计（guardTriggered=WRITABLE_SECRET_UI_FORBIDDEN）。 */
+    onOpenWritableSecretAudit?: () => void;
     preflight: InfrastructureExportPreflightVO | null;
     safeEndpointSummary: (value: string | null) => string;
     selected: InfrastructureConnectionVO | null;
@@ -149,6 +151,7 @@ export function ConnectionDrawerHost(props: ConnectionDrawerHostProps): ReactNod
         messageApi={detail.messageApi}
         openConnectionInResourceLocator={detail.openConnectionInResourceLocator}
         openRedisKeyProbe={detail.openRedisKeyProbe}
+        onOpenWritableSecretAudit={detail.onOpenWritableSecretAudit}
         preflight={detail.preflight}
         safeEndpointSummary={detail.safeEndpointSummary}
         selected={detail.selected}

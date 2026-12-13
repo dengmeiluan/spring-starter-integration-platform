@@ -44,7 +44,7 @@ if (!BASE || !TOKEN) {
 const ROUTES = [
   ['connections', () => document.querySelectorAll('tbody tr.ant-table-row').length > 0],
   ['resource-locator', () => document.querySelectorAll('tbody tr.ant-table-row').length > 0],
-  ['platform-links', () => document.querySelectorAll('.platform-link-card, tbody tr.ant-table-row').length > 0],
+  ['platform-links', () => document.querySelectorAll('.platform-link-row, tbody tr.ant-table-row').length > 0],
   ['sources', () => document.querySelectorAll('.sources-row').length > 0],
   ['config-center', () => document.querySelectorAll('.config-center-row').length > 0],
   // MCP 没有表格：真实内容件是「工具组/客户端」计数已就位（0 组 = 未加载完，不算就绪）。
@@ -124,7 +124,7 @@ try {
   const DENSITY = [
     ['connections', 'tbody tr.ant-table-row'],
     ['resource-locator', 'tbody tr.ant-table-row'],
-    ['platform-links', '.platform-link-card'],
+    ['platform-links', '.platform-link-row'],
     ['sources', '.sources-row'],
     ['config-center', '.config-center-row'],
     ['mcp', '.mcp-rail-item'],
@@ -451,40 +451,37 @@ try {
     const state = () => page.evaluate(() => {
       const row = document.querySelector('tbody tr.ant-table-row');
       const chip = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
-      const strip = document.querySelector('.infra-reconcile-strip');
+      const drawerBar = document.querySelector('.infra-reconcile-drawer-bar');
       return {
         tableTop: row ? Math.round(row.getBoundingClientRect().top) : null,
         hasToggle: Boolean(chip),
         ariaExpanded: chip ? chip.getAttribute('aria-expanded') : null,
-        stripH: strip ? Math.round(strip.getBoundingClientRect().height) : 0,
+        drawerH: drawerBar ? Math.round(drawerBar.getBoundingClientRect().height) : 0,
       };
     });
     if (!ready) {
-      record('资源页「扫描对账」明细收起', false, '资源行或目录观测未渲染');
+      record('资源页「扫描对账」明细抽屉', false, '资源行或目录观测未渲染');
     } else {
       const s0 = await state();
       if (!s0.hasToggle) {
-        console.log('  SKIP  资源页「扫描对账」明细收起 — 当前无不一致来源（chip 非按钮态），数据不满足');
+        console.log('  SKIP  资源页「扫描对账」明细抽屉 — 当前无来源对账入口，数据不满足');
       } else {
-        record('对账明细默认收起', s0.ariaExpanded === 'false' && s0.stripH === 0,
-          `aria=${s0.ariaExpanded} strip=${s0.stripH}px top=${s0.tableTop}`);
+        record('对账明细抽屉默认关闭', s0.ariaExpanded === 'false' && s0.drawerH === 0,
+          `aria=${s0.ariaExpanded} drawer=${s0.drawerH}px top=${s0.tableTop}`);
         await page.evaluate(() => {
           const c = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
           if (c) c.click();
         });
         await page.waitForTimeout(300);
         const s1 = await state();
-        record('对账明细可展开（48px 带）', s1.ariaExpanded === 'true' && s1.stripH >= 20,
-          `aria=${s1.ariaExpanded} strip=${s1.stripH}px top=${s1.tableTop}`);
-        await page.evaluate(() => {
-          const c = [...document.querySelectorAll('[role="button"]')].find((el) => /扫描对账/.test(el.textContent || ''));
-          if (c) c.click();
-        });
+        record('对账明细抽屉可展开（横向表+归因分段）', s1.ariaExpanded === 'true' && s1.drawerH >= 20,
+          `aria=${s1.ariaExpanded} drawer=${s1.drawerH}px top=${s1.tableTop}`);
+        await page.keyboard.press('Escape');
         await page.waitForTimeout(200);
         const s2 = await state();
-        record('对账明细再收起回到紧凑首屏', s2.ariaExpanded === 'false' && s2.stripH === 0
+        record('对账明细抽屉关闭回到紧凑首屏', s2.ariaExpanded === 'false' && s2.drawerH === 0
           && s0.tableTop != null && s2.tableTop === s0.tableTop,
-          `aria=${s2.ariaExpanded} strip=${s2.stripH}px top=${s2.tableTop}`);
+          `aria=${s2.ariaExpanded} drawer=${s2.drawerH}px top=${s2.tableTop}`);
       }
     }
   }

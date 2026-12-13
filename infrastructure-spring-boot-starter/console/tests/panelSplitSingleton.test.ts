@@ -15,8 +15,9 @@ const read = (file: string) => stripComments(
   readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-test('两页都用 usePanelSplitWidth，且不再本地写宽度机关', () => {
-  for (const file of ['pages/McpAccessPage.tsx', 'pages/ConfigCenterPage.tsx', 'pages/SourcesPage.tsx']) {
+test('保留分栏的页面统一用 usePanelSplitWidth，且全仓不再本地写宽度机关', () => {
+  // 2026-12-08：ConfigCenterPage 彻底移除旧 240px 左侧双侧栏，不再使用分栏宽度钩子。
+  for (const file of ['pages/McpAccessPage.tsx', 'pages/SourcesPage.tsx']) {
     const source = read(file);
     assert.match(source, /import \{ usePanelSplitWidth \} from '\.\.\/features\/usePanelSplitWidth'/, `${file}：未 import 共享钩子`);
     assert.doesNotMatch(source, /const \[railWidth, setRailWidth\] = useState/, `${file}：还本地持有 railWidth state`);
@@ -25,9 +26,11 @@ test('两页都用 usePanelSplitWidth，且不再本地写宽度机关', () => {
     assert.doesNotMatch(source, /beginDragResize\(event, \{/, `${file}：还直接调 beginDragResize`);
     assert.doesNotMatch(source, /localStorage\.setItem\('infra\.(mcp|config)\.\w+Width\.v1'/, `${file}：还本地写宽度持久化`);
   }
+  const configCenter = read('pages/ConfigCenterPage.tsx');
+  assert.doesNotMatch(configCenter, /usePanelSplitWidth|railWidth|startRailResize|beginDragResize/, 'ConfigCenterPage 已改为单列全宽，不得再残留左栏分栏宽度逻辑');
   const mcp = read('pages/McpAccessPage.tsx');
   const calls = mcp.match(/usePanelSplitWidth\(\{/g) ?? [];
-  assert.equal(calls.length, 6, `接入治理页应有 6 处钩子调用，实际 ${calls.length}`);
+  assert.equal(calls.length, 3, `接入治理页应有 3 处钩子调用（01 总览 / 03 客户端左栏 / 04 密钥检查器），实际 ${calls.length}`);
 });
 
 test('钩子本体：钳制读回 + 持久化 + 拖拽 + 键盘四段齐全', () => {
@@ -39,5 +42,5 @@ test('钩子本体：钳制读回 + 持久化 + 拖拽 + 键盘四段齐全', ()
   assert.match(hook, /handleResizeKeydown\(event, \{/, '缺键盘调宽');
   assert.match(hook, /defaultWidth,/, '键盘缺 Home 复位');
   assert.match(hook, /leftDelta,/, '键盘缺方向传递');
-  assert.match(hook, /}, \[storageKey, width\]\);/, '持久化 effect 依赖不全');
+  assert.match(hook, /onCommit: \(finalWidth\) => persistWidth\(finalWidth\)/, '拖拽松手提交必须持久化（拖拽期不频繁写 localStorage）');
 });

@@ -14,14 +14,22 @@ import { useEffect, useRef, useState } from 'react';
  * @param reserve 视口底预留像素（分页条 + 留白）。默认 96。
  * @param minHeight 表体最小高，避免极小窗口把表压没。默认 220。
  */
+const estimateInitialHeight = (minHeight: number, reserve: number, estimatedTop: number): number => {
+  if (typeof window === 'undefined' || !Number.isFinite(window.innerHeight) || window.innerHeight <= 0) {
+    return minHeight;
+  }
+  return Math.max(minHeight, Math.floor(window.innerHeight - estimatedTop - reserve));
+};
+
 export function useTableViewportHeight(options: {
   enabled: boolean;
   reserve?: number;
   minHeight?: number;
+  estimatedTop?: number;
 }): { panelRef: React.RefObject<HTMLDivElement | null>; scrollY: number } {
-  const { enabled, reserve = 96, minHeight = 220 } = options;
+  const { enabled, reserve = 96, minHeight = 220, estimatedTop = 260 } = options;
   const panelRef = useRef<HTMLDivElement>(null);
-  const [scrollY, setScrollY] = useState(minHeight);
+  const [scrollY, setScrollY] = useState(() => estimateInitialHeight(minHeight, reserve, estimatedTop));
 
   useEffect(() => {
     const panel = panelRef.current;

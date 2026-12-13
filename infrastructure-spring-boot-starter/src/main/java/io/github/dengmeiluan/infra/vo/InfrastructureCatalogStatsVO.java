@@ -102,32 +102,55 @@ public class InfrastructureCatalogStatsVO {
     }
 
     /**
-     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组——扫描计数
+     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 对账读数——扫描计数
      * （scan_state.resource_count）/ 目录活跃计数（catalog 按 source_key 活跃行数）
-     * / 差值（scannedCount - catalogActiveCount，服务层计算）。差值非零即
-     * 「扫描和目录不一致」：正数=扫描见过但目录已清（stale 失活批滞后）；负数=
-     * 目录里有扫描从未上报的行（多源收养/手工写入）。前端差值非零标红。
+     * / 宽限期保留数（active=true 且 consecutive_missing_count&gt;0）/ 差值（scannedCount - catalogActiveCount）。
+     * 服务层基于 scanStatus 与 graceRetainedCount 归因 reconcileStatus 四态：
+     * MATCHED（delta==0）/ PARTIAL_CAPPED（PARTIAL 限流部分扫描保留存量）/
+     * GRACE_RETAINED（SUCCESS 且差值完全由宽限期观察行解释）/ DRIFT（其余真实未解释差异）。
+     * sourceLabel 为人类可读来源名（productType · environment · registrationAlias，无注册行时兜底）。
      * providerType/environment 取源注册表 min()（无注册行=null）。
      */
     public static class SourceReconcile {
+        public static final String STATUS_MATCHED = "MATCHED";
+        public static final String STATUS_PARTIAL_CAPPED = "PARTIAL_CAPPED";
+        public static final String STATUS_GRACE_RETAINED = "GRACE_RETAINED";
+        public static final String STATUS_DRIFT = "DRIFT";
+
         private String sourceKey;
+        private String sourceLabel;
         private String providerType;
         private String environment;
+        private String scanStatus;
+        private String errorCode;
         private long scannedCount;
         private long catalogActiveCount;
+        private long graceRetainedCount;
         private long delta;
+        private String reconcileStatus;
+
         public String getSourceKey() { return sourceKey; }
         public void setSourceKey(String sourceKey) { this.sourceKey = sourceKey; }
+        public String getSourceLabel() { return sourceLabel; }
+        public void setSourceLabel(String sourceLabel) { this.sourceLabel = sourceLabel; }
         public String getProviderType() { return providerType; }
         public void setProviderType(String providerType) { this.providerType = providerType; }
         public String getEnvironment() { return environment; }
         public void setEnvironment(String environment) { this.environment = environment; }
+        public String getScanStatus() { return scanStatus; }
+        public void setScanStatus(String scanStatus) { this.scanStatus = scanStatus; }
+        public String getErrorCode() { return errorCode; }
+        public void setErrorCode(String errorCode) { this.errorCode = errorCode; }
         public long getScannedCount() { return scannedCount; }
         public void setScannedCount(long scannedCount) { this.scannedCount = scannedCount; }
         public long getCatalogActiveCount() { return catalogActiveCount; }
         public void setCatalogActiveCount(long catalogActiveCount) { this.catalogActiveCount = catalogActiveCount; }
+        public long getGraceRetainedCount() { return graceRetainedCount; }
+        public void setGraceRetainedCount(long graceRetainedCount) { this.graceRetainedCount = graceRetainedCount; }
         public long getDelta() { return delta; }
         public void setDelta(long delta) { this.delta = delta; }
+        public String getReconcileStatus() { return reconcileStatus; }
+        public void setReconcileStatus(String reconcileStatus) { this.reconcileStatus = reconcileStatus; }
     }
 
     private long logicalCount;

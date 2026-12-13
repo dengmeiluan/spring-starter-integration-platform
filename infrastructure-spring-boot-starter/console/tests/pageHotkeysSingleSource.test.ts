@@ -81,10 +81,9 @@ test('KeepAlive 快捷键守卫只允许存在于 usePageHotkeys（单一实现�
   );
 });
 
-test('四个消费方统一使用 usePageHotkeys 接线', () => {
+test('消费方统一使用 usePageHotkeys 接线（配置中心经 QuickCommandPalette 共享）', () => {
   const consumers = [
-    'components/PageQuickPalette.tsx',
-    'pages/ConfigCenterPage.tsx',
+    'components/CommandPalette.tsx',
     'pages/ConnectionsPage.tsx',
     'pages/ResourceLocatorPage.tsx',
   ];
@@ -97,6 +96,8 @@ test('四个消费方统一使用 usePageHotkeys 接线', () => {
     );
     assert.match(code, /import \{ usePageHotkeys \} from '\.\.\/hooks\/usePageHotkeys'/, `${rel} 缺少单源 hook 导入`);
   }
+  const configCenter = stripComments(fs.readFileSync(path.join(SRC, 'pages/ConfigCenterPage.tsx'), 'utf8'));
+  assert.match(configCenter, /<QuickCommandPalette\b/, 'ConfigCenterPage 未通过共享 QuickCommandPalette 接入 ⌘K');
 });
 
 test('hook 本体承载组合键判定与隐藏页让出（不是把实现搬走）', () => {

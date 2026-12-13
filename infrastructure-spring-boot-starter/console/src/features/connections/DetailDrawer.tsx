@@ -1,11 +1,11 @@
-import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tooltip, Typography } from 'antd';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { Alert, Button, Collapse, ConfigProvider, Space, Steps, Tooltip, Typography } from 'antd';
 import { EMPTY_VALUE } from '../../utils/emptyValue.ts';
 import { formatDateTime } from '../../utils/datetime.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
-import { DrawerFooter } from '../../components/DrawerFooter';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
+import { ConfirmButton } from '../../components/confirmAction';
 import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
 import { INFRA_TERMS } from '../../pages/infraTerms';
@@ -32,12 +32,17 @@ import {
 // useNavigate 非 React hook（shell/reactRouterShim 的纯工厂，0 参调用返回导航闭包）；
 // 别名去 use* 前缀避开 hooks lint。
 import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
-import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
+import {
+  buildWritableSecretAuditUrl,
+  exportStepsProgress,
+  nowPossibleActions,
+  writableSecretIsolationNotice,
+} from './connectionDrawerView';
 
 const navigateInConsole = navigateConsoleRoute();
-import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
-import { ConsoleTableSurface } from '../../components/table/ConsoleTable';
+import SemanticTag, { EnvTag } from '../../components/SemanticTag';
+import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
+import { ConsoleTable } from '../../components/table/ConsoleTable';
 import { SectionHint } from '../../components/SectionHint';
 
 /**
@@ -65,6 +70,7 @@ export interface DetailDrawerProps {
   messageApi: any;
   openConnectionInResourceLocator: any;
   openRedisKeyProbe: any;
+  onOpenWritableSecretAudit?: () => void;
   preflight: any;
   safeEndpointSummary: any;
   selected: any;
@@ -101,6 +107,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
     messageApi,
     openConnectionInResourceLocator,
     openRedisKeyProbe,
+    onOpenWritableSecretAudit,
     preflight,
     safeEndpointSummary,
     selected,
@@ -119,133 +126,120 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const reportRelatedCount = useCallback((kind: 'resources' | 'configs', count: number | null) => {
     setRelatedCounts((current) => (current[kind] === count ? current : { ...current, [kind]: count }));
   }, []);
-  // 记忆性 #12（2026-09-06）：抽屉宽度拖拽+记忆（undefined=回默认，43 轮起 1080）
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.drawerWidth.v1');
+  const writableIsolation = writableSecretIsolationNotice(selected);
   return (
-        <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
-          className="infrastructure-drawer"
-          width={drawerWidth ?? 'min(1080px, 100vw)'}
-          title={selected ? (
-            <div className="connection-drawer-title">
-              {/* 审计#5：长连接名单行截断后全名无处可看——Tooltip 兜底（资源侧抽屉同位已做） */}
-              <Typography.Text strong ellipsis={{ tooltip: true }}>
-                {connectionPrimaryName(selected)}
-              </Typography.Text>
-              <Space size={4} wrap>
-                {/* 2026-11-19 刀1：产品标签从固定 neutral 改分类档——与表格产品列同一
-                    productFamilyTone 口径，同产品在表格与抽屉恒同色（跨视图身份一致） */}
-                <SemanticTag tone={productFamilyTone(selected.productType)}>{connectionProductLabel(selected.productType)}</SemanticTag>
-                <SemanticTag tone={accessTone(selected.accessMode)}>
-                  {connectionAccessLabel(selected.accessMode)}
+      className="infrastructure-drawer"
+      storageKey="infra.connections.drawerWidth.v1"
+      defaultWidth="min(1080px, 100vw)"
+      footerClassName="infra-connection-drawer-nextstep"
+      title={selected ? (
+        <div className="connection-drawer-title">
+          {/* 审计#5：长连接名单行截断后全名无处可看——Tooltip 兜底（资源侧抽屉同位已做） */}
+          <Typography.Text strong ellipsis={{ tooltip: true }}>
+            {connectionPrimaryName(selected)}
+          </Typography.Text>
+          <Space size={4} wrap>
+            {/* 2026-11-19 刀1：产品标签从固定 neutral 改分类档——与表格产品列同一
+                productFamilyTone 口径，同产品在表格与抽屉恒同色（跨视图身份一致） */}
+            <SemanticTag tone={productFamilyTone(selected.productType)}>{connectionProductLabel(selected.productType)}</SemanticTag>
+            <SemanticTag tone={accessTone(selected.accessMode)}>
+              {connectionAccessLabel(selected.accessMode)}
+            </SemanticTag>
+            {(() => {
+              const proof = permissionProofBadge(
+                selected.permissionProofStatus,
+                selected.verificationReusableUntil,
+                new Date().toISOString(),
+              );
+              if (proof.tone === 'default' && (proof.label === '未验证' || proof.label === '无法验证')) {
+                return null;
+              }
+              return (
+                <SemanticTag tone={proof.tone === 'default' ? 'neutral' : proof.tone as 'success' | 'warning' | 'error' | 'info'} title={proof.tooltip}>{proof.label}</SemanticTag>
+              );
+            })()}
+            <SemanticTag tone={connectivityTone(selected.connectivityStatus)}>
+              {connectionConnectivityLabel(selected.connectivityStatus)}
+            </SemanticTag>
+            {(() => {
+              if (!isProductionEnvironment(selected.environment)) return null;
+              return (
+                <SemanticTag tone="error" title="生产环境：只读观测，禁止任何写入操作">
+                  生产·禁止写入
                 </SemanticTag>
-                {(() => {
-                  const proof = permissionProofBadge(
-                    selected.permissionProofStatus,
-                    selected.verificationReusableUntil,
-                    new Date().toISOString(),
-                  );
-                  if (proof.tone === 'default' && (proof.label === '未验证' || proof.label === '无法验证')) {
-                    return null;
-                  }
-                  return (
-                    <SemanticTag tone={proof.tone === 'default' ? 'neutral' : proof.tone as 'success' | 'warning' | 'error' | 'info'} title={proof.tooltip}>{proof.label}</SemanticTag>
-                  );
-                })()}
-                <SemanticTag tone={connectivityTone(selected.connectivityStatus)}>
-                  {connectionConnectivityLabel(selected.connectivityStatus)}
-                </SemanticTag>
-                {(() => {
-                  if (!isProductionEnvironment(selected.environment)) return null;
-                  return (
-                    <SemanticTag tone="error" title="生产环境：只读观测，禁止任何写入操作">
-                      生产·禁止写入
-                    </SemanticTag>
-                  );
-                })()}
-              </Space>
-            </div>
-          ) : null}
-          open={drawerOpen}
-          destroyOnHidden
-          onClose={closeDetails}
-          footer={selected ? (
-            <DrawerFooter className="infra-connection-drawer-nextstep">
-              <Tooltip title={drawerVerifyBlockedReason} trigger={['hover', 'focus']}>
-                <span
-                  className="connection-quick-action-guard"
-                  tabIndex={drawerVerifyBlockedReason ? 0 : -1}
-                  aria-label={drawerVerifyBlockedReason
-                    ? `只读验证不可用：${drawerVerifyBlockedReason}`
-                    : undefined}
-                >
-                  <Button
-                    icon={<SafetyCertificateOutlined />}
-                    loading={jobStarting === 'VERIFY'}
-                    disabled={Boolean(drawerVerifyBlockedReason)}
-                    onClick={() => verifyOne(selected)}
-                  >
-                    {INFRA_TERMS.verifyReadonly}
-                  </Button>
-                </span>
-              </Tooltip>
+              );
+            })()}
+          </Space>
+        </div>
+      ) : null}
+      open={drawerOpen}
+      destroyOnHidden
+      onClose={closeDetails}
+      footer={selected ? (
+        <>
+          <Tooltip title={drawerVerifyBlockedReason} trigger={['hover', 'focus']}>
+            <span
+              className="connection-quick-action-guard"
+              tabIndex={drawerVerifyBlockedReason ? 0 : -1}
+              aria-label={drawerVerifyBlockedReason
+                ? `只读验证不可用：${drawerVerifyBlockedReason}`
+                : undefined}
+            >
               <Button
-                icon={<SearchOutlined />}
-                onClick={() => openConnectionInResourceLocator(selected)}
+                icon={<SafetyCertificateOutlined />}
+                loading={jobStarting === 'VERIFY'}
+                disabled={Boolean(drawerVerifyBlockedReason)}
+                onClick={() => verifyOne(selected)}
               >
-                {connectionResourceCountLabel(selected.resourceCount) ?? '查看资源'}
+                {INFRA_TERMS.verifyReadonly}
               </Button>
-              {/* W3 连接→配置文件：坐标齐全才渲染（缺 namespaceId/group/dataId 不给假出口），
-                  与行菜单「查看配置文件」同一助手/同一 URL 形态。2026-11-22 波14 W-A5：
-                  from 补齐——行菜单版早已带 CONNECTION_TO_CONFIG_FROM，同页两入口一有一无，
-                  统一带 from（常量复用，配置页返回条两入口同闭）。 */}
-              {connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM) ? (
-                <Button
-                  icon={<FileTextOutlined />}
-                  title="在服务配置中打开该连接的配置原文"
-                  onClick={() => {
-                    const target = connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM);
-                    if (target) {
-                      navigateInConsole(target);
-                    }
-                  }}
-                >
-                  查看配置文件
-                </Button>
-              ) : null}
-              {selectionCount > 0 ? (
-                <Popconfirm
-                  title="替换导出范围"
-                  description={`当前已选 ${selectionCount} 条连接，导出此项会清空已有选择并仅保留当前连接。确定替换？`}
-                  onConfirm={() => exportOne(selected)}
-                  okText="替换"
-                  cancelText="取消"
-                >
-                  <Button type="primary" icon={<DownloadOutlined />}>导出此项</Button>
-                </Popconfirm>
-              ) : (
-                <Button
-                  // 审计落选备注对齐：资源/导出/手动复制抽屉 footer 均有 primary，
-                  // 本抽屉四动作曾全 default 无主次——导出此项（详情→产出）即主动作
-                  type="primary"
-                  icon={<DownloadOutlined />}
-                  onClick={() => exportOne(selected)}
-                >
-                  导出此项
-                </Button>
-              )}
-              {isRedisFamily(selected.productType) && !isProductionEnvironment(selected.environment) ? (
-                <PermissionButton
-                  permission="infra:connection:config"
-                  onClick={() => openRedisKeyProbe(selected)}
-                >
-                  Key 探活
-                </PermissionButton>
-              ) : null}
-            </DrawerFooter>
+            </span>
+          </Tooltip>
+          <Button
+            icon={<SearchOutlined />}
+            onClick={() => { closeDetails(); openConnectionInResourceLocator(selected); }}
+          >
+            {connectionResourceCountLabel(selected.resourceCount) ?? '查看资源'}
+          </Button>
+          {connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM) ? (
+            <Button
+              icon={<FileTextOutlined />}
+              title="在服务配置中打开该连接的配置原文"
+              onClick={() => {
+                const target = connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM);
+                if (target) {
+                  closeDetails();
+                  navigateInConsole(target);
+                }
+              }}
+            >
+              查看配置文件
+            </Button>
           ) : null}
-        >
-        <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
+          <ConfirmButton
+            confirmTitle="替换导出范围"
+            confirmDescription={`当前已选 ${selectionCount} 条连接，导出此项会清空已有选择并仅保留当前连接。确定替换？`}
+            okText="替换"
+            skipConfirm={selectionCount === 0}
+            onConfirm={() => exportOne(selected)}
+            type="primary"
+            icon={<DownloadOutlined />}
+          >
+            导出此项
+          </ConfirmButton>
+          {isRedisFamily(selected.productType) && !isProductionEnvironment(selected.environment) ? (
+            <PermissionButton
+              permission="infra:connection:config"
+              onClick={() => openRedisKeyProbe(selected)}
+            >
+              Key 探活
+            </PermissionButton>
+          ) : null}
+        </>
+      ) : null}
+    >
 
           {/* 2.0.53：抽屉 body small 域——footer prop 在 children 之外，不受联动。 */}
           <ConfigProvider componentSize="small">
@@ -314,6 +308,46 @@ export function DetailDrawer(props: DetailDrawerProps) {
               </div>
               {/* Plan2-D1：畅通态顶部=连接串预览+复制动作；受阻态=三步进度+「现在就能做的」。
                   字段收进四个默认折叠区（全部默认收起）。 */}
+              {writableIsolation ? (
+                <div
+                  data-testid="connection-writable-secret-isolation-bar"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '6px 10px',
+                    borderRadius: 'var(--infra-radius-md)',
+                    background: 'var(--qh-warning-bg)',
+                    border: '1px solid var(--qh-warning-border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 260px', flexWrap: 'wrap' }}>
+                    <SemanticTag tone="warning">{writableIsolation.badge}</SemanticTag>
+                    <Typography.Text style={{ fontSize: 12, color: 'var(--qh-text)' }}>
+                      {writableIsolation.description}
+                    </Typography.Text>
+                  </div>
+                  <Button
+                    size="small"
+                    type="link"
+                    style={{ flex: '0 0 auto', paddingInline: 4 }}
+                    onClick={() => {
+                      closeDetails();
+                      if (onOpenWritableSecretAudit) {
+                        onOpenWritableSecretAudit();
+                      } else {
+                        const url = buildWritableSecretAuditUrl();
+                        postCrossModuleNavToHost(url);
+                        navigateInConsole(url);
+                      }
+                    }}
+                  >
+                    查看安全审计 →
+                  </Button>
+                </div>
+              ) : null}
               {drawerPrimaryAction}
               {selected && drawerDecision.state === 'blocked' ? (
                 <section className="connection-drawer-blocked" aria-label="拿取进度与现在就能做的">
@@ -370,29 +404,16 @@ export function DetailDrawer(props: DetailDrawerProps) {
                   { key: 'coords', label: (<span className="connection-drawer-fold-head">连接坐标{foldHint(safeEndpointSummary(selected.endpointSummary))}</span>), children: byKey.get('nacos') },
                   { key: 'client', label: (<span className="connection-drawer-fold-head">客户端属性</span>), children: (<>{byKey.get('client')}{byKey.get('framework')}</>) },
                   { key: 'history', label: (<span className="connection-drawer-fold-head">验证历史{foldHint(lastVerified)}</span>), children: byKey.get('diagnostics') },
-                  { key: 'resources', label: (<span className="connection-drawer-fold-head">关联资源{foldHint(connectionResourceCountLabel(selected?.resourceCount))}</span>), children: (
-                    <div className="infrastructure-tab-content">
-                      <Typography.Text type="secondary">归属资源与物理位置在资源中心：</Typography.Text>
-                      <Button
-                        icon={<SearchOutlined />}
-                        onClick={() => selected && openConnectionInResourceLocator(selected)}
-                      >
-                        查看资源
-                      </Button>
-                    </div>
-                  ) },
-                  // 2026-11-22 波14 W-F10（S6 P0-1/P0-2）：同源反查两节——「这条连接的
-                  // 坐标在资源目录/快照里还连着谁」。key=connectionId：换连接整节重挂，
-                  // 拉取态/行集不串台；antd Collapse 懒渲染保证「展开才拉，开抽屉不预取」。
-                  // 波15 W-B4：两个新 fold 补 foldHint（照上方四 fold 的摘要范式）——
-                  // 同源资源=「N 处」/同源配置=「N 份」（量词随行语义），未展开过为 '-'
-                  //（懒加载没跑，'-' 是诚实占位不是 0；KPI F1 同判例）。
-                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源{foldHint(relatedCounts.resources == null ? EMPTY_VALUE : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
-                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount}
+                  // 2026-12-08：合并原冗余的「关联资源」占位区与「同源资源」折叠区为统一「关联资源」折叠区：
+                  // 头部摘要未展开时展示连接快照自带的 selected.resourceCount，展开加载后升级为反查实时总数；
+                  // 内部复用 ConnectionRelatedSection 的交互式 ConsoleTable（支持 1-click ?openKey=&env= 直开资源抽屉）+「在资源中心查看全部」。
+                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">关联资源{foldHint(relatedCounts.resources == null ? (connectionResourceCountLabel(selected?.resourceCount) ?? EMPTY_VALUE) : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
+                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount} selectedEnvironment={selected.environment}
+                      onNavigateAway={closeDetails}
                       onOpenAll={selected ? () => openConnectionInResourceLocator(selected) : undefined} />
                   ) },
                   { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置{foldHint(relatedCounts.configs == null ? EMPTY_VALUE : `${relatedCounts.configs.toLocaleString()} 份`)}</span>), children: (
-                    <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} onCount={reportRelatedCount} />
+                    <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} onCount={reportRelatedCount} onNavigateAway={closeDetails} />
                   ) },
                 ];
                 // 记忆性审计#2：折叠区受控+跨开关保留（destroyOnHidden 卸载的是 body，
@@ -408,7 +429,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
             </div>
           ) : null}
           </ConfigProvider>
-        </Drawer>
+        </ConsoleDrawer>
   );
 }
 
@@ -433,13 +454,17 @@ export function DetailDrawer(props: DetailDrawerProps) {
  * 同构拼装 + from=连接中心 + postMessage 双轨）；配置行 → buildConfigCenterUrl
  * cc-ns/cc-group/cc-kw=dataId + from=连接中心（CONNECTION_TO_CONFIG_FROM 单源常量）。
  */
-function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
+function ConnectionRelatedSection({ kind, connectionId, onCount, selectedEnvironment, onOpenAll, onNavigateAway }: {
   kind: 'resources' | 'configs';
   connectionId: string;
   /** 波15 W-B4：加载成功后向折叠头上报计数（null=复位）；父层只存数字不发请求。 */
   onCount?: (kind: 'resources' | 'configs', count: number | null) => void;
+  /** 当前连接的所属环境：透传 ?openKey=&env= 供资源抽屉自动落位环境上下文。 */
+  selectedEnvironment?: string | null;
   /** 截断时的「查看全部」出口（资源中心按连接上下文检索）——只传 kind=resources。 */
   onOpenAll?: () => void;
+  /** 跨页跳转前关闭外层连接抽屉，避免 KeepAlive 场景下旧抽屉残留在目标页抽屉背后。 */
+  onNavigateAway?: () => void;
 }): React.JSX.Element {
   const [resources, setResources] = useState<InfrastructureConnectionRelatedResourcesPage | null>(null);
   const [configs, setConfigs] = useState<InfrastructureConnectionRelatedConfig[] | null>(null);
@@ -498,15 +523,23 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
     onCount?.(kind, null);
   }, [kind, onCount]);
 
-  /** 资源中心 q 近似深链（buildResourceLocatorUrl 形态：q 裸参 + from JSON + 双轨）。 */
+  /** 资源中心直开详情深链（q 名称检索 + openKey/env 直开抽屉 + from JSON + postMessage 双轨）。 */
   const goResourceLocator = useCallback((row: InfrastructureConnectionRelatedResource) => {
     const anchor = (row.displayName || row.logicalResourceName || row.resourceKey || '').trim();
     const params = new URLSearchParams(serializeResourceQueryForNav(anchor ? { keyword: anchor } : {}));
+    if (row.resourceKey) {
+      params.set('openKey', row.resourceKey);
+    }
+    const envTarget = (selectedEnvironment || row.environments?.[0] || '').trim();
+    if (envTarget) {
+      params.set('env', envTarget);
+    }
     params.set('from', JSON.stringify(CONNECTION_TO_CONFIG_FROM));
     const url = `${RESOURCE_LOCATOR_PATH}?${params.toString()}`;
+    onNavigateAway?.();
     postCrossModuleNavToHost(url);
     navigateInConsole(url);
-  }, []);
+  }, [onNavigateAway, selectedEnvironment]);
 
   /** 配置中心深链（buildConfigCenterUrl 唯一构造器：cc-* 三键 + from + 双轨）。 */
   const goConfigCenter = useCallback((row: InfrastructureConnectionRelatedConfig) => {
@@ -516,9 +549,10 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
       keyword: row.dataId,
       from: CONNECTION_TO_CONFIG_FROM,
     });
+    onNavigateAway?.();
     postCrossModuleNavToHost(url);
     navigateInConsole(url);
-  }, []);
+  }, [onNavigateAway]);
 
   if (loading) {
     return <PanelSkeleton rows={4} />;
@@ -571,6 +605,11 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
           showIcon
           title="同源坐标下没有资源行"
           description="资源目录的活跃位置行中没有以该连接 Data ID 为坐标的记录（同源坐标 join）。非连接类配置命不中属预期。"
+          action={onOpenAll ? (
+            <Button size="small" icon={<SearchOutlined />} onClick={() => { onNavigateAway?.(); onOpenAll(); }}>
+              在资源中心查看全部
+            </Button>
+          ) : undefined}
         />
       );
     }
@@ -581,32 +620,38 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
             这里如实给聚合总数并说明只显示前 N 条，其余走资源中心（不再全量渲染）。 */}
         <SectionHint>
           同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {total.toLocaleString()} 条
-          {page?.truncated ? `，此处只显示前 ${rows.length} 条（避免一次性渲染卡顿）` : ''}。行可点，跳资源中心按名称检索。
+          {page?.truncated ? `，此处只显示前 ${rows.length} 条（避免一次性渲染卡顿）` : ''}。点击任意行直达对应资源详情抽屉。
         </SectionHint>
-        {page?.truncated ? (
+        {onOpenAll ? (
           <div style={{ padding: '0 8px 6px' }}>
-            <Button size="small" onClick={onOpenAll}>在资源中心查看全部</Button>
+            <Button size="small" icon={<SearchOutlined />} onClick={onOpenAll}>在资源中心查看全部</Button>
           </div>
         ) : null}
-        <ConsoleTableSurface<InfrastructureConnectionRelatedResource>
+        <ConsoleTable<InfrastructureConnectionRelatedResource>
           tableId="conn|related-resources"
           density="compact"
           rowKey={(row) => row.resourceKey}
           storageKey="infra.connections.relatedResourcesColWidths.v1"
-          widthKeyOf={(key) => `conn|related-resources|${key}`}
-          defaultWidthOf={(key) => (key === 'name' ? 220 : key === 'product' ? 110 : key === 'envs' ? 130 : 100)}
           fitToContainer
-          findTextOf={(row) => `${row.displayName || row.logicalResourceName || row.resourceKey} ${row.productType} ${row.environments.join(' ')} ${row.locationCount}`}
+          onRowActivate={goResourceLocator}
+          findTextOf={(row) => `${row.displayName || row.logicalResourceName || row.resourceKey} ${row.productType} ${connectionProductLabel(row.productType)} ${row.environments.join(' ')} ${row.locationCount}`}
           data={rows}
+          pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
           columns={[
             {
               key: 'name',
+              widthKey: 'conn|related-resources|name',
               title: '资源',
               width: 220,
+              sortKind: 'text',
+              sortValue: (row) => row.displayName || row.logicalResourceName || row.resourceKey,
               render: (_value: unknown, row) => (
                 <button
                   type="button"
-                  onClick={() => goResourceLocator(row)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goResourceLocator(row);
+                  }}
                   title={`在资源中心检索 ${row.displayName || row.logicalResourceName || row.resourceKey}（resourceKey ${row.resourceKey}）`}
                   style={anchorStyle}
                 >
@@ -616,27 +661,62 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
             },
             {
               key: 'product',
+              widthKey: 'conn|related-resources|product',
               title: '产品',
-              width: 110,
-              render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>,
+              width: 120,
+              sortKind: 'text',
+              sortValue: (row) => connectionProductLabel(row.productType),
+              render: (_value: unknown, row) => (
+                <SemanticTag tone={productFamilyTone(row.productType)} title={`productType ${row.productType}`}>
+                  {connectionProductLabel(row.productType)}
+                </SemanticTag>
+              ),
             },
             {
               key: 'envs',
+              widthKey: 'conn|related-resources|envs',
               title: '环境',
-              width: 130,
+              width: 140,
               render: (_value: unknown, row) => (row.environments.length ? (
-                <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
+                <Space size={4} wrap>
+                  {row.environments.map((env) => (
+                    <EnvTag key={env} environment={env} />
+                  ))}
+                </Space>
               ) : null),
             },
             {
               key: 'locations',
+              widthKey: 'conn|related-resources|locations',
               title: '位置数',
               width: 100,
               align: 'right',
+              sortKind: 'number',
+              sortValue: (row) => row.locationCount,
               render: (_value: unknown, row) => (
                 <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }} title="同 resourceKey 的活跃目录行数">
                   {row.locationCount} 处位置
                 </Typography.Text>
+              ),
+            },
+            {
+              key: 'open',
+              title: '',
+              width: 92,
+              align: 'right',
+              resizable: false,
+              searchable: false,
+              render: (_value: unknown, row) => (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goResourceLocator(row);
+                  }}
+                >
+                  打开详情 →
+                </Button>
               ),
             },
           ]}
@@ -660,21 +740,24 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
       <SectionHint>
         同源坐标反查——只回答「这条连接由哪份配置文件定义」，非内容级引用分析；共 {rows.length} 条。行可点，跳服务配置定位该文件。
       </SectionHint>
-      <ConsoleTableSurface<InfrastructureConnectionRelatedConfig>
+      <ConsoleTable<InfrastructureConnectionRelatedConfig>
         tableId="conn|related-configs"
         density="compact"
         rowKey={(row) => `${row.namespaceId}|${row.group}|${row.dataId}|${row.environment ?? ''}`}
         storageKey="infra.connections.relatedConfigsColWidths.v1"
-        widthKeyOf={(key) => `conn|related-configs|${key}`}
-        defaultWidthOf={(key) => (key === 'dataId' ? 220 : key === 'ns' ? 130 : key === 'group' ? 160 : key === 'env' ? 100 : 100)}
         fitToContainer
+        onRowActivate={goConfigCenter}
         findTextOf={(row) => `${row.dataId} ${row.namespaceName || row.namespaceId} ${row.group} ${row.environment ?? ''} ${row.configFormat ?? ''}`}
         data={rows}
+        pagination={{ pageSize: 20, pageSizeOptions: [10, 20, 50], showSizeChanger: true, visibility: 'overflow' }}
         columns={[
           {
             key: 'dataId',
+            widthKey: 'conn|related-configs|dataId',
             title: 'Data ID',
             width: 220,
+            sortKind: 'text',
+            sortValue: (row) => row.dataId,
             render: (_value: unknown, row) => (
               <button
                 type="button"
@@ -688,26 +771,34 @@ function ConnectionRelatedSection({ kind, connectionId, onCount, onOpenAll }: {
           },
           {
             key: 'ns',
+            widthKey: 'conn|related-configs|ns',
             title: '命名空间',
             width: 130,
+            sortKind: 'text',
+            sortValue: (row) => row.namespaceName || row.namespaceId,
             render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>,
           },
           {
             key: 'group',
+            widthKey: 'conn|related-configs|group',
             title: '分组',
             width: 160,
+            sortKind: 'text',
+            sortValue: (row) => row.group,
             render: (_value: unknown, row) => <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>,
           },
           {
             key: 'env',
+            widthKey: 'conn|related-configs|env',
             title: '环境',
             width: 100,
             render: (_value: unknown, row) => (row.environment
-              ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag>
+              ? <EnvTag environment={row.environment} />
               : null),
           },
           {
             key: 'format',
+            widthKey: 'conn|related-configs|format',
             title: '格式',
             width: 100,
             render: (_value: unknown, row) => (row.configFormat

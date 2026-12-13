@@ -1810,6 +1810,10 @@ public final class SearchFacetTests {
             assertEquals(90L, result.getSourceReconcile().get(1).getScannedCount());
             assertEquals(93L, result.getSourceReconcile().get(1).getCatalogActiveCount());
             assertEquals(-3L, result.getSourceReconcile().get(1).getDelta());
+            assertEquals("MATCHED", result.getSourceReconcile().get(0).getReconcileStatus());
+            assertEquals("DRIFT", result.getSourceReconcile().get(1).getReconcileStatus());
+            assertEquals("ALIYUN · uat", result.getSourceReconcile().get(0).getSourceLabel());
+            assertEquals("bbbbbbbb…", result.getSourceReconcile().get(1).getSourceLabel());
             // 下推断言：三读数均收到授权 source_key 数组
             verify(groupMapper).selectProviderGroupCounts(
                     eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
@@ -1817,6 +1821,111 @@ public final class SearchFacetTests {
                     eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
             verify(scanStateMapper).selectCountReconciliation(
                     eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
+        }
+
+        /**
+         * 2026-12-08 扫描对账假告警根治：验证四态归因（MATCHED / PARTIAL_CAPPED /
+         * GRACE_RETAINED / DRIFT）及人类可读 sourceLabel（productType · environment · alias，
+         * 缺失时降级 providerType · environment，全空兜底缩略 hash）。
+         */
+        @Test
+        void statsSourceReconcileClassifiesFourStatusesAndBuildsReadableLabels() {
+            stubAllowedScope();
+            when(docMapper.statsAggregate(any(), anyList()))
+                    .thenReturn(Collections.singletonList(aggRow(null, null, null, 10L, 20L)));
+            when(groupMapper.selectProviderGroupCounts(any(), anyList()))
+                    .thenReturn(Collections.emptyList());
+            when(catalogMapper.selectAdoptedGroupTotal(any(), anyList()))
+                    .thenReturn(0L);
+
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow matched =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            matched.setSourceKey("1111111111111111111111111111111111111111111111111111111111111111");
+            matched.setProviderType("ALIYUN");
+            matched.setEnvironment("uat");
+            matched.setProductType("POLARDB_MYSQL");
+            matched.setRegistrationAlias("polardb-uat-a");
+            matched.setScanStatus("SUCCESS");
+            matched.setScannedCount(100L);
+            matched.setCatalogActiveCount(100L);
+            matched.setGraceRetainedCount(0L);
+
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow partialCapped =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            partialCapped.setSourceKey("2222222222222222222222222222222222222222222222222222222222222222");
+            partialCapped.setProviderType("NACOS");
+            partialCapped.setEnvironment("qa");
+            partialCapped.setProductType("MYSQL");
+            partialCapped.setScanStatus("PARTIAL");
+            partialCapped.setErrorCode("SOURCE_PARTIAL");
+            partialCapped.setScannedCount(500L);
+            partialCapped.setCatalogActiveCount(1200L);
+            partialCapped.setGraceRetainedCount(0L);
+
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow graceRetained =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            graceRetained.setSourceKey("3333333333333333333333333333333333333333333333333333333333333333");
+            graceRetained.setProviderType("ALIYUN");
+            graceRetained.setEnvironment("prod");
+            graceRetained.setProductType("ROCKETMQ");
+            graceRetained.setScanStatus("SUCCESS");
+            graceRetained.setScannedCount(80L);
+            graceRetained.setCatalogActiveCount(85L);
+            graceRetained.setGraceRetainedCount(5L);
+
+            // 宽限期只解释了 2 行，仍有 3 行无法解释 → 必须判为 DRIFT（不掩盖真实漂移）
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow partialGraceDrift =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            partialGraceDrift.setSourceKey("4444444444444444444444444444444444444444444444444444444444444444");
+            partialGraceDrift.setProviderType("NACOS");
+            partialGraceDrift.setEnvironment("dev");
+            partialGraceDrift.setScanStatus("SUCCESS");
+            partialGraceDrift.setScannedCount(80L);
+            partialGraceDrift.setCatalogActiveCount(85L);
+            partialGraceDrift.setGraceRetainedCount(2L);
+
+            // FAILED 源存在计数差 → DRIFT，无任何注册表坐标时兜底缩略 hash
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow failedDrift =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            failedDrift.setSourceKey("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890");
+            failedDrift.setScanStatus("FAILED");
+            failedDrift.setErrorCode("CONNECT_TIMEOUT");
+            failedDrift.setScannedCount(0L);
+            failedDrift.setCatalogActiveCount(12L);
+            failedDrift.setGraceRetainedCount(0L);
+
+            when(scanStateMapper.selectCountReconciliation(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS)))
+                    .thenReturn(Arrays.asList(
+                            matched, partialCapped, graceRetained, partialGraceDrift, failedDrift));
+
+            InfrastructureCatalogStatsVO result = service.catalogStats(VIEW);
+            List<InfrastructureCatalogStatsVO.SourceReconcile> list = result.getSourceReconcile();
+            assertEquals(5, list.size());
+
+            assertEquals("MATCHED", list.get(0).getReconcileStatus());
+            assertEquals("POLARDB_MYSQL · uat · polardb-uat-a", list.get(0).getSourceLabel());
+            assertEquals(0L, list.get(0).getDelta());
+
+            assertEquals("PARTIAL_CAPPED", list.get(1).getReconcileStatus());
+            assertEquals("PARTIAL", list.get(1).getScanStatus());
+            assertEquals("SOURCE_PARTIAL", list.get(1).getErrorCode());
+            assertEquals("MYSQL · qa", list.get(1).getSourceLabel());
+            assertEquals(-700L, list.get(1).getDelta());
+
+            assertEquals("GRACE_RETAINED", list.get(2).getReconcileStatus());
+            assertEquals(5L, list.get(2).getGraceRetainedCount());
+            assertEquals("ROCKETMQ · prod", list.get(2).getSourceLabel());
+            assertEquals(-5L, list.get(2).getDelta());
+
+            assertEquals("DRIFT", list.get(3).getReconcileStatus());
+            assertEquals("NACOS · dev", list.get(3).getSourceLabel());
+            assertEquals(2L, list.get(3).getGraceRetainedCount());
+
+            assertEquals("DRIFT", list.get(4).getReconcileStatus());
+            assertEquals("FAILED", list.get(4).getScanStatus());
+            assertEquals("CONNECT_TIMEOUT", list.get(4).getErrorCode());
+            assertEquals("abcdef12…", list.get(4).getSourceLabel());
         }
 
         /** 波8 B3 三读扩维的降级判例：对账/provider/多源计数任一失败 → 该读数 null，

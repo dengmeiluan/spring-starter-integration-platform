@@ -81,7 +81,7 @@ const record = (name, ok, detail = '') => {
 const ROUTES = [
   ['connections', 'tbody tr.ant-table-row'],
   ['resource-locator', 'tbody tr.ant-table-row'],
-  ['platform-links', '.platform-link-group, .platform-link-card, .ant-table-row'],
+  ['platform-links', '.platform-link-row, .ant-table-row'],
   ['sources', 'tbody tr.ant-table-row'],
   ['config-center', 'tbody tr.ant-table-row'],
   ['mcp', '[role=tab]'],

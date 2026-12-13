@@ -63,22 +63,30 @@ test('六个可调表面全部走同一组件，antd 表只测量不复制语义
   // 2026-12-01：手柄只在 header.cell 工厂（HeaderResizeCell）挂一次；引擎引用工厂即可。
   assert.match(surface, /createHeaderResizeCell/, '统一引擎必须提供手柄（经 header.cell 工厂）');
   assert.doesNotMatch(surface, /<HeaderResizeGrip/, '引擎不得在列 title 里再注入第二个手柄（双源会重叠）');
-  assert.match(surface, /beginTableColumnResize\(/, '统一引擎必须接右侧让位');
-  // 2026-12-01：键盘让位改用「声明列序 + 固定列隔离」（yieldedPanelWidths），
-  // 不再从 DOM 取列序——antd 冻结列的 thead 复制固定列 th，会算错让位目标。
-  assert.match(surface, /yieldedPanelWidths\(/, '统一引擎必须接键盘让位');
-  assert.match(surface, /ant-table-cell-fix-left/, '固定列必须被隔离在让位序列之外');
+  assert.match(surface, /beginTableColumnResize\(/, '统一引擎必须接列宽拖拽');
+  // 2026-12-08：鼠标与键盘统一走 1:1 独立列宽（不挤压右邻、不撞右邻下限墙、末列可自由调宽），
+  // Home 直接复位该列覆盖。
+  assert.match(surface, /ctx\.commitWidths\(/, '统一引擎必须接键盘列宽提交');
+  assert.match(surface, /ctx\.resetWidth\(key\)/, '统一引擎必须接 Home 复位');
 });
 
-test('表头键盘只有一套步长：8/24 + Home 复位（含 th 自身方向键）', () => {
+test('表头键盘只有一套步长：8/24 + Home 复位（统一引擎 + 宿主残余零分叉）', () => {
+  // 2026-12-07 收编：全站表头列宽键盘由 ConsoleTable 单点实现 8/24 + Home 复位。
+  const engine = read('components/table/ConsoleTable.tsx');
+  assert.match(engine, /event\.shiftKey \? 24 : 8/, 'ConsoleTable 缺 8/24 键盘步长');
+  assert.match(engine, /event\.key === 'Home'/, 'ConsoleTable 缺 Home 复位');
+  assert.match(engine, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/, 'ConsoleTable 缺 ←/→ 键盘调宽');
+
   for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
     const source = read(file);
     assert.doesNotMatch(source, /shiftKey \? 96 : 32/, `${file}：表头 th 仍保留第二套 ±32/±96 步长`);
-    assert.match(
-      source,
-      /onKeyDown: \(event: React\.KeyboardEvent<HTMLTableCellElement>\) => \{\s*\n\s*if \(event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight' \|\| event\.key === 'Home'\)[\s\S]{0,700}step: 8,[\s\S]{0,200}shiftStep: 24,/,
-      `${file}：表头 th 键盘未并入 8/24 与 Home`,
-    );
+    if (/handleResizeKeydown\(/.test(source)) {
+      assert.match(
+        source,
+        /onKeyDown: \(event: React\.KeyboardEvent<HTMLTableCellElement>\) => \{\s*\n\s*if \(event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight' \|\| event\.key === 'Home'\)[\s\S]{0,700}step: 8,[\s\S]{0,200}shiftStep: 24,/,
+        `${file}：表头 th 键盘未并入 8/24 与 Home`,
+      );
+    }
   }
   // MCP 三张表（审计/密钥/工具）已由引擎接管，16/48 第二档不得出现在表头钩子。
   const mcp = read('pages/McpAccessPage.tsx');

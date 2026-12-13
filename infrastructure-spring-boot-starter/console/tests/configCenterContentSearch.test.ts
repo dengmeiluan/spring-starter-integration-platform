@@ -197,10 +197,9 @@ test('C1-③：命中行坐标三元组 + 行号齐备，命中集合走统一�
   for (const anchor of ['match.dataId', 'match.group', 'match.namespaceId', 'match.lineNumber']) {
     assert.ok(panel.includes(anchor), `命中行缺坐标字段渲染「${anchor}」`);
   }
-  // 2026-12-02 收编：面板命中集合此前是自绘 config-center-row 行列表（第二套渲染），
-  // 现与主列表同一张引擎表——锚点改为引擎入口 + 行交互三件套（点击/键盘激活单源）。
-  assert.match(panel, /<ConsoleTableSurface<ConfigContentMatch>/, '命中集合没有走统一表格引擎（第二套行列表渲染回潮）');
-  assert.match(panel, /\.\.\.rowInteractionProps\(\(\) => onOpenMatch\(match\)\)/, '命中行点击必须打开该坐标抽屉（行交互三件套单源）');
+  // 2026-12-07 收编：命中集合走全站唯一 ConsoleTable，行激活走 onRowActivate 单源。
+  assert.match(panel, /<ConsoleTable<ConfigContentMatch>/, '命中集合没有走统一表格引擎 ConsoleTable（第二套行列表渲染回潮）');
+  assert.match(panel, /onRowActivate=\{onOpenMatch\}/, '命中行激活必须通过 ConsoleTable onRowActivate 打开该坐标抽屉');
 });
 
 /* ── C4·原文下载 ───────────────────────────────────────────────────── */

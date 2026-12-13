@@ -6,6 +6,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.core.WritableSecretAccessDeniedException;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -132,13 +134,22 @@ public class InfrastructureExceptionHandler {
                 // allow-publish-production——回滚就是覆盖写，不另设第三开关）
                 status = HttpStatus.FORBIDDEN;
                 break;
+            case MASKED_CONFIG_WRITE_FORBIDDEN:
+                // 403（2026-12-08 W3）：含脱敏密钥的配置文件在控制台与 MCP 面只读，
+                // 防止使用脱敏内容覆盖真实凭据或误删凭据文件
+                status = HttpStatus.FORBIDDEN;
+                break;
             default:
                 status = HttpStatus.INTERNAL_SERVER_ERROR;
                 break;
         }
         InfrastructureErrorVO data = new InfrastructureErrorVO(code.getCode(), safeMessageOf(code));
-        return ResponseEntity.status(status)
-                .body(new Result<>(status.value(), data.getMessage(), data));
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(status);
+        if (status == HttpStatus.FORBIDDEN) {
+            builder.cacheControl(CacheControl.noStore())
+                    .header("Pragma", "no-cache");
+        }
+        return builder.body(new Result<>(status.value(), data.getMessage(), data));
     }
 
     /** 安全文案：不带数据面内部异常文本（原始 message 可能含内部地址/凭据线索）。 */
@@ -172,9 +183,27 @@ public class InfrastructureExceptionHandler {
                 return "The remote config has been modified, please refresh and retry the rollback";
             case PRODUCTION_ROLLBACK_FORBIDDEN:
                 return "Rolling back in the production namespace is forbidden";
+            case MASKED_CONFIG_WRITE_FORBIDDEN:
+                return "Config containing masked secrets is read-only from console/MCP to prevent overwriting or deleting real credentials";
             default:
                 return "The config center request failed";
         }
+    }
+
+    @ExceptionHandler(WritableSecretAccessDeniedException.class)
+    public ResponseEntity<Result<Void>> handleWritableSecretAccessDenied(
+            WritableSecretAccessDeniedException ex) {
+        String code = ex.getErrorCode();
+        if (code == null || code.trim().isEmpty()) {
+            code = WritableSecretAccessDeniedException.CODE_WRITABLE_SECRET_UI_FORBIDDEN;
+        }
+        if (auditEnrichment != null) {
+            auditEnrichment.setErrorCode(code);
+        }
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .cacheControl(CacheControl.noStore())
+                .header("Pragma", "no-cache")
+                .body(Result.fail(HttpStatus.FORBIDDEN.value(), ex.getMessage()));
     }
 
     @ExceptionHandler(BizException.class)

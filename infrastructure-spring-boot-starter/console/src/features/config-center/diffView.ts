@@ -9,7 +9,7 @@
  * 判据要看三个数字（总行数、差异行数、筛完的行数），而 UI 上只显示一个按钮文字，
  * 写错了很难发现。抽出来单测把三个数都钉住。
  */
-export type DiffLineKind = 'EQUAL' | 'ADDED' | 'REMOVED' | 'CHANGED';
+export type DiffLineKind = 'SAME' | 'EQUAL' | 'ADDED' | 'REMOVED' | 'CHANGED';
 
 export interface DiffLineLike {
   kind: DiffLineKind | string;
@@ -24,11 +24,23 @@ export interface DiffViewSummary<T> {
   identical: boolean;
 }
 
+/**
+ * 统一判定未变化行：
+ * - 后端 ConfigDiffEngine 返回 'SAME'
+ * - 前端草稿比对 configPublishFlow 返回 'EQUAL'
+ * 2026-12-08 根治：此前仅排除 'EQUAL'，导致后端返回的 'SAME' 全部被当成差异行，
+ * 造成「只看差异（N）」计数等于总行数且点击筛选完全无效。
+ */
+export function isUnchangedDiffLine(line: DiffLineLike): boolean {
+  const kind = String(line.kind ?? '').trim().toUpperCase();
+  return kind === 'SAME' || kind === 'EQUAL';
+}
+
 export function diffLinesForView<T extends DiffLineLike>(
   lines: readonly T[],
   onlyDiff: boolean,
 ): DiffViewSummary<T> {
-  const changed = lines.filter((line) => line.kind !== 'EQUAL');
+  const changed = lines.filter((line) => !isUnchangedDiffLine(line));
   return {
     lines: onlyDiff ? changed : [...lines],
     changedCount: changed.length,

@@ -226,6 +226,38 @@ public final class ConsoleLinkTests {
             assertEquals("yaochi.console.aliyun.com", polar.getHost());
         }
 
+        @Test
+        void wildcardProdRegistrationBuildsLinksForNonProdResourcesWhileGatingProd() {
+            AliyunCatalogSourceRegistration wildcard = new AliyunCatalogSourceRegistration();
+            wildcard.setEnabled(true);
+            wildcard.setEnvironment("prod");
+            wildcard.setRegionId("cn-hangzhou");
+            wildcard.setProductType(InfrastructureProductType.ROCKETMQ);
+            wildcard.setInstanceIds(Collections.emptySet());
+            properties.getResourceCatalog().setAliyunSources(
+                    Collections.singletonMap("aliyun-prod-rocketmq", wildcard));
+            properties.getResourceCatalog().setProductionEnabled(false);
+
+            InfrastructureResourceCatalog qaRow = row(
+                    InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.TOPIC);
+            qaRow.setEnvironment("qa");
+            qaRow.setRegistrationAlias("aliyun-prod-rocketmq");
+            qaRow.setInstanceId("rmq-cn-qa2");
+            qaRow.setSafeAttributes("{\"cloudAccountEnv\":\"prod\"}");
+
+            URI qaUri = builder.build(qaRow, InfrastructureConsolePageType.TOPIC);
+            assertEquals("https://ons.console.aliyun.com/region/cn-hangzhou/instance/rmq-cn-qa2/topics",
+                    qaUri.toString());
+
+            // 生产环境仍严格受 productionEnabled + productionProducts 约束
+            InfrastructureResourceCatalog prodRow = row(
+                    InfrastructureProductType.ROCKETMQ, InfrastructureResourceType.TOPIC);
+            prodRow.setEnvironment("prod");
+            prodRow.setRegistrationAlias("aliyun-prod-rocketmq");
+            prodRow.setInstanceId("rmq-cn-prd");
+            assertUnavailable(prodRow, InfrastructureConsolePageType.TOPIC);
+        }
+
         private void assertUnavailable(
                 InfrastructureResourceCatalog row, InfrastructureConsolePageType page) {
             InfrastructureCatalogException exception = assertThrows(

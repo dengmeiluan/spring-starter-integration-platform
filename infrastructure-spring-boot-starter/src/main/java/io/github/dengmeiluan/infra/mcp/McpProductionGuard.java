@@ -1,9 +1,11 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
@@ -97,7 +99,13 @@ final class McpProductionGuard {
         String normalized = environment.trim().toLowerCase(Locale.ROOT)
                 .replace('_', '-').replace('.', '-').replace('/', '-')
                 .replace('\\', '-').replace(':', '-').replace(' ', '-');
-        for (String token : normalized.split("-")) {
+        String[] tokens = normalized.split("-");
+        for (String token : tokens) {
+            if (!token.isEmpty() && isProductionToken(token)) {
+                return true;
+            }
+        }
+        for (String token : tokens) {
             if (token.isEmpty()) {
                 continue;
             }
@@ -171,6 +179,131 @@ final class McpProductionGuard {
             throw McpException.forbidden("MCP 不得触发生产写：资源 " + resourceKey
                     + " 存在于生产环境 " + production);
         }
+    }
+
+    /**
+     * 配置中心写操作（publish-config / delete-config / rollback-config）的 MCP 硬性生产禁令。
+     *
+     * <p>无论宿主是否打开 {@code allow-publish-production} / {@code allow-delete-production}，
+     * 生产/public/未确认为测试域的命名空间永远不允许经 MCP 写入（绝对红线，fail-closed）：</p>
+     * <ol>
+     *   <li>{@code namespaceId} 为空、{@code public} 或含生产词元 → 立即拒绝；</li>
+     *   <li>若配置中心服务已装配，回查命名空间元数据（支持 Nacos UUID 命名空间按真实
+     *       {@code environment} / {@code namespaceName} 判定）：命中条目若其 {@code environment}
+     *       或 {@code namespaceName} 落在生产/未知域 → 拒绝；命中且 {@code environment} 明确在
+     *       测试白名单且命名不含生产词元 → 放行；</li>
+     *   <li>未查到命名空间元数据时，按 {@link #isProduction(String)} 对 {@code namespaceId}
+     *       fail-closed 判定（只有明确属于测试白名单的命名空间放行）。</li>
+     * </ol>
+     */
+    static void requireNonProductionConfigWrite(
+            String namespaceId,
+            InfrastructureConfigCenterService configCenterService) {
+        String trimmed = namespaceId == null ? null : namespaceId.trim();
+        if (trimmed == null || trimmed.isEmpty() || "public".equalsIgnoreCase(trimmed)) {
+            throw McpException.forbidden(
+                    "MCP 不得触发生产写：配置中心命名空间 \"" + namespaceId
+                            + "\" 属于生产或公共命名空间，硬禁止经 MCP 写入");
+        }
+        if (containsProductionToken(trimmed)) {
+            throw McpException.forbidden(
+                    "MCP 不得触发生产写：配置中心命名空间 \"" + trimmed
+                            + "\" 属于生产命名空间，硬禁止经 MCP 写入");
+        }
+        InfrastructureConfigNamespaceVO matched = findNamespaceMetadata(configCenterService, trimmed);
+        if (matched != null) {
+            if (matched.getNamespaceName() != null && containsProductionToken(matched.getNamespaceName())) {
+                throw McpException.forbidden(
+                        "MCP 不得触发生产写：配置中心命名空间 \"" + trimmed
+                                + "\"（" + matched.getNamespaceName() + "）属于生产命名空间，硬禁止经 MCP 写入");
+            }
+            if (matched.getEnvironment() != null && !matched.getEnvironment().trim().isEmpty()) {
+                if (isProduction(matched.getEnvironment())) {
+                    throw McpException.forbidden(
+                            "MCP 不得触发生产写：配置中心命名空间 \"" + trimmed
+                                    + "\" 所属环境为生产（" + matched.getEnvironment() + "），硬禁止经 MCP 写入");
+                }
+                return;
+            }
+            if (isProduction(matched.getNamespaceName()) && isProduction(trimmed)) {
+                throw McpException.forbidden(
+                        "MCP 不得触发生产写：配置中心命名空间 \"" + trimmed
+                                + "\" 无法确认为非生产测试环境，按 fail-closed 拒绝写入");
+            }
+            return;
+        }
+        if (isProduction(trimmed)) {
+            throw McpException.forbidden(
+                    "MCP 不得触发生产写：配置中心命名空间 \"" + trimmed
+                            + "\" 属于生产或未知环境，硬禁止经 MCP 写入");
+        }
+    }
+
+    private static boolean containsProductionToken(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return false;
+        }
+        String normalized = text.trim().toLowerCase(Locale.ROOT)
+                .replace('_', '-').replace('.', '-').replace('/', '-')
+                .replace('\\', '-').replace(':', '-').replace(' ', '-');
+        for (String token : normalized.split("-")) {
+            if (isProductionToken(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 命中生产词元或带数字后缀的生产词元（如 prod1、prd2、production2、pro1），
+     * 但不误伤普通英文单词（如 product、profile）。
+     */
+    private static boolean isProductionToken(String token) {
+        if (token == null || token.isEmpty()) {
+            return false;
+        }
+        if (PRODUCTION_TOKENS.contains(token)) {
+            return true;
+        }
+        for (String base : PRODUCTION_TOKENS) {
+            if (token.startsWith(base) && token.length() > base.length()
+                    && isAllAsciiDigits(token, base.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllAsciiDigits(String text, int fromIndex) {
+        for (int i = fromIndex; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static InfrastructureConfigNamespaceVO findNamespaceMetadata(
+            InfrastructureConfigCenterService configCenterService, String namespaceId) {
+        if (configCenterService == null || namespaceId == null) {
+            return null;
+        }
+        List<InfrastructureConfigNamespaceVO> namespaces;
+        try {
+            namespaces = configCenterService.listNamespaces();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        if (namespaces == null) {
+            return null;
+        }
+        for (InfrastructureConfigNamespaceVO item : namespaces) {
+            if (item != null && namespaceId.equals(item.getNamespaceId())) {
+                return item;
+            }
+        }
+        return null;
     }
 
     /** 平台链接写入（新增/修改）的生产写禁令：看请求里要写进去的环境。 */

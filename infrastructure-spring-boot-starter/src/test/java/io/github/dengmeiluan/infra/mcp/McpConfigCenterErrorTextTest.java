@@ -100,6 +100,7 @@ class McpConfigCenterErrorTextTest {
                         InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED,
                         new RuntimeException(NACOS_RAW)));
         Map<String, Object> args = coordinates();
+        args.put("namespaceId", "ns-qa");
         args.put("content", "a=1");
         args.put("baseMd5", "d41d8cd98f00b204e9800998ecf8427e");
         args.put("confirm", Boolean.TRUE);
@@ -187,6 +188,7 @@ class McpConfigCenterErrorTextTest {
                 .thenThrow(new InfrastructureConfigCenterException(
                         InfrastructureConfigCenterErrorCode.DELETE_CONFLICT));
         Map<String, Object> args = coordinates();
+        args.put("namespaceId", "ns-qa");
         args.put("expectedMd5", "00000000000000000000000000000000");
         args.put("confirm", Boolean.TRUE);
         McpException ex = assertThrows(McpException.class, () ->

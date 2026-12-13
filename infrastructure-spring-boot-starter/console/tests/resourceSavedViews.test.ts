@@ -101,13 +101,14 @@ test('api 层：资源域保存走 JSON body + scope=resource-locator（与连�
   assert.ok(saveCall, 'saveResourceSavedView 必须以 query 为请求体 POST（JSON 形态端点）');
 });
 
-test('hook：资源域四段编排（列表/应用/保存/删除）+ 三条连接域语义', () => {
-  const hookSource = readSource('../src/hooks/useResourceSavedViews.ts');
-  assert.match(hookSource, /listSavedViews\('resource-locator'\)/);
-  assert.match(hookSource, /saveResourceSavedView\(name, query\)/);
+test('hook：通用 useSavedViews 四段编排（列表/应用/保存/删除）+ 三条契约语义', () => {
+  // 2026-12-07：useResourceSavedViews 与 useConnectionSavedViews 合并为单一泛型 hook useSavedViews。
+  const hookSource = readSource('../src/hooks/useSavedViews.ts');
+  assert.match(hookSource, /listSavedViews\(scope\)/);
+  assert.match(hookSource, /saveRef\.current\(name, query\)/);
   assert.match(hookSource, /deleteSavedView\(view\.id\)/);
-  // 应用视图 = urlFragment 反解回筛选 query，交 replaceQuery 落地（同一台状态机）
-  assert.match(hookSource, /replaceQuery\(queryFromResourceSavedView\(\{/);
+  // 应用视图 = urlFragment 经注入的 parseFragment 反解回筛选 query，交 replaceQuery 落地
+  assert.match(hookSource, /replaceQuery\(parseRef\.current\(\{/);
   assert.match(hookSource, /rawFragmentRef\.current\.get\(view\.id\)/);
   // 失败必须回响：保存/删除两条 catch 都进 feedback（静默吞掉=用户以为存上了）
   assert.match(hookSource, /feedback\.error\('视图删除失败/);
@@ -118,19 +119,19 @@ test('hook：资源域四段编排（列表/应用/保存/删除）+ 三条连�
 
 test('页面：hook 接线 + 应用视图同步 matchMode 派生态并保留页长 + 删除确认', () => {
   const pageSource = readSource('../src/pages/ResourceLocatorPage.tsx');
-  // 页面只通过 hook 取得这组能力（不得直接调三个端点——连接页同款裁决）
-  assert.match(pageSource, /useResourceSavedViews\(\{ query, replaceQuery: applySavedViewQuery/);
+  const menuSource = readSource('../src/components/SavedViewsMenu.tsx');
+  // 页面只通过统一 useSavedViews hook + SavedViewsMenu 取得这组能力（不得直接调 listSavedViews）
+  assert.match(pageSource, /from '\.\.\/hooks\/useSavedViews'/);
+  assert.match(pageSource, /useSavedViews\(\{\s*scope: 'resource-locator',[\s\S]{0,200}?save: saveResourceSavedView,\s*parseFragment: queryFromResourceSavedView,\s*replaceQuery: applySavedViewQuery/);
+  assert.match(pageSource, /<SavedViewsMenu\s+views=\{savedViewsState\}/);
   assert.doesNotMatch(pageSource, /listSavedViews\('resource-locator'\)/,
     '页面又直接调了 saved-views 端点——编排只应存在于 hook 里');
   // 应用视图必须同步 matchMode 派生态（挂载/hashchange 应用链同款）并保留当前页长
   assert.match(pageSource, /setMatchMode\(next\.matchMode \|\| 'CONTAINS'\)/);
   assert.match(pageSource, /\.\.\.next, pageSize: query\.pageSize \|\| DEFAULT_PAGE_SIZE/);
-  // 删除前 Modal.confirm（误删高价值排障组合不可恢复，连接域同款确认）
-  assert.match(pageSource, /title: '删除常用视图'/);
-  // 下拉打开时重载列表（打开即拉新，不展示陈旧清单）
-  assert.match(pageSource, /if \(open\) \{\s*reloadSavedViews\(\);/);
-  // 反解产物类型上来自资源域 view 模块（不是连接域反解器）
-  assert.match(pageSource, /from '..\/hooks\/useResourceSavedViews'/);
+  // 删除前统一 confirmAction 确认 + 下拉打开时重载列表（由共享 SavedViewsMenu 单源承载）
+  assert.match(menuSource, /confirmAction\(\{[\s\S]{0,120}?title: '删除常用视图'/);
+  assert.match(menuSource, /if \(open\) reloadSavedViews\(\);/);
 });
 
 test('共享纯逻辑单点定义：connections/savedViewsView 对共享文件 re-export', () => {

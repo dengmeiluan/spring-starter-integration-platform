@@ -68,9 +68,8 @@ test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] /
   const slice = page.slice(at, at + 7000);
   // 2026-12-01：菜单体收敛进 configRowMenu 工厂，触发方式留在使用处的 Dropdown——
   // 断言两者都接上（工厂在 slice 内，Dropdown 用该工厂）。
-  // 2026-12-01 收编引擎：行是多 td，Dropdown 包裹行不再成立——改为 onRow 记坐标 +
-  // 受控 Menu 渲染，菜单内容仍是同一个 configRowMenu 工厂。
-  assert.match(page, /onContextMenu: \(event: React\.MouseEvent<HTMLTableRowElement>\) =>/, '行没有接右键');
+  // 2026-12-07 收编 ConsoleTable 单源：行右键由 onRowContextMenu 接管，菜单内容仍是同一个 configRowMenu 工厂。
+  assert.match(page, /onRowContextMenu=\{\(event, row\) =>/, '行没有接 onRowContextMenu 右键');
   assert.match(page, /<Menu \{\.\.\.configRowMenu\(rowMenu\.entry\)\} \/>/, '右键菜单没有用 configRowMenu 工厂渲染');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
@@ -107,7 +106,7 @@ test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] /
     /: activeNamespaceIsProduction\s*\?\s*'生产命名空间默认禁止写入，如需发布请联系管理员开启 allow-publish-production 开关/,
     '「编辑内容」生产档 tooltip 不是诚实口径（默认禁止+联系管理员开启，勿写死「禁止」）',
   );
-  assert.match(slice, /disabled: activeNamespaceIsPublic \|\| activeNamespaceIsProduction,/, '「编辑内容」在 public/生产命名空间没有置灰（红线：与页头新建配置同一判据）');
+  assert.match(slice, /disabled: activeNamespaceIsPublic \|\| activeNamespaceIsProduction \|\| isEntryMasked\(entry\),/, '「编辑内容」在 public/生产/全环境密钥脱敏配置没有置灰');
   assert.match(page, /state\.permissions\.includes\('infra:config:write'\)/, '写权限判据不是 permissions.includes(infra:config:write)');
   assert.match(slice, /openEditConfig\(entry\)/, '「编辑内容」没有接 openEditConfig 打开动线');
   // ①-b（2026-11-21 波10 W-F3）「删除配置」：权限门内 + danger 红档 + 红线置灰
@@ -125,8 +124,8 @@ test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] /
   );
   assert.match(
     slice,
-    /key === 'delete-config'\) \{\s*setDeleteTarget\(entry\);\s*setDeleteOpen\(true\);/,
-    '「删除配置」没有先过确认弹窗（setDeleteTarget/setDeleteOpen）——不可逆动作不允许点了就删',
+    /key === 'delete-config'\) \{\s*confirmDeleteEntry\(entry\);/,
+    '「删除配置」没有先过 confirmDeleteEntry（confirmAction 确认弹层）——不可逆动作不允许点了就删',
   );
   // ②「全环境查此 Data ID」（写侧闭环·单条多环境总览）：坐标进 envOverviewTarget
   assert.match(
@@ -155,12 +154,12 @@ test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] /
   assert.match(page, /import ConfigEditDrawer, \{ type ConfigEditTarget \} from '\.\.\/features\/config-center\/ConfigEditDrawer';/, 'ConfigEditDrawer 导入形态');
 });
 
-// ── ③ 组头行右键复用左栏菜单 ────────────────────────────────────────────────
-test('W16-3：组头行右键接左栏同一份分组菜单（groupContextMenu 共享工厂，零复制）', () => {
+// ── ③ 组头行右键复用共享分组菜单工厂 ────────────────────────────────────────
+test('W16-3：组头行右键走 groupContextMenu 共享工厂（旧左栏拆除后保留唯一消费点，零复制）', () => {
   assert.match(page, /const groupContextMenu = useCallback\(\(group: string\): MenuProps => \(\{/, '分组菜单没有抽成共享工厂');
-  // 恰有两处消费：左栏分组项 + 主列表组头行——多一处是复制，少一处是缺口
+  // 2026-12-08：拆除旧 240px 左侧双侧栏后，主列表组头行是唯一消费点
   const uses = [...page.matchAll(/menu=\{groupContextMenu\(/g)];
-  assert.equal(uses.length, 2, `groupContextMenu 应恰有两处消费（左栏+组头），实际 ${uses.length}`);
+  assert.equal(uses.length, 1, `groupContextMenu 应恰有一处消费（主列表组头），实际 ${uses.length}`);
   assert.match(page, /menu=\{groupContextMenu\(row\.group\)\}/, '组头右键没有接 groupContextMenu(row.group)');
   // 分组菜单的四个完整项只在工厂出现一次（复制第二份会翻倍——「共享」裁决的反向钉）。
   // 用 key+label 全形而不是裸 key：行菜单也有 copy-link 项（复制配置链接），裸 key 会误伤。
@@ -200,7 +199,7 @@ test('W16-5：整组对比只看差异开关——过滤走纯函数、默认全
   assert.match(groupDiffDrawer, /filterGroupDiffRows\(rows, onlyDiff\)/, '过滤没有走纯函数 filterGroupDiffRows');
   assert.match(groupDiffDrawer, /aria-pressed=\{onlyDiff\}/, '开关缺 aria-pressed（对齐单文件 onlyDiff 范式）');
   assert.match(groupDiffDrawer, /只看差异（\{diffRowCount\}）/, '缺「只看差异（N）」角标');
-  assert.match(groupDiffDrawer, /visibleRows\.map\(\(row\) =>/, '汇总表渲染没有吃过滤后行集');
+  assert.match(groupDiffDrawer, /<ConsoleTable<GroupRow>[\s\S]{0,200}?data=\{visibleRows\}/, '汇总表（ConsoleTable）渲染没有吃过滤后行集 visibleRows');
   assert.match(groupDiffDrawer, /已比出的行全部相同/, '过滤后全空时缺「全部相同」如实提示（空表格让人猜）');
   // 会话级裁决：不落库、不进 open 重置 effect（同一会话连续对比几组时偏好保留）
   assert.doesNotMatch(groupDiffDrawer, /localStorage/, '只看差异开关不得落库（会话级裁决）');

@@ -1,12 +1,10 @@
-import { Alert, Button, Drawer, Progress, Tooltip, Typography } from 'antd';
+import { Alert, Button, Progress, Tooltip, Typography } from 'antd';
+import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 import SemanticTag from '../../components/SemanticTag';
-import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
-import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import { useExpandedPreference } from '../../hooks/useExpandedPreference';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
-import { useListExpandedPreference } from './ResourceDistributionDrawers.tsx';
-import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 import { InlineLoading } from '../../components/console/InlineLoading';
 
 /**
@@ -33,67 +31,55 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
     socketConnected, startResourceRefresh, cancelResourceRefresh, refreshStarting,
     cancellingRefresh,
   } = props;
-  // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接/资源详情抽屉同款接线；键为 Lead 预登记）
-  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.refreshDrawer.width.v1');
-  // 波14 W-A7 任务4：来源结果清单展开出口——几十个来源逐行时 240px 小窗滚不完，
-  // 展开解除高度限制随抽屉整体滚（ResourceDistributionDrawers 三处固定高列表同款
-  // 判例：useListExpandedPreference 记忆 + Button type="text" size="small"）。
-  const { expanded: outcomesExpanded, toggle: toggleOutcomesExpanded } = useListExpandedPreference('infra.locator.refreshOutcomesExpanded.v1');
+  const { expanded: outcomesExpanded, toggle: toggleOutcomesExpanded } = useExpandedPreference('infra.locator.refreshOutcomesExpanded.v1');
   return (
-    <>
-        {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。
-            2026-11-20 W3：宽度可拖（左缘手柄，双击复位）。 */}
-        <Drawer
+    <ConsoleDrawer
       rootClassName="infra-console-layer"
-          width={drawerWidth ?? 'min(720px, 100vw)'}
-          title={INFRA_TERMS.refreshSources}
-          open={refreshModalOpen}
-          onClose={closeRefreshModal}
-          footer={(
-            /* 2.0.53：三态统一套 .infra-drawer-footer（右对齐+gap8）；兜底态主操作
-               （重试）右置，与全站 footer 语言一致。 */
-            <DrawerFooter>
-              {progress.status === 'RUNNING' || progress.status === 'STARTING'
-                || progress.status === 'QUEUED' ? (
-                <Tooltip title={socketConnected ? undefined : '连接已断开，无法发送取消请求'} trigger={['hover', 'focus']}>
-                  <span
-                    className="infra-refresh-guard"
-                    tabIndex={!socketConnected ? 0 : -1}
-                    aria-label={!socketConnected ? '取消任务不可用：连接已断开，无法发送取消请求' : undefined}
-                  >
-                    <Button
-                      icon={<StopOutlined />}
-                      danger
-                      disabled={!socketConnected || cancellingRefresh}
-                      loading={cancellingRefresh}
-                      onClick={() => void cancelResourceRefresh()}
-                    >
-                      取消任务
-                    </Button>
-                  </span>
-                </Tooltip>
-              ) : progress.status === 'COMPLETED' ? (
-                <Button type="primary" onClick={closeRefreshModal}>查看更新后的目录</Button>
-              ) : (
-                <>
-                  <Button onClick={closeRefreshModal}>关闭</Button>
-                  <Button
-                    type="primary"
-                    icon={<ReloadOutlined />}
-                    loading={refreshStarting === 'refresh'}
-                    onClick={() => void startResourceRefresh()}
-                  >
-                    {/* 该动作是 59k 目录全量重扫（服务级重动作）——叫「重试」会让用户
-                        以为只补失败来源 */}
-                    重新扫描全部来源
-                  </Button>
-                </>
-              )}
-            </DrawerFooter>
-          )}
-          destroyOnHidden
-        >
-          <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
+      storageKey="infra.locator.refreshDrawer.width.v1"
+      defaultWidth="min(720px, 100vw)"
+      title={INFRA_TERMS.refreshSources}
+      open={refreshModalOpen}
+      onClose={closeRefreshModal}
+      footer={(
+        progress.status === 'RUNNING' || progress.status === 'STARTING'
+          || progress.status === 'QUEUED' ? (
+          <Tooltip title={socketConnected ? undefined : '连接已断开，无法发送取消请求'} trigger={['hover', 'focus']}>
+            <span
+              className="infra-refresh-guard"
+              tabIndex={!socketConnected ? 0 : -1}
+              aria-label={!socketConnected ? '取消任务不可用：连接已断开，无法发送取消请求' : undefined}
+            >
+              <Button
+                icon={<StopOutlined />}
+                danger
+                disabled={!socketConnected || cancellingRefresh}
+                loading={cancellingRefresh}
+                onClick={() => void cancelResourceRefresh()}
+              >
+                取消任务
+              </Button>
+            </span>
+          </Tooltip>
+        ) : progress.status === 'COMPLETED' ? (
+          <Button type="primary" onClick={closeRefreshModal}>查看更新后的目录</Button>
+        ) : (
+          <>
+            <Button onClick={closeRefreshModal}>关闭</Button>
+            <Button
+              type="primary"
+              icon={<ReloadOutlined />}
+              loading={refreshStarting === 'refresh'}
+              onClick={() => void startResourceRefresh()}
+            >
+              {/* 该动作是 59k 目录全量重扫（服务级重动作）——叫「重试」会让用户
+                  以为只补失败来源 */}
+              重新扫描全部来源
+            </Button>
+          </>
+        )
+      )}
+      destroyOnHidden
+    >
           {!socketConnected && ['RUNNING', 'STARTING', 'QUEUED'].includes(progress.status) ? (
             <Alert
               type="warning"
@@ -197,7 +183,6 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
               ) : null}
             </div>
           )}
-        </Drawer>
-    </>
+    </ConsoleDrawer>
   );
 }

@@ -23,7 +23,7 @@ const resourceColumns = read('../src/features/resource-locator/resourceColumns.t
 const distribution = read('../src/features/resource-locator/ResourceDistributionDrawers.tsx');
 const linksPage = read('../src/pages/PlatformLinksPage.tsx');
 const editModal = read('../src/pages/PlatformLinkEditModal.tsx');
-const searchBox = read('../src/components/SearchBox.tsx');
+const searchBox = read('../src/components/SearchInput.tsx');
 const connectionsCss = read('../src/styles/connections.css');
 const platformLinksCss = read('../src/styles/platform-links.css');
 
@@ -77,40 +77,39 @@ test('C5 本地调试动作列：死宽改弹性（可收缩 + 保底宽）', ()
   assert.match(connectionsCss, /min-width: 148px;/, '压缩保底：按钮短语仍可读');
 });
 
-test('C2 导出预检明细表：7 列接 useColumnWidths（列宽拖拽记忆 + scroll.x 联动）', () => {
-  // 2026-12-01：表格本体收编 ConsoleTableSurface——记忆/拖拽/列序锚由引擎注入，
-  // 本页保留注册表与受控宽度（同一意图，新载体）。
+test('C2 导出预检明细表：7 列接 ConsoleTable 列宽记忆与拖拽', () => {
+  // 2026-12-07：全站表格收编为唯一组件 ConsoleTable——列宽记忆（useColumnWidths）、
+  // 拖拽手柄与键盘调宽均由引擎内建，ExportDrawer 声明 storageKey + 7 列 widthKey。
   const surface = readFileSync(
     new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
     'utf8',
   );
   assert.match(surface, /'data-resizable': widthKey/, '引擎需给列头挂 data-resizable（全局手柄 CSS 消费）');
-  assert.match(exportDrawer, /useColumnWidths\('infra\.connections\.exportPreflightColWidths\.v1'\)/);
-  assert.match(exportDrawer, /scroll=\{\{ x: preScrollX, y: 240 \}\}/, '横向滚动宽应随列宽记忆联动');
-  assert.match(exportDrawer, /<ConsoleTableSurface</, '明细表应走统一表格表面');
-  // 7 个注册表键全部被消费（width + onHeaderCell 成对）
+  assert.match(surface, /useColumnWidths\(storageKey \?\? `infra\.consoleTable\.\$\{tableId\}\.colWidths\.v1`\)/);
+  assert.match(exportDrawer, /storageKey="infra\.connections\.exportPreflightColWidths\.v1"/);
+  assert.match(exportDrawer, /scroll=\{\{ x: 'max-content', y: 240 \}\}/, '横向滚动宽应自适应内容并保留纵向 240px');
+  assert.match(exportDrawer, /<ConsoleTable</, '明细表应走统一表格组件 ConsoleTable');
+  // 7 个列宽键全部在列定义中声明（由 ConsoleTable 统一注入宽度与手柄）
   const keys = ['connection', 'provider', 'product', 'refs', 'compat', 'preview', 'category'];
   for (const key of keys) {
-    const uses = (exportDrawer.match(new RegExp(`pre\\|${key}`, 'g')) || []).length;
-    assert.ok(uses >= 2, `pre|${key} 应同时出现在注册表与列定义（至少 2 处），实际 ${uses}`);
+    assert.match(exportDrawer, new RegExp(`widthKey:\\s*'pre\\|${key}'`), `pre|${key} 应在列定义中声明 widthKey`);
   }
-  // 固定宽不得回流：明细表列宽不再写死 268
-  assert.ok(!exportDrawer.includes('width: 268,'), '连接列不应再写死 268px');
 });
 
 test('R168/R213 导出预检明细表拖拽并入统一手柄：可见手柄 + 右侧让位 + ←/→/Home', () => {
-  // 2026-12-01：手柄/让位/键盘全部下沉 ConsoleTableSurface，页面只受控注入宽度与复位。
+  // 2026-12-07：手柄/让位/键盘全部下沉 ConsoleTable，页面传入 storageKey 由引擎托管记忆与复位。
   const surface = readFileSync(
     new URL('../src/components/table/ConsoleTable.tsx', import.meta.url),
     'utf8',
   );
   assert.match(surface, /createHeaderResizeCell\(/, '应使用统一表头手柄工厂');
-  assert.match(surface, /beginTableColumnResize\(/, '鼠标拖拽应走统一右侧让位');
-  assert.match(surface, /yieldedPanelWidths\(/, '键盘调宽应按声明列序让位（固定列隔离）');
+  assert.match(surface, /beginTableColumnResize\(/, '鼠标拖拽应走统一列宽引擎');
+  assert.match(surface, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/, '键盘调宽应由统一引擎提供');
   assert.match(surface, /const step = event\.shiftKey \? 24 : 8;/, '键盘步长 ←/→ ±8、Shift ±24');
   assert.match(surface, /event\.key === 'Home'[\s\S]{0,120}resetWidth\(key\)/, 'Home 复位该列偏好');
-  assert.match(exportDrawer, /onWidthsChange=\{setPreColumnWidths\}/, '需批量写入让位列');
-  assert.match(exportDrawer, /onWidthReset=\{resetPreColWidth\}/, '复位应回写页面记忆');
+  assert.match(surface, /\(onWidthsChange \?\? owned\.setColumnWidths\)\(next\)/, '引擎应批量写入让位列');
+  assert.match(surface, /\(onWidthReset \?\? owned\.resetColumnWidth\)\(key\)/, '引擎复位应回写记忆');
+  assert.match(exportDrawer, /storageKey="infra\.connections\.exportPreflightColWidths\.v1"/, 'ExportDrawer 应接入独立列宽记忆键');
   assert.doesNotMatch(exportDrawer, /role: 'separator'/, 'th 不再自带 separator（语义已在手柄）');
 });
 
@@ -139,25 +138,22 @@ test('R2 跨源同源组组名：ellipsis 换 tooltip 模式', () => {
   );
 });
 
-test('P1 平台链接分组标签列：列宽变量化 + 拖拽手柄 + 组名 title', () => {
-  assert.match(
-    platformLinksCss,
-    /grid-template-columns: var\(--platform-links-group-col, 148px\) minmax\(0, 1fr\)/,
-    '标签列死宽应改 CSS 变量',
-  );
+test('P1 平台链接横向表格弹性：ConsoleTable 列宽记忆 + fitToContainer + 顶部分组胶囊 title', () => {
+  // 2026-12-08：旧 148px 左侧分组标签列与卡片堆叠已升级为全宽横向 ConsoleTable + 顶部分组胶囊条，
+  // 列宽拖拽与记忆统一交给 ConsoleTable（storageKey="infra.platformLinks.colWidths.v1"）。
   assert.ok(
     !platformLinksCss.includes('grid-template-columns: 148px'),
     '148px 死宽声明不应残留',
   );
-  assert.match(platformLinksCss, /\.platform-links-group-handle/, '应有拖拽手柄样式（cc-col-handle 同配方）');
-  assert.match(linksPage, /title=\{group\.group \|\| '未分组'\}/, '组名应挂 title');
-  assert.match(linksPage, /platform-links-group-handle/, '页面应渲染手柄');
-  assert.match(linksPage, /value=\{groupColWidth\}/, '手柄应带当前值绑定（SplitterHandle）');
+  assert.match(platformLinksCss, /\.platform-links-group-bar/, '应有顶部分组胶囊筛选条样式');
+  assert.match(linksPage, /<ConsoleTable<InfrastructurePlatformLinkVO>/, '页面应渲染横向 ConsoleTable');
   assert.match(
     linksPage,
-    /window\.localStorage\.getItem\('infra\.platform-links\.groupColWidth\.v1'\)/,
-    '列宽应持久化记忆',
+    /storageKey="infra\.platformLinks\.colWidths\.v1"/,
+    '表格列宽应持久化记忆',
   );
+  assert.match(linksPage, /fitToContainer/, '表格应启用容器自适应收缩');
+  assert.match(linksPage, /title=\{pill\.label\}/, '分组胶囊长组名应挂 title');
 });
 
 test('P3 编辑弹窗环境 AutoComplete：与分组字段同口径的弹层自适应', () => {

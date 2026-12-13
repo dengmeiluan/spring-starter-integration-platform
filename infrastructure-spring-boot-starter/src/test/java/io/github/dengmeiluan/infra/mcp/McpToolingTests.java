@@ -225,13 +225,29 @@ public final class McpToolingTests {
                     org.mockito.Mockito.mock(
                             io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService.class);
             when(authorization.consumeMachineTicket("ticket-1")).thenReturn(true);
-            invoker.setProductionExportGateway(authorization,
-                    new io.github.dengmeiluan.infra.export.ProductionExportProperties());
+            io.github.dengmeiluan.infra.export.ProductionExportProperties props =
+                    new io.github.dengmeiluan.infra.export.ProductionExportProperties();
+            props.setEnabled(true);
+            props.setAllowedCidrs(Collections.singletonList("10.20.0.0/16"));
+            io.github.dengmeiluan.infra.export.ProductionExportGuard guard =
+                    new io.github.dengmeiluan.infra.export.ProductionExportGuard(
+                            props, new io.github.dengmeiluan.infra.spi.InMemoryInfrastructureCache(),
+                            new com.fasterxml.jackson.databind.ObjectMapper());
+            invoker.setProductionExportGateway(authorization, props);
+            invoker.setProductionExportGuard(guard);
 
-            Object result = invoker.invoke(
-                    principal("infra:connection:view",
-                            io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION),
-                    "infra_connections", "dbx-config", args("exportToken", "ticket-1"));
+            McpCallContext ctx = new McpCallContext();
+            ctx.setRemoteIp("10.20.1.2");
+            McpCallContext prev = McpCallContext.enter(ctx);
+            Object result;
+            try {
+                result = invoker.invoke(
+                        principal("infra:connection:view",
+                                io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION),
+                        "infra_connections", "dbx-config", args("exportToken", "ticket-1"));
+            } finally {
+                McpCallContext.restore(prev);
+            }
             java.util.Map<?, ?> payload = (java.util.Map<?, ?>) result;
             assertEquals("all", payload.get("scope"));
             assertEquals(0, payload.get("omittedProduction"));
@@ -737,9 +753,9 @@ public final class McpToolingTests {
             McpException ex = assertThrows(McpException.class, () ->
                     probeInvoker(probe).invoke(principal("infra:connection:view"),
                             "infra_connections", "redis-key-probe",
-                            args("connectionId", "c-1", "key", "session:k", "keyword", "order")));
-            assertEquals(-32602, ex.getCode(), "白名单只收 connectionId+key");
-            assertTrue(ex.getMessage().contains("keyword"), "实际=" + ex.getMessage());
+                            args("connectionId", "c-1", "key", "session:k", "pageSize", Integer.valueOf(10))));
+            assertEquals(-32602, ex.getCode(), "白名单只收 connectionId+key+environment+keyword");
+            assertTrue(ex.getMessage().contains("pageSize"), "实际=" + ex.getMessage());
             verify(probe, never()).probe(any(), any());
         }
 
@@ -1632,7 +1648,7 @@ public final class McpToolingTests {
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
                                     "list-history", "get-history", "list-listeners", "publish-config",
                                     "delete-config", "rollback-config", "publish-audit",
-                                    "referencing-resources")),
+                                    "referencing-resources", "namespace-drift")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -3068,7 +3084,7 @@ public final class McpToolingTests {
 
         @Test
         void sessionOutputSchemaMatchesInvokerReturnFieldByField() throws Exception {
-            // keyService=null → quota 走 enforced=false 分支：返回 7 个顶层字段
+            // keyService=null → quota 走 enforced=false 分支：返回 11 个顶层字段（oneOf 第 0 支）
             McpToolInvoker invoker = new McpToolInvoker(null, null, null);
             Object data = invoker.invoke(
                     new McpPrincipal("schema-key",
@@ -3076,9 +3092,11 @@ public final class McpToolingTests {
                     "infra_session", "session", new LinkedHashMap<String, Object>());
 
             Set<String> returned = serializedFieldNames(data);
-            Map<String, Object> properties = schemaProperties(registry.find("infra_session"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>)
+                    oneOfVariant(registry.find("infra_session"), 0).get("properties");
             assertEquals(properties.keySet(), returned,
-                    "infra_session：schema 声明与 invoker 返回必须逐字段一致（返回=" + returned + "）");
+                    "infra_session.session：schema 声明与 invoker 返回必须逐字段一致（返回=" + returned + "）");
 
             // quota 子对象：方向是「返回 ⊆ 声明」——minute/day/month 是 enforced=true 才有的条件字段
             @SuppressWarnings("unchecked")
@@ -3091,6 +3109,23 @@ public final class McpToolingTests {
                 assertTrue(quotaProperties.containsKey(field),
                         "infra_session.quota 返回了未声明的字段 " + field);
             }
+
+            // security-audit（oneOf 第 1 支）：需 infra:mcp:overview 权限，返回字段与 schema 逐一对齐
+            io.github.dengmeiluan.infra.audit.InfraSecurityAuditService auditService =
+                    new io.github.dengmeiluan.infra.audit.InfraSecurityAuditService(
+                            new io.github.dengmeiluan.infra.audit.InMemoryInfraSecurityAuditStore(),
+                            null, null, null);
+            invoker.setSecurityAuditService(auditService);
+            Object auditData = invoker.invoke(
+                    new McpPrincipal("audit-key",
+                            new HashSet<String>(Arrays.asList("infra:mcp:overview")), false),
+                    "infra_session", "security-audit", new LinkedHashMap<String, Object>());
+            Set<String> auditReturned = serializedFieldNames(auditData);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> auditProperties = (Map<String, Object>)
+                    oneOfVariant(registry.find("infra_session"), 1).get("properties");
+            assertEquals(auditProperties.keySet(), auditReturned,
+                    "infra_session.security-audit：schema 声明与 invoker 返回必须逐字段一致（返回=" + auditReturned + "）");
         }
 
         @Test
@@ -3385,12 +3420,15 @@ public final class McpToolingTests {
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "list", "instances", "get", "related", "verify", "census", "refresh",
-                            "verification-history", "redis-key-probe", "cloud-api", "dbx-config")),
+                            "verification-history", "redis-key-probe", "cloud-api", "dbx-config",
+                            "connection-impact")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
                             "refresh-policy",
-                            "table-metadata", "topic-config", "consumer-group-detail",
+                            "table-metadata", "table-inspect", "topic-health",
+                            "consumer-group-inspect", "table-schema-diff", "database-inspect", "index-inspect",
+                            "topic-config", "consumer-group-detail",
                             "index-mapping", "detail-panels", "cloud-detail",
                             "verify", "live-search", "console-link")),
                     registry.find("infra_resources").getActions());

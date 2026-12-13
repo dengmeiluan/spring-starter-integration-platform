@@ -1,8 +1,19 @@
 import axios from 'axios';
 import { normalizeCatalogStats, normalizeResourceOptions } from './catalogStats';
 import { useAuthStore } from '../store/auth';
-import request, { currentNavigationSignal, resolveApiBaseUrl, LONG_TASK_TIMEOUT_MS } from './request';
+import request, {
+  currentNavigationSignal,
+  resolveApiBaseUrl,
+  LONG_TASK_CONFIG,
+  LONG_TASK_TIMEOUT_MS,
+} from './request';
 import { isRequestCancelled } from './apiError';
+import {
+  dbxRequirementMessage,
+  isDbxExportDeniedByIp,
+  resolveDbxAuthorizationIpAllowed,
+  resolveDbxErrorIpAllowed,
+} from './dbxExportPolicy';
 import { serializeInfrastructureQuery } from './infrastructureQuery';
 
 /**
@@ -384,10 +395,10 @@ export interface InfrastructureSuggestVO {
   share: number;
 }
 
-export function suggestConnectionFacets(q: string, limit = 8) {
+export function suggestConnectionFacets(q: string, limit = 8, signal?: AbortSignal) {
   return request.get<unknown, InfrastructureSuggestVO[]>(
     '/infrastructure/connections/suggest-facets',
-    { params: { q, limit }, suppressGlobalError: true },
+    { params: { q, limit }, signal, suppressGlobalError: true },
   );
 }
 
@@ -413,9 +424,10 @@ export interface InfrastructureUnifiedSearchGroupVO {
   items: InfrastructureUnifiedSearchItemVO[];
 }
 
-export function searchInfrastructure(keyword: string, limit = 8) {
+export function searchInfrastructure(keyword: string, limit = 8, signal?: AbortSignal) {
   return request.get<unknown, InfrastructureUnifiedSearchGroupVO[]>('/infrastructure/search', {
     params: { q: keyword, limit },
+    signal,
     suppressGlobalError: true,
   });
 }
@@ -428,8 +440,9 @@ export interface InfrastructureUserRecentVO {
   useCount: number;
 }
 
-export function listRecentObjects() {
+export function listRecentObjects(signal?: AbortSignal) {
   return request.get<unknown, InfrastructureUserRecentVO[]>('/infrastructure/recents', {
+    signal,
     suppressGlobalError: true,
   });
 }
@@ -461,9 +474,10 @@ export interface InfrastructureSavedViewVO {
   urlFragment: string;
 }
 
-export function listSavedViews(scope = 'connections') {
+export function listSavedViews(scope = 'connections', signal?: AbortSignal) {
   return request.get<unknown, InfrastructureSavedViewVO[]>('/infrastructure/saved-views', {
     params: { scope },
+    signal,
     suppressGlobalError: true,
   });
 }
@@ -506,9 +520,10 @@ export function deleteSavedView(id: number) {
   });
 }
 
-export function listInfrastructureConnections(params: InfrastructureConnectionQuery) {
+export function listInfrastructureConnections(params: InfrastructureConnectionQuery, signal?: AbortSignal) {
   // 2026-09-04 URL 过长治理：查询走 POST body（筛选维度×值集合增长不再受 URL 长度限制）
   return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', params, {
+    signal,
     suppressGlobalError: true,
     readOnlyPost: true,
     ...CATALOG_READ_CONFIG,
@@ -605,10 +620,14 @@ export function fetchConnectionInstances(
   );
 }
 
-export function refreshInfrastructureConnections(params: InfrastructureConnectionQuery) {  return request.post<unknown, InfrastructureConnectionListVO>(
+export function refreshInfrastructureConnections(
+  params: InfrastructureConnectionQuery,
+  signal?: AbortSignal,
+) {
+  return request.post<unknown, InfrastructureConnectionListVO>(
     '/infrastructure/connections/refresh',
     params,
-    { suppressGlobalError: true },
+    { ...LONG_TASK_CONFIG, ...(signal ? { signal } : {}), suppressGlobalError: true },
   );
 }
 
@@ -628,10 +647,10 @@ export function copyInfrastructureSecret(connectionId: string, format: string) {
   );
 }
 
-export function getInfrastructureVerificationHistory(connectionId: string) {
+export function getInfrastructureVerificationHistory(connectionId: string, signal?: AbortSignal) {
   return request.get<unknown, InfrastructureVerificationHistoryResultVO>(
     `/infrastructure/connections/${encodeURIComponent(connectionId)}/verification-history`,
-    { suppressGlobalError: true },
+    { signal, suppressGlobalError: true },
   );
 }
 
@@ -725,25 +744,28 @@ export interface RedisKeyProbeResult {
   type: string | null;
   ttlSeconds: number | null;
   message: string | null;
+  value?: string | null;
+  valueTruncated?: boolean;
 }
 
 export function previewConnectionTemplate(
   connectionId: string,
   snapshotVersion: string,
   templateKey: InfrastructureTemplateKey,
+  signal?: AbortSignal,
 ) {
   return request.post<unknown, InfrastructureExportTemplatePreviewVO>(
     `/infrastructure/connections/${encodeURIComponent(connectionId)}/template-preview`,
     { connectionId, snapshotVersion, templateKey },
-    { suppressGlobalError: true },
+    { signal, readOnlyPost: true, suppressGlobalError: true },
   );
 }
 
-export function probeRedisKey(connectionId: string, key: string) {
+export function probeRedisKey(connectionId: string, key: string, signal?: AbortSignal) {
   return request.post<unknown, RedisKeyProbeResult>(
     `/infrastructure/connections/${encodeURIComponent(connectionId)}/redis-key/probe`,
     { key },
-    { suppressGlobalError: true },
+    { signal, readOnlyPost: true, suppressGlobalError: true },
   );
 }
 
@@ -842,20 +864,23 @@ export interface DbxExportRequirements {
 
 export interface DbxExportAuthorizationStatus {
   allowed: boolean;
-  reason: string;
-  productionExport: DbxExportRequirements;
+  ipAllowed?: boolean;
+  reason?: string;
+  productionExport?: DbxExportRequirements;
 }
 
 /** 生产导出被拒（403）：带原因码与逐条要求，UI 据此给出可行动下一步。 */
 export class DbxExportDeniedError extends Error {
   readonly code: string;
   readonly requirements?: DbxExportRequirements;
+  readonly ipAllowed?: boolean;
 
-  constructor(message: string, code: string, requirements?: DbxExportRequirements) {
+  constructor(message: string, code: string, requirements?: DbxExportRequirements, ipAllowed?: boolean) {
     super(message);
     this.name = 'DbxExportDeniedError';
     this.code = code;
     this.requirements = requirements;
+    this.ipAllowed = ipAllowed;
   }
 }
 
@@ -872,19 +897,25 @@ async function dbxErrorFrom(error: unknown): Promise<DbxExportDeniedError | null
   }
   const envelope = data as { data?: unknown; message?: unknown } | null;
   const inner = (envelope?.data ?? envelope) as
-    { code?: unknown; message?: unknown; requirements?: unknown } | null;
-  const code = inner?.code === undefined ? '' : String(inner.code);
+    { code?: unknown; errorCode?: unknown; message?: unknown; requirements?: unknown; ipAllowed?: unknown } | null;
+  const rawCode = inner?.errorCode ?? inner?.code;
+  const code = rawCode === undefined ? '' : String(rawCode);
   if (!code) return null;
   const message = typeof inner?.message === 'string' ? inner.message
     : typeof envelope?.message === 'string' ? envelope.message : 'DBX 导出被拒绝';
-  return new DbxExportDeniedError(
-    message, code, inner?.requirements as DbxExportRequirements | undefined,
-  );
+  const requirements = inner?.requirements as DbxExportRequirements | undefined;
+  const ipAllowed = resolveDbxErrorIpAllowed(code, inner?.ipAllowed);
+  return new DbxExportDeniedError(message, code, requirements, ipAllowed);
 }
 
 /** 生产导出授权状态：缺什么一眼看清（超管权限 / 网段 / 签名）。 */
-export function fetchDbxExportAuthorization(): Promise<DbxExportAuthorizationStatus> {
-  return request.get('/infrastructure/connections/dbx-config/authorization');
+export function fetchDbxExportAuthorization(
+  options?: { suppressGlobalError?: boolean; signal?: AbortSignal },
+): Promise<DbxExportAuthorizationStatus> {
+  return request.get('/infrastructure/connections/dbx-config/authorization', {
+    ...(options?.suppressGlobalError ? { suppressGlobalError: true } : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
 }
 
 /** OAuth 授权码（超管 + 允许网段才签发；60s 一次性）。 */
@@ -971,17 +1002,20 @@ export async function downloadDbxConfig(
  */
 export async function downloadDbxConfigAuthorized(signal?: AbortSignal): Promise<DbxConfigDownload> {
   try {
-    return await downloadDbxConfig();
+    return await downloadDbxConfig(signal);
   } catch (error) {
     if (!(error instanceof DbxExportDeniedError)) throw error;
     if (error.code !== 'EXPORT_TICKET_REQUIRED' && error.code !== 'EXPORT_CODE_INVALID') {
       throw error;
     }
     // 先查「缺哪一层」：缺权限/网段外时直接给具体原因，不去空跑一次 authorize。
-    const status = await fetchDbxExportAuthorization().catch(() => null);
+    const status = await fetchDbxExportAuthorization({ suppressGlobalError: true }).catch(() => null);
     if (status && !status.allowed) {
       throw new DbxExportDeniedError(
-        dbxRequirementMessage(status), status.reason, status.productionExport,
+        dbxRequirementMessage(status),
+        status.reason || 'DBX_EXPORT_DENIED',
+        status.productionExport,
+        resolveDbxAuthorizationIpAllowed(status),
       );
     }
     const { code } = await authorizeDbxExport();
@@ -990,15 +1024,7 @@ export async function downloadDbxConfigAuthorized(signal?: AbortSignal): Promise
   }
 }
 
-/** 把「缺哪一层」翻成人话（与后端原因码一一对应，不新增第四套说法）。 */
-function dbxRequirementMessage(status: DbxExportAuthorizationStatus): string {
-  const req = status.productionExport;
-  if (!req.enabled) return '宿主未开启生产导出（infrastructure.connection-export.enabled=false）';
-  if (!req.permissionGranted) return `缺少超级管理员权限 ${req.permission}`;
-  if (!req.ipAllowed) return `来源 IP 不在允许网段（已配置 ${req.allowedCidrCount} 个网段）`;
-  if (req.requireSignature) return '该环境要求机器签名：请用登记的私钥签名，或让超管在允许网段导出';
-  return '生产导出被拒绝（原因码 ' + status.reason + '）';
-}
+export { dbxRequirementMessage, isDbxExportDeniedByIp, resolveDbxAuthorizationIpAllowed };
 
 function safeHeader(value: unknown) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -1021,7 +1047,8 @@ export type InfrastructureProductType = 'MYSQL' | 'POSTGRESQL' | 'POLARDB_MYSQL'
   | 'POLARDB_POSTGRESQL' | 'RDS' | 'POLARDB' | 'KAFKA' | 'ROCKETMQ'
   | 'RABBITMQ' | 'ELASTICSEARCH' | 'REDIS' | 'MILVUS';
 export type InfrastructureResourceType = 'INSTANCE' | 'DATABASE' | 'SCHEMA' | 'TABLE'
-  | 'TOPIC' | 'CONSUMER_GROUP' | 'INDEX' | 'ALIAS' | 'DATA_STREAM' | 'COLLECTION';
+  | 'TOPIC' | 'CONSUMER_GROUP' | 'QUEUE' | 'EXCHANGE'
+  | 'INDEX' | 'ALIAS' | 'DATA_STREAM' | 'COLLECTION';
 export type InfrastructureShardPattern =
   | 'PHYSICAL_ONLY' | 'NUMERIC_SLOT' | 'MONTH' | 'DAY' | 'PARTITION';
 export type InfrastructureStructureStatus =
@@ -1133,6 +1160,8 @@ export interface InfrastructureResourceLocationVO {
   structureVariantId: string;
   shardPattern: InfrastructureShardPattern;
   environment: string;
+  /** 2026-12-08：后端按实例名/来源规则修正后的有效环境（空=沿用 environment）。 */
+  effectiveEnvironment?: string | null;
   providerType: InfrastructureProviderType;
   productType: InfrastructureProductType;
   registrationAlias: string;
@@ -1282,6 +1311,22 @@ export interface InfrastructureTableMetadataVO {
   estimatedRowsSource?: string | null;
   /** PG：上次 ANALYZE/VACUUM 时间。 */
   statisticsUpdatedAt?: string | null;
+  /** 可选存储容量估算（字节，部分数据库元信息提供）。 */
+  dataSizeBytes?: number | null;
+  indexSizeBytes?: number | null;
+}
+
+/** 2026-12-08：多环境表结构差异对比 VO（GET /resource-locator/{key}/table-schema-diff）。 */
+export interface InfrastructureTableSchemaDiffVO {
+  resourceKey?: string;
+  leftEnvironment?: string | null;
+  rightEnvironment?: string | null;
+  leftVariantId?: string | null;
+  rightVariantId?: string | null;
+  left?: InfrastructureTableMetadataVO | null;
+  right?: InfrastructureTableMetadataVO | null;
+  leftMetadata?: InfrastructureTableMetadataVO | null;
+  rightMetadata?: InfrastructureTableMetadataVO | null;
 }
 
 /** 1.0.5：资源定义文本（KAFKA TOPIC 配置 / ES INDEX mapping）。 */
@@ -1338,19 +1383,19 @@ export interface InfrastructureConsoleLinkVO {
 export const CATALOG_READ_TIMEOUT_MS = 2600;
 const CATALOG_READ_CONFIG = { timeout: CATALOG_READ_TIMEOUT_MS } as const;
 
-export async function getInfrastructureResourceOptions(): Promise<InfrastructureResourceOptionsVO> {
+export async function getInfrastructureResourceOptions(signal?: AbortSignal): Promise<InfrastructureResourceOptionsVO> {
   return normalizeResourceOptions(await request.get<unknown, Partial<InfrastructureResourceOptionsVO> | null | undefined>(
     '/infrastructure/resource-locator/options',
-    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
+    { signal, suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   ));
 }
 
-export function searchInfrastructureResources(params: InfrastructureResourceQuery) {
+export function searchInfrastructureResources(params: InfrastructureResourceQuery, signal?: AbortSignal) {
   // 2026-09-04 URL 过长治理：查询走 POST body（POST 双轨端点，语义与 GET 一致）
   return request.post<unknown, { total: number; totalReliable?: boolean; records: InfrastructureResourceGroupVO[] }>(
     '/infrastructure/resource-locator/search',
     params,
-    { suppressGlobalError: true, readOnlyPost: true, ...CATALOG_READ_CONFIG },
+    { signal, suppressGlobalError: true, readOnlyPost: true, ...CATALOG_READ_CONFIG },
   );
 }
 
@@ -1361,6 +1406,9 @@ export interface ResourceSuggestItem {
   resourceType: string;
   memberCount: number;
 }
+
+/** 扫描对账归因四态（与后端 InfrastructureCatalogStatsVO.SourceReconcile 同源）。 */
+export type SourceReconcileStatus = 'MATCHED' | 'PARTIAL_CAPPED' | 'GRACE_RETAINED' | 'DRIFT';
 
 // 与后端 InfrastructureCatalogStatsVO 对齐：目录全局统计，驱动 Hero 空态的实时数字
 export interface CatalogStats {
@@ -1382,20 +1430,26 @@ export interface CatalogStats {
   /** 逻辑资源成员规模直方图（桶序 1 / 2-4 / 5-16 / 17-64 / 65-256 / 257+）。 */
   memberHistogram?: Array<{ label: string; groupCount: number; memberSum: number }>;
   /* 2026-11-21 波8 B3（三读扩维）：provider 维计数 / 多源组全量计数 / 扫描计数
-     对账三元组。缺席(undefined)与聚合失败(null)同 environmentCounts 语义分开；
-     delta 非零即「扫描与目录不一致」，渲染层标红。 */
+     对账。缺席(undefined)与聚合失败(null)同 environmentCounts 语义分开；
+     2026-12-08 增量补齐 scanStatus/errorCode/graceRetainedCount/reconcileStatus/sourceLabel
+     （全部可缺省兼容旧后端），仅 DRIFT 标红，PARTIAL_CAPPED 与 GRACE_RETAINED 属预期行为。 */
   /** 来源 provider 维全量计数（null=该维聚合失败）。 */
   providerCounts?: Array<{ providerType: string; count: number }> | null;
   /** 多源组全量计数（HAVING 计数不取明细；null=聚合失败）。 */
   adoptedGroupTotal?: number | null;
-  /** 扫描计数一致性对账（per-source 三元组；null=对账失败）。 */
+  /** 扫描计数一致性对账（per-source 对账行；null=对账失败）。 */
   sourceReconcile?: Array<{
     sourceKey: string;
+    sourceLabel?: string | null;
     providerType: string | null;
     environment: string | null;
     scannedCount: number;
     catalogActiveCount: number;
     delta: number;
+    scanStatus?: string | null;
+    errorCode?: string | null;
+    graceRetainedCount?: number;
+    reconcileStatus?: SourceReconcileStatus | string | null;
   }> | null;
 }
 
@@ -1468,10 +1522,10 @@ export function saveInfrastructureResourceNote(
 
 export { normalizeCatalogStats } from './catalogStats';
 
-export async function getCatalogStats(): Promise<CatalogStats> {
+export async function getCatalogStats(signal?: AbortSignal): Promise<CatalogStats> {
   return normalizeCatalogStats(await request.get<unknown, Partial<CatalogStats> | null | undefined>(
     '/infrastructure/resource-locator/catalog-stats',
-    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
+    { signal, suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   ));
 }
 
@@ -1488,10 +1542,10 @@ export interface InstanceTypeMatrixVO {
   generatedAtEpochMs: number;
 }
 
-export function getInstanceTypeMatrix() {
+export function getInstanceTypeMatrix(signal?: AbortSignal) {
   return request.get<unknown, InstanceTypeMatrixVO>(
     '/infrastructure/resource-locator/instance-type-matrix',
-    { suppressGlobalError: true },
+    { signal, suppressGlobalError: true },
   );
 }
 
@@ -1532,10 +1586,10 @@ export interface AdoptionAuditVO {
 }
 
 /** 首屏不传 offset（后端默认 0）；续页传上一响应的 nextOffset 原值。 */
-export function getAdoptionAudit(offset?: number) {
+export function getAdoptionAudit(offset?: number, signal?: AbortSignal) {
   return request.get<unknown, AdoptionAuditVO>(
     '/infrastructure/resource-locator/adoption-audit',
-    { params: offset === undefined ? undefined : { offset }, suppressGlobalError: true },
+    { params: offset === undefined ? undefined : { offset }, signal, suppressGlobalError: true },
   );
 }
 
@@ -1613,14 +1667,14 @@ export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {
 }
 
 /** 一次请求同时取来源列表与刷新策略（监控页要解释「数据为何没自动更新」）。 */
-export async function getLocatorSourcesWithPolicy(): Promise<{
+export async function getLocatorSourcesWithPolicy(signal?: AbortSignal): Promise<{
   sources: ResourceSourceDescriptor[]; refreshPolicy: LocatorRefreshPolicy;
 }> {
   const payload = await request.get<unknown, {
     sources?: ResourceSourceDescriptor[]; refreshPolicy?: LocatorRefreshPolicy;
   }>(
     '/infrastructure/resource-locator/sources',
-    { suppressGlobalError: true, ...CATALOG_READ_CONFIG },
+    { signal, suppressGlobalError: true, ...CATALOG_READ_CONFIG },
   );
   return {
     sources: Array.isArray(payload?.sources) ? payload.sources : [],
@@ -1641,10 +1695,10 @@ export interface LocatorRefreshPolicy {
   hint?: string;
 }
 
-export function getInfrastructureResourceDetail(resourceKey: string) {
+export function getInfrastructureResourceDetail(resourceKey: string, signal?: AbortSignal) {
   return request.get<unknown, InfrastructureResourceDetailVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}`,
-    { suppressGlobalError: true },
+    { signal, suppressGlobalError: true },
   );
 }
 
@@ -1670,6 +1724,35 @@ export function getInfrastructureTableMetadata(
   );
 }
 
+/**
+ * 2026-12-08：跨环境/跨变体表结构对比端点（GET /infrastructure/resource-locator/{key}/table-schema-diff）。
+ * 逐字段显式映射可选查询参数（对齐 apiParamMappingContracts 守卫），默认挂 currentNavigationSignal。
+ */
+export function fetchTableSchemaDiff(
+  resourceKey: string,
+  params: {
+    leftEnvironment?: string;
+    rightEnvironment?: string;
+    leftVariantId?: string;
+    rightVariantId?: string;
+    signal?: AbortSignal;
+  } = {},
+) {
+  const query: Record<string, string> = {};
+  if (params.leftEnvironment) query.leftEnvironment = params.leftEnvironment;
+  if (params.rightEnvironment) query.rightEnvironment = params.rightEnvironment;
+  if (params.leftVariantId) query.leftVariantId = params.leftVariantId;
+  if (params.rightVariantId) query.rightVariantId = params.rightVariantId;
+  return request.get<unknown, InfrastructureTableSchemaDiffVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/table-schema-diff`,
+    {
+      params: query,
+      signal: params.signal ?? currentNavigationSignal(),
+      suppressGlobalError: true,
+    },
+  );
+}
+
 /** 2026-11-25：收可选 signal——verify 会对资源所在全部授权位置逐个发起只读探针，
  *  ALL_LOCATIONS 下慢位置可达数十秒；用户要求「页面请求都能取消」，调用方拿它断连。 */
 export function verifyInfrastructureResource(
@@ -1678,7 +1761,7 @@ export function verifyInfrastructureResource(
 ) {
   return request.post<unknown, InfrastructureResourceVerifyVO>(
     '/infrastructure/resource-locator/verify', params,
-    { suppressGlobalError: true, ...(options?.signal ? { signal: options.signal } : {}) },
+    { ...LONG_TASK_CONFIG, readOnlyPost: true, suppressGlobalError: true, ...(options?.signal ? { signal: options.signal } : {}) },
   );
 }
 
@@ -1699,11 +1782,14 @@ export function getInfrastructureIndexMapping(resourceKey: string, options?: { s
 /** 2026-09-01：KAFKA 消费组详情（state/成员/lag 只读快照 KV 文本）。 */
 /** 2026-09-01 单资源刷新：定向重扫该资源所属来源，只 reconcile 该资源一行。
  *  同步返回终态 status（SUCCESS/PARTIAL）。 */
-export function refreshInfrastructureResourceSingle(resourceKey: string) {
+export function refreshInfrastructureResourceSingle(
+  resourceKey: string,
+  options?: { signal?: AbortSignal },
+) {
   return request.post<unknown, string>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/refresh-single`,
     null,
-    { suppressGlobalError: true },
+    { ...LONG_TASK_CONFIG, suppressGlobalError: true, ...(options?.signal ? { signal: options.signal } : {}) },
   );
 }
 
@@ -1737,7 +1823,7 @@ export interface InfrastructureStaleRefreshResult {
 }
 
 export function refreshStaleSources(
-  params: { olderThanSeconds?: number; maxSources?: number } = {},
+  params: { olderThanSeconds?: number; maxSources?: number; signal?: AbortSignal } = {},
 ) {
   return request.post<unknown, InfrastructureStaleRefreshResult>(
     '/infrastructure/resource-locator/refresh-stale',
@@ -1745,7 +1831,7 @@ export function refreshStaleSources(
       olderThanSeconds: params.olderThanSeconds ?? 1800,
       maxSources: params.maxSources ?? 5,
     },
-    { suppressGlobalError: true, timeout: LONG_TASK_TIMEOUT_MS },
+    { ...LONG_TASK_CONFIG, suppressGlobalError: true, ...(params.signal ? { signal: params.signal } : {}) },
   );
 }
 
@@ -1793,10 +1879,13 @@ export function getInfrastructureResourcePanels(
   );
 }
 
-export function getInfrastructureConsoleLink(params: InfrastructureConsoleLinkRequest) {
+export function getInfrastructureConsoleLink(
+  params: InfrastructureConsoleLinkRequest,
+  signal?: AbortSignal,
+) {
   return request.post<unknown, InfrastructureConsoleLinkVO>(
     '/infrastructure/resource-locator/console-link', params,
-    { suppressGlobalError: true },
+    { signal, readOnlyPost: true, suppressGlobalError: true },
   );
 }
 
@@ -1931,9 +2020,10 @@ export function fetchCloudAvailability() {
   });
 }
 
-export function queryCloudMetadata(params: CloudQueryParams) {
+export function queryCloudMetadata(params: CloudQueryParams, signal?: AbortSignal) {
   return request.get<unknown, Record<string, unknown>>('/infrastructure/cloud/query', {
     params,
+    signal,
     suppressGlobalError: true,
   });
 }
@@ -1948,9 +2038,14 @@ export interface ResourceCloudDetailParams {
   environment?: string;
 }
 
-export function fetchResourceCloudDetail(resourceKey: string, params: ResourceCloudDetailParams = {}) {
+export function fetchResourceCloudDetail(
+  resourceKey: string,
+  params: ResourceCloudDetailParams = {},
+  signal?: AbortSignal,
+) {
   return request.get<unknown, Record<string, unknown>>('/infrastructure/cloud/resource-detail', {
     params: { resourceKey, ...params },
+    signal,
     suppressGlobalError: true,
   });
 }

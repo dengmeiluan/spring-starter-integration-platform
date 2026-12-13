@@ -1,4 +1,6 @@
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import { MCP_ACCESS_PATH } from '../../pages/crossModuleNav.ts';
+import { isWritableSecretUiBlocked } from './connectionCapabilities.ts';
 
 /**
  * Plan2-D1：连接详情抽屉的两态视图模型（取消 4 个 tab）。
@@ -92,3 +94,38 @@ export const DRAWER_FOLD_TITLES: readonly string[] = [
   '验证历史',
   '关联资源',
 ];
+
+export const WRITABLE_SECRET_AUDIT_GUARD = 'WRITABLE_SECRET_UI_FORBIDDEN';
+
+export interface WritableSecretIsolationNotice {
+  badge: string;
+  description: string;
+  guardTriggered: string;
+}
+
+/**
+ * 生产环境可写凭据安全隔离提示卡片契约：当后端下发 WRITABLE_UI_BLOCKED /
+ * WRITABLE_SECRET_UI_FORBIDDEN 或生产阻断（BLOCKED + PRODUCTION_SECRET_BLOCKED）时，
+ * 抽屉顶部渲染紧凑单行隔离说明与审计跳转出口。
+ */
+export function writableSecretIsolationNotice(
+  record: Pick<InfrastructureConnectionVO, 'credentialHandoffProfile' | 'reasonCode'> | null | undefined,
+): WritableSecretIsolationNotice | null {
+  if (!isWritableSecretUiBlocked(record)) {
+    return null;
+  }
+  return {
+    badge: '生产可写隔离',
+    description: '生产环境可写连接受安全隔离保护：控制台（含超级管理员）永不展示明文密码，仅允许已登记生产服务器通过受控通道使用',
+    guardTriggered: WRITABLE_SECRET_AUDIT_GUARD,
+  };
+}
+
+/** 构造跳转到统一安全审计并自动筛选可写凭据拦截事件的深链。 */
+export function buildWritableSecretAuditUrl(mcpAccessPath = MCP_ACCESS_PATH): string {
+  const params = new URLSearchParams({
+    'mcp-tab': 'audit',
+    guardTriggered: WRITABLE_SECRET_AUDIT_GUARD,
+  });
+  return `${mcpAccessPath}?${params.toString()}`;
+}
