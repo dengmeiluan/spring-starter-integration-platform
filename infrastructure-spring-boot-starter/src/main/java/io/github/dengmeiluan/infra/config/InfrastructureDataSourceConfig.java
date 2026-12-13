@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.config;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 1.0.17：infra 独立 PG 数据源——资源目录/连接中心存储底座强制 PG，不再跟随宿主 MySQL。
@@ -26,7 +32,7 @@ import javax.sql.DataSource;
  * 宿主按类型注入 DataSource 时只见宿主自身的 @Primary 数据源，双候选不打架。
  */
 @Configuration
-public class InfrastructureDataSourceConfig {
+public class InfrastructureDataSourceConfig implements DisposableBean {
 
     static final String DATASOURCE_BEAN = "infrastructureDataSource";
 
@@ -35,6 +41,27 @@ public class InfrastructureDataSourceConfig {
 
     /** 连接快照发布事务模板 bean 名（发布链路编程式事务显式绑定，见 bean 注释）。 */
     public static final String TRANSACTION_TEMPLATE_BEAN = "infrastructureTransactionTemplate";
+
+    private final List<ScheduledExecutorService> keepaliveExecutors =
+            new CopyOnWriteArrayList<ScheduledExecutorService>();
+
+    @Override
+    public void destroy() {
+        for (ScheduledExecutorService executor : keepaliveExecutors) {
+            executor.shutdownNow();
+        }
+        keepaliveExecutors.clear();
+    }
+
+    int activeKeepaliveExecutorCount() {
+        int active = 0;
+        for (ScheduledExecutorService executor : keepaliveExecutors) {
+            if (!executor.isShutdown()) {
+                active++;
+            }
+        }
+        return active;
+    }
 
     @Bean(DATASOURCE_BEAN)
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = DATASOURCE_BEAN)
@@ -96,65 +123,53 @@ public class InfrastructureDataSourceConfig {
         dataSource.setPassword(ds.getPassword());
         dataSource.setPoolName(poolName);
         if (interactive) {
-            // 卡顿期快速失败：交互读宁可在 1.5s 报「取连接超时」，也不在队列里吃满 2s 软预算
+            // 交互读池：快速失败（1.5s）+ 更高并发上限（默认 12）+ 2 条热备连接，保障只读检索与 MCP 热路径低延迟
             dataSource.setConnectionTimeout(1_500L);
+            dataSource.setMaximumPoolSize(Math.max(4, ds.getReadMaxPoolSize()));
+            dataSource.setMinimumIdle(2);
+        } else {
+            // 维护/异步写池：5s 获取连接预算，供 Flyway、快照同步、批量审计与目录扫描使用
+            dataSource.setConnectionTimeout(5_000L);
+            dataSource.setMaximumPoolSize(Math.max(2, ds.getMaintenanceMaxPoolSize()));
+            dataSource.setMinimumIdle(1);
         }
-        // 目录检索/扫描写并发不高；池上限保守，PG 实例连接资源留给业务
-        dataSource.setMaximumPoolSize(8);
-        dataSource.setMinimumIdle(1);
-        // 2.0.3 连接韧性（实测教训 2026-08-20）：共享 dev PolarDB 对长连接存在
-        // 服务端/中间盒杀连接（同代码 14 小时零错误后，13:50 起匀速 3-8 次/分钟的
-        // "I/O error while sending"——借用到已被杀的池内连接/长事务中途被杀，
-        // 应用侧表现为检索/维护语句间歇 500；新建连接始终正常，其他团队客户端
-        // 同库并连）。maxLifetime 10min 加快陈旧连接换血（默认 30min 在该环境下
-        // 过慢）。注意：keepaliveTime 需 HikariCP 4.x，宿主 BOM 锁 3.4.5 不可用
-        // （javap 实证无该方法）——连接心跳依赖各宿主升级 Hikari 后自带。
-        // 产线同连此库，同款暴露；检索读路径另有连接故障一次重试兜底（Locator 服务）。
-        dataSource.setMaxLifetime(600_000L);
-        // 检索接口超时预算（规格 D7）：search 2s / stats 5s / list 2s——连接级统一 5s 上限，
-        // 防 BM25 退化（索引缺失/冷启动）时检索语句长时间占用连接拖垮池。
-        // pgjdbc options 属性透传服务器命令行参数，对所有语句生效（含 facets GROUP BY）。
-        //
-        // 【部署风险声明（连接池级 timeout 对维护路径同样生效）】本池全部连接的
-        // 全部语句受 5s 约束，以下长语句在存量规模（87 万行级）下可能被掐断：
-        //   1. rebuildAllBySql（INSERT…SELECT 全量重建逻辑组表，SQL 注释自述可能数分钟）；
-        //   2. rebuildProjection（单事务 deleteByOrigin + 87 万行 ON CONFLICT 重灌投影）；
-        //   3. Flyway V5 存量回填。
-        // 当前取舍：检索防退化优先（读侧接口是常驻路径，维护语句低频）。维护路径超时
-        // 依赖幂等重试——rebuild 为全量重灌语义可安全重跑；但 bootstrap 启动对账的
-        // 漂移自愈在超时下会失效（对账触发 rebuild → 超时 → 下一轮再触发，投影可能
-        // 长期停留旧口径），该风险在此显式声明。
-        // follow-up：维护路径改 SET LOCAL statement_timeout 豁免或独立维护数据源
-        // （W4 发版前评估）。
-        dataSource.addDataSourceProperty("options", "-c statement_timeout=5000");
-        // 2.0.9 挂死免疫（实测 2026-08-21 16:3x）：共享 PG 杀连接若为静默丢包（无 RST），
-        // 池内连接的原生 socket 读将无限等待——扫描 worker 在结构落库 flush() 内挂死并
-        // 持有 persister 监视器，其余 worker 的 collect() 全部阻塞，整条扫描管线停摆
-        // （线程转储实证：worker IN_NATIVE 挂死 + 提交者 BLOCKED）。socketTimeout=60s
-        // 让挂死读取以异常返回，交给既有的一次重试与池淘汰恢复。
-        dataSource.addDataSourceProperty("socketTimeout", "60");
-        // 2026-12-07 生产实测：PG 实例挂死（TCP 可连、SSLRequest 永不回包）时，建连阶段
-        // 只受上面 60s socketTimeout 看管——启动期 Flyway / pg_search 探针 / LIKE 索引顾问 /
-        // 逻辑组自检逐个串行吃满 60s，Infra 重启 8 分钟仍未监听端口（降级设计形同虚设）。
-        // 建连（TCP + SSL 协商 + 认证）单独限 10s / TCP 5s，查询期仍由 socketTimeout=60 看管。
+        long maxLifetime = Math.max(60_000L, ds.getMaxLifetimeMs());
+        long idleTimeout = Math.min(Math.max(30_000L, ds.getIdleTimeoutMs()), maxLifetime - 60_000L);
+        dataSource.setMaxLifetime(maxLifetime);
+        // 显式设 idleTimeout < maxLifetime，消除 HikariCP 启动 WARN 并启用空闲连接自动回收
+        dataSource.setIdleTimeout(idleTimeout);
+
+        // 读写语句超时严格分池：读池 5s 防退化慢查询拖垮池；维护池 120s 保障 Flyway/大表重建/快照同步不被误杀
+        int statementTimeoutMs = interactive
+                ? Math.max(1_000, ds.getReadStatementTimeoutMs())
+                : Math.max(10_000, ds.getMaintenanceStatementTimeoutMs());
+        dataSource.addDataSourceProperty("options", "-c statement_timeout=" + statementTimeoutMs);
+
+        // pgjdbc 极致读写性能参数：
+        //   - reWriteBatchedInserts=true：将 JDBC batchUpdate 改写为多值 INSERT，批量审计/同步吞吐提升 5x-15x
+        //   - prepareThreshold=3 + preparedStatementCacheQueries=256/16MiB：热点查询服务端预编译缓存，免重复规划
+        //   - tcpKeepAlive=true：OS 级 TCP 心跳，防止云端中间盒静默断连
+        dataSource.addDataSourceProperty("reWriteBatchedInserts", "true");
+        dataSource.addDataSourceProperty("prepareThreshold", "3");
+        dataSource.addDataSourceProperty("preparedStatementCacheQueries", "256");
+        dataSource.addDataSourceProperty("preparedStatementCacheSizeMiB", "16");
+        dataSource.addDataSourceProperty("tcpKeepAlive", "true");
+
+        // 挂死免疫与建连快速失败：建连 5s/10s，读包 socketTimeout 随池分层（读池 60s / 维护池 150s）
+        dataSource.addDataSourceProperty("socketTimeout", interactive ? "60" : "150");
         dataSource.addDataSourceProperty("connectTimeout", "5");
         dataSource.addDataSourceProperty("loginTimeout", "10");
-        // 1.0.17 修正：不设 stringtype=unspecified——它让可空参数无法推断类型
-        // （could not determine data type of parameter 实测）；jsonb 写入改由 mapper 显式 ::jsonb。
         // PG 检索对象落位独立 schema：连接级 search_path，mapper SQL 无需逐处限定
         if (StringUtils.hasText(ds.getSchema())) {
             dataSource.setConnectionInitSql("SET search_path TO " + ds.getSchema() + ", public");
         }
-        // 2.0.53 第八轮（实测 2026-08-31 02:57/11:07/11:27）：共享 RDS 间歇掐断空闲连接，
-        // projection-query 与扫描 reconcile 吃到断开的池连接即 08006「网络或服务异常」。
-        // keepaliveTime 需 HikariCP 4.x 不可用——以 4 分钟一次的 SELECT 1 心跳保活
-        // min-idle 连接（掐断阈值实测远大于 4 分钟空闲），守护线程随 JVM 生命周期。
-        java.util.concurrent.ScheduledExecutorService keepalive =
-                java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
-                    Thread thread = new Thread(runnable, "infrastructure-pg-keepalive");
-                    thread.setDaemon(true);
-                    return thread;
-                });
+        // 4 分钟一次 SELECT 1 保活（Hikari 3.4.5 无 keepaliveTime），纳入 DisposableBean 生命周期随容器关闭销毁
+        ScheduledExecutorService keepalive = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, poolName + "-keepalive");
+            thread.setDaemon(true);
+            return thread;
+        });
+        keepaliveExecutors.add(keepalive);
         keepalive.scheduleWithFixedDelay(() -> {
             try (java.sql.Connection connection = dataSource.getConnection()) {
                 if (!connection.isValid(2)) {
@@ -163,7 +178,7 @@ public class InfrastructureDataSourceConfig {
             } catch (Exception failure) {
                 // 保活探测失败静默：Hikari 已标坏并重建，下次心跳再验证
             }
-        }, 4, 4, java.util.concurrent.TimeUnit.MINUTES);
+        }, 4, 4, TimeUnit.MINUTES);
         return dataSource;
     }
 

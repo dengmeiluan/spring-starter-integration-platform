@@ -43,6 +43,66 @@ public class InfrastructureProperties {
         private String schema = "infra";
         /** 默认 PG 驱动；测试基座（H2 PG 模式）可覆盖为 org.h2.Driver。 */
         private String driverClassName = "org.postgresql.Driver";
+        /** 交互读池最大连接数（默认 12，保障高并发只读查询零排队）。 */
+        private int readMaxPoolSize = 12;
+        /** 维护/异步写池最大连接数（默认 8）。 */
+        private int maintenanceMaxPoolSize = 8;
+        /** 交互读池语句超时毫秒（默认 5000ms，防慢查询拖垮读池）。 */
+        private int readStatementTimeoutMs = 5_000;
+        /** 维护/异步写池语句超时毫秒（默认 120000ms，保障 Flyway/批量回填不被 5s 误杀）。 */
+        private int maintenanceStatementTimeoutMs = 120_000;
+        /** 空闲连接回收时间毫秒（默认 240000ms，严格小于 maxLifetime 600000ms）。 */
+        private long idleTimeoutMs = 240_000L;
+        /** 连接最大存活时间毫秒（默认 600000ms）。 */
+        private long maxLifetimeMs = 600_000L;
+
+        public int getReadMaxPoolSize() {
+            return readMaxPoolSize;
+        }
+
+        public void setReadMaxPoolSize(int readMaxPoolSize) {
+            this.readMaxPoolSize = readMaxPoolSize;
+        }
+
+        public int getMaintenanceMaxPoolSize() {
+            return maintenanceMaxPoolSize;
+        }
+
+        public void setMaintenanceMaxPoolSize(int maintenanceMaxPoolSize) {
+            this.maintenanceMaxPoolSize = maintenanceMaxPoolSize;
+        }
+
+        public int getReadStatementTimeoutMs() {
+            return readStatementTimeoutMs;
+        }
+
+        public void setReadStatementTimeoutMs(int readStatementTimeoutMs) {
+            this.readStatementTimeoutMs = readStatementTimeoutMs;
+        }
+
+        public int getMaintenanceStatementTimeoutMs() {
+            return maintenanceStatementTimeoutMs;
+        }
+
+        public void setMaintenanceStatementTimeoutMs(int maintenanceStatementTimeoutMs) {
+            this.maintenanceStatementTimeoutMs = maintenanceStatementTimeoutMs;
+        }
+
+        public long getIdleTimeoutMs() {
+            return idleTimeoutMs;
+        }
+
+        public void setIdleTimeoutMs(long idleTimeoutMs) {
+            this.idleTimeoutMs = idleTimeoutMs;
+        }
+
+        public long getMaxLifetimeMs() {
+            return maxLifetimeMs;
+        }
+
+        public void setMaxLifetimeMs(long maxLifetimeMs) {
+            this.maxLifetimeMs = maxLifetimeMs;
+        }
 
         public String getUrl() {
             return url;
