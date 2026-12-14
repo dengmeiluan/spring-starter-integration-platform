@@ -1,45 +1,43 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * MCP 调用审计存储 SPI（P2，契约见 {@code docs/MCP.md} §8.2 与
- * {@code .recon/mcp-alignment.md} §C.5）。
+ * MCP 调用审计存储 SPI。
  *
- * <p>三个方法就是全部能力面，刻意不做「按时间窗 / 按状态 / 按来源筛选」这些参数：
- * 面板的九列筛选是**展示层**的事，把它下推到 SPI 等于要求每个宿主实现同一套查询语法，
- * 而宿主真正要定制的通常只是「写到哪」。存储只负责存、取、清。
- *
- * <p><b>写入失败绝不能影响工具执行</b>（§C.5 末条）：实现可以抛，调用方
- * （{@link McpCallAuditRecorder}）一律 catch + WARN。这是本 SPI 唯一的强约束——
- * 一条写不进去的审计不该让已经成功的业务调用变成失败响应。
- *
- * <p>默认实现 {@link InMemoryMcpCallAuditStore}（进程内环形）；宿主主 {@code DataSource}
- * 可用时自动换 {@link JdbcMcpCallAuditStore}（表 {@code infra_mcp_call}）。
+ * <p>PG 架构升级版新增批量异步写入（{@link #appendBatch}）与基于覆盖索引的用量趋势/工具分布
+ * 聚合（{@link #summarizeKeyUsage}），彻底替代原先在 {@code infra_mcp_key} 行内重写大 JSON 账本的模式。</p>
  */
 public interface McpCallAuditStore {
 
     /** 追加一条。允许抛 RuntimeException（调用方会吞掉并 WARN）。 */
     void append(McpCallAudit record);
 
-    /**
-     * 按时间倒序取最近 {@code limit} 条。
-     *
-     * @param keyId 非空时只取该 key 的记录；null = 全部
-     * @param limit 调用方已夹到合法区间（1..2000），实现不必再夹
-     */
+    /** 批量追加。PG 实现使用单事务 {@code SET LOCAL synchronous_commit = off} + {@code batchUpdate}。 */
+    default void appendBatch(List<McpCallAudit> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        for (McpCallAudit item : batch) {
+            append(item);
+        }
+    }
+
+    /** 是否建议开启异步批量写入（PG 持久化档默认开启，内存与 H2 测试档默认直写）。 */
+    default boolean prefersAsyncBatch() {
+        return false;
+    }
+
+    /** 按时间倒序取最近 {@code limit} 条。 */
     List<McpCallAudit> list(String keyId, int limit);
 
-    /**
-     * 分页取：按时间倒序跳过前 offset 条，再取 limit 条。
-     *
-     * <p>为什么给默认实现而不是加抽象方法：这是宿主可实现的 SPI，加抽象方法会让已有实现
-     * 编译不过。默认实现用「多读 offset+limit 条再跳过前 offset 条」拿到等价结果，代价是
-     * offset 大时多读一些；JdbcMcpCallAuditStore 覆盖成真正的 LIMIT ? OFFSET ?。
-     *
-     * <p>注意这**不是**把筛选下推：时间窗/状态/来源仍然在展示层做（见类注释）。
-     * 分页是「取多少」，筛选是「取哪些」——前者是存储天然该会的事。
-     */
+    /** 分页取：按时间倒序跳过前 offset 条，再取 limit 条。 */
     default List<McpCallAudit> list(String keyId, int limit, int offset) {
         int skip = Math.max(0, offset);
         if (skip == 0) {
@@ -47,17 +45,116 @@ public interface McpCallAuditStore {
         }
         List<McpCallAudit> window = list(keyId, limit + skip);
         if (window.size() <= skip) {
-            return java.util.Collections.emptyList();
+            return Collections.emptyList();
         }
         return window.subList(skip, window.size());
     }
 
-    /**
-     * 删除早于 {@code retentionDays} 天的记录，返回删除条数。
-     *
-     * <p>保留期语义：**小于 7 天按 7 天算**（事故复盘期不够等于没留）。夹取由
-     * {@code McpProperties#getAuditRetentionDays()} 与 {@link McpCallAuditRecorder} 负责，
-     * 实现按收到的天数照做即可。
-     */
+    /** 删除早于 {@code retentionDays} 天的记录，返回删除条数。 */
     int prune(int retentionDays);
+
+    /**
+     * 汇总某把 Key（或 {@code keyId == null} 全局）近 {@code days} 天的用量趋势、工具分布与最近调用尾巴。
+     * PG 实现直接命中覆盖索引 {@code (key_id, at_ms DESC) INCLUDE (tool, action, ok, ms)} 零回表。
+     */
+    default KeyUsageSummary summarizeKeyUsage(String keyId, int days, int recentLimit, long nowMs) {
+        int safeDays = Math.max(1, Math.min(31, days));
+        int safeRecent = Math.max(0, Math.min(100, recentLimit));
+        long floorMs = nowMs - safeDays * 86_400_000L;
+        List<McpCallAudit> rows = list(keyId, 2000);
+        Map<String, Long> dailyCounts = new LinkedHashMap<String, Long>();
+        Map<String, Long> toolCounts = new LinkedHashMap<String, Long>();
+        List<Map<String, Object>> recentCalls = new ArrayList<Map<String, Object>>();
+        long total = 0L;
+        long failed = 0L;
+        for (McpCallAudit row : rows) {
+            if (row == null) {
+                continue;
+            }
+            if (row.getAt() >= floorMs) {
+                total++;
+                if (!row.isOk()) {
+                    failed++;
+                }
+                String dayKey = McpKeyRecord.utcDayKey(row.getAt());
+                Long prevDay = dailyCounts.get(dayKey);
+                dailyCounts.put(dayKey, Long.valueOf(prevDay == null ? 1L : prevDay.longValue() + 1L));
+                String toolName = row.getTool() == null || row.getTool().isEmpty()
+                        ? row.getMethod() : row.getTool();
+                if (toolName != null && !toolName.isEmpty()) {
+                    Long prevTool = toolCounts.get(toolName);
+                    toolCounts.put(toolName, Long.valueOf(prevTool == null ? 1L : prevTool.longValue() + 1L));
+                }
+            }
+            if (recentCalls.size() < safeRecent) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("at", Long.valueOf(row.getAt()));
+                item.put("tool", row.getTool() == null || row.getTool().isEmpty() ? row.getMethod() : row.getTool());
+                if (row.getAction() != null) {
+                    item.put("action", row.getAction());
+                }
+                item.put("ok", Boolean.valueOf(row.isOk()));
+                item.put("ms", Long.valueOf(row.getMs()));
+                recentCalls.add(item);
+            }
+        }
+        return new KeyUsageSummary(total, failed, dailyCounts, toolCounts, recentCalls);
+    }
+
+    /** 单 Key 或全局近 N 天用量汇总视图。 */
+    final class KeyUsageSummary {
+        private final long totalCalls;
+        private final long failedCalls;
+        private final Map<String, Long> dailyCounts;
+        private final Map<String, Long> toolCounts;
+        private final List<Map<String, Object>> recentCalls;
+
+        public KeyUsageSummary(long totalCalls, long failedCalls,
+                               Map<String, Long> dailyCounts,
+                               Map<String, Long> toolCounts,
+                               List<Map<String, Object>> recentCalls) {
+            this.totalCalls = totalCalls;
+            this.failedCalls = failedCalls;
+            this.dailyCounts = dailyCounts == null
+                    ? new LinkedHashMap<String, Long>() : new LinkedHashMap<String, Long>(dailyCounts);
+            this.toolCounts = toolCounts == null
+                    ? new LinkedHashMap<String, Long>() : new LinkedHashMap<String, Long>(toolCounts);
+            this.recentCalls = recentCalls == null
+                    ? new ArrayList<Map<String, Object>>() : new ArrayList<Map<String, Object>>(recentCalls);
+        }
+
+        public static KeyUsageSummary empty() {
+            return new KeyUsageSummary(0L, 0L, null, null, null);
+        }
+
+        public long getTotalCalls() {
+            return totalCalls;
+        }
+
+        public long getFailedCalls() {
+            return failedCalls;
+        }
+
+        public Map<String, Long> getDailyCounts() {
+            return dailyCounts;
+        }
+
+        public Map<String, Long> getToolCounts() {
+            return toolCounts;
+        }
+
+        public List<Map<String, Object>> getRecentCalls() {
+            return recentCalls;
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            map.put("totalCalls", Long.valueOf(totalCalls));
+            map.put("failedCalls", Long.valueOf(failedCalls));
+            map.put("dailyCounts", dailyCounts);
+            map.put("toolCounts", toolCounts);
+            map.put("recentCalls", recentCalls);
+            return map;
+        }
+    }
 }

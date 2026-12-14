@@ -31,6 +31,8 @@ public class McpCallAudit {
     private String method;
     /** 工具名；非工具调用时回填 {@link #method}（见类注释）。 */
     private String tool;
+    /** 动作名（如 list / search / get）；非 tools/call 时可为空。 */
+    private String action;
     /** 发生时刻（epoch millis）。 */
     private long at;
     private boolean ok;
@@ -78,6 +80,9 @@ public class McpCallAudit {
         Map<String, Object> row = new LinkedHashMap<String, Object>();
         row.put("method", method);
         row.put("tool", tool == null || tool.isEmpty() ? method : tool);
+        if (action != null && !action.isEmpty()) {
+            row.put("action", action);
+        }
         row.put("at", Long.valueOf(at));
         row.put("ok", Boolean.valueOf(ok));
         row.put("ms", Long.valueOf(ms));
@@ -110,6 +115,14 @@ public class McpCallAudit {
 
     public void setTool(String tool) {
         this.tool = tool;
+    }
+
+    public String getAction() {
+        return action;
+    }
+
+    public void setAction(String action) {
+        this.action = action;
     }
 
     public long getAt() {

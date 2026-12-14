@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.audit;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.config.InfrastructureAuditProperties;
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyStore;
@@ -52,21 +53,23 @@ public class InfrastructureSecurityAuditAutoConfiguration {
 
     @Bean("infrastructureSecurityAuditStore")
     @ConditionalOnMissingBean(InfraSecurityAuditStore.class)
-    public InfraSecurityAuditStore infrastructureSecurityAuditStore(ObjectProvider<DataSource> dataSources) {
-        DataSource hostDataSource = dataSources.getIfUnique();
-        if (hostDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
+    public InfraSecurityAuditStore infrastructureSecurityAuditStore(BeanFactory beanFactory,
+                                                                    ObjectProvider<DataSource> dataSources) {
+        DataSource targetDataSource = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, dataSources);
+        if (targetDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
             try {
-                JdbcInfraSecurityAuditStore store = new JdbcInfraSecurityAuditStore(hostDataSource);
-                log.info("[Infrastructure] 统一安全审计存储：jdbc（宿主主 DataSource，表 {}）",
+                JdbcInfraSecurityAuditStore store = new JdbcInfraSecurityAuditStore(targetDataSource);
+                log.info("[Infrastructure] 统一安全审计存储：jdbc（{}，表 {}）",
+                        store.isPostgreSql() ? "Infra PG 原生" : "非 PG 兜底",
                         JdbcInfraSecurityAuditStore.TABLE);
                 return store;
             } catch (RuntimeException ex) {
-                log.warn("[Infrastructure] 统一安全审计表 {} 初始化失败，已安全降级为进程内环形存储（重启即空）。原因：{}",
+                log.warn("[Infrastructure] 统一安全审计表 {} 初始化失败，已安全降级为进程内环形存储。原因：{}",
                         JdbcInfraSecurityAuditStore.TABLE, ex.getMessage());
                 return new InMemoryInfraSecurityAuditStore();
             }
         }
-        log.info("[Infrastructure] 统一安全审计存储：memory（未检测到唯一宿主主 DataSource，容量 {}）",
+        log.info("[Infrastructure] 统一安全审计存储：memory（未检测到可用 DataSource，容量 {}）",
                 Integer.valueOf(InMemoryInfraSecurityAuditStore.CAPACITY));
         return new InMemoryInfraSecurityAuditStore();
     }

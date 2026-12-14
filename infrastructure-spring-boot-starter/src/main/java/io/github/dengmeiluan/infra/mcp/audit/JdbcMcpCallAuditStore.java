@@ -1,31 +1,39 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
- * 宿主主 {@code DataSource} 上的实现（表 {@code infra_mcp_call}）。
+ * Infra PG 原生 MCP 调用审计存储（表 {@code infra_mcp_call}）。
  *
- * <p>与 {@code JdbcMcpKeyStore} 同一套判定与同一套理由（见那个类的类注释），此处不重复：
- * ① 表在**宿主主库**上，starter 自己的 Flyway locations 跑不到它，只能启动期
- * {@code CREATE TABLE IF NOT EXISTS} 兜底；② 只用 {@code VARCHAR / BIGINT / BOOLEAN}
- * 这类三方言通用类型；③ 索引单独 try-catch，缺索引只是慢。
- *
- * <h3>为什么审计表只做三件事就够</h3>
- * 审计的读路径只有两条：面板「最近 N 条」与「某把 key 最近 N 条」。
- * 两者都是「按时间倒序取前 N」，所以索引只需 {@code (at)} 与 {@code (key_id, at)}；
- * 不做时间窗聚合、不做 JSON 列——P2 的验收口径里没有一项需要它，
- * 而每多一列就多一分迁移面。真需要聚合的宿主应当把这张表接进自己的数仓。
- *
- * <h3>失败姿态</h3>
- * 建表失败**不阻断启动**：{@code InfrastructureMcpAutoConfiguration} 捕获后 WARN 并降级
- * {@link InMemoryMcpCallAuditStore}（审计丢的是历史，不该让应用起不来）。
- * 而单条 append 失败由 {@link McpCallAuditRecorder} 吞掉——见 §C.5 末条。
+ * <p>极致读写性能设计：
+ * <ul>
+ *   <li>PG 模式下由 Flyway {@code V28} 独占建表与索引（跳过运行期 DDL，零 WARN）；</li>
+ *   <li>{@link #appendBatch} 在单事务内启用 {@code SET LOCAL synchronous_commit = off}
+ *       并配合 pgjdbc {@code reWriteBatchedInserts=true} 做多值批量插入；</li>
+ *   <li>{@link #summarizeKeyUsage} 直接扫描双覆盖索引
+ *       {@code (key_id, at_ms DESC) INCLUDE (tool, action, ok, ms)} /
+ *       {@code (at_ms DESC) INCLUDE (key_id, tool, action, ok, ms)}，零回表计算趋势与工具分布。</li>
+ * </ul>
  */
 public class JdbcMcpCallAuditStore implements McpCallAuditStore {
 
@@ -33,16 +41,11 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
 
     static final String TABLE = "infra_mcp_call";
 
-    /**
-     * 建表 DDL（宿主可据此自行加迁移，见 {@code McpJdbcKeyStore#CREATE_TABLE_SQL} 同一约定）。
-     *
-     * <p>{@code request_id} 给 128 长度：客户端可控输入，§C.5 要求「传了就用」，
-     * 但服务侧在 {@code McpCallContext} 里已夹到 128，这里只是列宽对齐。
-     */
     static final String CREATE_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + TABLE + " ("
             + "id VARCHAR(64) NOT NULL PRIMARY KEY,"
             + "method VARCHAR(96),"
             + "tool VARCHAR(96),"
+            + "action VARCHAR(64),"
             + "at_ms BIGINT NOT NULL,"
             + "ok BOOLEAN,"
             + "ms BIGINT NOT NULL,"
@@ -56,78 +59,86 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
             + "transport VARCHAR(32),"
             + "key_id VARCHAR(64),"
             + "key_name VARCHAR(128),"
-            // 2026-11-20 G4：口径快照列，列宽与 JdbcMcpKeyStore.credential_scope 同款 VARCHAR(32)
             + "credential_scope VARCHAR(32),"
             + "args_digest VARCHAR(512)"
             + ")";
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
-            + " (id, method, tool, at_ms, ok, ms, billable, request_id, ip, remote_ip, ua, http,"
-            + " origin, transport, key_id, key_name, credential_scope, args_digest)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " (id, method, tool, action, at_ms, ok, ms, billable, request_id, ip, remote_ip,"
+            + " ua, http, origin, transport, key_id, key_name, credential_scope, args_digest)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
-    private static final String SELECT_COLUMNS = "SELECT method, tool, at_ms, ok, ms, billable,"
+    private static final String SELECT_COLUMNS = "SELECT method, tool, action, at_ms, ok, ms, billable,"
             + " request_id, ip, remote_ip, ua, http, origin, transport, key_id, key_name,"
             + " credential_scope, args_digest"
             + " FROM " + TABLE;
 
     private final JdbcTemplate jdbc;
+    private final boolean postgres;
 
     public JdbcMcpCallAuditStore(DataSource dataSource) {
         this.jdbc = new JdbcTemplate(dataSource);
-        ensureSchema();
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        if (!this.postgres) {
+            ensureH2Schema();
+        }
     }
 
-    /** 幂等建表（见类注释：不能依赖宿主侧 Flyway 迁移）。 */
-    void ensureSchema() {
+    public boolean isPostgreSql() {
+        return postgres;
+    }
+
+    @Override
+    public boolean prefersAsyncBatch() {
+        return postgres;
+    }
+
+    void ensureH2Schema() {
         jdbc.execute(CREATE_TABLE_SQL);
         try {
             jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_call_at ON " + TABLE + " (at_ms)");
-            jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_call_key ON " + TABLE
-                    + " (key_id, at_ms)");
+            jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_call_key ON " + TABLE + " (key_id, at_ms)");
         } catch (RuntimeException ex) {
-            // MySQL 8 无 IF NOT EXISTS 语法：缺索引只影响面板拉取的排序性能，不影响正确性
-            log.debug("[Infrastructure] infra_mcp_call 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
-                    ex.getMessage());
+            log.debug("[Infrastructure] infra_mcp_call 索引创建跳过：{}", ex.getMessage());
         }
-        try {
-            // 2026-11-20 加列（argsDigest 参数留档）：CREATE TABLE IF NOT EXISTS 不会给
-            // **已存在**的旧表补列，没这列的旧表会让 INSERT 整体失败——而失败被
-            // Recorder 吞掉只 WARN，等于升级后审计静默全丢（最难发现的那种）。
-            // 新表（DDL 已含该列）这里报「列已存在」属预期幂等走 debug；
-            // 其余（账号无 ALTER 权限/方言拒绝）升 warn 留线索，判例同 JdbcMcpKeyStore。
-            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN args_digest VARCHAR(512)");
-        } catch (RuntimeException ex) {
-            String message = ex.getMessage() == null ? "" : ex.getMessage();
-            // 2026-11-21 兵蚁审查：MySQL 报「Duplicate column name」首字母大写，
-            // 小写 contains 匹配不上会每次启动打 WARN 噪声——统一小写化再判。
-            boolean alreadyExists = message.toLowerCase(java.util.Locale.ROOT).contains("already exists")
-                    || message.contains("已存在")
-                    || message.toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
-            if (alreadyExists) {
-                log.debug("[Infrastructure] infra_mcp_call 补列 args_digest 跳过（列已存在）：{}", message);
-            } else {
-                log.warn("[Infrastructure] infra_mcp_call 补列 args_digest 失败（参数留档字段可能"
-                        + "不可用，写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
+        Set<String> cols = existingColumns();
+        ensureColumnIfMissing(cols, "action", "VARCHAR(64)");
+        ensureColumnIfMissing(cols, "args_digest", "VARCHAR(512)");
+        ensureColumnIfMissing(cols, "credential_scope", "VARCHAR(32)");
+    }
+
+    private Set<String> existingColumns() {
+        Set<String> names = new HashSet<String>();
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            DatabaseMetaData meta = connection.getMetaData();
+            readColumnNames(meta, TABLE, names);
+            readColumnNames(meta, TABLE.toUpperCase(Locale.ROOT), names);
+            return null;
+        });
+        return names;
+    }
+
+    private static void readColumnNames(DatabaseMetaData meta, String tablePattern, Set<String> out)
+            throws SQLException {
+        try (ResultSet rs = meta.getColumns(null, null, tablePattern, null)) {
+            while (rs.next()) {
+                String col = rs.getString("COLUMN_NAME");
+                if (col != null) {
+                    out.add(col.toLowerCase(Locale.ROOT));
+                }
             }
         }
+    }
+
+    private void ensureColumnIfMissing(Set<String> existing, String column, String typeDef) {
+        if (existing.contains(column.toLowerCase(Locale.ROOT))) {
+            return;
+        }
         try {
-            // 2026-11-20 G4 补列（credential_scope 口径快照）：判例与上面 args_digest 完全
-            // 相同——CREATE TABLE IF NOT EXISTS 不给已存在的旧表补列，没这列 INSERT 整体
-            // 失败且被 Recorder 吞掉只 WARN，等于升级后审计静默全丢。
-            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN credential_scope VARCHAR(32)");
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN " + column + " " + typeDef);
+            existing.add(column.toLowerCase(Locale.ROOT));
         } catch (RuntimeException ex) {
-            String message = ex.getMessage() == null ? "" : ex.getMessage();
-            // 2026-11-21 兵蚁审查：MySQL「Duplicate column name」大写 D，小写化再判（同上）。
-            boolean alreadyExists = message.toLowerCase(java.util.Locale.ROOT).contains("already exists")
-                    || message.contains("已存在")
-                    || message.toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
-            if (alreadyExists) {
-                log.debug("[Infrastructure] infra_mcp_call 补列 credential_scope 跳过（列已存在）：{}", message);
-            } else {
-                log.warn("[Infrastructure] infra_mcp_call 补列 credential_scope 失败（口径快照字段"
-                        + "可能不可用，写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
-            }
+            log.debug("[Infrastructure] infra_mcp_call 补列 {} 跳过：{}", column, ex.getMessage());
         }
     }
 
@@ -136,13 +147,12 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
         if (record == null) {
             return;
         }
-        // 主键自己发（不依赖任何序列/自增）：审计是「只追加」的，冲突概率为 0，
-        // 而自增列在三方言上的写法差异（SERIAL / AUTO_INCREMENT / IDENTITY）正是迁移面。
-        String id = java.util.UUID.randomUUID().toString();
+        String id = UUID.randomUUID().toString();
         jdbc.update(INSERT_SQL, new Object[] {
                 id,
                 record.getMethod(),
                 record.getTool(),
+                record.getAction(),
                 Long.valueOf(record.getAt()),
                 Boolean.valueOf(record.isOk()),
                 Long.valueOf(record.getMs()),
@@ -162,6 +172,92 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
     }
 
     @Override
+    public void appendBatch(final List<McpCallAudit> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        if (postgres) {
+            jdbc.execute((ConnectionCallback<Void>) connection -> {
+                boolean prevAutoCommit = connection.getAutoCommit();
+                try {
+                    connection.setAutoCommit(false);
+                    try (PreparedStatement setSync = connection.prepareStatement("SET LOCAL synchronous_commit = off")) {
+                        setSync.execute();
+                    }
+                    try (PreparedStatement ps = connection.prepareStatement(INSERT_SQL)) {
+                        for (McpCallAudit record : batch) {
+                            if (record == null) {
+                                continue;
+                            }
+                            bindInsert(ps, record);
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
+                    }
+                    connection.commit();
+                } catch (SQLException ex) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException ignored) {
+                        // ignore
+                    }
+                    throw ex;
+                } finally {
+                    try {
+                        connection.setAutoCommit(prevAutoCommit);
+                    } catch (SQLException ignored) {
+                        // ignore
+                    }
+                }
+                return null;
+            });
+            return;
+        }
+        final List<McpCallAudit> nonNull = new ArrayList<McpCallAudit>(batch.size());
+        for (McpCallAudit item : batch) {
+            if (item != null) {
+                nonNull.add(item);
+            }
+        }
+        if (nonNull.isEmpty()) {
+            return;
+        }
+        jdbc.batchUpdate(INSERT_SQL, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                bindInsert(ps, nonNull.get(i));
+            }
+
+            @Override
+            public int getBatchSize() {
+                return nonNull.size();
+            }
+        });
+    }
+
+    private static void bindInsert(PreparedStatement ps, McpCallAudit record) throws SQLException {
+        ps.setString(1, UUID.randomUUID().toString());
+        ps.setString(2, record.getMethod());
+        ps.setString(3, record.getTool());
+        ps.setString(4, record.getAction());
+        ps.setLong(5, record.getAt());
+        ps.setBoolean(6, record.isOk());
+        ps.setLong(7, record.getMs());
+        ps.setBoolean(8, record.isBillable());
+        ps.setString(9, record.getRequestId());
+        ps.setString(10, record.getIp());
+        ps.setString(11, record.getRemoteIp());
+        ps.setString(12, record.getUa());
+        ps.setString(13, record.getHttp());
+        ps.setString(14, record.getOrigin());
+        ps.setString(15, record.getTransport());
+        ps.setString(16, record.getKeyId());
+        ps.setString(17, record.getKeyName());
+        ps.setString(18, record.getCredentialScope());
+        ps.setString(19, record.getArgsDigest());
+    }
+
+    @Override
     public List<McpCallAudit> list(String keyId, int limit) {
         int effective = Math.max(1, limit);
         if (keyId == null) {
@@ -172,7 +268,6 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
                 (rs, rowNum) -> toRecord(rs), keyId);
     }
 
-    /** 真分页：LIMIT ? OFFSET ?（默认实现是「多读再跳过」，offset 大时会白读很多行）。 */
     @Override
     public List<McpCallAudit> list(String keyId, int limit, int offset) {
         int effective = Math.max(1, limit);
@@ -189,21 +284,74 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
     }
 
     @Override
+    public KeyUsageSummary summarizeKeyUsage(String keyId, int days, int recentLimit, long nowMs) {
+        int safeDays = Math.max(1, Math.min(31, days));
+        int safeRecent = Math.max(0, Math.min(100, recentLimit));
+        long floorMs = nowMs - safeDays * 86_400_000L;
+
+        // 覆盖索引列投影查询（PG 100% Index-Only Scan，不碰堆表与 args_digest）
+        String filterSql = keyId == null
+                ? "SELECT at_ms, tool, action, ok, ms FROM " + TABLE + " WHERE at_ms >= ? ORDER BY at_ms DESC"
+                : "SELECT at_ms, tool, action, ok, ms FROM " + TABLE + " WHERE key_id = ? AND at_ms >= ? ORDER BY at_ms DESC";
+        Object[] params = keyId == null
+                ? new Object[] { Long.valueOf(floorMs) }
+                : new Object[] { keyId, Long.valueOf(floorMs) };
+
+        final Map<String, Long> dailyCounts = new LinkedHashMap<String, Long>();
+        final Map<String, Long> toolCounts = new LinkedHashMap<String, Long>();
+        final List<Map<String, Object>> recentCalls = new ArrayList<Map<String, Object>>();
+        final long[] totals = new long[2];
+
+        jdbc.query(filterSql, params, rs -> {
+            long at = rs.getLong("at_ms");
+            String tool = rs.getString("tool");
+            String action = rs.getString("action");
+            boolean ok = rs.getBoolean("ok");
+            long ms = rs.getLong("ms");
+
+            totals[0]++;
+            if (!ok) {
+                totals[1]++;
+            }
+            String dayKey = McpKeyRecord.utcDayKey(at);
+            Long prevDay = dailyCounts.get(dayKey);
+            dailyCounts.put(dayKey, Long.valueOf(prevDay == null ? 1L : prevDay.longValue() + 1L));
+            if (tool != null && !tool.isEmpty()) {
+                Long prevTool = toolCounts.get(tool);
+                toolCounts.put(tool, Long.valueOf(prevTool == null ? 1L : prevTool.longValue() + 1L));
+            }
+            if (recentCalls.size() < safeRecent) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("at", Long.valueOf(at));
+                item.put("tool", tool);
+                if (action != null && !action.isEmpty()) {
+                    item.put("action", action);
+                }
+                item.put("ok", Boolean.valueOf(ok));
+                item.put("ms", Long.valueOf(ms));
+                recentCalls.add(item);
+            }
+        });
+
+        return new KeyUsageSummary(totals[0], totals[1], dailyCounts, toolCounts, recentCalls);
+    }
+
+    @Override
     public int prune(int retentionDays) {
         long floor = System.currentTimeMillis() - Math.max(1, retentionDays) * 86_400_000L;
         return jdbc.update("DELETE FROM " + TABLE + " WHERE at_ms < ?", Long.valueOf(floor));
     }
 
-    /** 全量条数（测试与面板 KPI 用）。 */
     public int count() {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM " + TABLE, Integer.class);
         return count == null ? 0 : count.intValue();
     }
 
-    private McpCallAudit toRecord(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private McpCallAudit toRecord(ResultSet rs) throws SQLException {
         McpCallAudit record = new McpCallAudit();
         record.setMethod(rs.getString("method"));
         record.setTool(rs.getString("tool"));
+        record.setAction(rs.getString("action"));
         record.setAt(rs.getLong("at_ms"));
         record.setOk(rs.getBoolean("ok"));
         record.setMs(rs.getLong("ms"));
@@ -222,7 +370,6 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
         return record;
     }
 
-    /** 供面板/运维脚本参考的空结果（不参与契约）。 */
     static List<McpCallAudit> empty() {
         return new ArrayList<McpCallAudit>();
     }

@@ -6,9 +6,15 @@ import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
@@ -38,7 +44,7 @@ import java.util.function.LongSupplier;
  * {@code source=persistent} + {@code durable=true} 仅当落库；内存档为
  * {@code source=memory} + {@code durable=false}，面板据此显示「进程内，重启清空」。
  */
-public class McpCallAuditRecorder {
+public class McpCallAuditRecorder implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(McpCallAuditRecorder.class);
 
@@ -48,15 +54,23 @@ public class McpCallAuditRecorder {
     /** 保留期硬下限（天）：低于它一律按它处理。 */
     static final int MIN_RETENTION_DAYS = 7;
 
+    private static final int ASYNC_QUEUE_CAPACITY = 4096;
+    private static final int ASYNC_BATCH_MAX = 200;
+    private static final long ASYNC_FLUSH_INTERVAL_MS = 250L;
+
     private final McpCallAuditStore store;
     private final McpProperties properties;
     private final boolean durable;
     private final LongSupplier clock;
     private final AtomicLong lastPruneAt = new AtomicLong(0L);
-    /** WARN 只打一次：配置错误是「一次性事实」，不是「每次请求都要喊的事故」。 */
     private volatile boolean retentionWarned;
-    /** 可选统一安全审计服务：挂载后每次 MCP 调用与安全拒绝均同步进入统一安全审计账本。 */
     private volatile InfraSecurityAuditService securityAuditService;
+    private volatile boolean asyncBatching;
+    private final ArrayBlockingQueue<McpCallAudit> buffer =
+            new ArrayBlockingQueue<McpCallAudit>(ASYNC_QUEUE_CAPACITY);
+    private final Object flushLock = new Object();
+    private volatile ScheduledExecutorService flushExecutor;
+    private final AtomicLong droppedCount = new AtomicLong(0L);
 
     public McpCallAuditRecorder(McpCallAuditStore store, McpProperties properties) {
         this(store, properties, new LongSupplier() {
@@ -82,6 +96,7 @@ public class McpCallAuditRecorder {
         this.durable = store instanceof JdbcMcpCallAuditStore;
         this.clock = clock;
         setSecurityAuditService(securityAuditService);
+        setAsyncBatching(this.store.prefersAsyncBatch());
         // 构造期就把「配置被夹」喊出来，而不是等到第一条审计写进来：
         // 审计可能一整天都没有（服务刚上线、客户端还没接），而配置错误越早暴露越便宜。
         if (this.properties.rawAuditRetentionDays() < MIN_RETENTION_DAYS) {
@@ -255,14 +270,93 @@ public class McpCallAuditRecorder {
      * <p>顺序是先 append 再 prune：反过来时，若 append 抛异常我们就再也不会 prune，
      * 而 append 失败（比如库只读）恰恰是最需要清理的时候。
      */
+    public void setAsyncBatching(boolean enabled) {
+        this.asyncBatching = enabled;
+        if (enabled && flushExecutor == null) {
+            synchronized (flushLock) {
+                if (flushExecutor == null) {
+                    ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                        Thread thread = new Thread(runnable, "infra-mcp-call-audit-flush");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+                    exec.scheduleWithFixedDelay(this::flushQuietly,
+                            ASYNC_FLUSH_INTERVAL_MS, ASYNC_FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS);
+                    flushExecutor = exec;
+                }
+            }
+        }
+    }
+
+    public boolean isAsyncBatching() {
+        return asyncBatching;
+    }
+
+    public long getDroppedCount() {
+        return droppedCount.get();
+    }
+
+    /** 异步入队（供高并发热路径与测试显式调用），若关闭异步则退化为同步落盘。 */
+    public void enqueue(McpCallAudit audit) {
+        record(audit);
+    }
+
+    /** 立即把内存队列中待落盘的调用审计批量刷入存储（读前一致与优雅停机用）。 */
+    public void flushNow() {
+        if (buffer.isEmpty()) {
+            return;
+        }
+        synchronized (flushLock) {
+            while (!buffer.isEmpty()) {
+                List<McpCallAudit> batch = new ArrayList<McpCallAudit>(ASYNC_BATCH_MAX);
+                buffer.drainTo(batch, ASYNC_BATCH_MAX);
+                if (!batch.isEmpty()) {
+                    store.appendBatch(batch);
+                }
+            }
+        }
+    }
+
+    private void flushQuietly() {
+        try {
+            flushNow();
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用审计批量刷盘失败（不影响业务调用）：{}", ex.getMessage());
+        }
+    }
+
+    @Override
+    public void destroy() {
+        flushQuietly();
+        ScheduledExecutorService exec = this.flushExecutor;
+        if (exec != null) {
+            exec.shutdownNow();
+            this.flushExecutor = null;
+        }
+    }
+
     public void record(McpCallAudit audit) {
         if (audit == null) {
             return;
         }
-        try {
-            store.append(audit);
-        } catch (RuntimeException ex) {
-            log.warn("[Infrastructure] MCP 调用审计写入失败（不影响本次调用结果）：{}", ex.getMessage());
+        if (asyncBatching) {
+            if (!buffer.offer(audit)) {
+                buffer.poll();
+                droppedCount.incrementAndGet();
+                buffer.offer(audit);
+            }
+            if (buffer.size() >= ASYNC_BATCH_MAX / 2) {
+                ScheduledExecutorService exec = this.flushExecutor;
+                if (exec != null && !exec.isShutdown()) {
+                    exec.execute(this::flushQuietly);
+                }
+            }
+        } else {
+            try {
+                store.append(audit);
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] MCP 调用审计写入失败（不影响本次调用结果）：{}", ex.getMessage());
+            }
         }
         InfraSecurityAuditService unified = this.securityAuditService;
         if (unified != null) {
@@ -326,6 +420,7 @@ public class McpCallAuditRecorder {
         int effective = Math.max(1, Math.min(2000, limit));
         int skip = Math.max(0, offset);
         try {
+            flushQuietly();
             return store.list(keyId, effective, skip);
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] MCP 调用审计读取失败（按空结果返回）：{}", ex.getMessage());
@@ -336,10 +431,22 @@ public class McpCallAuditRecorder {
     public List<McpCallAudit> list(String keyId, int limit) {
         int effective = Math.max(1, Math.min(2000, limit));
         try {
+            flushQuietly();
             return store.list(keyId, effective);
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] MCP 调用审计读取失败（按空结果返回）：{}", ex.getMessage());
             return java.util.Collections.emptyList();
+        }
+    }
+
+    /** 基于同库覆盖索引统计单 Key 或全局的近 N 天趋势与工具分布（读前自动 flush 保证强一致）。 */
+    public McpCallAuditStore.KeyUsageSummary summarizeKeyUsage(String keyId, int days, int recentLimit, long nowMs) {
+        try {
+            flushQuietly();
+            return store.summarizeKeyUsage(keyId, days, recentLimit, nowMs);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 用量趋势聚合读取失败（按空返回）：{}", ex.getMessage());
+            return McpCallAuditStore.KeyUsageSummary.empty();
         }
     }
 

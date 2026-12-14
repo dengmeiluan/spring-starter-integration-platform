@@ -100,4 +100,47 @@ public class InMemoryMcpKeyStore implements McpKeyStore {
             }
         }
     }
+
+    @Override
+    public synchronized QuotaReservationResult reserveQuotaAtomic(String keyId, long nowMs,
+                                                                  String dayKey, String monthKey) {
+        McpKeyRecord record = keyId == null ? null : byId.get(keyId);
+        if (record == null || !record.isUsable(nowMs)) {
+            return QuotaReservationResult.unusable();
+        }
+        if (nowMs - record.getWindowStart() >= 60_000L || record.getWindowStart() == 0L) {
+            record.setWindowStart(nowMs);
+            record.setWindowCount(0L);
+        }
+        int rpm = record.getRequestsPerMinute();
+        if (rpm > 0 && record.getWindowCount() >= rpm) {
+            long elapsed = Math.max(0L, nowMs - record.getWindowStart());
+            int retryAfter = (int) Math.max(1L, (60_000L - elapsed + 999L) / 1000L);
+            return QuotaReservationResult.rateLimited(retryAfter, rpm);
+        }
+        if (!dayKey.equals(record.getDayKey())) {
+            record.setDayKey(dayKey);
+            record.setDayCount(0L);
+        }
+        if (record.getDailyQuota() > 0 && record.getDayCount() >= record.getDailyQuota()) {
+            return QuotaReservationResult.dailyQuotaExceeded(record.getDailyQuota());
+        }
+        if (!monthKey.equals(record.getMonthKey())) {
+            record.setMonthKey(monthKey);
+            record.setMonthCount(0L);
+        }
+        if (record.getMonthlyQuota() > 0 && record.getMonthCount() >= record.getMonthlyQuota()) {
+            return QuotaReservationResult.monthlyQuotaExceeded(record.getMonthlyQuota());
+        }
+        record.setWindowCount(record.getWindowCount() + 1L);
+        record.setDayCount(record.getDayCount() + 1L);
+        record.setMonthCount(record.getMonthCount() + 1L);
+        record.setRequestCount(record.getRequestCount() + 1L);
+        record.getDailyCounts().put(dayKey, Long.valueOf(record.getDayCount()));
+        return QuotaReservationResult.allowed(
+                record.getWindowStart(), record.getWindowCount(),
+                record.getDayKey(), record.getDayCount(),
+                record.getMonthKey(), record.getMonthCount(),
+                record.getRequestCount());
+    }
 }

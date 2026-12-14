@@ -84,6 +84,8 @@ public class McpKeyRecord {
     private long monthlyQuota = 100000L;
 
     private boolean enabled = true;
+    /** 显式写总闸（null 表示由 permissions 派生，持久化落库时恒为明确 true/false）。 */
+    private Boolean explicitAllowWrite;
     private long createdAt;
     /** 0 = 永不过期。 */
     private long expiresAt;
@@ -133,12 +135,31 @@ public class McpKeyRecord {
      * + confirm）与生产写禁令因此对两种 key 完全同构。
      */
     public boolean allowWrite() {
+        if (explicitAllowWrite != null) {
+            return explicitAllowWrite.booleanValue();
+        }
         for (String permission : permissions) {
             if (McpKeyPermissions.isWritePermission(permission)) {
                 return true;
             }
         }
         return false;
+    }
+
+    public boolean isAllowWrite() {
+        return allowWrite();
+    }
+
+    public Boolean getExplicitAllowWrite() {
+        return explicitAllowWrite;
+    }
+
+    public void setAllowWrite(boolean allowWrite) {
+        this.explicitAllowWrite = Boolean.valueOf(allowWrite);
+    }
+
+    public void setExplicitAllowWrite(Boolean explicitAllowWrite) {
+        this.explicitAllowWrite = explicitAllowWrite;
     }
 
     /** 今日（UTC）计数：优先取当日游标，其次查日账本。 */
@@ -272,6 +293,7 @@ public class McpKeyRecord {
         copy.dailyQuota = dailyQuota;
         copy.monthlyQuota = monthlyQuota;
         copy.enabled = enabled;
+        copy.explicitAllowWrite = explicitAllowWrite;
         copy.createdAt = createdAt;
         copy.expiresAt = expiresAt;
         copy.lastUsedAt = lastUsedAt;

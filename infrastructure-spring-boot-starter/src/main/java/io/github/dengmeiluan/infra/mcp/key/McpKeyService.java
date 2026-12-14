@@ -6,10 +6,12 @@ import io.github.dengmeiluan.infra.mcp.McpToolDefinition;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -24,6 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
@@ -53,7 +59,7 @@ import java.util.function.LongSupplier;
  * 而它不属于 {@code InfrastructureAuditLogger} 的一次 tools/call。两者都写：
  * 记录内 30 条尾巴给面板看，SPI 一条给宿主的审计库看（未实现则 no-op + 启动 WARN）。
  */
-public class McpKeyService {
+public class McpKeyService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(McpKeyService.class);
 
@@ -62,6 +68,19 @@ public class McpKeyService {
     private static final int DAILY_COUNTS_LIMIT = 31;
     private static final long WINDOW_MILLIS = 60_000L;
     private static final long DAY_MILLIS = 86_400_000L;
+    /** 认证热路径短缓存（5 秒），任何写操作或原子限流返回 UNUSABLE 时立即驱逐。 */
+    private static final long AUTH_CACHE_TTL_MS = 5_000L;
+    private static final int AUTH_CACHE_MAX_SIZE = 2048;
+
+    private static final class CachedAuthEntry {
+        final McpKeyRecord record;
+        final long expiresAtMs;
+
+        CachedAuthEntry(McpKeyRecord record, long expiresAtMs) {
+            this.record = record;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
 
     private final McpProperties properties;
     private final McpKeyStore store;
@@ -69,15 +88,13 @@ public class McpKeyService {
     private final McpToolRegistry registry;
     private final InfrastructureAuditLogger auditLogger;
     private final LongSupplier clock;
-    /**
-     * P2 审计存储（可为 null = 未装配，此时 {@link #calls} 回落 P1 的 recentCalls 预览）。
-     *
-     * <p>为什么放在这里而不是让面板控制器自己拼：{@code /keys/calls} 的**权限裁决**
-     * （非 ADMIN 指定他人 key → 403）与**数据来源**必须由同一处决定。
-     * 拆到控制器就意味着「换数据源时要记得同步改越权判定」，而漏改的方向是泄漏。
-     */
     private final McpCallAuditRecorder auditRecorder;
     private final SecureRandom random = new SecureRandom();
+    private final ConcurrentHashMap<String, CachedAuthEntry> authCache =
+            new ConcurrentHashMap<String, CachedAuthEntry>();
+    private final ConcurrentHashMap<String, McpKeyStore.KeyStatDelta> pendingStats =
+            new ConcurrentHashMap<String, McpKeyStore.KeyStatDelta>();
+    private final ScheduledExecutorService statFlushExecutor;
 
     public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
                          McpToolRegistry registry, InfrastructureAuditLogger auditLogger) {
@@ -102,6 +119,74 @@ public class McpKeyService {
         this.auditLogger = auditLogger;
         this.clock = clock;
         this.auditRecorder = auditRecorder;
+        if (store != null && store.prefersStatCoalescing()) {
+            this.statFlushExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "infra-mcp-key-stat-flush");
+                thread.setDaemon(true);
+                return thread;
+            });
+            this.statFlushExecutor.scheduleWithFixedDelay(
+                    this::flushPendingStatsQuietly, 1_000L, 1_000L, TimeUnit.MILLISECONDS);
+        } else {
+            this.statFlushExecutor = null;
+        }
+    }
+
+    @Override
+    public void destroy() {
+        flushPendingStatsQuietly();
+        if (statFlushExecutor != null) {
+            statFlushExecutor.shutdownNow();
+        }
+    }
+
+    /** 立即把内存写合并的 Key 运行统计批量刷入存储（测试与优雅停机用）。 */
+    public void flushPendingStats() {
+        if (pendingStats.isEmpty() || store == null) {
+            return;
+        }
+        Map<String, McpKeyStore.KeyStatDelta> drained = new LinkedHashMap<String, McpKeyStore.KeyStatDelta>();
+        for (String keyId : new ArrayList<String>(pendingStats.keySet())) {
+            McpKeyStore.KeyStatDelta delta = pendingStats.remove(keyId);
+            if (delta != null) {
+                drained.put(keyId, delta);
+            }
+        }
+        if (!drained.isEmpty()) {
+            store.batchRecordStats(drained);
+        }
+    }
+
+    private void flushPendingStatsQuietly() {
+        try {
+            flushPendingStats();
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP Key 批量统计刷盘失败（不影响调用结果）：{}", ex.getMessage());
+        }
+    }
+
+    private void evictAuthCacheByKeyId(String keyId) {
+        if (keyId == null || authCache.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, CachedAuthEntry> entry : authCache.entrySet()) {
+            if (entry.getValue() != null && entry.getValue().record != null
+                    && keyId.equals(entry.getValue().record.getId())) {
+                authCache.remove(entry.getKey());
+            }
+        }
+    }
+
+    private static boolean hasWritePermission(List<String> permissions) {
+        if (permissions == null) {
+            return false;
+        }
+        for (String permission : permissions) {
+            if (McpKeyPermissions.isWritePermission(permission)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static LongSupplier defaultClock() {
@@ -252,6 +337,9 @@ public class McpKeyService {
         record.setSecretEncrypted(cipher.encrypt(secret));
         record.setAllowedTools(allowedTools);
         record.setPermissions(permissions);
+        record.setAllowWrite(request.getAllowWrite() != null
+                ? request.getAllowWrite().booleanValue()
+                : hasWritePermission(permissions));
         record.setCredentialScope(credentialScope.wireName());
         record.setFieldAllowlist(fieldAllowlist);
         record.setNamespaces(namespaces);
@@ -270,6 +358,7 @@ public class McpKeyService {
                 policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces, environments,
                         scopeOverrides == null ? 0 : scopeOverrides.size()));
         store.create(record);
+        evictAuthCacheByKeyId(record.getId());
         audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
         return new Issued(record, secret);
     }
@@ -309,6 +398,9 @@ public class McpKeyService {
         }
         if (request.getPermissions() != null) {
             record.setPermissions(normalizePermissions(caller, request.getPermissions()));
+        }
+        if (request.getAllowWrite() != null) {
+            record.setAllowWrite(request.getAllowWrite().booleanValue());
         }
         // 2026-11-20：口径可原地改（与配额同款「null = 不改」语义）；轮换刻意不碰它
         //（rotate 保留边界，只换凭据本身）
@@ -353,6 +445,7 @@ public class McpKeyService {
                         record.getFieldAllowlist(), record.getNamespaces(), record.getEnvironments(),
                         record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size()));
         store.update(record);
+        evictAuthCacheByKeyId(record.getId());
         audit(caller, "key.update", true, "id=" + record.getId());
         return record;
     }
@@ -380,6 +473,7 @@ public class McpKeyService {
                         record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size())
                         + "(轮换保留)");
         store.update(record);
+        evictAuthCacheByKeyId(record.getId());
         audit(caller, "key.rotate", true, "id=" + record.getId());
         return new Issued(record, secret);
     }
@@ -397,6 +491,7 @@ public class McpKeyService {
         }
         appendAudit(revoked, "revoke", caller, now, null);
         store.update(revoked);
+        evictAuthCacheByKeyId(revoked.getId());
         audit(caller, "key.revoke", true, "id=" + revoked.getId());
         return revoked;
     }
@@ -962,72 +1057,73 @@ public class McpKeyService {
         if (!StringUtils.hasText(plaintext)) {
             return null;
         }
-        McpKeyRecord record = store.findByHash(sha256Hex(plaintext));
-        if (record == null) {
+        String hash = sha256Hex(plaintext);
+        long now = clock.getAsLong();
+        CachedAuthEntry cached = authCache.get(hash);
+        if (cached != null && now < cached.expiresAtMs && cached.record != null) {
+            if (cached.record.isUsable(now)) {
+                return cached.record;
+            }
+            authCache.remove(hash);
             return null;
         }
-        return record.isUsable(clock.getAsLong()) ? record : null;
+        McpKeyRecord record = store.findByHash(hash);
+        if (record == null || !record.isUsable(now)) {
+            authCache.remove(hash);
+            return null;
+        }
+        if (authCache.size() >= AUTH_CACHE_MAX_SIZE) {
+            authCache.clear();
+        }
+        authCache.put(hash, new CachedAuthEntry(record, now + AUTH_CACHE_TTL_MS));
+        return record;
     }
 
     /**
-     * 配额预占（60s 窗口 → UTC 日 → UTC 月，顺序严格）。
-     *
-     * <p>{@code synchronized (record)}：同一 key 的并发请求在进程内串行化计数。
-     * 内存档下 record 是全进程共享的唯一实例，锁有效；JDBC 档下每次请求都是新对象，
-     * 锁只保护本次调用的原子性——这正是「每实例独立计数」的显式边界（见类注释）。
-     *
-     * <p>记账在**三项都通过之后**才发生（见类注释第 3 条）。
+     * 原子配额预占（60s 窗口 → UTC 日 → UTC 月 + 撤销/过期强校验，单次原子落账）。
      */
     public void reserveQuota(McpKeyRecord record) {
         if (record == null) {
             return;
         }
         long now = clock.getAsLong();
-        synchronized (record) {
-            if (now - record.getWindowStart() >= WINDOW_MILLIS || record.getWindowStart() == 0L) {
-                record.setWindowStart(now);
-                record.setWindowCount(0L);
-            }
-            int rpm = record.getRequestsPerMinute();
-            if (rpm > 0 && record.getWindowCount() >= rpm) {
-                long elapsed = now - record.getWindowStart();
-                int retryAfter = (int) Math.max(1L, (WINDOW_MILLIS - elapsed + 999L) / 1000L);
-                throw McpKeyException.rateLimited(retryAfter, rpm);
-            }
-
-            String dayKey = McpKeyRecord.utcDayKey(now);
-            if (!dayKey.equals(record.getDayKey())) {
-                record.setDayKey(dayKey);
-                record.setDayCount(0L);
-            }
-            if (record.getDailyQuota() > 0 && record.getDayCount() >= record.getDailyQuota()) {
-                throw McpKeyException.dailyQuotaExceeded(record.getDailyQuota());
-            }
-
-            String monthKey = McpKeyRecord.utcMonthKey(now);
-            if (!monthKey.equals(record.getMonthKey())) {
-                record.setMonthKey(monthKey);
-                record.setMonthCount(0L);
-            }
-            if (record.getMonthlyQuota() > 0 && record.getMonthCount() >= record.getMonthlyQuota()) {
-                throw McpKeyException.monthlyQuotaExceeded(record.getMonthlyQuota());
-            }
-
-            record.setWindowCount(record.getWindowCount() + 1L);
-            record.setDayCount(record.getDayCount() + 1L);
-            record.setMonthCount(record.getMonthCount() + 1L);
-            record.setRequestCount(record.getRequestCount() + 1L);
-            record.getDailyCounts().put(dayKey, Long.valueOf(record.getDayCount()));
-            pruneDailyCounts(record);
+        String dayKey = McpKeyRecord.utcDayKey(now);
+        String monthKey = McpKeyRecord.utcMonthKey(now);
+        McpKeyStore.QuotaReservationResult result =
+                store.reserveQuotaAtomic(record.getId(), now, dayKey, monthKey);
+        if (result == null) {
+            throw McpKeyException.revokedOrExpired(record.getId());
         }
-        // 预占立即落账：否则重启/换实例后计数回退，额度等于被重置
-        store.update(record);
+        switch (result.getOutcome()) {
+            case ALLOWED:
+                synchronized (record) {
+                    record.setWindowStart(result.getWindowStart());
+                    record.setWindowCount(result.getWindowCount());
+                    record.setDayKey(result.getDayKey());
+                    record.setDayCount(result.getDayCount());
+                    record.setMonthKey(result.getMonthKey());
+                    record.setMonthCount(result.getMonthCount());
+                    record.setRequestCount(result.getRequestCount());
+                    record.getDailyCounts().put(dayKey, Long.valueOf(result.getDayCount()));
+                    pruneDailyCounts(record);
+                }
+                return;
+            case RATE_LIMITED:
+                throw McpKeyException.rateLimited(result.getRetryAfterSeconds(), (int) result.getLimitValue());
+            case DAILY_QUOTA_EXCEEDED:
+                throw McpKeyException.dailyQuotaExceeded(result.getLimitValue());
+            case MONTHLY_QUOTA_EXCEEDED:
+                throw McpKeyException.monthlyQuotaExceeded(result.getLimitValue());
+            case UNUSABLE:
+            default:
+                evictAuthCacheByKeyId(record.getId());
+                throw McpKeyException.revokedOrExpired(record.getId());
+        }
     }
 
     /**
      * 落一次调用的计量（成功失败都记，失败不影响执行）。
-     *
-     * <p>审计/计量异常一律吞掉：一条写不进去的账不该让已经成功的工具调用变成失败响应。
+     * JDBC 模式下按 keyId 内存写合并每 1s 批量落盘，避免每次调用重写整行。
      */
     public void recordCall(McpKeyRecord record, String tool, boolean success, long elapsedMillis) {
         if (record == null) {
@@ -1035,6 +1131,19 @@ public class McpKeyService {
         }
         long now = clock.getAsLong();
         try {
+            if (store.prefersStatCoalescing()) {
+                pendingStats.compute(record.getId(), (k, existing) -> existing == null
+                        ? new McpKeyStore.KeyStatDelta(now, tool, success ? 0L : 1L)
+                        : existing.merge(now, tool, success));
+                synchronized (record) {
+                    record.setLastUsedAt(now);
+                    record.setLastTool(tool);
+                    if (!success) {
+                        record.setErrorCount(record.getErrorCount() + 1L);
+                    }
+                }
+                return;
+            }
             synchronized (record) {
                 record.setLastUsedAt(now);
                 record.setLastTool(tool);
@@ -1057,6 +1166,22 @@ public class McpKeyService {
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] MCP 调用计量写入失败（不影响本次调用结果）：{}", ex.getMessage());
         }
+    }
+
+    /** 基于同库 PG infra_mcp_call 覆盖索引直出单 Key 或全局的近 N 天用量趋势与工具分布。 */
+    public McpCallAuditStore.KeyUsageSummary usageTrend(Caller caller, String keyId, int days) {
+        int clampedDays = Math.max(1, Math.min(31, days));
+        if (keyId != null && !keyId.trim().isEmpty()) {
+            requireAccessible(caller, keyId.trim());
+        } else if (caller != null && !caller.canManageAll()) {
+            return McpCallAuditStore.KeyUsageSummary.empty();
+        }
+        if (auditRecorder == null) {
+            return McpCallAuditStore.KeyUsageSummary.empty();
+        }
+        return auditRecorder.summarizeKeyUsage(
+                keyId == null || keyId.trim().isEmpty() ? null : keyId.trim(),
+                clampedDays, 20, clock.getAsLong());
     }
 
     // ───────────────────────── 内部工具 ─────────────────────────

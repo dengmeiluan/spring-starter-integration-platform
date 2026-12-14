@@ -73,6 +73,16 @@ public class McpKeySpec {
     private Long monthlyQuota;
     /** 有效期（天）；0 = 不过期；null = 不改。 */
     private Integer expiresInDays;
+    /** 显式写操作总闸：null 时签发自动按 permissions 是否含写权限推导，更新时保持原值。 */
+    private Boolean allowWrite;
+
+    public Boolean getAllowWrite() {
+        return allowWrite;
+    }
+
+    public void setAllowWrite(Boolean allowWrite) {
+        this.allowWrite = allowWrite;
+    }
 
     public String getName() {
         return name;

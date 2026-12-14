@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -154,10 +155,14 @@ public class JdbcConfigPublishAuditStore {
     };
 
     private final JdbcTemplate jdbc;
+    private final boolean postgres;
 
     public JdbcConfigPublishAuditStore(DataSource dataSource) {
         this.jdbc = new JdbcTemplate(dataSource);
-        ensureSchema();
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        if (!this.postgres) {
+            ensureSchema();
+        }
     }
 
     /** 幂等建表（判例同 JdbcMcpCallAuditStore：不能依赖宿主侧 Flyway 迁移）。 */

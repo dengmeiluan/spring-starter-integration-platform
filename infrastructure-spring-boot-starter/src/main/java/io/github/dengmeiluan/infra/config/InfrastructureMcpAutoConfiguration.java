@@ -95,25 +95,24 @@ public class InfrastructureMcpAutoConfiguration {
      */
     @Bean("infrastructureMcpKeyStore")
     @ConditionalOnMissingBean(McpKeyStore.class)
-    public McpKeyStore infrastructureMcpKeyStore(ObjectProvider<DataSource> dataSources,
+    public McpKeyStore infrastructureMcpKeyStore(org.springframework.beans.factory.BeanFactory beanFactory,
+                                                 ObjectProvider<DataSource> dataSources,
                                                  ObjectProvider<ObjectMapper> objectMappers) {
-        DataSource hostDataSource = dataSources.getIfUnique();
-        if (hostDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
+        DataSource targetDataSource = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, dataSources);
+        if (targetDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
             try {
                 ObjectMapper mapper = objectMappers.getIfAvailable();
-                JdbcMcpKeyStore store = new JdbcMcpKeyStore(hostDataSource, mapper);
-                log.info("[Infrastructure] MCP key 存储：jdbc（宿主主 DataSource，表 {}）", "infra_mcp_key");
+                JdbcMcpKeyStore store = new JdbcMcpKeyStore(targetDataSource, mapper);
+                log.info("[Infrastructure] MCP key 存储：jdbc（{}，表 {}）",
+                        store.isPostgreSql() ? "Infra PG 原生" : "非 PG 兜底", "infra_mcp_key");
                 return store;
             } catch (RuntimeException ex) {
-                // 建表失败不阻断启动：密钥面板仍可用（内存档），但必须说清后果与修法
-                log.warn("[Infrastructure] MCP key 落库失败（表 infra_mcp_key 建不起来），已退回内存档："
-                        + "签发/撤销仍可用，但进程重启后密钥全部失效。修法：给宿主主 DataSource 开建表权限，"
-                        + "或自行建表（列定义见 JdbcMcpKeyStore.CREATE_TABLE_SQL）。原因：{}", ex.getMessage());
+                log.warn("[Infrastructure] MCP key 落库失败（表 infra_mcp_key 初始化异常），已退回内存档：{}",
+                        ex.getMessage());
                 return new InMemoryMcpKeyStore();
             }
         }
-        log.warn("[Infrastructure] MCP key 存储：memory（未检测到宿主 DataSource）——进程重启后已签发的 key 全部失效；"
-                + "多实例部署请提供 DataSource 或替换 McpKeyStore Bean");
+        log.warn("[Infrastructure] MCP key 存储：memory（未检测到可用 DataSource）——进程重启后已签发的 key 全部失效");
         return new InMemoryMcpKeyStore();
     }
 
@@ -156,23 +155,22 @@ public class InfrastructureMcpAutoConfiguration {
      */
     @Bean("infrastructureMcpCallAuditStore")
     @ConditionalOnMissingBean(McpCallAuditStore.class)
-    public McpCallAuditStore infrastructureMcpCallAuditStore(ObjectProvider<DataSource> dataSources) {
-        DataSource hostDataSource = dataSources.getIfUnique();
-        if (hostDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
+    public McpCallAuditStore infrastructureMcpCallAuditStore(
+            org.springframework.beans.factory.BeanFactory beanFactory,
+            ObjectProvider<DataSource> dataSources) {
+        DataSource targetDataSource = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, dataSources);
+        if (targetDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
             try {
-                JdbcMcpCallAuditStore store = new JdbcMcpCallAuditStore(hostDataSource);
-                log.info("[Infrastructure] MCP 调用审计存储：jdbc（宿主主 DataSource，表 {}）", "infra_mcp_call");
+                JdbcMcpCallAuditStore store = new JdbcMcpCallAuditStore(targetDataSource);
+                log.info("[Infrastructure] MCP 调用审计存储：jdbc（{}，表 {}）",
+                        store.isPostgreSql() ? "Infra PG 原生" : "非 PG 兜底", "infra_mcp_call");
                 return store;
             } catch (RuntimeException ex) {
-                log.warn("[Infrastructure] MCP 调用审计落库失败（表 infra_mcp_call 建不起来），已退回内存档："
-                        + "审计仍会写，但进程重启后历史全部丢失，且面板 source=memory。"
-                        + "修法：给宿主主 DataSource 开建表权限，或自行建表（DDL 见 "
-                        + "JdbcMcpCallAuditStore.CREATE_TABLE_SQL）。原因：{}", ex.getMessage());
+                log.warn("[Infrastructure] MCP 调用审计落库失败，已退回内存档：{}", ex.getMessage());
                 return new InMemoryMcpCallAuditStore();
             }
         }
-        log.warn("[Infrastructure] MCP 调用审计存储：memory（未检测到宿主 DataSource）——"
-                + "进程重启后审计历史全部丢失；多实例部署请提供 DataSource 或替换 McpCallAuditStore Bean");
+        log.warn("[Infrastructure] MCP 调用审计存储：memory（未检测到可用 DataSource）");
         return new InMemoryMcpCallAuditStore();
     }
 

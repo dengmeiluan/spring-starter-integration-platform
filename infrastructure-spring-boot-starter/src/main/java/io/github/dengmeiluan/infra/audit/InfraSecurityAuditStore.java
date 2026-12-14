@@ -17,6 +17,16 @@ public interface InfraSecurityAuditStore {
     /** 追加一条不可变安全审计记录。 */
     void append(InfraSecurityAuditRecord record);
 
+    /** 批量追加不可变安全审计记录（PG 下支持单事务 {@code SET LOCAL synchronous_commit = off}）。 */
+    default void appendBatch(List<InfraSecurityAuditRecord> batch, boolean asyncCommit) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        for (InfraSecurityAuditRecord rec : batch) {
+            append(rec);
+        }
+    }
+
     /** 按筛选条件时间倒序分页查询。 */
     List<InfraSecurityAuditRecord> query(InfraSecurityAuditFilter filter);
 

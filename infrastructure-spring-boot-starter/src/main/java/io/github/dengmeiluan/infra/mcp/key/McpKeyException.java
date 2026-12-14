@@ -25,6 +25,7 @@ public class McpKeyException extends RuntimeException {
     public static final String NOT_FOUND = "MCP_KEY_NOT_FOUND";
     public static final String REVOKED = "MCP_KEY_REVOKED";
     public static final String EXPIRED = "MCP_KEY_EXPIRED";
+    public static final String REVOKED_OR_EXPIRED = "MCP_KEY_REVOKED_OR_EXPIRED";
     public static final String SECRET_NOT_SAVED = "MCP_KEY_SECRET_NOT_SAVED";
     public static final String SECRET_UNREADABLE = "MCP_KEY_SECRET_UNREADABLE";
     public static final String ROLE_INVALID = "MCP_KEY_ROLE_INVALID";
@@ -81,6 +82,11 @@ public class McpKeyException extends RuntimeException {
     public static McpKeyException notFound(String id) {
         return new McpKeyException(HttpStatus.NOT_FOUND, NOT_FOUND,
                 "密钥不存在：id=" + id + "；请先 GET /api/infrastructure/mcp/keys 取当前可见的 id 列表再重试");
+    }
+
+    public static McpKeyException revokedOrExpired(String id) {
+        return new McpKeyException(HttpStatus.UNAUTHORIZED, REVOKED_OR_EXPIRED,
+                "密钥已撤销或已过期（id=" + id + "）：请重新签发或更换有效 MCP Key");
     }
 
     public static McpKeyException revoked(String id) {

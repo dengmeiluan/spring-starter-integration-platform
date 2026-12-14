@@ -1,10 +1,14 @@
 package io.github.dengmeiluan.infra.audit;
 
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -76,26 +80,19 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
             + " credential_scope, args_digest, error_code, error_summary, integrity_hash"
             + " FROM " + TABLE;
 
-    /**
-     * 兼容 2.0.440 之前的存量后台任务行：当时 system / internal-sync（无真实 userId）
-     * 被误落库为 UI / HUMAN；在不改写已封签历史行的前提下，读侧聚合与筛选统一将其
-     * 归一化为 SYSTEM / MACHINE，确保「仅人工操作」与活跃人榜单零后台噪音且 HMAC 100% 完整。
-     */
-    private static final String LEGACY_SYSTEM_ROW_SQL =
-            "(actor_type = 'HUMAN' AND (actor_id IS NULL OR actor_id = '')"
-                    + " AND LOWER(COALESCE(actor_name, '')) IN ('system', 'internal-sync'))";
-
-    private static final String EFFECTIVE_CHANNEL_SQL =
-            "CASE WHEN channel = 'UI' AND " + LEGACY_SYSTEM_ROW_SQL + " THEN 'SYSTEM' ELSE channel END";
-
-    private static final String EFFECTIVE_ACTOR_TYPE_SQL =
-            "CASE WHEN " + LEGACY_SYSTEM_ROW_SQL + " THEN 'MACHINE' ELSE actor_type END";
-
     private final JdbcTemplate jdbc;
+    private final boolean postgres;
 
     public JdbcInfraSecurityAuditStore(DataSource dataSource) {
         this.jdbc = new JdbcTemplate(dataSource);
-        ensureSchema();
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        if (!this.postgres) {
+            ensureSchema();
+        }
+    }
+
+    public boolean isPostgreSql() {
+        return postgres;
     }
 
     void ensureSchema() {
@@ -168,6 +165,102 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
     }
 
     @Override
+    public void appendBatch(final List<InfraSecurityAuditRecord> batch, final boolean asyncCommit) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        final List<InfraSecurityAuditRecord> nonNull = new ArrayList<InfraSecurityAuditRecord>(batch.size());
+        for (InfraSecurityAuditRecord rec : batch) {
+            if (rec != null) {
+                if (rec.getId() == null || rec.getId().trim().isEmpty()) {
+                    rec.setId(UUID.randomUUID().toString());
+                }
+                nonNull.add(rec);
+            }
+        }
+        if (nonNull.isEmpty()) {
+            return;
+        }
+        if (postgres) {
+            jdbc.execute((ConnectionCallback<Void>) connection -> {
+                boolean prevAutoCommit = connection.getAutoCommit();
+                try {
+                    connection.setAutoCommit(false);
+                    if (asyncCommit) {
+                        try (PreparedStatement setSync = connection.prepareStatement("SET LOCAL synchronous_commit = off")) {
+                            setSync.execute();
+                        }
+                    }
+                    try (PreparedStatement ps = connection.prepareStatement(INSERT_SQL)) {
+                        for (InfraSecurityAuditRecord rec : nonNull) {
+                            bindInsert(ps, rec);
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
+                    }
+                    connection.commit();
+                } catch (SQLException ex) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException ignored) {
+                        // ignore
+                    }
+                    throw ex;
+                } finally {
+                    try {
+                        connection.setAutoCommit(prevAutoCommit);
+                    } catch (SQLException ignored) {
+                        // ignore
+                    }
+                }
+                return null;
+            });
+            return;
+        }
+        jdbc.batchUpdate(INSERT_SQL, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                bindInsert(ps, nonNull.get(i));
+            }
+
+            @Override
+            public int getBatchSize() {
+                return nonNull.size();
+            }
+        });
+    }
+
+    private static void bindInsert(PreparedStatement ps, InfraSecurityAuditRecord record) throws SQLException {
+        ps.setString(1, clip(record.getId(), 64));
+        ps.setLong(2, record.getOccurredAt());
+        ps.setString(3, clip(nonEmpty(record.getChannel(), InfraSecurityAuditRecord.CHANNEL_SYSTEM), 16));
+        ps.setString(4, clip(nonEmpty(record.getActorType(), InfraSecurityAuditRecord.ACTOR_MACHINE), 16));
+        ps.setString(5, clip(record.getActorId(), 64));
+        ps.setString(6, clip(record.getActorName(), 128));
+        ps.setString(7, clip(emptyToNull(record.getActorOwner()), 128));
+        ps.setString(8, clip(record.getKeyId(), 64));
+        ps.setString(9, clip(nonEmpty(record.getDomain(), InfraSecurityAuditRecord.DOMAIN_SECURITY), 32));
+        ps.setString(10, clip(record.getModule(), 64));
+        ps.setString(11, clip(nonEmpty(record.getAction(), "UNKNOWN"), 96));
+        ps.setString(12, clip(record.getResource(), 256));
+        ps.setString(13, clip(record.getEnvironment(), 16));
+        ps.setString(14, clip(record.getMethod(), 16));
+        ps.setString(15, clip(record.getPath(), 256));
+        ps.setString(16, clip(nonEmpty(record.getOutcome(), InfraSecurityAuditRecord.OUTCOME_SUCCESS), 16));
+        ps.setString(17, clip(nonEmpty(record.getRiskLevel(), InfraSecurityAuditRecord.RISK_LOW), 16));
+        ps.setString(18, clip(record.getGuardTriggered(), 64));
+        ps.setString(19, clip(record.getClientIp(), 64));
+        ps.setString(20, clip(record.getRemoteIp(), 64));
+        ps.setString(21, clip(record.getRequestId(), 128));
+        ps.setLong(22, Math.max(0L, record.getDurationMs()));
+        ps.setString(23, clip(record.getCredentialScope(), 32));
+        ps.setString(24, clip(record.getArgsDigest(), 512));
+        ps.setString(25, clip(record.getErrorCode(), 64));
+        ps.setString(26, clip(record.getErrorSummary(), 128));
+        ps.setString(27, clip(record.getIntegrityHash(), 64));
+    }
+
+    @Override
     public List<InfraSecurityAuditRecord> query(InfraSecurityAuditFilter filter) {
         InfraSecurityAuditFilter effective = filter == null ? new InfraSecurityAuditFilter() : filter;
         WhereClause where = buildWhere(effective);
@@ -202,13 +295,13 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
         Object[] args = params.toArray();
 
         String aggSql = "SELECT COUNT(*) AS total,"
-                + " SUM(CASE WHEN channel = 'UI' AND NOT " + LEGACY_SYSTEM_ROW_SQL + " THEN 1 ELSE 0 END) AS ui_cnt,"
+                + " SUM(CASE WHEN channel = 'UI' THEN 1 ELSE 0 END) AS ui_cnt,"
                 + " SUM(CASE WHEN channel = 'MCP' THEN 1 ELSE 0 END) AS mcp_cnt,"
                 + " SUM(CASE WHEN channel = 'WS' THEN 1 ELSE 0 END) AS ws_cnt,"
-                + " SUM(CASE WHEN channel NOT IN ('UI','MCP','WS') OR (channel = 'UI' AND " + LEGACY_SYSTEM_ROW_SQL + ") THEN 1 ELSE 0 END) AS sys_cnt,"
-                + " SUM(CASE WHEN actor_type = 'HUMAN' AND NOT " + LEGACY_SYSTEM_ROW_SQL + " THEN 1 ELSE 0 END) AS human_cnt,"
+                + " SUM(CASE WHEN channel NOT IN ('UI','MCP','WS') THEN 1 ELSE 0 END) AS sys_cnt,"
+                + " SUM(CASE WHEN actor_type = 'HUMAN' THEN 1 ELSE 0 END) AS human_cnt,"
                 + " SUM(CASE WHEN actor_type = 'AI_AGENT' THEN 1 ELSE 0 END) AS ai_cnt,"
-                + " SUM(CASE WHEN actor_type NOT IN ('HUMAN','AI_AGENT') OR " + LEGACY_SYSTEM_ROW_SQL + " THEN 1 ELSE 0 END) AS machine_cnt,"
+                + " SUM(CASE WHEN actor_type NOT IN ('HUMAN','AI_AGENT') THEN 1 ELSE 0 END) AS machine_cnt,"
                 + " SUM(CASE WHEN outcome = 'DENIED' THEN 1 ELSE 0 END) AS denied_cnt,"
                 + " SUM(CASE WHEN outcome = 'FAILED' THEN 1 ELSE 0 END) AS failed_cnt,"
                 + " SUM(CASE WHEN risk_level IN ('HIGH','CRITICAL') THEN 1 ELSE 0 END) AS high_risk_cnt,"
@@ -279,29 +372,29 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
         summary.setByDomain(byDomain);
 
         Map<String, Long> byChannel = new LinkedHashMap<String, Long>();
-        jdbc.query("SELECT " + EFFECTIVE_CHANNEL_SQL + " AS eff_channel, COUNT(*) AS cnt FROM " + TABLE + whereSql
-                        + " GROUP BY " + EFFECTIVE_CHANNEL_SQL + " ORDER BY cnt DESC",
+        jdbc.query("SELECT channel, COUNT(*) AS cnt FROM " + TABLE + whereSql
+                        + " GROUP BY channel ORDER BY cnt DESC",
                 args, rs -> {
-                    String key = rs.getString("eff_channel");
+                    String key = rs.getString("channel");
                     if (key != null) {
                         byChannel.put(key, Long.valueOf(rs.getLong("cnt")));
                     }
                 });
         summary.setByChannel(byChannel);
 
-        String topActorsSql = "SELECT actor_name, " + EFFECTIVE_ACTOR_TYPE_SQL + " AS eff_actor_type,"
+        String topActorsSql = "SELECT actor_name, actor_type,"
                 + " MAX(actor_owner) AS actor_owner, MAX(key_id) AS sample_key_id,"
                 + " COUNT(*) AS total_cnt,"
                 + " SUM(CASE WHEN outcome = 'DENIED' THEN 1 ELSE 0 END) AS denied_cnt,"
                 + " SUM(CASE WHEN risk_level IN ('HIGH','CRITICAL') THEN 1 ELSE 0 END) AS high_risk_cnt,"
                 + " MAX(occurred_at) AS last_at"
                 + " FROM " + TABLE + whereSql
-                + " GROUP BY actor_name, " + EFFECTIVE_ACTOR_TYPE_SQL
+                + " GROUP BY actor_name, actor_type"
                 + " ORDER BY total_cnt DESC, last_at DESC LIMIT 15";
         List<InfraSecurityAuditSummary.ActorStat> topActors = jdbc.query(topActorsSql, args, (rs, rowNum) -> {
             InfraSecurityAuditSummary.ActorStat stat = new InfraSecurityAuditSummary.ActorStat(
                     nonEmpty(rs.getString("actor_name"), "unknown"),
-                    nonEmpty(rs.getString("eff_actor_type"), InfraSecurityAuditRecord.ACTOR_MACHINE),
+                    nonEmpty(rs.getString("actor_type"), InfraSecurityAuditRecord.ACTOR_MACHINE),
                     emptyToNull(rs.getString("actor_owner")),
                     rs.getLong("total_cnt"),
                     rs.getLong("denied_cnt"),
@@ -333,24 +426,12 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
         }
         String channel = filter.normalizedChannel();
         if (channel != null) {
-            if (InfraSecurityAuditRecord.CHANNEL_UI.equals(channel)) {
-                appendAnd(sb).append("(channel = ? AND NOT ").append(LEGACY_SYSTEM_ROW_SQL).append(')');
-            } else if (InfraSecurityAuditRecord.CHANNEL_SYSTEM.equals(channel)) {
-                appendAnd(sb).append("(channel = ? OR (channel = 'UI' AND ").append(LEGACY_SYSTEM_ROW_SQL).append("))");
-            } else {
-                appendAnd(sb).append("channel = ?");
-            }
+            appendAnd(sb).append("channel = ?");
             params.add(channel);
         }
         String actorType = filter.normalizedActorType();
         if (actorType != null) {
-            if (InfraSecurityAuditRecord.ACTOR_HUMAN.equals(actorType)) {
-                appendAnd(sb).append("(actor_type = ? AND NOT ").append(LEGACY_SYSTEM_ROW_SQL).append(')');
-            } else if (InfraSecurityAuditRecord.ACTOR_MACHINE.equals(actorType)) {
-                appendAnd(sb).append("(actor_type = ? OR ").append(LEGACY_SYSTEM_ROW_SQL).append(')');
-            } else {
-                appendAnd(sb).append("actor_type = ?");
-            }
+            appendAnd(sb).append("actor_type = ?");
             params.add(actorType);
         }
         String domain = filter.normalizedDomain();

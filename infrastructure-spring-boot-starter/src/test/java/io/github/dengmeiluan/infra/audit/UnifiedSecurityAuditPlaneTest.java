@@ -1064,8 +1064,8 @@ class UnifiedSecurityAuditPlaneTest {
     }
 
     @Test
-    void jdbcEscapeLikeWorksAcrossMysqlAndPostgresAndNormalizesLegacySystemRowsWithoutBreakingHmac() {
-        InfrastructureAuditDigestService digest = configuredDigest("legacy-sys-hmac-key");
+    void jdbcEscapeLikeAndBatchInsertWorkAcrossDialectsWithCleanPgNativeSchemaAndHmac() {
+        InfrastructureAuditDigestService digest = configuredDigest("pg-native-hmac-key");
         for (String mode : Arrays.asList("PostgreSQL", "MySQL", "InMemory")) {
             InfraSecurityAuditStore store = "InMemory".equals(mode)
                     ? new InMemoryInfraSecurityAuditStore()
@@ -1074,17 +1074,16 @@ class UnifiedSecurityAuditPlaneTest {
                     store, digest, new McpProperties(), null);
 
             long now = System.currentTimeMillis();
-            // 1) 历史 2.0.440 前存量行：system / internal-sync 无 actorId，被旧版误记为 UI + HUMAN 并已封签
-            InfraSecurityAuditRecord legacySys = record("leg-sys", now - 4000, "UI", "HUMAN", "system",
-                    "CONNECTIONS", "_______", "prod", "SUCCESS", "MEDIUM", null, "127.0.0.1", "r-leg-sys");
-            legacySys.setIntegrityHash(digest.digest(InfraSecurityAuditService.canonicalSealInput(legacySys)));
-            InfraSecurityAuditRecord legacySync = record("leg-sync", now - 3500, "UI", "HUMAN", "internal-sync",
-                    "CONNECTIONS", "INTERNAL_SYNC_MYSQL", "prod", "SUCCESS", "LOW", null, "127.0.0.1", "r-leg-sync");
-            legacySync.setIntegrityHash(digest.digest(InfraSecurityAuditService.canonicalSealInput(legacySync)));
-            // 2) 新版 SYSTEM / MACHINE system 行（应与历史 system 在 topActors 中合并为单一 MACHINE 项）
-            InfraSecurityAuditRecord newSys = record("new-sys", now - 3000, "SYSTEM", "MACHINE", "system",
-                    "CONNECTIONS", "系统自动化凭据拉取", "prod", "SUCCESS", "HIGH", null, "127.0.0.1", "r-new-sys");
-            // 3) 真实人类与含特殊通配符（_ / % / !）的行动/名称，验证 ESCAPE '!' 精准字面匹配
+            // 1) PG 原生干净口径：后台系统任务直接记录为 SYSTEM / MACHINE 并带 HMAC 封签
+            InfraSecurityAuditRecord sys1 = record("sys-1", now - 4000, "SYSTEM", "MACHINE", "system",
+                    "CONNECTIONS", "CREDENTIAL_AUTO_SYNC", "prod", "SUCCESS", "MEDIUM", null, "127.0.0.1", "r-sys-1");
+            sys1.setIntegrityHash(digest.digest(InfraSecurityAuditService.canonicalSealInput(sys1)));
+            InfraSecurityAuditRecord sys2 = record("sys-2", now - 3500, "SYSTEM", "MACHINE", "internal-sync",
+                    "CONNECTIONS", "INTERNAL_SYNC_MYSQL", "prod", "SUCCESS", "LOW", null, "127.0.0.1", "r-sys-2");
+            sys2.setIntegrityHash(digest.digest(InfraSecurityAuditService.canonicalSealInput(sys2)));
+            InfraSecurityAuditRecord sys3 = record("sys-3", now - 3000, "SYSTEM", "MACHINE", "system",
+                    "CONNECTIONS", "系统自动化凭据拉取", "prod", "SUCCESS", "HIGH", null, "127.0.0.1", "r-sys-3");
+            // 2) 真实人类与含特殊通配符（_ / % / !）的行动/名称，验证 ESCAPE '!' 精准字面匹配
             InfraSecurityAuditRecord human = record("real-human", now - 2000, "UI", "HUMAN", "alice_100%!ops",
                     "RESOURCES", "CLOUD_LIVE_DETAIL_QUERY", "qa", "SUCCESS", "LOW", null, "10.0.0.8", "r-human");
             human.setActorId("7");
@@ -1092,11 +1091,7 @@ class UnifiedSecurityAuditPlaneTest {
                     "RESOURCES", "infra_resources.topic-health", "qa", "SUCCESS", "LOW", null, "10.0.0.9", "r-mcp");
             mcp.setActorOwner("alice_100%!ops");
 
-            store.append(legacySys);
-            store.append(legacySync);
-            store.append(newSys);
-            store.append(human);
-            store.append(mcp);
+            store.appendBatch(Arrays.asList(sys1, sys2, sys3, human, mcp), true);
 
             // ESCAPE '!' 精准字面匹配（覆盖 actor 与 keyword 两条 LIKE 链）
             InfraSecurityAuditFilter actorSpecial = new InfraSecurityAuditFilter();
@@ -1113,32 +1108,32 @@ class UnifiedSecurityAuditPlaneTest {
             assertEquals(1L, store.count(kwSpecial), "keyword LIKE ESCAPE '!' 必须命中下划线动作, mode=" + mode);
             assertEquals("real-human", store.query(kwSpecial).get(0).getId(), "mode=" + mode);
 
-            // 历史 system / internal-sync 读侧归一化：仅人工操作 / UI 筛选绝不混入后台任务
+            // 纯净索引列精确筛选（零 LEGACY_SYSTEM_ROW_SQL OR 谓词，保障 PG 覆盖索引命中）
             InfraSecurityAuditFilter onlyHuman = new InfraSecurityAuditFilter();
             onlyHuman.setActorType("HUMAN");
-            assertEquals(1L, store.count(onlyHuman), "actorType=HUMAN 必须排除历史 system/internal-sync, mode=" + mode);
+            assertEquals(1L, store.count(onlyHuman), "actorType=HUMAN 精确命中, mode=" + mode);
             assertEquals("real-human", store.query(onlyHuman).get(0).getId(), "mode=" + mode);
 
             InfraSecurityAuditFilter onlyUi = new InfraSecurityAuditFilter();
             onlyUi.setChannel("UI");
-            assertEquals(1L, store.count(onlyUi), "channel=UI 必须排除历史 system/internal-sync, mode=" + mode);
+            assertEquals(1L, store.count(onlyUi), "channel=UI 精确命中, mode=" + mode);
 
             InfraSecurityAuditFilter onlyMachine = new InfraSecurityAuditFilter();
             onlyMachine.setActorType("MACHINE");
-            assertEquals(3L, store.count(onlyMachine), "actorType=MACHINE 必须收拢历史 + 新版后台任务, mode=" + mode);
+            assertEquals(3L, store.count(onlyMachine), "actorType=MACHINE 精确命中, mode=" + mode);
 
             InfraSecurityAuditFilter onlySystem = new InfraSecurityAuditFilter();
             onlySystem.setChannel("SYSTEM");
-            assertEquals(3L, store.count(onlySystem), "channel=SYSTEM 必须收拢历史 + 新版后台任务, mode=" + mode);
+            assertEquals(3L, store.count(onlySystem), "channel=SYSTEM 精确命中, mode=" + mode);
 
-            // 历史行落库字段未篡改，HMAC 封签 100% 有效
+            // 批量写入后 HMAC 封签 100% 有效
             List<InfraSecurityAuditRecord> sysRows = store.query(onlySystem);
-            InfraSecurityAuditRecord fetchedLegacy = sysRows.stream()
-                    .filter(r -> "leg-sys".equals(r.getId()))
+            InfraSecurityAuditRecord fetchedSys = sysRows.stream()
+                    .filter(r -> "sys-1".equals(r.getId()))
                     .findFirst().orElseThrow(AssertionError::new);
-            assertTrue(service.verifyIntegrity(fetchedLegacy), "历史行读侧归一化不得破坏既有 HMAC 封签, mode=" + mode);
+            assertTrue(service.verifyIntegrity(fetchedSys), "批量落库后 HMAC 封签必须完整有效, mode=" + mode);
 
-            // Summary KPI 与 topActors 合并
+            // Summary KPI 与 topActors
             InfraSecurityAuditSummary sum = store.summary(null, null);
             assertEquals(5L, sum.getTotal(), "mode=" + mode);
             assertEquals(1L, sum.getUiCount(), "mode=" + mode);
@@ -1148,10 +1143,6 @@ class UnifiedSecurityAuditPlaneTest {
             assertEquals(1L, sum.getAiCount(), "mode=" + mode);
             assertEquals(3L, sum.getMachineCount(), "mode=" + mode);
             assertEquals(1L, sum.getDistinctHumanCount(), "mode=" + mode);
-            long systemBuckets = sum.getTopActors().stream()
-                    .filter(a -> "system".equals(a.getActorName()))
-                    .count();
-            assertEquals(1L, systemBuckets, "历史与新版 system 应在 topActors 中合并为单一 MACHINE 项, mode=" + mode);
             InfraSecurityAuditSummary.ActorStat sysStat = sum.getTopActors().stream()
                     .filter(a -> "system".equals(a.getActorName()))
                     .findFirst().orElseThrow(AssertionError::new);

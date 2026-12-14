@@ -2,52 +2,56 @@ package io.github.dengmeiluan.infra.mcp.key;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 宿主主 {@code DataSource} 上的实现（表名 {@code infra_mcp_key}）。
+ * Infra PG 原生 MCP Key 存储实现（表 {@code infra_mcp_key}）。
  *
- * <p>出处：{@code .recon/mcp-alignment.md} §C.6 末条「{@code store=jdbc} 时改用宿主 DataSource
- * 的 {@code esquerystudio_mcp_key} 表」；本仓按 §8.3 的差异表**反向保留 jdbc 档、砍掉 ES 档**——
- * 本仓是连接/资源目录控制台，ES 不是它的控制点。
- *
- * <h3>为什么自己建表，而不是写一个 Flyway 迁移</h3>
- * starter 的迁移链（{@code classpath:infra-schema-pg}）属于 **starter 自己的 PG 库**，
- * 而这张表要落在**宿主主库**上。宿主未启 Flyway、或 Flyway 的 locations 被宿主接管时，
- * 把「宿主库的建表」塞进 starter 的迁移目录里根本跑不到；写在宿主的 {@code db/migration}
- * 更不可能（分布式 starter 无法预知宿主目录）。所以启动期用
- * {@code CREATE TABLE IF NOT EXISTS} 兜住，**幂等且与迁移工具解耦**——先有表，再谈演进；
- * 真要加列，宿主用自有迁移体系改这张表即可（DDL 已按通用方言书写）。
- *
- * <h3>方言口径</h3>
- * 只用 {@code VARCHAR / BIGINT / INT / BOOLEAN / TEXT} 与 {@code CREATE TABLE IF NOT EXISTS}，
- * PG / MySQL / H2 三处都能跑。索引单独 try-catch：MySQL 8 不支持
- * {@code CREATE INDEX IF NOT EXISTS}，缺索引只是慢，不该让「签发 key」这件事启动即失败。
- *
- * <p>复杂字段（工具白名单、权限串、日账、审计尾巴、最近调用）以 JSON 文本落列：
- * 这些字段是「整块读写、不参与检索」的账本，拆成关系表只会增加迁移面而不增加能力。
+ * <p>极致读写性能设计：
+ * <ul>
+ *   <li>PG 模式下由 Flyway {@code V28} 独占建表与索引（跳过运行期 DDL，零 WARN）；</li>
+ *   <li>策略字段原生 {@code JSONB}，彻底剥离原每次调用都要重写的大 JSON 账本列；</li>
+ *   <li>配额预占走单条原子 HOT {@code UPDATE ... RETURNING}（{@code fillfactor=80} 零索引膨胀），
+ *       且内置 {@code enabled=TRUE AND revoked_at=0 AND expires_at} 校验保证撤销瞬时生效；</li>
+ *   <li>统计更新走批量写合并 + PG {@code SET LOCAL synchronous_commit = off}；</li>
+ *   <li>非 PG（H2 离线单测）自动切 ANSI SQL + 按 {@code keyId} 分段锁兜底。</li>
+ * </ul>
  */
 public class JdbcMcpKeyStore implements McpKeyStore {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcMcpKeyStore.class);
 
     static final String TABLE = "infra_mcp_key";
+    private static final long WINDOW_MILLIS = 60_000L;
 
-    private static final String CREATE_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + TABLE + " ("
+    private static final String CREATE_TABLE_H2_SQL = "CREATE TABLE IF NOT EXISTS " + TABLE + " ("
             + "id VARCHAR(64) NOT NULL PRIMARY KEY,"
             + "prefix VARCHAR(64),"
             + "name VARCHAR(128),"
             + "owner_name VARCHAR(128),"
             + "role_name VARCHAR(32),"
             + "credential_scope VARCHAR(32),"
+            + "allow_write BOOLEAN NOT NULL DEFAULT FALSE,"
             + "key_hash VARCHAR(128),"
             + "secret_encrypted TEXT,"
             + "allowed_tools TEXT,"
@@ -66,10 +70,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "revoked_at BIGINT NOT NULL,"
             + "request_count BIGINT NOT NULL,"
             + "error_count BIGINT NOT NULL,"
-            + "tool_counts TEXT,"
-            + "daily_counts TEXT,"
             + "audit_log TEXT,"
-            + "recent_calls TEXT,"
             + "last_tool VARCHAR(128),"
             + "window_start BIGINT NOT NULL,"
             + "window_count BIGINT NOT NULL,"
@@ -79,100 +80,145 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "month_count BIGINT NOT NULL"
             + ")";
 
-    private static final String INSERT_SQL = "INSERT INTO " + TABLE
-            + " (id, prefix, name, owner_name, role_name, credential_scope, key_hash, secret_encrypted,"
-            + " allowed_tools, permissions, field_allowlist, namespaces, environments, scope_overrides,"
-            + " requests_per_minute,"
-            + " daily_quota, monthly_quota, enabled,"
-            + " created_at, expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
-            + " daily_counts, audit_log, recent_calls, last_tool, window_start, window_count,"
-            + " day_key, day_count, month_key, month_count)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    private static final String INSERT_COLUMNS =
+            "(id, prefix, name, owner_name, role_name, credential_scope, allow_write, key_hash,"
+            + " secret_encrypted, allowed_tools, permissions, field_allowlist, namespaces,"
+            + " environments, scope_overrides, requests_per_minute, daily_quota, monthly_quota,"
+            + " enabled, created_at, expires_at, last_used_at, revoked_at, request_count,"
+            + " error_count, audit_log, last_tool, window_start, window_count, day_key,"
+            + " day_count, month_key, month_count)";
 
-    private static final String UPDATE_SQL = "UPDATE " + TABLE
-            + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, key_hash=?,"
-            + " secret_encrypted=?, allowed_tools=?, permissions=?, field_allowlist=?, namespaces=?,"
-            + " environments=?, scope_overrides=?, requests_per_minute=?,"
-            + " daily_quota=?, monthly_quota=?, enabled=?, created_at=?, expires_at=?, last_used_at=?,"
-            + " revoked_at=?, request_count=?, error_count=?, tool_counts=?, daily_counts=?,"
-            + " audit_log=?, recent_calls=?, last_tool=?, window_start=?, window_count=?,"
-            + " day_key=?, day_count=?, month_key=?, month_count=?"
+    private static final String INSERT_SQL_PG = "INSERT INTO " + TABLE + " " + INSERT_COLUMNS
+            + " VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,"
+            + "?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?,?,?)";
+
+    private static final String INSERT_SQL_ANSI = "INSERT INTO " + TABLE + " " + INSERT_COLUMNS
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+
+    private static final String UPDATE_SQL_PG = "UPDATE " + TABLE
+            + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, allow_write=?,"
+            + " key_hash=?, secret_encrypted=?, allowed_tools=?::jsonb, permissions=?::jsonb,"
+            + " field_allowlist=?::jsonb, namespaces=?::jsonb, environments=?::jsonb,"
+            + " scope_overrides=?::jsonb, requests_per_minute=?, daily_quota=?, monthly_quota=?,"
+            + " enabled=?, created_at=?, expires_at=?, last_used_at=?, revoked_at=?,"
+            + " request_count=?, error_count=?, audit_log=?::jsonb, last_tool=?,"
+            + " window_start=?, window_count=?, day_key=?, day_count=?, month_key=?, month_count=?"
+            + " WHERE id=?";
+
+    private static final String UPDATE_SQL_ANSI = "UPDATE " + TABLE
+            + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, allow_write=?,"
+            + " key_hash=?, secret_encrypted=?, allowed_tools=?, permissions=?,"
+            + " field_allowlist=?, namespaces=?, environments=?, scope_overrides=?,"
+            + " requests_per_minute=?, daily_quota=?, monthly_quota=?, enabled=?, created_at=?,"
+            + " expires_at=?, last_used_at=?, revoked_at=?, request_count=?, error_count=?,"
+            + " audit_log=?, last_tool=?, window_start=?, window_count=?, day_key=?, day_count=?,"
+            + " month_key=?, month_count=?"
             + " WHERE id=?";
 
     private static final String SELECT_COLUMNS = "SELECT id, prefix, name, owner_name, role_name,"
-            + " credential_scope, key_hash, secret_encrypted, allowed_tools, permissions,"
+            + " credential_scope, allow_write, key_hash, secret_encrypted, allowed_tools, permissions,"
             + " field_allowlist, namespaces, environments, scope_overrides,"
             + " requests_per_minute, daily_quota, monthly_quota, enabled, created_at, expires_at,"
-            + " last_used_at, revoked_at, request_count, error_count, tool_counts, daily_counts,"
-            + " audit_log, recent_calls, last_tool, window_start, window_count, day_key, day_count,"
-            + " month_key, month_count"
+            + " last_used_at, revoked_at, request_count, error_count, audit_log, last_tool,"
+            + " window_start, window_count, day_key, day_count, month_key, month_count"
             + " FROM " + TABLE;
+
+    /** 单条 HOT 原子配额预占 SQL（PG 原生，非索引列更新零索引膨胀，含撤销/过期实时检查）。 */
+    private static final String PG_ATOMIC_RESERVE_SQL = "UPDATE " + TABLE
+            + " SET window_start = CASE WHEN ? - window_start >= 60000 OR window_start = 0 THEN ? ELSE window_start END,"
+            + "     window_count = CASE WHEN ? - window_start >= 60000 OR window_start = 0 THEN 1 ELSE window_count + 1 END,"
+            + "     day_key      = CASE WHEN day_key = ? THEN day_key ELSE ? END,"
+            + "     day_count    = CASE WHEN day_key = ? THEN day_count + 1 ELSE 1 END,"
+            + "     month_key    = CASE WHEN month_key = ? THEN month_key ELSE ? END,"
+            + "     month_count  = CASE WHEN month_key = ? THEN month_count + 1 ELSE 1 END,"
+            + "     request_count = request_count + 1"
+            + " WHERE id = ?"
+            + "   AND enabled = TRUE"
+            + "   AND revoked_at = 0"
+            + "   AND (expires_at = 0 OR expires_at > ?)"
+            + "   AND (requests_per_minute <= 0 OR (CASE WHEN ? - window_start >= 60000 OR window_start = 0 THEN 0 ELSE window_count END) < requests_per_minute)"
+            + "   AND (daily_quota <= 0 OR (CASE WHEN day_key = ? THEN day_count ELSE 0 END) < daily_quota)"
+            + "   AND (monthly_quota <= 0 OR (CASE WHEN month_key = ? THEN month_count ELSE 0 END) < monthly_quota)"
+            + " RETURNING window_start, window_count, day_key, day_count, month_key, month_count, request_count";
+
+    private static final String BATCH_STATS_SQL = "UPDATE " + TABLE
+            + " SET last_used_at = CASE WHEN ? > last_used_at THEN ? ELSE last_used_at END,"
+            + "     last_tool = COALESCE(?, last_tool),"
+            + "     error_count = error_count + ?"
+            + " WHERE id = ?";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final boolean postgres;
+    private final ConcurrentHashMap<String, Object> localKeyLocks = new ConcurrentHashMap<String, Object>();
 
     public JdbcMcpKeyStore(DataSource dataSource, ObjectMapper objectMapper) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
-        ensureSchema();
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        if (!this.postgres) {
+            ensureH2Schema();
+        }
     }
 
-    /** 幂等建表（见类注释：不能依赖宿主侧 Flyway 迁移）。 */
-    private void ensureSchema() {
-        jdbc.execute(CREATE_TABLE_SQL);
+    public boolean isPostgreSql() {
+        return postgres;
+    }
+
+    @Override
+    public boolean prefersStatCoalescing() {
+        return true;
+    }
+
+    /** 仅非 PG 离线单测（H2）走元数据预判建表/补列，彻底消除运行期 DDL 噪音。 */
+    private void ensureH2Schema() {
+        jdbc.execute(CREATE_TABLE_H2_SQL);
         try {
             jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_key_hash ON " + TABLE + " (key_hash)");
         } catch (RuntimeException ex) {
-            // MySQL 8 无 IF NOT EXISTS 语法：索引缺失只影响认证时的全表扫描，不影响正确性
-            log.debug("[Infrastructure] infra_mcp_key 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
-                    ex.getMessage());
+            log.debug("[Infrastructure] infra_mcp_key 索引创建跳过：{}", ex.getMessage());
         }
-        try {
-            // 2026-11-20 加列：CREATE TABLE IF NOT EXISTS 不会给**已存在**的旧表补列，
-            // 没这列的旧表在读写该列时会整体失败。新表（DDL 已含该列）这里报「列已存在」。
-            // 终审 P2-1：索引缺失只损性能可全吞，但补列失败=该表读写整体失败——
-            // 「列已存在」属预期幂等走 debug，其余（账号无 ALTER 权限/方言拒绝）升 warn
-            // 留线索，别让口径字段静默丢失后才在运行期响亮炸。
-            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN credential_scope VARCHAR(32)");
-        } catch (RuntimeException ex) {
-            String message = ex.getMessage() == null ? "" : ex.getMessage();
-            boolean alreadyExists = message.contains("already exists")
-                    || message.contains("已存在") || message.contains("duplicate column");
-            if (alreadyExists) {
-                log.debug("[Infrastructure] infra_mcp_key 补列 credential_scope 跳过（列已存在）：{}", message);
-            } else {
-                log.warn("[Infrastructure] infra_mcp_key 补列 credential_scope 失败（credential_scope 口径字段"
-                        + "可能不可用，读写该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
-            }
-        }
-        // 2026-11-21 加列（字段白名单/命名空间作用域，JSON 数组文本，null 保持 null）：
-        // 判例同 credential_scope，但幂等判断按 mcp/audit/JdbcMcpCallAuditStore 的小写化
-        // 写法（MySQL 报「Duplicate column name」大写 D，旧 contains 匹配不上会每次启动
-        // 打 WARN 噪声——不抄上面 credential_scope 的旧写法，那是已知债）。
-        ensureColumn("field_allowlist");
-        ensureColumn("namespaces");
-        // 2026-11-24：环境作用域（「一键环境标识」）——判例同上。
-        ensureColumn("environments");
-        // 2026-11-21 波8：按连接粒度口径覆盖（JSON 数组文本，条目含 match/fieldAllowlist/
-        // expiresAt）。判例同上——CREATE TABLE IF NOT EXISTS 不给已存在的旧表补列。
-        ensureColumn("scope_overrides");
+        Set<String> columns = existingColumns();
+        ensureColumnIfMissing(columns, "credential_scope", "VARCHAR(32)");
+        ensureColumnIfMissing(columns, "allow_write", "BOOLEAN NOT NULL DEFAULT FALSE");
+        ensureColumnIfMissing(columns, "field_allowlist", "TEXT");
+        ensureColumnIfMissing(columns, "namespaces", "TEXT");
+        ensureColumnIfMissing(columns, "environments", "TEXT");
+        ensureColumnIfMissing(columns, "scope_overrides", "TEXT");
     }
 
-    /** 单列幂等补列：已存在（小写化判 duplicate column / already exists / 已存在）走 debug，其余 warn。 */
-    private void ensureColumn(String column) {
-        try {
-            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN " + column + " TEXT");
-        } catch (RuntimeException ex) {
-            String message = ex.getMessage() == null ? "" : ex.getMessage();
-            String lower = message.toLowerCase(java.util.Locale.ROOT);
-            boolean alreadyExists = lower.contains("duplicate column")
-                    || lower.contains("already exists") || message.contains("已存在");
-            if (alreadyExists) {
-                log.debug("[Infrastructure] infra_mcp_key 补列 {} 跳过（列已存在）：{}", column, message);
-            } else {
-                log.warn("[Infrastructure] infra_mcp_key 补列 {} 失败（作用域字段可能不可用，"
-                        + "读写该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", column, message);
+    private Set<String> existingColumns() {
+        Set<String> names = new HashSet<String>();
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            DatabaseMetaData meta = connection.getMetaData();
+            readColumnNames(meta, TABLE, names);
+            readColumnNames(meta, TABLE.toUpperCase(Locale.ROOT), names);
+            return null;
+        });
+        return names;
+    }
+
+    private static void readColumnNames(DatabaseMetaData meta, String tablePattern, Set<String> out)
+            throws SQLException {
+        try (ResultSet rs = meta.getColumns(null, null, tablePattern, null)) {
+            while (rs.next()) {
+                String col = rs.getString("COLUMN_NAME");
+                if (col != null) {
+                    out.add(col.toLowerCase(Locale.ROOT));
+                }
             }
+        }
+    }
+
+    private void ensureColumnIfMissing(Set<String> existing, String column, String typeDef) {
+        if (existing.contains(column.toLowerCase(Locale.ROOT))) {
+            return;
+        }
+        try {
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN " + column + " " + typeDef);
+            existing.add(column.toLowerCase(Locale.ROOT));
+        } catch (RuntimeException ex) {
+            log.debug("[Infrastructure] infra_mcp_key 补列 {} 跳过：{}", column, ex.getMessage());
         }
     }
 
@@ -184,6 +230,9 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     @Override
     public McpKeyRecord findById(String id) {
+        if (id == null) {
+            return null;
+        }
         List<McpKeyRecord> rows = jdbc.query(SELECT_COLUMNS + " WHERE id = ?",
                 (rs, rowNum) -> toRecord(rs), id);
         return rows.isEmpty() ? null : rows.get(0);
@@ -201,57 +250,224 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     @Override
     public McpKeyRecord create(McpKeyRecord record) {
-        jdbc.update(INSERT_SQL, insertArgs(record));
+        jdbc.update(postgres ? INSERT_SQL_PG : INSERT_SQL_ANSI, insertArgs(record));
         return record;
     }
 
     @Override
     public McpKeyRecord update(McpKeyRecord record) {
-        Object[] args = updateArgs(record);
-        int rows = jdbc.update(UPDATE_SQL, args);
-        if (rows == 0) {
-            // 宿主手工删过行 / 并发撤销：按「未命中」返回，由 service 决定报文（不静默复活）
-            return null;
-        }
-        return record;
+        int rows = jdbc.update(postgres ? UPDATE_SQL_PG : UPDATE_SQL_ANSI, updateArgs(record));
+        return rows == 0 ? null : record;
     }
 
     @Override
     public McpKeyRecord revoke(String id, long revokedAt) {
         int rows = jdbc.update("UPDATE " + TABLE + " SET enabled=?, revoked_at=? WHERE id=?",
-                Boolean.FALSE, revokedAt, id);
+                Boolean.FALSE, Long.valueOf(revokedAt), id);
         return rows == 0 ? null : findById(id);
     }
 
     @Override
     public void recordCall(McpKeyRecord record) {
-        update(record);
+        if (record == null) {
+            return;
+        }
+        jdbc.update(BATCH_STATS_SQL,
+                Long.valueOf(record.getLastUsedAt()),
+                Long.valueOf(record.getLastUsedAt()),
+                record.getLastTool(),
+                Long.valueOf(0L),
+                record.getId());
+    }
+
+    @Override
+    public QuotaReservationResult reserveQuotaAtomic(String keyId, long nowMs, String dayKey, String monthKey) {
+        if (keyId == null) {
+            return QuotaReservationResult.unusable();
+        }
+        if (postgres) {
+            return reserveQuotaPostgres(keyId, nowMs, dayKey, monthKey);
+        }
+        return reserveQuotaAnsiLocked(keyId, nowMs, dayKey, monthKey);
+    }
+
+    private QuotaReservationResult reserveQuotaPostgres(String keyId, long nowMs, String dayKey, String monthKey) {
+        Long now = Long.valueOf(nowMs);
+        List<QuotaReservationResult> updated = jdbc.query(PG_ATOMIC_RESERVE_SQL,
+                (rs, rowNum) -> QuotaReservationResult.allowed(
+                        rs.getLong("window_start"),
+                        rs.getLong("window_count"),
+                        rs.getString("day_key"),
+                        rs.getLong("day_count"),
+                        rs.getString("month_key"),
+                        rs.getLong("month_count"),
+                        rs.getLong("request_count")),
+                now, now, now, dayKey, dayKey, dayKey, monthKey, monthKey, monthKey,
+                keyId, now, now, dayKey, monthKey);
+        if (!updated.isEmpty()) {
+            return updated.get(0);
+        }
+        return diagnoseQuotaRejection(keyId, nowMs, dayKey, monthKey);
+    }
+
+    private QuotaReservationResult reserveQuotaAnsiLocked(String keyId, long nowMs, String dayKey, String monthKey) {
+        Object lock = localKeyLocks.computeIfAbsent(keyId, ignored -> new Object());
+        synchronized (lock) {
+            McpKeyRecord current = findById(keyId);
+            if (current == null || !current.isUsable(nowMs)) {
+                return QuotaReservationResult.unusable();
+            }
+            long windowStart = current.getWindowStart();
+            long windowCount = current.getWindowCount();
+            if (nowMs - windowStart >= WINDOW_MILLIS || windowStart == 0L) {
+                windowStart = nowMs;
+                windowCount = 0L;
+            }
+            int rpm = current.getRequestsPerMinute();
+            if (rpm > 0 && windowCount >= rpm) {
+                long elapsed = Math.max(0L, nowMs - windowStart);
+                int retryAfter = (int) Math.max(1L, (WINDOW_MILLIS - elapsed + 999L) / 1000L);
+                return QuotaReservationResult.rateLimited(retryAfter, rpm);
+            }
+            long dayCount = dayKey.equals(current.getDayKey()) ? current.getDayCount() : 0L;
+            if (current.getDailyQuota() > 0 && dayCount >= current.getDailyQuota()) {
+                return QuotaReservationResult.dailyQuotaExceeded(current.getDailyQuota());
+            }
+            long monthCount = monthKey.equals(current.getMonthKey()) ? current.getMonthCount() : 0L;
+            if (current.getMonthlyQuota() > 0 && monthCount >= current.getMonthlyQuota()) {
+                return QuotaReservationResult.monthlyQuotaExceeded(current.getMonthlyQuota());
+            }
+            long nextWindowCount = windowCount + 1L;
+            long nextDayCount = dayCount + 1L;
+            long nextMonthCount = monthCount + 1L;
+            long nextRequestCount = current.getRequestCount() + 1L;
+            int rows = jdbc.update(
+                    "UPDATE " + TABLE + " SET window_start=?, window_count=?, day_key=?, day_count=?,"
+                            + " month_key=?, month_count=?, request_count=? WHERE id=? AND enabled=TRUE AND revoked_at=0",
+                    Long.valueOf(windowStart), Long.valueOf(nextWindowCount),
+                    dayKey, Long.valueOf(nextDayCount),
+                    monthKey, Long.valueOf(nextMonthCount),
+                    Long.valueOf(nextRequestCount), keyId);
+            if (rows == 0) {
+                return QuotaReservationResult.unusable();
+            }
+            return QuotaReservationResult.allowed(windowStart, nextWindowCount, dayKey, nextDayCount,
+                    monthKey, nextMonthCount, nextRequestCount);
+        }
+    }
+
+    private QuotaReservationResult diagnoseQuotaRejection(String keyId, long nowMs, String dayKey, String monthKey) {
+        McpKeyRecord current = findById(keyId);
+        if (current == null || !current.isUsable(nowMs)) {
+            return QuotaReservationResult.unusable();
+        }
+        int rpm = current.getRequestsPerMinute();
+        if (rpm > 0 && current.getWindowStart() > 0L
+                && nowMs - current.getWindowStart() < WINDOW_MILLIS
+                && current.getWindowCount() >= rpm) {
+            long elapsed = Math.max(0L, nowMs - current.getWindowStart());
+            int retryAfter = (int) Math.max(1L, (WINDOW_MILLIS - elapsed + 999L) / 1000L);
+            return QuotaReservationResult.rateLimited(retryAfter, rpm);
+        }
+        if (current.getDailyQuota() > 0
+                && dayKey.equals(current.getDayKey())
+                && current.getDayCount() >= current.getDailyQuota()) {
+            return QuotaReservationResult.dailyQuotaExceeded(current.getDailyQuota());
+        }
+        if (current.getMonthlyQuota() > 0
+                && monthKey.equals(current.getMonthKey())
+                && current.getMonthCount() >= current.getMonthlyQuota()) {
+            return QuotaReservationResult.monthlyQuotaExceeded(current.getMonthlyQuota());
+        }
+        return QuotaReservationResult.unusable();
+    }
+
+    @Override
+    public void batchRecordStats(Map<String, KeyStatDelta> deltas) {
+        if (deltas == null || deltas.isEmpty()) {
+            return;
+        }
+        final List<Map.Entry<String, KeyStatDelta>> entries =
+                new ArrayList<Map.Entry<String, KeyStatDelta>>(deltas.entrySet());
+        if (postgres) {
+            jdbc.execute((ConnectionCallback<Void>) connection -> {
+                boolean prevAutoCommit = connection.getAutoCommit();
+                try {
+                    connection.setAutoCommit(false);
+                    try (PreparedStatement setSync = connection.prepareStatement("SET LOCAL synchronous_commit = off")) {
+                        setSync.execute();
+                    }
+                    try (PreparedStatement ps = connection.prepareStatement(BATCH_STATS_SQL)) {
+                        for (Map.Entry<String, KeyStatDelta> entry : entries) {
+                            KeyStatDelta delta = entry.getValue();
+                            ps.setLong(1, delta.getLastUsedAt());
+                            ps.setLong(2, delta.getLastUsedAt());
+                            ps.setString(3, delta.getLastTool());
+                            ps.setLong(4, delta.getErrorIncrement());
+                            ps.setString(5, entry.getKey());
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
+                    }
+                    connection.commit();
+                } catch (SQLException ex) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException ignored) {
+                        // ignore rollback failure
+                    }
+                    throw ex;
+                } finally {
+                    try {
+                        connection.setAutoCommit(prevAutoCommit);
+                    } catch (SQLException ignored) {
+                        // ignore restore failure
+                    }
+                }
+                return null;
+            });
+            return;
+        }
+        jdbc.batchUpdate(BATCH_STATS_SQL, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                Map.Entry<String, KeyStatDelta> entry = entries.get(i);
+                KeyStatDelta delta = entry.getValue();
+                ps.setLong(1, delta.getLastUsedAt());
+                ps.setLong(2, delta.getLastUsedAt());
+                ps.setString(3, delta.getLastTool());
+                ps.setLong(4, delta.getErrorIncrement());
+                ps.setString(5, entry.getKey());
+            }
+
+            @Override
+            public int getBatchSize() {
+                return entries.size();
+            }
+        });
     }
 
     // ───────────── 行 ↔ 记录 ─────────────
 
-    private McpKeyRecord toRecord(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private McpKeyRecord toRecord(ResultSet rs) throws SQLException {
         McpKeyRecord record = new McpKeyRecord();
         record.setId(rs.getString("id"));
         record.setPrefix(rs.getString("prefix"));
         record.setName(rs.getString("name"));
         record.setOwner(rs.getString("owner_name"));
         record.setRole(rs.getString("role_name"));
-        // null = 存量 key：保持字段为 null，读取侧按 full 解释（零行为变化）
         record.setCredentialScope(rs.getString("credential_scope"));
+        record.setAllowWrite(rs.getBoolean("allow_write"));
         record.setKeyHash(rs.getString("key_hash"));
         record.setSecretEncrypted(rs.getString("secret_encrypted"));
         record.setAllowedTools(readList(rs.getString("allowed_tools")));
         record.setPermissions(readList(rs.getString("permissions")));
-        // 2026-11-21：字段白名单/命名空间（JSON 数组文本）。列值为 null（存量行）或
-        // 空串都读成 null——「不限制」在记录上的表示是 null，别把空清单当第二态。
         List<String> fieldAllowlist = readList(rs.getString("field_allowlist"));
         record.setFieldAllowlist(fieldAllowlist.isEmpty() ? null : fieldAllowlist);
         List<String> namespaces = readList(rs.getString("namespaces"));
         record.setNamespaces(namespaces.isEmpty() ? null : namespaces);
         List<String> environments = readList(rs.getString("environments"));
         record.setEnvironments(environments.isEmpty() ? null : environments);
-        // 按连接粒度覆盖（2026-11-21 波8）：空清单归一 null（不启用），判例同上两列
         List<Map<String, Object>> scopeOverrides = readMapList(rs.getString("scope_overrides"));
         record.setScopeOverrides(scopeOverrides.isEmpty() ? null : scopeOverrides);
         record.setRequestsPerMinute(rs.getInt("requests_per_minute"));
@@ -264,10 +480,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         record.setRevokedAt(rs.getLong("revoked_at"));
         record.setRequestCount(rs.getLong("request_count"));
         record.setErrorCount(rs.getLong("error_count"));
-        record.setToolCounts(readCounts(rs.getString("tool_counts")));
-        record.setDailyCounts(readCounts(rs.getString("daily_counts")));
         record.setAuditLog(readMapList(rs.getString("audit_log")));
-        record.setRecentCalls(readMapList(rs.getString("recent_calls")));
         record.setLastTool(rs.getString("last_tool"));
         record.setWindowStart(rs.getLong("window_start"));
         record.setWindowCount(rs.getLong("window_count"));
@@ -291,7 +504,6 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         return args.toArray();
     }
 
-    /** INSERT 与 UPDATE 的列序一致部分（id 除外）。 */
     private Object[] commonArgs(McpKeyRecord record) {
         return new Object[] {
                 record.getPrefix(),
@@ -299,52 +511,46 @@ public class JdbcMcpKeyStore implements McpKeyStore {
                 record.getOwner(),
                 record.getRole(),
                 record.getCredentialScope(),
+                Boolean.valueOf(record.allowWrite()),
                 record.getKeyHash(),
                 record.getSecretEncrypted(),
-                writeJson(record.getAllowedTools()),
-                writeJson(record.getPermissions()),
-                // null 保持 null（沿「存量行 = 不限制」的落库形态；writeJson 的
-                // null→空对象兜底会破坏该语义，这里单独判空）
+                writeJson(record.getAllowedTools(), "[]"),
+                writeJson(record.getPermissions(), "[]"),
                 record.getFieldAllowlist() == null || record.getFieldAllowlist().isEmpty()
-                        ? null : writeJson(record.getFieldAllowlist()),
+                        ? null : writeJson(record.getFieldAllowlist(), "[]"),
                 record.getNamespaces() == null || record.getNamespaces().isEmpty()
-                        ? null : writeJson(record.getNamespaces()),
+                        ? null : writeJson(record.getNamespaces(), "[]"),
                 record.getEnvironments() == null || record.getEnvironments().isEmpty()
-                        ? null : writeJson(record.getEnvironments()),
-                // 覆盖条目同款「null 保持 null」判例（空清单 = 不启用，不是第二态）
+                        ? null : writeJson(record.getEnvironments(), "[]"),
                 record.getScopeOverrides() == null || record.getScopeOverrides().isEmpty()
-                        ? null : writeJson(record.getScopeOverrides()),
-                record.getRequestsPerMinute(),
-                record.getDailyQuota(),
-                record.getMonthlyQuota(),
+                        ? null : writeJson(record.getScopeOverrides(), "[]"),
+                Integer.valueOf(record.getRequestsPerMinute()),
+                Long.valueOf(record.getDailyQuota()),
+                Long.valueOf(record.getMonthlyQuota()),
                 Boolean.valueOf(record.isEnabled()),
-                record.getCreatedAt(),
-                record.getExpiresAt(),
-                record.getLastUsedAt(),
-                record.getRevokedAt(),
-                record.getRequestCount(),
-                record.getErrorCount(),
-                writeJson(record.getToolCounts()),
-                writeJson(record.getDailyCounts()),
-                writeJson(record.getAuditLog()),
-                writeJson(record.getRecentCalls()),
+                Long.valueOf(record.getCreatedAt()),
+                Long.valueOf(record.getExpiresAt()),
+                Long.valueOf(record.getLastUsedAt()),
+                Long.valueOf(record.getRevokedAt()),
+                Long.valueOf(record.getRequestCount()),
+                Long.valueOf(record.getErrorCount()),
+                writeJson(record.getAuditLog(), "[]"),
                 record.getLastTool(),
-                record.getWindowStart(),
-                record.getWindowCount(),
+                Long.valueOf(record.getWindowStart()),
+                Long.valueOf(record.getWindowCount()),
                 record.getDayKey(),
-                record.getDayCount(),
+                Long.valueOf(record.getDayCount()),
                 record.getMonthKey(),
-                record.getMonthCount()
+                Long.valueOf(record.getMonthCount())
         };
     }
 
-    private String writeJson(Object value) {
+    private String writeJson(Object value, String fallback) {
         try {
-            return objectMapper.writeValueAsString(value == null ? new LinkedHashMap<String, Object>() : value);
+            return objectMapper.writeValueAsString(value == null ? new ArrayList<Object>() : value);
         } catch (Exception ex) {
-            // 账本类字段序列化失败不该让一次签发/一次调用失败：落 null，读回时按空集合处理
-            log.warn("[Infrastructure] MCP key 账本字段序列化失败，按空值落库：{}", ex.getMessage());
-            return null;
+            log.warn("[Infrastructure] MCP key JSON 字段序列化失败，回落默认值：{}", ex.getMessage());
+            return fallback;
         }
     }
 
@@ -360,27 +566,14 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         }
     }
 
-    private Map<String, Long> readCounts(String json) {
-        if (json == null || json.trim().isEmpty()) {
-            return new LinkedHashMap<String, Long>();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<Map<String, Long>>() { });
-        } catch (Exception ex) {
-            log.warn("[Infrastructure] MCP key 计数账本反序列化失败，按空账本处理：{}", ex.getMessage());
-            return new LinkedHashMap<String, Long>();
-        }
-    }
-
     private List<Map<String, Object>> readMapList(String json) {
         if (json == null || json.trim().isEmpty()) {
             return new ArrayList<Map<String, Object>>();
         }
         try {
-            return objectMapper.readValue(json,
-                    new TypeReference<List<Map<String, Object>>>() { });
+            return objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() { });
         } catch (Exception ex) {
-            log.warn("[Infrastructure] MCP key 审计尾巴反序列化失败，按空集合处理：{}", ex.getMessage());
+            log.warn("[Infrastructure] MCP key 列表对象反序列化失败，按空集合处理：{}", ex.getMessage());
             return new ArrayList<Map<String, Object>>();
         }
     }

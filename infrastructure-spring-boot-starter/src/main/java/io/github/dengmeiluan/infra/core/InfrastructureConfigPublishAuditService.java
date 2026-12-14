@@ -1,11 +1,15 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceResolver;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
@@ -67,6 +71,19 @@ public class InfrastructureConfigPublishAuditService {
     /** 内置 JDBC 账；无宿主 DataSource（纯读宿主/独立演示）时只写 SPI 账。 */
     private final JdbcConfigPublishAuditStore jdbcStore;
 
+    @Autowired
+    public InfrastructureConfigPublishAuditService(
+            InfrastructureAuditLogger auditLogger,
+            Optional<InfrastructureSecurityContext> securityContext,
+            BeanFactory beanFactory,
+            ObjectProvider<DataSource> dataSources) {
+        this.auditLogger = auditLogger;
+        this.securityContext = securityContext.orElse(null);
+        DataSource target = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, dataSources);
+        this.jdbcStore = target != null ? createStoreQuietly(target) : null;
+    }
+
+    /** 兼容纯单测直传 Optional<DataSource> 的构造入口。 */
     public InfrastructureConfigPublishAuditService(
             InfrastructureAuditLogger auditLogger,
             Optional<InfrastructureSecurityContext> securityContext,
