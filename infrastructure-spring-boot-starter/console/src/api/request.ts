@@ -3,8 +3,10 @@ import { notify } from '../components/NoticeHost';
 import { useAuthStore } from '../store/auth';
 import type { ApiResult } from '../types';
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
+import { normalizeContextPath } from './contextPath';
 
 export { ApiError, toApiError } from './apiError';
+export { normalizeContextPath } from './contextPath';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -34,11 +36,7 @@ export function resolveContextPath(): string {
   if (typeof window === 'undefined') {
     return '/quotehub/infra';
   }
-  const match = /\/console(?=\/|$)/.exec(window.location.pathname);
-  if (match) {
-    return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
-  }
-  return '/quotehub/infra';
+  return normalizeContextPath(window.location.pathname);
 }
 
 export function resolveApiBaseUrl(): string {

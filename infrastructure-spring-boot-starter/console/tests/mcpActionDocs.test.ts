@@ -22,13 +22,18 @@ const REGISTRY = new URL(
 // console/tests → console → infrastructure-spring-boot-starter → 仓根（三级，不是四级）
 const DOC = new URL('../../../docs/MCP.md', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
-/** 从注册表源码解析 tool → actions。 */
+/** 从注册表源码解析 v2 12 工具 → actions（支持 TOOL_* 常量与 Collections.singletonList/Arrays.asList）。 */
 function registryActions(): Map<string, string[]> {
   const source = readFileSync(REGISTRY, 'utf8');
+  const constants = new Map<string, string>();
+  for (const m of source.matchAll(/public static final String (TOOL_[A-Z_]+)\s*=\s*"([a-z_]+)"/g)) {
+    constants.set(m[1], m[2]);
+  }
   const result = new Map<string, string[]>();
-  const pattern = /register\("([a-z_]+)",[\s\S]*?Arrays\.asList\(([^)]*)\)/g;
+  const pattern = /register(?:ReadOnly|WriteOnly|TaskTool|AdminReadOnly)?\(\s*(TOOL_[A-Z_]+|"[a-z_]+"),[\s\S]*?(?:Arrays\.asList|Collections\.singletonList)\(([^)]*)\)/g;
   for (const match of source.matchAll(pattern)) {
-    const tool = match[1];
+    const rawTool = match[1];
+    const tool = rawTool.startsWith('"') ? rawTool.slice(1, -1) : (constants.get(rawTool) ?? rawTool);
     const actions = [...match[2].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     result.set(tool, actions);
   }

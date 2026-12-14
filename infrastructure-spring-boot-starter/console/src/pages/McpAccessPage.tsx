@@ -64,6 +64,7 @@ import {
 import {
   exportMcpCallsCsv,
   getMcpOverview,
+  getMcpUsageTrend,
   issueMcpKey,
   listMcpKeyCalls,
   listMcpKeys,
@@ -85,8 +86,20 @@ import {
   type McpToolRow,
   type McpScopePreview,
   type McpActionPolicy,
+  type McpUsageTrendResponse,
 } from '../api/mcp';
-import { ApiError } from '../api/request';
+import { ApiError, resolveContextPath } from '../api/request';
+import {
+  downloadSpecForClientConfig,
+  generateClientConfig,
+  resolveMcpEndpointUrl,
+  type McpAuthMode,
+} from './mcp/clientConfigGenerator';
+import { McpLiveProbeDrawer } from './mcp/McpLiveProbeDrawer';
+import { McpKeyIssueDrawer } from './mcp/McpKeyIssueDrawer';
+import { McpSetupTab } from './mcp/McpSetupTab';
+import { McpKeysTab } from './mcp/McpKeysTab';
+import { McpAuditTab } from './mcp/McpAuditTab';
 import { authorizeDbxExport, exchangeDbxExportToken } from '../api/infrastructure';
 import { EmptyState } from '../components/EmptyState';
 // 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 <NoticeHost />）。
@@ -544,6 +557,7 @@ interface KeyDraft {
   dailyQuota: number;
   monthlyQuota: number;
   expiresInDays: number;
+  allowWrite: boolean;
   /** 凭据口径（四档见 CREDENTIAL_SCOPES）；签发预填后端默认档（defaultCredentialScope，回落 full），编辑/模板预填 key 现值。 */
   credentialScope: string;
   /**
@@ -587,6 +601,7 @@ const EMPTY_DRAFT: KeyDraft = {
   environments: [],
   scopeOverrides: [],
   expiresInDays: 0,
+  allowWrite: false,
 };
 
 /**
@@ -701,6 +716,8 @@ const CONFIG_ARG_LINK_KEYS = ['dataId'] as const;
 const ARG_LINK_RULES: Record<string, { keys: readonly string[]; target: 'connections' | 'resources' | 'config' }> = {
   infra_connections: { keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' },
   infra_resources: { keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' },
+  infra_configs: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
+  infra_config_write: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
   infra_config_center: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
 };
 
@@ -971,16 +988,7 @@ export default function McpAccessPage() {
    * MCP 路径则读 overview 的真实配置值；quotehub 同时接入多个 MCP starter 时，路径是
    * `/quotehub/infra/mcp`，不能从 context path 猜成 `/mcp`。
    */
-  const contextPath = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return '';
-    }
-    const match = /\/console(?=\/|$)/.exec(window.location.pathname);
-    if (match) {
-      return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
-    }
-    return '';
-  }, []);
+  const contextPath = useMemo(() => resolveContextPath(), []);
 
   // ── 总览（overview）：四态分离 ────────────────────────────────────────────
   const [overview, setOverview] = useState<McpOverview | null>(null);
@@ -992,8 +1000,7 @@ export default function McpAccessPage() {
   const endpointUrl = useMemo(() => {
     const origin = typeof window === 'undefined' ? '' : window.location.origin;
     const configuredPath = overview?.endpoint || '/mcp';
-    const endpointPath = configuredPath.startsWith('/') ? configuredPath : `/${configuredPath}`;
-    return `${origin}${contextPath}${endpointPath}`;
+    return resolveMcpEndpointUrl(origin, contextPath, configuredPath);
   }, [contextPath, overview?.endpoint]);
 
   // ── 密钥台账：自己的四态（overview 成功、keys 失败是可能的：两枚权限串不同） ──
@@ -1109,6 +1116,10 @@ export default function McpAccessPage() {
    * 「已复制」这行就不再指向任何具体对象——步骤说的是事实，但读者对不上号。
    */
   const [copiedClientName, setCopiedClientName] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<McpAuthMode>('bearer');
+  const [liveProbeKey, setLiveProbeKey] = useState<McpKeyRecord | null>(null);
+  const [usageTrend, setUsageTrend] = useState<McpUsageTrendResponse | null>(null);
+  const [usageTrendLoading, setUsageTrendLoading] = useState(false);
   const [onboardingSecret, setOnboardingSecret] = useState<string>('');
   /**
    * MCP 生产导出令牌（2026-11-24）：控制台签发给 AI/机器的一次性 `exportToken`
@@ -1131,6 +1142,7 @@ export default function McpAccessPage() {
   const [nearLimitOnly, setNearLimitOnly] = useState(false);
   const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
   const [formOpen, setFormOpen] = useState(false);
+  const [issueDrawerOpen, setIssueDrawerOpen] = useState(false);
   /*
    * 签发表单的工具白名单（.mcp-check-grid，clamp 420/52vh/720 内滚）的「显示全部 /
    * 收起」出口（2026-11-22 W-A1，同 resourcesExpanded/clientExpanded 两态范式）：
@@ -1705,15 +1717,41 @@ export default function McpAccessPage() {
     }));
   }, [activeTool]);
 
+  const loadUsageTrend = useCallback(async (targetKeyId?: string | null) => {
+    setUsageTrendLoading(true);
+    try {
+      const data = await getMcpUsageTrend({
+        keyId: targetKeyId || undefined,
+        days: 7,
+      });
+      setUsageTrend(data);
+    } catch {
+      // PG 趋势接口失败时静默回退到本地 dailyCounts 兜底，不阻断页面
+    } finally {
+      setUsageTrendLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!canView) {
+      return;
+    }
+    void loadUsageTrend(selectedKeyId);
+  }, [canView, selectedKeyId, loadUsageTrend]);
+
   const usageSeries = useMemo(() => {
+    if (usageTrend && usageTrend.daily.length > 0) {
+      return usageTrend.daily.map((item) => ({ day: item.date, count: item.count }));
+    }
     const acc: Record<string, number> = {};
-    keys.forEach((key) => {
+    const targetKeys = selectedKeyId ? keys.filter((k) => k.id === selectedKeyId) : keys;
+    targetKeys.forEach((key) => {
       Object.entries(key.dailyCounts ?? {}).forEach(([day, count]) => {
         acc[day] = (acc[day] ?? 0) + Number(count ?? 0);
       });
     });
     return lastSevenUtcDays().map((day) => ({ day, count: acc[day] ?? 0 }));
-  }, [keys]);
+  }, [usageTrend, keys, selectedKeyId]);
   const usageTotal = usageSeries.reduce((sum, item) => sum + item.count, 0);
   const usagePeak = usageSeries.reduce((max, item) => Math.max(max, item.count), 0);
 
@@ -1869,183 +1907,24 @@ export default function McpAccessPage() {
 
   const client = REAL_CLIENTS.find((item) => item.id === selectedClient) ?? REAL_CLIENTS[0];
 
-  /** 客户端配置：本 starter 当前提供 Streamable HTTP；旧式 /sse 订阅端点没有实现，因此不显示假选项。 */
-  const clientConfig = useMemo(() => {
-    const url = endpointUrl;
+  /** 单源 33 家客户端配置（直接复用 mcp/clientTemplates.mjs，消除双源漂移与 JSON 注释 Bug）。 */
+  const generatedClient = useMemo(() => {
     const secret = onboardingSecret || '<YOUR_MCP_TOKEN>';
-    if (client.snippet === 'toml') {
-      return [
-        '# 桥路径：手动粘贴须把 args 改成 mcp/infra-mcp-stdio.mjs 的本机绝对路径',
-        '#（CLI 落盘自动写绝对路径：node mcp/infra-mcp-cli.mjs install codex --write）',
-        '[mcp_servers.infrastructure]',
-        'command = "node"',
-        'args = ["mcp/infra-mcp-stdio.mjs"]',
-        '',
-        '[mcp_servers.infrastructure.env]',
-        `INFRA_MCP_URL = "${url}"`,
-        `INFRA_MCP_TOKEN = "${secret}"`,
-      ].join('\n');
-    }
-    if (client.snippet === 'yaml') {
-      // Goose 的 MCP server 叫 extension（顶级 extensions 键）；远程 HTTP 没有稳定的
-      // yaml 形状，给本仓 stdio 桥是确定可用的路径（与 codex 的 toml 桥同一思路）。
-      if (client.id === 'goose') {
-        return [
-          '# 桥路径：手动粘贴须把 args 改成本机绝对路径（CLI install goose --write 自动写）',
-          'extensions:',
-          '  infrastructure:',
-          '    cmd: node',
-          '    args: ["mcp/infra-mcp-stdio.mjs"]',
-          '    env:',
-          `      INFRA_MCP_URL: "${url}"`,
-          `      INFRA_MCP_TOKEN: "${secret}"`,
-        ].join('\n');
-      }
-      // 2026-11-21 波8 R162（与 CLI 侧同判例）：Continue 的 mcpServers 是 YAML 列表
-      //（name/command/args/env，官方 reference 的 stdio 形态）；远程 headers 无官方
-      // 文档——给 stdio 桥而非虚构 headers 键（与 goose 同一取舍）。
-      if (client.id === 'continue') {
-        return [
-          '# 桥路径：手动粘贴须把 args 改成本机绝对路径（CLI install continue --write 自动写）',
-          'mcpServers:',
-          '  - name: infrastructure',
-          '    command: node',
-          '    args:',
-          '      - "mcp/infra-mcp-stdio.mjs"',
-          '    env:',
-          `      INFRA_MCP_URL: "${url}"`,
-          `      INFRA_MCP_TOKEN: "${secret}"`,
-        ].join('\n');
-      }
-      return [
-        'plugins:',
-        '  - id: infrastructure-mcp',
-        '    name: "@deepseek-ai/dsh-mcp-client"',
-        '    config:',
-        '      transport: streamable-http',
-        `      url: "${url}"`,
-        '      headers:',
-        `        Authorization: "Bearer ${secret}"`,
-      ].join('\n');
-    }
-    if (client.snippet === 'command') {
-      if (client.id === 'stdio-bridge') {
-        return [
-          'node mcp/infra-mcp-stdio.mjs',
-          `# 环境变量：INFRA_MCP_URL=${url}  INFRA_MCP_TOKEN=${secret}`,
-        ].join('\n');
-      }
-      // 2026-11-20 zcode（与 CLI 侧同批）：清单嵌在 mcp.servers 层且只认 stdio 桥——
-      // http 直连会被其严格校验拒绝。command 用占位符：页面拿不到本机 node 路径
-      // （CLI install 会用 process.execPath 落真值），Windows 下必须写绝对路径、
-      // 配置不展开模板变量也不查 PATH 简名——占位文案把这条坑写明。
-      if (client.id === 'zcode') {
-        return JSON.stringify({
-          mcp: { servers: { infrastructure: {
-            command: '<NODE 绝对路径，Windows 必须绝对路径>',
-            args: ['mcp/infra-mcp-stdio.mjs'],
-            env: { INFRA_MCP_URL: url, INFRA_MCP_TOKEN: secret },
-          } } },
-        }, null, 2);
-      }
-      // Claude Code 有自己的 mcp add 子命令；给它 probe 命令是「能跑但不是接入」的误导。
-      if (client.id === 'claude-code') {
-        return `claude mcp add --transport http infrastructure ${url} --header "Authorization: Bearer ${secret}"`;
-      }
-      // 2026-11-21 波8 R162（与 CLI 侧同判例）：Crush 的配置是 crushrc（Bash 语法），
-      // 官方接法就是 mcp add 命令行（README MCPs 段）——不是 JSON 片段。
-      if (client.id === 'crush') {
-        return `mcp add infrastructure --type http --url "${url}" --header Authorization "Bearer ${secret}"`;
-      }
-      return [
-        `node mcp/infra-mcp-cli.mjs probe --url ${url} --token ${secret}`,
-        `node mcp/infra-mcp-cli.mjs install --client ${client.id} --print`,
-      ].join('\n');
-    }
+    return generateClientConfig({
+      clientId: client.id,
+      endpointUrl,
+      token: secret,
+      authMode,
+      surface: clientSurface,
+    });
+  }, [client.id, clientSurface, endpointUrl, onboardingSecret, authMode]);
+
+  const clientConfig = useMemo(() => {
     if (client.snippet === 'none') {
       return '（这一项不产出接入片段——它是边界说明块，不是客户端）';
     }
-    const compactUrl = clientSurface === 'compact' ? `${url}?surface=compact` : url;
-    // 2026-11-20 名册扩充：两家「容器键不是 mcpServers」的按各自官方形状出片段——
-    // Zed 不原生讲 HTTP，按官方文档经 mcp-remote 桥包成本地 context_server；
-    // Copilot Coding Agent 的 .github/mcp.json 用 servers 键（GitHub 官方格式）。
-    if (client.id === 'zed') {
-      return JSON.stringify({
-        context_servers: {
-          infrastructure: {
-            command: { path: 'npx', args: ['mcp-remote', compactUrl, '--header', `Authorization: Bearer ${secret}`] },
-          },
-        },
-      }, null, 2);
-    }
-    // 2026-11-20 W12 遗留（W11 补）：VS Code 补进 servers 特判，与 CLI 侧 jsonConfig 同判——
-    // .vscode/mcp.json 的容器键是 servers 而不是 mcpServers（note 写着、片段却给 mcpServers，
-    // 粘进去不生效）。copilot-agent 原本就在这支（.github/mcp.json 同款 servers 键）。
-    if (client.id === 'vscode' || client.id === 'copilot-agent') {
-      return JSON.stringify({
-        servers: {
-          infrastructure: {
-            type: 'http',
-            url: compactUrl,
-            headers: { Authorization: `Bearer ${secret}` },
-          },
-        },
-      }, null, 2);
-    }
-    // 2026-11-21 波8 R162（与 CLI 侧 jsonConfig 同判例）三家特形：
-    // Kilo Code 清单嵌在 mcp 键（OpenCode 系血统），远程条目 type: remote + headers；
-    // Amazon Q CLI 远程 http 只支持 OAuth/开放端点（headers 无官方文档直连带不上 Bearer），
-    //   官方文档化的 stdio 形态 + 本仓 stdio 桥是确定可用路径（与 codex 同思路）；
-    // Warp 远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连。
-    if (client.id === 'kilo-code') {
-      return JSON.stringify({
-        mcp: { infrastructure: { type: 'remote', url: compactUrl, headers: { Authorization: `Bearer ${secret}` } } },
-      }, null, 2);
-    }
-    if (client.id === 'q-cli') {
-      return JSON.stringify({
-        mcpServers: { infrastructure: {
-          command: 'node',
-          args: ['mcp/infra-mcp-stdio.mjs'],
-          env: { INFRA_MCP_URL: compactUrl, INFRA_MCP_TOKEN: secret },
-        } },
-      }, null, 2);
-    }
-    // 2026-11-21 波10 终审 P1（与 CLI 侧同判例）：Claude Desktop 的
-    // claude_desktop_config.json 只认 stdio 的 command/args/env，不支持
-    // type:http/url/headers 远程条目——默认 json 分支产的 http 形态落盘即死配置
-    // （加载不到任何东西且无报错）。改走本仓 stdio 桥（q-cli 同款）；页面拿不到
-    // 本机绝对路径（CLI install 用 process.execPath 落真值），桥路径注释行同 codex
-    // 口径告知手动改绝对路径——但 JSON 不认注释，注释行须写明粘贴前删行。
-    if (client.id === 'claude-desktop') {
-      return [
-        '// 桥路径：手动粘贴须把 command/args 改成 node 与 mcp/infra-mcp-stdio.mjs 的本机绝对路径',
-        '//（Claude Desktop 是 GUI 应用不查 PATH；CLI 落盘自动写绝对路径：node mcp/infra-mcp-cli.mjs install claude-desktop --write）',
-        '//（claude_desktop_config.json 是严格 JSON：粘贴前删除以上注释行）',
-        JSON.stringify({
-          mcpServers: { infrastructure: {
-            command: 'node',
-            args: ['mcp/infra-mcp-stdio.mjs'],
-            env: { INFRA_MCP_URL: compactUrl, INFRA_MCP_TOKEN: secret },
-          } },
-        }, null, 2),
-      ].join('\n');
-    }
-    if (client.id === 'warp') {
-      return JSON.stringify({
-        mcpServers: { infrastructure: { url: compactUrl, headers: { Authorization: `Bearer ${secret}` } } },
-      }, null, 2);
-    }
-    return JSON.stringify({
-      mcpServers: {
-        infrastructure: {
-          type: 'http',
-          url: compactUrl,
-          headers: { Authorization: `Bearer ${secret}` },
-        },
-      },
-    }, null, 2);
-  }, [client, clientSurface, endpointUrl, onboardingSecret]);
+    return generatedClient.content;
+  }, [client.snippet, generatedClient.content]);
 
   const detectCommand = useMemo(
     () => `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token <YOUR_MCP_TOKEN> --json`,
@@ -2143,6 +2022,7 @@ const openIssueFormFromTemplate = useCallback((key: McpKeyRecord) => {
     dailyQuota: key.dailyQuota,
     monthlyQuota: key.monthlyQuota,
     expiresInDays: remainingDays || EMPTY_DRAFT.expiresInDays,
+    allowWrite: key.allowWrite === true,
     // 模板继承的是配置，凭据口径属于配置的一部分——受限口径的 key 签出的副本默认同样受限
     credentialScope: key.credentialScope ?? 'full',
     // 收窄配置同属「口径的一部分」：模板副本默认继承同等收窄（走归一收编大小写漂值）
@@ -2176,6 +2056,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     dailyQuota: key.dailyQuota,
     monthlyQuota: key.monthlyQuota,
     expiresInDays: remainingDays,
+    allowWrite: key.allowWrite === true,
     // 编辑预填现口径：缺省（旧版 key 没这个字段）按 full 解释——与后端的解析口径一致
     credentialScope: key.credentialScope ?? 'full',
     // 收窄两维同理预填现值（归一防脏值进 checkbox；空=不限制，勾选组全不勾）
@@ -2293,6 +2174,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       dailyQuota: draft.dailyQuota,
       monthlyQuota: draft.monthlyQuota,
       expiresInDays: draft.expiresInDays,
+      allowWrite: draft.allowWrite,
       // 凭据口径随请求透传：签发缺省=full，更新传当前选择（后端 null/缺省=不改语义，
       // 这里显式传值——用户在表单里改了口径而请求不带字段，是「看着改了、实际没改」）
       credentialScope: draft.credentialScope,
@@ -4130,6 +4012,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   const renderClients = () => (
     <div className="mcp-stage-body">
+      <McpSetupTab
+        ipAllowlist={overview?.ipAllowlist}
+        authMode={authMode}
+        onAuthModeChange={setAuthMode}
+        endpointUrl={endpointUrl}
+        token={onboardingSecret}
+        canLiveProbe={Boolean(activeKey && activeKey.enabled && !activeKey.revoked && !activeKey.expired)}
+        onOpenLiveProbe={activeKey ? () => setLiveProbeKey(activeKey) : undefined}
+        onJumpToKeys={() => setActiveTab('keys')}
+      />
       <ol className="mcp-steps mcp-steps-horizontal">
         {[
           { no: '1', label: '选择客户端', hint: client.name, done: true },
@@ -4265,7 +4157,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               <Button
                 size="small"
                 onClick={() => {
-                  downloadText(`${client.id}-mcp.json`, clientConfig, 'application/json;charset=utf-8');
+                  const dl = downloadSpecForClientConfig(generatedClient);
+                  downloadText(dl.filename, clientConfig, dl.mimeType);
                 }}
               >
                 下载配置
@@ -4457,6 +4350,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           // 打开就是填好的，得说清「按哪把填的」——否则用户会以为面板记错了
           <span className="mcp-card-note">模板 · {templateFrom}</span>
         ) : null}
+        <button type="button" className="mcp-link-button" onClick={() => setIssueDrawerOpen(true)}>抽屉向导</button>
         <button type="button" className="mcp-link-button" onClick={() => setFormOpen(false)}>收起</button>
       </div>
       <div className="mcp-form-grid">
@@ -4484,6 +4378,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             />
           </label>
         ) : null}
+        <label className="mcp-field">
+          <span className="mcp-field-label">写总闸（allowWrite）</span>
+          <span className="mcp-actions-row">
+            <Switch
+              size="small"
+              checked={draft.allowWrite}
+              onChange={(checked) => setDraft({ ...draft, allowWrite: checked })}
+              aria-label="允许非生产写操作总闸"
+            />
+            <span className="mcp-muted">{draft.allowWrite ? '允许非生产写' : '纯只读'}</span>
+          </span>
+        </label>
         <label className="mcp-field">
           <span className="mcp-field-label">角色</span>
           {/* 包在 <label> 里也不够：antd Select 的内层 input 是 `role=combobox`，
@@ -5357,6 +5263,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       stopPropagation
                       onCopy={() => void copyKeySecret(key)}
                     />
+                    {key.enabled && !key.revoked && !key.expired ? (
+                      <button
+                        type="button"
+                        className="mcp-link-button"
+                        onClick={(event) => { event.stopPropagation(); setLiveProbeKey(key); }}
+                      >
+                        在线试调
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="mcp-link-button"
@@ -5406,7 +5321,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               text="复制 key"
               onCopy={() => void copyKeySecret(activeKey)}
             />
-            <Button size="small" onClick={() => { setSelectedClient('cursor'); setActiveTab('clients'); }}>接入配置</Button>
+            <McpKeysTab
+              activeKey={activeKey}
+              selectedClientName={client.name}
+              onLiveProbe={(target) => setLiveProbeKey(target)}
+              onGoToClientSetup={() => setActiveTab('clients')}
+            />
+            <Button size="small" onClick={() => setActiveTab('clients')}>接入配置</Button>
             <Button size="small" onClick={() => { setSelectedKeyId(activeKey.id); setActiveTab('audit'); setAuditViewMode('mcp'); }}>审计</Button>
             {canIssue ? <Button size="small" onClick={() => runRotate(activeKey)}>轮换</Button> : null}
             {canRevoke ? <Button size="small" danger onClick={() => runRevoke(activeKey)}>撤销</Button> : null}
@@ -6074,6 +5995,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <UnifiedSecurityAuditPanel active={activeTab === 'audit' && auditViewMode === 'unified'} />
         ) : (
           <>
+        <McpAuditTab
+          trend={usageTrend}
+          loading={usageTrendLoading}
+          selectedKeyName={selectedKeyRow?.name ?? null}
+          onRefresh={() => void loadUsageTrend(selectedKeyId)}
+        />
         {/* 筛选一改，视觉上 KPI 数字会跳，但读屏用户听不到——用礼貌级播报补上。
             播报里带上「扫描了多少条」：只说「命中 0 条」会被听成「没有调用过」。 */}
         <span className="mcp-sr-only" aria-live="polite" aria-atomic="true">
@@ -7122,6 +7049,101 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </div>
         ) : null}
       </Modal>
+
+      {/* Task 11：浏览器一键在线只读试调抽屉（零明文下发） + 两段式签发抽屉 */}
+      <McpLiveProbeDrawer
+        open={Boolean(liveProbeKey)}
+        targetKey={liveProbeKey}
+        onClose={() => setLiveProbeKey(null)}
+      />
+      <McpKeyIssueDrawer
+        open={issueDrawerOpen}
+        editingId={editingId}
+        templateFrom={templateFrom}
+        draftName={draft.name}
+        draftAllowWrite={draft.allowWrite}
+        selectedTools={draft.allowedTools}
+        selectedPermissions={draft.permissions}
+        submitting={submitting}
+        draftMissing={draftMissing}
+        onClose={() => setIssueDrawerOpen(false)}
+        onSubmit={() => { void submitDraft(); setIssueDrawerOpen(false); }}
+        onToggleAllowWrite={(checked) => setDraft({ ...draft, allowWrite: checked })}
+        onApplyRecommendedPermissions={(permissions, enableWriteGate) => setDraft({
+          ...draft,
+          permissions,
+          allowWrite: enableWriteGate,
+        })}
+        basicBody={(
+          <div className="mcp-form-grid">
+            <label className="mcp-field">
+              <span className="mcp-field-label">名称（≤80）</span>
+              <Input
+                size="small"
+                maxLength={80}
+                value={draft.name}
+                placeholder={templateFrom ? `可填 ${templateFrom}-copy` : '请输入名称（必填）'}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </label>
+            <label className="mcp-field">
+              <span className="mcp-field-label">凭据口径</span>
+              <Select
+                size="small"
+                aria-label="抽屉密钥凭据口径"
+                value={draft.credentialScope}
+                onChange={(value) => setDraft({ ...draft, credentialScope: value })}
+                options={CREDENTIAL_SCOPES.map((scope) => ({ value: scope.value, label: scope.label }))}
+              />
+            </label>
+          </div>
+        )}
+        advancedBody={(
+          <div className="mcp-form-grid">
+            <label className="mcp-field">
+              <span className="mcp-field-label">每分钟请求</span>
+              <InputNumber
+                size="small"
+                min={1}
+                max={activeCap?.requestsPerMinute}
+                value={draft.requestsPerMinute}
+                onChange={(value) => setDraft({ ...draft, requestsPerMinute: Number(value ?? 60) })}
+              />
+            </label>
+            <label className="mcp-field">
+              <span className="mcp-field-label">每日配额</span>
+              <InputNumber
+                size="small"
+                min={1}
+                max={activeCap?.dailyQuota}
+                value={draft.dailyQuota}
+                onChange={(value) => setDraft({ ...draft, dailyQuota: Number(value ?? 5000) })}
+              />
+            </label>
+            <label className="mcp-field">
+              <span className="mcp-field-label">每月配额</span>
+              <InputNumber
+                size="small"
+                min={1}
+                max={activeCap?.monthlyQuota}
+                value={draft.monthlyQuota}
+                onChange={(value) => setDraft({ ...draft, monthlyQuota: Number(value ?? 100000) })}
+              />
+            </label>
+            <label className="mcp-field">
+              <span className="mcp-field-label">有效期（天，0=不过期）</span>
+              <InputNumber
+                size="small"
+                min={0}
+                max={activeCap?.maxExpiresInDays ?? 3650}
+                value={draft.expiresInDays}
+                onChange={(value) => setDraft({ ...draft, expiresInDays: Number(value ?? 0) })}
+              />
+            </label>
+          </div>
+        )}
+        advancedSummary={`高级配置（配额 ${draft.requestsPerMinute}/min · 有效期 ${draft.expiresInDays || '永不'} 天 · 字段收窄 ${draft.fieldAllowlist.length} 项）`}
+      />
 
       {/* CMP R15（2026-11-19）：⌘K 快速动作面板（五台切换/签发/刷新留档 + 附赠六页导航）。 */}
       <QuickCommandPalette actions={quickActions} />

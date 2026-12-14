@@ -332,6 +332,8 @@ export interface McpKeySpecInput {
   dailyQuota: number;
   monthlyQuota: number;
   expiresInDays: number;
+  /** 写操作总闸（v2 读写分离后，非生产写工具须显式开启 allowWrite）。 */
+  allowWrite?: boolean;
   /**
    * 凭据口径（2026-11-20）：full（默认）/ endpoint-account / endpoint / meta。
    * 非法值后端 400 并回四档全集；更新时缺省 = 不改（null 语义），签发缺省 = full。
@@ -603,6 +605,102 @@ export async function revokeMcpKey(id: string): Promise<McpKeyRecord> {
  * 用户丢了就必须轮换——而轮换意味着要改所有已配置的客户端。认证只认哈希，
  * 所以「随时可取回」并不削弱认证面。
  */
+export interface McpLiveProbeStep {
+  name: string;
+  ok: boolean;
+  ms: number;
+  summary: string;
+  errorCode?: string;
+  skipped?: boolean;
+}
+
+export interface McpLiveProbeResult {
+  ok: boolean;
+  totalMs: number;
+  keyId: string;
+  keyName: string;
+  steps: McpLiveProbeStep[];
+  visibleTools: string[];
+  scopeSummary: Record<string, unknown>;
+  sampleConnections: Array<Record<string, unknown>>;
+}
+
+export interface McpUsageTrendDay {
+  date: string;
+  count: number;
+}
+
+export interface McpUsageTrendResponse {
+  days: number;
+  keyId: string | null;
+  scope: 'key' | 'global' | 'own' | string;
+  totalCalls: number;
+  failedCalls: number;
+  daily: McpUsageTrendDay[];
+  dailyCounts: Record<string, number>;
+  toolCounts: Record<string, number>;
+  recentCalls: Array<Record<string, unknown>>;
+  source: string;
+  durable: boolean;
+}
+
+export async function liveProbeMcpKey(id: string): Promise<McpLiveProbeResult> {
+  const data = await request.post<unknown, Partial<McpLiveProbeResult> | null>(
+    `${BASE}/keys/${encodeURIComponent(id)}/live-probe`,
+    undefined,
+    quiet,
+  );
+  const body = data ?? {};
+  return {
+    ok: body.ok === true,
+    totalMs: Number(body.totalMs ?? 0),
+    keyId: typeof body.keyId === 'string' ? body.keyId : id,
+    keyName: typeof body.keyName === 'string' ? body.keyName : '',
+    steps: asArray<McpLiveProbeStep>(body.steps),
+    visibleTools: asArray<string>(body.visibleTools),
+    scopeSummary: (body.scopeSummary && typeof body.scopeSummary === 'object'
+      ? body.scopeSummary
+      : {}) as Record<string, unknown>,
+    sampleConnections: asArray<Record<string, unknown>>(body.sampleConnections),
+  };
+}
+
+export async function getMcpUsageTrend(params: {
+  keyId?: string;
+  days?: number;
+  signal?: AbortSignal;
+} = {}): Promise<McpUsageTrendResponse> {
+  const data = await request.get<unknown, Partial<McpUsageTrendResponse> | null>(
+    `${BASE}/keys/usage-trend`,
+    {
+      ...quiet,
+      ...(params.signal ? { signal: params.signal } : {}),
+      params: {
+        ...(params.keyId ? { keyId: params.keyId } : {}),
+        days: params.days ?? 7,
+      },
+    },
+  );
+  const body = data ?? {};
+  return {
+    days: Number(body.days ?? (params.days ?? 7)),
+    keyId: typeof body.keyId === 'string' ? body.keyId : null,
+    scope: typeof body.scope === 'string' ? body.scope : (params.keyId ? 'key' : 'global'),
+    totalCalls: Number(body.totalCalls ?? 0),
+    failedCalls: Number(body.failedCalls ?? 0),
+    daily: asArray<McpUsageTrendDay>(body.daily),
+    dailyCounts: (body.dailyCounts && typeof body.dailyCounts === 'object'
+      ? body.dailyCounts
+      : {}) as Record<string, number>,
+    toolCounts: (body.toolCounts && typeof body.toolCounts === 'object'
+      ? body.toolCounts
+      : {}) as Record<string, number>,
+    recentCalls: asArray<Record<string, unknown>>(body.recentCalls),
+    source: typeof body.source === 'string' ? body.source : 'none',
+    durable: body.durable === true,
+  };
+}
+
 export async function revealMcpKeySecret(id: string): Promise<string> {
   const data = await request.get<unknown, { secret?: string } | null>(`${BASE}/keys/${id}/secret`, quiet);
   const secret = data?.secret;

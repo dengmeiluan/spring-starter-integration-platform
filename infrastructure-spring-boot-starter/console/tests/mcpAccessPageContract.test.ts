@@ -53,7 +53,7 @@ function arrayLiteral(name) {
 test('客户端配置使用 overview 的真实 endpoint，而不是写死 /mcp', () => {
   assert.match(api, /endpoint:\s*string/, 'McpOverview 缺 endpoint 字段');
   assert.match(page, /const configuredPath = overview\?\.endpoint \|\| '\/mcp'/, '页面没有优先使用宿主配置路径');
-  assert.match(page, /return `\$\{origin\}\$\{contextPath\}\$\{endpointPath\}`/, 'context-path 与 endpointPath 没有组合成完整 URL');
+  assert.match(page, /resolveMcpEndpointUrl\(origin, contextPath, configuredPath\)/, 'context-path 与 endpointPath 必须经防双拼函数组合');
   assert.doesNotMatch(page, /\/mcp\/sse|\$\{endpointUrl\}\/sse|HTTP \/ SSE/, '页面宣传了未实现的 SSE 端点');
 });
 
@@ -107,9 +107,7 @@ test('页面客户端矩阵与 CLI 的 --client 清单必须一致', () => {
   // 实测漂移（2026-11-18）：页面列了 claude-code，CLI 只有 claude-desktop。
   // 用户照页面复制 `install --client claude-code` 会直接拿到「未知客户端」——
   // 两份硬编码清单就是两份事实，必须机械对账。
-  const cli = readFileSync(new URL('../../mcp/infra-mcp-cli.mjs', import.meta.url), 'utf8');
-  // 只取对象字面量开头的 `{ id: '...'`：页面里那条「MCP Server 不是客户端」是
-  // 多行写法，天然不进集合（它是边界说明块，不是客户端）。
+  const cli = readFileSync(new URL('../../mcp/clientTemplates.mjs', import.meta.url), 'utf8');
   const idsOf = (text) => [...text.matchAll(/\{ id: '([a-z0-9-]+)'/g)].map((m) => m[1]);
   const pageIds = [...new Set(idsOf(page))].sort();
   const cliIds = [...new Set(idsOf(cli))].sort();
@@ -126,15 +124,14 @@ test('页面客户端矩阵与 CLI 的 --client 清单必须一致', () => {
 test('claude-code 给的是 mcp add 接入命令，不是 probe 诊断命令', () => {
   // 两个产品两种命令：Claude Code 用 `claude mcp add` 写配置；probe 只是自检。
   // 把 probe 当「客户端配置」给出去，用户会以为已经接入完成。
-  const cli = readFileSync(new URL('../../mcp/infra-mcp-cli.mjs', import.meta.url), 'utf8');
-  for (const [name, text] of [['页面', page], ['CLI', cli]]) {
-    assert.match(text, /claude mcp add --transport http/, `${name} 没有生成 claude mcp add 命令`);
-    assert.match(
-      text,
-      /client\.id === 'claude-code'[\s\S]{0,200}?claude mcp add/,
-      `${name} 的 claude-code 分支没有优先于通用 probe 分支`,
-    );
-  }
+  const templates = readFileSync(new URL('../../mcp/clientTemplates.mjs', import.meta.url), 'utf8');
+  assert.match(page, /generateClientConfig\(/, '页面必须调用单源 generateClientConfig');
+  assert.match(templates, /claude mcp add --transport http/, '单源模板没有生成 claude mcp add 命令');
+  assert.match(
+    templates,
+    /client\.id === 'claude-code'[\s\S]{0,260}?claude mcp add/,
+    '单源模板的 claude-code 分支没有优先于通用分支',
+  );
 });
 
 test('审计行不重复显示同一事实，也不渲染空的可点控件', () => {
@@ -1564,7 +1561,7 @@ test('UI 添加型客户端渲染步骤小卡，不渲染代码块（2026-11-20�
   assert.match(page, /mcp-ui-steps-list/, '缺步骤列表容器');
   assert.match(css, /\.mcp-ui-steps \{/, 'mcp-tools.css 缺 .mcp-ui-steps 样式');
   // 下载配置只对「有配置文件」的形态有意义：UI 型必须藏掉下载出口
-  assert.match(page, /client\.snippet !== 'ui' \? \(\s*<Button[\s\S]{0,220}?下载配置/, 'UI 型客户端仍显示「下载配置」');
+  assert.match(page, /client\.snippet !== 'ui' \? \(\s*<Button[\s\S]{0,360}?下载配置/, 'UI 型客户端仍显示「下载配置」');
   // 片段类型行不许把 'ui' 印成生硬的 "UI"：要说清「没有配置文件」这件事
   assert.match(page, /设置面板（无配置文件）/, '片段类型行没有把 ui 形态说成人话');
 });
@@ -2185,16 +2182,17 @@ test('W20 总览 tab 读数带：复用统一 ReadoutBand（工具组/动作/客
 test('zcode 只给 stdio 桥形态，桥环境变量名统一 INFRA_*（2026-11-20 zcode 接入战役）', () => {
   // 与 CLI（mcp/infra-mcp-cli.mjs）同批：ZCode 的服务器清单嵌在 mcp.servers 且 http 直连
   // 会被其严格校验拒绝——页面片段若给 http 形态是「看着能配、实则连不上」的误导。
+  const templates = readFileSync(new URL('../../mcp/clientTemplates.mjs', import.meta.url), 'utf8');
   assert.match(page, /id: 'zcode', name: 'ZCode'[^}]*configPath: '~\/\.zcode\/cli\/config\.json'/, '缺 zcode 条目（configPath 未指向 ~/.zcode/cli/config.json）');
   assert.match(
-    page,
-    /client\.id === 'zcode'[\s\S]{0,500}?mcp: \{ servers: \{ infrastructure:/,
+    templates,
+    /clientId === 'zcode'[\s\S]{0,240}?mcp:\s*\{\s*servers:\s*\{\s*infrastructure:/,
     'zcode 片段不在 mcp.servers 层（粘错层级不报错、只是不加载）',
   );
   assert.match(
-    page,
-    /client\.id === 'zcode'[\s\S]{0,700}?infra-mcp-stdio\.mjs/,
-    'zcode 片段没有走 stdio 桥',
+    templates,
+    /clientId === 'zcode'[\s\S]{0,280}?stdioEnvObj/,
+    'zcode 片段没有走 stdio 桥与 INFRA_MCP_* 环境变量',
   );
   // es-rebuild 拷贝残留的变量名一度混进本页三处（note/接入面 identity/明文弹窗提示）：
   // 桥实际读 INFRA_MCP_*——名字写错客户端照抄就连不上，全页不许再出现 ESQ_MCP。

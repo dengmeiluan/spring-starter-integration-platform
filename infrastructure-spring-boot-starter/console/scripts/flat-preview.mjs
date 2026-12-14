@@ -433,6 +433,26 @@ function mutate(method, path, body, search) {
     });
     return { total: results.length, succeeded: results.filter((r) => r.success).length, failed: results.filter((r) => !r.success).length, results };
   }
+  // MCP 浏览器一键在线试调（服务端进程内 4 步只读验证，绝不返回明文）
+  if (method === 'POST' && /\/mcp\/keys\/[^/]+\/live-probe$/.test(path)) {
+    return {
+      ok: true,
+      totalMs: 42,
+      keyId: 'key-demo-1',
+      keyName: 'demo-readonly',
+      steps: [
+        { name: 'initialize', ok: true, ms: 4, summary: '协议握手成功（2025-06-18）' },
+        { name: 'tools/list', ok: true, ms: 6, summary: '当前 Key 可见 8 个 MCP 工具' },
+        { name: 'infra_session', ok: true, ms: 10, summary: '身份与权限边界校验通过' },
+        { name: 'infra_connections', ok: true, ms: 22, summary: '只读连接样本探查通过（返回 2 条脱敏样本）' },
+      ],
+      visibleTools: ['infra_session', 'infra_search', 'infra_connections', 'infra_resources', 'infra_configs', 'infra_topology', 'infra_platform_links', 'infra_tasks'],
+      scopeSummary: { credentialScope: 'full', allowWrite: false, environments: ['qa', 'uat'], permissionsCount: 3 },
+      sampleConnections: [
+        { connectionId: 'conn-1', displayName: 'QA Orders DB', productType: 'MYSQL', environment: 'qa', healthState: 'HEALTHY' },
+      ],
+    };
+  }
   // MCP 签发前的口径试算：合成样例 before/after + 字段裁决（面板据此逐字段展示「露/遮 + 原因」）
   if (method === 'POST' && path.endsWith('/mcp/keys/scope-preview')) {
     const allowlist = Array.isArray(body?.fieldAllowlist) ? body.fieldAllowlist : [];
@@ -701,6 +721,29 @@ function api(path, search, requestBody) {
       __csv: `${'\uFEFF'}${header}\r\n${lines.join('\r\n')}${lines.length ? '\r\n' : ''}`,
       __rows: rows.length,
       __scanned: (MCP_CALLS_MOCK.calls || []).length,
+    };
+  }
+  if (path.endsWith('/infrastructure/mcp/keys/usage-trend')) {
+    const params = new URLSearchParams(search || '');
+    const days = Math.max(1, Math.min(31, Number(params.get('days') || 7)));
+    const keyId = params.get('keyId') || null;
+    const now = Date.now();
+    const daily = Array.from({ length: days }, (_, idx) => {
+      const date = new Date(now - (days - 1 - idx) * 86_400_000).toISOString().slice(0, 10);
+      return { date, count: idx === days - 1 ? 6 : (idx % 3) + 1 };
+    });
+    return {
+      days,
+      keyId,
+      scope: keyId ? 'key' : 'global',
+      totalCalls: daily.reduce((s, d) => s + d.count, 0),
+      failedCalls: 1,
+      daily,
+      dailyCounts: Object.fromEntries(daily.map((d) => [d.date, d.count])),
+      toolCounts: { infra_connections: 8, infra_configs: 5, infra_topology: 3 },
+      recentCalls: [],
+      source: 'persistent',
+      durable: true,
     };
   }
   if (path.endsWith('/infrastructure/mcp/keys/calls')) {
