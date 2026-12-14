@@ -145,13 +145,15 @@ test('弹窗目标 ns：public/生产置灰（isPublicNamespaceShape + environme
 
 /* ── ⑥ 源码契约：文件选择与守卫接线 ─────────────────────────────────────── */
 
-test('文件选择：multiple + 五后缀 accept，onChange 后清 value（同文件可重选）', () => {
-  assert.match(modal, /type="file"\s*multiple\s*accept="\.properties,\.yaml,\.yml,\.json,\.txt"/, '必须 multiple + 限定配置五类后缀（纯 input，不引上传库）');
+test('文件选择：multiple + 配置文件和 ZIP accept，支持文件拖放，onChange 后清 value（同文件可重选）', () => {
+  assert.match(modal, /type="file"\s*multiple\s*accept="\.properties,\.yaml,\.yml,\.json,\.txt,\.zip"/, '必须 multiple + 配置后缀和 ZIP');
+  assert.match(modal, /onDrop=\{\(event\) => \{\s*event\.preventDefault\(\);\s*void handleFiles\(event\.dataTransfer\.files\);/, 'ZIP 和配置文件必须可拖放导入');
   assert.match(modal, /event\.target\.value = '';/, 'onChange 后必须清空 input value（同文件可重选）');
 });
 
 test('守卫接线：行级禁发门/上限/文件数截断必须消费纯函数（不另立第二套判据）', () => {
-  assert.match(modal, /importBlockReason\(\{ content, format, sizeBytes: file\.size \}\)/, '选文件时必须过 importBlockReason（校验 error / 512K / 脱敏导出件三道闸单源）');
+  assert.match(modal, /importBlockReason\(\{ content, format, sizeBytes \}\)/, '单文件与 ZIP 内容必须共用 importBlockReason（校验 error / 512K / 脱敏导出件三道闸单源）');
+  assert.match(modal, /parseConfigImportZip\(/, 'ZIP 导入必须调用纯函数解析 ZIP 清单并校验 manifest');
   assert.match(modal, /IMPORT_MAX_FILES/, '单轮文件数截断必须消费 IMPORT_MAX_FILES');
   assert.match(modal, /seenDataIds\.has\(dataId\)/, '同 dataId 撞名必须显式拦（后发盖先发是批量静默事故）');
 });

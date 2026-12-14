@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SearchInput } from '../components/SearchInput';
 import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { Alert, Button, Dropdown, Menu, Select, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
-import { deleteConfig, diffConfig, getConfigContent, getConfigSnapshotStatus, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isMaskedConfigWriteForbidden, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, triggerConfigSnapshotSync, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace, type ConfigSnapshotStatus } from '../api/configCenter';
+import { deleteConfig, diffConfig, getConfigContent, getConfigSnapshotStatus, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isMaskedConfigWriteForbidden, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, publishConfig, rollbackConfig, searchContent, triggerConfigSnapshotSync, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigContentWithEtag, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigSnapshotStatus } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import { exportDateStamp, formatEpochMillis } from '../utils/datetime.ts';
@@ -105,6 +106,12 @@ import {
   runConcurrencyPool,
   GROUP_EXPORT_POOL_CONCURRENCY,
 } from '../features/config-center/groupExport';
+import ConfigCenterToolbar from '../features/config-center/ConfigCenterToolbar';
+import ConfigNamespaceBar from '../features/config-center/ConfigNamespaceBar';
+import ConfigEntriesPanel from '../features/config-center/ConfigEntriesPanel';
+import ConfigGroupsPanel from '../features/config-center/ConfigGroupsPanel';
+import ConfigDrawerHost from '../features/config-center/ConfigDrawerHost';
+import { configContentQueryOptions, configGroupsQueryOptions, useConfigCenterCatalog } from '../features/config-center/configCenterQueries';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -267,16 +274,6 @@ export default function ConfigCenterPage() {
   const [envOverviewTarget, setEnvOverviewTarget] = useState<{ group: string; dataId: string } | null>(null);
   /* 2026-12-08：旧 240px 左侧双侧栏嵌套（railWidth/railCollapsed/SplitterHandle）已彻底退役，
      命名空间切换升级为顶部单行横向分段条，主内容区与横向表格 100% 铺满全宽。 */
-  const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
-  const [namespacesLoading, setNamespacesLoading] = useState(true);
-  const [namespacesFailed, setNamespacesFailed] = useState(false);
-  /* 2026-11-17：「没权限」与「网络/服务异常」必须分开。
-     生产实况：账号缺 infra:config:view 时接口返 403，页面却显示
-     「请求失败（网络或服务异常），可重新加载」——用户会反复点重试一个永远不会成功的请求，
-     而真正要做的是找管理员授权。403 单独建态，文案直接给权限串、且不给重试按钮。 */
-  const [namespacesDenied, setNamespacesDenied] = useState(false);
-  const [namespacesDisabled, setNamespacesDisabled] = useState(false);
-
   // 惰性读一次偏好：用 useState 的初值函数而不是每次渲染都读 localStorage。
     /*
    * 2026-11-19：URL 深链优先于本地记忆。本地记忆只解决"我自己刷新不丢"，
@@ -293,6 +290,51 @@ export default function ConfigCenterPage() {
   });
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(initialView.namespaceId);
   const [activeGroup, setActiveGroup] = useState<string | null>(initialView.group);
+  const [keyword, setKeyword] = useState(() => readConfigCenterUrlState(window.location.search).keyword ?? '');
+  const [groupFilter, setGroupFilter] = useState('');
+  const [xnsMode, setXnsMode] = useState(() => readConfigCenterUrlState(window.location.search).mode === 'xns');
+  const [debouncedKeyword, setDebouncedKeyword] = useState(keyword);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedKeyword(keyword), 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
+  const catalog = useConfigCenterCatalog({
+    namespaceId: activeNamespaceId,
+    group: activeGroup,
+    keyword: debouncedKeyword,
+    groupFilter,
+    groupsEnabled: xnsMode,
+  });
+  const namespaces = catalog.namespaces;
+  const namespacesLoading = catalog.namespacesQuery.isLoading;
+  const namespacesFailed = catalog.namespacesQuery.isError;
+  const namespacesDenied = namespacesFailed && isPermissionDenied(catalog.namespacesQuery.error);
+  const namespacesDisabled = namespacesFailed && isFeatureDisabled(catalog.namespacesQuery.error);
+  const namespaceCounts = catalog.namespaceCounts;
+  const entries = catalog.entries;
+  const entriesLoading = catalog.entriesQuery.isFetching;
+  const entriesFailed = catalog.entriesQuery.isError;
+  const entriesErrorReason = entriesFailed ? requestFailureReason(catalog.entriesQuery.error) : null;
+  const entriesDenied = entriesFailed && isPermissionDenied(catalog.entriesQuery.error);
+  const entriesDisabled = entriesFailed && isFeatureDisabled(catalog.entriesQuery.error);
+  const namespaceGroups = catalog.namespaceGroups;
+
+  useEffect(() => {
+    if (!catalog.namespacesQuery.isSuccess) return;
+    setActiveNamespaceId((current) => (
+      current && namespaces.some((item) => item.namespaceId === current)
+        ? current
+        : (namespaces[0]?.namespaceId ?? null)
+    ));
+  }, [catalog.namespacesQuery.isSuccess, namespaces]);
+
+  const loadNamespaces = useCallback(() => {
+    void catalog.refreshNamespaces();
+  }, [catalog]);
+  const loadEntries = useCallback((_namespaceId: string, _group: string | null, _keyword: string) => {
+    void catalog.refreshEntries();
+  }, [catalog]);
 
   /*
    * 2026-11-21 写侧闭环：public 命名空间判据（isPublicNamespaceShape 纯函数，与服务端
@@ -456,18 +498,7 @@ export default function ConfigCenterPage() {
    * 这里在列表出来之后**并行**补一次 `pageSize=1` 的轻请求读 `total`（每页 1 条，不搬数据），
    * 拿到就填、失败就保持未知（计数是增强信息，不该让它把页面搞成错误态）。
    */
-  const [namespaceCounts, setNamespaceCounts] = useState<Record<string, number>>({});
-
-  const [entries, setEntries] = useState<ConfigEntry[]>([]);
-  const [entriesLoading, setEntriesLoading] = useState(false);
-  const [entriesFailed, setEntriesFailed] = useState(false);
-  // 2026-11-18：失败原因（域码/HTTP 码/网络错误），替代「请求失败或超时」这句空话
-  const [entriesErrorReason, setEntriesErrorReason] = useState<string | null>(null);
-  const [entriesDenied, setEntriesDenied] = useState(false);
-  const [entriesDisabled, setEntriesDisabled] = useState(false);
-  const [keyword, setKeyword] = useState(() => readConfigCenterUrlState(window.location.search).keyword ?? '');
   /** 跨命名空间（全命名空间）模式下的分组检索词。 */
-  const [groupFilter, setGroupFilter] = useState('');
   /** 顶部工具栏轻量「前缀筛选」选中值：筛选当前命名空间下的同前缀分组族与表格行。 */
   const [groupPrefixFilter, setGroupPrefixFilter] = useState<string | null>(null);
   /**
@@ -486,7 +517,6 @@ export default function ConfigCenterPage() {
    * 所以在**无分组、无关键字**的加载（即全量视图）时按命名空间快照一份，
    * 过滤视图沿用该命名空间上一次的全量快照。
    */
-  const [namespaceGroups, setNamespaceGroups] = useState<Record<string, Array<[string, number]>>>({});
 
   /*
    * 2026-11-21 波9 W-F2b：切命名空间的单一事实源——读数带 ns Select 与左栏 ns
@@ -510,18 +540,32 @@ export default function ConfigCenterPage() {
   }, [activeGroup, namespaceGroups]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [content, setContent] = useState<ConfigContent | null>(null);
-  const [contentLoading, setContentLoading] = useState(false);
-  const [contentFailed, setContentFailed] = useState(false);
-  /*
-   * 2026-11-22 一键回滚：当前内容的 md5（GET /config 的 ETag，写路径乐观锁同源）。
-   * 回滚契约 expectedMd5 **必填**（回滚是覆盖写，无「无锁」档位）——查看器读路径此前
-   * 把 etag 解包丢弃，这里补存一份；null = 网关没给（回滚按钮会如实降级，不盲发）。
-   */
-  const [contentEtag, setContentEtag] = useState<string | null>(null);
   const [wrapLines, setWrapLines] = useState(true);
   // 抽屉当前正在看的那一条（失败后重试要重发同一个请求，不能靠 content——失败时它是 null）
   const [pendingEntry, setPendingEntry] = useState<ConfigEntry | null>(null);
+  const [pendingNamespaceId, setPendingNamespaceId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const contentQuery = useQuery({
+    ...configContentQueryOptions(catalog.scope, {
+      namespaceId: pendingNamespaceId ?? '',
+      group: pendingEntry?.group ?? '',
+      dataId: pendingEntry?.dataId ?? '',
+    }),
+    enabled: drawerOpen && Boolean(pendingNamespaceId && pendingEntry),
+    refetchOnMount: 'always',
+  });
+  const content = contentQuery.isFetching ? null : contentQuery.data?.content ?? null;
+  const contentLoading = contentQuery.isFetching;
+  const contentFailed = contentQuery.isError;
+  const contentEtag = contentQuery.isFetching ? null : contentQuery.data?.etag ?? null;
+
+  useEffect(() => {
+    const current = contentQuery.data?.content;
+    if (!current || contentQuery.isFetching) return;
+    const key = configCoordKey(current.namespaceId, current.group, current.dataId);
+    const nextMasked = current.masked === true;
+    setMaskedByCoord((prev) => (prev[key] === nextMasked ? prev : { ...prev, [key]: nextMasked }));
+  }, [contentQuery.data, contentQuery.isFetching]);
   /*
    * 2026-11-22 配置→资源反查：行右键「查引用资源」要求「打开抽屉并直接激活引用面板」。
    * openConfig（普通打开链）一律先清空请求；右键入口在 openConfig 之后再置位——
@@ -744,186 +788,6 @@ export default function ConfigCenterPage() {
     );
   }, [openDiff, groupDiffGroup]);
 
-  const loadNamespaces = useCallback(() => {
-    setNamespacesLoading(true);
-    setNamespacesFailed(false);
-    setNamespacesDenied(false);
-    setNamespacesDisabled(false);
-    listConfigNamespaces()
-      .then((payload) => {
-        /* 2026-12-01 容错：服务端/代理层不返回数组（data 为 null 或对象）时，
-           下游 `namespaces.find(...)` 会整片崩到根。归一后再走正常渲染路径——
-           空数组 → 「暂无命名空间」空态，比 Suspense 白屏诚实。 */
-        const list = Array.isArray(payload) ? payload : [];
-        setNamespaces(list);
-        setActiveNamespaceId((current) => (
-          // 记住的位置优先，但必须**仍在可见列表里**（权限被回收/登记被移除时旧值失效，
-          // 硬认会让页面停在一个读不到任何东西的命名空间上，看起来像「配置全没了」）。
-          current && list.some((item) => item.namespaceId === current)
-            ? current
-            : (list[0]?.namespaceId ?? null)
-        ));
-      })
-      .catch((error: unknown) => {
-        setNamespaces([]);
-        setNamespacesFailed(true);
-        setNamespacesDenied(isPermissionDenied(error));
-        setNamespacesDisabled(isFeatureDisabled(error));
-      })
-      .finally(() => setNamespacesLoading(false));
-  }, []);
-
-  useEffect(() => {
-    loadNamespaces();
-  }, [loadNamespaces]);
-
-  // 条数补齐：只针对后端没给条数的（configCount < 0）。
-  // 2026-11-23 v3.2：先打批量端点 `/namespace-counts`（服务端 4 路并发 + 800ms 预算，
-  // 一次 HTTP 取代 N 次 `/configs?pageSize=1`）；旧后端 404 或批量项仍为 -1 时，
-  // 才逐空间回退到原补齐链——升级先后顺序不阻断页面。
-  //
-  // 2026-11-18 修正一处**自己引入的重复请求**：初版把 `namespaceCounts` 也放进依赖，
-  // 而「缺失」只排除「已返回」的，**进行中的仍算缺失**——于是 5 个命名空间会发出
-  // 5+4+3+2+1 = 15 次请求（生产实测确实是 15 次 configs 调用）。
-  // 现在用 ref 记「已发起过」的 id：一个命名空间只发一次，依赖里也去掉 counts。
-  const requestedCountsRef = useRef<Set<string>>(new Set());
-  const batchCountsRequestedRef = useRef(false);
-  useEffect(() => {
-    let missing = namespaces
-      .filter((item) => item.configCount < 0)
-      .map((item) => item.namespaceId)
-      .filter((id) => !requestedCountsRef.current.has(id));
-    if (!missing.length) {
-      return;
-    }
-    let cancelled = false;
-    const fillOne = (namespaceId: string) => {
-      requestedCountsRef.current.add(namespaceId);
-      listConfigEntries({ namespaceId, pageNum: 1, pageSize: 1 })
-        .then((page) => {
-          if (cancelled) {
-            return;
-          }
-          setNamespaceCounts((prev) => (
-            prev[namespaceId] === undefined ? { ...prev, [namespaceId]: page.total } : prev
-          ));
-        })
-        .catch(() => {
-          // 读不到就保持「未知」：这里的失败不该把整页拖进错误态，
-          // 也不该伪造成 0 条（0 会被读成「该空间没有配置」）。
-          // 失败也**不重试**（id 已在 ref 里）：计数是增强信息，不值得为它反复打接口。
-        });
-    };
-    const fill = async () => {
-      if (!batchCountsRequestedRef.current) {
-        batchCountsRequestedRef.current = true;
-        const batch = await listConfigNamespaceCounts().catch(() => null);
-        if (cancelled) {
-          return;
-        }
-        if (batch) {
-          const known = missing.filter((id) => typeof batch[id] === 'number' && batch[id] >= 0);
-          if (known.length) {
-            setNamespaceCounts((prev) => {
-              const next = { ...prev };
-              known.forEach((id) => {
-                if (next[id] === undefined) {
-                  next[id] = batch[id];
-                }
-              });
-              return next;
-            });
-          }
-          missing = missing.filter((id) => !(id in batch) || batch[id] < 0);
-        }
-      }
-      missing.forEach(fillOne);
-    };
-    void fill();
-    return () => {
-      cancelled = true;
-    };
-  }, [namespaces]);
-
-  const loadEntries = useCallback((namespaceId: string, group: string | null, kw: string) => {
-    setEntriesLoading(true);
-    setEntriesFailed(false);
-    setEntriesDenied(false);
-    setEntriesDisabled(false);
-    // 逐页拉全量，不能只取第一页。
-    // 2026-11-17 生产实测：prd 有 443 条配置，只取第一页（200 条）时左侧目录只能看到
-    // 120 个分组，而实际有 239 个——**一半分组的配置在界面上根本进不去**，且看不出异常
-    // （页面只显示「200 配置文件」，像是全量）。连接中心那侧早就是逐页拉取的契约，
-    // 这里对齐。
-    //
-    // 取法：首页拿 total，余下页**并行**发。
-    // 第一版是串行递归（第 N+1 页要等第 N 页回来），qa 的 486 条 = 3 次串行往返，
-    // 每次 ~200ms 全压在用户等待上；首页之后各页之间没有依赖，没有理由排队。
-    // 上限 30 页（×200）≈ 6000 条，远超当前任何命名空间，只为防后端 total 异常时失控。
-    // 注：pageSize 必须写成**字面量 200**——styleBudgetAndGuardrailContracts 那条
-    // 「配置中心请求不超过两道上限」的守卫用正则抓首个 `pageSize:` 数字，抽成常量会让它读空。
-    const MAX_PAGES = 30;
-    const fetchPage = (pageNum: number): Promise<{ records: ConfigEntry[]; total: number }> =>
-      listConfigEntries({
-        namespaceId,
-        ...(group ? { group } : {}),
-        ...(kw ? { keyword: kw } : {}),
-        pageNum,
-        pageSize: 200,
-      }).then((page) => ({
-        records: page.records ?? [],
-        total: typeof page.total === 'number' ? page.total : (page.records ?? []).length,
-      }));
-
-    fetchPage(1)
-      .then((first) => {
-        const pageCount = Math.min(
-          MAX_PAGES,
-          Math.max(1, Math.ceil(first.total / 200)),
-        );
-        // 首页已经拿到（或首页就不满一页），无需再发请求
-        if (pageCount <= 1 || first.records.length < 200) {
-          return first.records;
-        }
-        const rest = Array.from({ length: pageCount - 1 }, (_, index) => fetchPage(index + 2));
-        return Promise.all(rest).then((pages) => (
-          first.records.concat(...pages.map((page) => page.records))
-        ));
-      })
-      .then((all) => {
-        setEntries(all);
-        // 全量视图（无分组、无关键字）时快照本命名空间的分组清单：分组下拉的数据源。
-        // 带过滤的加载不清不覆盖——快照必须始终是"该命名空间一共有哪些组"。
-        if (!group && !kw) {
-          const seen = new Map<string, number>();
-          all.forEach((entry) => seen.set(entry.group, (seen.get(entry.group) ?? 0) + 1));
-          setNamespaceGroups((prev) => ({
-            ...prev,
-            [namespaceId]: Array.from(seen.entries()).sort((left, right) => left[0].localeCompare(right[0])),
-          }));
-        }
-      })
-      .catch((error: unknown) => {
-        // 失败绝不落成空列表：空列表会被读成「该命名空间没有配置」
-        setEntries([]);
-        setEntriesFailed(true);
-        setEntriesErrorReason(requestFailureReason(error));
-        setEntriesDenied(isPermissionDenied(error));
-        setEntriesDisabled(isFeatureDisabled(error));
-      })
-      .finally(() => setEntriesLoading(false));
-  }, []);
-
-  /*
-   * 2026-11-21 波10 W-F3·受控删除执行（后端契约 W-J1：POST /delete 带 expectedMd5
-   * 乐观锁）。失败分类走 api 判别，每类给人话 + 对应处置：
-   * - 409 DELETE_CONFLICT：内容已被他人变更——刷新列表让人重看再决定；
-   * - 403 public（PUBLIC_WRITE_FORBIDDEN）：无条件拒删（入口本应置灰，这是兜底）；
-   * - 403 生产（PRODUCTION_DELETE_FORBIDDEN）：独立开关 allow-delete-production；
-   * - 404 CONFIG_NOT_FOUND：可能已被他人删除——刷新列表对账即结束；
-   * - 其余：如实报「删除未完成」，不冒充任何一种语义态。
-   * 成功：notify 带 md5 短码 + 刷新列表与命名空间计数（条数变了）。
-   */
   const doDeleteEntry = useCallback(async (entry: ConfigEntry) => {
     if (!activeNamespaceId) {
       return;
@@ -1151,18 +1015,6 @@ export default function ConfigCenterPage() {
     loadNamespaces();
   }, [activeNamespaceId, cloneGroup, cloneTargetNs, clonePlan, loadNamespaces]);
 
-  /**
-   * 2026-11-19 实测：下面那个 effect 直接吃 `keyword`，于是**每敲一个字符就发一个请求**
-   * （每 60ms 一击连敲 6 次 → 6 个 `GET /config-center/configs?keyword=…`）。
-   * 配置中心一次还要翻多页（见上面 fetchPage 的并行取法），逐字打代价更大。
-   * 这里加 300ms 防抖：停手才拉一次。与 MCP 05 那条同类（那边是依赖数组把防抖架空）。
-   */
-  const [debouncedKeyword, setDebouncedKeyword] = useState(keyword);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedKeyword(keyword), 300);
-    return () => window.clearTimeout(timer);
-  }, [keyword]);
-
   /*
    * ── 内容检索（2026-11-20 C1，用户实报「想按配置内容找」无入口）────────────
    *
@@ -1259,13 +1111,6 @@ export default function ConfigCenterPage() {
     contentSearchAbortRef.current?.abort();
   }, []);
 
-  useEffect(() => {
-    if (!activeNamespaceId) {
-      return;
-    }
-    loadEntries(activeNamespaceId, activeGroup, debouncedKeyword);
-  }, [activeNamespaceId, activeGroup, debouncedKeyword, loadEntries]);
-
   /*
    * 跨命名空间按 group 检索（2026-11-18）。
    *
@@ -1337,7 +1182,6 @@ export default function ConfigCenterPage() {
     </Dropdown>
   );
 
-  const [xnsMode, setXnsMode] = useState(() => readConfigCenterUrlState(window.location.search).mode === 'xns');
   /** 右键菜单操作的结果提示（1.6s 后自动消失；不依赖 antd 静态 message）。 */
   const [ctxStatus, setCtxStatus] = useState<string | null>(null);
   const showCtxStatus = useCallback((text: string) => {
@@ -1630,58 +1474,11 @@ export default function ConfigCenterPage() {
     // 相同的参数会被同值守卫静默吞掉。幂等：URL 未变时快照相同无副作用。
     refreshConsumed();
   }, [activeNamespaceId, activeGroup, keyword, xnsMode, listSort, refreshConsumed]);
-  const [xnsLoading, setXnsLoading] = useState(false);
-  const [xnsFailed, setXnsFailed] = useState(false);
-  /**
-   * 2026-11-18：改吃**服务端 group 索引**（`GET /config-center/groups`，60s TTL）。
-   * 之前是前端逐命名空间分页拉配置再在浏览器里过滤（qa/uat/prd 合计约 1351 条），
-   * 换关键字就重拉一遍。现在一次请求拿到索引，关键字过滤在内存完成。
-   */
-  const [xnsIndex, setXnsIndex] = useState<ConfigGroupRef[]>([]);
-  /** 索引生成至今的毫秒数：索引非实时，界面必须如实说明「有多新」。 */
-  const [xnsStaleMs, setXnsStaleMs] = useState(0);
-  /** 「刷新」按钮触发的索引重载令牌：变化即重拉索引（2026-11-24）。 */
-  const [xnsReloadToken, setXnsReloadToken] = useState(0);
-  /** 下一次索引请求是否穿透服务端 60s 缓存（由刷新按钮置位，一次性消费）。 */
-  const groupsForceOnceRef = useRef(false);
+  const xnsIndex = catalog.groups;
+  const xnsLoading = catalog.groupsQuery.isFetching;
+  const xnsFailed = catalog.groupsQuery.isError;
+  const xnsStaleMs = xnsIndex[0]?.staleAfterMillis ?? 0;
 
-  useEffect(() => {
-    if (!xnsMode) {
-      return;
-    }
-    let cancelled = false;
-    setXnsLoading(true);
-    setXnsFailed(false);
-    const forceRefresh = groupsForceOnceRef.current;
-    groupsForceOnceRef.current = false;
-    listConfigGroups(undefined, forceRefresh ? { refresh: true } : undefined)
-      .then((rows) => {
-        if (cancelled) {
-          return;
-        }
-        setXnsIndex(rows);
-        setXnsStaleMs(rows.length ? rows[0].staleAfterMillis : 0);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setXnsFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setXnsLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [xnsMode, xnsReloadToken]);
-
-  /**
-   * 2026-11-18：不再硬截断 300 条——服务端索引一次给 741 个分组，截断会让第 301 名之后
-   * 永远不可达（用户最初的抱怨正是"列表看不全/不能收起"）。改为**按命名空间分组 + 可折叠**：
-   * 屏上首屏只展开看得到的部分，其余按需展开，总量不再被砍。
-   */
   const xnsMatches = useMemo(() => {
     if (!xnsMode) {
       return [] as ConfigGroupRef[];
@@ -1742,20 +1539,9 @@ export default function ConfigCenterPage() {
    * 本页只维护受控 open 态（供空态按钮触发）、懒拉服务端 group 索引与最近使用记账。
    */
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteRows, setPaletteRows] = useState<ConfigGroupRef[]>([]);
-  const [paletteLoading, setPaletteLoading] = useState(false);
-  useEffect(() => {
-    if (!paletteOpen || paletteRows.length > 0) {
-      return;
-    }
-    let cancelled = false;
-    setPaletteLoading(true);
-    listConfigGroups()
-      .then((rows) => { if (!cancelled) setPaletteRows(rows); })
-      .catch(() => { if (!cancelled) setPaletteRows([]); })
-      .finally(() => { if (!cancelled) setPaletteLoading(false); });
-    return () => { cancelled = true; };
-  }, [paletteOpen, paletteRows.length]);
+  const paletteGroupsQuery = useQuery({ ...configGroupsQueryOptions(catalog.scope), enabled: paletteOpen });
+  const paletteRows = useMemo(() => paletteGroupsQuery.data ?? [], [paletteGroupsQuery.data]);
+  const paletteLoading = paletteGroupsQuery.isFetching;
   /*
    * 2026-11-19(CMP R4,对标 ES 控制台法则 4):最近使用置顶。741 个分组里,
    * 用户反复跳的往往是同一小撮——空查询时"最近使用"成组置顶(8 条),
@@ -2109,6 +1895,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     // 记住「当前正在看哪一条」：失败后重试必须能重发同一个请求，
     // 而失败时 content 是 null——只靠 content 会让重试按钮变成死键。
     setPendingEntry(entry);
+    setPendingNamespaceId(targetNamespaceId);
     // 普通打开链清空面板直达请求（行点击/上下条/重试不激活引用面板——
     // 右键入口在 openConfig 之后再置位，后写覆盖先写）。
     setDrawerPanelRequest(null);
@@ -2131,29 +1918,6 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
       return next;
     });
     setDrawerOpen(true);
-    setContentLoading(true);
-    setContentFailed(false);
-    setContent(null);
-    setContentEtag(null);
-    getConfigContent({ namespaceId: targetNamespaceId, group: entry.group, dataId: entry.dataId })
-      // 2026-11-21 K2F：getConfigContent 改返回 {content, etag}（写路径需要 ETag 乐观锁）。
-      // 读路径查看器只要原文——解包 result.content，行为零变化。
-      // 2026-11-22 一键回滚：etag 一并留存（expectedMd5 乐观锁基准）。
-      .then((result) => {
-        setContent(result.content);
-        setContentEtag(result.etag ?? null);
-        setMaskedByCoord((prev) => {
-          const key = configCoordKey(targetNamespaceId, entry.group, entry.dataId);
-          const nextMasked = result.content.masked === true;
-          return prev[key] === nextMasked ? prev : { ...prev, [key]: nextMasked };
-        });
-      })
-      .catch(() => {
-        setContent(null);
-        setContentEtag(null);
-        setContentFailed(true);
-      })
-      .finally(() => setContentLoading(false));
   }, [activeNamespaceId]);
 
   /*
@@ -2245,7 +2009,16 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         notify('内容已被他人变更，请刷新后重试（回滚未执行）', { tone: 'warning' });
         openConfig(pendingEntry, content.namespaceId);
       } else if (isMaskedConfigWriteForbidden(error)) {
-        setContent((prev) => (prev ? { ...prev, masked: true } : prev));
+        if (content) {
+          const key = configContentQueryOptions(catalog.scope, {
+            namespaceId: content.namespaceId,
+            group: content.group,
+            dataId: content.dataId,
+          }).queryKey;
+          queryClient.setQueryData<ConfigContentWithEtag>(key, (previous) => previous
+            ? { ...previous, content: { ...previous.content, masked: true } }
+            : previous);
+        }
         setMaskedByCoord((prev) => ({
           ...prev,
           [configCoordKey(content.namespaceId, content.group, content.dataId)]: true,
@@ -2261,7 +2034,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         notify('回滚未完成（数据面拒绝或网络异常），请重试', { tone: 'warning' });
       }
     }
-  }, [content, pendingEntry, contentEtag, activeNamespaceId, activeGroup, keyword, openConfig, loadEntries]);
+  }, [content, pendingEntry, contentEtag, activeNamespaceId, activeGroup, keyword, openConfig, loadEntries, catalog.scope, queryClient]);
 
   /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序（含排序）移动，不跨页、不跨命名空间。 */
   const navigateAdjacent = useCallback((step: number) => {
@@ -2278,33 +2051,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
   }, [sortedEntries, pendingEntry, openConfig]);
 
   const refreshAll = () => {
-    // 2026-11-24 实报修复：条数与分组索引都有服务端 60s 缓存，刷新按钮此前
-    // 没有任何穿透手段——按了等于没按。这里让计数与索引都走 refresh=true，
-    // 同时重置补齐链的「已发起」记录，让缺失项按新数据重新取。
-    requestedCountsRef.current = new Set();
-    setNamespaceCounts({});
-    loadNamespaces();
-    if (activeNamespaceId) {
-      loadEntries(activeNamespaceId, activeGroup, keyword);
-    }
-    listConfigNamespaceCounts({ refresh: true })
-      .then((batch) => {
-        const fresh: Record<string, number> = {};
-        Object.keys(batch).forEach((id) => {
-          const value = batch[id];
-          if (typeof value === 'number' && value >= 0) {
-            fresh[id] = value;
-          }
-        });
-        setNamespaceCounts(fresh);
-      })
-      .catch(() => {
-        // 计数是增强信息：刷新失败就保持「未知」，不打扰主列表。
-      });
-    if (xnsMode) {
-      groupsForceOnceRef.current = true;
-      setXnsReloadToken((token) => token + 1);
-    }
+    void catalog.refreshNamespaces();
+    void catalog.refreshCounts();
+    if (activeNamespaceId) void catalog.refreshEntries();
+    if (xnsMode) void catalog.refreshGroups();
   };
 
   const [snapshotStatus, setSnapshotStatus] = useState<ConfigSnapshotStatus | null>(null);
@@ -2437,75 +2187,29 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         />
       )}
       {/* 2026-12-08：顶部单行横向命名空间分段条，直接替代旧 240px 左侧双侧栏与重复的命名空间下拉。 */}
-      <div className="config-center-ns-bar">
-        <div className="config-center-ns-tabs" role="tablist" aria-label="按命名空间切换">
-          {namespacesLoading ? (
-            <span className="config-center-ns-status">正在加载命名空间…</span>
-          ) : (
-            namespaces.map((namespace) => {
-              const known = namespace.configCount >= 0
-                ? namespace.configCount
-                : namespaceCounts[namespace.namespaceId];
-              const displayName = namespace.namespaceName || namespace.namespaceId;
-              const envLabel = namespace.environment || '';
-              const isProd = isProductionEnvironment(namespace.environment);
-              const isActive = !xnsMode && namespace.namespaceId === activeNamespaceId;
-              return (
-                <button
-                  key={namespace.namespaceId}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`config-center-ns-tab${isActive ? ' is-active' : ''}${isProd ? ' is-prod' : ''}`}
-                  title={`${displayName}${envLabel ? `（${envLabel}）` : ''} · ${known === undefined ? '条数统计中' : `${known} 条配置`}`}
-                  onClick={() => {
-                    if (xnsMode) {
-                      setXnsMode(false);
-                    }
-                    switchNamespace(namespace.namespaceId);
-                  }}
-                >
-                  <span className="config-center-ns-tab-name">{displayName}</span>
-                  {envLabel && envLabel !== displayName ? (
-                    <span className="config-center-ns-tab-env">{envLabel}</span>
-                  ) : null}
-                  <span className="config-center-ns-tab-count">
-                    {known === undefined ? '(…)' : `(${known})`}
-                  </span>
-                </button>
-              );
-            })
-          )}
-          {namespaces.length > 0 ? (
-            <>
-              <span className="config-center-ns-divider" aria-hidden="true" />
-              <button
-                type="button"
-                role="tab"
-                aria-selected={xnsMode}
-                className={`config-center-ns-tab${xnsMode ? ' is-active' : ''}`}
-                onClick={() => {
-                  /* 2026-11-20 C1：与内容检索互斥——两个面板都「替代主列表」，同屏只许一个。 */
-                  if (!xnsMode) {
-                    setXnsMode(true);
-                    setSearchMode('coord');
-                  } else {
-                    setXnsMode(false);
-                  }
-                }}
-                title="跨全部命名空间按 group / dataId 检索（首次开启会汇总各命名空间配置）"
-              >
-                <span className="config-center-ns-tab-name">全命名空间</span>
-              </button>
-            </>
-          ) : null}
-        </div>
-        {ctxStatus ? (
-          <span className="config-center-ns-status" title={ctxStatus}>{ctxStatus}</span>
-        ) : null}
-      </div>
+      <ConfigNamespaceBar
+        namespaces={namespaces}
+        counts={namespaceCounts}
+        loading={namespacesLoading}
+        crossNamespaceMode={xnsMode}
+        activeNamespaceId={activeNamespaceId}
+        status={ctxStatus}
+        onSwitch={(namespaceId) => {
+          if (xnsMode) setXnsMode(false);
+          switchNamespace(namespaceId);
+        }}
+        onToggleCrossNamespace={() => {
+          /* 2026-11-20 C1：跨空间索引与内容检索互斥，导航入口统一到此回调。 */
+          if (!xnsMode) {
+            setXnsMode(true);
+            setSearchMode('coord');
+          } else {
+            setXnsMode(false);
+          }
+        }}
+      />
 
-      <div className="config-center-readout-actions" role="toolbar" aria-label="服务配置筛选与操作">
+      <ConfigCenterToolbar>
           {xnsMode ? (
             <SearchInput
               value={groupFilter}
@@ -2675,7 +2379,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             <Button size="small" icon={<DownloadOutlined />} onClick={exportListCsv}>导出 CSV</Button>
             <Button size="small" icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
           </div>
-      </div>
+      </ConfigCenterToolbar>
 
       {scopeIsAll ? (
         <Alert
@@ -2692,6 +2396,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           跨命名空间结果面板（2026-12-02 收编引擎）：开启时替代原列表（否则两个列表
           并排会让人分不清在看哪一份）。
         */}
+        <ConfigGroupsPanel hidden={!xnsMode}>
         {xnsMode ? (
           <div className="config-center-table-panel infra-list-region">
             <div className="config-center-xns-summary">
@@ -2911,6 +2616,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             />
           </div>
         ) : null}
+        </ConfigGroupsPanel>
 
         {/*
           2026-11-20 C1：内容检索结果面板——「按内容」模式开启时替代主列表（与 xns
@@ -2948,6 +2654,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           包裹层只在非 xns 模式显示，与原来 section 上的 hidden={xnsMode} 语义一致。
           2026-11-20 C1：内容检索模式同判（结果面板替代主列表）。
         */}
+        <ConfigEntriesPanel hidden={xnsMode || searchMode === 'content'}>
         <div className="config-center-main" hidden={xnsMode || searchMode === 'content'}>
         {/* 主搜框的分组命中（2026-11-19）：用户在顶部搜分组名是本能动作，
             0 条命中 + 无出口 = "检索坏了"。chips 点击=选中该分组并清关键字（见 keywordGroupHits 注释）。 */}
@@ -3233,8 +2940,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             </div>
           ) : null}
         </div>
+        </ConfigEntriesPanel>
       </div>
 
+      <ConfigDrawerHost>
       <ConfigContentDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -3247,12 +2956,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         onCompare={pendingEntry ? () => openDiff(pendingEntry) : undefined}
         onNavigateAdjacent={navigateAdjacent}
         adjacentHint={adjacentHint}
-        onRetry={() => {
-          // 失败态下 content 为 null，必须用记住的那一条重发；否则重试是死键
-          if (pendingEntry) {
-            openConfig(pendingEntry);
-          }
-        }}
+        onRetry={() => { void contentQuery.refetch(); }}
         // 2026-11-22 一键回滚：历史面板「回滚到此版」直调 POST /rollback（三跳路径已删，
         // 见 rollbackToHistory 注释）；loading 态由抽屉 rollbackLoadingNid 承接（await 全程）
         onRollbackDraft={(history) => void rollbackToHistory(history)}
@@ -3524,6 +3228,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           }
         }}
       />
+      </ConfigDrawerHost>
     </div>
   );
 }

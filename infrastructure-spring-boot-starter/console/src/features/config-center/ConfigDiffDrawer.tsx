@@ -1,16 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 import { Alert, Button, Select, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import request, { LONG_TASK_TIMEOUT_MS } from '../../api/request';
 import type { ConfigDiff } from '../../api/configCenter';
-import { diffLinesForView } from './diffView';
-import { classifyConfigLine, configValueKind } from './configLineTokenize';
-import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
-import { SplitterHandle } from '../../components/SplitterHandle';
+import { diffLinesForView } from './contentDiff';
 import { isProductionDomain } from '../connections/environmentDomains';
 import { resolveMaskedConfigBadge } from './configPublishFlow';
+import { diffTextSides } from './contentDiff';
 
 /**
  * 跨环境配置对比抽屉。
@@ -25,6 +23,8 @@ import { resolveMaskedConfigBadge } from './configPublishFlow';
  * <p>原文不打码是既定口径，所以这里也不做任何遮蔽；并排展示让人同时看到两侧上下文。
  * 窄屏降级为行内（右侧内容折到左侧下方），避免横向挤压到不可读。
  */
+const CodeMirrorMergeView = React.lazy(() => import('../../components/code/CodeMirrorMergeView'));
+
 export default function ConfigDiffDrawer({
   open,
   onClose,
@@ -179,110 +179,6 @@ export default function ConfigDiffDrawer({
    * 偏好与 ConfigEditDrawer 的同构 diff 视图共用一键（见 diffSplit.ts 头注释）；
    * 键盘 ←→ ±4% / Shift ±16%（rail 手柄同 ARIA separator 模式），双击复位 50/50。
    */
-  const [splitPct, setSplitPct] = useState(readDiffSplitPref);
-  const diffBoxRef = useRef<HTMLDivElement | null>(null);
-  const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    const box = diffBoxRef.current;
-    if (!box) {
-      return;
-    }
-    event.preventDefault();
-    const rect = box.getBoundingClientRect();
-    const contentWidth = rect.width - 88;
-    if (contentWidth <= 0) {
-      return;
-    }
-    let latest = splitPct;
-    let rafId: number | null = null;
-    let pendingX: number | null = null;
-    const applyVisual = (clientX: number) => {
-      latest = clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100);
-      box.style.setProperty('--cc-diff-left', `${latest}fr`);
-      box.style.setProperty('--cc-diff-right', `${100 - latest}fr`);
-      box.style.setProperty('--diff-split-pct', String(latest));
-    };
-    const onMove = (move: PointerEvent) => {
-      pendingX = move.clientX;
-      if (rafId !== null) {
-        return;
-      }
-      if (typeof requestAnimationFrame === 'function') {
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (pendingX !== null) {
-            const x = pendingX;
-            pendingX = null;
-            applyVisual(x);
-          }
-        });
-      } else {
-        const x = pendingX;
-        pendingX = null;
-        applyVisual(x);
-      }
-    };
-    const onUp = () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (pendingX !== null) {
-        applyVisual(pendingX);
-        pendingX = null;
-      }
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      // 松手才提交 React state 与落盘（拖拽中仅按 rAF 更新 CSS 变量，千行 diff 零重渲）
-      setSplitPct(latest);
-      persistDiffSplit(latest);
-    };
-    document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  };
-  const resetSplit = () => {
-    setSplitPct(DIFF_SPLIT_DEFAULT);
-    persistDiffSplit(DIFF_SPLIT_DEFAULT);
-  };
-  const nudgeSplit = (deltaPct: number) => {
-    setSplitPct((prev) => {
-      const next = clampDiffSplit(prev + deltaPct);
-      persistDiffSplit(next);
-      return next;
-    });
-  };
-  /** 分割手柄 JSX：两抽屉同构视图共用同一形态（ConfigEditDrawer 同款逐字）。 */
-  const splitHandle = (
-        <SplitterHandle
-      className="cc-diff-split-handle"
-      label="拖拽调整对比左右列宽，双击恢复各半"
-      title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
-      value={splitPct}
-      min={DIFF_SPLIT_MIN}
-      max={DIFF_SPLIT_MAX}
-      style={{ left: 'calc(44px + (100% - 88px) * var(--diff-split-pct, 50) / 100 - 4px)' }}
-      testId="cc-diff-split-handle"
-      onPointerDown={startSplitResize}
-      onDoubleClick={resetSplit}
-      onKeyDown={(event) => {
-        const step = event.shiftKey ? 16 : 4;
-        if (event.key === 'ArrowLeft') {
-          event.preventDefault();
-          nudgeSplit(-step);
-        } else if (event.key === 'ArrowRight') {
-          event.preventDefault();
-          nudgeSplit(step);
-        } else if (event.key === 'Home') {
-          event.preventDefault();
-          resetSplit();
-        }
-      }}
-    />
-  );
-
   return (
     <ConsoleDrawer
       rootClassName="infra-console-layer"
@@ -492,32 +388,26 @@ export default function ConfigDiffDrawer({
       ) : null}
 
       {!viewLoading && !failed && effectiveDiff && effectiveDiff.paired && !effectiveDiff.identical ? (
-        <div
-          className="config-center-diff"
-          ref={diffBoxRef}
-          style={{ '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr`, '--diff-split-pct': String(splitPct) } as React.CSSProperties}
-        >
-          {splitHandle}
+        <div className="config-center-diff" data-testid="cc-config-diff">
           <div className="config-center-diff-head">
-            <span title={`${effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · ${effectiveDiff.leftGroup}`}>
-              {effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · {effectiveDiff.leftGroup}
+            <span title={`${effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} ? ${effectiveDiff.leftGroup}`}>
+              {effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} ? {effectiveDiff.leftGroup}
             </span>
-            <span title={`${effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} · ${effectiveDiff.rightGroup}`}>
-              {effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} · {effectiveDiff.rightGroup}
+            <span title={`${effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} ? ${effectiveDiff.rightGroup}`}>
+              {effectiveDiff.rightEnvironment || effectiveDiff.rightNamespaceId} ? {effectiveDiff.rightGroup}
             </span>
           </div>
           <div className="config-center-diff-body">
-            {viewSummary.lines.map((line, index) => (
-              <div
-                key={`${line.leftNumber}-${line.rightNumber}-${index}`}
-                className={`config-center-diff-row is-${line.kind.toLowerCase()}`}
-              >
-                <span className="config-center-diff-num">{line.leftNumber || ''}</span>
-                <span className="config-center-diff-cell">{renderDiffCell(line.left)}</span>
-                <span className="config-center-diff-num">{line.rightNumber || ''}</span>
-                <span className="config-center-diff-cell">{renderDiffCell(line.right)}</span>
-              </div>
-            ))}
+            <Suspense fallback={<PanelSkeleton rows={8} />}>
+              <CodeMirrorMergeView
+                {...diffTextSides(viewSummary.lines)}
+                format={effectiveDiff.leftDataId.split('.').pop() || 'text'}
+                mode="split"
+                collapseUnchanged
+                height="min(62vh, 720px)"
+                ariaLabel="Left and right configuration differences"
+              />
+            </Suspense>
           </div>
         </div>
       ) : null}
@@ -537,34 +427,3 @@ export default function ConfigDiffDrawer({
  * querySelector），分色用同值内联 var(--qh-*) 兜底；将来 Lead 放宽那三个类的
  * 作用域后，两边取值一致，不会打架。
  */
-function renderDiffCell(text: string | undefined | null): React.ReactNode {
-  const line = text ?? '';
-  if (!line) {
-    return line;
-  }
-  const token = classifyConfigLine(line);
-  if (token.kind === 'kv') {
-    /*
-     * 2026-11-19 口径变更（用户明示「全部做完，全部升级」，推翻「不做值内部语法高亮」）：
-     * 值按类型三态分色，与原文抽屉同款——布尔 var(--infra-code-type) /
-     * 数字 var(--infra-code-string) / 字符串 var(--qh-primary)。仍只做类型级三态，
-     * 不做引号内转义等深层语法。此处三态全部内联 var()（与键/等号同方案）。
-     */
-    const valueKind = configValueKind(token.value ?? '');
-    const valueColor = valueKind === 'boolean'
-      ? 'var(--infra-code-type)'
-      : valueKind === 'number' ? 'var(--infra-code-string)' : 'var(--qh-primary)';
-    return (
-      <>
-        <span className="cc-key" style={{ color: 'var(--qh-text)' }}>{token.key}</span>
-        <span className="cc-eq" style={{ color: 'var(--qh-text-tertiary)' }}>{token.separator}</span>
-        <span className="cc-val" style={{ color: valueColor }}>{token.value}</span>
-      </>
-    );
-  }
-  // 注释行同样复用原文抽屉口径：次级色弱化（类在 diff 作用域不生效，内联兜底）
-  if (token.kind === 'comment') {
-    return <span className="cc-line is-comment" style={{ color: 'var(--qh-text-tertiary)' }}>{line}</span>;
-  }
-  return line;
-}

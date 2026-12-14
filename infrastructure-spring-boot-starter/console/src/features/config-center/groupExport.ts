@@ -11,7 +11,7 @@
  * 组级批量动作 = 文件数 × 请求数，不设限就是请求风暴（数据面对突发敏感，仓里有
  * 模糊通配 504 前科）。三道闸：文件数截断复用 groupDiff.GROUP_DIFF_MAX_FILES（30）、
  * 并发 ≤3 的游标池（{@link runConcurrencyPool}，与 GroupDiffDrawer 内嵌 worker 同款
- * 取号-补位纪律）、导出串行下载间隔 300ms（{@link serializeDownloads}）。
+ * 取号-补位纪律），拉取结束后压缩为一份 ZIP 下载。
  */
 import { normalizeConfigFormat } from './configFormat.ts';
 import { formatUtcDateTime } from '../../utils/datetime.ts';
@@ -21,14 +21,12 @@ import { formatUtcDateTime } from '../../utils/datetime.ts';
 // useResizableDrawer→drawerWidthBalance.ts 同款判例）；组件链 (.tsx) 不受影响。
 import { GROUP_DIFF_MAX_FILES } from './groupDiff.ts';
 import { contentDownloadFilename } from './contentExport.ts';
+import { strToU8, zipSync } from 'fflate';
 
 /* ── 并发池与串行下载调度 ─────────────────────────────────────────── */
 
 /** 组级批量拉取的并发上限（GroupDiffDrawer 内嵌 worker 同款纪律，抽出来共用）。 */
 export const GROUP_EXPORT_POOL_CONCURRENCY = 3;
-
-/** 逐文件下载间隔：连发 N 个 a[download] 会被浏览器合并/拦截，300ms 是实测可用的礼貌间隔。 */
-export const GROUP_EXPORT_DOWNLOAD_INTERVAL_MS = 300;
 
 /**
  * 游标取号并发池：concurrency 路 worker 共享一个游标，完成即补位。
@@ -70,28 +68,44 @@ export async function runConcurrencyPool<T>(
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
 }
 
-/**
- * 串行触发下载：第 i 个与第 i+1 个之间间隔 intervalMs（无间隔连发会被浏览器
- * 合并/拦截下载）。返回实际触发数（items 为空返回 0，不 sleep）。
- *
- * trigger 注入而非内置 a[download]：单测没有 DOM，注入后可断言顺序与次数
- * （downloadText 的 Blob+anchor 判例由调用方接入，tableExport.downloadText 已钉）。
- */
-export async function serializeDownloads<T>(
-  items: readonly T[],
-  trigger: (item: T, index: number) => void,
-  intervalMs: number,
-): Promise<number> {
-  for (let index = 0; index < items.length; index += 1) {
-    if (index > 0 && intervalMs > 0) {
-      await new Promise<void>((resolve) => { setTimeout(resolve, intervalMs); });
-    }
-    trigger(items[index], index);
-  }
-  return items.length;
+/* ── 整组 ZIP 导出 ────────────────────────────────────────────────── */
+
+export const CONFIG_ARCHIVE_MANIFEST = 'config-manifest.json';
+
+export interface GroupExportArchiveFile {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  format: string;
+  content: string;
+  masked: boolean;
 }
 
-/* ── 整组导出（降级方案：无 zip 库 → 逐文件串行下载）───────────────── */
+/** 单段可逆编码，空段和点目录也保留为普通文件名。 */
+function archiveSegment(value: string): string {
+  if (value === '') return '~';
+  if (value === '.' || value === '..') return value.replace(/\./g, '%2E');
+  return encodeURIComponent(value).replace(/[!'()*~]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+export function configArchivePath(file: Pick<GroupExportArchiveFile, 'namespaceId' | 'group' | 'dataId'>): string {
+  return [file.namespaceId, file.group, file.dataId].map(archiveSegment).join('/');
+}
+
+/** 原文按 namespace/group/dataId 存放，清单保留格式和脱敏标识以便逆向导入。 */
+export function createGroupExportZip(files: readonly GroupExportArchiveFile[]): Uint8Array<ArrayBuffer> {
+  const entries: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
+  const manifest = files.map((file) => {
+    const path = configArchivePath(file);
+    if (Object.hasOwn(entries, path)) {
+      throw new Error(`重复配置坐标：${path}`);
+    }
+    entries[path] = strToU8(groupExportFileBody(file.content, file));
+    return { path, namespaceId: file.namespaceId, group: file.group, dataId: file.dataId, format: file.format, masked: file.masked };
+  });
+  entries[CONFIG_ARCHIVE_MANIFEST] = strToU8(JSON.stringify({ version: 1, files: manifest }, null, 2));
+  return zipSync(entries, { level: 6 });
+}
 
 /**
  * 导出计划的一行。filename 复用 contentExport.contentDownloadFilename

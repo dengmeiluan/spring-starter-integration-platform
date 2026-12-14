@@ -44,10 +44,11 @@ test('beautifyJson：解析失败返回 null（绝不返回原样内容冒充格
   assert.equal(beautifyJson(''), null);
 });
 
-test('formatConfigContent：支持矩阵——properties/json 支持，yaml 如实不支持', () => {
+test('formatConfigContent：支持矩阵——properties/json/yaml 均走解析器格式化', () => {
   assert.ok(formatConfigContent('b=1\na=2', 'properties') !== null);
   assert.ok(formatConfigContent('{"a":1}', 'JSON') !== null, 'format 大小写不敏感');
-  assert.equal(formatConfigContent('a: 1', 'yaml'), null, 'yaml 不自动格式化（缩进语义易破坏）');
+  assert.equal(formatConfigContent('a: "unfinished', 'yaml'), null, '无效 YAML 不格式化');
+  assert.equal(formatConfigContent('a: 1', 'yaml')?.content, 'a: 1\n', 'YAML 通过 AST 后可格式化');
   assert.equal(formatConfigContent('plain', 'text'), null);
   assert.equal(formatConfigContent('plain', ''), null);
 });
@@ -60,6 +61,6 @@ test('isFormatSupported：与 formatConfigContent 的支持矩阵同源', () => 
   assert.equal(isFormatSupported('properties'), true);
   assert.equal(isFormatSupported('json'), true);
   assert.equal(isFormatSupported('JSON'), true);
-  assert.equal(isFormatSupported('yaml'), false);
+  assert.equal(isFormatSupported('yaml'), true);
   assert.equal(isFormatSupported(''), false);
 });

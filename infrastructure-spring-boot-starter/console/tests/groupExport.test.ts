@@ -14,7 +14,6 @@ import {
   initMatrixRowCells,
   matrixRowVerdict,
   runConcurrencyPool,
-  serializeDownloads,
 } from '../src/features/config-center/groupExport.ts';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -65,22 +64,6 @@ test('并发池：空清单零开销完成', async () => {
   let called = 0;
   await runConcurrencyPool([], async () => { called += 1; });
   assert.equal(called, 0);
-});
-
-/* ── serializeDownloads ───────────────────────────────────────────── */
-
-test('串行下载：按清单顺序逐个触发、返回触发数；空清单零触发不等待', async () => {
-  const order: string[] = [];
-  const count = await serializeDownloads(['a', 'b', 'c'], (item) => { order.push(item); }, 5);
-  assert.equal(count, 3);
-  assert.deepEqual(order, ['a', 'b', 'c']);
-  assert.equal(await serializeDownloads([], () => { /* 空清单 */ }, 5), 0);
-});
-
-test('串行下载：间隔 >0 时相邻触发之间确有等待（浏览器合并下载的防线）', async () => {
-  const stamps: number[] = [];
-  await serializeDownloads(['x', 'y'], () => { stamps.push(Date.now()); }, 25);
-  assert.ok(stamps.length === 2 && stamps[1] - stamps[0] >= 20, '两次触发间没有间隔');
 });
 
 /* ── buildGroupExportPlan ─────────────────────────────────────────── */

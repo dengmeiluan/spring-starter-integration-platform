@@ -1667,8 +1667,8 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
     const apiError = stripComments(readFileSync(join(here, '..', 'src', 'features', 'apiError.ts'), 'utf8'));
     assert.match(apiError, /httpStatus === 403/, '403 判定必须基于 httpStatus');
     assert.match(apiError, /access is denied/i, '必须兼容宿主把 AccessDenied 包成 HTTP 200 + code 500 的情形（quotehub 实测）');
-    const uses = page.match(/setNamespacesDenied\(isPermissionDenied\(error\)\)/g) || [];
-    const entryUses = page.match(/setEntriesDenied\(isPermissionDenied\(error\)\)/g) || [];
+    const uses = page.match(/(?:setNamespacesDenied\(isPermissionDenied\(error\)\)|namespacesDenied\s*=\s*namespacesFailed\s*&&\s*isPermissionDenied\(catalog\.namespacesQuery\.error\))/g) || [];
+    const entryUses = page.match(/(?:setEntriesDenied\(isPermissionDenied\(error\)\)|entriesDenied\s*=\s*entriesFailed\s*&&\s*isPermissionDenied\(catalog\.entriesQuery\.error\))/g) || [];
     assert.equal(uses.length, 1, '命名空间加载器必须把 403 落到独立状态');
     assert.equal(entryUses.length, 1, '配置文件加载器必须把 403 落到独立状态');
   });
@@ -1703,9 +1703,9 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
     assert.match(page, /import \{ isFeatureDisabled, isPermissionDenied \} from '\.\.\/features\/apiError'/, '未消费共享 404 判定');
     const apiError = stripComments(readFileSync(join(here, '..', 'src', 'features', 'apiError.ts'), 'utf8'));
     assert.match(apiError, /httpStatus === 404/, '404 判定必须基于 httpStatus');
-    assert.equal((page.match(/setNamespacesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,
+    assert.equal((page.match(/(?:setNamespacesDisabled\(isFeatureDisabled\(error\)\)|namespacesDisabled\s*=\s*namespacesFailed\s*&&\s*isFeatureDisabled\(catalog\.namespacesQuery\.error\))/g) || []).length, 1,
       '命名空间加载器必须把 404 落到独立状态');
-    assert.equal((page.match(/setEntriesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,
+    assert.equal((page.match(/(?:setEntriesDisabled\(isFeatureDisabled\(error\)\)|entriesDisabled\s*=\s*entriesFailed\s*&&\s*isFeatureDisabled\(catalog\.entriesQuery\.error\))/g) || []).length, 1,
       '配置文件加载器必须把 404 落到独立状态');
     assert.match(page, /服务配置中心未启用/, '缺少「未启用」文案');
     assert.match(page, /infrastructure\.config-center\.enabled=true/,

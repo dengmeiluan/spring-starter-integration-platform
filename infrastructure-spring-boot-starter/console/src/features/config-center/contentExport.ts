@@ -7,7 +7,15 @@
  * 最隐蔽的事故，所以钉单测。
  */
 import { normalizeConfigFormat } from './configFormat.ts';
+import Papa from 'papaparse';
 
+/** RFC 4180 输出与 Excel 公式保护由同一序列化器处理。 */
+export function configRowsToCsv(head: readonly string[], rows: readonly (readonly unknown[])[]): string {
+  return Papa.unparse([Array.from(head), ...rows.map((row) => Array.from(row))], {
+    newline: '\r\n',
+    escapeFormulae: /^[=+\-@\t\r]/,
+  });
+}
 
 /**
  * 按 format 定下载扩展名：properties→.properties、yaml/yml→.yaml、json→.json、

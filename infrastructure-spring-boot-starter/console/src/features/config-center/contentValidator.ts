@@ -1,22 +1,7 @@
-/**
- * 配置原文的行级体检（2026-11-21 W-CFG，标杆法则 ConfigValidator 移植）。
- *
- * <h3>定位：体检，不是门禁</h3>
- * 抽屉是查看器不是编辑器——校验只读不阻断：结论呈现在行号槽标色 + 问题面板，
- * 不弹窗、不挡任何动作。回答的问题是「这份配置有什么坑」，不是「能不能保存」。
- *
- * <h3>为什么是独立纯函数文件</h3>
- * 抽屉组件 import 了 antd 组件树，函数放组件内无法被 node:test 直测
- * （contentExport.ts / history.ts 同款裁决）。这里的每条判据都对应一类
- * 生产实况事故（重复键静默覆盖、yaml tab 缩进、JSON 尾逗号），值得钉单测。
- *
- * <h3>格式判定与复用</h3>
- * format 归一口径与 contentExport.contentDownloadExtension 一致（大小写/空白归一，
- * yaml 与 yml 同等）；行级「这行是不是键值行」复用 configLineTokenize.classifyConfigLine
- * （该分类器已处理「url 里的冒号不是分隔符」这类边界，不重复造）。
- * text / 未知格式不硬猜，返回空（没有语法就没有体检项）。
- */
-import { normalizeConfigFormat } from './configFormat.ts';
+/** 配置体检的统一来源，阅读器展示问题，写路径用 error 级结论阻断发布。 */
+import { createScanner, parseTree, printParseErrorCode, type ParseError } from 'jsonc-parser';
+import { isScalar, LineCounter, parseAllDocuments } from 'yaml';
+import { findJsonDuplicateKeys, normalizeConfigFormat, propertiesContinues } from './configFormat.ts';
 import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 
 import { classifyConfigLine } from './configLineTokenize.ts';
@@ -68,10 +53,14 @@ function validateProperties(raw: string): ContentIssue[] {
   const issues: ContentIssue[] = [];
   const lines = contentLinesOf(raw);
   const seenKeys = new Map<string, number>();
-  // 续行符：上一行以单个 \ 结尾时，本行是上一行值的延续——不按「缺 =」报
   let continuesPrevious = false;
   lines.forEach((line, index) => {
     const lineNo = index + 1;
+    const endsWithContinuation = propertiesContinues(line);
+    if (continuesPrevious) {
+      continuesPrevious = endsWithContinuation;
+      return;
+    }
     if (line.trim() === '') {
       continuesPrevious = false;
       return;
@@ -81,7 +70,6 @@ function validateProperties(raw: string): ContentIssue[] {
       continuesPrevious = false;
       return;
     }
-    const endsWithContinuation = /[^\\]\\$/.test(line.trimEnd());
     if (!continuesPrevious && /[ \t]+$/.test(line) && !endsWithContinuation) {
       issues.push({
         level: 'info',
@@ -138,131 +126,128 @@ function validateProperties(raw: string): ContentIssue[] {
 function validateYaml(raw: string): ContentIssue[] {
   const issues: ContentIssue[] = [];
   const lines = contentLinesOf(raw);
-  // 重复键按层级判（完整层级解析是 yaml 解析器的事，行级体检只抓最常见的事故形态：
-  // 同一段落里把同一个键写了两遍）。levels 是「已见键」的层级化栈，每层持有该缩进级
-  // 的 seen 表——键指纹由「父路径（栈内层级序列）+ 键名」隐式构成：任何行（含 - 列表项
-  // 这类 plain 行）indent 变浅就弹掉更深的层，回到同级再深入会得到全新空层，兄弟子树
-  // 的记录互不可见；同一层内连续出现同名键才是真重复（2026-11-21 W-FIX-B 修正：
-  // 原先只看「缩进长度 + 键名」，redis/mysql 各有 host 这类兄弟子树同名键被误报）。
-  const levels: Array<{ indent: number; seen: Map<string, number> }> = [];
+  const tabIndentLines = new Set<number>();
   lines.forEach((line, index) => {
-    const lineNo = index + 1;
-    if (line.trim() === '' || line.trimStart().startsWith('#')) {
-      return;
-    }
-    const indent = /^[ \t]*/.exec(line)?.[0] ?? '';
-    if (indent.includes('\t')) {
-      issues.push(
-        indent.includes(' ')
-          ? {
-            level: 'error',
-            line: lineNo,
-            message: '缩进混用了 tab 和空格',
-            hint: '统一成空格——tab 与空格混排时，不同解析器量出的层级不一样',
-          }
-          : {
-            level: 'error',
-            line: lineNo,
-            message: '缩进用了 tab',
-            hint: 'yaml 不允许 tab 缩进，改成空格（一般 2 个一级）',
-          },
-      );
-    }
-    // 弹栈对所有非空非注释行生效（不只键值行）：- 列表项换条目时 indent 回到列表级，
-    // 上一条目下挂的键层随之作废——不同数组项里的同名键不是重复。
-    while (levels.length > 0 && levels[levels.length - 1].indent > indent.length) {
-      levels.pop();
-    }
-    const token = classifyConfigLine(line);
-    if (token.kind === 'kv' && token.separator === ':') {
-      const key = (token.key ?? '').trim();
-      let level = levels[levels.length - 1];
-      if (!level || level.indent < indent.length) {
-        level = { indent: indent.length, seen: new Map() };
-        levels.push(level);
-      }
-      const firstLine = level.seen.get(key);
-      if (firstLine !== undefined) {
-        issues.push({
-          level: 'warn',
-          line: lineNo,
-          message: `同级键 ${key} 与第 ${firstLine} 行重复`,
-          hint: '多数 yaml 加载器对重复键直接报错，少数静默用后面的覆盖前面的——两种都不该靠运气',
-        });
-      } else {
-        level.seen.set(key, lineNo);
-      }
-    }
+    const indentation = /^[ \t]*/.exec(line)?.[0] ?? '';
+    if (!indentation.includes('\t')) return;
+    const mixed = indentation.includes(' ');
+    tabIndentLines.add(index + 1);
+    issues.push({
+      level: 'error',
+      line: index + 1,
+      message: mixed ? '缩进混用了 tab 和空格' : '缩进用了 tab',
+      hint: mixed
+        ? '统一成空格——tab 与空格混排时，不同解析器量出的层级不一样'
+        : 'yaml 不允许 tab 缩进，改成空格（一般 2 个一级）',
+    });
   });
+  const lineCounter = new LineCounter();
+  const documents = parseAllDocuments(raw, {
+    version: '1.2', uniqueKeys: true, lineCounter, prettyErrors: false, merge: true,
+  });
+  for (const document of documents) {
+    const seenErrors = new Set<string>();
+    const parserErrors = [...document.errors, ...document.warnings];
+    for (const error of parserErrors) {
+      const line = lineCounter.linePos(error.pos[0]).line;
+      if ([line - 1, line, line + 1].some((tabLine) => tabIndentLines.has(tabLine))) continue;
+      const duplicate = error.code === 'DUPLICATE_KEY';
+      const dedupe = `${line}:${error.code}`;
+      if (seenErrors.has(dedupe)) continue;
+      seenErrors.add(dedupe);
+      const duplicateDetails = duplicate ? yamlDuplicateDetails(raw, error.pos[0]) : null;
+      issues.push({
+        level: error.name === 'YAMLWarning' ? 'warn' : 'error',
+        line,
+        message: duplicateDetails
+          ? `同级键 ${duplicateDetails.key} 与第 ${duplicateDetails.firstLine} 行重复`
+          : `YAML ${duplicate ? '重复键' : '解析失败'}（${error.code}）：${error.message}`,
+        hint: duplicate
+          ? '删除同一映射中的重复键，或为它们使用不同键名'
+          : '按标记位置修正引号、括号、冒号后的空格或缩进，缩进统一使用空格',
+      });
+    }
+    // a:b 是 YAML 1.2 的合法纯量。Spring 配置文档需要键值内容，在这里明确拦截根纯量。
+    if (document.errors.length === 0 && isScalar(document.contents) && document.contents.value !== null) {
+      issues.push({
+        level: 'error',
+        line: lineCounter.linePos(document.contents.range?.[0] ?? 0).line,
+        message: 'Spring Boot YAML 配置文档需要键值映射，当前文档被解析为单个值',
+        hint: '键值写作 key: value，冒号后增加空格；多环境文档使用独立的 --- 分隔行',
+      });
+    }
+  }
   return sorted(issues);
 }
 
 /* ── json ───────────────────────────────────────────────────────────── */
 
-/** 把一行里的 JSON 字符串字面量替换为空串——尾逗号检测在「字符串外」做，避免值里带 `,}` 被误报。 */
-function stripJsonStrings(line: string): string {
-  return line.replace(/"(?:[^"\\]|\\.)*"/g, '""');
-}
-
 function validateJson(raw: string): ContentIssue[] {
   const issues: ContentIssue[] = [];
-  const lines = contentLinesOf(raw);
-  lines.forEach((line, index) => {
-    if (line.trim() === '') {
-      return;
-    }
-    const outside = stripJsonStrings(line);
-    if (/,\s*[}\]]/.test(outside)) {
-      issues.push({
-        level: 'info',
-        line: index + 1,
-        message: '这一行有尾逗号',
-        hint: '严格 JSON 不允许最后一项后面带逗号，删掉即可',
-      });
-      return;
-    }
-    // 跨行尾逗号：本行（字符串外）以 , 收尾，下一个非空行是 } 或 ]
-    if (/,\s*$/.test(outside.trimEnd())) {
-      const next = lines.slice(index + 1).find((candidate) => candidate.trim() !== '');
-      if (next && /^[}\]]/.test(next.trim())) {
-        issues.push({
-          level: 'info',
-          line: index + 1,
-          message: '这一行有尾逗号',
-          hint: '严格 JSON 不允许最后一项后面带逗号，删掉即可',
-        });
-      }
-    }
-  });
-  try {
-    JSON.parse(raw);
-  } catch (err) {
+  const errors: ParseError[] = [];
+  const root = parseTree(raw, errors, { disallowComments: true, allowTrailingComma: false });
+  const lineCounter = new LineCounter();
+  lineCounter.addNewLine(0);
+  for (const match of raw.matchAll(/\n/g)) {
+    lineCounter.addNewLine(match.index + 1);
+  }
+  const seenParserOffsets = new Set<number>();
+  for (const error of errors) {
+    if (seenParserOffsets.has(error.offset)) continue;
+    seenParserOffsets.add(error.offset);
     issues.push({
       level: 'error',
-      line: jsonErrorLine(err, raw),
-      message: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`,
-      hint: '常见原因：尾逗号、键没加双引号、单引号、写了注释。若上面提示了尾逗号，先删它再看',
+      line: lineCounter.linePos(error.offset).line,
+      message: `JSON 解析失败（${printParseErrorCode(error.error)}，position ${error.offset}）`,
+      hint: '使用双引号包裹键和字符串，补齐分隔符与括号，删除注释和尾逗号',
     });
+  }
+  for (const duplicate of findJsonDuplicateKeys(root)) {
+    issues.push({
+      level: 'error',
+      line: lineCounter.linePos(duplicate.offset).line,
+      message: `JSON 键 ${duplicate.key} 与第 ${lineCounter.linePos(duplicate.firstOffset).line} 行重复`,
+      hint: '每个 JSON 对象内的键名保持唯一，删除重复定义或修改键名',
+    });
+  }
+  const scanner = createScanner(raw, true);
+  let previous = -1;
+  let commaLine = 1;
+  for (let token = scanner.scan(); token !== 17; token = scanner.scan()) {
+    if (previous === 5 && (token === 2 || token === 4)) {
+      issues.push({ level: 'info', line: commaLine, message: '这一行有尾逗号', hint: '删除最后一项后面的逗号' });
+    }
+    if (token === 5) commaLine = scanner.getTokenStartLine() + 1;
+    previous = token;
   }
   return sorted(issues);
 }
 
-/**
- * 从 JSON.parse 的报错里抠行号：新版 V8 带 `(line L column C)`，旧版只有
- * `at position N`（数换行符换算），都没有就落第 1 行——行号错了顶多跳到附近，
- * 原因消息始终完整保留。
- */
-function jsonErrorLine(err: unknown, raw: string): number {
-  const message = err instanceof Error ? err.message : String(err);
-  const lineCol = /\(line (\d+) column/i.exec(message);
-  if (lineCol) {
-    return Math.max(1, Number(lineCol[1]));
+function yamlDuplicateDetails(raw: string, offset: number): { key: string; firstLine: number } | null {
+  const lines = contentLinesOf(raw);
+  let remaining = offset;
+  let secondLine = 1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const length = lines[index].length + 1;
+    if (remaining < length) { secondLine = index + 1; break; }
+    remaining -= length;
   }
-  const position = /position (\d+)/i.exec(message);
-  if (position) {
-    return Math.max(1, raw.slice(0, Number(position[1])).split('\n').length);
+  const current = lines[secondLine - 1] ?? '';
+  const match = /^(\s*)([^:#][^:]*):(?:\s|$)/.exec(current);
+  if (!match) return null;
+  const indent = match[1].length;
+  const key = match[2].trim();
+  let firstLine = 0;
+  for (let index = secondLine - 2; index >= 0; index -= 1) {
+    if (/^\s*---\s*$/.test(lines[index])) break;
+    const candidate = new RegExp(`^\\s{${indent}}${escapeRegExp(key)}:(?:\\s|$)`).test(lines[index]);
+    if (candidate) { firstLine = index + 1; break; }
   }
-  return 1;
+  return firstLine > 0 ? { key, firstLine } : null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /* ── 校验开关偏好（与 railCollapsed 同款 '1'/'0' 载荷） ─────────────── */

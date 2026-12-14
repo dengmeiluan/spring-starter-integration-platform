@@ -49,8 +49,8 @@ test('契约②：409 判定双通道（httpStatus 为主、domainCode 兜底）
 
 test('契约③：面板 409 降级文案存在且按钮不藏（能力探测透明）', () => {
   assert.ok(panel.includes('该数据面不支持历史查询'), '409 降级必须给出这条诚实文案（任务钉的口径）');
-  assert.match(panel, /isHistoryNotAvailable\(error\)/, '面板 catch 必须走 isHistoryNotAvailable 分流——裸 409 字符串匹配会把网络故障也当降级');
-  assert.match(panel, /result\.available !== false|!result\.available/, '200 体的 available=false 防御位必须接线');
+  assert.match(panel, /isHistoryNotAvailable\(historyQuery\.error\)/, '查询错误必须走 isHistoryNotAvailable 分流——裸 409 字符串匹配会把网络故障也当降级');
+  assert.match(panel, /historyQuery\.data\?\.available === false/, '200 体的 available=false 防御位必须接线');
 });
 
 test('契约④：面板正常渲染态——时间/短 md5/统一服务端真分页/失败重试四件套', () => {
@@ -58,7 +58,8 @@ test('契约④：面板正常渲染态——时间/短 md5/统一服务端真�
   assert.match(panel, /formatHistoryTimestamp\(row\.entry\.lastModifiedAt\)/, '条目时间必须走纯函数归一（epoch/字符串双形态）');
   assert.match(panel, /shortMd5\(row\.entry\.md5\)/, '条目必须展示短 md5');
   assert.match(panel, /manual: true,[\s\S]{0,200}?pageSizeOptions: \[10, 20, 50\],[\s\S]{0,80}?showSizeChanger: true,[\s\S]{0,80}?visibility: 'always',/, '历史表必须接入统一服务端 ConsoleTable 分页');
-  assert.match(panel, /pageNum: Math\.max\(0, targetPage - 1\)/, '后端 /history 接口为 0-based pageNum，必须将 1-based UI 页码减一透传');
+  assert.match(panel, /const historyPageNum = Math\.max\(0, page - 1\);/, '后端 /history 接口为 0-based pageNum，必须将 1-based UI 页码减一');
+  assert.match(panel, /pageNum: historyPageNum/, '服务端分页 query 必须使用计算出的 0-based pageNum');
   assert.doesNotMatch(panel, /<ShowMoreRow\b/, '数据表分页已统一到 ConsoleTable，不应残留 ShowMoreRow');
   // 2026-12-02：失败态收敛到 LoadFailureAlert（title 走 antd 6 新属性，重试按钮由组件统一提供）
   assert.match(panel, /<LoadFailureAlert[\s\S]{0,120}?title="历史列表未加载"/, '非 409 失败必须有独立失败态文案');
@@ -143,7 +144,7 @@ test('契约⑨-接线：页面直调 rollbackConfig 单端点，三跳路径（
   assert.match(slice, /isProductionRollbackForbidden\(error\)/, '页面必须消费生产拒判别');
   assert.match(slice, /isHistoryNotAvailable\(error\)/, '页面必须消费历史不可用判别（与历史面板同语义）');
   // 查看路径留存 ETag（读路径此前解包丢弃——回滚乐观锁的数据源）
-  assert.match(page, /setContentEtag\(result\.etag \?\? null\);/, 'openConfig 必须留存当前内容 ETag');
+  assert.match(page, /(?:setContentEtag\(result\.etag \?\? null\)|contentEtag\s*=\s*contentQuery\.isFetching \? null : contentQuery\.data\?\.etag \?\? null)/, 'openConfig 必须留存当前内容 ETag');
 });
 
 test('契约⑨-接线：抽屉回滚不再拉 history-content（原文不经手浏览器），loading 覆盖全程', () => {

@@ -44,10 +44,12 @@ import { isPublicNamespaceShape } from './configPublishFlow';
 import { runConcurrencyPool, GROUP_EXPORT_POOL_CONCURRENCY } from './groupExport';
 import {
   IMPORT_MAX_FILES,
+  IMPORT_MAX_ARCHIVE_BYTES,
   filenameToDataId,
   importBlockReason,
   importFailureText,
   importRowAction,
+  parseConfigImportZip,
   sniffImportFormat,
   type ImportFailureKind,
 } from './configImport';
@@ -147,7 +149,7 @@ export default function ConfigImportModal({
   }, [open, defaultNamespaceId, defaultGroup]);
 
   /*
-   * 文件选择：截前 IMPORT_MAX_FILES 份（超出如实提示），逐份读文本 → dataId 预填 +
+   * 文件选择：截前 IMPORT_MAX_FILES 份（超出如实提示），逐份读文本或 ZIP 归档 → dataId 预填 +
    * format 嗅探 + 行级禁发门（configImport.importBlockReason）。同 dataId 撞名后行
    * 禁发（两份文件发同一个 dataId，后发的会盖掉先发的——批量里必须显式拦）。
    */
@@ -160,30 +162,24 @@ export default function ConfigImportModal({
     const batch = picked.slice(0, IMPORT_MAX_FILES);
     const next: ImportRow[] = [];
     const seenDataIds = new Set<string>();
-    for (const file of batch) {
-      let content = '';
-      let blockReason: string | null = null;
-      try {
-        content = await file.text();
-      } catch {
-        blockReason = '文件读取失败（可能已被移动或无权限）';
-      }
-      const dataId = filenameToDataId(file.name);
-      const format = sniffImportFormat(file.name, content);
-      if (!blockReason && !dataId) {
+    const appendRow = (fileName: string, sizeBytes: number, content: string, dataId: string, format: string, masked = false, readError: string | null = null) => {
+      let blockReason: string | null = readError ?? (masked
+        ? '脱敏导出件（manifest 标记 masked），禁止回灌发布——掩码不是真实配置'
+        : null);
+      if (!dataId) {
         blockReason = '文件名解析不出 dataId';
       }
       if (!blockReason) {
-        blockReason = importBlockReason({ content, format, sizeBytes: file.size });
+        blockReason = importBlockReason({ content, format, sizeBytes });
       }
       if (!blockReason && seenDataIds.has(dataId)) {
         blockReason = '与其它文件预填出相同 dataId——逐份改开后再导入';
       }
       seenDataIds.add(dataId);
       next.push({
-        key: `${file.name}:${file.size}:${next.length}`,
-        fileName: file.name,
-        sizeBytes: file.size,
+        key: `${fileName}:${sizeBytes}:${next.length}`,
+        fileName,
+        sizeBytes,
         content,
         dataId,
         format,
@@ -194,6 +190,31 @@ export default function ConfigImportModal({
         status: 'waiting',
         failure: null,
       });
+    };
+    for (const file of batch) {
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        if (file.size > IMPORT_MAX_ARCHIVE_BYTES) {
+          notify(`ZIP 压缩包超过 ${Math.round(IMPORT_MAX_ARCHIVE_BYTES / 1024)}K 上限`, { tone: 'error' });
+          continue;
+        }
+        try {
+          const archiveRows = parseConfigImportZip(new Uint8Array(await file.arrayBuffer()));
+          archiveRows.forEach((row) => appendRow(row.fileName, row.sizeBytes, row.content, row.dataId, row.format, row.masked));
+        } catch (error) {
+          notify(error instanceof Error ? error.message : 'ZIP 压缩包导入失败', { tone: 'error' });
+        }
+        continue;
+      }
+      let content = '';
+      let blockReason: string | null = null;
+      try {
+        content = await file.text();
+      } catch {
+        blockReason = '文件读取失败（可能已被移动或无权限）';
+      }
+      const dataId = filenameToDataId(file.name);
+      const format = sniffImportFormat(file.name, content);
+      appendRow(file.name, file.size, content, dataId, format, false, blockReason);
     }
     setRows(next);
     setProgress(null);
@@ -433,11 +454,18 @@ export default function ConfigImportModal({
             disabled={running}
           />
         </Space>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <label
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            void handleFiles(event.dataTransfer.files);
+          }}
+        >
           <input
             type="file"
             multiple
-            accept=".properties,.yaml,.yml,.json,.txt"
+            accept=".properties,.yaml,.yml,.json,.txt,.zip"
             style={{ maxWidth: 320 }}
             aria-label="选择要导入的配置文件（可多选）"
             disabled={running}

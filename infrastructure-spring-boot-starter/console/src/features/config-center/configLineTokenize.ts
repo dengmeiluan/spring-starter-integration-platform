@@ -141,7 +141,7 @@ export function jsonLineTokens(json: string): JsonLineToken[] {
       i = j;
       continue;
     }
-    if (/[0-9-]/.test(ch) && /[0-9]/.test(json[i + 1] ?? '')) {
+    if (/[0-9]/.test(ch) || (ch === '-' && /[0-9]/.test(json[i + 1] ?? ''))) {
       flush();
       let j = i + 1;
       while (j < json.length && /[0-9.eE+-]/.test(json[j])) {

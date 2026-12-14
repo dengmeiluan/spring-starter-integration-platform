@@ -8,21 +8,18 @@ import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/Co
 import { ConfirmButton } from '../../components/confirmAction';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
 import { notify } from '../../components/notice';
-import { downloadText } from '../table-align/tableExport';
+import { saveBlob } from '../table-align/tableExport';
 import { SoftBreakText } from '../../components/SoftBreakText';
 import { shortMd5 } from './history';
 import { buildGroupDiffPlan, GROUP_DIFF_MAX_FILES } from './groupDiff';
 import {
   buildGroupExportPlan,
+  createGroupExportZip,
   countMatrixRowVerdicts,
-  groupExportFileBody,
-  groupExportMime,
   initMatrixRowCells,
   matrixRowVerdict,
   normalizeMatrixMd5,
   runConcurrencyPool,
-  serializeDownloads,
-  GROUP_EXPORT_DOWNLOAD_INTERVAL_MS,
   GROUP_EXPORT_POOL_CONCURRENCY,
   type MatrixCell,
   type MatrixRowVerdict,
@@ -44,10 +41,9 @@ import {
  * 如实标）；探测请求 = 文件 × 环境 走 runConcurrencyPool（≤3 并发，GroupDiffDrawer
  * 内嵌 worker 同款纪律）；可取消（epoch 作废在途回包）。
  *
- * <h3>整组导出接入点（降级方案：仓内无 zip 库）</h3>
- * package.json 无 jszip/fflate——不引新依赖，逐文件串行下载（downloadText 的
- * Blob+a[download] 判例），间隔 300ms；masked 内容由文件头注释如实标注
- * （groupExportFileBody，纯函数有单测）。导出前 Popconfirm 预览清单（份数+大小估计）。
+ * <h3>整组导出接入点</h3>
+ * 组内原文并发拉取后交给 fflate 压缩为一个标准 ZIP，避免浏览器拦截多文件下载。
+ * masked 内容由文件头注释如实标注（groupExportFileBody，纯函数有单测）。
  *
  * <h3>宽度记忆（零新键裁决）</h3>
  * 复用 infra.config.diffDrawer.width.v1（默认宽同为 1080，矩阵=跨环境比较视图——
@@ -232,7 +228,7 @@ export default function GroupEnvMatrixDrawer({
   const exportPlan = useMemo(() => buildGroupExportPlan(entries), [entries]);
 
   /**
-   * 整组导出（降级方案执行段）：3 并发拉原文 → 串行 300ms 逐个触发下载。
+   * 整组导出：3 并发拉原文 → fflate 压缩为一次 ZIP 下载。
    * 失败文件跳过并计数（不连坐）；masked 内容文件头注释标注（纯函数）。
    */
   const runExport = useCallback(async () => {
@@ -260,30 +256,41 @@ export default function GroupEnvMatrixDrawer({
         failedDataIds.push(item.dataId);
       }
     // shouldStop 与探测段同款（波9 兵蚁 P3-4）：导出进行中重新探测/换组，在途拉取作废，
-    // 不把旧组文件下进新一轮（取消纪律对称；下载段是 300ms 串行队列，天然短促不中断）。
+    // 不把旧组文件下进新一轮（取消纪律对称）。
     }, { concurrency: GROUP_EXPORT_POOL_CONCURRENCY, shouldStop: () => epochRef.current !== exportEpoch });
     const okItems = exportPlan.items.filter((item) => bodies.has(item.dataId));
-    await serializeDownloads(okItems, (item) => {
+    const archiveFiles = okItems.flatMap((item) => {
       const body = bodies.get(item.dataId);
-      if (!body) {
-        return;
+      return body ? [{
+        namespaceId: baseNamespaceId,
+        group,
+        dataId: item.dataId,
+        format: body.format,
+        content: body.content,
+        masked: body.masked,
+      }] : [];
+    });
+    let archiveFailed = false;
+    try {
+      if (archiveFiles.length > 0 && epochRef.current === exportEpoch) {
+        const archive = createGroupExportZip(archiveFiles);
+        const safeGroup = group.replace(/[\\/:*?"<>|]/g, '_') || 'public';
+        saveBlob(
+          `config-${baseNamespaceId}-${safeGroup}.zip`,
+          new Blob([archive], { type: 'application/zip' }),
+        );
       }
-      downloadText(
-        item.filename,
-        groupExportFileBody(body.content, {
-          masked: body.masked,
-          format: body.format,
-          namespaceId: baseNamespaceId,
-          group,
-          dataId: item.dataId,
-          exportedAt: new Date(),
-        }),
-        groupExportMime(body.format),
-      );
-    }, GROUP_EXPORT_DOWNLOAD_INTERVAL_MS);
+    } catch {
+      archiveFailed = true;
+    }
     setExporting(false);
+    if (archiveFailed) {
+      notify('ZIP 压缩包生成或下载失败，请重试', { tone: 'error' });
+      return;
+    }
     notify(`整组导出完成：${okItems.length}/${exportPlan.items.length} 份`
       + (failedDataIds.length ? `，${failedDataIds.length} 份读取失败已跳过` : '')
+      + (okItems.length ? '，已生成 1 个 ZIP 压缩包' : '')
       + (exportPlan.truncated ? `（该组共 ${exportPlan.totalFiles} 份，单轮上限 ${GROUP_DIFF_MAX_FILES}）` : ''));
   }, [group, baseNamespaceId, exportPlan]);
 
@@ -370,14 +377,14 @@ export default function GroupEnvMatrixDrawer({
             一致 {summary.consistent} · 偏离 {summary.diverged} · 仅基准 {summary.baseOnly}
             {summary.unknown ? ` · 未知 ${summary.unknown}` : ''}{summary.empty ? ` · 缺失 ${summary.empty}` : ''}
           </Typography.Text>
-          {/* 整组导出接入点：预览（份数+大小估计）确认后串行逐文件下载（无 zip 库降级方案） */}
+          {/* 整组导出接入点：预览（份数+大小估计）确认后一次 ZIP 下载 */}
           <ConfirmButton
             size="small"
             loading={exporting}
             disabled={!exportPlan.items.length}
-            title={`逐文件下载（串行间隔 300ms，并发 ${GROUP_EXPORT_POOL_CONCURRENCY} 拉取原文）；脱敏内容会在文件头注释标注 MASKED`}
+            title={`导出 ZIP（并发 ${GROUP_EXPORT_POOL_CONCURRENCY} 拉取原文）；脱敏内容会在文件头注释标注 MASKED`}
             confirmTitle={`导出整组（${exportPlan.items.length} 份）`}
-            confirmDescription={`浏览器将每 300ms 依次触发 ${exportPlan.items.length} 次下载`
+            confirmDescription={`将 ${exportPlan.items.length} 份配置打包为 1 个 ZIP 压缩包`
               + (exportPlan.estimatedBytes !== null
                 ? `，合计约 ${(exportPlan.estimatedBytes / 1024).toFixed(1)} KB`
                 : '（文件大小未知）')

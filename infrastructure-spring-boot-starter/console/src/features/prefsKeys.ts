@@ -40,7 +40,6 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-22 布局交互残余清零批：diff 左右列宽拖拽（ConfigDiffDrawer/ConfigEditDrawer
   // 同构视图共用一键）+ 两处固定 maxHeight 的展开出口（抽屉是反复进出的工作台，偏好
   // 跨会话成立；palette/克隆清单两处弹窗内展开是会话态 useState，不落盘、无键）。
-  { key: 'infra.config.diffSplit.v1', usedBy: 'ConfigDiffDrawer/ConfigEditDrawer(diffSplit)', purpose: 'diff 左右内容格分割比（20–80 百分比整数，双击复位 50）' },
   { key: 'infra.config.editDiffExpanded.v1', usedBy: 'ConfigEditDrawer', purpose: '编辑抽屉对比预览展开态（1/0，收起 320/展开 960）' },
   { key: 'infra.config.contentIssuesExpanded.v1', usedBy: 'ConfigContentDrawer', purpose: '原文抽屉校验问题面板展开态（1/0，收起 220/展开 70vh）' },
   { key: 'infra.config.railWidth.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏宽度记忆（160–520）' },

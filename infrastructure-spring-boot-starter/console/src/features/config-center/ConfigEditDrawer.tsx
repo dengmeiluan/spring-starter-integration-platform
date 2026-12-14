@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatClock } from '../../utils/datetime.ts';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
@@ -22,7 +22,6 @@ import {
   canPublish,
   contentChanged,
   createRemoteSnapshot,
-  diffDraftAgainstRemote,
   publishBlockNotice,
   resolveMaskedConfigBadge,
   resolvePublishStep,
@@ -33,14 +32,11 @@ import {
   type RemoteSnapshot,
 } from './configPublishFlow';
 import { formatConfigContent, isFormatSupported } from './configFormat';
-import { validateConfigContent, type ContentIssueLevel } from './contentValidator';
-import EditorHighlightOverlay from './EditorHighlightOverlay';
-import { EDITOR_LINE_HEIGHT, EDITOR_OVERLAY_MAX_LINES, editorSharedGeometry } from './editorOverlay';
-import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
+import { validateConfigContent, type ContentIssue, type ContentIssueLevel } from './contentValidator';
 import { SearchInput } from '../../components/SearchInput';
 import { notify } from '../../components/notice';
 import { consolePrefsStorage } from '../../store/consolePrefs.ts';
-import { SplitterHandle } from '../../components/SplitterHandle';
+import { diffDraftAgainstRemote as calculateDraftDiff } from './contentDiff';
 
 /**
  * 配置编辑抽屉（2026-11-21 K2F，写路径四步走：草稿 → diff 预览 → 校验门 → 受控发布）。
@@ -128,8 +124,6 @@ const EDIT_WRAP_PREF_KEY = 'infra.config.editWrap.v1';
  * 抽屉是反复进出的工作台（对照弹窗的会话态——Modal 即开即走，抽屉偏好跨会话成立）。
  */
 const EDIT_DIFF_EXPANDED_PREF_KEY = 'infra.config.editDiffExpanded.v1';
-const EDIT_DIFF_MAX_COLLAPSED = 320;
-const EDIT_DIFF_MAX_EXPANDED = 960;
 
 /*
  * 2026-11-22 固定 maxHeight 补「展开」出口（姊妹漏修）：校验门问题列表 maxHeight 180
@@ -142,6 +136,10 @@ const EDIT_DIFF_MAX_EXPANDED = 960;
 const EDIT_ISSUES_EXPANDED_PREF_KEY = 'infra.config.editIssuesExpanded.v1';
 const EDIT_ISSUES_MAX_COLLAPSED = 180;
 const EDIT_ISSUES_MAX_EXPANDED = '70vh';
+
+const CodeMirrorEditor = React.lazy(() => import('../../components/code/CodeMirrorEditor'));
+const CodeMirrorMergeView = React.lazy(() => import('../../components/code/CodeMirrorMergeView'));
+
 
 export default function ConfigEditDrawer({
   open,
@@ -184,8 +182,6 @@ export default function ConfigEditDrawer({
    */
   const [betaEnabled, setBetaEnabled] = useState(false);
   const [betaTags, setBetaTags] = useState<string[]>([]);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const gutterRef = useRef<HTMLPreElement | null>(null);
   /**
    * 单文件导入的隐藏 file input（2026-11-21 波10 W-F3）：accept 收配置五类后缀，
    * 读文本入编辑器当草稿——不直接发布，后续仍走既有校验器+diff+CAS 全链（后端零改动）。
@@ -204,7 +200,6 @@ export default function ConfigEditDrawer({
    * 底层分色旧文叠加的「ghost 重影」是红线。compositionend 后 overlay 以**同一帧的
    * 新草稿**重渲（React 同一次 commit 更新 draft 与 hidden），无中间态闪烁。
    */
-  const [composing, setComposing] = useState(false);
   /** 对比预览展开态（2026-11-22，见 EDIT_DIFF_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
   const [diffExpanded, setDiffExpanded] = useState(() => consolePrefsStorage.getItem(EDIT_DIFF_EXPANDED_PREF_KEY) === '1');
   const toggleDiffExpanded = useCallback(() => {
@@ -226,82 +221,6 @@ export default function ConfigEditDrawer({
    * （同一 config-center-diff-row 四段），手柄/键盘/双击行为与那边逐字同款；
    * 偏好共用一键（infra.config.diffSplit.v1，见 diffSplit.ts 头注释）。
    */
-  const [splitPct, setSplitPct] = useState(readDiffSplitPref);
-  const diffBoxRef = useRef<HTMLDivElement | null>(null);
-  const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    const box = diffBoxRef.current;
-    if (!box) {
-      return;
-    }
-    event.preventDefault();
-    const rect = box.getBoundingClientRect();
-    const contentWidth = rect.width - 88;
-    if (contentWidth <= 0) {
-      return;
-    }
-    let latest = splitPct;
-    let rafId: number | null = null;
-    let pendingX: number | null = null;
-    const applyVisual = (clientX: number) => {
-      latest = clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100);
-      box.style.setProperty('--cc-diff-left', `${latest}fr`);
-      box.style.setProperty('--cc-diff-right', `${100 - latest}fr`);
-      box.style.setProperty('--diff-split-pct', String(latest));
-    };
-    const onMove = (move: PointerEvent) => {
-      pendingX = move.clientX;
-      if (rafId !== null) {
-        return;
-      }
-      if (typeof requestAnimationFrame === 'function') {
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (pendingX !== null) {
-            const x = pendingX;
-            pendingX = null;
-            applyVisual(x);
-          }
-        });
-      } else {
-        const x = pendingX;
-        pendingX = null;
-        applyVisual(x);
-      }
-    };
-    const onUp = () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (pendingX !== null) {
-        applyVisual(pendingX);
-        pendingX = null;
-      }
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      // 松手才提交 React state 与落盘（拖拽中仅按 rAF 更新 CSS 变量，千行 diff 零重渲）
-      setSplitPct(latest);
-      persistDiffSplit(latest);
-    };
-    document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  };
-  const resetSplit = () => {
-    setSplitPct(DIFF_SPLIT_DEFAULT);
-    persistDiffSplit(DIFF_SPLIT_DEFAULT);
-  };
-  const nudgeSplit = (deltaPct: number) => {
-    setSplitPct((prev) => {
-      const next = clampDiffSplit(prev + deltaPct);
-      persistDiffSplit(next);
-      return next;
-    });
-  };
-  /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
 
   const createMode = target?.mode === 'create';
@@ -403,23 +322,11 @@ export default function ConfigEditDrawer({
   const errorCount = useMemo(() => issues.filter((issue) => issue.level === 'error').length, [issues]);
   const warnCount = useMemo(() => issues.filter((issue) => issue.level === 'warn').length, [issues]);
   /** 行号 → 最高问题级别（校验面板行号槽标色 + 编辑器行号槽标色同一张表）。 */
-  const lineTopIssue = useMemo(() => {
-    const rank: Record<ContentIssueLevel, number> = { error: 0, warn: 1, info: 2 };
-    const map = new Map<number, ContentIssueLevel>();
-    for (const issue of issues) {
-      const prev = map.get(issue.line);
-      if (!prev || rank[issue.level] < rank[prev]) {
-        map.set(issue.line, issue.level);
-      }
-    }
-    return map;
-  }, [issues]);
   const draftLines = useMemo(() => draft.split('\n'), [draft]);
   /** 超大配置降级：行数超限时 overlay 关闭分色只留问题行背景（编辑手感优先，容器 title 说明）。 */
-  const overlayDegraded = draftLines.length > EDITOR_OVERLAY_MAX_LINES;
   const changed = remote ? contentChanged(draft, remote.content) : false;
   const diffLines = useMemo(
-    () => (remote ? diffDraftAgainstRemote(remote.content, draft) : []),
+    () => (remote ? calculateDraftDiff(remote.content, draft) : []),
     [remote, draft],
   );
   const diffSummary = useMemo(() => summarizeDraftDiff(diffLines), [diffLines]);
@@ -471,44 +378,10 @@ export default function ConfigEditDrawer({
   /* ── 行跳转（校验面板点击 → textarea 定位选中该行） ── */
 
   const jumpToLine = useCallback((lineNo: number) => {
-    const textarea = textareaRef.current;
-    if (!textarea || lineNo < 1) {
-      return;
-    }
-    const lines = draft.split('\n');
-    if (lineNo > lines.length) {
-      return;
-    }
-    let offset = 0;
-    for (let i = 0; i < lineNo - 1; i += 1) {
-      offset += lines[i].length + 1;
-    }
-    textarea.focus();
-    textarea.setSelectionRange(offset, offset + (lines[lineNo - 1]?.length ?? 0));
-    // 滚到目标行落在视口上 1/3 处（行高钉死 EDITOR_LINE_HEIGHT，不读 computedStyle）
-    textarea.scrollTop = Math.max(0, (lineNo - 1) * EDITOR_LINE_HEIGHT - textarea.clientHeight / 3);
+    if (lineNo < 1 || lineNo > draftLines.length) return;
     setFocusLine(lineNo);
     window.setTimeout(() => setFocusLine(null), 1600);
-  }, [draft]);
-
-  /* ── Tab 键插两空格（不逃焦点）+ 草稿检索跳转 ── */
-
-  const handleEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Tab') {
-      return;
-    }
-    // Tab 在 textarea 的默认行为是「焦点逃出编辑区」——写配置时按 Tab 是想缩进。
-    // 拦下并插两个空格（配置缩进语言惯例 2 空格；不插 \t——校验器把 tab 缩进列为 warn）。
-    event.preventDefault();
-    const textarea = event.currentTarget;
-    const { selectionStart, selectionEnd } = textarea;
-    const next = `${draft.slice(0, selectionStart)}  ${draft.slice(selectionEnd)}`;
-    setDraft(next);
-    // 恢复光标到插入内容之后（异步等 setDraft 生效再设 selection）
-    window.requestAnimationFrame(() => {
-      textarea.setSelectionRange(selectionStart + 2, selectionStart + 2);
-    });
-  }, [draft]);
+  }, [draftLines.length]);
 
   const jumpHit = useCallback((step: number) => {
     if (!hitLines.length) {
@@ -874,98 +747,22 @@ export default function ConfigEditDrawer({
           ) : null}
 
           {diffOpen ? (
-            <>
-            <div
-              className="config-center-diff"
-              data-testid="cc-edit-diff"
-              style={{ marginBottom: 12, '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr`, '--diff-split-pct': String(splitPct) } as React.CSSProperties}
-              ref={diffBoxRef}
-            >
-              {/* 左右列宽拖拽手柄（2026-11-22）：与 ConfigDiffDrawer 同构同键，见上方 splitPct 注释 */}
-                            <SplitterHandle
-                className="cc-diff-split-handle"
-                label="拖拽调整对比左右列宽，双击恢复各半"
-                title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
-                value={splitPct}
-                min={DIFF_SPLIT_MIN}
-                max={DIFF_SPLIT_MAX}
-                style={{ left: 'calc(44px + (100% - 88px) * var(--diff-split-pct, 50) / 100 - 4px)' }}
-                testId="cc-diff-split-handle"
-                onPointerDown={startSplitResize}
-                onDoubleClick={resetSplit}
-                onKeyDown={(event) => {
-                  const step = event.shiftKey ? 16 : 4;
-                  if (event.key === 'ArrowLeft') {
-                    event.preventDefault();
-                    nudgeSplit(-step);
-                  } else if (event.key === 'ArrowRight') {
-                    event.preventDefault();
-                    nudgeSplit(step);
-                  } else if (event.key === 'Home') {
-                    event.preventDefault();
-                    resetSplit();
-                  }
-                }}
-              />
-              <div className="config-center-diff-head">
-                <span>{createMode ? '远端（空 · 新建）' : `远端快照 · ${target?.namespaceId}`}</span>
-                <span>草稿</span>
-              </div>
-              <div
-                className="config-center-diff-body"
-                style={{ maxHeight: diffExpanded ? EDIT_DIFF_MAX_EXPANDED : EDIT_DIFF_MAX_COLLAPSED }}
-                data-testid="cc-edit-diff-body"
-              >
-                {diffSummary.identical ? (
-                  <div className="config-center-diff-row is-equal">
-                    <span className="config-center-diff-num" />
-                    <span className="config-center-diff-cell">草稿与远端快照一致</span>
-                    <span className="config-center-diff-num" />
-                    <span className="config-center-diff-cell" />
-                  </div>
-                ) : diffLines.map((line, index) => (
-                  <div
-                    key={`${line.leftNumber}-${line.rightNumber}-${index}`}
-                    className={`config-center-diff-row is-${line.kind.toLowerCase()}`}
-                  >
-                    <span className="config-center-diff-num">{line.leftNumber || ''}</span>
-                    <span className="config-center-diff-cell">{line.left ?? ''}</span>
-                    <span className="config-center-diff-num">{line.rightNumber || ''}</span>
-                    <span className="config-center-diff-cell">{line.right ?? ''}</span>
-                  </div>
-                ))}
+            <div className="config-center-diff" data-testid="cc-edit-diff" style={{ marginBottom: 12 }}>
+              <div className="config-center-diff-head"><span>{createMode ? 'Remote (new configuration)' : `Remote snapshot ? ${target?.namespaceId}`}</span><span>Draft</span></div>
+              <div className="config-center-diff-body" data-testid="cc-edit-diff-body">
+                {diffSummary.identical ? <div className="config-center-diff-row is-equal"><span className="config-center-diff-cell">Draft matches the remote snapshot.</span></div> : (
+                  <Suspense fallback={<PanelSkeleton rows={5} />}><CodeMirrorMergeView original={remote?.content ?? ''} modified={draft} format={format} mode="split" collapseUnchanged height={diffExpanded ? 960 : 320} ariaLabel="Remote and draft differences" /></Suspense>
+                )}
               </div>
             </div>
-            {/*
-              展开/收起出口（2026-11-22；2026-11-22 波15 W-B3 形态归一）：与同抽屉校验门
-              cc-edit-issues-expand 统一为范式 A——差异摘要句 + 内联下划线小字钮（旧形态是
-              块级 100% 宽 + borderTop 的另一套展开钮语言，同抽屉两套并存已归一）。
-              出口在 maxHeight 内滚容器（diff-body）之外、常驻视野（McpAccessPage 同判例），
-              「展开对比/收起对比」专有名词保留。
-            */}
-            {!diffSummary.identical ? (
-              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                差异 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}
-                {' '}
-                <button
-                  type="button"
-                  data-testid="cc-edit-diff-expand"
-                  aria-expanded={diffExpanded}
-                  onClick={toggleDiffExpanded}
-                  title={diffExpanded ? '收起对比预览，回到首屏高度' : '展开对比预览（约三倍高，抽屉内滚动）'}
-                  style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
-                >
-                  {diffExpanded ? '收起对比 ‹' : '展开对比 ›'}
-                </button>
-              </Typography.Text>
-            ) : null}
-            </>
           ) : null}
+          {!diffSummary.identical ? <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+            +{diffSummary.added} ?{diffSummary.removed} ~{diffSummary.changed}{' '}
+            <button type="button" data-testid="cc-edit-diff-expand" aria-expanded={diffExpanded} onClick={toggleDiffExpanded} title={diffExpanded ? 'Collapse diff preview' : 'Expand diff preview'} style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}>
+              {diffExpanded ? 'Collapse' : 'Expand'}
+            </button>
+          </Typography.Text> : null}
 
-          {/*
-            草稿检索（2026-11-21 写侧闭环，复用 InlineSearch 组件——ConfigContentDrawer
-            同一形态语言）：命中行号可跳转（textarea 选中该行），命中计数「第 n/m 处」。
-          */}
           <SearchInput
             value={needle}
             onChange={(next) => {
@@ -1043,57 +840,12 @@ export default function ConfigEditDrawer({
             折行中行号无法与视觉行逐行对齐，错位比缺席更误导；校验面板的行号跳转仍
             可用，滚动定位按逻辑行估算，长行折叠处会有偏差——折行模式的已知取舍）。
           */}
-          <div
-            style={{ display: 'flex', border: '1px solid var(--qh-border-secondary)', borderRadius: 'var(--infra-radius-md)', background: 'var(--qh-bg-code)' }}
-            title={overlayDegraded
-              ? `配置超过 ${EDITOR_OVERLAY_MAX_LINES} 行，已关闭语法分色（校验问题行底色与全部发布闸门不受影响）`
-              : undefined}
-          >
-            {wrapDraft ? null : (
-              <pre
-                ref={gutterRef}
-                aria-hidden="true"
-                style={{ margin: 0, padding: '8px 6px 8px 0', width: 52, textAlign: 'right', overflow: 'hidden', flexShrink: 0, borderRight: '1px solid var(--qh-border-secondary)', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, color: 'var(--qh-text-tertiary)', userSelect: 'none', fontVariantNumeric: 'tabular-nums' }}
-              >
-                {draftLines.map((_, index) => renderGutterSlot(index + 1, lineTopIssue.get(index + 1), focusLine === index + 1))}
-              </pre>
-            )}
-            <div style={{ position: 'relative', flex: 1, minWidth: 0 }} data-testid="cc-edit-editor">
-              <EditorHighlightOverlay
-                draft={draft}
-                format={format}
-                lineIssues={lineTopIssue}
-                wrap={wrapDraft}
-                hidden={composing}
-                textareaRef={textareaRef}
-              />
-              <textarea
-                ref={textareaRef}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={handleEditorKeyDown}
-                onCompositionStart={() => setComposing(true)}
-                onCompositionEnd={() => setComposing(false)}
-                onScroll={(event) => {
-                  if (gutterRef.current) {
-                    gutterRef.current.scrollTop = event.currentTarget.scrollTop;
-                  }
-                }}
-                spellCheck={false}
-                wrap={wrapDraft ? 'soft' : 'off'}
-                aria-label={`${effectiveDataId || '新配置'} 草稿编辑区`}
-                className={`cc-edit-area${composing ? ' is-composing' : ''}`}
-                style={{ ...editorSharedGeometry(wrapDraft), position: 'relative', display: 'block', width: '100%', minHeight: 320, outline: 'none', resize: 'vertical', background: 'transparent', overflowX: wrapDraft ? 'hidden' : 'auto', caretColor: 'var(--qh-primary)' }}
-              />
-            </div>
+          <div data-testid="cc-edit-editor" style={{ minHeight: 320 }}>
+            <Suspense fallback={<PanelSkeleton rows={8} />}>
+              <CodeMirrorEditor value={draft} onChange={setDraft} format={format} readOnly={false} lineWrapping={wrapDraft} issues={issues as ContentIssue[]} searchQuery={needle} activeLine={focusLine ?? undefined} ariaLabel={`${effectiveDataId || 'New configuration'} draft editor`} height={420} />
+            </Suspense>
           </div>
 
-          {/*
-            灰度（beta）发布区（2026-11-22 betaIps 全链）：Checkbox 折叠——勾选后展开
-            IP tags 输入（逗号/回车成 tag，verdictBetaIps 实时裁决）。红线（public/
-            生产，判据 betaGateBlocked 与服务端守卫同源）与新建模式直接置灰勾选框
-            （title 说明原因，不许静默灰）；发布按钮文案/确认弹层按 betaActive 区分。
-          */}
           <div style={{ marginTop: 12 }} data-testid="cc-beta-publish-section">
             <Checkbox
               checked={betaEnabled}
@@ -1270,35 +1022,6 @@ function PublishRefHealthSummary({
   );
 }
 
-/*
- * 编辑器行号槽（独立实现，形态语言对齐查看器 renderLineNoSlot：问题行按最高级别
- * 标色——error 红 / warn 黄 / info 青点 / 干净行灰）。全内联（查看器同款裁决：
- * 不为本刀另开 CSS 改动，样式预算零增量）；focusLine 是「跳转到达」的短暂高亮。
- */
-function renderGutterSlot(
-  lineNumber: number,
-  level: ContentIssueLevel | undefined,
-  focused: boolean,
-): React.ReactNode {
-  const base: React.CSSProperties = {
-    display: 'block',
-    paddingRight: 6,
-    fontVariantNumeric: 'tabular-nums',
-    ...(focused ? { background: 'var(--qh-primary-bg)', color: 'var(--qh-primary)' } : null),
-  };
-  if (level === 'error') {
-    return <span style={{ ...base, color: 'var(--qh-error)', fontWeight: 600 }}>{lineNumber}</span>;
-  }
-  if (level === 'warn') {
-    return <span style={{ ...base, color: 'var(--infra-warning)', fontWeight: 600 }}>{lineNumber}</span>;
-  }
-  if (level === 'info') {
-    return <span style={base}>{lineNumber}</span>;
-  }
-  return <span style={base}>{lineNumber}</span>;
-}
-
-/** 校验面板行号槽的档色（与 gutter 同口径：error 红 / warn 黄 / info 中性）。 */
 function issueSlotColor(level: ContentIssueLevel): string {
   if (level === 'error') {
     return 'var(--qh-error)';

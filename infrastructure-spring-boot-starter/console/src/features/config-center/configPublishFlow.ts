@@ -21,6 +21,7 @@
  * 后端 ConfigDiffLine 的 SAME 在前端视图层无消费差异）。
  */
 import type { ContentIssue } from './contentValidator.ts';
+import { diffDraftAgainstRemote as calculateDraftDiff } from './contentDiff.ts';
 
 /* ── 步骤状态机 ─────────────────────────────────────────────────────── */
 
@@ -395,13 +396,7 @@ export interface DraftDiffLine {
 export const DIFF_LCS_LINE_LIMIT = 4000;
 
 export function diffDraftAgainstRemote(remote: string, draft: string): DraftDiffLine[] {
-  // CRLF 归一（contentValidator.contentLinesOf 同口径）：对比判定不受行尾符干扰
-  const left = remote.split('\n').map((line) => line.replace(/\r$/, ''));
-  const right = draft.split('\n').map((line) => line.replace(/\r$/, ''));
-  if (left.length > DIFF_LCS_LINE_LIMIT || right.length > DIFF_LCS_LINE_LIMIT) {
-    return naiveAlign(left, right);
-  }
-  return lcsAlign(left, right);
+  return calculateDraftDiff(remote, draft);
 }
 
 /** 草稿对比摘要：+N −N ~N 计数与「是否一处没动」（发布按钮的内容未变判据用 identical）。 */
@@ -424,106 +419,4 @@ export function summarizeDraftDiff(lines: readonly DraftDiffLine[]): {
     }
   }
   return { added, removed, changed, identical: added + removed + changed === 0 };
-}
-
-/**
- * LCS 对齐（经典 DP + 回溯）：先产出 equal/del/ins 操作序列，再把相邻 del 块与 ins 块
- * 按位配对成 CHANGED（与后端 /diff 的行形态一致：改一行 = 一行并排而不是一删一增）。
- */
-function lcsAlign(a: readonly string[], b: readonly string[]): DraftDiffLine[] {
-  const n = a.length;
-  const m = b.length;
-  const width = m + 1;
-  // dp[i*width+j] = a[i..] 与 b[j..] 的 LCS 长度；倒序填表。Int32Array 避免 1600 万个
-  // 普通数组的双精度槽位（V8 下普通 number 数组按双精度存储，内存翻倍且更慢）。
-  const dp = new Int32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i * width + j] = a[i] === b[j]
-        ? dp[(i + 1) * width + j + 1] + 1
-        : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1]);
-    }
-  }
-  type Op = { t: 'eq' | 'del' | 'ins'; i: number; j: number };
-  const ops: Op[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      ops.push({ t: 'eq', i, j });
-      i += 1;
-      j += 1;
-    } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
-      ops.push({ t: 'del', i, j: 0 });
-      i += 1;
-    } else {
-      ops.push({ t: 'ins', i: 0, j });
-      j += 1;
-    }
-  }
-  while (i < n) {
-    ops.push({ t: 'del', i, j: 0 });
-    i += 1;
-  }
-  while (j < m) {
-    ops.push({ t: 'ins', i: 0, j });
-    j += 1;
-  }
-  return assemble(ops, a, b);
-}
-
-/** 朴素对齐（超长配置降级）：同位行 EQUAL/CHANGED，长的尾巴整段 ADDED/REMOVED。 */
-function naiveAlign(a: readonly string[], b: readonly string[]): DraftDiffLine[] {
-  const out: DraftDiffLine[] = [];
-  const shared = Math.min(a.length, b.length);
-  for (let i = 0; i < shared; i += 1) {
-    if (a[i] === b[i]) {
-      out.push({ kind: 'EQUAL', leftNumber: i + 1, rightNumber: i + 1, left: a[i], right: b[i] });
-    } else {
-      out.push({ kind: 'CHANGED', leftNumber: i + 1, rightNumber: i + 1, left: a[i], right: b[i] });
-    }
-  }
-  for (let i = shared; i < a.length; i += 1) {
-    out.push({ kind: 'REMOVED', leftNumber: i + 1, rightNumber: 0, left: a[i], right: null });
-  }
-  for (let j = shared; j < b.length; j += 1) {
-    out.push({ kind: 'ADDED', leftNumber: 0, rightNumber: j + 1, left: null, right: b[j] });
-  }
-  return out;
-}
-
-/** 操作序列 → 并排行：相邻的 del/ins 连续块按 min(长度) 配对为 CHANGED，余量落 ADDED/REMOVED。 */
-function assemble(ops: ReadonlyArray<{ t: 'eq' | 'del' | 'ins'; i: number; j: number }>, a: readonly string[], b: readonly string[]): DraftDiffLine[] {
-  const out: DraftDiffLine[] = [];
-  let cursor = 0;
-  while (cursor < ops.length) {
-    const op = ops[cursor];
-    if (op.t === 'eq') {
-      out.push({ kind: 'EQUAL', leftNumber: op.i + 1, rightNumber: op.j + 1, left: a[op.i], right: b[op.j] });
-      cursor += 1;
-      continue;
-    }
-    // 收集连续的 del 块与紧随的 ins 块（LCS 回溯输出里 del 与 ins 只会以连续块交替出现）
-    const dels: number[] = [];
-    const ins: number[] = [];
-    while (cursor < ops.length && ops[cursor].t === 'del') {
-      dels.push(ops[cursor].i);
-      cursor += 1;
-    }
-    while (cursor < ops.length && ops[cursor].t === 'ins') {
-      ins.push(ops[cursor].j);
-      cursor += 1;
-    }
-    const pairs = Math.min(dels.length, ins.length);
-    for (let k = 0; k < pairs; k += 1) {
-      out.push({ kind: 'CHANGED', leftNumber: dels[k] + 1, rightNumber: ins[k] + 1, left: a[dels[k]], right: b[ins[k]] });
-    }
-    for (let k = pairs; k < dels.length; k += 1) {
-      out.push({ kind: 'REMOVED', leftNumber: dels[k] + 1, rightNumber: 0, left: a[dels[k]], right: null });
-    }
-    for (let k = pairs; k < ins.length; k += 1) {
-      out.push({ kind: 'ADDED', leftNumber: 0, rightNumber: ins[k] + 1, left: null, right: b[ins[k]] });
-    }
-  }
-  return out;
 }

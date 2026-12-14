@@ -138,7 +138,8 @@ test('编辑抽屉：CREATE 哨兵 + 草稿保护 + Tab 缩进三件接线', () 
   // 草稿保护（2026-12-07 统一走 confirmAction）：changed 且非发布中 → 关闭先过确认弹层（放弃/继续编辑）
   assert.match(editDrawerSrc, /if \(changed && !confirmOpen\) \{[\s\S]{0,160}?confirmAction\(\{[\s\S]{0,500}?okText: '放弃修改并关闭'/, '有未发布修改时关闭没有经 confirmAction 弹出放弃确认');
   assert.match(editDrawerSrc, /cancelText: '继续编辑'/, '草稿保护弹层缺「继续编辑」取消行动');
-  // Tab 键插两空格（不逃焦点）：textarea 的默认 Tab 行为是焦点跳出编辑区
-  assert.match(editDrawerSrc, /if \(event\.key !== 'Tab'\) \{\s*return;\s*\}\s*event\.preventDefault\(\);/, 'Tab 键没有被拦下');
-  assert.match(editDrawerSrc, /`\$\{draft\.slice\(0, selectionStart\)\}  \$\{draft\.slice\(selectionEnd\)\}`/, 'Tab 没有插两个空格');
+  // Tab 键缩进由 CodeMirror 6 (@codemirror/commands indentWithTab) 原生接管，不破坏撤销栈也不逃焦点
+  const cmEditorSrc = readFileSync(new URL('../src/components/code/CodeMirrorEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editDrawerSrc, /<CodeMirrorEditor/, '编辑抽屉必须接入 CodeMirrorEditor');
+  assert.match(cmEditorSrc, /indentWithTab/, 'CodeMirrorEditor 必须接入 indentWithTab 拦截 Tab 缩进');
 });

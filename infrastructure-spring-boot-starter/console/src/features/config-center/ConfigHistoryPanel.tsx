@@ -1,12 +1,13 @@
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import { LoadFailureAlert } from '../../components/LoadFailureAlert';
 import { Alert, Typography } from 'antd';
 import {
   isHistoryNotAvailable,
-  listConfigHistory,
   type ConfigHistoryEntry,
 } from '../../api/configCenter';
+import { configHistoryQueryOptions, useConfigCenterSessionScope } from './configCenterQueries';
 import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
 import { EmptyState } from '../../components/EmptyState';
 import { ConsoleTable } from '../../components/table/ConsoleTable';
@@ -82,16 +83,15 @@ export default function ConfigHistoryPanel({
    */
   onDiffPair?: (pair: ConfigHistoryDiffPair | null) => void;
 }): React.JSX.Element {
-  const [entries, setEntries] = React.useState<ConfigHistoryEntry[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [failed, setFailed] = React.useState(false);
-  const [unavailable, setUnavailable] = React.useState(false);
-  /** 1-based UI 页码（后端 /history 契约为 0-based，调用时转 page - 1）。 */
-  const [page, setPage] = React.useState(1);
-  const [pageSize, setPageSize] = React.useState(HISTORY_PAGE_SIZE);
-  const [totalPages, setTotalPages] = React.useState(1);
-  /** 防串台 epoch：快速翻页/换坐标作废慢回包。 */
-  const epochRef = React.useRef(0);
+  const coordinate = `${namespaceId}\u0000${group}\u0000${dataId}`;
+  const [pagination, setPagination] = React.useState({
+    coordinate,
+    page: 1,
+    pageSize: HISTORY_PAGE_SIZE,
+  });
+  /** UI 页码 1-based；只在相同配置坐标间保留翻页状态。 */
+  const page = pagination.coordinate === coordinate ? pagination.page : 1;
+  const pageSize = pagination.coordinate === coordinate ? pagination.pageSize : HISTORY_PAGE_SIZE;
   /** 跨页版本对比标签缓存（A 选在第 1 页、B 选在第 2 页时仍可展示 A 的时间戳）。 */
   const labelByNidRef = React.useRef<Map<string, string>>(new Map());
   /*
@@ -100,61 +100,33 @@ export default function ConfigHistoryPanel({
    */
   const [diffPickA, setDiffPickA] = React.useState<string | null>(null);
   const [diffPickB, setDiffPickB] = React.useState<string | null>(null);
-
-  const load = React.useCallback(async (targetPage: number, targetPageSize: number) => {
-    const epoch = epochRef.current + 1;
-    epochRef.current = epoch;
-    setLoading(true);
-    setFailed(false);
-    setUnavailable(false);
-    try {
-      const result = await listConfigHistory({
-        namespaceId,
-        group,
-        dataId,
-        pageNum: Math.max(0, targetPage - 1),
-        pageSize: targetPageSize,
-      });
-      if (epochRef.current !== epoch) {
-        return;
-      }
-      if (!result.available) {
-        // 200 但服务端声明不支持：与 409 同一条降级路径（防御位，见 api 注释）
-        setUnavailable(true);
-        return;
-      }
-      for (const entry of result.records) {
-        labelByNidRef.current.set(entry.nid, formatHistoryTimestamp(entry.lastModifiedAt));
-      }
-      setTotalPages(Math.max(1, result.totalPages));
-      setPage(targetPage);
-      setPageSize(targetPageSize);
-      setEntries(result.records);
-    } catch (error) {
-      if (epochRef.current !== epoch) {
-        return;
-      }
-      if (isHistoryNotAvailable(error)) {
-        setUnavailable(true);
-        return;
-      }
-      // 其它失败（超时/5xx）按 failed 态呈现 + 重试，与原文抽屉同范式
-      setFailed(true);
-    } finally {
-      if (epochRef.current === epoch) {
-        setLoading(false);
-      }
-    }
-  }, [namespaceId, group, dataId]);
+  const scope = useConfigCenterSessionScope();
+  const historyPageNum = Math.max(0, page - 1);
+  const historyQuery = useQuery({
+    ...configHistoryQueryOptions(scope, { namespaceId, group, dataId, pageNum: historyPageNum, pageSize }),
+    enabled: Boolean(namespaceId && dataId),
+  });
+  const entries = React.useMemo(() => historyQuery.data?.records ?? [], [historyQuery.data]);
+  const totalPages = historyQuery.data?.totalPages ?? 1;
+  const loading = historyQuery.isFetching;
+  const failed = historyQuery.isError && !isHistoryNotAvailable(historyQuery.error);
+  const unavailable = historyQuery.data?.available === false || isHistoryNotAvailable(historyQuery.error);
 
   React.useEffect(() => {
     labelByNidRef.current.clear();
-    void load(1, HISTORY_PAGE_SIZE);
-  }, [load]);
+    if (pagination.coordinate !== coordinate) {
+      setPagination({ coordinate, page: 1, pageSize: HISTORY_PAGE_SIZE });
+    }
+  }, [coordinate, pagination.coordinate]);
+
+  React.useEffect(() => {
+    for (const entry of entries) {
+      labelByNidRef.current.set(entry.nid, formatHistoryTimestamp(entry.lastModifiedAt));
+    }
+  }, [entries]);
 
   const retry = () => {
-    setFailed(false);
-    void load(page, pageSize);
+    void historyQuery.refetch();
   };
 
   /* ── 双选对比（2026-11-22 波14 W-F10 S3 P0）────────────────────────── */
@@ -244,7 +216,7 @@ export default function ConfigHistoryPanel({
     );
   };
 
-  if (loading && !entries.length) {
+  if (historyQuery.isPending && !entries.length) {
     return <PanelSkeleton rows={6} />;
   }
   if (unavailable) {
@@ -334,8 +306,11 @@ export default function ConfigHistoryPanel({
             ? `共 ${entries.length.toLocaleString()} 条 · 第 1/1 页 · 每页 ${pageSize} 条`
             : `第 ${page}/${totalPages} 页 · 每页 ${pageSize} 条（本页 ${entries.length} 条）`,
           onChange: (nextPage, nextSize) => {
-            const target = nextSize === pageSize ? nextPage : 1;
-            void load(target, nextSize);
+            setPagination({
+              coordinate,
+              page: nextSize === pageSize ? nextPage : 1,
+              pageSize: nextSize,
+            });
           },
         }}
         columns={[

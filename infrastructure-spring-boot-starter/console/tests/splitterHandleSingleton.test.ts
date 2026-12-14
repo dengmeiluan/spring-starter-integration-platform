@@ -62,8 +62,6 @@ test('剩余分栏宿主全部使用 SplitterHandle 且保留各自几何类', (
   const hosts: Array<[string, string[]]> = [
     ['pages/McpAccessPage.tsx', ['mcp-inspector-handle']],
     ['pages/SourcesPage.tsx', ['sources-rail-handle']],
-    ['features/config-center/ConfigDiffDrawer.tsx', ['cc-diff-split-handle']],
-    ['features/config-center/ConfigEditDrawer.tsx', ['cc-diff-split-handle']],
   ];
   let total = 0;
   for (const [file, classes] of hosts) {
@@ -77,5 +75,5 @@ test('剩余分栏宿主全部使用 SplitterHandle 且保留各自几何类', (
   }
   const configCenterSource = stripComments(readFileSync(new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url), 'utf8'));
   assert.doesNotMatch(configCenterSource, /cc-rail-handle|<SplitterHandle/, 'ConfigCenterPage 已拆除左侧双侧栏，不应再使用 cc-rail-handle / SplitterHandle');
-  assert.ok(total >= 6, `SplitterHandle 使用点只有 ${total}（服务配置左栏与 MCP 冗余分栏退役后应 ≥ 6）`);
+  assert.ok(total >= 4, `SplitterHandle 使用点只有 ${total}（服务配置抽屉迁入 @codemirror/merge 后剩余宿主应 ≥ 4）`);
 });
