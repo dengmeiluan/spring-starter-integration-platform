@@ -43,19 +43,20 @@ spring:
       maximum-pool-size: ${QUOTEHUB_INFRA_MYSQL_POOL_SIZE:8}
       minimum-idle: 1
       connection-timeout: 3000
-  # 与主站共用同一个 Redis：单点登录黑名单（quotehub:blacklist:<jti>）与 starter 缓存。
-  redis:
-    host: ${REDIS_HOST:localhost}
-    port: ${REDIS_PORT:6379}
-    password: ${REDIS_PASSWORD:}
-    database: ${REDIS_DATABASE:0}
-    timeout: 3000ms
-    lettuce:
-      pool:
-        max-active: 8
-        max-wait: -1ms
-        max-idle: 8
-        min-idle: 0
+  # 与主站共用同一个 Redis：单点登录黑名单（quotehub:blacklist:<jti>）与 starter 缓存（Spring Boot 3 规范键 spring.data.redis.*）。
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-wait: -1ms
+          max-idle: 8
+          min-idle: 0
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai

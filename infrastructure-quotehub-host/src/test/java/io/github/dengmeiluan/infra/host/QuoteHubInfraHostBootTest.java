@@ -87,6 +87,8 @@ class QuoteHubInfraHostBootTest {
         assertTrue(applicationContext.containsBean("quoteHubInfrastructureAuditLogger"),
                 "宿主必须提供 InfrastructureAuditLogger（否则审计被丢弃）");
         assertNotNull(applicationContext.getBean("hostSecurityFilterChain"), "安全过滤链必须装配");
+        assertNotNull(applicationContext.getEnvironment().getProperty("spring.data.redis.host"),
+                "Spring Boot 3 必须绑定 spring.data.redis.host（不能回退为 SB 2.x 的 spring.redis.*）");
         assertNotNull(applicationContext.getBean(io.github.dengmeiluan.infra.core.InfrastructureConnectionService.class),
                 "连接中心服务必须装配");
         jakarta.validation.Validator validator = applicationContext.getBean(jakarta.validation.Validator.class);
