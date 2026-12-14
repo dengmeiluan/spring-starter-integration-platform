@@ -79,6 +79,8 @@ class McpFinalReviewHardeningTest {
         InfrastructureResourceDetailVO prodDetail = new InfrastructureResourceDetailVO(
                 null, Collections.singletonList(prodLoc), Collections.emptyList());
         when(locator.detail(eq("rk-prod-orders"), any(InfrastructureAccessScope.class))).thenReturn(prodDetail);
+        when(locator.detail(eq("rk-prod-orders"), any(InfrastructureAccessScope.class),
+                eq(Collections.singletonList("qa")))).thenReturn(prodDetail);
 
         McpToolInvoker invoker = new McpToolInvoker(
                 mock(InfrastructurePlatformLinkService.class),

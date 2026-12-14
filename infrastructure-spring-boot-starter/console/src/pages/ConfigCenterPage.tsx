@@ -34,6 +34,7 @@ import ConfigPublishStreamDrawer from '../features/config-center/ConfigPublishSt
 import GroupEnvMatrixDrawer from '../features/config-center/GroupEnvMatrixDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
 import { persistConfigView, readPersistedConfigView } from '../features/config-center/configCenterView';
+import { isConfigWriteEnvironmentProtected } from '../features/config-center/configWriteEnvironment';
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
@@ -371,7 +372,7 @@ export default function ConfigCenterPage() {
     [activeNamespace],
   );
   const activeNamespaceIsProduction = useMemo(
-    () => (activeNamespace?.environment ?? '').trim().toLowerCase() === 'prod',
+    () => isConfigWriteEnvironmentProtected(activeNamespace?.environment),
     [activeNamespace],
   );
   const [maskedByCoord, setMaskedByCoord] = useState<Record<string, boolean>>({});
@@ -451,6 +452,11 @@ export default function ConfigCenterPage() {
       return;
     }
     const targetNamespace = namespaces.find((item) => item.namespaceId === targetNamespaceId) ?? null;
+    if (targetNamespace === null
+      || isPublicNamespaceShape(targetNamespace.namespaceId, targetNamespace.namespaceName)
+      || isConfigWriteEnvironmentProtected(targetNamespace.environment)) {
+      return;
+    }
     let fetched: ConfigContent | null = null;
     try {
       const result = await getConfigContent({
@@ -471,7 +477,8 @@ export default function ConfigCenterPage() {
       mode: 'create',
       namespaceIsPublic: targetNamespace !== null
         && isPublicNamespaceShape(targetNamespace.namespaceId, targetNamespace.namespaceName),
-      namespaceIsProduction: (targetNamespace?.environment ?? '').trim().toLowerCase() === 'prod',
+      namespaceIsProduction: targetNamespace === null
+        || isConfigWriteEnvironmentProtected(targetNamespace.environment),
       seedDraft: fetched.content,
       seedMasked: fetched.masked === true,
     });
@@ -940,7 +947,10 @@ export default function ConfigCenterPage() {
    * 下 setState updater 会被双调用，notify 这种副作用放进 updater 就是双 toast）。
    */
   const runCloneGroup = useCallback(async () => {
-    if (!activeNamespaceId || !cloneGroup || !cloneTargetNs || !clonePlan) {
+    const targetNamespace = namespaces.find((item) => item.namespaceId === cloneTargetNs);
+    if (!activeNamespaceId || !cloneGroup || !cloneTargetNs || !clonePlan || !targetNamespace
+      || isPublicNamespaceShape(targetNamespace.namespaceId, targetNamespace.namespaceName)
+      || isConfigWriteEnvironmentProtected(targetNamespace.environment)) {
       return;
     }
     setCloneRunning(true);
@@ -1013,7 +1023,7 @@ export default function ConfigCenterPage() {
       : `整组克隆完成：${ok}/${done} 份已发布到 ${cloneTargetNs}`,
       failures.length ? { tone: 'warning' } : undefined);
     loadNamespaces();
-  }, [activeNamespaceId, cloneGroup, cloneTargetNs, clonePlan, loadNamespaces]);
+  }, [activeNamespaceId, cloneGroup, cloneTargetNs, clonePlan, loadNamespaces, namespaces]);
 
   /*
    * ── 内容检索（2026-11-20 C1，用户实报「想按配置内容找」无入口）────────────
@@ -1339,13 +1349,13 @@ export default function ConfigCenterPage() {
                                 key: `blueprint:${item.namespaceId}`,
                                 label: <span title={isPublicNamespaceShape(item.namespaceId, item.namespaceName)
                                   ? 'public 环境禁止写入（服务端无条件拒绝）'
-                                  : (item.environment ?? '').trim().toLowerCase() === 'prod'
+                                  : isConfigWriteEnvironmentProtected(item.environment)
                                     ? '生产环境默认禁写（allow-publish-production 宿主决策，以实际为准）'
                                     : `以当前原文为草稿在 ${item.namespaceId} 新建同坐标配置`}>
                                   {item.namespaceId}{item.environment ? `（${item.environment}）` : ''}
                                 </span>,
                                 disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
-                                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
+                                  || isConfigWriteEnvironmentProtected(item.environment),
                               })),
                           }] : []),
                           { key: 'copy-dataid', label: '复制 Data ID' },
@@ -3080,7 +3090,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         cancelText="关闭"
         closable={!cloneRunning}
         width="min(560px, 100vw)"
-        okButtonProps={{ disabled: !cloneTargetNs || !clonePlan?.length || cloneListLoading || cloneListFailed || cloneRunning }}
+        okButtonProps={{ disabled: !cloneTargetNs || !clonePlan?.length || cloneListLoading || cloneListFailed
+          || cloneRunning || isConfigWriteEnvironmentProtected(
+            namespaces.find((item) => item.namespaceId === cloneTargetNs)?.environment) }}
         confirmLoading={cloneRunning}
         maskClosable={!cloneRunning}
         onCancel={() => {
@@ -3118,7 +3130,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 title: item.namespaceName || item.namespaceId,
                 // 目标红线置灰与蓝本子菜单同判据：public 目标无条件拒写、生产目标默认禁
                 disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
-                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
+                  || isConfigWriteEnvironmentProtected(item.environment),
               }))}
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>

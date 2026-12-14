@@ -41,6 +41,8 @@ io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext。
   `pg_extension` 表，扩展缺失即 `IllegalStateException` 启动失败，报文即修法
   （`infrastructure.flyway.enabled=false` 或 auto-ddl 关闭时探针跳过）。升级前没装扩展，
   升级后第一次启动就会 fail——这是有意设计，不是 bug。
+  Flyway V31 会为配置内容索引尝试创建 `pg_trgm`；部署账号无扩展创建权限时，需 DBA 执行
+  `CREATE EXTENSION pg_trgm;` 后重跑迁移。
 - **迁移自动**：表结构由 Flyway `infra-schema-pg/V5__search_doc_projection.sql`
   （建连接/资源双检索投影表 + BM25/B-tree 索引 + 存量幂等回填）与
   `V6__drop_dead_logical_group_search_index.sql`（清理退役索引）自动完成，

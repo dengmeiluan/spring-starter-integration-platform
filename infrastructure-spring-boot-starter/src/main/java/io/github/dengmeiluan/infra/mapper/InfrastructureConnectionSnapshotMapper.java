@@ -58,6 +58,10 @@ public interface InfrastructureConnectionSnapshotMapper {
     List<InfrastructureRelatedConnectionProjection> selectPublishedConnectionsBySourceKeys(
             @Param("sourceKeys") List<String> sourceKeys);
 
+    List<InfrastructureRelatedConnectionProjection> selectPublishedConnectionsBySourceKeysAndEnvironments(
+            @Param("sourceKeys") List<String> sourceKeys,
+            @Param("environments") List<String> environments);
+
     /**
      * 2026-11-22 波14 P0-1 连接→资源反查：PUBLISHED 快照内该连接（可能多行，
      * 不假设单行）的 connection_source_key 集合 join 目录活跃位置行——

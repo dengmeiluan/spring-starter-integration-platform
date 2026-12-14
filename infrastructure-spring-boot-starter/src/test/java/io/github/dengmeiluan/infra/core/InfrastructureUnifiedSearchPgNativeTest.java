@@ -36,6 +36,21 @@ class InfrastructureUnifiedSearchPgNativeTest {
     }
 
     @Test
+    void v31GuardsPgTrgmBeforeTrigramIndexesWithActionablePrivilegeFailure() throws Exception {
+        String v31 = readResource("infra-schema-pg/V31__unified_search_exact_prefix_indexes.sql");
+        int guardStart = v31.indexOf("DO $$");
+        int guardEnd = v31.indexOf("$$;", guardStart);
+        assertTrue(guardStart >= 0 && guardEnd > guardStart, "V31 必须包含完整扩展守卫块");
+        String guard = v31.substring(guardStart, guardEnd);
+        assertTrue(guard.contains("IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')"));
+        assertTrue(guard.contains("CREATE EXTENSION IF NOT EXISTS pg_trgm;"));
+        assertTrue(guard.contains("EXCEPTION WHEN insufficient_privilege THEN"));
+        assertTrue(guard.contains("RAISE EXCEPTION 'Flyway V31 requires PostgreSQL extension pg_trgm (please ask DBA to run: CREATE EXTENSION pg_trgm;)'"));
+        assertFalse(guard.contains("WHEN OTHERS"), "其他迁移故障必须继续抛出");
+        assertTrue(guardEnd < v31.indexOf("gin_trgm_ops"), "扩展前置必须在 GIN 索引之前执行");
+    }
+
+    @Test
     void v31DefinesIdempotentExactPrefixAndTrigramIndexes() throws Exception {
         String v31 = readResource("infra-schema-pg/V31__unified_search_exact_prefix_indexes.sql")
                 .toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ");

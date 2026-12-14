@@ -171,18 +171,6 @@ public class McpKeyService implements DisposableBean {
         }
     }
 
-    private static boolean hasWritePermission(List<String> permissions) {
-        if (permissions == null) {
-            return false;
-        }
-        for (String permission : permissions) {
-            if (McpKeyPermissions.isWritePermission(permission)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static LongSupplier defaultClock() {
         return new LongSupplier() {
             @Override
@@ -333,7 +321,7 @@ public class McpKeyService implements DisposableBean {
         record.setPermissions(permissions);
         record.setAllowWrite(request.getAllowWrite() != null
                 ? request.getAllowWrite().booleanValue()
-                : hasWritePermission(permissions));
+                : false);
         record.setCredentialScope(credentialScope.wireName());
         record.setFieldAllowlist(fieldAllowlist);
         record.setNamespaces(namespaces);

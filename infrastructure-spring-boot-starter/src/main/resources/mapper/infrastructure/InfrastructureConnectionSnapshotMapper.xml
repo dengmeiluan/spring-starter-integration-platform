@@ -281,6 +281,25 @@
         ORDER BY r.connection_id
     </select>
 
+    <select id="selectPublishedConnectionsBySourceKeysAndEnvironments" resultMap="RelatedConnectionProjectionMap">
+        SELECT r.connection_id AS connection_id,
+               COALESCE(r.record_json ->> 'displayName', r.instance_name, r.data_id)
+                   AS connection_name,
+               r.provider_type AS provider_type
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        WHERE s.status = 'PUBLISHED'
+          AND r.environment IN
+          <foreach item="environment" collection="environments" open="(" separator="," close=")">
+              #{environment}
+          </foreach>
+          AND r.connection_source_key IN
+          <foreach item="sourceKey" collection="sourceKeys" open="(" separator="," close=")">
+              #{sourceKey}
+          </foreach>
+        ORDER BY r.connection_id
+    </select>
+
     <!-- 2026-11-22 波14 P0-1 连接→资源反查：selectPublishedConnectionsBySourceKeys 的
          对称逆向——PUBLISHED 快照内该连接的 connection_source_key join 目录活跃位置行
          （同源坐标 join，source_key=dataId 域键，判据同 relatedConnections:1841）。

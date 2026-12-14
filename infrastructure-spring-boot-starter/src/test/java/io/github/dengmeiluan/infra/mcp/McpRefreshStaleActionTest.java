@@ -113,12 +113,45 @@ class McpRefreshStaleActionTest {
     }
 
     @Test
+    void missingAndEmptyEnvironmentsAreRejectedBeforeScheduler() {
+        McpToolInvoker invoker = invoker();
+        for (boolean dryRun : new boolean[]{false, true}) {
+            for (Map<String, Object> arguments : Arrays.asList(
+                    args("confirm", true, "dryRun", dryRun),
+                    args("confirm", true, "dryRun", dryRun, "environments", Collections.emptyList()),
+                    args("confirm", true, "dryRun", dryRun, "environments", null))) {
+                McpException failure = assertThrows(McpException.class, () -> invoker.invoke(
+                        principal(true, "infra:resource-locator:view", "infra:resource-locator:config"),
+                        "infra_ops_write", "resource-refresh-stale", arguments));
+                assertEquals(-32003, failure.getCode());
+            }
+        }
+        verify(scheduler, never()).refreshStaleSources(any(), anyInt(), anyInt(), any(), anyBoolean());
+    }
+
+    @Test
+    void explicitDevEnvironmentIsPassedToScheduler() {
+        InfrastructureStaleRefreshVO vo = new InfrastructureStaleRefreshVO(
+                1800, Collections.singletonList("dev"), false,
+                0, 0, false, 0, 0, 0, 0, 0, Collections.emptyList());
+        when(scheduler.refreshStaleSources(any(), anyInt(), anyInt(), any(), anyBoolean())).thenReturn(vo);
+        Object result = invoker().invoke(
+                principal(true, "infra:resource-locator:view", "infra:resource-locator:config"),
+                "infra_ops_write", "resource-refresh-stale",
+                args("confirm", true, "environments", Collections.singletonList("dev")));
+        assertSame(vo, result);
+        verify(scheduler).refreshStaleSources(
+                org.mockito.ArgumentMatchers.eq(Collections.singleton("dev")),
+                anyInt(), anyInt(), isNull(), org.mockito.ArgumentMatchers.eq(false));
+    }
+
+    @Test
     void missingSchedulerIsExplicitlyRejected() {
         McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
         McpException failure = assertThrows(McpException.class, () -> invoker.invoke(
                 principal(false, "infra:resource-locator:view", "infra:resource-locator:config"),
                 "infra_ops_write", "resource-refresh-stale",
-                args("dryRun", Boolean.TRUE)));
+                args("dryRun", Boolean.TRUE, "environments", Collections.singletonList("qa"))));
         assertEquals(-32003, failure.getCode());
     }
 }

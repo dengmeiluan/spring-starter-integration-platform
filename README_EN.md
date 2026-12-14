@@ -146,6 +146,8 @@ to serve. Fill the allow-list — this is design, not a fault.
 
 Search is forced onto PolarDB `pg_search` BM25. Have your DBA run
 `CREATE EXTENSION pg_search;` once.
+Flyway V31 also attempts to create `pg_trgm` for config-content indexes. If the deployment role cannot
+create extensions, have the DBA run `CREATE EXTENSION pg_trgm;` and retry the migration.
 
 ### Export confirmation token is intermittently invalid
 

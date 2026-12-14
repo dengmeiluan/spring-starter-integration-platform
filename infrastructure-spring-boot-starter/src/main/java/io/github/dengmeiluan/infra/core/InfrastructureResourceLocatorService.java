@@ -118,6 +118,15 @@ public interface InfrastructureResourceLocatorService {
     InfrastructureResourceDetailVO detail(
             String resourceKey, InfrastructureAccessScope access);
 
+    /**
+     * Environment-scoped detail query for MCP credentials. Implementations should apply the
+     * environment filter before expanding related source/connection projections.
+     */
+    default InfrastructureResourceDetailVO detail(
+            String resourceKey, InfrastructureAccessScope access, List<String> environments) {
+        return detail(resourceKey, access);
+    }
+
     InfrastructureTableMetadataVO tableMetadata(
             String resourceKey, String structureVariantId,
             InfrastructureAccessScope access);

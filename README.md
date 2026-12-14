@@ -158,6 +158,8 @@ infrastructure:
 
 检索底座强制 PolarDB `pg_search` BM25（1.0.17 之前用 LIKE，87 万行慢到不可用）。
 让 DBA 执行一次 `CREATE EXTENSION pg_search;`。
+Flyway V31 会为配置内容索引尝试创建 `pg_trgm`；若部署账号无创建扩展权限，需让 DBA 执行
+`CREATE EXTENSION pg_trgm;` 后重跑迁移。
 
 ### 导出确认 token 偶发「无效 / 过期」
 

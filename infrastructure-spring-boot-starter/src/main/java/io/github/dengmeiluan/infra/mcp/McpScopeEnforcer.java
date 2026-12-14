@@ -64,6 +64,17 @@ public final class McpScopeEnforcer {
         return intersected;
     }
 
+    /** Require an explicit non-empty environment list for MCP actions whose scope can expand to all environments. */
+    public static List<String> requireExplicitEnvironments(
+            McpPrincipal principal, Collection<String> requestedEnvs, String actionLabel) {
+        List<String> normalized = normalizeEnvs(requestedEnvs);
+        if (normalized.isEmpty()) {
+            throw McpException.forbidden(actionLabel
+                    + " 必须显式提供非空 environments，拒绝默认展开到全环境");
+        }
+        return intersectEnvironments(principal, normalized);
+    }
+
     /**
      * 校验单个环境是否在 Key 允许范围内。
      */

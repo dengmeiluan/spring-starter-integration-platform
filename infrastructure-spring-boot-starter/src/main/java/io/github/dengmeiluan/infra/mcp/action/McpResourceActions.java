@@ -105,6 +105,10 @@ public final class McpResourceActions {
                     requireConfirm(args);
                 }
                 Set<String> environments = new LinkedHashSet<String>(strings(args, "environments"));
+                if (environments.isEmpty()) {
+                    throw McpException.forbidden(
+                            "infra_resources.refresh-stale 必须显式提供非空 environments，拒绝默认展开到全环境");
+                }
                 for (String environment : environments) {
                     if (!io.github.dengmeiluan.infra.core.EnvironmentDomains
                             .isTestEnvironment(environment)) {
@@ -125,7 +129,7 @@ public final class McpResourceActions {
                 final boolean planOnly = dryRun;
                 try {
                     Object refreshed = services.scanScheduler.refreshStaleSources(
-                            environments.isEmpty() ? null : environments,
+                            environments,
                             olderThanSeconds, maxSources,
                             onlySourceKeys.isEmpty() ? null : onlySourceKeys, planOnly);
                     if (!planOnly) {
@@ -188,8 +192,7 @@ public final class McpResourceActions {
                         translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                             @Override
                             public Object get() {
-                                return services.resourceLocatorService.detail(
-                                        resourceKey, resourceScope(principal));
+                                return resourceDetail(principal, resourceKey, str(args, "environment"));
                             }
                         });
                 if (detail == null || detail.getResource() == null) {
@@ -213,8 +216,7 @@ public final class McpResourceActions {
                         translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                             @Override
                             public Object get() {
-                                return services.resourceLocatorService.detail(
-                                        resourceKey, resourceScope(principal));
+                                return resourceDetail(principal, resourceKey, str(args, "environment"));
                             }
                         });
                 if (detail == null || detail.getResource() == null) {
@@ -531,6 +533,17 @@ public final class McpResourceActions {
 
     public InfrastructureAccessScope resourceScope(McpPrincipal principal) {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
+    }
+
+    public InfrastructureResourceDetailVO resourceDetail(
+            McpPrincipal principal, String resourceKey, String requestedEnvironment) {
+        List<String> environments = McpResourceEnvironmentScope.queryEnvironments(
+                principal, requestedEnvironment);
+        if (environments == null) {
+            return services.resourceLocatorService.detail(resourceKey, resourceScope(principal));
+        }
+        return services.resourceLocatorService.detail(
+                resourceKey, resourceScope(principal), environments);
     }
 
     /**

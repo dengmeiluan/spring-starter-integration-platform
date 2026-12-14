@@ -157,6 +157,12 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("logicalFamilyKey") String logicalFamilyKey,
             @Param("resourceKey") String resourceKey);
 
+    List<InfrastructureResourceCatalog> selectLogicalFamilyLocationsByEnvironments(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("logicalFamilyKey") String logicalFamilyKey,
+            @Param("resourceKey") String resourceKey,
+            @Param("environments") List<String> environments);
+
     int markOneInactive(@Param("origin") InfrastructureCatalogOrigin origin,
                         @Param("resourceKey") String resourceKey,
                         @Param("updateTime") LocalDateTime updateTime);

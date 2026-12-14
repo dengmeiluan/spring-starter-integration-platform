@@ -8,6 +8,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.mcp.McpArgumentValidator;
 import io.github.dengmeiluan.infra.mcp.McpException;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
+import io.github.dengmeiluan.infra.mcp.McpResourceEnvironmentScope;
 import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
@@ -99,11 +100,11 @@ public class McpResourceHandler {
         // 仍按 detail.locations 强校 Key 的 environments 作用域，杜绝 qa Key 跨环境读 prod 资源。
         String resourceKey = McpArgumentValidator.string(norm, "resourceKey");
         if (resourceKey != null) {
-            enforceResourceKeyEnvironmentScope(principal, resourceKey);
+            enforceResourceKeyEnvironmentScope(principal, resourceKey, singleEnv);
         }
 
         Object raw = invoker.invokeDomainAction("infra_resources", action, principal, norm);
-        raw = filterUnauthorizedLocations(principal, raw);
+        raw = filterUnauthorizedLocations(principal, raw, singleEnv);
         if ("table-metadata".equals(action) || "table-inspect".equals(action)) {
             return applyIncludeDdlProjection(raw, includeDdl);
         }
@@ -119,14 +120,17 @@ public class McpResourceHandler {
         if ("resource-refresh-single".equals(action)) {
             String resourceKey = McpArgumentValidator.string(args, "resourceKey");
             if (resourceKey != null) {
-                enforceResourceKeyEnvironmentScope(principal, resourceKey);
+                enforceResourceKeyEnvironmentScope(
+                        principal, resourceKey, McpArgumentValidator.string(args, "environment"));
             }
             McpScopeEnforcer.requireNonProdWrite(principal, McpArgumentValidator.string(args, "environment"),
                     null, confirm, "infra_ops_write.resource-refresh-single");
             return invoker.invokeDomainAction("infra_resources", "refresh-single", principal, args);
         }
         if ("resource-refresh-stale".equals(action)) {
-            List<String> envs = McpArgumentValidator.strings(args, "environments");
+            List<String> envs = McpScopeEnforcer.requireExplicitEnvironments(
+                    principal, McpArgumentValidator.strings(args, "environments"),
+                    "infra_ops_write.resource-refresh-stale");
             if (!dryRun) {
                 if (envs.isEmpty()) {
                     McpScopeEnforcer.requireNonProdWrite(principal, null, null, confirm, "infra_ops_write.resource-refresh-stale");
@@ -137,31 +141,42 @@ public class McpResourceHandler {
                 }
             }
             Map<String, Object> legacyArgs = new LinkedHashMap<String, Object>(args);
-            if (!envs.isEmpty()) {
-                legacyArgs.put("environments", envs);
-            }
+            legacyArgs.put("environments", envs);
             return invoker.invokeDomainAction("infra_resources", "refresh-stale", principal, legacyArgs);
         }
         throw McpException.actionUnsupported(McpToolRegistry.TOOL_OPS_WRITE, action);
     }
 
-    private void enforceResourceKeyEnvironmentScope(McpPrincipal principal, String resourceKey) {
+    private void enforceResourceKeyEnvironmentScope(
+            McpPrincipal principal, String resourceKey, String requestedEnvironment) {
         if (principal == null || resourceKey == null || resourceKey.trim().isEmpty()) {
             return;
         }
-        Set<String> allowedEnvs = McpScopeEnforcer.policyOf(principal).getEnvironments();
-        if (allowedEnvs == null || allowedEnvs.isEmpty()) {
+        List<String> allowedEnvs = McpResourceEnvironmentScope.queryEnvironments(
+                principal, requestedEnvironment);
+        if (allowedEnvs == null) {
             return;
         }
         InfrastructureResourceLocatorService locator = invoker.getResourceLocatorService();
         if (locator == null) {
             return;
         }
-        InfrastructureResourceDetailVO detail = locator.detail(
-                resourceKey,
-                new InfrastructureAccessScope(
-                        principal.hasPermission("infra:resource-locator:view"),
-                        principal.hasPermission("infra:config:view")));
+        InfrastructureResourceDetailVO detail;
+        try {
+            detail = locator.detail(
+                    resourceKey,
+                    new InfrastructureAccessScope(
+                            principal.hasPermission("infra:resource-locator:view"),
+                            principal.hasPermission("infra:config:view")),
+                    allowedEnvs);
+        } catch (io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException exception) {
+            if (exception.getErrorCode()
+                    == io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.SOURCE_DISABLED) {
+                throw McpScopeEnforcer.scopeForbidden(
+                        "资源 " + resourceKey + " 不在当前 Key 授权环境内（allowedEnvironments=" + allowedEnvs + "）");
+            }
+            throw exception;
+        }
         if (detail == null || detail.getLocations() == null || detail.getLocations().isEmpty()) {
             return;
         }
@@ -179,45 +194,130 @@ public class McpResourceHandler {
     }
 
     @SuppressWarnings("unchecked")
-    private static Object filterUnauthorizedLocations(McpPrincipal principal, Object raw) {
+    private Object filterUnauthorizedLocations(
+            McpPrincipal principal, Object raw, String requestedEnvironment) {
+        if (raw instanceof InfrastructureResourceDetailVO) {
+            return McpResourceEnvironmentScope.filter(
+                    principal, (InfrastructureResourceDetailVO) raw,
+                    invoker.getActionServices().connectionService, requestedEnvironment);
+        }
         if (principal == null || !(raw instanceof Map)) {
             return raw;
         }
         Set<String> allowedEnvs = McpScopeEnforcer.policyOf(principal).getEnvironments();
-        if (allowedEnvs == null || allowedEnvs.isEmpty()) {
+        boolean environmentScoped = (allowedEnvs != null && !allowedEnvs.isEmpty())
+                || (requestedEnvironment != null && !requestedEnvironment.trim().isEmpty());
+        if (!environmentScoped) {
             return raw;
         }
         Map<String, Object> map = new LinkedHashMap<String, Object>((Map<String, Object>) raw);
-        filterLocationListField(principal, map, "locations");
-        filterLocationListField(principal, map, "locationCandidates");
+        filterLocationListField(principal, map, "locations", requestedEnvironment);
+        filterLocationListField(principal, map, "locationCandidates", requestedEnvironment);
+        filterConnectionFields(principal, map, requestedEnvironment);
+        map.remove("downstreamServices");
+        map.remove("services");
         Object detailObj = map.get("detail");
         if (detailObj instanceof Map) {
             Map<String, Object> detailCopy = new LinkedHashMap<String, Object>((Map<String, Object>) detailObj);
-            filterLocationListField(principal, detailCopy, "locations");
+            filterLocationListField(principal, detailCopy, "locations", requestedEnvironment);
+            filterConnectionFields(principal, detailCopy, requestedEnvironment);
+            detailCopy.remove("downstreamServices");
+            detailCopy.remove("services");
             map.put("detail", detailCopy);
         }
         return map;
     }
 
-    private static void filterLocationListField(McpPrincipal principal, Map<String, Object> container, String field) {
+    @SuppressWarnings("unchecked")
+    private void filterLocationListField(
+            McpPrincipal principal, Map<String, Object> container, String field, String requestedEnvironment) {
         Object listObj = container.get(field);
         if (!(listObj instanceof List)) {
             return;
         }
         List<Object> kept = new ArrayList<Object>();
         for (Object item : (List<?>) listObj) {
-            String env = null;
             if (item instanceof Map) {
-                Object e = ((Map<?, ?>) item).get("environment");
-                env = e == null ? null : String.valueOf(e);
+                Map<String, Object> location = new LinkedHashMap<String, Object>((Map<String, Object>) item);
+                Object rawEnvironment = location.get("environment");
+                String environment = rawEnvironment == null ? null : String.valueOf(rawEnvironment);
+                if (!locationEnvironmentAllowed(principal, environment, requestedEnvironment)) {
+                    continue;
+                }
+                Object safeAttributes = location.get("safeAttributes");
+                if (safeAttributes instanceof Map) {
+                    Map<String, Object> attributes = new LinkedHashMap<String, Object>((Map<String, Object>) safeAttributes);
+                    Object connectionId = attributes.get("connectionId");
+                    if (connectionId != null && !McpResourceEnvironmentScope.isConnectionEnvironmentAllowed(
+                            principal, invoker.getActionServices().connectionService,
+                            String.valueOf(connectionId), requestedEnvironment)) {
+                        attributes.remove("connectionId");
+                    }
+                    location.put("safeAttributes", attributes);
+                }
+                kept.add(location);
             } else if (item instanceof InfrastructureResourceLocationVO) {
-                env = ((InfrastructureResourceLocationVO) item).getEnvironment();
-            }
-            if (env == null || McpScopeEnforcer.isEnvironmentAllowed(principal, env)) {
-                kept.add(item);
+                InfrastructureResourceLocationVO location = McpResourceEnvironmentScope.filterLocation(
+                        principal, (InfrastructureResourceLocationVO) item,
+                        invoker.getActionServices().connectionService, requestedEnvironment);
+                if (location != null) {
+                    kept.add(location);
+                }
             }
         }
         container.put(field, kept);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void filterConnectionFields(
+            McpPrincipal principal, Map<String, Object> container, String requestedEnvironment) {
+        for (String field : Arrays.asList("connections", "relatedConnections")) {
+            Object raw = container.get(field);
+            if (!(raw instanceof List)) {
+                continue;
+            }
+            List<Object> kept = new ArrayList<Object>();
+            for (Object item : (List<?>) raw) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> connection = new LinkedHashMap<String, Object>((Map<String, Object>) item);
+                Object rawId = connection.containsKey("connectionId")
+                        ? connection.get("connectionId") : connection.get("id");
+                if (rawId != null && McpResourceEnvironmentScope.isConnectionEnvironmentAllowed(
+                        principal, invoker.getActionServices().connectionService,
+                        String.valueOf(rawId), requestedEnvironment)) {
+                    kept.add(connection);
+                }
+            }
+            container.put(field, kept);
+        }
+        for (String field : Arrays.asList("upstreamConnections", "upstreamConnectionIds")) {
+            Object raw = container.get(field);
+            if (!(raw instanceof List)) {
+                continue;
+            }
+            List<String> kept = new ArrayList<String>();
+            for (Object item : (List<?>) raw) {
+                if (item != null && McpResourceEnvironmentScope.isConnectionEnvironmentAllowed(
+                        principal, invoker.getActionServices().connectionService,
+                        String.valueOf(item), requestedEnvironment)) {
+                    kept.add(String.valueOf(item));
+                }
+            }
+            container.put(field, kept);
+        }
+    }
+
+    private static boolean locationEnvironmentAllowed(
+            McpPrincipal principal, String locationEnvironment, String requestedEnvironment) {
+        if (!McpScopeEnforcer.isEnvironmentAllowed(principal, locationEnvironment)) {
+            return false;
+        }
+        return requestedEnvironment == null || requestedEnvironment.trim().isEmpty()
+                || (locationEnvironment != null
+                && McpScopeEnforcer.normalizeEnv(locationEnvironment)
+                        .equals(McpScopeEnforcer.normalizeEnv(requestedEnvironment)));
     }
 
     /**

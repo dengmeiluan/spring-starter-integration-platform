@@ -1,6 +1,18 @@
 -- Unified search exact/prefix B-tree access paths and config snapshot trigram fallback.
 -- Every index is independently safe to replay on PostgreSQL/PolarDB.
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
+        BEGIN
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE EXCEPTION 'Flyway V31 requires PostgreSQL extension pg_trgm (please ask DBA to run: CREATE EXTENSION pg_trgm;)';
+        END;
+    END IF;
+END
+$$;
+
 CREATE INDEX IF NOT EXISTS idx_infra_unified_search_exact
     ON infra_unified_search_doc (object_type, lower(object_key));
 

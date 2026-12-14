@@ -36,7 +36,7 @@ QuoteHub 的 **infrastructure 独立生产宿主**：把连接中心 / 资源目
 | `JWT_SECRET` | **是** | 与主站相同的 HS256 密钥（≥ 32 字节）。缺失/过短时启动会 ERROR，所有认证请求 401 |
 | `QUOTEHUB_DB_URL` / `QUOTEHUB_DB_USERNAME` / `QUOTEHUB_DB_PASSWORD` | **是** | QuoteHub 主库（MySQL），审计与权限来源 |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DATABASE` | **是** | 与主站同一个 Redis（黑名单 + starter 缓存） |
-| `INFRASTRUCTURE_DATASOURCE_URL` / `INFRASTRUCTURE_DATASOURCE_USERNAME` / `INFRASTRUCTURE_DATASOURCE_PASSWORD` / `INFRASTRUCTURE_DATASOURCE_SCHEMA` | **是** | infrastructure PG 库；沿用 QuoteHub 当前 embed 的环境变量名。库需预装 `pg_search`（`CREATE EXTENSION pg_search;`），否则启动 fail-fast |
+| `INFRASTRUCTURE_DATASOURCE_URL` / `INFRASTRUCTURE_DATASOURCE_USERNAME` / `INFRASTRUCTURE_DATASOURCE_PASSWORD` / `INFRASTRUCTURE_DATASOURCE_SCHEMA` | **是** | infrastructure PG 库；沿用 QuoteHub 当前 embed 的环境变量名。库需预装 `pg_search`（`CREATE EXTENSION pg_search;`），否则启动 fail-fast；Flyway V31 自动创建 `pg_trgm`，无扩展创建权限时由 DBA 执行 `CREATE EXTENSION pg_trgm;` |
 | `QUOTEHUB_INFRA_SYNC_TOKEN` | **建议必填** | 内部同步端点服务令牌；留空 = 该端点一律 403（fail closed） |
 | `QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY` | 建议 | MCP key 明文回显主密钥；留空 = 进程内随机，重启后旧 key 明文不可解（只能轮换重签） |
 | `QUOTEHUB_INFRA_ENABLED`、`QUOTEHUB_INFRA_MCP_ENABLED`、`QUOTEHUB_INFRA_CATALOG_ENABLED`、`QUOTEHUB_INFRA_CONFIG_CENTER_ENABLED` 等 | 否 | 与主站同名的业务开关，默认值见 `application.yml` |
@@ -146,7 +146,7 @@ X-Infra-Sync-Token: <QUOTEHUB_INFRA_SYNC_TOKEN>
 
 ## 6. 部署前置（一次性的）
 
-1. **infra PG 库**：`CREATE EXTENSION pg_search;`（验证 `SELECT extversion FROM pg_extension WHERE extname='pg_search';`）。
+1. **infra PG 库**：`CREATE EXTENSION pg_search;`（验证 `SELECT extversion FROM pg_extension WHERE extname='pg_search';`）。Flyway V31 会尝试创建 `pg_trgm`，迁移账号无创建权限时由 DBA 执行 `CREATE EXTENSION pg_trgm;`。
 2. **主库建表权限**：本服务会在 `infra_mcp_key` / `infra_mcp_call` 上幂等建表（缺失时降级为内存档 + WARN，
    重启即丢 key 与审计历史）；DBA 也可按 starter 类注释里的 DDL 预建。
 3. **`sys_audit_log` 表存在**且字段宽度与主站一致（本服务按列宽截断，见 `QuoteHubInfrastructureAuditLogger`）。

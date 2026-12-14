@@ -2678,6 +2678,12 @@ public class InfrastructureResourceLocatorServiceImpl
     @Override
     public InfrastructureResourceDetailVO detail(
             String resourceKey, InfrastructureAccessScope access) {
+        return detail(resourceKey, access, null);
+    }
+
+    @Override
+    public InfrastructureResourceDetailVO detail(
+            String resourceKey, InfrastructureAccessScope access, List<String> environments) {
         requireView(access);
         requireResourceKey(resourceKey);
         InfrastructureResourceCatalog persisted = requirePersisted(resourceKey);
@@ -2686,10 +2692,12 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
                 policy.allowedCatalogScope(
                         access, InfrastructureCatalogAction.DETAIL, requested));
-        policy.requireProductionLocation(
-                persisted, InfrastructureCatalogAction.DETAIL, access);
+        if (environments == null || environments.isEmpty()) {
+            policy.requireProductionLocation(
+                    persisted, InfrastructureCatalogAction.DETAIL, access);
+        }
         List<InfrastructureResourceCatalog> locations = authorizedGroupLocations(
-                persisted, allowed, InfrastructureCatalogAction.DETAIL, access, true);
+                persisted, allowed, InfrastructureCatalogAction.DETAIL, access, true, environments);
         if (locations.isEmpty()) {
             throw sourceDisabled();
         }
@@ -2717,7 +2725,7 @@ public class InfrastructureResourceLocatorServiceImpl
         CompletableFuture<List<InfrastructureResourceLocationHealthVO>> healthFuture =
                 submitProjectionQuery(() -> locationHealth(finalLocations));
         CompletableFuture<List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO>> relatedFuture =
-                submitProjectionQuery(() -> relatedConnections(finalSourceKeys));
+                submitProjectionQuery(() -> relatedConnections(finalSourceKeys, environments));
 
         List<InfrastructureResourceScanStateVO> states = new ArrayList<>();
         for (InfrastructureResourceScanState state : joinQuery(scanStatesFuture)) {
@@ -2748,7 +2756,7 @@ public class InfrastructureResourceLocatorServiceImpl
      * connection_id 去重。</p>
      */
     private List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO>
-            relatedConnections(List<String> sourceKeys) {
+            relatedConnections(List<String> sourceKeys, List<String> environments) {
         Set<String> keys = new LinkedHashSet<>();
         for (String key : sourceKeys) {
             if (!blank(key)) {
@@ -2760,8 +2768,10 @@ public class InfrastructureResourceLocatorServiceImpl
         }
         try {
             List<io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection> rows =
-                    snapshotMapper.selectPublishedConnectionsBySourceKeys(
-                            new ArrayList<>(keys));
+                    environments == null || environments.isEmpty()
+                            ? snapshotMapper.selectPublishedConnectionsBySourceKeys(new ArrayList<>(keys))
+                            : snapshotMapper.selectPublishedConnectionsBySourceKeysAndEnvironments(
+                                    new ArrayList<>(keys), environments);
             if (rows == null) {
                 return null;
             }
@@ -4833,9 +4843,22 @@ public class InfrastructureResourceLocatorServiceImpl
             InfrastructureCatalogAction action,
             InfrastructureAccessScope access,
             boolean repeatPolicyGate) {
-        List<InfrastructureResourceCatalog> candidates = safeRows(
-                catalogMapper.selectLogicalFamilyLocations(
-                        runtime.origin(), group.getLogicalFamilyKey(), group.getResourceKey()));
+        return authorizedGroupLocations(group, allowed, action, access, repeatPolicyGate, null);
+    }
+
+    private List<InfrastructureResourceCatalog> authorizedGroupLocations(
+            InfrastructureResourceCatalog group,
+            List<InfrastructureAllowedLocation> allowed,
+            InfrastructureCatalogAction action,
+            InfrastructureAccessScope access,
+            boolean repeatPolicyGate,
+            List<String> environments) {
+        List<InfrastructureResourceCatalog> rows = environments == null || environments.isEmpty()
+                ? catalogMapper.selectLogicalFamilyLocations(
+                        runtime.origin(), group.getLogicalFamilyKey(), group.getResourceKey())
+                : catalogMapper.selectLogicalFamilyLocationsByEnvironments(
+                        runtime.origin(), group.getLogicalFamilyKey(), group.getResourceKey(), environments);
+        List<InfrastructureResourceCatalog> candidates = safeRows(rows);
         List<InfrastructureResourceCatalog> result = new ArrayList<>();
         for (InfrastructureResourceCatalog location : candidates) {
             if (!sameGroup(group, location)
@@ -4844,7 +4867,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 continue;
             }
             if (repeatPolicyGate
-                    && !Objects.equals(group.getResourceKey(), location.getResourceKey())) {
+                    && (!Objects.equals(group.getResourceKey(), location.getResourceKey())
+                    || (environments != null && !environments.isEmpty()))) {
                 try {
                     policy.requireProductionLocation(location, action, access);
                 } catch (InfrastructureCatalogException exception) {

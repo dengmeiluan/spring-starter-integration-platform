@@ -2751,6 +2751,43 @@ class InfrastructureResourceLocatorServiceImplTest {
     }
 
     @Test
+    void environmentScopedDetailQueriesOnlyRequestedLocationSources() {
+        InfrastructureResourceCatalog qa = row(
+                InfrastructureProviderType.NACOS, "qa", InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade", "nacos-qa", "mse-qa");
+        InfrastructureAllowedLocation allowed = allowed(qa);
+        when(catalogMapper.selectByResourceKey(
+                InfrastructureCatalogOrigin.REAL, qa.getResourceKey())).thenReturn(qa);
+        when(policy.allowedCatalogScope(eq(VIEW),
+                eq(InfrastructureCatalogAction.DETAIL), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectLogicalFamilyLocationsByEnvironments(
+                InfrastructureCatalogOrigin.REAL, qa.getLogicalFamilyKey(), qa.getResourceKey(),
+                Collections.singletonList("qa"))).thenReturn(Collections.singletonList(qa));
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeysAndEnvironments(
+                Collections.singletonList(qa.getSourceKey()), Collections.singletonList("qa")))
+                .thenReturn(Collections.singletonList(relatedConnection("conn-qa", "qa orders", "NACOS")));
+
+        InfrastructureResourceDetailVO detail = service.detail(
+                qa.getResourceKey(), VIEW, Collections.singletonList("qa"));
+
+        assertEquals(Collections.singletonList("qa"), detail.getResource().getEnvironments());
+        assertEquals(Collections.singletonList("qa"),
+                detail.getLocations().stream().map(InfrastructureResourceLocationVO::getEnvironment).toList());
+        assertEquals(Collections.singletonList("conn-qa"),
+                detail.getRelatedConnections().stream().map(value -> value.getId()).toList());
+        verify(catalogMapper).selectLogicalFamilyLocationsByEnvironments(
+                InfrastructureCatalogOrigin.REAL, qa.getLogicalFamilyKey(), qa.getResourceKey(),
+                Collections.singletonList("qa"));
+        verify(catalogMapper, never()).selectLogicalFamilyLocations(
+                InfrastructureCatalogOrigin.REAL, qa.getLogicalFamilyKey(), qa.getResourceKey());
+        verify(snapshotMapper).selectPublishedConnectionsBySourceKeysAndEnvironments(
+                Collections.singletonList(qa.getSourceKey()), Collections.singletonList("qa"));
+        verify(snapshotMapper, never()).selectPublishedConnectionsBySourceKeys(anyList());
+    }
+
+    @Test
     void detailReportsConsoleAndVerifyAllowedWhenPolicyPermits() {
         InfrastructureResourceCatalog row = row(
                 InfrastructureProviderType.ALIYUN, "uat",

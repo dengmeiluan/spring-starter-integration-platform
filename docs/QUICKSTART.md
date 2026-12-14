@@ -18,6 +18,8 @@
 
 第 1 条是硬门槛：检索底座强制 pg_search BM25，没有它起不来。
 由 DBA 执行一次即可：`CREATE EXTENSION pg_search;`
+Flyway V31 还会为配置内容索引尝试创建 `pg_trgm`；若部署账号无创建扩展权限，需 DBA 执行
+`CREATE EXTENSION pg_trgm;` 后重跑迁移。
 
 ---
 

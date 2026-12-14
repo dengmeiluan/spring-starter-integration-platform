@@ -1533,6 +1533,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN);
         }
+        requireNoMaskedSecretPlaceholder(ref, resolvedGroup, request.getDataId(), request.getContent(),
+                InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH);
         // ETag 取码通道的引号归一（2026-11-21 波9 兵蚁 P1 实锤）：GET /config 的 ETag 头按
         // RFC 7232 带引号下发（Controller "\"" + etag + "\""），前端取码后原样回传 baseMd5——
         // 不归一则编辑模式 CAS 恒不命中（409 死循环：重新拉取拿到的还是带引号 ETag）。
@@ -2063,12 +2065,30 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      */
     private void requireNotMaskedConfigWrite(
             NamespaceRef ref, String resolvedGroup, String dataId, String rawCurrent, String opType) {
-        if (ref == null || rawCurrent == null || !shouldMaskSecrets(ref.environment)) {
+        if (ref == null || rawCurrent == null) {
+            return;
+        }
+        requireNoMaskedSecretPlaceholder(ref, resolvedGroup, dataId, rawCurrent, opType);
+        if (!shouldMaskSecrets(ref.environment)) {
             return;
         }
         if (ConfigSecretMasker.mask(rawCurrent).equals(rawCurrent)) {
             return;
         }
+        rejectMaskedConfigWrite(ref, resolvedGroup, dataId, opType);
+    }
+
+    private void requireNoMaskedSecretPlaceholder(
+            NamespaceRef ref, String resolvedGroup, String dataId, String content, String opType) {
+        if (ref == null || content == null
+                || !ConfigSecretMasker.containsMaskedSecretPlaceholder(content)) {
+            return;
+        }
+        rejectMaskedConfigWrite(ref, resolvedGroup, dataId, opType);
+    }
+
+    private void rejectMaskedConfigWrite(
+            NamespaceRef ref, String resolvedGroup, String dataId, String opType) {
         String code = InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN.getCode();
         if (InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH.equals(opType)) {
             auditPublish(ref.namespaceId, resolvedGroup, dataId, false, code);

@@ -44,6 +44,8 @@ public final class ConfigSecretMasker {
     private static final Pattern SECRET_KEY = Pattern.compile(
             "(?i).*(pass(word|wd)?|pwd|secret|token|access[._-]?key|secret[._-]?key"
                     + "|private[._-]?key|credential|authorization|api[._-]?key).*");
+    private static final Pattern MASKED_SECRET_PLACEHOLDER = Pattern.compile(
+            "(?i)(?:\\*{4,}|\\b(?:redacted|masked)\\b|(?:\\[|<|__|\\$\\{)(?:redacted|masked)(?:\\]|>|__|\\}))");
 
     /*
      * 2026-11-27 行为变更（生产实测驱动）：原实现的 {@code ^ro[._-]} 只读豁免已**移除**。
@@ -236,6 +238,61 @@ public final class ConfigSecretMasker {
     /** 返回脱敏后的文本（full 档语义）；无命中时原样返回（调用方可据此判断是否真的改动了内容）。 */
     public static String mask(String content) {
         return mask(content, McpCredentialScope.FULL);
+    }
+
+    /** True when a sensitive field contains the redaction placeholder rather than a credential value. */
+    public static boolean containsMaskedSecretPlaceholder(String content) {
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
+        int sensitiveBlockIndent = -1;
+        for (String line : content.split("\\n", -1)) {
+            String trimmed = line.trim();
+            if (sensitiveBlockIndent >= 0) {
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                int indentation = leadingWhitespace(line).length();
+                if (indentation <= sensitiveBlockIndent) {
+                    sensitiveBlockIndent = -1;
+                } else if (MASKED_SECRET_PLACEHOLDER.matcher(line).find()) {
+                    return true;
+                } else {
+                    continue;
+                }
+            }
+
+            Matcher linePair = SCHEME_LINE.matcher(line).find() ? null : LINE.matcher(line);
+            if (linePair != null && linePair.matches() && isSecretKey(linePair.group(3))) {
+                String value = linePair.group(5);
+                if (hasMaskedPlaceholder(value)
+                        && (isSecretKey(linePair.group(3)) || URL_EMBEDDED_SECRET.matcher(value).find())) {
+                    return true;
+                }
+                String trimmedValue = value == null ? "" : value.trim();
+                if (trimmedValue.isEmpty() || YAML_BLOCK_SCALAR.matcher(trimmedValue).matches()) {
+                    sensitiveBlockIndent = leadingWhitespace(line).length();
+                }
+            } else if (linePair != null && linePair.matches()
+                    && URL_EMBEDDED_SECRET.matcher(linePair.group(5)).find()
+                    && hasMaskedPlaceholder(linePair.group(5))) {
+                return true;
+            }
+
+            Matcher jsonPair = JSON_PAIR.matcher(line);
+            while (jsonPair.find()) {
+                String value = jsonPair.group(3);
+                if ((isSecretKey(jsonPair.group(2)) || URL_EMBEDDED_SECRET.matcher(value).find())
+                        && hasMaskedPlaceholder(value)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasMaskedPlaceholder(String value) {
+        return value != null && MASKED_SECRET_PLACEHOLDER.matcher(value).find();
     }
 
     /**

@@ -5,6 +5,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService;
 import io.github.dengmeiluan.infra.mcp.McpArgumentValidator;
 import io.github.dengmeiluan.infra.mcp.McpException;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
+import io.github.dengmeiluan.infra.mcp.McpResourceEnvironmentScope;
 import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
@@ -233,8 +234,9 @@ public final class McpDiagnoseActions {
 
         InfrastructureResourceDetailVO detail = (InfrastructureResourceDetailVO)
                 resourceActions.translateCatalogException(resourceKey, () ->
-                        services.resourceLocatorService.detail(
-                                resourceKey, resourceActions.resourceScope(principal)));
+                        resourceActions.resourceDetail(principal, resourceKey, environment));
+        detail = McpResourceEnvironmentScope.filter(
+                principal, detail, services.connectionService, environment);
         if (detail == null || detail.getResource() == null) {
             throw McpException.invalidParams("resourceKey=\"" + resourceKey + "\" 不存在或不在当前密钥可见范围内");
         }

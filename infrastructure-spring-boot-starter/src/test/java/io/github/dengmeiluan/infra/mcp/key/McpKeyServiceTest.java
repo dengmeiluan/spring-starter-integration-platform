@@ -149,24 +149,28 @@ class McpKeyServiceTest {
     }
 
     @Test
-    void writePermissionGrantsAllowWrite() {
+    void writePermissionWithoutExplicitAllowWriteKeepsWriteGateClosed() {
         McpKeySpec spec = new McpKeySpec();
         spec.setName("writer");
         spec.setPermissions(Arrays.asList("infra:connection:view", "infra:connection:refresh"));
+        assertNull(spec.getAllowWrite());
         McpKeyRecord record = service.issue(KeyFixtures.admin(), spec).getRecord();
-        assertTrue(record.allowWrite(), "授予写权限串 → allowWrite 派生为 true");
+        assertFalse(record.allowWrite(), "省略 allowWrite 时写权限串不能开启写总闸");
+        assertFalse(service.authenticate(service.revealSecret(KeyFixtures.admin(), record.getId())).allowWrite());
     }
 
     @Test
-    void configWritePermissionGrantsAllowWrite() {
-        // 2026-11-27 回归：infra:config:write 曾不在写权限白名单里——签发 key 拿到该串
-        // 也永远派生 allowWrite=false，publish/delete/rollback 三个配置写动作对 store key
-        // 不可达（生产实测 -32003 allow-write=false）。这里钉住派生结果。
+    void configWritePermissionRequiresExplicitAllowWrite() {
         McpKeySpec spec = new McpKeySpec();
         spec.setName("config-writer");
         spec.setPermissions(Arrays.asList("infra:config:view", "infra:config:write"));
         McpKeyRecord record = service.issue(KeyFixtures.admin(), spec).getRecord();
-        assertTrue(record.allowWrite(), "infra:config:write → allowWrite 派生为 true");
+        assertFalse(record.allowWrite(), "配置写权限同样默认关闭写总闸");
+        spec.setAllowWrite(Boolean.TRUE);
+        McpKeyRecord explicitWriter = service.issue(KeyFixtures.admin(), spec).getRecord();
+        assertTrue(explicitWriter.allowWrite(), "仅显式 allowWrite=true 开启写总闸");
+        spec.setAllowWrite(Boolean.FALSE);
+        assertFalse(service.issue(KeyFixtures.admin(), spec).getRecord().allowWrite());
         assertTrue(io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions
                 .isWritePermission("infra:config:write"));
     }

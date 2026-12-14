@@ -278,10 +278,15 @@ public class McpResourceReader {
             throw McpException.forbidden("资源目录模块未装配：资源 " + McpResourceRegistry.RESOURCES
                     + "/{resourceKey} 不可用");
         }
-        InfrastructureResourceDetailVO detail = resourceLocatorService.detail(resourceKey, scope(principal));
+        List<String> environments = McpResourceEnvironmentScope.queryEnvironments(principal, null);
+        InfrastructureResourceDetailVO detail = environments == null
+                ? resourceLocatorService.detail(resourceKey, scope(principal))
+                : resourceLocatorService.detail(resourceKey, scope(principal), environments);
         if (detail == null || detail.getResource() == null) {
             throw McpException.resourceNotFound(McpResourceRegistry.RESOURCES + "/" + resourceKey);
         }
+        detail = McpResourceEnvironmentScope.filter(
+                principal, detail, connectionService, null);
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "resources");
         payload.put("item", resourceRow(detail.getResource()));

@@ -9,11 +9,16 @@ import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigBatchPublishRequest;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
+import io.github.dengmeiluan.infra.web.InfrastructureConfigCenterController;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -280,6 +285,87 @@ class ConfigCenterWriteGuardTests {
     }
 
     // ── 判据单源 ─────────────────────────────────────────────────────────────
+
+    @Test
+    void createRejectsMaskedSecretPlaceholdersRegardlessOfEnvironmentMaskingSwitch() {
+        for (boolean maskAll : new boolean[]{false, true}) {
+            props.setMaskAllSecrets(maskAll);
+            for (String content : new String[]{
+                    "db.password=******\n",
+                    "db.password=prefix-******-suffix\n",
+                    "{\"db\":{\"password\":\"******\"}}",
+                    "api.token: '[REDACTED]'\n",
+                    "private-key: |\n  ******\n",
+                    "redis.url=redis://:******@qa-redis:6379/0\n"}) {
+                InfrastructureConfigCenterException exception = assertThrows(
+                        InfrastructureConfigCenterException.class,
+                        () -> service.publish(request("ns-qa", "DEFAULT_GROUP", "new.yaml", content, "CREATE")),
+                        "CREATE 必须拒绝敏感字段脱敏占位符，maskAll=" + maskAll);
+                assertEquals(InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN,
+                        exception.getErrorCode());
+            }
+        }
+        verifyNoInteractions(client);
+        verify(audit, org.mockito.Mockito.times(12)).recordPublish(
+                "ns-qa", "DEFAULT_GROUP", "new.yaml", null, false, "MASKED_CONFIG_WRITE_FORBIDDEN");
+    }
+
+    @Test
+    void updateRejectsNewMaskedSecretsEvenWhenCurrentConfigContainsNoSecrets() {
+        String current = "app.name=orders\n";
+        when(client.readConfig(any(), anyString(), anyString(), eq("ns-qa"),
+                eq("DEFAULT_GROUP"), eq("app.properties"))).thenReturn(current);
+        InfrastructureConfigCenterException exception = assertThrows(
+                InfrastructureConfigCenterException.class,
+                () -> service.publish(request("ns-qa", "DEFAULT_GROUP", "app.properties",
+                        "app.name=orders\ndb.password=******\n",
+                        DefaultInfrastructureConfigCenterService.md5Hex(current))));
+        assertEquals(InfrastructureConfigCenterErrorCode.MASKED_CONFIG_WRITE_FORBIDDEN,
+                exception.getErrorCode());
+        verify(client, never()).publishConfig(any(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void batchPublishRejectsMaskedCreateAndUpdateWhilePublishingSafeItem() {
+        String current = "app.name=orders\n";
+        when(client.readConfig(any(), anyString(), anyString(), eq("ns-qa"),
+                eq("DEFAULT_GROUP"), eq("update.properties"))).thenReturn(current);
+        InfrastructureConfigBatchPublishRequest body = new InfrastructureConfigBatchPublishRequest();
+        body.setItems(Arrays.asList(
+                request("ns-qa", "DEFAULT_GROUP", "create.properties", "db.password=******\n", "CREATE"),
+                request("ns-qa", "DEFAULT_GROUP", "update.properties", "api.token=__REDACTED__\n",
+                        DefaultInfrastructureConfigCenterService.md5Hex(current)),
+                request("ns-qa", "DEFAULT_GROUP", "safe.properties", "app.name=orders\n", "CREATE")));
+        InfrastructureConfigCenterController controller = new InfrastructureConfigCenterController(
+                service, mock(InfrastructureAuditEnrichment.class),
+                mock(InfrastructureAuditDigestService.class), audit);
+
+        InfrastructureConfigBatchResult result = controller.batchPublish(body,
+                new org.springframework.mock.web.MockHttpServletRequest(
+                        "POST", "/api/infrastructure/config-center/batch-publish")).getBody().getData();
+
+        assertEquals(3, result.getTotal());
+        assertEquals(1, result.getSucceeded());
+        assertEquals(2, result.getFailed());
+        assertEquals("MASKED_CONFIG_WRITE_FORBIDDEN", result.getResults().get(0).getCode());
+        assertEquals("MASKED_CONFIG_WRITE_FORBIDDEN", result.getResults().get(1).getCode());
+        assertTrue(result.getResults().get(2).isSuccess());
+        verify(client).publishConfig(any(), anyString(), anyString(), eq("ns-qa"),
+                eq("DEFAULT_GROUP"), eq("safe.properties"), eq("app.name=orders\n"),
+                eq("properties"), eq(DefaultInfrastructureConfigCenterService.md5Hex("")));
+        verify(client, org.mockito.Mockito.times(1)).publishConfig(any(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void createAllowsRealTestSecretsAndNonSecretAsterisks() {
+        String content = "db.password=real-qa-password\napp.banner=******\n# ****** separator\n";
+        assertNotNull(service.publish(request("ns-qa", "DEFAULT_GROUP", "safe.properties", content, "CREATE")));
+        verify(client).publishConfig(any(), anyString(), anyString(), eq("ns-qa"),
+                eq("DEFAULT_GROUP"), eq("safe.properties"), eq(content),
+                eq("properties"), eq(DefaultInfrastructureConfigCenterService.md5Hex("")));
+    }
 
     @Test
     void isPublicNamespaceCoversAllThreeShapes() {

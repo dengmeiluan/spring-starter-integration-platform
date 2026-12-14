@@ -505,6 +505,26 @@
         order by environment asc, region_id asc, instance_name asc, id asc
     </select>
 
+    <select id="selectLogicalFamilyLocationsByEnvironments" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and environment in
+          <foreach collection="environments" item="environment" open="(" separator="," close=")">
+              #{environment}
+          </foreach>
+          <choose>
+              <when test="logicalFamilyKey != null">
+                  and logical_family_key = #{logicalFamilyKey}
+              </when>
+              <otherwise>
+                  and resource_key = #{resourceKey}
+              </otherwise>
+          </choose>
+        order by environment asc, region_id asc, instance_name asc, id asc
+    </select>
+
     <!-- 2026-09-24 stale 失活批：源整体下线/失联后 markInactive 无人触发（它只覆盖
          「本轮被扫描的源」的缺失行），其目录行永久 active 污染目录与检索——按
          last_seen_at 全局扫尾。可自愈：源回归后重扫 upsertBatch ON CONFLICT 刷回

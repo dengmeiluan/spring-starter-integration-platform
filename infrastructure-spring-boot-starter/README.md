@@ -20,6 +20,8 @@
 >    投影维护链（Maintainer/MaintenanceService/BootstrapChecker）随 starter 无条件装配，无需配置；
 >    升级后请从 yml 删除该键。
 > 5. **升级前置（DBA/运维）**：在 infra PG 库执行 `CREATE EXTENSION pg_search;` 后重启；
+>    Flyway V31 为配置内容索引尝试自动创建 `pg_trgm`；若迁移账号无扩展创建权限，需 DBA 执行
+>    `CREATE EXTENSION pg_trgm;` 后重跑迁移。
 >    表结构由 Flyway `infra-schema-pg/V5__search_doc_projection.sql`（建双投影表 + BM25/B-tree
 >    索引 + 存量幂等回填）与 `V6__drop_dead_logical_group_search_index.sql`（清理退役索引）
 >    自动迁移；存量数据迁移内回填完成，无需人工导数据。

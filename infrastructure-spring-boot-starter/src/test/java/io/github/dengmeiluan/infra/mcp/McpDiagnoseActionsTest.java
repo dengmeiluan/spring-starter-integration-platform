@@ -21,6 +21,8 @@ import io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -28,6 +30,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -203,5 +206,74 @@ class McpDiagnoseActionsTest {
         assertThrows(McpException.class, () ->
                 invoker.invoke(noPerms, McpToolRegistry.TOOL_DIAGNOSE, "resource",
                         Collections.<String, Object>singletonMap("resourceKey", "rk-orders")));
+    }
+
+    @Test
+    void resourceDiagnosisWithoutEnvironmentNeverReturnsOtherOrUnknownEnvironments() {
+        InfrastructurePlatformLinkService links = mock(InfrastructurePlatformLinkService.class);
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        InfrastructureResourceLocatorService resources = mock(InfrastructureResourceLocatorService.class);
+        InfrastructureResourceGroupVO group = new InfrastructureResourceGroupVO(
+                "rk-scoped", "orders", InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE,
+                Arrays.asList("qa", "prod", "uat", "staging"), 4, "trade_db", Instant.now());
+        List<InfrastructureResourceLocationVO> locations = Arrays.asList(
+                scopedLocation("qa", "conn-qa"), scopedLocation("prod", "conn-prod"),
+                scopedLocation("uat", "conn-uat"), scopedLocation("staging", "conn-unknown"),
+                scopedLocation(null, "conn-missing"));
+        List<InfrastructureRelatedConnectionVO> related = Arrays.asList(
+                related("conn-qa"), related("conn-prod"), related("conn-uat"),
+                related("conn-unknown"), related("conn-missing"));
+        when(resources.detail(eq("rk-scoped"), any(InfrastructureAccessScope.class),
+                eq(Collections.singletonList("qa"))))
+                .thenReturn(new InfrastructureResourceDetailVO(group, Collections.emptyList(), locations,
+                        Collections.emptyList(), null, Collections.emptyList(), related));
+        when(connections.findById("conn-qa")).thenReturn(connectionAt("conn-qa", "qa"));
+        when(connections.findById("conn-prod")).thenReturn(connectionAt("conn-prod", "prod"));
+        when(connections.findById("conn-uat")).thenReturn(connectionAt("conn-uat", "uat"));
+        when(connections.findById("conn-unknown")).thenReturn(connectionAt("conn-unknown", "staging"));
+        when(connections.findById("conn-missing")).thenReturn(connectionAt("conn-missing", null));
+
+        McpCredentialPolicy policy = new McpCredentialPolicy(
+                McpCredentialScope.FULL, null, null, Collections.singleton("qa"), null, 0L);
+        McpPrincipal principal = new McpPrincipal("qa-key",
+                new LinkedHashSet<String>(Arrays.asList(
+                        "infra:resource-locator:view", "infra:connection:view")), false,
+                "key", Collections.singletonList("infra_diagnose"), "key-qa", policy);
+        McpDiagnoseResponse.Data result = (McpDiagnoseResponse.Data) new McpToolInvoker(
+                links, connections, resources).invoke(principal,
+                McpToolRegistry.TOOL_DIAGNOSE, "resource",
+                Collections.<String, Object>singletonMap("resourceKey", "rk-scoped"));
+
+        McpDiagnoseResponse.Resource resource = result.dependencies().resources().get(0);
+        assertEquals(Collections.singletonList("qa"),
+                resource.locations().stream().map(McpDiagnoseResponse.Location::environment).toList());
+        assertEquals(Collections.singletonList("conn-qa"), resource.upstreamConnections());
+        assertEquals(Collections.singletonList("conn-qa"),
+                result.dependencies().connections().stream()
+                        .map(McpDiagnoseResponse.Connection::connectionId).toList());
+        assertFalse(String.valueOf(result).contains("conn-prod"));
+        assertFalse(String.valueOf(result).contains("conn-uat"));
+        assertFalse(String.valueOf(result).contains("conn-unknown"));
+        assertFalse(String.valueOf(result).contains("conn-missing"));
+        assertValidDiagnoseEnvelope("resource", result);
+    }
+
+    private static InfrastructureResourceLocationVO scopedLocation(String environment, String connectionId) {
+        return new InfrastructureResourceLocationVO(
+                "rk-scoped", environment, InfrastructureProviderType.SELF_HOSTED,
+                InfrastructureProductType.MYSQL, "alias-" + connectionId, "cn-east", "instance-1",
+                "instance-" + connectionId, "trade_db", "namespace-" + connectionId, environment,
+                "DEFAULT_GROUP", "orders.yaml", Collections.singletonMap("connectionId", connectionId),
+                Instant.now());
+    }
+
+    private static InfrastructureRelatedConnectionVO related(String id) {
+        return new InfrastructureRelatedConnectionVO(id, "name-" + id, "SELF_HOSTED");
+    }
+
+    private static InfrastructureConnectionVO connectionAt(String id, String environment) {
+        return InfrastructureConnectionVO.builder().connectionId(id).environment(environment)
+                .productType("MYSQL").build();
     }
 }

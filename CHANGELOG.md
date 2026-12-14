@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [3.0.0.RELEASE] - 2026-12-15
+### Java 21 + Spring Boot 3.4 + 高星开源底座全面重构、AI-Native MCP v3 与 React 19 / AntD 6 控制台现代化
+
+- **后端现代化与高星开源底座（Java 21 + Spring Boot 3.4.13 + Jakarta EE 10 + Virtual Threads）**：
+  - 全面迁移至 Java 21 LTS（隔离 JDK 21 运行，零影响既有 Java 8 宿主）与 Spring Boot 3.4.13，启用虚拟线程并发执行与 HikariCP 原生 `keepaliveTime=240000ms`；Flyway 升级至 10.20.1（`V31`–`V33`）。
+  - 全面替换自研轮子为成熟开源库：Caffeine 3.1.8（根治 `authzKeysCache` 32 位 `hashCode()` 碰撞并替换全部泄漏锁 Map）、Resilience4j 2.3.0（Bulkhead + CircuitBreaker）、Bucket4j 8.11.0（平滑令牌桶限流 + `V33` 状态持久化）、ShedLock 6.3.0（`V32` 分布式定时任务锁）、`java-diff-utils 4.15`、SnakeYAML `LoaderOptions`、Google RE2J 1.7（抗 ReDoS）、Guava 33.4、`seancfoley/IPAddress 5.5.1`（IPv4/IPv6/CIDR/IPv4-mapped 抗 XFF 伪造）、Commons CSV 1.12（OWASP 公式防护）、`McpSecretCipher` v2（PBKDF2-HMAC-SHA256 + AES-GCM，兼容 v1）。
+  - 统一搜索升级为 3 档精准排序（Exact > Prefix > `pg_search` BM25）与 `V31` 索引（内置幂等 `pg_trgm` 扩展守卫）；`JdbcInfraSecurityAuditStore` 升级为异步微批写 + `pg_search` BM25 检索；配置快照同步引入 `succeededNamespaces` 失败水印防误删。
+- **AI-Native MCP v3 与一跳复合排障（`infra_diagnose`）**：
+  - 彻底拆解原 9,747 行 `McpToolInvoker.java` 为 **419 行调度入口 + 20 个内聚领域 Action 类**（删除 `McpActionRuntime`）。
+  - 新增一跳 AI-Agent 复合排障工具 **`infra_diagnose`**（`action = service | resource | connection`，`depth = summary | standard | deep`），整合连接/资源/拓扑/配置上下文、权限 fail-closed 下推、脱敏与可行动 `nextCall`，严格符合 Victools 4.37 + NetworkNT 1.5.6 JSON Schema Draft 2020-12 零 `null` 规范。
+  - 安全终审加固：MCP 资源详情与 `infra_diagnose` 强制下推 API Key `environments` 作用域（`McpResourceEnvironmentScope` fail-closed）；签发 API Key 省略 `allowWrite` 严格默认 `false`；MCP `refresh-stale` 拒绝缺失/空 `environments`；配置中心 `CREATE`/批量发布同步拦截敏感字段脱敏占位符。
+- **前端高星开源底座与 UI/UX 全面现代重构（React 19 + AntD 6 + Tailwind v4）**：
+  - 升级 React 19.2.3 + Vite 7.3 + Ant Design 6.7.2（原生 `darkAlgorithm` + `cssVar` + `<StyleProvider layer>`）+ Tailwind CSS v4 + Zustand 5 + TanStack Query v5 / Virtual + Sonner + `cmdk` + `fuzzysort` + `react-hotkeys-hook` v5 + Day.js。
+  - 配置中心全面重建于 CodeMirror 6 + `@codemirror/merge` + `diff` Myers + `yaml` + `jsonc-parser` + `@uiw/react-json-view` + `fflate` ZIP + `papaparse` CSV；表格与图表切换为 `write-excel-file`、事件委托 `useCellTitleFallback`、懒加载 `echarts/core` 图表套件与 SSE `Last-Event-ID` 断点续传。
+  - 三大巨页彻底模块化瘦身：`McpAccessPage.tsx`（356 KB → 21.5 KB）、`ResourceLocatorPage.tsx`（314 KB → 13.5 KB）、`ConnectionsPage.tsx`（170 KB → 8.6 KB），配置中心 UI 同步收口为非生产环境白名单 fail-closed 保护。
+  - 落地真机 **Playwright + `@axe-core/playwright`** 40/40 端到端与 WCAG 2.1 AA 无障碍门禁（7 主路由 × 明暗双主题 × 390/768/1440 视口 0 critical/serious 违规、0 横向溢出）与 **Knip** 死代码/幽灵依赖清零。
+
 ## [2.1.0.RELEASE] - 2026-12-14
 ### Infra PG 全聚合与极致读写性能、AI-Native MCP v2、控制台体验重塑与 SRE 硬化
 

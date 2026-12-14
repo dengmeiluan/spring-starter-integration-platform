@@ -56,7 +56,8 @@ class InfrastructureResourceMapperContractTest {
                 "upsertBatch", "selectActiveBySourceKey", "incrementMissing", "resetMissing",
                 "markInactive", "selectLatestSeenAt",
                 "selectByResourceKey",
-                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified",
+                "selectLogicalFamilyLocations", "selectLogicalFamilyLocationsByEnvironments",
+                "markOneInactive", "touchVerified",
                 // 2026-11-21 波7 K4：矩阵/审计只读聚合
                 "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
                 // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维（只读聚合）
@@ -753,7 +754,8 @@ class InfrastructureResourceMapperContractTest {
                 "upsertBatch", "selectActiveBySourceKey", "incrementMissing", "resetMissing",
                 "markInactive", "selectLatestSeenAt",
                 "selectByResourceKey",
-                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified",
+                "selectLogicalFamilyLocations", "selectLogicalFamilyLocationsByEnvironments",
+                "markOneInactive", "touchVerified",
                 // V4/T13 新增批准项：reconcile 回表与投影维护
                 "selectActiveByLogicalIdentities", "selectDistinctActiveIdentities",
                 "selectActiveKeysBySourceKey",
@@ -800,6 +802,8 @@ class InfrastructureResourceMapperContractTest {
         expectedParamNames.put("selectByResourceKey", Arrays.asList("origin", "resourceKey"));
         expectedParamNames.put("selectLogicalFamilyLocations",
                 Arrays.asList("origin", "logicalFamilyKey", "resourceKey"));
+        expectedParamNames.put("selectLogicalFamilyLocationsByEnvironments",
+                Arrays.asList("origin", "logicalFamilyKey", "resourceKey", "environments"));
         expectedParamNames.put("markOneInactive", Arrays.asList(
                 "origin", "resourceKey", "updateTime"));
         expectedParamNames.put("touchVerified", Arrays.asList(
