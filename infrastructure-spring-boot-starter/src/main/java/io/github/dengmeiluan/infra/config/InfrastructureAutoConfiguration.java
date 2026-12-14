@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.config;
 
 import io.github.dengmeiluan.infra.spi.InMemoryInfrastructureCache;
+import io.github.dengmeiluan.infra.audit.RequestAttributeInfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.InfrastructureCache;
@@ -100,8 +101,8 @@ public class InfrastructureAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public InfrastructureAuditEnrichment infrastructureAuditEnrichment() {
-        log.warn("[Infrastructure] 宿主未提供 InfrastructureAuditEnrichment 实现，审计增强字段将被丢弃；请提供实现或确认无需审计增强");
-        return new NoOpInfrastructureAuditEnrichment();
+        log.info("[Infrastructure] 审计增强默认启用 RequestAttributeInfrastructureAuditEnrichment（支持 5xx 领域错误码捕获；宿主可自定义 Bean 覆盖）");
+        return new RequestAttributeInfrastructureAuditEnrichment();
     }
 
     /**

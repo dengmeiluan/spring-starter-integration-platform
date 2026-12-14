@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -67,6 +68,9 @@ public class InfraSecurityAuditService {
     static final int MIN_RETENTION_DAYS = 7;
     static final int DEFAULT_RETENTION_DAYS = 30;
     static final long PRUNE_INTERVAL_MILLIS = 3_600_000L;
+    static final long SERVER_ERROR_DEDUP_WINDOW_MILLIS = 60_000L;
+    private static final int MAX_SERVER_ERROR_DEDUP_KEYS = 512;
+    public static final String GUARD_SERVER_ERROR = "SERVER_ERROR";
 
     private static final String HOST_MIRROR_MODULE = "基础设施-MCP";
 
@@ -91,6 +95,8 @@ public class InfraSecurityAuditService {
     private final LongSupplier clock;
     private final boolean durable;
     private final AtomicLong lastPruneAt = new AtomicLong(0L);
+    private final ConcurrentHashMap<String, Long> serverErrorDedupLastSeen =
+            new ConcurrentHashMap<String, Long>();
     private volatile boolean mcpRecorderAttached;
     /** 可选 MCP 密钥归属人解析器（keyId / keyPrefix / keyName → 签发人用户名）。 */
     private volatile Function<String, String> keyOwnerResolver;
@@ -456,8 +462,9 @@ public class InfraSecurityAuditService {
         record.setOutcome(outcome);
         record.setRiskLevel(classifyRisk(domain, action, env, outcome, null));
         if (InfraSecurityAuditRecord.OUTCOME_FAILED.equals(outcome)) {
-            record.setErrorCode("HTTP_" + status);
-            record.setErrorSummary("HTTP " + status);
+            String enrichedCode = RequestAttributeInfrastructureAuditEnrichment.getErrorCode(request);
+            record.setErrorCode(nonEmpty(enrichedCode, "HTTP_" + status));
+            record.setErrorSummary(enrichedCode != null ? "HTTP " + status + " " + enrichedCode : "HTTP " + status);
         }
         record.setRequestId(extractRequestId(request));
         record.setDurationMs(Math.max(0L, durationMs));
@@ -465,6 +472,92 @@ public class InfraSecurityAuditService {
 
         sealAndPersist(record);
         return record;
+    }
+
+    // ───────────────────────── 写入通道 5b：服务端 5xx 故障（含 DATA_STORE_UNAVAILABLE）留痕 ─────────────────────────
+
+    /**
+     * 捕获 {@code /api/infrastructure/**} 服务端 5xx 响应（尤其是 {@code DATA_STORE_UNAVAILABLE}），
+     * 按 {@code path + "|" + errorCode} 在 1 分钟窗口内去重，避免连接池抖动或共享库故障时写爆审计表。
+     */
+    public InfraSecurityAuditRecord recordHttpServerError(HttpServletRequest request,
+                                                          int status,
+                                                          String errorCode,
+                                                          InfraUser user,
+                                                          long durationMs) {
+        if (request == null || status < 500) {
+            return null;
+        }
+        request.setAttribute(ATTR_AUDITED, Boolean.TRUE);
+        long now = clock.getAsLong();
+        String path = sanitizeText(stripContextPath(request), 256);
+        String resolvedErrorCode = sanitizeText(nonEmpty(errorCode, "HTTP_" + status), 64);
+        String dedupKey = nonEmpty(path, "/") + "|" + nonEmpty(resolvedErrorCode, "HTTP_" + status);
+        if (!acquireServerErrorDedupSlot(dedupKey, now)) {
+            return null;
+        }
+
+        InfraSecurityAuditRecord record = new InfraSecurityAuditRecord();
+        record.setId(UUID.randomUUID().toString());
+        record.setOccurredAt(now);
+        record.setChannel(InfraSecurityAuditRecord.CHANNEL_UI);
+        if (user != null) {
+            record.setActorType(InfraSecurityAuditRecord.ACTOR_HUMAN);
+            record.setActorId(user.getId() == null ? null : String.valueOf(user.getId()));
+            record.setActorName(sanitizeText(nonEmpty(user.getUsername(), "authenticated"), 128));
+        } else {
+            String principalName = request.getUserPrincipal() == null ? null : request.getUserPrincipal().getName();
+            record.setActorType(principalName != null
+                    ? InfraSecurityAuditRecord.ACTOR_HUMAN
+                    : InfraSecurityAuditRecord.ACTOR_MACHINE);
+            record.setActorName(sanitizeText(nonEmpty(principalName, "system"), 128));
+        }
+
+        String method = normalizeMethod(request.getMethod(), request);
+        String env = detectEnvironmentFromRequest(request, path);
+        String module = "基础设施服务端故障";
+        String action = "HTTP_" + status + "_" + method;
+        record.setDomain(classifyDomain(module, action, path, null));
+        record.setModule(module);
+        record.setAction(action);
+        record.setMethod(method);
+        record.setPath(path);
+        String enrichedResource = RequestAttributeInfrastructureAuditEnrichment.getResource(request);
+        String resource = enrichedResource != null
+                ? enrichedResource
+                : "httpStatus=" + status + ";path=" + nonEmpty(path, "/") + ";errorCode=" + resolvedErrorCode;
+        record.setResource(sanitizeText(resource, 256));
+        record.setEnvironment(env);
+        record.setOutcome(InfraSecurityAuditRecord.OUTCOME_FAILED);
+        record.setGuardTriggered(GUARD_SERVER_ERROR);
+        record.setRiskLevel(InfraSecurityAuditRecord.RISK_HIGH);
+        record.setErrorCode(resolvedErrorCode);
+        record.setErrorSummary(sanitizeText("HTTP " + status + " " + resolvedErrorCode, 200));
+        record.setRequestId(extractRequestId(request));
+        record.setDurationMs(Math.max(0L, durationMs));
+        applyResolvedClientIp(record, request, null, false);
+
+        sealAndPersist(record);
+        return record;
+    }
+
+    private boolean acquireServerErrorDedupSlot(String key, long now) {
+        if (serverErrorDedupLastSeen.size() >= MAX_SERVER_ERROR_DEDUP_KEYS) {
+            long expiry = now - SERVER_ERROR_DEDUP_WINDOW_MILLIS;
+            serverErrorDedupLastSeen.entrySet().removeIf(entry -> entry.getValue().longValue() < expiry);
+            if (serverErrorDedupLastSeen.size() >= MAX_SERVER_ERROR_DEDUP_KEYS) {
+                serverErrorDedupLastSeen.clear();
+            }
+        }
+        final boolean[] acquired = new boolean[] { false };
+        serverErrorDedupLastSeen.compute(key, (k, previous) -> {
+            if (previous == null || now - previous.longValue() >= SERVER_ERROR_DEDUP_WINDOW_MILLIS) {
+                acquired[0] = true;
+                return Long.valueOf(now);
+            }
+            return previous;
+        });
+        return acquired[0];
     }
 
     // ───────────────────────── 写入通道 6：统一安全守卫拒绝落账 ─────────────────────────

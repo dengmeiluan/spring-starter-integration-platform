@@ -853,6 +853,7 @@ class ConfigCenterAllEnvMaskingTest {
         McpKeySpec spec = new McpKeySpec();
         spec.setName("qa-config-agent");
         spec.setRole("ADMIN");
+        spec.setAllowWrite(true);
         spec.setPermissions(Arrays.asList("infra:config:view", "infra:config:write"));
         McpKeyService.Caller adminCaller = new McpKeyService.Caller("admin",
                 new HashSet<String>(Arrays.asList("infra:mcp:key:manage-all", "infra:config:view", "infra:config:write")));
@@ -882,7 +883,7 @@ class ConfigCenterAllEnvMaskingTest {
 
         Map<String, Object> pubResp = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{"
-                        + "\"name\":\"infra_config_center\",\"arguments\":{"
+                        + "\"name\":\"infra_config_write\",\"arguments\":{"
                         + "\"action\":\"publish-config\",\"namespaceId\":\"n-qa\","
                         + "\"group\":\"DEFAULT_GROUP\",\"dataId\":\"mysql_conn.properties\","
                         + "\"content\":\"x=1\",\"baseMd5\":\"abc\",\"confirm\":true}}}",
@@ -893,7 +894,7 @@ class ConfigCenterAllEnvMaskingTest {
 
         Map<String, Object> delResp = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{"
-                        + "\"name\":\"infra_config_center\",\"arguments\":{"
+                        + "\"name\":\"infra_config_write\",\"arguments\":{"
                         + "\"action\":\"delete-config\",\"namespaceId\":\"n-qa\","
                         + "\"group\":\"DEFAULT_GROUP\",\"dataId\":\"mysql_conn.properties\","
                         + "\"expectedMd5\":\"abc\",\"confirm\":true}}}",
@@ -911,7 +912,7 @@ class ConfigCenterAllEnvMaskingTest {
 
         Map<String, Object> directDelResp = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{"
-                        + "\"name\":\"infra_config_center\",\"arguments\":{"
+                        + "\"name\":\"infra_config_write\",\"arguments\":{"
                         + "\"action\":\"delete-config\",\"namespaceId\":\"n-qa\","
                         + "\"group\":\"DEFAULT_GROUP\",\"dataId\":\"mysql_conn.properties\","
                         + "\"expectedMd5\":\"abc\",\"confirm\":true}}}",
@@ -958,7 +959,7 @@ class ConfigCenterAllEnvMaskingTest {
         customProxyCtx.setHttp("POST /mcp");
         Map<String, Object> customResp = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{"
-                        + "\"name\":\"infra_config_center\",\"arguments\":{"
+                        + "\"name\":\"infra_config_write\",\"arguments\":{"
                         + "\"action\":\"delete-config\",\"namespaceId\":\"n-qa\","
                         + "\"group\":\"DEFAULT_GROUP\",\"dataId\":\"mysql_conn.properties\","
                         + "\"expectedMd5\":\"abc\",\"confirm\":true}}}",

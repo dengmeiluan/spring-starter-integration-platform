@@ -11,6 +11,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureLettuceRedisReadOnlyProbe;
 import io.github.dengmeiluan.infra.core.RedisCatalogDataPlane;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import io.lettuce.core.resource.ClientResources;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -19,13 +20,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,21 +45,42 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
-public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceDetailPanelProvider {
+public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceDetailPanelProvider, DisposableBean {
 
     private static final long TTL_SECONDS = 30;
     /** 实例实时面板硬上限：1,800ms 内必须返回（或取消），绝不拖死交互请求。 */
     static final long PANEL_TIMEOUT_MS = 1_800L;
+    private static final int PANEL_CORE_THREADS = 4;
+    private static final int PANEL_MAX_THREADS = 16;
+    private static final int PANEL_QUEUE_CAPACITY = 64;
 
     private static final AtomicInteger WORKER_SEQ = new AtomicInteger(0);
-    private static final ExecutorService PANEL_EXECUTOR = Executors.newCachedThreadPool(new ThreadFactory() {
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "infra-redis-panel-" + WORKER_SEQ.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        }
-    });
+    private final ExecutorService panelExecutor = createBoundedPanelExecutor();
+
+    private static ExecutorService createBoundedPanelExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                PANEL_CORE_THREADS,
+                PANEL_MAX_THREADS,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(PANEL_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable, "infra-redis-panel-" + WORKER_SEQ.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    @Override
+    public void destroy() {
+        panelExecutor.shutdownNow();
+    }
 
     private final RedisCatalogDataPlane dataPlane;
     private final io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver resolver;
@@ -220,7 +244,13 @@ public class InfrastructureRedisInstanceDetailPanelProvider implements ResourceD
                         }
                     }
                 });
-        Future<Map<String, Map<String, String>>> future = PANEL_EXECUTOR.submit(task);
+        Future<Map<String, Map<String, String>>> future;
+        try {
+            future = panelExecutor.submit(task);
+        } catch (RejectedExecutionException rejected) {
+            secret.wipeIfNotStarted();
+            return Collections.emptyMap();
+        }
         try {
             Map<String, Map<String, String>> result = future.get(budgetMs, TimeUnit.MILLISECONDS);
             return result == null ? Collections.<String, Map<String, String>>emptyMap() : result;

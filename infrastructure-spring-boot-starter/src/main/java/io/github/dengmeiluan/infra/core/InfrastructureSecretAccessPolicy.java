@@ -85,7 +85,7 @@ public final class InfrastructureSecretAccessPolicy {
         if (EnvironmentDomains.isTestEnvironment(environment)) {
             if (supportsReadOnlyPrefix(descriptor)
                     && "READ_ONLY_PREFIX".equals(credentialMode)) {
-                log.warn("[RO-BYPASS] capabilities granted via READ_ONLY_PREFIX channel "
+                log.debug("[RO-BYPASS] capabilities granted via READ_ONLY_PREFIX channel "
                                 + "sourceKey={} productType={}",
                         resolved.getSource().getConnectionSourceKey(), resolved.getProductType());
                 return reviewedCapabilities(resolved,
@@ -108,10 +108,8 @@ public final class InfrastructureSecretAccessPolicy {
         }
         if (supportsReadOnlyPrefix(descriptor)
                 && "READ_ONLY_PREFIX".equals(credentialMode)) {
-            // 第五十三轮（可疑点 3 收口·透明化）：ro 直通绕过来源白名单与环境闸门
-            // 是 2.0.21 设计（账号只读凭据，泄露风险低），但必须留痕可审计——
-            // WARN 级（logback 吞 INFO 纪律），不改变放行行为。
-            log.warn("[RO-BYPASS] capabilities granted via READ_ONLY_PREFIX channel "
+            // 列表/能力评估走 DEBUG 防日志风暴；实际 reveal / copy / handoff 动作仍落 WARN 留痕
+            log.debug("[RO-BYPASS] capabilities granted via READ_ONLY_PREFIX channel "
                             + "sourceKey={} productType={}",
                     resolved.getSource().getConnectionSourceKey(), resolved.getProductType());
             return reviewedCapabilities(resolved,
@@ -194,12 +192,14 @@ public final class InfrastructureSecretAccessPolicy {
         if (!capabilitiesFor(resolved).allowsReveal(field)) {
             throw new BizException("秘密字段不可用");
         }
+        logRoBypassActionIfApplicable("reveal", field, resolved);
     }
 
     public void requireCopyAllowed(ResolvedInfrastructureConnection resolved, String format) {
         if (!capabilitiesFor(resolved).allowsCopy(format)) {
             throw new BizException("复制格式不受支持");
         }
+        logRoBypassActionIfApplicable("copy", format, resolved);
     }
 
     public void requireUiReadOnlyRevealAllowed(ResolvedInfrastructureConnection resolved,
@@ -210,6 +210,7 @@ public final class InfrastructureSecretAccessPolicy {
         InfrastructureSecretCapabilities capabilities =
                 capabilitiesFor(resolved, proof, environment, now);
         if (capabilities.allowsReveal(field)) {
+            logRoBypassActionIfApplicable("reveal", field, resolved);
             return;
         }
         if (!EnvironmentDomains.isTestEnvironment(environment)
@@ -231,6 +232,7 @@ public final class InfrastructureSecretAccessPolicy {
         InfrastructureSecretCapabilities capabilities =
                 capabilitiesFor(resolved, proof, environment, now);
         if (capabilities.allowsCopy(format)) {
+            logRoBypassActionIfApplicable("copy", format, resolved);
             return;
         }
         if (!EnvironmentDomains.isTestEnvironment(environment)
@@ -242,6 +244,26 @@ public final class InfrastructureSecretAccessPolicy {
             throw writableDenied(resolved, environment, format);
         }
         throw new BizException("复制格式不受支持");
+    }
+
+    private void logRoBypassActionIfApplicable(String action,
+                                               String target,
+                                               ResolvedInfrastructureConnection resolved) {
+        if (resolved == null || resolved.getSafeFields() == null) {
+            return;
+        }
+        if (!"READ_ONLY_PREFIX".equals(resolved.getSafeFields().get("credentialMode"))) {
+            return;
+        }
+        InfrastructureProductDescriptor descriptor =
+                productRegistry.describeOrUnknown(resolved.getProductType());
+        if (supportsReadOnlyPrefix(descriptor)) {
+            log.warn("[RO-BYPASS] {} target={} allowed via READ_ONLY_PREFIX channel sourceKey={} productType={}",
+                    action,
+                    target,
+                    resolved.getSource() == null ? "-" : resolved.getSource().getConnectionSourceKey(),
+                    resolved.getProductType());
+        }
     }
 
     /**

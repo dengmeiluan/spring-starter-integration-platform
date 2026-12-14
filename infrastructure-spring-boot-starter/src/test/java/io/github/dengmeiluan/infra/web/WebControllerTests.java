@@ -843,8 +843,9 @@ public final class WebControllerTests {
 
             Map<String, Object> body = response.getBody().getData();
             assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList(
-                    "keyword", "scannedConfigs", "matches", "truncated", "errors", "durationMs")),
+                    "keyword", "scannedConfigs", "matches", "truncated", "errors", "durationMs", "source")),
                     body.keySet(), "顶层字段与前端契约逐字段一致（字段名不可变），实际=" + body.keySet());
+            assertEquals("nacos-live", body.get("source"));
             assertEquals("jdbc-old-host", body.get("keyword"), "回显去掉首尾空白");
             assertEquals(Integer.valueOf(2), body.get("scannedConfigs"));
             List<Map<String, Object>> matches = (List<Map<String, Object>>) body.get("matches");

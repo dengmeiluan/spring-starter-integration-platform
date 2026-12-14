@@ -4,6 +4,7 @@ import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.audit.RequestAttributeInfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditEnrichment;
@@ -97,8 +98,8 @@ public final class HostCompatibilityTests {
                         context.getStartupFailure());
                 InfrastructureAuditEnrichment bean = context.getBean(InfrastructureAuditEnrichment.class);
                 assertNotNull("宿主未装配时应注册默认 InfrastructureAuditEnrichment", bean);
-                assertTrue("默认实现应为 NoOpInfrastructureAuditEnrichment，实际：" + bean.getClass(),
-                        bean instanceof NoOpInfrastructureAuditEnrichment);
+                assertTrue("默认实现应为 RequestAttributeInfrastructureAuditEnrichment，实际：" + bean.getClass(),
+                        bean instanceof RequestAttributeInfrastructureAuditEnrichment);
             });
         }
     }

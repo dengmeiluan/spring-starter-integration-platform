@@ -80,14 +80,23 @@ public final class InfrastructureSecurityDenialAuditFilter extends OncePerReques
                     && !Boolean.TRUE.equals(request.getAttribute(ATTR_POST_AUTH_HANDLED))
                     && status != HttpServletResponse.SC_UNAUTHORIZED
                     && status != HttpServletResponse.SC_FORBIDDEN) {
-                // 单测直调外层过滤器（未挂载内层过滤器）时同样捕获有价值的人类 UI 操作
-                InfraUser user = resolveCapturedOrCurrentUser(request, securityContextSupplier);
-                if (user != null && shouldAuditHumanUiRequest(request)) {
-                    InfraSecurityAuditService service = auditServiceSupplier == null ? null : auditServiceSupplier.get();
-                    if (service != null) {
+                InfraSecurityAuditService service = auditServiceSupplier == null ? null : auditServiceSupplier.get();
+                if (service != null) {
+                    InfraUser user = resolveCapturedOrCurrentUser(request, securityContextSupplier);
+                    if (user != null && shouldAuditHumanUiRequest(request)) {
                         String action = resolveSemanticAction(request.getMethod(), stripContextPath(request));
                         service.recordHumanUiAction(request, status, action, user, durationMs);
+                    } else if (status >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
+                        String errorCode = RequestAttributeInfrastructureAuditEnrichment.getErrorCode(request);
+                        service.recordHttpServerError(request, status, errorCode, user, durationMs);
                     }
+                }
+            } else if (status >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR && !alreadyAudited) {
+                InfraSecurityAuditService service = auditServiceSupplier == null ? null : auditServiceSupplier.get();
+                if (service != null) {
+                    InfraUser user = resolveCapturedOrCurrentUser(request, securityContextSupplier);
+                    String errorCode = RequestAttributeInfrastructureAuditEnrichment.getErrorCode(request);
+                    service.recordHttpServerError(request, status, errorCode, user, durationMs);
                 }
             }
         }
@@ -150,16 +159,21 @@ public final class InfrastructureSecurityDenialAuditFilter extends OncePerReques
                 // 认证/鉴权异常交由 ExceptionTranslationFilter 写出 401/403 后，由外层过滤器统一记为 DENIED（切忌在 finally 中 return 吞异常）
                 if (thrown == null || !isSecurityDenialException(thrown)) {
                     int status = thrown != null ? HttpServletResponse.SC_INTERNAL_SERVER_ERROR : response.getStatus();
+                    boolean alreadyAudited = Boolean.TRUE.equals(
+                            request.getAttribute(InfraSecurityAuditService.ATTR_AUDITED));
                     if (status != HttpServletResponse.SC_UNAUTHORIZED
                             && status != HttpServletResponse.SC_FORBIDDEN
-                            && captured != null
-                            && !Boolean.TRUE.equals(request.getAttribute(InfraSecurityAuditService.ATTR_AUDITED))
-                            && shouldAuditHumanUiRequest(request)) {
+                            && !alreadyAudited) {
                         InfraSecurityAuditService service = auditServiceSupplier == null ? null : auditServiceSupplier.get();
                         if (service != null) {
                             long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
-                            String action = resolveSemanticAction(request.getMethod(), stripContextPath(request));
-                            service.recordHumanUiAction(request, status, action, captured, durationMs);
+                            if (captured != null && shouldAuditHumanUiRequest(request)) {
+                                String action = resolveSemanticAction(request.getMethod(), stripContextPath(request));
+                                service.recordHumanUiAction(request, status, action, captured, durationMs);
+                            } else if (status >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
+                                String errorCode = RequestAttributeInfrastructureAuditEnrichment.getErrorCode(request);
+                                service.recordHttpServerError(request, status, errorCode, captured, durationMs);
+                            }
                         }
                     }
                 }

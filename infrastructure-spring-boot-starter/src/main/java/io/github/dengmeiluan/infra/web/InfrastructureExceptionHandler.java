@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.web;
 
+import io.github.dengmeiluan.infra.audit.RequestAttributeInfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
@@ -236,6 +237,8 @@ public class InfrastructureExceptionHandler {
             log.debug("[Infrastructure] 数据访问异常堆栈", ex);
         }
         auditEnrichment.setErrorCode(InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE.name());
+        RequestAttributeInfrastructureAuditEnrichment.recordErrorCode(
+                request, InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE.name());
         return infrastructureFailure(InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE);
     }
 

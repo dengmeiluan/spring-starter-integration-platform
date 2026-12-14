@@ -17,6 +17,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -27,13 +28,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,23 +56,44 @@ import java.util.concurrent.atomic.AtomicReference;
  * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
-public class InfrastructureNacosServiceDetailPanelProvider implements ResourceDetailPanelProvider {
+public class InfrastructureNacosServiceDetailPanelProvider implements ResourceDetailPanelProvider, DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(InfrastructureNacosServiceDetailPanelProvider.class);
 
     private static final long TTL_SECONDS = 60;
     /** Nacos 服务面板硬预算（2,000ms，与取消上下文剩余预算取较小值）。 */
     static final long PANEL_TIMEOUT_MS = 2_000L;
+    private static final int PANEL_CORE_THREADS = 4;
+    private static final int PANEL_MAX_THREADS = 16;
+    private static final int PANEL_QUEUE_CAPACITY = 64;
 
     private static final AtomicInteger WORKER_SEQ = new AtomicInteger(0);
-    private static final ExecutorService PANEL_EXECUTOR = Executors.newCachedThreadPool(new ThreadFactory() {
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "infra-nacos-panel-" + WORKER_SEQ.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        }
-    });
+    private final ExecutorService panelExecutor = createBoundedPanelExecutor();
+
+    private static ExecutorService createBoundedPanelExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                PANEL_CORE_THREADS,
+                PANEL_MAX_THREADS,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(PANEL_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable, "infra-nacos-panel-" + WORKER_SEQ.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    @Override
+    public void destroy() {
+        panelExecutor.shutdownNow();
+    }
 
     private final InfrastructureConnectionResolver resolver;
     private final InfrastructureModuleProperties properties;
@@ -224,7 +248,15 @@ public class InfrastructureNacosServiceDetailPanelProvider implements ResourceDe
                 });
 
         InfrastructureCancelContext.Scope cancelHook = InfrastructureCancelContext.register(shutDownNaming);
-        Future<List<Instance>> future = PANEL_EXECUTOR.submit(task);
+        Future<List<Instance>> future;
+        try {
+            future = panelExecutor.submit(task);
+        } catch (RejectedExecutionException rejected) {
+            cancelHook.close();
+            shutDownNaming.run();
+            secret.wipeIfNotStarted();
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_BUSY);
+        }
         try {
             return future.get(budgetMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {

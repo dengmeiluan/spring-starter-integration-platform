@@ -8,6 +8,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.audit.RequestAttributeInfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
@@ -110,12 +111,12 @@ public final class AuditDefaultsTests {
                                 instanceof NoOpInfrastructureAuditLogger,
                         "默认分支应注册 NoOpInfrastructureAuditLogger");
                 assertTrue(context.getBean(InfrastructureAuditEnrichment.class)
-                                instanceof NoOpInfrastructureAuditEnrichment,
-                        "默认分支应注册 NoOpInfrastructureAuditEnrichment");
+                                instanceof RequestAttributeInfrastructureAuditEnrichment,
+                        "默认分支应注册 RequestAttributeInfrastructureAuditEnrichment");
                 assertTrue(warnCount("宿主未提供 InfrastructureAuditLogger 实现") > 0,
                         "默认注册分支应出现 WARN：宿主未提供 InfrastructureAuditLogger 实现");
-                assertTrue(warnCount("宿主未提供 InfrastructureAuditEnrichment 实现") > 0,
-                        "默认注册分支应出现 WARN：宿主未提供 InfrastructureAuditEnrichment 实现");
+                assertEquals(0, warnCount("宿主未提供 InfrastructureAuditEnrichment 实现"),
+                        "默认 RequestAttributeInfrastructureAuditEnrichment 已内建生效，不应再打启动 WARN");
             });
         }
 

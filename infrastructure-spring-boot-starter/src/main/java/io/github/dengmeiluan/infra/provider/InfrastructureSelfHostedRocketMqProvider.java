@@ -80,6 +80,11 @@ public class InfrastructureSelfHostedRocketMqProvider implements InfrastructureS
                 && !scope.getProductTypes().contains(InfrastructureProductType.ROCKETMQ)))) {
             return InfrastructureSourceDiscovery.success(Collections.emptyList(), clock.instant());
         }
+        // 未启用自建 RocketMQ 且未显式指定别名时直接静默返回空集，避免每轮扫描刷 READONLY_CREDENTIAL_REQUIRED WARN
+        if ((properties == null || !properties.isEnabled())
+                && (scope == null || scope.getRegistrationAliases() == null || scope.getRegistrationAliases().isEmpty())) {
+            return InfrastructureSourceDiscovery.success(Collections.emptyList(), clock.instant());
+        }
         validateScope(scope);
         credentialGuard.requireAvailable();
         Instant attemptedAt = clock.instant();
