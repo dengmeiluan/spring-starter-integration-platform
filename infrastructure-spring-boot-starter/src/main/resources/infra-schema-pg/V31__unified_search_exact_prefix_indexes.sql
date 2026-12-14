@@ -2,6 +2,9 @@
 -- Every index is independently safe to replay on PostgreSQL/PolarDB.
 
 DO $$
+DECLARE
+    trgm_schema text;
+    cur_path text;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
         BEGIN
@@ -9,6 +12,19 @@ BEGIN
         EXCEPTION WHEN insufficient_privilege THEN
             RAISE EXCEPTION 'Flyway V31 requires PostgreSQL extension pg_trgm (please ask DBA to run: CREATE EXTENSION pg_trgm;)';
         END;
+    END IF;
+    SELECT n.nspname INTO trgm_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'pg_trgm';
+    IF trgm_schema IS NOT NULL THEN
+        cur_path := current_setting('search_path', true);
+        PERFORM set_config(
+            'search_path',
+            CASE WHEN cur_path IS NULL OR btrim(cur_path) = '' THEN quote_ident(trgm_schema)
+                 ELSE cur_path || ', ' || quote_ident(trgm_schema) END,
+            true
+        );
     END IF;
 END
 $$;

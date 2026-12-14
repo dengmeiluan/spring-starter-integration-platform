@@ -46,6 +46,10 @@ class InfrastructureUnifiedSearchPgNativeTest {
         assertTrue(guard.contains("CREATE EXTENSION IF NOT EXISTS pg_trgm;"));
         assertTrue(guard.contains("EXCEPTION WHEN insufficient_privilege THEN"));
         assertTrue(guard.contains("RAISE EXCEPTION 'Flyway V31 requires PostgreSQL extension pg_trgm (please ask DBA to run: CREATE EXTENSION pg_trgm;)'"));
+        assertTrue(guard.contains("JOIN pg_namespace n ON n.oid = e.extnamespace"),
+                "V31 必须动态解析 pg_trgm 实际安装 schema（兼容非 public 扩展 schema）");
+        assertTrue(guard.contains("set_config(") && guard.contains("'search_path'"),
+                "V31 必须在当前迁移事务内临时追加 pg_trgm 所在 schema 到 search_path");
         assertFalse(guard.contains("WHEN OTHERS"), "其他迁移故障必须继续抛出");
         assertTrue(guardEnd < v31.indexOf("gin_trgm_ops"), "扩展前置必须在 GIN 索引之前执行");
     }
