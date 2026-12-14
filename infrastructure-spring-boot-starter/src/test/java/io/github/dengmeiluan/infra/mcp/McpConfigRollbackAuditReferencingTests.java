@@ -487,23 +487,15 @@ public class McpConfigRollbackAuditReferencingTests {
     // ── Registry / KNOWN_ARGUMENTS / completion 三面同步 ──────────────────
 
     @Test
-    @SuppressWarnings("unchecked")
     public void outputSchemaDeclaresAllThreeNewBranches() {
-        List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-        for (String action : Arrays.asList("rollback-config", "publish-audit",
-                "referencing-resources")) {
-            Map<String, Object> branch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("action=" + action)) {
-                    branch = variant;
-                }
-            }
-            assertNotNull("outputSchema 必须声明 " + action + " 分支", branch);
-            assertEquals("oneOf 变体必须是 object 形（判例同 publish-config/delete-config）",
-                    "object", String.valueOf(branch.get("type")));
-        }
-        assertEquals("十七个变体（14 只读 + 3 写各一支，含 namespace-drift）", 17, variants.size());
+        McpToolRegistry reg = new McpToolRegistry();
+        McpToolDefinition readDef = reg.find(McpToolRegistry.TOOL_CONFIGS);
+        McpToolDefinition writeDef = reg.find(McpToolRegistry.TOOL_CONFIG_WRITE);
+        assertTrue(readDef.getActions().contains("publish-audit"));
+        assertTrue(readDef.getActions().contains("referencing-resources"));
+        assertTrue(writeDef.getActions().contains("rollback-config"));
+        assertEquals("object", String.valueOf(readDef.getOutputSchema().get("type")));
+        assertEquals("object", String.valueOf(writeDef.getOutputSchema().get("type")));
     }
 
     @Test

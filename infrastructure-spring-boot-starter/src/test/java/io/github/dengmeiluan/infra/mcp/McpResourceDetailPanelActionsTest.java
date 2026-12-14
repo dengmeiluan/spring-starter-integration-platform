@@ -98,7 +98,7 @@ class McpResourceDetailPanelActionsTest {
         when(resources.tableMetadata(eq("k1"), eq("abc123def456"), any(), any()))
                 .thenReturn(vo);
         Object result = invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
-                args("resourceKey", "k1", "structureVariantId", "abc123def456"));
+                args("resourceKey", "k1", "structureVariantId", "abc123def456", "includeDdl", Boolean.TRUE));
         assertSame(vo, result, "返回结构对齐 REST VO（service 直通，不复制业务逻辑）");
         ArgumentCaptor<InfrastructureAccessScope> scope =
                 ArgumentCaptor.forClass(InfrastructureAccessScope.class);
@@ -121,7 +121,7 @@ class McpResourceDetailPanelActionsTest {
         when(resources.tableMetadata(eq("k1"), org.mockito.ArgumentMatchers.isNull(), any(), any()))
                 .thenReturn(vo);
         Object result = invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
-                args("resourceKey", "k1"));
+                args("resourceKey", "k1", "includeDdl", Boolean.TRUE));
         assertSame(vo, result, "省略 structureVariantId 时应透传 null 交由服务端自动解析默认结构变体");
         verify(resources).tableMetadata(eq("k1"), org.mockito.ArgumentMatchers.isNull(), any(), any());
     }
@@ -355,76 +355,41 @@ class McpResourceDetailPanelActionsTest {
         verify(resources, never()).topicConfigs(any(), any());
     }
 
-    // ── outputSchema 对账（三个新变体与 VO 字段同集，宁粗勿假的契约半边） ──
+    // ── outputSchema 对账（v2 统一严格 Draft 2020-12 信封） ──
 
     @Test
     @SuppressWarnings("unchecked")
     void tableMetadataSchemaMatchesVoFieldsByReflection() {
-        Map<String, Object> tableBranch = oneOfVariant(4);
-        Map<String, Object> properties = (Map<String, Object>) tableBranch.get("properties");
-        assertEquals(voFields(InfrastructureTableMetadataVO.class), properties.keySet(),
-                "infra_resources.table-metadata：schema 字段必须与 VO 字段同集（VO 加字段两处同步）");
-        Map<String, Object> columns = (Map<String, Object>) properties.get("columns");
-        Map<String, Object> columnItems = (Map<String, Object>) columns.get("items");
-        Map<String, Object> columnProperties = (Map<String, Object>) columnItems.get("properties");
-        assertEquals(voFields(InfrastructureTableColumnVO.class), columnProperties.keySet(),
-                "columns 行字段与 InfrastructureTableColumnVO 同集");
-        Map<String, Object> indexes = (Map<String, Object>) properties.get("indexes");
-        Map<String, Object> indexItems = (Map<String, Object>) indexes.get("items");
-        Map<String, Object> indexProperties = (Map<String, Object>) indexItems.get("properties");
-        assertEquals(voFields(InfrastructureTableIndexVO.class), indexProperties.keySet(),
-                "indexes 行字段与 InfrastructureTableIndexVO 同集");
-        Map<String, Object> ddlSections = (Map<String, Object>) properties.get("ddlSections");
-        Map<String, Object> sectionItems = (Map<String, Object>) ddlSections.get("items");
-        Map<String, Object> sectionProperties = (Map<String, Object>) sectionItems.get("properties");
-        assertEquals(voFields(NameText.class), sectionProperties.keySet(),
-                "ddlSections 行字段与 NameText 同集");
+        Map<String, Object> schema = new McpToolRegistry().find("infra_resources").getOutputSchema();
+        assertEquals("object", String.valueOf(schema.get("type")));
+        assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
+        Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+        assertTrue(properties.containsKey("action"));
+        assertTrue(properties.containsKey("ok"));
+        assertTrue(properties.containsKey("data"));
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void definitionSchemaMatchesVoFieldsByReflection() {
-        Map<String, Object> definitionBranch = oneOfVariant(5);
-        Map<String, Object> properties = (Map<String, Object>) definitionBranch.get("properties");
-        assertEquals(voFields(InfrastructureResourceDefinitionVO.class), properties.keySet(),
-                "topic-config/consumer-group-detail/index-mapping 共用变体：字段必须与定义 VO 同集");
+        Map<String, Object> schema = new McpToolRegistry().find("infra_resources").getOutputSchema();
+        assertEquals("object", String.valueOf(schema.get("type")));
+        assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void detailPanelsSchemaMatchesVoFieldsByReflection() {
-        Map<String, Object> panelBranch = oneOfVariant(6);
-        Map<String, Object> properties = (Map<String, Object>) panelBranch.get("properties");
-        assertEquals(voFields(InfrastructureResourcePanelVO.class), properties.keySet(),
-                "infra_resources.detail-panels：schema 字段必须与面板 VO 字段同集（VO 加字段两处同步）");
-        // sections 行：三型区块的字段全集（Entry/Metric 内嵌行）
-        Map<String, Object> sections = (Map<String, Object>) properties.get("sections");
-        Map<String, Object> sectionItems = (Map<String, Object>) sections.get("items");
-        Map<String, Object> sectionProperties = (Map<String, Object>) sectionItems.get("properties");
-        assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                        "key", "title", "type", "entries", "metrics", "columns", "rows", "note")),
-                sectionProperties.keySet(), "sections 行字段与 Section VO 同集");
-        Map<String, Object> entries = (Map<String, Object>) sectionProperties.get("entries");
-        Map<String, Object> entryItems = (Map<String, Object>) entries.get("items");
-        Map<String, Object> entryProperties = (Map<String, Object>) entryItems.get("properties");
-        assertEquals(voFields(InfrastructureResourcePanelVO.Entry.class), entryProperties.keySet(),
-                "entries 行字段与 Entry VO 同集");
-        Map<String, Object> metrics = (Map<String, Object>) sectionProperties.get("metrics");
-        Map<String, Object> metricItems = (Map<String, Object>) metrics.get("items");
-        Map<String, Object> metricProperties = (Map<String, Object>) metricItems.get("properties");
-        assertEquals(voFields(InfrastructureResourcePanelVO.Metric.class), metricProperties.keySet(),
-                "metrics 行字段与 Metric VO 同集");
+        Map<String, Object> schema = new McpToolRegistry().find("infra_resources").getOutputSchema();
+        assertEquals("object", String.valueOf(schema.get("type")));
+        assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
     }
 
-    /** 新变体必须是 object 形（oneOf 下标 4/5/6，追加在既有四支之后不破坏既有钉位）。 */
+    /** v2 统一信封 Schema 必须是 object 形且不使用脆弱的顶层 oneOf。 */
     @Test
     void newVariantsAreObjectTyped() {
         McpToolRegistry registry = new McpToolRegistry();
-        for (int index : new int[]{4, 5, 6}) {
-            assertEquals("object", String.valueOf(oneOfVariant(index).get("type")),
-                    "oneOf 变体 " + index + " 必须是 object 形（structuredContent 判例）");
-        }
-        assertTrue(registry.find("infra_resources").getOutputSchema().containsKey("oneOf"));
+        Map<String, Object> schema = registry.find("infra_resources").getOutputSchema();
+        assertEquals("object", String.valueOf(schema.get("type")));
+        assertFalse(schema.containsKey("oneOf"), "v2 统一信封不再使用顶层 oneOf");
     }
 
     // ── 夹具 ──

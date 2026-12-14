@@ -61,26 +61,26 @@ class McpTaskTerminalStateTest {
             public Object invoke(McpPrincipal principal, String tool, String action,
                                  Map<String, Object> arguments) {
                 try {
-                    Thread.sleep(2_500L);
+                    Thread.sleep(500L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
                 throw dbTimeout();
             }
         };
-        McpJsonRpcHandler handler = handlerWith(failing);
+        McpJsonRpcHandler handler = handlerWith(failing).useSoftBudgetForTest(100L);
         assertInstanceOf(Map.class, new LinkedHashMap<String, Object>());
         String call = "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
                 + "\"keyword\":\"x\",\"pageSize\":1}}}";
         Map<String, Object> accepted = asMap(handler.handle(call, "Bearer s3cret"));
-        assertTrue(String.valueOf(accepted).contains("ASYNC_ACCEPTED"), "超 2s 必须转异步：" + accepted);
-        Map<String, Object> error = asMap(accepted.get("error"));
-        Map<String, Object> data = asMap(error.get("data"));
+        Map<String, Object> sc = asMap(asMap(accepted.get("result")).get("structuredContent"));
+        assertEquals(Boolean.TRUE, sc.get("async"), "超软预算必须转合规异步信封：" + accepted);
+        Map<String, Object> data = asMap(sc.get("data"));
         String taskId = String.valueOf(data.get("taskId"));
         assertTrue(taskId.startsWith("task-"), "回执必须带 taskId");
 
-        Thread.sleep(2_600L);
+        Thread.sleep(700L);
         Map<String, Object> polled = asMap(handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":79,\"method\":\"tasks/get\",\"params\":{\"taskId\":\""
                         + taskId + "\"}}", "Bearer s3cret"));
@@ -127,22 +127,23 @@ class McpTaskTerminalStateTest {
             public Object invoke(McpPrincipal principal, String tool, String action,
                                  Map<String, Object> arguments) {
                 try {
-                    Thread.sleep(2_500L);
+                    Thread.sleep(500L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
                 throw new IllegalStateException("业务侧失败（模拟）");
             }
         };
-        McpJsonRpcHandler handler = handlerWith(failing);
+        McpJsonRpcHandler handler = handlerWith(failing).useSoftBudgetForTest(100L);
         String call = "{\"jsonrpc\":\"2.0\",\"id\":88,\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
                 + "\"keyword\":\"x\",\"pageSize\":1}}}";
         Map<String, Object> accepted = asMap(handler.handle(call, "Bearer s3cret"));
-        assertTrue(String.valueOf(accepted).contains("ASYNC_ACCEPTED"), "超 2s 必须转异步：" + accepted);
-        String taskId = String.valueOf(asMap(asMap(accepted.get("error")).get("data")).get("taskId"));
+        Map<String, Object> sc = asMap(asMap(accepted.get("result")).get("structuredContent"));
+        assertEquals(Boolean.TRUE, sc.get("async"), "超软预算必须转合规异步信封：" + accepted);
+        String taskId = String.valueOf(asMap(sc.get("data")).get("taskId"));
 
-        Thread.sleep(2_600L);
+        Thread.sleep(700L);
         Map<String, Object> polled = asMap(handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":89,\"method\":\"tasks/get\",\"params\":{\"taskId\":\""
                         + taskId + "\"}}", "Bearer s3cret"));

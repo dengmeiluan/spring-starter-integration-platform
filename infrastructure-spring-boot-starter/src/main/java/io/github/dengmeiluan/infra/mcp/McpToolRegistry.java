@@ -257,202 +257,241 @@ public class McpToolRegistry {
 
     private static Map<String, Object> sessionProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("channel", enumProp("Audit channel", Arrays.asList("UI", "MCP", "WS", "SYSTEM")));
-        p.put("outcome", enumProp("Audit outcome", Arrays.asList("SUCCESS", "DENIED", "FAILED")));
-        p.put("keyword", strProp("Audit search keyword"));
-        p.put("pageNum", intProp("Page number (>=1)"));
-        p.put("pageSize", intProp("Page size (default 20, max 100)"));
+        p.put("channel", enumProp("Channel", Arrays.asList("UI", "MCP", "WS", "SYSTEM")));
+        p.put("domain", typeOnly("string"));
+        p.put("outcome", enumProp("Outcome", Arrays.asList("SUCCESS", "DENIED", "FAILED")));
+        p.put("riskLevel", enumProp("Risk", Arrays.asList("LOW", "MEDIUM", "HIGH", "CRITICAL")));
+        p.put("environment", enumProp("Env", ENVIRONMENTS));
+        p.put("actor", typeOnly("string"));
+        p.put("guardOnly", typeOnly("boolean"));
+        p.put("keyword", typeOnly("string"));
+        p.put("limit", typeOnly("integer"));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> searchProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
         p.put("keyword", strProp("Keyword (alias: q)"));
-        p.put("q", strProp("Alias of keyword"));
+        p.put("q", typeOnly("string"));
         p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
         p.put("namespaces", strArrayProp("Namespaces"));
-        p.put("types", enumArrayProp("Doc types",
+        p.put("types", enumArrayProp("Types",
                 Arrays.asList("CONNECTION", "RESOURCE", "PLATFORM_LINK", "CONFIG", "MCP_KEY")));
-        p.put("limit", intProp("1..20, def 10"));
-        p.put("offset", intProp(">=0"));
+        p.put("limit", intProp("1..20"));
+        p.put("offset", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> connectionsProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("connectionId", strProp("Connection ID"));
-        p.put("keyword", strProp("Search keyword (alias: q)"));
-        p.put("q", strProp("Alias of keyword"));
-        p.put("environments", enumArrayProp("Environments", ENVIRONMENTS));
-        p.put("productTypes", enumArrayProp("Product types", PRODUCT_TYPES));
+        p.put("connectionId", typeOnly("string"));
+        p.put("keyword", strProp("Keyword (alias: q)"));
+        p.put("q", typeOnly("string"));
+        p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
+        p.put("productTypes", enumArrayProp("Products", PRODUCT_TYPES));
         p.put("categories", enumArrayProp("Categories", CATEGORIES));
-        p.put("healthStates", enumArrayProp("Health states", HEALTH_STATES));
-        p.put("compact", boolProp("Compact projection (default true)"));
-        p.put("fields", strArrayProp("Optional field projection whitelist"));
-        p.put("pageNum", intProp("Page number (default 1)"));
-        p.put("pageSize", intProp("Page size (default 20, max 100)"));
-        p.put("maxConnections", intProp("Census max rows (default 500, max 2000)"));
-        p.put("freshnessWindowSeconds", intProp("Census freshness window seconds"));
-        p.put("key", strProp("Redis key name (redis-key-probe)"));
-        p.put("db", intProp("Redis DB index (redis-key-probe)"));
-        p.put("provider", enumProp("Cloud provider (cloud-api)", Arrays.asList("ALIYUN", "TENCENT")));
-        p.put("environment", enumProp("Target environment", ENVIRONMENTS));
-        p.put("regionId", strProp("Cloud region ID (cloud-api)"));
-        p.put("instanceId", strProp("Cloud instance ID (cloud-api)"));
-        p.put("operation", strProp("Cloud API read operation name"));
-        p.put("exportToken", strProp("One-time production export token (dbx-config)"));
-        p.put("encryptForKeyId", strProp("Authorized RSA key ID (dbx-config)"));
+        p.put("healthStates", enumArrayProp("Health", HEALTH_STATES));
+        p.put("healthState", typeOnly("string"));
+        p.put("compact", boolProp("Compact projection (def true)"));
+        p.put("fields", strArrayProp("Field projection whitelist"));
+        p.put("cursor", typeOnly("string"));
+        p.put("sortBy", typeOnly("string"));
+        p.put("sortOrder", enumProp("Order", Arrays.asList("asc", "desc")));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
+        p.put("limit", typeOnly("integer"));
+        p.put("offset", typeOnly("integer"));
+        p.put("maxConnections", intProp("Census max (def 500)"));
+        p.put("freshnessWindowSeconds", typeOnly("integer"));
+        p.put("key", strProp("Redis key"));
+        p.put("db", typeOnly("integer"));
+        p.put("provider", enumProp("Cloud provider", Arrays.asList("ALIYUN", "TENCENT")));
+        p.put("environment", enumProp("Env", ENVIRONMENTS));
+        p.put("regionId", typeOnly("string"));
+        p.put("region", typeOnly("string"));
+        p.put("instanceId", typeOnly("string"));
+        p.put("operation", strProp("Cloud op (queues/topics/groups)"));
+        p.put("product", strProp("Cloud product"));
+        p.put("virtualHost", typeOnly("string"));
+        p.put("topic", typeOnly("string"));
+        p.put("groupId", typeOnly("string"));
+        p.put("workspace", typeOnly("string"));
+        p.put("namespace", typeOnly("string"));
+        p.put("deploymentId", typeOnly("string"));
+        p.put("jobId", typeOnly("string"));
+        p.put("exportToken", strProp("Prod export token"));
+        p.put("encryptForKeyId", typeOnly("string"));
         return p;
     }
 
     private static Map<String, Object> resourcesProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("resourceKey", strProp("Resource key"));
-        p.put("keyword", strProp("Search keyword (alias: q)"));
-        p.put("q", strProp("Alias of keyword"));
-        p.put("tableName", strProp("Table name (table-inspect / table-schema-diff)"));
-        p.put("databaseName", strProp("Database name (database-inspect / database-schema-diff)"));
-        p.put("topicName", strProp("Topic name (topic-health)"));
-        p.put("groupId", strProp("Consumer group ID (consumer-group-inspect)"));
-        p.put("indexName", strProp("ES index or Milvus collection name (index-inspect)"));
-        p.put("collectionName", strProp("Alias of indexName for Milvus"));
-        p.put("environments", enumArrayProp("Environments filter", ENVIRONMENTS));
-        p.put("environment", enumProp("Single target environment", ENVIRONMENTS));
-        p.put("leftEnvironment", enumProp("Left diff environment", ENVIRONMENTS));
-        p.put("rightEnvironment", enumProp("Right diff environment", ENVIRONMENTS));
-        p.put("leftVariantId", strProp("Left structure variant ID"));
-        p.put("rightVariantId", strProp("Right structure variant ID"));
-        p.put("productTypes", enumArrayProp("Product types", PRODUCT_TYPES));
-        p.put("resourceTypes", enumArrayProp("Resource types", RESOURCE_TYPES));
-        p.put("locationHealth", enumArrayProp("Location health filter", HEALTH_STATES));
-        p.put("database", strProp("Database filter"));
-        p.put("sourceId", strProp("Source ID filter (sources)"));
-        p.put("structureVariantId", strProp("Structure variant ID"));
+        p.put("resourceKey", typeOnly("string"));
+        p.put("keyword", strProp("Keyword (alias: q)"));
+        p.put("q", typeOnly("string"));
+        p.put("matchMode", typeOnly("string"));
+        p.put("parentPath", typeOnly("string"));
+        p.put("tableName", typeOnly("string"));
+        p.put("databaseName", typeOnly("string"));
+        p.put("topicName", typeOnly("string"));
+        p.put("topic", typeOnly("string"));
+        p.put("groupId", typeOnly("string"));
+        p.put("indexName", typeOnly("string"));
+        p.put("collectionName", typeOnly("string"));
+        p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
+        p.put("environment", enumProp("Env", ENVIRONMENTS));
+        p.put("leftEnvironment", enumProp("Left env", ENVIRONMENTS));
+        p.put("rightEnvironment", enumProp("Right env", ENVIRONMENTS));
+        p.put("leftVariantId", typeOnly("string"));
+        p.put("rightVariantId", typeOnly("string"));
+        p.put("productTypes", enumArrayProp("Products", PRODUCT_TYPES));
+        p.put("productType", enumProp("Product", PRODUCT_TYPES));
+        p.put("resourceTypes", enumArrayProp("Types", RESOURCE_TYPES));
+        p.put("resourceType", enumProp("Type", RESOURCE_TYPES));
+        p.put("structureStatuses", strArrayProp("Structure statuses"));
+        p.put("locationHealth", enumArrayProp("Health", HEALTH_STATES));
+        p.put("database", typeOnly("string"));
+        p.put("sourceId", typeOnly("string"));
+        p.put("structureVariantId", typeOnly("string"));
         p.put("scope", enumProp("Verify scope", Arrays.asList("RESOURCE_ONLY", "ALL_LOCATIONS")));
-        p.put("pageType", enumProp("Console link page type",
+        p.put("pageType", enumProp("Page type",
                 Arrays.asList("INSTANCE", "TOPIC", "CONSUMER_GROUP", "INDEX", "ALIAS", "DATA_STREAM")));
-        p.put("cloudOperation", strProp("Cloud detail operation"));
-        p.put("includeDdl", boolProp("Include full DDL in table metadata (default false)"));
-        p.put("includeClients", boolProp("Include active consumer client IPs in topic-health (default true)"));
-        p.put("compact", boolProp("Compact projection (default true)"));
-        p.put("refresh", boolProp("Bypass detail cache"));
-        p.put("cursor", strProp("Opaque pagination cursor"));
-        p.put("sortBy", strProp("Sort field"));
-        p.put("pageNum", intProp("Page number (default 1)"));
-        p.put("pageSize", intProp("Page size (default 20, max 100)"));
+        p.put("provider", enumProp("Cloud provider", Arrays.asList("ALIYUN", "TENCENT")));
+        p.put("cloudOperation", typeOnly("string"));
+        p.put("operation", strProp("Cloud op (queues/consumers for QUEUE, topics/groups)"));
+        p.put("product", strProp("Cloud product (AMQP/TRABBIT/KAFKA/ROCKETMQ)"));
+        p.put("includeDdl", boolProp("Include DDL (def false)"));
+        p.put("includeClients", boolProp("Include client IPs (def true)"));
+        p.put("compact", boolProp("Compact (def true)"));
+        p.put("refresh", typeOnly("boolean"));
+        p.put("cursor", typeOnly("string"));
+        p.put("sortBy", typeOnly("string"));
+        p.put("sortOrder", enumProp("Order", Arrays.asList("asc", "desc")));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> configsProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("namespaceId", strProp("Namespace ID (optional when environment given)"));
-        p.put("environment", enumProp("Auto-resolve namespaceId by environment", ENVIRONMENTS));
-        p.put("group", strProp("Config group"));
-        p.put("dataId", strProp("Config Data ID"));
-        p.put("dataIds", strArrayProp("Batch Data IDs (1..10 for get-configs)"));
-        p.put("keyword", strProp("Substring filter or content search keyword (alias: q)"));
-        p.put("q", strProp("Alias of keyword"));
-        p.put("nid", intProp("History revision ID (get-history)"));
-        p.put("leftNamespaceId", strProp("Left diff namespace ID"));
-        p.put("rightNamespaceId", strProp("Right diff namespace ID"));
-        p.put("leftEnvironment", enumProp("Left diff environment (auto-resolves namespace)", ENVIRONMENTS));
-        p.put("rightEnvironment", enumProp("Right diff environment (auto-resolves namespace)", ENVIRONMENTS));
-        p.put("leftGroup", strProp("Left group"));
-        p.put("rightGroup", strProp("Right group"));
-        p.put("leftDataId", strProp("Left Data ID"));
-        p.put("rightDataId", strProp("Right Data ID (optional auto-pair)"));
-        p.put("ignoreWhitespace", boolProp("Ignore leading/trailing whitespace in diff"));
-        p.put("ignoreComments", boolProp("Ignore comment lines in diff"));
-        p.put("pageNum", intProp("Page number (default 1)"));
-        p.put("pageSize", intProp("Page size (default 20, max 100)"));
-        p.put("limit", intProp("Max rows (1..200)"));
+        p.put("namespaceId", strProp("Namespace ID (optional with environment)"));
+        p.put("environment", enumProp("Auto-resolve namespace", ENVIRONMENTS));
+        p.put("group", typeOnly("string"));
+        p.put("dataId", typeOnly("string"));
+        p.put("dataIds", strArrayProp("Batch Data IDs (1..10)"));
+        p.put("keyword", strProp("Keyword (alias: q)"));
+        p.put("q", typeOnly("string"));
+        p.put("nid", typeOnly("integer"));
+        p.put("leftNamespaceId", typeOnly("string"));
+        p.put("rightNamespaceId", typeOnly("string"));
+        p.put("leftEnvironment", enumProp("Left env", ENVIRONMENTS));
+        p.put("rightEnvironment", enumProp("Right env", ENVIRONMENTS));
+        p.put("leftGroup", typeOnly("string"));
+        p.put("rightGroup", typeOnly("string"));
+        p.put("leftDataId", typeOnly("string"));
+        p.put("rightDataId", typeOnly("string"));
+        p.put("ignoreWhitespace", typeOnly("boolean"));
+        p.put("ignoreComments", typeOnly("boolean"));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
+        p.put("limit", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> topologyProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("appName", strProp("Application name (app-dependencies)"));
+        p.put("appName", strProp("App name (app-dependencies)"));
         p.put("connectionId", strProp("Connection ID (connection-impact)"));
-        p.put("environments", enumArrayProp("Filter environments", ENVIRONMENTS));
-        p.put("includeConfigRefs", boolProp("Include config references (default true)"));
-        p.put("limit", intProp("Max related rows (default 20, max 100)"));
+        p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
+        p.put("includeConfigRefs", typeOnly("boolean"));
+        p.put("limit", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> platformLinksReadProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("id", intProp("Platform link ID (get)"));
-        p.put("keyword", strProp("Search keyword (alias: q)"));
-        p.put("q", strProp("Alias of keyword"));
-        p.put("environment", enumProp("Environment filter", ENVIRONMENTS));
-        p.put("platformGroup", strProp("Platform group filter"));
-        p.put("sortBy", enumProp("Sort field", Arrays.asList("linkName", "platformGroup", "environment", "sortNo")));
-        p.put("sortOrder", enumProp("Sort order", Arrays.asList("asc", "desc")));
-        p.put("pageNum", intProp("Page number (default 1)"));
-        p.put("pageSize", intProp("Page size (default 20, max 100)"));
+        p.put("id", typeOnly("integer"));
+        p.put("keyword", strProp("Keyword (alias: q)"));
+        p.put("q", typeOnly("string"));
+        p.put("environment", enumProp("Env", ENVIRONMENTS));
+        p.put("platformGroup", typeOnly("string"));
+        p.put("sortBy", enumProp("Sort", Arrays.asList("linkName", "platformGroup", "environment", "sortNo")));
+        p.put("sortOrder", enumProp("Order", Arrays.asList("asc", "desc")));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> tasksProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("taskId", strProp("Async task ID (get / cancel)"));
-        p.put("limit", intProp("Max tasks to list (default 20)"));
+        p.put("taskId", typeOnly("string"));
+        p.put("consume", typeOnly("boolean"));
+        p.put("limit", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> configWriteProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("namespaceId", strProp("Target non-prod namespace ID"));
-        p.put("environment", enumProp("Target non-prod environment", Arrays.asList("dev", "qa", "uat")));
-        p.put("group", strProp("Config group"));
-        p.put("dataId", strProp("Config Data ID"));
-        p.put("content", strProp("Full config content (publish-config)"));
-        p.put("baseMd5", strProp("CAS optimistic lock MD5 (publish-config)"));
-        p.put("expectedMd5", strProp("CAS optimistic lock MD5 (delete-config / rollback-config)"));
-        p.put("betaIps", strProp("Optional comma-separated beta IPv4s (publish-config)"));
-        p.put("nid", intProp("History revision ID (rollback-config)"));
-        p.put("confirm", boolProp("Explicit write confirmation (must be true)"));
+        p.put("namespaceId", typeOnly("string"));
+        p.put("environment", enumProp("Non-prod env", Arrays.asList("dev", "qa", "uat")));
+        p.put("group", typeOnly("string"));
+        p.put("dataId", typeOnly("string"));
+        p.put("content", typeOnly("string"));
+        p.put("baseMd5", strProp("CAS MD5 (publish)"));
+        p.put("expectedMd5", strProp("CAS MD5 (delete/rollback)"));
+        p.put("betaIps", strProp("Beta IPv4s (publish-config)"));
+        p.put("nid", typeOnly("integer"));
+        p.put("confirm", boolProp("Must be true"));
         return p;
     }
 
     private static Map<String, Object> opsWriteProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("environments", enumArrayProp("Target non-prod environments", Arrays.asList("dev", "qa", "uat")));
-        p.put("resourceKey", strProp("Resource key (resource-refresh-single)"));
-        p.put("olderThanSeconds", intProp("Stale threshold seconds (resource-refresh-stale)"));
-        p.put("maxSources", intProp("Max sources to refresh (1..20)"));
-        p.put("dryRun", boolProp("Preview stale refresh plan without executing"));
-        p.put("id", intProp("Platform link ID (update / delete)"));
-        p.put("linkName", strProp("Platform link name"));
-        p.put("platformGroup", strProp("Platform group"));
-        p.put("environment", enumProp("Non-prod environment", Arrays.asList("dev", "qa", "uat")));
-        p.put("url", strProp("Platform URL"));
-        p.put("account", strProp("Optional account"));
-        p.put("password", strProp("Optional secret (write-only)"));
-        p.put("remark", strProp("Optional remark"));
-        p.put("sortNo", intProp("Optional sort order"));
-        p.put("confirm", boolProp("Explicit write confirmation (must be true)"));
+        p.put("environments", enumArrayProp("Non-prod envs", Arrays.asList("dev", "qa", "uat")));
+        p.put("keyword", typeOnly("string"));
+        p.put("productTypes", enumArrayProp("Products", PRODUCT_TYPES));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
+        p.put("sortBy", typeOnly("string"));
+        p.put("sortOrder", enumProp("Order", Arrays.asList("asc", "desc")));
+        p.put("resourceKey", typeOnly("string"));
+        p.put("olderThanSeconds", typeOnly("integer"));
+        p.put("maxSources", typeOnly("integer"));
+        p.put("sourceIds", strArrayProp("Source IDs"));
+        p.put("dryRun", typeOnly("boolean"));
+        p.put("id", typeOnly("integer"));
+        p.put("linkName", typeOnly("string"));
+        p.put("platformGroup", typeOnly("string"));
+        p.put("environment", enumProp("Non-prod env", Arrays.asList("dev", "qa", "uat")));
+        p.put("url", typeOnly("string"));
+        p.put("account", typeOnly("string"));
+        p.put("password", typeOnly("string"));
+        p.put("remark", typeOnly("string"));
+        p.put("sortNo", typeOnly("integer"));
+        p.put("confirm", boolProp("Must be true"));
         return p;
     }
 
     private static Map<String, Object> adminReadProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("keyId", strProp("MCP key ID"));
-        p.put("window", enumProp("Time window", Arrays.asList("all", "1h", "24h", "7d")));
-        p.put("status", enumProp("Call status", Arrays.asList("all", "ok", "fail")));
-        p.put("minMs", intProp("Minimum latency ms"));
-        p.put("keyword", strProp("Filter keyword"));
-        p.put("limit", intProp("Max rows (default 20, max 200)"));
-        p.put("offset", intProp("Offset (>=0)"));
-        p.put("pageNum", intProp("Page number (keys-list)"));
-        p.put("pageSize", intProp("Page size (keys-list)"));
+        p.put("keyId", typeOnly("string"));
+        p.put("window", enumProp("Window", Arrays.asList("all", "1h", "24h", "7d")));
+        p.put("status", enumProp("Status", Arrays.asList("all", "ok", "fail")));
+        p.put("minMs", typeOnly("integer"));
+        p.put("keyword", typeOnly("string"));
+        p.put("limit", typeOnly("integer"));
+        p.put("offset", typeOnly("integer"));
+        p.put("pageNum", typeOnly("integer"));
+        p.put("pageSize", typeOnly("integer"));
         return p;
     }
 
     private static Map<String, Object> adminWriteProperties() {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
-        p.put("keyId", strProp("Target MCP key ID"));
-        p.put("confirm", boolProp("Explicit write confirmation (must be true)"));
+        p.put("keyId", typeOnly("string"));
+        p.put("confirm", boolProp("Must be true"));
         return p;
     }
 

@@ -190,8 +190,7 @@ public final class McpScopeEnforcer {
         if (environment == null || environment.trim().isEmpty()) {
             return false;
         }
-        String norm = normalizeEnv(environment);
-        return PROD_MARKERS.contains(norm) || norm.startsWith("prod") || norm.startsWith("prd");
+        return McpProductionGuard.isProduction(environment);
     }
 
     public static boolean isProductionOrPublicNamespace(String namespaceId) {

@@ -142,7 +142,9 @@ public final class McpEndpointTests {
                     "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":"
                             + "{\"name\":\"infra_platform_links\",\"arguments\":{\"action\":\"frobnicate\"}}}",
                     AUTH);
-            assertEquals(-32602, ((Map<?, ?>) response.get("error")).get("code"));
+            Map<?, ?> result = (Map<?, ?>) response.get("result");
+            assertEquals(Boolean.TRUE, result.get("isError"));
+            assertTrue(String.valueOf(result.get("content")).contains("ACTION_UNSUPPORTED"));
         }
 
         @Test
@@ -151,7 +153,9 @@ public final class McpEndpointTests {
                     "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":"
                             + "{\"name\":\"infra_nope\",\"arguments\":{\"action\":\"x\"}}}",
                     AUTH);
-            assertEquals(-32601, ((Map<?, ?>) response.get("error")).get("code"));
+            Map<?, ?> result = (Map<?, ?>) response.get("result");
+            assertEquals(Boolean.TRUE, result.get("isError"));
+            assertTrue(String.valueOf(result.get("content")).contains("TOOL_NOT_FOUND"));
         }
 
         @Test
@@ -272,7 +276,7 @@ public final class McpEndpointTests {
 
             Map<String, Object> response = (Map<String, Object>) handlerWithInvoker("infra:config:view", configCenter).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"completion/complete\",\"params\":"
-                            + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
+                            + "{\"ref\":{\"name\":\"tool/infra_configs.list-configs\"},"
                             + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}",
                     AUTH);
             List<String> values = completionValues(response);
@@ -290,7 +294,7 @@ public final class McpEndpointTests {
             // ① 派发器不是 McpToolInvoker（测试替身/宿主自定义派发）：如实为空
             assertTrue(completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"completion/complete\",\"params\":"
-                            + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
+                            + "{\"ref\":{\"name\":\"tool/infra_configs.list-configs\"},"
                             + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}", AUTH))
                     .isEmpty());
             // ② invoker 未装配 configCenterService：如实为空（不能假装列出命名空间）
@@ -322,10 +326,8 @@ public final class McpEndpointTests {
                     "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/list\"}", AUTH);
             Map<String, Object> result = (Map<String, Object>) response.get("result");
             List<?> prompts = (List<?>) result.get("prompts");
-            // v3.3：5 → 6（新增 infra_inspect_data_metadata：数据面元数据侦察链路）
-            // v3.30：6 → 7（新增 infra_export_connections_to_dbx：生产导出导引）
-            assertEquals(9, prompts.size(),
-                    "提示词共 9 条（P1 两条 + 元数据侦察 + 导出导引 + 清册 + 新鲜度）");
+            assertEquals(10, prompts.size(),
+                    "v2 提示词共 10 条（含置顶 infra_app_dependencies）");
             List<String> names = new ArrayList<String>();
             for (Object prompt : prompts) {
                 names.add(String.valueOf(((Map<?, ?>) prompt).get("name")));

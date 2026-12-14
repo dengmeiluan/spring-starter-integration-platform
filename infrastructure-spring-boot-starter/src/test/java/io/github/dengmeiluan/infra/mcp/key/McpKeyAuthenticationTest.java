@@ -406,7 +406,7 @@ class McpKeyAuthenticationTest {
 
         assertCallAdmitted(bearer, "infra_connections", "get");
         assertCallDenied(bearer, "infra_connections", "list");
-        assertCallDenied(bearer, "infra_connections", "refresh");
+        assertCallDenied(bearer, "infra_connections", "census");
     }
 
     @Test

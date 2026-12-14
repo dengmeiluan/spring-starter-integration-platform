@@ -54,8 +54,8 @@ class McpConnectionInstancesActionTest {
                 "infra_connections 必须声明 instances 动作，否则 Agent 侧 -32602：" + connectionsTool.getActions());
         // readOnly 是**工具级**声明，infra_connections 同时含 refresh/dbx-config 等写/导出
         // 动作，整工具不能标只读；实例动作只读由调用分支只调 listInstances 保证。
-        assertTrue(!connectionsTool.isReadOnly(),
-                "infra_connections 含写动作（refresh），整工具不得标 readOnly——标了就是谎报");
+        assertTrue(connectionsTool.isReadOnly(),
+                "MCP v2 读写分离后 infra_connections 为纯只读工具（刷新已拆至 infra_ops_write）");
         List<String> expectedReadOnly = Arrays.asList("list", "instances", "get");
         for (String action : expectedReadOnly) {
             assertTrue(connectionsTool.getActions().contains(action), "只读骨架动作缺失：" + action);

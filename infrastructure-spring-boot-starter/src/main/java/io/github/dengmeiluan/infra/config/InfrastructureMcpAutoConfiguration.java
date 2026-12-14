@@ -258,11 +258,34 @@ public class InfrastructureMcpAutoConfiguration {
         // 2026-11-23 v3.5：传共享缓存 → 异步续传任务可跨实例取回（多实例部署的关键）。
         // 2026-11-26：核心未装配（enabled=false）时 dispatcher 缺席——handler 容忍并 fail-closed，
         // 而不是让「整站停用」变成启动失败。
-        return new McpJsonRpcHandler(registry, accessService,
-                dispatcherProvider == null ? null : dispatcherProvider.getIfAvailable(),
+        McpToolDispatcher dispatcher = dispatcherProvider == null ? null : dispatcherProvider.getIfAvailable();
+        final McpJsonRpcHandler handler = new McpJsonRpcHandler(registry, accessService,
+                dispatcher,
                 objectMapper,
                 auditRecorderProvider.getIfAvailable(), resourceReaderProvider.getIfAvailable(),
                 properties, properties.getPath(), cacheProvider.getIfAvailable());
+        if (dispatcher instanceof McpToolInvoker) {
+            ((McpToolInvoker) dispatcher).setTaskCoordinator(new McpToolInvoker.TaskCoordinator() {
+                @Override
+                public java.util.Map<String, Object> getTask(
+                        io.github.dengmeiluan.infra.mcp.McpPrincipal principal, String taskId, boolean consume) {
+                    return handler.getTaskForOwner(principal, taskId, consume);
+                }
+
+                @Override
+                public java.util.Map<String, Object> listTasks(
+                        io.github.dengmeiluan.infra.mcp.McpPrincipal principal, int limit) {
+                    return handler.listTasksForOwner(principal, limit);
+                }
+
+                @Override
+                public java.util.Map<String, Object> cancelTask(
+                        io.github.dengmeiluan.infra.mcp.McpPrincipal principal, String taskId, String reason) {
+                    return handler.cancelTaskForOwner(principal, taskId, reason);
+                }
+            });
+        }
+        return handler;
     }
 
     /**

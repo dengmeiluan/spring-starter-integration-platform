@@ -270,7 +270,9 @@ class McpArgsDigestTest {
         // 拼错 action 的 -32602：没进到 invoker，但参数现场价值最高（它就是失败原因）
         Map<String, Object> response = call(echo(),
                 "{\"action\":\"frobnicate\",\"keyword\":\"typo-here\"}");
-        assertEquals(-32602, ((Map<?, ?>) response.get("error")).get("code"));
+        Map<?, ?> result = (Map<?, ?>) response.get("result");
+        assertEquals(Boolean.TRUE, result.get("isError"));
+        assertTrue(String.valueOf(result.get("content")).contains("ACTION_UNSUPPORTED"));
         McpCallAudit audit = lastAudit();
         assertFalse(audit.isOk());
         assertNotNull(audit.getArgsDigest(), "参数层校验失败也必须带 argsDigest");

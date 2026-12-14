@@ -160,25 +160,27 @@ class McpCancellationTest {
             }
         };
         McpJsonRpcHandler handler = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slow, new ObjectMapper());
+                new McpToolRegistry(), access, slow, new ObjectMapper()).useSoftBudgetForTest(150L);
 
         String call = "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
                 + "\"keyword\":\"x\",\"pageSize\":1}}}";
         Object raw = handler.handle(call, "Bearer s3cret");
         String text = String.valueOf(raw);
-        // ① 软预算内必须回 ASYNC_ACCEPTED，而不是干等 2.5s
-        assertTrue(text.contains("ASYNC_ACCEPTED"), "超过 2s 必须回异步回执，不能阻塞等待");
+        assertTrue(text.contains("async=true") && text.contains("taskId=task-"), "超过软预算必须回合规异步回执");
         java.util.regex.Matcher matcher =
                 java.util.regex.Pattern.compile("taskId=(task-[a-f0-9]+)").matcher(text);
         assertTrue(matcher.find(), "回执必须带 taskId 供续传");
         String taskId = matcher.group(1);
-        // 结构化：error.data.taskId 必须与文案里的 taskId 一致（客户端据此续传，不解析中文）
-        java.util.Map<?, ?> error = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) raw).get("error");
-        java.util.Map<?, ?> errorData = (java.util.Map<?, ?>) error.get("data");
-        assertEquals(taskId, errorData.get("taskId"), "error.data.taskId 缺失或与文案不一致：" + text);
-        assertEquals("tasks/get", errorData.get("resumeMethod"));
-        assertEquals(Boolean.TRUE, errorData.get("asyncAccepted"));
+        // v2 结构化：超过软预算返回合规 isError=false + structuredContent{action, ok=true, async=true, data:{taskId, status, nextCall}}
+        java.util.Map<?, ?> res = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) raw).get("result");
+        assertEquals(Boolean.FALSE, res.get("isError"));
+        java.util.Map<?, ?> structured = (java.util.Map<?, ?>) res.get("structuredContent");
+        assertEquals(Boolean.TRUE, structured.get("async"));
+        java.util.Map<?, ?> asyncData = (java.util.Map<?, ?>) structured.get("data");
+        assertEquals(taskId, asyncData.get("taskId"), "structuredContent.data.taskId 缺失或与文案不一致：" + text);
+        assertEquals("RUNNING", asyncData.get("status"));
+        org.junit.jupiter.api.Assertions.assertNotNull(asyncData.get("nextCall"));
 
         // ② 立刻查：仍在跑（RUNNING），客户端应继续轮询而不是当失败
         Object pending = handler.handle("{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"tasks/get\","
@@ -231,8 +233,8 @@ class McpCancellationTest {
         McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
 
         McpJsonRpcHandler instanceA = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slowDispatcher(2_500L), new ObjectMapper(),
-                null, null, properties, "/mcp", shared);
+                new McpToolRegistry(), access, slowDispatcher(800L), new ObjectMapper(),
+                null, null, properties, "/mcp", shared).useSoftBudgetForTest(120L);
         McpJsonRpcHandler instanceB = new McpJsonRpcHandler(
                 new McpToolRegistry(), access, slowDispatcher(0L), new ObjectMapper(),
                 null, null, properties, "/mcp", shared);
@@ -347,14 +349,16 @@ class McpCancellationTest {
             }
         };
         McpJsonRpcHandler handler = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slow, new ObjectMapper()).useHardCeilingForTest(300L);
+                new McpToolRegistry(), access, slow, new ObjectMapper())
+                .useSoftBudgetForTest(100L)
+                .useHardCeilingForTest(300L);
 
         String call = "{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
                 + "\"keyword\":\"x\",\"pageSize\":1}}}";
         Object first = handler.handle(call, "Bearer s3cret");
-        java.util.Map<?, ?> error = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) first).get("error");
-        java.util.Map<?, ?> data = (java.util.Map<?, ?>) error.get("data");
+        java.util.Map<?, ?> sc = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) ((java.util.Map<?, ?>) first).get("result")).get("structuredContent");
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) sc.get("data");
         String taskId = (String) data.get("taskId");
         assertTrue(taskId != null && taskId.startsWith("task-"), "必须先转异步拿到 taskId：" + first);
 
@@ -421,7 +425,7 @@ class McpCancellationTest {
             }
         };
         McpJsonRpcHandler handler = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slow, new ObjectMapper());
+                new McpToolRegistry(), access, slow, new ObjectMapper()).useSoftBudgetForTest(120L);
 
         String call = "{\"jsonrpc\":\"2.0\",\"id\":\"cancel-me\",\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","

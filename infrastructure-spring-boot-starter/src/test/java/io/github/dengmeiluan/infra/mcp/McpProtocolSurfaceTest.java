@@ -298,7 +298,7 @@ class McpProtocolSurfaceTest {
                 "本服务没有服务端推送：subscribe 必须是 false");
         assertEquals(Boolean.FALSE, ((Map<?, ?>) capabilities.get("tools")).get("listChanged"));
         assertNotNull(capabilities.get("prompts"));
-        assertNotNull(capabilities.get("completion"));
+        assertNotNull(capabilities.get("completions"));
         // 2026-11-19 R20：logging/setLevel 已实现，capabilities 必须如实声明（只列真实现了的能力）
         assertNotNull(capabilities.get("logging"));
         // 2026-11-23 v3.3：取消能力必须声明——实现了 notifications/cancelled 却不声明，
@@ -310,19 +310,16 @@ class McpProtocolSurfaceTest {
         // 按数值比较（JSON 序列化后可能是 Integer 或 Long，钉类型会把契约钉死在不该钉的地方）
         assertEquals(180_000L, ((Number) cancellation.get("hardCeilingMs")).longValue());
         assertEquals(McpProtocol.HARD_CEILING_MS, ((Number) cancellation.get("hardCeilingMs")).longValue());
-        // 2026-11-23 v3.4：续传入口必须声明——否则客户端拿到 taskId 不知道调什么
-        assertEquals("tasks/get", cancellation.get("resumeMethod"));
+        // v2：续传入口统一升级为标准工具 infra_tasks（同时兼容旧 tasks/get JSON-RPC 方法）
+        assertEquals("infra_tasks", cancellation.get("resumeMethod"));
         assertEquals(McpTaskStore.RESULT_TTL_MS, ((Number) cancellation.get("resultTtlMs")).longValue());
 
         assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
         assertEquals(3, ((List<?>) card.get("resources")).size());
         // 刀2（2026-11-19）：配置原文模板入模板面后 2 → 3
         assertEquals(3, ((List<?>) card.get("resourceTemplates")).size());
-        // 2026-11-19 P1：提示词 3 → 5（补连接排障/资源定位两条）
-        // 2026-11-23 v3.3：5 → 6（补数据面元数据侦察 infra_inspect_data_metadata）
-        // 2026-11-24 v3.30：6 → 7（补生产导出导引 infra_export_connections_to_dbx）
-        // 2026-11-25：7 → 8（补连接资源清册导引 infra_connection_resource_inventory）
-        assertEquals(9, ((List<?>) card.get("prompts")).size());
+        // v2：10 条提示词（置顶新增 infra_app_dependencies）
+        assertEquals(10, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
     }
 
@@ -552,8 +549,8 @@ class McpProtocolSurfaceTest {
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
 
-        // critical/alert/emergency 是 MCP 规范级别但本服务未实现差异化语义，按非法值拒绝
-        for (String bad : java.util.Arrays.asList("critical", "verbose", "")) {
+        // v2 按 MCP 2025-06-18 完整支持 RFC 5424 全部 8 级；仅非 RFC 5424 级别按非法值拒绝
+        for (String bad : java.util.Arrays.asList("trace", "verbose", "")) {
             @SuppressWarnings("unchecked")
             Map<String, Object> response = (Map<String, Object>) handler.handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
@@ -781,10 +778,8 @@ class McpProtocolSurfaceTest {
                 "Bearer " + TOKEN);
         Map<String, Object> result = (Map<String, Object>) rawPrompts.get("result");
         List<?> prompts = (List<?>) result.get("prompts");
-        // 2026-11-19 P1：3 → 5（新增 infra_troubleshoot_connection / infra_locate_resource）
-        // 2026-11-23 v3.3：5 → 6（新增 infra_inspect_data_metadata 元数据侦察）
-        // 2026-11-24 v3.30：6 → 7（新增 infra_export_connections_to_dbx 生产导出导引）
-        assertEquals(9, prompts.size());
+        // v2：10 条提示词（置顶新增 infra_app_dependencies 一跳应用全栈依赖）
+        assertEquals(10, prompts.size());
         for (Object prompt : prompts) {
             assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
                     "提示词必须参数化，否则它只是一个固定文案");

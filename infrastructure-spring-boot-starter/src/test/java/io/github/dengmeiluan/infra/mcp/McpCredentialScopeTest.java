@@ -228,7 +228,7 @@ class McpCredentialScopeTest {
                 1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
         when(connections.refresh(any())).thenReturn(refreshed);
 
-        Object result = invoker.invoke(writer, "infra_connections", "refresh",
+        Object result = invoker.invoke(writer, McpToolRegistry.TOOL_OPS_WRITE, "connection-refresh",
                 args("confirm", Boolean.TRUE, "environments",
                         Arrays.asList("qa")));
         @SuppressWarnings("unchecked")
@@ -266,7 +266,7 @@ class McpCredentialScopeTest {
                 1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
         when(connections.refresh(any())).thenReturn(refreshed);
 
-        Object result = invoker.invoke(writer, "infra_connections", "refresh",
+        Object result = invoker.invoke(writer, McpToolRegistry.TOOL_OPS_WRITE, "connection-refresh",
                 args("confirm", Boolean.TRUE, "environments",
                         Arrays.asList("qa")));
         @SuppressWarnings("unchecked")

@@ -132,13 +132,12 @@ public class McpConfigBetaTests {
     @SuppressWarnings("unchecked")
     public void registrySchemaDeclaresBetaIpsOnConfigCenterTool() {
         Map<String, Object> inputSchema = new McpToolRegistry()
-                .find("infra_config_center").getInputSchema();
+                .find(McpToolRegistry.TOOL_CONFIG_WRITE).getInputSchema();
         Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
-        assertTrue("inputSchema.properties 必须声明 betaIps（官方 SDK 对未声明入参的调用会拒）",
+        assertTrue("inputSchema.properties 必须声明 betaIps",
                 properties.containsKey("betaIps"));
         Map<String, Object> betaProp = (Map<String, Object>) properties.get("betaIps");
-        assertEquals("与 REST body 字段同名同义的字符串形态", "string", betaProp.get("type"));
-        assertTrue("描述要点明归属动作，实际=" + betaProp.get("description"),
-                String.valueOf(betaProp.get("description")).contains("publish-config"));
+        assertEquals("string", betaProp.get("type"));
+        assertTrue(String.valueOf(betaProp.get("description")).contains("publish-config"));
     }
 }

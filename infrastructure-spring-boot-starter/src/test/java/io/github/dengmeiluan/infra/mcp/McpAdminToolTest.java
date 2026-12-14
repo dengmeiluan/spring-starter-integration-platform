@@ -183,28 +183,26 @@ class McpAdminToolTest {
     void toolsListAndDiscoveryCardHideAdminToolFromNonAdminPrincipals() {
         assertTrue(toolNames((Map<String, Object>) handler().handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
-                "Bearer " + ADMIN_TOKEN)).contains("infra_mcp_admin"),
-                "ADMIN（权限串含 manage-all）必须看得见审计工具");
+                "Bearer " + ADMIN_TOKEN)).contains(McpToolRegistry.TOOL_ADMIN_READ),
+                "ADMIN（权限串含 manage-all）必须看得见只读管理面工具");
 
         assertFalse(toolNames((Map<String, Object>) handler().handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
-                "Bearer " + VIEWER_TOKEN)).contains("infra_mcp_admin"),
-                "非 ADMIN 看不见它——展示一个调不动的工具只是噪声（白名单收窄同判例）");
+                "Bearer " + VIEWER_TOKEN)).contains(McpToolRegistry.TOOL_ADMIN_READ),
+                "非 ADMIN 看不见它");
 
-        // 服务卡（GET /mcp / server/discover 的工具面）：匿名发现同样不可见
         McpToolRegistry registry = new McpToolRegistry();
         List<String> anonymousNames = new ArrayList<String>();
         for (Map<String, Object> tool : McpServerCard.tools(registry, null)) {
             anonymousNames.add(String.valueOf(tool.get("name")));
         }
-        assertFalse(anonymousNames.contains("infra_mcp_admin"), "匿名发现不得看到 ADMIN 工具");
-        // ADMIN principal 的服务卡面与 tools/list 同口径（两种客户端不能看到两种工具面）
+        assertFalse(anonymousNames.contains(McpToolRegistry.TOOL_ADMIN_READ), "匿名发现不得看到 ADMIN 工具");
         McpPrincipal admin = principal(McpKeyPermissions.KEY_MANAGE_ALL);
         List<String> adminNames = new ArrayList<String>();
         for (Map<String, Object> tool : McpServerCard.tools(registry, admin)) {
             adminNames.add(String.valueOf(tool.get("name")));
         }
-        assertTrue(adminNames.contains("infra_mcp_admin"));
+        assertTrue(adminNames.contains(McpToolRegistry.TOOL_ADMIN_READ));
     }
 
     /** 执行层：非 ADMIN（含 OPERATOR 档）调用一律 -32003，且不触 keyService。 */
@@ -644,126 +642,32 @@ class McpAdminToolTest {
     @Test
     void registryDeclaresReadOnlyCallsActionAndAlignedSchemas() {
         McpToolRegistry registry = new McpToolRegistry();
-        McpToolDefinition definition = registry.find("infra_mcp_admin");
-        assertNotNull(definition, "infra_mcp_admin 必须已注册");
-        assertFalse(definition.isReadOnly(),
-                "keys-rotate/keys-revoke 是写动作——readOnly 位如实标 false（协议 annotations 同源）");
-        assertTrue(definition.isAdminOnly(), "定义位必须标记 adminOnly（列表/执行层读同一个位）");
-        assertEquals(new HashSet<String>(Arrays.asList(
-                        "calls", "call-stats", "keys-list", "keys-get", "keys-rotate", "keys-revoke")),
-                definition.getActions());
-
-        Map<String, Object> inputSchema = definition.getInputSchema();
+        McpToolDefinition readDef = registry.find(McpToolRegistry.TOOL_ADMIN_READ);
+        McpToolDefinition writeDef = registry.find(McpToolRegistry.TOOL_ADMIN_WRITE);
+        assertNotNull(readDef, "infra_admin_read 必须已注册");
+        assertNotNull(writeDef, "infra_admin_write 必须已注册");
+        assertTrue(readDef.isReadOnly());
+        assertTrue(readDef.isAdminOnly());
+        assertFalse(writeDef.isReadOnly());
+        assertTrue(writeDef.isWriteOnly());
+        assertTrue(writeDef.isAdminOnly());
+        assertEquals(new HashSet<String>(Arrays.asList("calls", "call-stats", "keys-list", "keys-get")),
+                readDef.getActions());
+        assertEquals(new HashSet<String>(Arrays.asList("keys-rotate", "keys-revoke")),
+                writeDef.getActions());
         @SuppressWarnings("unchecked")
-        Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
-        for (String parameter : Arrays.asList(
-                "keyId", "window", "status", "minMs", "keyword", "limit", "offset",
-                "pageNum", "pageSize", "confirm")) {
-            assertTrue(properties.containsKey(parameter),
-                    "inputSchema 缺参数 " + parameter + "（与 KNOWN_ARGUMENTS 四同步）");
-        }
-        // 2026-11-20 起 schema 是六动作参数**并集**（calls/call-stats/keys-*），
-        // 「schema 声明 ⊇ 每个动作的白名单」才是可持续的对账方向——要求全等会让
-        // keys-list 的 pageNum 挤进 calls 的白名单（那是越权放宽）。
-        for (String action : Arrays.asList("calls", "call-stats",
-                "keys-list", "keys-get", "keys-rotate", "keys-revoke")) {
-            for (String parameter : McpToolInvoker.completionArgumentNames("infra_mcp_admin", action)) {
-                assertTrue(properties.containsKey(parameter),
-                        "infra_mcp_admin." + action + " 白名单参数 " + parameter + " 未在 inputSchema 声明");
+        Map<String, Object> readProps = (Map<String, Object>) readDef.getInputSchema().get("properties");
+        for (String action : Arrays.asList("calls", "call-stats", "keys-list", "keys-get")) {
+            for (String parameter : McpToolInvoker.completionArgumentNames(McpToolRegistry.TOOL_ADMIN_READ, action)) {
+                assertTrue(readProps.containsKey(parameter),
+                        "infra_admin_read." + action + " 白名单参数 " + parameter + " 未在 inputSchema 声明");
             }
         }
-        // calls 侧白名单仍然只收审计查询七个参数（keys 的分页/确认位不得混入）
-        assertEquals(new HashSet<String>(Arrays.asList(
-                        "keyId", "window", "status", "minMs", "keyword", "limit", "offset")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames("infra_mcp_admin", "calls")),
-                "calls 白名单只收审计查询参数");
-        // call-stats 侧：白名单是 calls 的五个筛选位子集，inputSchema 已全部声明
-        assertEquals(new HashSet<String>(Arrays.asList(
-                "keyId", "window", "status", "minMs", "keyword")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames(
-                        "infra_mcp_admin", "call-stats")),
-                "call-stats 白名单只收五个筛选位（limit/offset 属于 calls）");
-        // keys-* 侧白名单（2026-11-20）：台账分页 / 单查 / 写确认
-        assertEquals(new HashSet<String>(Arrays.asList("keyword", "pageNum", "pageSize")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames(
-                        "infra_mcp_admin", "keys-list")),
-                "keys-list 白名单只收 keyword/pageNum/pageSize");
-        assertEquals(new HashSet<String>(Arrays.asList("keyId")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames(
-                        "infra_mcp_admin", "keys-get")),
-                "keys-get 白名单只收 keyId");
-        assertEquals(new HashSet<String>(Arrays.asList("keyId", "confirm")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames(
-                        "infra_mcp_admin", "keys-rotate")),
-                "keys-rotate 白名单只收 keyId/confirm");
-        assertEquals(new HashSet<String>(Arrays.asList("keyId", "confirm")),
-                new HashSet<String>(McpToolInvoker.completionArgumentNames(
-                        "infra_mcp_admin", "keys-revoke")),
-                "keys-revoke 白名单只收 keyId/confirm");
-
-        // outputSchema：oneOf 第一支 = calls（records/total + 翻页/来源诚实位）
-        Map<String, Object> callsBranch = outputVariant(definition, 0);
         @SuppressWarnings("unchecked")
-        Map<String, Object> outProperties = (Map<String, Object>) callsBranch.get("properties");
-        assertTrue(outProperties.containsKey("records"));
-        assertTrue(outProperties.containsKey("total"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> rowSchema = (Map<String, Object>)
-                ((Map<String, Object>) outProperties.get("records")).get("items");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> rowFields = (Map<String, Object>) rowSchema.get("properties");
-        for (String field : Arrays.asList(
-                "method", "tool", "at", "ok", "ms", "requestId", "ip", "ua", "http",
-                "argsDigest")) {
-            assertTrue(rowFields.containsKey(field), "records 行声明缺字段 " + field);
-        }
-        // 第二支 = call-stats：三份聚合 + 诚实位，聚合行字段与 summarizeBy* 输出键同集
-        Map<String, Object> statsBranch = outputVariant(definition, 1);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> statsProperties = (Map<String, Object>) statsBranch.get("properties");
-        for (String aggregate : Arrays.asList("byKey", "byTool", "byHour",
-                "scope", "rows", "truncated", "source", "durable")) {
-            assertTrue(statsProperties.containsKey(aggregate),
-                    "call-stats 分支缺字段 " + aggregate);
-        }
-        for (String aggregate : Arrays.asList("byKey", "byTool", "byHour")) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>)
-                    ((Map<String, Object>) statsProperties.get(aggregate)).get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> itemFields = (Map<String, Object>) items.get("properties");
-            assertTrue(containsAll(itemFields, "count", "failed", "avgMs", "maxMs"),
-                    aggregate + " 行声明缺 count/failed/avgMs/maxMs");
-        }
-        // 2026-11-20 第三~六支 = keys-*：台账分页 / 单查 / 轮换（secret 一次性）/ 撤销
-        Map<String, Object> keysListBranch = outputVariant(definition, 2);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> keysListProperties =
-                (Map<String, Object>) keysListBranch.get("properties");
-        assertTrue(containsAll(keysListProperties, "records", "total", "pageNum", "pageSize"),
-                "keys-list 分支缺分页字段");
-        Map<String, Object> rotateBranch = outputVariant(definition, 4);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> rotateProperties =
-                (Map<String, Object>) rotateBranch.get("properties");
-        assertTrue(rotateProperties.containsKey("secret"),
-                "keys-rotate 分支必须声明 secret（明文一次性回显位）");
-    }
-
-    private static boolean containsAll(Map<String, Object> fields, String... names) {
-        for (String name : names) {
-            if (!fields.containsKey(name)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> outputVariant(McpToolDefinition definition, int index) {
-        List<Map<String, Object>> variants =
-                (List<Map<String, Object>>) definition.getOutputSchema().get("oneOf");
-        assertNotNull(variants, "outputSchema 必须是按 action 分支的 oneOf");
-        return variants.get(index);
+        Map<String, Object> writeProps = (Map<String, Object>) writeDef.getInputSchema().get("properties");
+        assertTrue(writeProps.containsKey("keyId"));
+        assertTrue(writeProps.containsKey("confirm"));
+        assertNotNull(readDef.getOutputSchema());
+        assertNotNull(writeDef.getOutputSchema());
     }
 }

@@ -26,7 +26,7 @@ public final class McpProtocol {
     public static final String TRANSPORT = "streamable-http";
 
     /** 服务卡缓存隔离粒度。 */
-    public static final String CACHE_SCOPE = "per-key";
+    public static final String CACHE_SCOPE = "private";
 
     /** 服务端在飞请求硬超时上限（毫秒，3 分钟）。 */
     public static final long HARD_CEILING_MS = 180_000L;

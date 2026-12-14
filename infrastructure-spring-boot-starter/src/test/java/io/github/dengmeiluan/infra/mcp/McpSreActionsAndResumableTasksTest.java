@@ -683,7 +683,7 @@ class McpSreActionsAndResumableTasksTest {
                 perms("infra:connection:view", "infra:resource-locator:view", "infra:config:view"), false);
         @SuppressWarnings("unchecked")
         Map<String, Object> out = (Map<String, Object>) invoker.invoke(
-                fullP, "infra_connections", "connection-impact",
+                fullP, "infra_topology", "connection-impact",
                 args("connectionId", "conn-mysql-prod"));
 
         assertEquals("HIGH", out.get("impactLevel"));
@@ -718,7 +718,7 @@ class McpSreActionsAndResumableTasksTest {
                 new McpCredentialPolicy(McpCredentialScope.META, null, null));
         @SuppressWarnings("unchecked")
         Map<String, Object> metaOut = (Map<String, Object>) invoker.invoke(
-                metaP, "infra_connections", "connection-impact",
+                metaP, "infra_topology", "connection-impact",
                 args("connectionId", "conn-mysql-prod"));
         @SuppressWarnings("unchecked")
         Map<String, Object> metaRefs = (Map<String, Object>) metaOut.get("businessConfigRefs");
@@ -730,7 +730,7 @@ class McpSreActionsAndResumableTasksTest {
                 perms("infra:connection:view", "infra:resource-locator:view"), false);
         @SuppressWarnings("unchecked")
         Map<String, Object> noCfgOut = (Map<String, Object>) invoker.invoke(
-                noCfgP, "infra_connections", "connection-impact",
+                noCfgP, "infra_topology", "connection-impact",
                 args("connectionId", "conn-mysql-prod"));
         @SuppressWarnings("unchecked")
         Map<String, Object> noCfgRefs = (Map<String, Object>) noCfgOut.get("businessConfigRefs");
@@ -855,7 +855,7 @@ class McpSreActionsAndResumableTasksTest {
         long t0 = System.currentTimeMillis();
         @SuppressWarnings("unchecked")
         Map<String, Object> out = (Map<String, Object>) invoker.invoke(
-                p, "infra_connections", "connection-impact",
+                p, "infra_topology", "connection-impact",
                 args("connectionId", "conn-slow-1"));
         long elapsed = System.currentTimeMillis() - t0;
 
@@ -954,9 +954,11 @@ class McpSreActionsAndResumableTasksTest {
         };
 
         McpJsonRpcHandler instA = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, progressDispatcher, om, null, null, props, "/mcp", sharedCache);
+                new McpToolRegistry(), access, progressDispatcher, om, null, null, props, "/mcp", sharedCache)
+                .useSoftBudgetForTest(120L);
         McpJsonRpcHandler instB = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, progressDispatcher, om, null, null, props, "/mcp", sharedCache);
+                new McpToolRegistry(), access, progressDispatcher, om, null, null, props, "/mcp", sharedCache)
+                .useSoftBudgetForTest(120L);
 
         String callReq = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{"
                 + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\",\"keyword\":\"x\"}}}";
@@ -1039,9 +1041,11 @@ class McpSreActionsAndResumableTasksTest {
             }
         };
         McpJsonRpcHandler nodeA = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slowCancelable, om, null, null, props, "/mcp", sharedCache);
+                new McpToolRegistry(), access, slowCancelable, om, null, null, props, "/mcp", sharedCache)
+                .useSoftBudgetForTest(120L);
         McpJsonRpcHandler nodeB = new McpJsonRpcHandler(
-                new McpToolRegistry(), access, slowCancelable, om, null, null, props, "/mcp", sharedCache);
+                new McpToolRegistry(), access, slowCancelable, om, null, null, props, "/mcp", sharedCache)
+                .useSoftBudgetForTest(120L);
 
         String taskToCancel = extractTaskId(String.valueOf(nodeA.handle(callReq, "Bearer tok-a")));
         assertNotNull(taskToCancel);

@@ -125,14 +125,15 @@ public final class McpPromptRegistry {
             String target = value(args, "target", "{{target}}");
             description = "评估生产变更风险";
             text = "评估 " + tool + "." + action + "（目标：" + target + "）：先用只读工具核实目标实际环境；"
-                    + "若任一侧落在生产环境，直接告知「代码层硬禁生产写与删，不存在绕过方式」；非生产需 allowWrite + 对应权限 + confirm=true。";
+                    + "注意区分只读导出（如 dbx-config，请参见 infra_export_connections_to_dbx，不是写操作）与写动作；"
+                    + "若写/删任一侧落在生产环境，直接告知「代码层硬禁生产写与删，不存在绕过方式」；非生产需 allowWrite + 对应权限 + confirm=true。";
         } else if (TROUBLESHOOT_CONNECTION.equals(name)) {
             String connection = value(args, "connection", "{{connection}}");
             String env = value(args, "environment", null);
             description = "排查异常连接";
             text = "先调用 infra_connections（action=list，keyword=\"" + connection + "\""
                     + (env == null ? "" : "，environments=[\"" + env + "\"]")
-                    + "）核查是否已纳管及 healthState/verifiedAt；再用 infra_topology（action=connection-impact，connectionId=...）查看受影响业务配置与资源。全程只读。";
+                    + "）核查是否已纳管及 healthState/verifiedAt；再用 infra_topology（action=connection-impact，connectionId=...）查看受影响业务配置与资源。全程只读，生产写与删代码层硬禁。";
         } else if (LOCATE_RESOURCE.equals(name)) {
             String resource = value(args, "resource", "{{resource}}");
             String productType = value(args, "productType", null);
@@ -148,10 +149,10 @@ public final class McpPromptRegistry {
             String env = value(args, "environment", null);
             description = "一站式数据面只读侦察";
             text = "按资源类型直接选用一站式只读动作：表用 infra_resources(action=table-inspect, tableName=\"" + resource
-                    + "\")；库用 database-inspect；Topic 用 topic-health(includeClients=true)；ES/Milvus 用 index-inspect；"
-                    + "Redis 用 infra_connections(action=redis-key-probe)"
+                    + "\")；库用 database-inspect；Topic 用 topic-health(includeClients=true)——注意分区数在 get 返回的 locations[].safeAttributes.partitionCount（topic-config 里没有），全部关联消费组见 detail-panels「关联消费组」段（50 组上限，可能截断）；"
+                    + "ES/Milvus 用 index-inspect；Redis 用 infra_connections(action=redis-key-probe，仅查元信息不读取键值内容，生产只读放行，仅环境空白或未知时 fail-closed 拦截)"
                     + (productType == null ? "" : "（productType=" + productType + "）")
-                    + (env == null ? "" : "（environment=" + env + "）") + "。生产只读观测放行，写操作一律硬禁。";
+                    + (env == null ? "" : "（environment=" + env + "）") + "。写操作一律硬禁。";
         } else if (CONNECTION_INVENTORY.equals(name)) {
             String env = value(args, "environment", null);
             String productType = value(args, "productType", null);
@@ -159,19 +160,21 @@ public final class McpPromptRegistry {
             text = "调用 infra_connections（action=census"
                     + (env == null ? "" : "，environments=[\"" + env + "\"]")
                     + productTypeArg(productType)
-                    + "）一次汇总全部连接的资源覆盖与扫描新鲜度；如需刷新非生产陈旧源，请使用 infra_ops_write（action=resource-refresh-stale，先 dryRun=true）。";
+                    + "）一次汇总全部连接的资源覆盖、reachable 三态、unknownByProduct 分布与扫描新鲜度（注意 UNKNOWN 表示未采集而不是 0；不要逐条调用 related）；如需刷新非生产陈旧源，请使用 infra_ops_write（action=resource-refresh-stale，先 dryRun=true）。";
         } else if (EXPORT_TO_DBX.equals(name)) {
             String scope = value(args, "scope", "non-production");
             description = "导出脱敏 DBX 配置";
             text = "调用 infra_connections（action=dbx-config，scope=" + scope
-                    + "）导出不含密码的只读连接配置；包含生产连接时需传入超管签发的一次性 exportToken。";
+                    + "）导出只读连接配置（文件永不含密码，生产行标 read_only=true；默认 non-production 仅测试域免额外授权）；"
+                    + "包含生产连接时需同时满足三层授权：infra:connection:export-production 权限、allowed-cidrs 来源网段限制、管理员签名签发的一次性 exportToken。";
         } else if (METADATA_FRESHNESS.equals(name)) {
             String env = value(args, "environment", "qa");
             String olderThan = value(args, "olderThanSeconds", "1800");
             description = "元数据新鲜度诊断与定向刷新";
             text = "先调 infra_connections（action=census，environments=[\"" + env + "\"]，freshnessWindowSeconds="
-                    + olderThan + "）查看陈旧来源；再调 infra_ops_write（action=resource-refresh-stale，environments=[\""
-                    + env + "\"]，olderThanSeconds=" + olderThan + "，dryRun=true）预演，确认后设 confirm=true 执行（严禁 prod）。";
+                    + olderThan + "）查看 summary.freshness（注意 neverScanned 表示从未扫描，绝不等同于刚扫过；区分数据陈旧与 refresh-policy 的 stale-refresh-enabled / resource-catalog.enabled 开关关闭）；"
+                    + "再调 infra_ops_write（action=resource-refresh-stale，environments=[\"" + env
+                    + "\"]，olderThanSeconds=" + olderThan + "，dryRun=true）预演，确认后设 confirm=true 执行（prod 触发 -32003 硬拒；超长任务转异步 ASYNC_ACCEPTED，支持 tasks/cancel 置 cancelled）。";
         } else {
             return null;
         }

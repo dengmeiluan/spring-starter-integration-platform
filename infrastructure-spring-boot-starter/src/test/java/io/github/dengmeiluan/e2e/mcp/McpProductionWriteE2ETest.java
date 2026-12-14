@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
@@ -199,7 +200,7 @@ class McpProductionWriteE2ETest {
 
     private static Map<String, Object> refreshArgs(String[] environments) {
         Map<String, Object> arguments = new LinkedHashMap<String, Object>();
-        arguments.put("action", "refresh");
+        arguments.put("action", "connection-refresh");
         if (environments != null) {
             arguments.put("environments", Arrays.asList(environments));
         }
@@ -210,7 +211,7 @@ class McpProductionWriteE2ETest {
     @Test
     void productionWriteIsRejectedOverRealHttp() throws Exception {
         withServer(baseUrl -> {
-            Result result = callTool(baseUrl, WRITER, "infra_connections", refreshArgs(new String[]{"prod"}));
+            Result result = callTool(baseUrl, WRITER, McpToolRegistry.TOOL_OPS_WRITE, refreshArgs(new String[]{"prod"}));
             JsonNode error = result.json().get("error");
             assertThat(error)
                     .as("生产写必须被拒绝；实际响应：%s", result.body)
@@ -224,8 +225,7 @@ class McpProductionWriteE2ETest {
     @Test
     void emptyEnvironmentsIsRejectedBecauseItMeansAllIncludingProduction() throws Exception {
         withServer(baseUrl -> {
-            // 不传 environments = 全环境 = 含生产 → 必须拒绝（fail-closed）
-            Result result = callTool(baseUrl, WRITER, "infra_connections", refreshArgs(null));
+            Result result = callTool(baseUrl, WRITER, McpToolRegistry.TOOL_OPS_WRITE, refreshArgs(null));
             assertThat(result.json().get("error"))
                     .as("留空 environments 等于全环境含生产，必须拒绝；实际：%s", result.body)
                     .isNotNull();
@@ -235,9 +235,7 @@ class McpProductionWriteE2ETest {
     @Test
     void nonProductionWriteIsNotBlockedByTheProductionBan() throws Exception {
         withServer(baseUrl -> {
-            // 反向对照：qa 不是生产。护栏应放行到执行层（mock 可能返回别的错误），
-            // 但**绝不能**是生产禁令的错误——否则上面的拒绝证明不了「精准」。
-            Result result = callTool(baseUrl, WRITER, "infra_connections", refreshArgs(new String[]{"qa"}));
+            Result result = callTool(baseUrl, WRITER, McpToolRegistry.TOOL_OPS_WRITE, refreshArgs(new String[]{"qa"}));
             if (result.body.contains("\"error\"")) {
                 assertThat(result.body)
                         .as("qa 环境不应被生产禁令拦下；实际：%s", result.body)
@@ -249,7 +247,7 @@ class McpProductionWriteE2ETest {
     @Test
     void readOnlyKeyCannotWrite() throws Exception {
         withServer(baseUrl -> {
-            Result result = callTool(baseUrl, READER, "infra_connections", refreshArgs(new String[]{"qa"}));
+            Result result = callTool(baseUrl, READER, McpToolRegistry.TOOL_OPS_WRITE, refreshArgs(new String[]{"qa"}));
             assertThat(result.json().get("error"))
                     .as("只读 key 不能写；实际：%s", result.body)
                     .isNotNull();
@@ -258,11 +256,8 @@ class McpProductionWriteE2ETest {
 
     @Test
     void unknownEnvironmentLikeStagingIsAlsoRejectedOverRealHttp() throws Exception {
-        // 2026-11-14：判定改成 fail-closed 白名单后，**不在测试白名单里的名字一律拦下**。
-        // staging 是典型例子：它在旧的黑名单判据里完全不存在，因此旧实现会放它过去——
-        // 而业务侧 EnvironmentDomains 认为它属生产域。这条端到端地证明缺口已闭合。
         withServer(baseUrl -> {
-            Result result = callTool(baseUrl, WRITER, "infra_connections",
+            Result result = callTool(baseUrl, WRITER, McpToolRegistry.TOOL_OPS_WRITE,
                     refreshArgs(new String[]{"staging"}));
             assertThat(result.json().get("error"))
                     .as("staging 不在测试白名单，必须按生产拦下；实际：%s", result.body)

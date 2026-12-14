@@ -52,14 +52,14 @@ class McpBusyAdmissionTest {
             public Object invoke(McpPrincipal principal, String tool, String action,
                                  Map<String, Object> arguments) {
                 try {
-                    Thread.sleep(2_600L);
+                    Thread.sleep(800L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
                 return java.util.Collections.singletonMap("rows", java.util.Collections.singletonList("x"));
             }
         };
-        McpJsonRpcHandler handler = handlerWith(slow);
+        McpJsonRpcHandler handler = handlerWith(slow).useSoftBudgetForTest(120L);
         int max = McpJsonRpcHandler.MAX_INFLIGHT_TOOL_TASKS;
 
         ExecutorService fire = Executors.newFixedThreadPool(max);
@@ -76,7 +76,7 @@ class McpBusyAdmissionTest {
         // 等大家把名额都占上（每个请求 2s 软预算后才返回 ASYNC_ACCEPTED）
         for (Future<Object> f : inflight) {
             String text = String.valueOf(f.get(5, TimeUnit.SECONDS));
-            assertTrue(text.contains("ASYNC_ACCEPTED"), "前 N 个必须正常转异步：" + text);
+            assertTrue(text.contains("async=true") && text.contains("taskId=task-"), "前 N 个必须正常转异步：" + text);
         }
 
         long t0 = System.nanoTime();
@@ -90,11 +90,11 @@ class McpBusyAdmissionTest {
         assertTrue(elapsedMs < 1_500, "拒绝必须快（实测 " + elapsedMs + "ms），不得再排 2s 预算");
 
         // 收尾后名额归还：等慢任务结束再发一个，必须重新可用
-        Thread.sleep(3_200L);
+        Thread.sleep(1_200L);
         String after = String.valueOf(handler.handle(String.format(CALL, 1001), "Bearer s3cret"));
-        assertTrue(after.contains("ASYNC_ACCEPTED"), "名额未归还（会永久 429）：" + after);
+        assertTrue(after.contains("async=true") && after.contains("taskId=task-"), "名额未归还（会永久 429）：" + after);
         assertFalse(after.contains("SERVER_BUSY"), "恢复后不得再回 BUSY：" + after);
-        Thread.sleep(3_000L);
+        Thread.sleep(1_000L);
         fire.shutdownNow();
     }
 }

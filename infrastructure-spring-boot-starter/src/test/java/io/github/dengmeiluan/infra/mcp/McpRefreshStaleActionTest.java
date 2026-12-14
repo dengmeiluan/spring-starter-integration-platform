@@ -73,7 +73,7 @@ class McpRefreshStaleActionTest {
 
         Object result = invoker.invoke(
                 principal(false, "infra:resource-locator:view", "infra:resource-locator:config"),
-                "infra_resources", "refresh-stale",
+                "infra_ops_write", "resource-refresh-stale",
                 args("dryRun", Boolean.TRUE, "environments", Collections.singletonList("qa")));
 
         assertSame(vo, result);
@@ -88,13 +88,13 @@ class McpRefreshStaleActionTest {
         McpToolInvoker invoker = invoker();
         McpException noWrite = assertThrows(McpException.class, () -> invoker.invoke(
                 principal(false, "infra:resource-locator:view", "infra:resource-locator:config"),
-                "infra_resources", "refresh-stale",
+                "infra_ops_write", "resource-refresh-stale",
                 args("environments", Collections.singletonList("qa"))));
         assertEquals(-32003, noWrite.getCode());
 
         McpException noConfirm = assertThrows(McpException.class, () -> invoker.invoke(
                 principal(true, "infra:resource-locator:view", "infra:resource-locator:config"),
-                "infra_resources", "refresh-stale",
+                "infra_ops_write", "resource-refresh-stale",
                 args("environments", Collections.singletonList("qa"))));
         assertEquals(-32602, noConfirm.getCode());
         verify(scheduler, never()).refreshStaleSources(any(), anyInt(), anyInt(), any(), anyBoolean());
@@ -105,7 +105,7 @@ class McpRefreshStaleActionTest {
         McpToolInvoker invoker = invoker();
         McpException failure = assertThrows(McpException.class, () -> invoker.invoke(
                 principal(true, "infra:resource-locator:view", "infra:resource-locator:config"),
-                "infra_resources", "refresh-stale",
+                "infra_ops_write", "resource-refresh-stale",
                 args("confirm", Boolean.TRUE, "environments", Collections.singletonList("prod"))));
 
         assertEquals(-32003, failure.getCode());
@@ -117,7 +117,7 @@ class McpRefreshStaleActionTest {
         McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
         McpException failure = assertThrows(McpException.class, () -> invoker.invoke(
                 principal(false, "infra:resource-locator:view", "infra:resource-locator:config"),
-                "infra_resources", "refresh-stale",
+                "infra_ops_write", "resource-refresh-stale",
                 args("dryRun", Boolean.TRUE)));
         assertEquals(-32003, failure.getCode());
     }

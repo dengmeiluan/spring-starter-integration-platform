@@ -400,12 +400,128 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.scanScheduler = scanScheduler;
     }
 
+    /** 异步任务协调接口（由 McpJsonRpcHandler 注入，供 infra_tasks 工具复用）。 */
+    public interface TaskCoordinator {
+        Map<String, Object> getTask(McpPrincipal principal, String taskId, boolean consume);
+        Map<String, Object> listTasks(McpPrincipal principal, int limit);
+        Map<String, Object> cancelTask(McpPrincipal principal, String taskId, String reason);
+    }
+
+    private io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService topologyQueryService;
+    private io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore configSnapshotStore;
+    private TaskCoordinator taskCoordinator;
+
+    private final io.github.dengmeiluan.infra.mcp.handler.McpSessionHandler sessionHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpSessionHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpSearchHandler searchHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpSearchHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpTopologyHandler topologyHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpTopologyHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpPlatformLinkHandler platformLinkHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpPlatformLinkHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpAdminAndTaskHandler adminAndTaskHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpAdminAndTaskHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpConfigHandler configHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpConfigHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpConnectionHandler connectionHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpConnectionHandler(this);
+    private final io.github.dengmeiluan.infra.mcp.handler.McpResourceHandler resourceHandler =
+            new io.github.dengmeiluan.infra.mcp.handler.McpResourceHandler(this);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTopologyQueryService(
+            io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService topologyQueryService) {
+        this.topologyQueryService = topologyQueryService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setConfigSnapshotStore(
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore configSnapshotStore) {
+        this.configSnapshotStore = configSnapshotStore;
+    }
+
+    public void setTaskCoordinator(TaskCoordinator taskCoordinator) {
+        this.taskCoordinator = taskCoordinator;
+    }
+
+    public io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService getTopologyQueryService() {
+        return topologyQueryService;
+    }
+
+    public io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore getConfigSnapshotStore() {
+        return configSnapshotStore;
+    }
+
+    public TaskCoordinator getTaskCoordinator() {
+        return taskCoordinator;
+    }
+
+    public InfrastructureConfigCenterService getConfigCenterService() {
+        return configCenterService;
+    }
+
+    public InfrastructureResourceLocatorService getResourceLocatorService() {
+        return resourceLocatorService;
+    }
+
+    /**
+     * MCP v2 12 工具总路由门面：将调用按领域分派至 8 个独立领域 Handler。
+     */
     @Override
     public Object invoke(McpPrincipal principal, String tool, String action, Map<String, Object> arguments) {
         Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
-        // 2026-11-19 P0：未知参数在分派前拦截。schema 是 additionalProperties:true 的
-        // 扁平表，拼错的参数名（page_Size / keywork）schema 层不报错、服务层读不到
-        // 只能静默忽略——模型以为过滤生效了，实际拿到的是全量第一页。
+        if (McpToolRegistry.TOOL_SESSION.equals(tool)) {
+            return sessionHandler.handle(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_SEARCH.equals(tool)) {
+            return searchHandler.handle(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_CONNECTIONS.equals(tool)) {
+            return connectionHandler.handleRead(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_RESOURCES.equals(tool)) {
+            return resourceHandler.handleRead(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_CONFIGS.equals(tool)) {
+            return configHandler.handleRead(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_TOPOLOGY.equals(tool)) {
+            return topologyHandler.handle(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_PLATFORM_LINKS.equals(tool)) {
+            return platformLinkHandler.handleRead(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_TASKS.equals(tool)) {
+            return adminAndTaskHandler.handleTask(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_CONFIG_WRITE.equals(tool)) {
+            return configHandler.handleWrite(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_OPS_WRITE.equals(tool)) {
+            if ("connection-refresh".equals(action)) {
+                return connectionHandler.handleRefreshWrite(principal, args);
+            }
+            if ("resource-refresh-single".equals(action) || "resource-refresh-stale".equals(action)) {
+                return resourceHandler.handleRefreshWrite(principal, action, args);
+            }
+            if ("platform-link-create".equals(action) || "platform-link-update".equals(action)
+                    || "platform-link-delete".equals(action)) {
+                return platformLinkHandler.handleWrite(principal, action, args);
+            }
+            throw McpException.actionUnsupported(tool, action);
+        }
+        if (McpToolRegistry.TOOL_ADMIN_READ.equals(tool)) {
+            return adminAndTaskHandler.handleAdminRead(principal, action, args);
+        }
+        if (McpToolRegistry.TOOL_ADMIN_WRITE.equals(tool)) {
+            return adminAndTaskHandler.handleAdminWrite(principal, action, args);
+        }
+        return invokeLegacy(tool, action, principal, args);
+    }
+
+    /** 底层数据面执行入口（供 8 个领域 Handler 委托既有成熟诊断/检视逻辑）。 */
+    public Object invokeLegacy(String tool, String action, McpPrincipal principal, Map<String, Object> arguments) {
+        Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
         requireKnownArguments(tool, action, args);
 
         if ("infra_platform_links".equals(tool)) {
@@ -5605,8 +5721,24 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 常量（抽出来共享，绝不复制第二份清单）。「action」是路由参数（ref 里已含
      * tool.action），不出现在参数名候选里。
      */
+    private static String mapToLegacyCompletionTool(String tool) {
+        if (McpToolRegistry.TOOL_CONFIGS.equals(tool) || McpToolRegistry.TOOL_CONFIG_WRITE.equals(tool)) {
+            return "infra_config_center";
+        }
+        if (McpToolRegistry.TOOL_SEARCH.equals(tool)) {
+            return "infra_unified_search";
+        }
+        if (McpToolRegistry.TOOL_ADMIN_READ.equals(tool) || McpToolRegistry.TOOL_ADMIN_WRITE.equals(tool)) {
+            return "infra_mcp_admin";
+        }
+        return tool;
+    }
+
     static List<String> completionArgumentNames(String tool, String action) {
         Set<String> known = KNOWN_ARGUMENTS.get(tool + "." + action);
+        if (known == null) {
+            known = KNOWN_ARGUMENTS.get(mapToLegacyCompletionTool(tool) + "." + action);
+        }
         if (known == null) {
             return Collections.emptyList();
         }
@@ -5627,6 +5759,9 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     static List<String> completionEnumValues(String tool, String action, String argument) {
         Set<String> known = KNOWN_ARGUMENTS.get(tool + "." + action);
+        if (known == null) {
+            known = KNOWN_ARGUMENTS.get(mapToLegacyCompletionTool(tool) + "." + action);
+        }
         if (known == null || !known.contains(argument)) {
             return Collections.emptyList();
         }

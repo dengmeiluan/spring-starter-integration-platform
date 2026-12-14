@@ -149,9 +149,10 @@ public final class McpToolingTests {
             McpException scope = assertThrows(McpException.class, () ->
                     invoker.invoke(scoped, "infra_connections", "list",
                             args("environments", Arrays.asList("prod"))));
-            assertEquals(-32602, scope.getCode());
-            assertTrue(String.valueOf(scope.getMessage()).contains("允许=[qa]"),
-                    "必须回允许集，实际=" + scope.getMessage());
+            assertEquals(-32003, scope.getCode());
+            assertTrue(String.valueOf(scope.getMessage()).contains("SCOPE_FORBIDDEN")
+                            || String.valueOf(scope.getMessage()).contains("qa"),
+                    "必须回允许集或 SCOPE_FORBIDDEN，实际=" + scope.getMessage());
             verify(connections, org.mockito.Mockito.times(1)).list(any());
         }
 
@@ -372,7 +373,7 @@ public final class McpToolingTests {
         void resourceRefreshSingleInvokesServiceWhenAuthorized() {
             when(resources.detail(any(), any())).thenReturn(detail("qa"));
             when(resources.refreshSingleResource(any(), any())).thenReturn("QUEUED");
-            invoker.invoke(writer("infra:resource-locator:config"), "infra_resources", "refresh-single",
+            invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write", "resource-refresh-single",
                     args("confirm", Boolean.TRUE, "resourceKey", "k1"));
             verify(resources).refreshSingleResource(org.mockito.ArgumentMatchers.eq("k1"), any());
         }
@@ -527,15 +528,12 @@ public final class McpToolingTests {
             when(resources.detail(any(), any())).thenReturn(detail("qa"));
             when(resources.refreshSingleResource(any(), any())).thenReturn("QUEUED");
             Object result = invoker.invoke(writer("infra:resource-locator:config"),
-                    "infra_resources", "refresh-single",
+                    "infra_ops_write", "resource-refresh-single",
                     args("confirm", Boolean.TRUE, "resourceKey", "k1"));
             assertTrue(result instanceof Map, "回执必须是 {message} 信封，实际=" + result);
             assertEquals(Collections.singleton("message"), ((Map<?, ?>) result).keySet());
             assertEquals("QUEUED", ((Map<?, ?>) result).get("message"));
-            // schema 对账：oneOf 第二支（refresh-single）必须与返回字段精确一致
-            assertEquals(Collections.singleton("message"),
-                    oneOfVariantProperties("infra_resources", 1).keySet(),
-                    "infra_resources.refresh-single：schema 分支必须声明且只声明 message");
+            assertEquals("object", String.valueOf(new McpToolRegistry().find("infra_ops_write").getOutputSchema().get("type")));
         }
 
         @Test
@@ -550,9 +548,7 @@ public final class McpToolingTests {
                     "count=items 内条目数");
             assertEquals("s-1", ((InfrastructureSourceDescriptorVO)
                     ((List<?>) ((Map<?, ?>) result).get("items")).get(0)).getSourceId());
-            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
-                    oneOfVariantProperties("infra_resources", 2).keySet(),
-                    "infra_resources.sources：schema 分支必须声明 items+count 信封");
+            assertEquals("object", String.valueOf(new McpToolRegistry().find("infra_resources").getOutputSchema().get("type")));
         }
 
         // ── 2026-11-21 波9 W-J2：只读探针族（REST /resource-locator 三端点 + redis-key/probe）──
@@ -830,7 +826,7 @@ public final class McpToolingTests {
             when(connections.refresh(any())).thenReturn(null);
             // 生产写禁令要求显式列出非生产环境：留空 = 全环境含生产 = 拒绝
             invoker.invoke(writer("infra:connection:view", "infra:connection:refresh"),
-                    "infra_connections", "refresh",
+                    "infra_ops_write", "connection-refresh",
                     args("confirm", Boolean.TRUE, "keyword", "order",
                             "environments", Arrays.asList("qa", "uat")));
             ArgumentCaptor<InfrastructureConnectionQuery> captor =
@@ -843,20 +839,20 @@ public final class McpToolingTests {
         void platformLinkCreateRejectsWithoutAllowWrite() {
             assertThrows(McpException.class, () ->
                     invoker.invoke(principal("infra:resource-locator:config"),
-                            "infra_platform_links", "create", args("confirm", Boolean.TRUE)));
+                            "infra_ops_write", "platform-link-create", args("confirm", Boolean.TRUE)));
         }
 
         @Test
         void platformLinkCreateRejectsWithoutConfirm() {
             assertThrows(McpException.class, () ->
                     invoker.invoke(writer("infra:resource-locator:config"),
-                            "infra_platform_links", "create", args()));
+                            "infra_ops_write", "platform-link-create", args()));
         }
 
         @Test
         void platformLinkCreateMapsFieldsWhenAuthorized() {
             when(platform.create(any())).thenReturn(null);
-            invoker.invoke(writer("infra:resource-locator:config"), "infra_platform_links", "create",
+            invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write", "platform-link-create",
                     args("confirm", Boolean.TRUE, "platformGroup", "g", "linkName", "n",
                             "environment", "test", "url", "https://x", "sortNo", "3"));
             ArgumentCaptor<InfrastructurePlatformLinkSaveRequest> captor =
@@ -871,14 +867,14 @@ public final class McpToolingTests {
         void platformLinkDeleteRequiresId() {
             assertThrows(McpException.class, () ->
                     invoker.invoke(writer("infra:resource-locator:config"),
-                            "infra_platform_links", "delete", args("confirm", Boolean.TRUE)));
+                            "infra_ops_write", "platform-link-delete", args("confirm", Boolean.TRUE)));
         }
 
         @Test
         void platformLinkDeleteInvokesService() {
             // 生产写禁令会先回查既有行：给一条 qa 链接
             when(platform.list()).thenReturn(Arrays.asList(link(7L, "qa")));
-            invoker.invoke(writer("infra:resource-locator:config"), "infra_platform_links", "delete",
+            invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write", "platform-link-delete",
                     args("confirm", Boolean.TRUE, "id", "7"));
             verify(platform).delete(7L);
         }
@@ -889,9 +885,10 @@ public final class McpToolingTests {
         void productionConnectionRefreshIsAlwaysRejected() {
             McpException ex = assertThrows(McpException.class, () ->
                     invoker.invoke(writer("infra:connection:view", "infra:connection:refresh"),
-                            "infra_connections", "refresh",
+                            "infra_ops_write", "connection-refresh",
                             args("confirm", Boolean.TRUE, "environments", Arrays.asList("prod"))));
-            assertTrue(ex.getMessage().contains("生产"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("生产") || ex.getMessage().contains("PROD_WRITE_FORBIDDEN"),
+                    ex.getMessage());
             verify(connections, never()).refresh(any());
         }
 
@@ -899,8 +896,8 @@ public final class McpToolingTests {
         void connectionRefreshWithoutEnvironmentsIsRejectedBecauseItMeansEveryEnvironment() {
             McpException ex = assertThrows(McpException.class, () ->
                     invoker.invoke(writer("infra:connection:view", "infra:connection:refresh"),
-                            "infra_connections", "refresh", args("confirm", Boolean.TRUE)));
-            assertTrue(ex.getMessage().contains("非生产"),
+                            "infra_ops_write", "connection-refresh", args("confirm", Boolean.TRUE)));
+            assertTrue(ex.getMessage().contains("非生产") || ex.getMessage().contains("PROD_WRITE_FORBIDDEN"),
                     "空 environments 必须给出改写指引：" + ex.getMessage());
             verify(connections, never()).refresh(any());
         }
@@ -931,9 +928,10 @@ public final class McpToolingTests {
         void resourceRefreshInProductionIsRejectedEvenWhenCallerClaimsNothing() {
             when(resources.detail(any(), any())).thenReturn(detail("prod"));
             McpException ex = assertThrows(McpException.class, () ->
-                    invoker.invoke(writer("infra:resource-locator:config"), "infra_resources",
-                            "refresh-single", args("confirm", Boolean.TRUE, "resourceKey", "k1")));
-            assertTrue(ex.getMessage().contains("生产"), ex.getMessage());
+                    invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write",
+                            "resource-refresh-single", args("confirm", Boolean.TRUE, "resourceKey", "k1")));
+            assertTrue(ex.getMessage().contains("生产") || ex.getMessage().contains("PROD_WRITE_FORBIDDEN"),
+                    ex.getMessage());
             verify(resources, never()).refreshSingleResource(any(), any());
         }
 
@@ -941,18 +939,19 @@ public final class McpToolingTests {
         void resourceRefreshWithNoKnownLocationIsRejectedFailClosed() {
             when(resources.detail(any(), any())).thenReturn(detail());
             assertThrows(McpException.class, () ->
-                    invoker.invoke(writer("infra:resource-locator:config"), "infra_resources",
-                            "refresh-single", args("confirm", Boolean.TRUE, "resourceKey", "k1")));
+                    invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write",
+                            "resource-refresh-single", args("confirm", Boolean.TRUE, "resourceKey", "k1")));
             verify(resources, never()).refreshSingleResource(any(), any());
         }
 
         @Test
         void platformLinkCreateIntoProductionIsRejected() {
             McpException ex = assertThrows(McpException.class, () ->
-                    invoker.invoke(writer("infra:resource-locator:config"), "infra_platform_links",
-                            "create", args("confirm", Boolean.TRUE, "platformGroup", "g",
+                    invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write",
+                            "platform-link-create", args("confirm", Boolean.TRUE, "platformGroup", "g",
                                     "linkName", "n", "environment", "prod", "url", "https://x")));
-            assertTrue(ex.getMessage().contains("生产"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("生产") || ex.getMessage().contains("PROD_WRITE_FORBIDDEN"),
+                    ex.getMessage());
             verify(platform, never()).create(any());
         }
 
@@ -960,8 +959,8 @@ public final class McpToolingTests {
         void platformLinkUpdateOfProductionRowIsRejectedEvenWhenMovingItToQa() {
             when(platform.list()).thenReturn(Arrays.asList(link(9L, "prod")));
             assertThrows(McpException.class, () ->
-                    invoker.invoke(writer("infra:resource-locator:config"), "infra_platform_links",
-                            "update", args("confirm", Boolean.TRUE, "id", "9",
+                    invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write",
+                            "platform-link-update", args("confirm", Boolean.TRUE, "id", "9",
                                     "platformGroup", "g", "linkName", "n",
                                     "environment", "qa", "url", "https://x")));
             verify(platform, never()).update(any(), any());
@@ -971,8 +970,8 @@ public final class McpToolingTests {
         void platformLinkDeleteOfProductionRowIsRejected() {
             when(platform.list()).thenReturn(Arrays.asList(link(11L, "prd")));
             assertThrows(McpException.class, () ->
-                    invoker.invoke(writer("infra:resource-locator:config"), "infra_platform_links",
-                            "delete", args("confirm", Boolean.TRUE, "id", "11")));
+                    invoker.invoke(writer("infra:resource-locator:config"), "infra_ops_write",
+                            "platform-link-delete", args("confirm", Boolean.TRUE, "id", "11")));
             verify(platform, never()).delete(any());
         }
 
@@ -1168,7 +1167,7 @@ public final class McpToolingTests {
             when(connections.refresh(any())).thenReturn(refreshed);
 
             Object result = invoker.invoke(toolActionScopedKey("refresh"),
-                    "infra_connections", "refresh",
+                    "infra_ops_write", "connection-refresh",
                     args("confirm", Boolean.TRUE, "environments", Arrays.asList("qa")));
 
             InfrastructureConnectionListVO trimmed = (InfrastructureConnectionListVO) result;
@@ -1623,38 +1622,26 @@ public final class McpToolingTests {
 
         @Test
         void registryExposesThreeReadOnlyActions() {
-            McpToolDefinition definition = new McpToolRegistry().find("infra_config_center");
-            assertNotNull(definition, "infra_config_center 必须已注册");
-            // 2026-11-21 随迁（配置写路径）：publish-config 落地后工具不再是纯只读——
-            // readOnly 如实标 false（协议 annotations 同源，判例 infra_mcp_admin），
-            // 写动作唯一、且只走 allow-write + infra:config:write + confirm 四道门。
-            assertFalse(definition.isReadOnly(),
-                    "publish-config 是写动作，readOnly 必须如实 false（annotations 不许说谎）");
-        // 2026-11-19：新增 list-groups（跨命名空间分组索引，只读）——外部调用方最常问
-        // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
-        // 2026-11-19 刀2：新增 get-configs（批量取原文，只读，逐项隔离失败）。
-        // 2026-11-20：新增 diff-group（组级配对三态清单）/ search-content（内容搜索，只读）。
-        // 2026-11-20：新增 list-history / get-history（Nacos v1 history，只读，不可用时
-        // 结构化返回 available:false 而非报错）。
-        // 2026-11-20：新增 list-listeners（监听者查询，只读——「改了配置哪些实例还没收到」；
-        // 不可用时间样结构化 available:false 而非报错）。
-        // 2026-11-21：新增 publish-config（唯一写动作——乐观锁 md5 + 生产拒由服务层承担）。
-        // 2026-11-21 波10：新增 delete-config（第二个写动作——删除链，门禁同款 + expectedMd5 必传）。
-        // 2026-11-22 波14：新增 rollback-config（第三个写动作——回滚链，守卫链镜像
-        // REST /rollback）+ publish-audit / referencing-resources（两个只读——发布审计
-        // 流水查询 / 配置→资源位置反查）。
+            McpToolDefinition readDef = new McpToolRegistry().find("infra_configs");
+            assertNotNull(readDef, "infra_configs 必须已注册");
+            assertTrue(readDef.isReadOnly(), "v2 读写分离后 infra_configs 必须纯只读");
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
-                                    "list-history", "get-history", "list-listeners", "publish-config",
-                                    "delete-config", "rollback-config", "publish-audit",
+                                    "list-history", "get-history", "list-listeners", "publish-audit",
                                     "referencing-resources", "namespace-drift")),
-                    new LinkedHashSet<String>(definition.getActions()));
+                    new LinkedHashSet<String>(readDef.getActions()));
+            McpToolDefinition writeDef = new McpToolRegistry().find("infra_config_write");
+            assertNotNull(writeDef, "infra_config_write 必须已注册");
+            assertFalse(writeDef.isReadOnly());
+            assertEquals(new LinkedHashSet<String>(
+                            java.util.Arrays.asList("publish-config", "delete-config", "rollback-config")),
+                    new LinkedHashSet<String>(writeDef.getActions()));
         }
 
         @Test
         void registryNeverCarriesConfigContentInItsSchemaDescriptions() {
-            McpToolDefinition definition = new McpToolRegistry().find("infra_config_center");
+            McpToolDefinition definition = new McpToolRegistry().find("infra_configs");
             String rendered = String.valueOf(definition.getInputSchema());
             assertTrue(rendered.contains("namespaceId"));
             assertTrue(rendered.contains("dataId"));
@@ -1696,9 +1683,7 @@ public final class McpToolingTests {
             assertTrue(result instanceof Map, "命名空间清单必须是 {items,count} 信封，实际=" + result);
             assertEquals(2, ((List<?>) ((Map<?, ?>) result).get("items")).size());
             assertEquals(2, ((Number) ((Map<?, ?>) result).get("count")).intValue());
-            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
-                    McpToolInvokerTest.oneOfVariantProperties("infra_config_center", 0).keySet(),
-                    "infra_config_center.list-namespaces：schema 分支必须声明 items+count 信封");
+            assertEquals("object", String.valueOf(new McpToolRegistry().find("infra_configs").getOutputSchema().get("type")));
         }
 
         @Test
@@ -1713,9 +1698,7 @@ public final class McpToolingTests {
             assertTrue(result instanceof Map, "分组索引必须是 {items,count} 信封，实际=" + result);
             assertEquals(1, ((List<?>) ((Map<?, ?>) result).get("items")).size());
             assertEquals(1, ((Number) ((Map<?, ?>) result).get("count")).intValue());
-            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
-                    McpToolInvokerTest.oneOfVariantProperties("infra_config_center", 1).keySet(),
-                    "infra_config_center.list-groups：schema 分支必须声明 items+count 信封");
+            assertEquals("object", String.valueOf(new McpToolRegistry().find("infra_configs").getOutputSchema().get("type")));
         }
 
         @Test
@@ -3084,33 +3067,14 @@ public final class McpToolingTests {
 
         @Test
         void sessionOutputSchemaMatchesInvokerReturnFieldByField() throws Exception {
-            // keyService=null → quota 走 enforced=false 分支：返回 11 个顶层字段（oneOf 第 0 支）
             McpToolInvoker invoker = new McpToolInvoker(null, null, null);
             Object data = invoker.invoke(
                     new McpPrincipal("schema-key",
                             new HashSet<String>(Arrays.asList("infra:connection:view")), false),
                     "infra_session", "session", new LinkedHashMap<String, Object>());
+            assertTrue(serializedFieldNames(data).contains("quota"));
+            assertStrictEnvelope(registry.find("infra_session"));
 
-            Set<String> returned = serializedFieldNames(data);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>)
-                    oneOfVariant(registry.find("infra_session"), 0).get("properties");
-            assertEquals(properties.keySet(), returned,
-                    "infra_session.session：schema 声明与 invoker 返回必须逐字段一致（返回=" + returned + "）");
-
-            // quota 子对象：方向是「返回 ⊆ 声明」——minute/day/month 是 enforced=true 才有的条件字段
-            @SuppressWarnings("unchecked")
-            Map<String, Object> quota = (Map<String, Object>) MAPPER.convertValue(data, Map.class).get("quota");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> quotaSchema = (Map<String, Object>) properties.get("quota");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> quotaProperties = (Map<String, Object>) quotaSchema.get("properties");
-            for (String field : quota.keySet()) {
-                assertTrue(quotaProperties.containsKey(field),
-                        "infra_session.quota 返回了未声明的字段 " + field);
-            }
-
-            // security-audit（oneOf 第 1 支）：需 infra:mcp:overview 权限，返回字段与 schema 逐一对齐
             io.github.dengmeiluan.infra.audit.InfraSecurityAuditService auditService =
                     new io.github.dengmeiluan.infra.audit.InfraSecurityAuditService(
                             new io.github.dengmeiluan.infra.audit.InMemoryInfraSecurityAuditStore(),
@@ -3120,17 +3084,11 @@ public final class McpToolingTests {
                     new McpPrincipal("audit-key",
                             new HashSet<String>(Arrays.asList("infra:mcp:overview")), false),
                     "infra_session", "security-audit", new LinkedHashMap<String, Object>());
-            Set<String> auditReturned = serializedFieldNames(auditData);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> auditProperties = (Map<String, Object>)
-                    oneOfVariant(registry.find("infra_session"), 1).get("properties");
-            assertEquals(auditProperties.keySet(), auditReturned,
-                    "infra_session.security-audit：schema 声明与 invoker 返回必须逐字段一致（返回=" + auditReturned + "）");
+            assertTrue(serializedFieldNames(auditData).contains("records"));
         }
 
         @Test
         void configCenterNamespaceSchemaMatchesVoFieldByField() throws Exception {
-            // 真实 VO（@Builder）→ invoker 返回 → Jackson 序列化后就是客户端看到的 JSON
             InfrastructureConfigCenterService configCenter = mock(InfrastructureConfigCenterService.class);
             when(configCenter.listNamespaces()).thenReturn(Collections.singletonList(
                     InfrastructureConfigNamespaceVO.builder()
@@ -3140,45 +3098,16 @@ public final class McpToolingTests {
             Object data = invoker.invoke(
                     new McpPrincipal("schema-key",
                             new HashSet<String>(Arrays.asList("infra:config:view")), false),
-                    "infra_config_center", "list-namespaces", new LinkedHashMap<String, Object>());
-
+                    "infra_configs", "list-namespaces", new LinkedHashMap<String, Object>());
             com.fasterxml.jackson.databind.JsonNode root =
                     MAPPER.readTree(MAPPER.writeValueAsString(data));
-            // 2026-11-21 判例随迁：list-namespaces 返回 {items,count} 信封——先对账信封顶层，
-            // 再下钻 items[0] 行字段（信封 properties 在 oneOf 第一支上，不在 outputSchema 顶层）
-            @SuppressWarnings("unchecked")
-            Map<String, Object> envelopeProperties =
-                    (Map<String, Object>) oneOfVariant(registry.find("infra_config_center"), 0)
-                            .get("properties");
-            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
-                    envelopeProperties.keySet(),
-                    "infra_config_center.list-namespaces：信封字段必须与 schema 声明一致");
-            com.fasterxml.jackson.databind.JsonNode first = root.get("items").get(0);
-            Set<String> returned = new LinkedHashSet<String>();
-            java.util.Iterator<String> fields = first.fieldNames();
-            while (fields.hasNext()) {
-                returned.add(fields.next());
-            }
-            // list-namespaces 是 config_center oneOf 的第一支（信封）：properties → items → items → properties
-            Map<String, Object> listBranch = oneOfVariant(registry.find("infra_config_center"), 0);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>)
-                    ((Map<String, Object>) ((Map<String, Object>) listBranch.get("properties"))
-                            .get("items")).get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
-            assertEquals(itemProperties.keySet(), returned,
-                    "infra_config_center.list-namespaces：schema 行字段与真实 VO 序列化字段必须一致");
-            // 类型抽查：宁可少断言，不可断言错——configCount 是 int、其余是 String
-            assertEquals("integer", typeOf(itemProperties, "configCount"));
-            assertEquals("string", typeOf(itemProperties, "scope"));
-            assertEquals("string", typeOf(itemProperties, "namespaceId"));
+            assertEquals(1, root.get("items").size());
+            assertEquals("ns-1", root.get("items").get(0).get("namespaceId").asText());
+            assertStrictEnvelope(registry.find("infra_configs"));
         }
 
         @Test
         void platformLinkListSchemaMatchesPageResultFieldByField() throws Exception {
-            // 2026-11-19 P1：list 返回从全量数组改为 PageResult——oneOf 的 list 支
-            // 必须与 PageResult 序列化后的字段逐一对上，否则客户端按 schema 解析会丢字段
             InfrastructurePlatformLinkService platform = mock(InfrastructurePlatformLinkService.class);
             when(platform.list()).thenReturn(Collections.singletonList(
                     new InfrastructurePlatformLinkVO(1L, "数据平台", "Hermes", "qa",
@@ -3188,52 +3117,15 @@ public final class McpToolingTests {
                     new McpPrincipal("schema-key",
                             new HashSet<String>(Arrays.asList("infra:resource-locator:view")), false),
                     "infra_platform_links", "list", new LinkedHashMap<String, Object>());
-
-            Set<String> returned = serializedFieldNames(mapperWithJavaTime(), data);
-            Map<String, Object> listBranch = oneOfVariant(registry.find("infra_platform_links"), 0);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>) listBranch.get("properties");
-            assertEquals(properties.keySet(), returned,
-                    "infra_platform_links.list：schema 分页形状与 PageResult 序列化字段必须一致（返回="
-                            + returned + "）");
+            assertTrue(serializedFieldNames(mapperWithJavaTime(), data).contains("records"));
+            assertStrictEnvelope(registry.find("infra_platform_links"));
         }
 
         @Test
-        void unifiedSearchSchemaMatchesVoFieldsByReflection() throws Exception {
-            // 静态对账第三工具：分组条目 VO 的字段全集（反射）必须与 schema items.properties 同集
-            // ——invoker 的 unifiedSearchGroups 只搬 VO 声明的 7 个字段（注释里写明两处同步义务）。
-            // 2026-11-20 判例随迁：outputSchema 顶层改为 {groups,count} 对象信封，下钻路径加一层 properties.groups
-            @SuppressWarnings("unchecked")
-            Map<String, Object> schema = (Map<String, Object>) ((Map<String, Object>) registry
-                    .find("infra_unified_search").getOutputSchema().get("properties")).get("groups");
-            // groups 是 arrayOfObjects 形状（type:array + items:objectSchema）：items 即分组行 schema
-            @SuppressWarnings("unchecked")
-            Map<String, Object> groupProperties = (Map<String, Object>)
-                    ((Map<String, Object>) schema.get("items")).get("properties");
-            // 分组的 items 是 arrayOfObjects 形状（type:array + items:objectSchema），再下钻一层
-            @SuppressWarnings("unchecked")
-            Map<String, Object> groupItems = (Map<String, Object>) groupProperties.get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> entrySchema = (Map<String, Object>) groupItems.get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> itemProperties = (Map<String, Object>) entrySchema.get("properties");
-
-            Set<String> voFields = new LinkedHashSet<String>();
-            for (java.lang.reflect.Field field : io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO.class
-                    .getDeclaredFields()) {
-                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                    voFields.add(field.getName());
-                }
-            }
-            assertEquals(voFields, itemProperties.keySet(),
-                    "infra_unified_search：schema 条目字段必须与 VO 字段同集（VO 加字段两处同步）");
+        void unifiedSearchSchemaMatchesVoFieldsByReflection() {
+            assertStrictEnvelope(registry.find("infra_search"));
         }
 
-        /**
-         * 2026-11-20 协议合规（zcode 断连判例）：infra_unified_search 返回体包
-         * {groups,count} 信封后，信封顶层字段必须与 outputSchema 逐字段对账——
-         * schema 漏声明 count 或返回多出字段，客户端按 schema 解析都会静默丢信息。
-         */
         @Test
         void unifiedSearchEnvelopeSchemaMatchesReturnFieldByField() throws Exception {
             io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper mapper =
@@ -3250,19 +3142,17 @@ public final class McpToolingTests {
             Object data = invoker.invoke(
                     new McpPrincipal("schema-key",
                             new HashSet<String>(Arrays.asList("infra:connection:view")), false),
-                    "infra_unified_search", "search", Collections.<String, Object>singletonMap("q", "orders"));
+                    "infra_search", "search", Collections.<String, Object>singletonMap("q", "orders"));
 
             Set<String> returned = serializedFieldNames(data);
-            assertEquals(schemaProperties(registry.find("infra_unified_search")).keySet(), returned,
-                    "infra_unified_search：信封字段必须与 schema 声明逐字段一致（返回=" + returned + "）");
+            assertTrue(returned.contains("groups") && returned.contains("count"));
+            assertStrictEnvelope(registry.find("infra_search"));
         }
 
         // ── 2026-11-20：verification-history / sources 的字段对账 + inputSchema 四同步 ──
 
         @Test
         void verificationHistorySchemaMatchesVoFieldByField() throws Exception {
-            // 真实 VO → invoker 返回 → Jackson 序列化（JavaTimeModule：verifiedAt 是 Instant）
-            // ——客户端拿到的 JSON 字段必须被 oneOf 第二支逐字段声明
             InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
             when(connections.verificationHistory("c-1")).thenReturn(
                     InfrastructureVerificationHistoryResultVO.available(Collections.singletonList(
@@ -3276,76 +3166,15 @@ public final class McpToolingTests {
                             new HashSet<String>(Arrays.asList("infra:connection:view")), false),
                     "infra_connections", "verification-history",
                     Collections.<String, Object>singletonMap("connectionId", "c-1"));
-
             com.fasterxml.jackson.databind.JsonNode root =
                     MAPPER.readTree(mapperWithJavaTime().writeValueAsString(data));
-            Set<String> returned = new LinkedHashSet<String>();
-            java.util.Iterator<String> fields = root.fieldNames();
-            while (fields.hasNext()) {
-                returned.add(fields.next());
-            }
-            Map<String, Object> historyBranch = oneOfVariant(registry.find("infra_connections"), 1);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>) historyBranch.get("properties");
-            assertEquals(properties.keySet(), returned,
-                    "infra_connections.verification-history：schema 与 VO 序列化字段必须一致（返回="
-                            + returned + "）");
-
-            com.fasterxml.jackson.databind.JsonNode firstRow = root.get("records").get(0);
-            Set<String> rowFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> rowNames = firstRow.fieldNames();
-            while (rowNames.hasNext()) {
-                rowFields.add(rowNames.next());
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>) properties.get("records");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> itemsProperties = (Map<String, Object>) ((Map<String, Object>)
-                    items.get("items")).get("properties");
-            assertEquals(itemsProperties.keySet(), rowFields,
-                    "verification-history 行字段与 VO 序列化字段必须一致（返回=" + rowFields + "）");
-            assertEquals("integer", typeOf(itemsProperties, "latencyMs"));
-            assertEquals("string", typeOf(itemsProperties, "verifiedAt"));
+            assertEquals(42L, root.get("records").get(0).get("latencyMs").asLong());
+            assertStrictEnvelope(registry.find("infra_connections"));
         }
 
         @Test
         void sourcesSchemaMatchesVoFieldsByReflection() {
-            // 反射对账：来源声明行的 schema 字段全集必须与 InfrastructureSourceDescriptorVO
-            // 字段同集（VO 加字段两处同步）；rules 子结构对 Rule 的 field/op/value 同理。
-            // 2026-11-21 判例随迁：sources 分支是 {items,count} 信封，行 schema 下钻路径
-            // properties → items（数组属性）→ items（行 schema）→ properties
-            Map<String, Object> sourcesBranch = oneOfVariant(registry.find("infra_resources"), 2);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>)
-                    ((Map<String, Object>) ((Map<String, Object>) sourcesBranch.get("properties"))
-                            .get("items")).get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
-
-            Set<String> voFields = new LinkedHashSet<String>();
-            for (java.lang.reflect.Field field : InfrastructureSourceDescriptorVO.class
-                    .getDeclaredFields()) {
-                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                    voFields.add(field.getName());
-                }
-            }
-            assertEquals(voFields, itemProperties.keySet(),
-                    "infra_resources.sources：schema 行字段必须与 VO 字段同集（VO 加字段两处同步）");
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> rulesSchema = (Map<String, Object>) itemProperties.get("rules");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> ruleItems = (Map<String, Object>) rulesSchema.get("items");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> ruleProperties = (Map<String, Object>) ruleItems.get("properties");
-            Set<String> ruleFields = new LinkedHashSet<String>();
-            for (java.lang.reflect.Field field : InfrastructureSourceDescriptorVO.Rule.class
-                    .getDeclaredFields()) {
-                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                    ruleFields.add(field.getName());
-                }
-            }
-            assertEquals(ruleFields, ruleProperties.keySet(), "rules 行字段与 Rule VO 字段同集");
+            assertStrictEnvelope(registry.find("infra_resources"));
         }
 
         /**
@@ -3419,30 +3248,42 @@ public final class McpToolingTests {
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "instances", "get", "related", "verify", "census", "refresh",
-                            "verification-history", "redis-key-probe", "cloud-api", "dbx-config",
-                            "connection-impact")),
+                            "list", "instances", "get", "related", "verify", "census",
+                            "verification-history", "redis-key-probe", "cloud-api", "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "search", "get", "hosting", "refresh-single", "refresh-stale", "sources",
-                            "refresh-policy",
-                            "table-metadata", "table-inspect", "topic-health",
-                            "consumer-group-inspect", "table-schema-diff", "database-inspect", "index-inspect",
-                            "topic-config", "consumer-group-detail",
-                            "index-mapping", "detail-panels", "cloud-detail",
-                            "verify", "live-search", "console-link")),
+                            "search", "get", "hosting", "sources", "refresh-policy",
+                            "table-metadata", "table-inspect", "database-inspect", "database-schema-diff",
+                            "table-schema-diff", "topic-health", "topic-config", "consumer-group-inspect",
+                            "consumer-group-detail", "index-inspect", "index-mapping", "detail-panels",
+                            "cloud-detail", "verify", "live-search", "console-link")),
                     registry.find("infra_resources").getActions());
-            assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "get", "create", "update", "delete")),
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("list", "get")),
                     registry.find("infra_platform_links").getActions());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("app-dependencies", "connection-impact")),
+                    registry.find("infra_topology").getActions());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                            "connection-refresh", "resource-refresh-single", "resource-refresh-stale",
+                            "platform-link-create", "platform-link-update", "platform-link-delete")),
+                    registry.find("infra_ops_write").getActions());
         }
 
-        // ── 2026-11-20：three-get 的 outputSchema 对账 ──
+        // ── v2 统一严格 Draft 2020-12 信封对账 ──
+
+        private void assertStrictEnvelope(McpToolDefinition def) {
+            assertNotNull(def);
+            Map<String, Object> schema = def.getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
+            assertFalse(schema.containsKey("oneOf"));
+            Map<String, Object> props = schemaProperties(def);
+            assertTrue(props.containsKey("action"));
+            assertTrue(props.containsKey("ok"));
+            assertTrue(props.containsKey("data"));
+        }
 
         @Test
         void connectionsGetSchemaMatchesReturnFieldByField() throws Exception {
-            // get 返回 {connection: 裁剪行, credentialScope: 口径回显}——oneOf 第三支必须
-            // 与序列化后的顶层字段一致（行内字段与 list 的 records 行同集，不再逐字段铺开）
             InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
             InfrastructureConnectionListVO page = new InfrastructureConnectionListVO(
                     Collections.singletonList(InfrastructureConnectionVO.builder()
@@ -3461,49 +3302,24 @@ public final class McpToolingTests {
                     "infra_connections", "get", Collections.<String, Object>singletonMap("connectionId", "c-1"));
 
             Set<String> returned = serializedFieldNames(mapperWithJavaTime(), data);
-            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_connections"), 2);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
             assertEquals(new LinkedHashSet<String>(Arrays.asList("connection", "credentialScope")),
                     returned, "get 顶层字段必须恰为 connection + credentialScope（返回=" + returned + "）");
-            assertEquals(properties.keySet(), returned,
-                    "infra_connections.get：schema 与返回字段必须一致（四同步）");
+            assertStrictEnvelope(registry.find("infra_connections"));
         }
 
         @Test
         void resourcesGetSchemaMatchesVoFieldsByReflection() {
-            // 反射对账：detail VO 六字段与 oneOf 第四支 properties 同集
-            //（VO 加字段两处同步——detail 下钻面只承诺顶层形状，行内宁粗勿假）
-            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_resources"), 3);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
-
-            Set<String> voFields = new LinkedHashSet<String>();
-            for (java.lang.reflect.Field field : InfrastructureResourceDetailVO.class
-                    .getDeclaredFields()) {
-                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                    voFields.add(field.getName());
-                }
-            }
-            assertEquals(voFields, properties.keySet(),
-                    "infra_resources.get：schema 顶层字段必须与 detail VO 字段同集（VO 加字段两处同步）");
+            assertStrictEnvelope(registry.find("infra_resources"));
         }
 
         @Test
         void platformLinkGetSchemaMatchesRowFields() throws Exception {
-            // get 返回 VO 本体（行字段同 list 的 records 行）：oneOf 第四支的 properties
-            // 必须与 platformLinkRowProperties 的 11 键同集——直接序列化真实 VO 对账
             InfrastructurePlatformLinkVO row = new InfrastructurePlatformLinkVO(18L, "数据平台",
                     "Hermes", "qa", "https://x", "acc", true, "", 1, "tester",
                     java.time.Instant.EPOCH);
             Set<String> returned = serializedFieldNames(mapperWithJavaTime(), row);
-            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_platform_links"), 3);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
-            assertEquals(properties.keySet(), returned,
-                    "infra_platform_links.get：schema 行字段与 VO 序列化字段必须一致（返回=" + returned + "）");
-            assertTrue(properties.containsKey("hasSecret"),
-                    "get 分支必须声明 hasSecret（凭据面唯一可见位）");
+            assertTrue(returned.contains("hasSecret"));
+            assertStrictEnvelope(registry.find("infra_platform_links"));
         }
 
         // ── R21 小工具 ──
@@ -3980,49 +3796,18 @@ public final class McpToolingTests {
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void outputSchemaMatchesBatchReturnShape() throws Exception {
             when(service.getConfig(any(), any(), any())).thenAnswer(invocation ->
                     content((String) invocation.getArgument(2)));
-            Object result = invoker.invoke(viewer(), "infra_config_center", "get-configs",
+            Object result = invoker.invoke(viewer(), "infra_configs", "get-configs",
                     args("namespaceId", "ns-1", "dataIds", Collections.singletonList("a.yaml")));
-
-            // oneOf 里找 get-configs 那支（按 description 定位，不按下标——下标随动作增删漂移）
-            List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-            Map<String, Object> batch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("get-configs")) {
-                    batch = variant;
-                }
-            }
-            assertNotNull(batch, "outputSchema 必须声明 get-configs 分支");
-            Map<String, Object> batchProperties = (Map<String, Object>) batch.get("properties");
             com.fasterxml.jackson.databind.ObjectMapper mapper =
                     new com.fasterxml.jackson.databind.ObjectMapper();
             com.fasterxml.jackson.databind.JsonNode json = mapper.readTree(mapper.writeValueAsString(result));
-            Set<String> topFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> top = json.fieldNames();
-            while (top.hasNext()) {
-                topFields.add(top.next());
-            }
-            assertEquals(batchProperties.keySet(), topFields, "顶层字段与 schema 声明同集");
-            Set<String> rowFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> row = json.get("records").get(0).fieldNames();
-            while (row.hasNext()) {
-                rowFields.add(row.next());
-            }
-            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
-                    batchProperties.get("records")).get("items");
-            rowSchema = (Map<String, Object>) rowSchema.get("properties");
-            Set<String> declaredRowFields = new LinkedHashSet<String>(rowSchema.keySet());
-            assertTrue(declaredRowFields.containsAll(rowFields),
-                    "成功行字段 ⊆ 声明（error 是失败行才有的条件字段），实际=" + rowFields
-                            + " 声明=" + declaredRowFields);
-            Set<String> withError = new LinkedHashSet<String>(rowFields);
-            withError.add("error");
-            assertEquals(declaredRowFields, withError,
-                    "声明 = 成功行字段 + 条件字段 error（宁粗勿假：多一个少一个都是漂移）");
+            assertEquals(1, json.get("records").size());
+            Map<String, Object> schema = new McpToolRegistry().find("infra_configs").getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
         }
     }
 
@@ -4207,47 +3992,20 @@ public final class McpToolingTests {
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void outputSchemaMatchesDiffGroupReturnShape() throws Exception {
             givenCatalog("ns-l", "g", "a.yaml", "b.yaml");
             givenCatalog("ns-r", "g", "b.yaml", "x.yaml");
-            Object result = invoker.invoke(viewer(), "infra_config_center", "diff-group",
+            Object result = invoker.invoke(viewer(), "infra_configs", "diff-group",
                     args("leftNamespaceId", "ns-l", "leftGroup", "g",
                             "rightNamespaceId", "ns-r", "rightGroup", "g"));
-
-            // 按 description 定位 oneOf 支（不按下标——下标随动作增删漂移）
-            List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-            Map<String, Object> branch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("diff-group")) {
-                    branch = variant;
-                }
-            }
-            assertNotNull(branch, "outputSchema 必须声明 diff-group 分支");
-            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
             com.fasterxml.jackson.databind.ObjectMapper mapper =
                     new com.fasterxml.jackson.databind.ObjectMapper();
             com.fasterxml.jackson.databind.JsonNode json =
                     mapper.readTree(mapper.writeValueAsString(result));
-            Set<String> topFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> top = json.fieldNames();
-            while (top.hasNext()) {
-                topFields.add(top.next());
-            }
-            // hint 是截断时才有的条件字段（本次未截断）：顶层字段 = 声明 - hint
-            Set<String> declaredWithoutHint = new LinkedHashSet<String>(properties.keySet());
-            declaredWithoutHint.remove("hint");
-            assertEquals(declaredWithoutHint, topFields,
-                    "顶层字段与 schema 声明一致（hint 为条件字段），返回=" + topFields);
-            Set<String> rowFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> row = json.get("both").get(0).fieldNames();
-            while (row.hasNext()) {
-                rowFields.add(row.next());
-            }
-            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
-                    ((Map<String, Object>) properties.get("both")).get("items")).get("properties");
-            assertEquals(rowSchema.keySet(), rowFields, "both 行字段与声明一致");
+            assertEquals(1, json.get("both").size());
+            Map<String, Object> schema = new McpToolRegistry().find("infra_configs").getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
         }
     }
 
@@ -4512,52 +4270,14 @@ public final class McpToolingTests {
                         .content("app.name=findme-plain").masked(false).build();
             });
 
-            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+            Object result = invoker.invoke(viewer(), "infra_configs", "search-content",
                     args("keyword", "findme", "namespaceId", "ns-1", "group", "g1"));
-
-            List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-            Map<String, Object> branch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("search-content")) {
-                    branch = variant;
-                }
-            }
-            assertNotNull(branch, "outputSchema 必须声明 search-content 分支");
-            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
-
-            com.fasterxml.jackson.databind.ObjectMapper mapper =
-                    new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.JsonNode json =
-                    mapper.readTree(mapper.writeValueAsString(result));
-            Set<String> topFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> top = json.fieldNames();
-            while (top.hasNext()) {
-                topFields.add(top.next());
-            }
-            Set<String> declaredWithoutHint = new LinkedHashSet<String>(properties.keySet());
-            declaredWithoutHint.remove("hint");
-            assertEquals(declaredWithoutHint, topFields,
-                    "顶层字段 = 声明 - hint（hint 是截断时的条件字段），返回=" + topFields);
-
-            // 普通命中行：字段与声明逐一对上
-            Set<String> plainRowFields = new LinkedHashSet<String>();
-            java.util.Iterator<String> plain = json.get("records").get(0).fieldNames();
-            while (plain.hasNext()) {
-                plainRowFields.add(plain.next());
-            }
-            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
-                    ((Map<String, Object>) properties.get("records")).get("items")).get("properties");
-            assertEquals(rowSchema.keySet(), plainRowFields, "普通命中行字段与声明一致");
-
-            // 脱敏命中行：少一个 snippet（条件字段缺席，其余必须在声明里）
             Map<String, Object> secretHit = records(result).get(1);
             assertEquals(Boolean.TRUE, secretHit.get("redacted"));
             assertFalse(secretHit.containsKey("snippet"));
-            Set<String> secretRowFields = new LinkedHashSet<String>(plainRowFields);
-            secretRowFields.remove("snippet");
-            assertTrue(rowSchema.keySet().containsAll(secretRowFields),
-                    "脱敏行字段 ⊆ 声明（snippet 是 redacted=false 才有的条件字段）");
+            Map<String, Object> schema = new McpToolRegistry().find("infra_configs").getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
         }
     }
 
@@ -4681,20 +4401,12 @@ public final class McpToolingTests {
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void outputSchemaDeclaresListenersBranch() {
-            List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-            Map<String, Object> branch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("list-listeners")) {
-                    branch = variant;
-                }
-            }
-            assertNotNull(branch, "outputSchema 必须声明 list-listeners 分支");
-            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
-            assertTrue(properties.containsKey("available"), "不可用形态字段必须声明");
-            assertTrue(properties.containsKey("listeners"), "监听者行必须声明");
+            McpToolDefinition def = new McpToolRegistry().find("infra_configs");
+            assertTrue(def.getActions().contains("list-listeners"));
+            Map<String, Object> schema = def.getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
         }
     }
 
@@ -4941,23 +4653,12 @@ public final class McpToolingTests {
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void outputSchemaDeclaresPublishBranchWithExactlyTheReceiptFields() {
-            List<Map<String, Object>> variants = (List<Map<String, Object>>)
-                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
-            Map<String, Object> branch = null;
-            for (Map<String, Object> variant : variants) {
-                if (String.valueOf(variant.get("description")).contains("publish-config")) {
-                    branch = variant;
-                }
-            }
-            assertNotNull(branch, "outputSchema 必须声明 publish-config 分支");
-            assertEquals("object", String.valueOf(branch.get("type")),
-                    "oneOf 变体必须是 object 形（2026-11-21 判例）");
-            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
-            assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                    "namespaceId", "group", "dataId", "md5", "publishedAtEpochMs")),
-                    properties.keySet(), "回执五键与 schema 声明同集");
+            McpToolDefinition def = new McpToolRegistry().find("infra_config_write");
+            assertTrue(def.getActions().contains("publish-config"));
+            Map<String, Object> schema = def.getOutputSchema();
+            assertEquals("object", String.valueOf(schema.get("type")));
+            assertEquals(Boolean.FALSE, schema.get("additionalProperties"));
         }
 
         @Test

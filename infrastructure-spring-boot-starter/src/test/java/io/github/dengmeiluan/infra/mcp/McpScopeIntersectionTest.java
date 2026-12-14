@@ -55,7 +55,7 @@ class McpScopeIntersectionTest {
         McpException ex = assertThrows(McpException.class, () -> invoker()
                 .invoke(scopedTo("qa", "uat"), "infra_connections", "census",
                         args("environments", Collections.singletonList("prod"))));
-        assertEquals(-32602, ex.getCode());
+        assertEquals(-32003, ex.getCode());
         String message = String.valueOf(ex.getMessage());
         assertTrue(message.contains("环境作用域"), "实际=" + message);
         assertTrue(message.contains("qa"), "错误信息必须回允许集，实际=" + message);
@@ -68,7 +68,7 @@ class McpScopeIntersectionTest {
         McpException ex = assertThrows(McpException.class, () -> invoker()
                 .invoke(scopedTo("qa", "uat"), "infra_connections", "list",
                         args("environments", Collections.singletonList("prod"))));
-        assertEquals(-32602, ex.getCode());
+        assertEquals(-32003, ex.getCode());
         verify(connections, never()).list(any());
     }
 

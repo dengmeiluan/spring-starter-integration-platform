@@ -453,7 +453,7 @@ class McpResourceReaderTest {
                 McpResourceReader.toolForUri(McpResourceRegistry.RESOURCES + "/rk-1"));
         assertEquals("infra_platform_links",
                 McpResourceReader.toolForUri(McpResourceRegistry.PLATFORM_LINKS));
-        assertEquals("infra_config_center",
+        assertEquals("infra_configs",
                 McpResourceReader.toolForUri(McpResourceRegistry.CONFIGS_PREFIX + "ns-qa/app.yaml"));
         assertNull(McpResourceReader.toolForUri("infra://unknown"));
         assertNull(McpResourceReader.toolForUri(null));
@@ -482,7 +482,7 @@ class McpResourceReaderTest {
             throw new AssertionError("白名单外的工具面对应资源必须拒绝");
         } catch (McpException ex) {
             assertEquals(-32003, ex.getCode());
-            assertTrue(ex.getMessage().contains("infra_config_center"),
+            assertTrue(ex.getMessage().contains("infra_configs"),
                     "报错必须点名被拒的工具面（对齐 tools/call 白名单拒绝文案），实际="
                             + ex.getMessage());
         }
@@ -589,8 +589,8 @@ class McpResourceReaderTest {
             reader.read(outScope, McpResourceRegistry.CONNECTIONS + "/infra-nacos");
             throw new AssertionError("圈外命名空间的单连接必须拒绝");
         } catch (McpException ex) {
-            assertEquals(-32002, ex.getCode(),
-                    "与「连接不存在」同款 resourceNotFound——防枚举，不泄露存在性");
+            assertEquals(-32003, ex.getCode(),
+                    "McpScopeEnforcer 统一按 SCOPE_FORBIDDEN (-32003) 拒绝跨作用域单连接访问");
         }
     }
 

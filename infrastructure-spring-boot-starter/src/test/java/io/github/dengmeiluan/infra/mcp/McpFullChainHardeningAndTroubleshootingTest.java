@@ -597,7 +597,8 @@ class McpFullChainHardeningAndTroubleshootingTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> inspected = (Map<String, Object>) invoker.invoke(
                 p, "infra_resources", "table-inspect",
-                args("tableName", "t_orders", "environment", "prod", "database", "order_db"));
+                args("tableName", "t_orders", "environment", "prod", "database", "order_db",
+                        "includeDdl", Boolean.TRUE));
 
         assertEquals("rk-orders", inspected.get("resourceKey"));
         assertEquals("t_orders", inspected.get("tableName"));

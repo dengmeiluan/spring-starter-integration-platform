@@ -599,7 +599,7 @@ class McpKeyServiceTest {
         assertEquals(400, ex.getStatus().value());
         assertTrue(ex.getMessage().contains("destory"), "报文回显拼错的动作名：" + ex.getMessage());
         assertTrue(ex.getMessage().contains("动作集"), "报文带该工具的合法动作集：" + ex.getMessage());
-        assertTrue(ex.getMessage().contains("refresh"), "合法动作集要真列出来（refresh 在 infra_connections 动作集里）："
+        assertTrue(ex.getMessage().contains("list"), "合法动作集要真列出来（list 在 infra_connections 动作集里）："
                 + ex.getMessage());
     }
 

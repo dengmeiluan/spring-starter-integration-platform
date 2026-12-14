@@ -806,22 +806,14 @@ public class McpJsonRpcHandler {
                         "TOOL_NOT_FOUND", "未知工具: " + tool, availableTools, null, null);
             }
             if (definition.isAdminOnly() && !McpToolRegistry.visibleTo(definition, principal)) {
-                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
-                        "FORBIDDEN", "当前 Key 无权调用管理面工具 " + tool, null, null, null);
+                throw McpException.forbidden("当前 Key 无权调用管理面工具 " + tool);
             }
             if (definition.isWriteOnly() && !principal.isAllowWrite()) {
-                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
-                        "WRITE_FORBIDDEN", "当前 Key 为只读（allowWrite=false），禁止调用写工具 " + tool,
-                        null, null, null);
+                throw McpException.forbidden("WRITE_FORBIDDEN: 当前 Key 为只读（allowWrite=false），禁止调用写工具 " + tool);
             }
             if (!principal.allowsTool(tool)) {
-                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
-                        "FORBIDDEN", "该 key 的工具白名单不包含 " + tool
-                                + "（allowedTools=" + principal.getAllowedTools() + "）",
-                        null, null, null);
+                throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
+                        + "（allowedTools=" + principal.getAllowedTools() + "）");
             }
             if (action == null || action.isEmpty() || !definition.getActions().contains(action)) {
                 return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
@@ -830,10 +822,8 @@ public class McpJsonRpcHandler {
                         new ArrayList<String>(definition.getActions()), null, null);
             }
             if (!principal.allowsAction(tool, action)) {
-                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
-                        "FORBIDDEN", "该 key 的工具白名单不包含动作 " + tool + ":" + action,
-                        null, null, null);
+                throw McpException.forbidden("该 key 的工具白名单不包含动作 " + tool + ":" + action
+                        + "（allowedTools=" + principal.getAllowedTools() + "）");
             }
             if (dispatcher == null) {
                 throw McpException.internal("MCP_TOOL_DISPATCHER_ABSENT: 核心数据面未装配"
@@ -947,16 +937,7 @@ public class McpJsonRpcHandler {
             return false;
         }
         int code = ex.getCode();
-        if (code == -32602 || code == -32002) {
-            return true;
-        }
-        if (code == -32003) {
-            String msg = ex.getMessage() == null ? "" : ex.getMessage();
-            return msg.contains("SCOPE_FORBIDDEN") || msg.contains("WRITE_FORBIDDEN")
-                    || msg.contains("PROD_WRITE_FORBIDDEN") || msg.contains("CONFIRM_REQUIRED")
-                    || (ex.getData() != null && ex.getData().containsKey("errorCode"));
-        }
-        return false;
+        return code == -32602 || code == -32002;
     }
 
     private static String extractErrorCode(McpException ex) {
@@ -1765,7 +1746,10 @@ public class McpJsonRpcHandler {
             return rawName.startsWith("tool/") ? new ArrayList<String>() : null;
         }
         McpToolDefinition definition = registry.find(tool);
-        if (definition == null || !McpToolRegistry.visibleTo(definition, principal)) {
+        if (definition == null) {
+            return new ArrayList<String>();
+        }
+        if (definition.isAdminOnly() && !McpToolRegistry.visibleTo(definition, principal)) {
             return new ArrayList<String>();
         }
         String action = rest == null || rest.isEmpty() ? null : rest;
