@@ -21,6 +21,11 @@ CREATE INDEX IF NOT EXISTS idx_infra_sec_audit_owner_at
     ON infra_security_audit (actor_owner, occurred_at DESC)
     INCLUDE (actor_name, channel, outcome, risk_level, action);
 
+-- ParadeDB pg_search 0.24+ allows at most one USING bm25 index per relation;
+-- replace V28's narrower idx_infra_sec_audit_bm25 with the full superset index
+-- preserving every V28 filter/text field plus the extended request/ip/guard/args columns.
+DROP INDEX IF EXISTS idx_infra_sec_audit_bm25;
+
 CREATE INDEX IF NOT EXISTS idx_infra_sec_audit_bm25_all
     ON infra_security_audit
     USING bm25 (
@@ -35,7 +40,12 @@ CREATE INDEX IF NOT EXISTS idx_infra_sec_audit_bm25_all
         (guard_triggered::pdb.literal),
         (error_code::pdb.literal),
         (error_summary::pdb.jieba),
-        (args_digest::pdb.jieba)
+        (args_digest::pdb.jieba),
+        channel,
+        outcome,
+        domain,
+        environment,
+        risk_level
     )
     WITH (key_field = 'seq_id');
 

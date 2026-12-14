@@ -28,7 +28,10 @@ class V32MigrationSqlTest {
         assertTrue(normalized.contains("create index if not exists idx_infra_sec_audit_owner_at"));
         assertTrue(normalized.contains("create index if not exists idx_infra_cfg_snap_coordinate_metadata"));
         assertTrue(normalized.contains("include (nacos_md5, has_secrets, line_count)"));
+        assertTrue(normalized.contains("drop index if exists idx_infra_sec_audit_bm25;"),
+                "pg_search 单表仅允许一个 BM25 索引，V32 必须先幂等移除 V28 窄索引再建全字段超集索引");
+        assertTrue(normalized.contains("create index if not exists idx_infra_sec_audit_bm25_all"));
+        assertTrue(normalized.contains("channel, outcome, domain, environment, risk_level"));
         assertFalse(normalized.contains("drop table"));
-        assertFalse(normalized.contains("drop index"));
     }
 }
