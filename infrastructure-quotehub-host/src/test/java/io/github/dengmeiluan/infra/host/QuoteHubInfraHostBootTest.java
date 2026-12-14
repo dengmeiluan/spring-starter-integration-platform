@@ -184,6 +184,18 @@ class QuoteHubInfraHostBootTest {
     }
 
     @Test
+    void consoleDirectoryAndIndexBothServeSpaHtml() {
+        ResponseEntity<String> dirResp = restTemplate.getForEntity("/console/", String.class);
+        assertEquals(HttpStatus.OK, dirResp.getStatusCode(), "/console/ 必须转发至 index.html");
+        assertTrue(dirResp.getBody() != null && dirResp.getBody().contains("<div id=\"root\">"),
+                "/console/ 必须返回控制台 SPA 挂载点");
+
+        ResponseEntity<String> idxResp = restTemplate.getForEntity("/console/index.html", String.class);
+        assertEquals(HttpStatus.OK, idxResp.getStatusCode(), "/console/index.html 必须返回 200");
+        assertTrue(idxResp.getBody() != null && idxResp.getBody().contains("<div id=\"root\">"));
+    }
+
+    @Test
     void mcpEndpointFailsClosedWhenHostAllowlistIsEmptyByDefault() throws Exception {
         ResponseEntity<String> response = restTemplate.getForEntity("/mcp", String.class);
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());

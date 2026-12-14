@@ -58,7 +58,7 @@ public class HostSecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/error", "/favicon.ico").permitAll()
-                        .requestMatchers("/console/**").permitAll()
+                        .requestMatchers("/console", "/console/**").permitAll()
                         .requestMatchers("/ws/infrastructure").permitAll()
                         .requestMatchers("/mcp", "/mcp/**").permitAll()
                         .requestMatchers("/internal/sync/**").permitAll()
