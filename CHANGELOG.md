@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [2.1.0.RELEASE] - 2026-12-14
+### Infra PG 全聚合与极致读写性能、AI-Native MCP v2、控制台体验重塑与 SRE 硬化
+
+- **Pillar 1 — Infra PolarDB PG 16 全聚合与极致读写性能（Flyway `V28`–`V30`）**：
+  - `InfrastructureDataSourceConfig` 与 `InfrastructureDataSourceResolver` 统一将全部 Infra 表（MCP 密钥/调用审计/统一安全审计/配置快照/依赖图谱）聚合至独立 `infrastructureDataSource`（PolarDB PG 16 `infra` schema）；读写分离双 Hikari 池与 pgjdbc 极致调优（`reWriteBatchedInserts=true`、`prepareThreshold=3`、`preparedStatementCacheQueries=256`、`tcpKeepAlive=true`、`statement_timeout` 隔离）。
+  - `V28` 原生 PG 表（`infra_mcp_key` `fillfactor=80` 支撑 HOT 更新 + 原子 `reserveQuotaAtomic` + 5s SHA-256 鉴权缓存 + 1s 统计写聚合 `SET LOCAL synchronous_commit = off`、`infra_mcp_call_audit` `ArrayBlockingQueue(4096)` 异步批写 + 覆盖索引 `summarizeKeyUsage`、`infra_security_audit` 统一落 PG）。
+  - `V29` / `V30` 新增安全脱敏配置快照 `infra_config_snapshot`（GIN trigram 索引支撑毫秒级全文搜索 `search-content` 与环境漂移比对，且仅提取脱敏 host 坐标绝不落明文密码）与应用依赖图谱 `infra_dependency_edge`，统一搜索文档同步扩展 `config` / `platform_link` 类型；平台链接支持无明文密码 JSON 导出与导入。
+- **Pillar 2 — AI-Native MCP v2 协议合规与安全加固（2025-06-18 基线）**：
+  - 全量拆分重构为 **12 组读写分离工具 × 70 动作**（ADMIN 全量 `tools/list` ≤25 KB 且零内部波次日志），统一严格 JSON Schema Draft 2020-12 信封 `outputSchema`，引入 `McpStructuredContentNormalizer`（递归剥除 `null` 字段彻底根治严格客户端 `MCP_INVALID_RESULT`）与 `McpPayloadGuard`（128 KB 自动裁剪 + `meta.nextHint`），全量通过 `networknt/json-schema-validator` 严格校验。
+  - `McpToolInvoker` 拆分为 8 个领域 Handler，新增 `infra_topology.app-dependencies`、`infra_resources.database-schema-diff`、`topic-health(includeClients=true)`、`infra_configs` 按 `environment` 自动解析 `namespaceId`、PG `search-content` / `namespace-drift`、`infra_tasks` 异步轮询与 `fields` 投影（默认 `includeDdl=false`）。
+  - 安全与协议硬化：`McpScopeEnforcer` 封闭 `McpResourceReader` 全部 URI 旁路；`McpController` 支持 `X-Mcp-Token` / `X-Infra-Mcp-Key`、`GET` SSE `405 + Allow`、`DELETE` `204`、`Origin` 白名单与动态 `MCP-Protocol-Version`；`notifications/cancelled` 先鉴权并按 `ownerKeyId:id` 隔离；参数校验前置不扣配额；轻量工具绕过 16 槽重任务池；12s/25s 分层预算超限返回合规 `isError:false, async:true` 回执；可恢复错误返回 `isError:true`；修复 `completions` 与 RFC 5424 全 8 级日志。
+  - 单源 33 家客户端配置生成器 `mcp/clientTemplates.mjs`（零 JSON 注释、VS Code `servers`、`X-Mcp-Token`/`Bearer` 双模式）并修复 `infra-mcp-stdio.mjs` / `callArgs.mjs` / `infra-mcp-cli.mjs` 5 处运行时缺陷。
+- **Pillar 3 — Console `ui-ux-pro-max` 深度体验升级与稳定性加固**：
+  - MCP 管理台新增「在线一键试调」抽屉（`POST /api/infrastructure/mcp/keys/{id}/live-probe`，服务端 4 步只读实测 + 递归擦除明文）、两段式签发抽屉（`allowWrite` 总闸 + v2 工具组权限推荐）、顶部 IP 白名单态势条与 `Bearer`/`X-Mcp-Token` 切换、04→03 上下文保留跳转、PG 覆盖索引驱动的 7 天趋势图（`GET /api/infrastructure/mcp/keys/usage-trend`）。
+  - 全站统一错误提示至 `failureHints`/`requestFailureReason`；修复 KeepAlive 多页 `⌘K` 按实例 `hostRef` 隔离；全部 KeepAlive 路由包裹 `RouteErrorBoundary`；`ConnectionsPage` 改为 `React.lazy` 独立拆包（主包降至 105 kB，保留 `@ant-design/icons` 在 `antd` chunk 内）；隐藏态自动暂停 `SourcesPage` SSE 与 `PipelinePage` 30s 轮询；移动端底栏收敛为 5 项且输入字号防 iOS 缩放；配置中心接入 PG 快照同步，平台链接接入 JSON 导出/导入；重新启用 6 条核心 `jsx-a11y` 规则并 0 告警通过。
+- **Pillar 4 — SRE 运维与日志降噪硬化**：
+  - 新增默认 `RequestAttributeInfrastructureAuditEnrichment`（消除启动 WARN）；`InfraSecurityAuditService` + `InfrastructureSecurityDenialAuditFilter` 自动捕获 5xx `DATA_STORE_UNAVAILABLE` 并按 `path+errorCode` 1 分钟去重；`[RO-BYPASS]` 列表能力评估降为 DEBUG（reveal/copy/handoff 维持 WARN）；未启用自建 RocketMQ 静默短路返回空；Nacos/Redis 详情面板收敛为 `DisposableBean` 托管有界线程池（4/16/64）。
+
 ## [2.0.446.RELEASE] - 2026-12-08
 ### 生产环境可写隔离精准收口、DBX 导出口径 1 与办公网 `/mcp` 同页体验对齐
 

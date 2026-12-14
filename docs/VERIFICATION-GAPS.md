@@ -209,3 +209,15 @@
 - **运维脚注**：应用重启后 7788 只监听 tcp6（`:::7788`），SSH `direct-tcpip` 隧道目标
   必须用 `::1`；用 `127.0.0.1` 会 `Connection refused`（客户端表现为
   `RemoteDisconnected`）。
+
+
+## 2026-12-14 2.1.0.RELEASE（Infra PG 全聚合 + MCP v2 + Console UX + SRE）验证记录与剩余边界
+
+- **已验证（100% 自动化门禁通过）**：
+  - Starter 全量构建与单测：`mvn -o clean install`（含 Vite Console 构建）**5,454/5,454 PASS（0 失败 / 0 错误）**，jar 字节验 `BOOT-INF=0` 且内嵌 `static/infrastructure-console/index.html`；
+  - MCP v2 严格 Draft 2020-12 契约：全量 12 工具 × 70 动作 × 5 类样本经 `com.networknt:json-schema-validator:1.5.1` 严审通过（`Mcp*` 1,136/1,136 PASS）；Node CLI 与单源 33 家模板 `node --test mcp/tests/*.test.mjs` 47/47 PASS；
+  - Console 五道门禁：`npm test` **2,888/2,888 PASS**、`typecheck:guard` 0、`lint:guard` 0（含 6 条 `jsx-a11y` 规则）、`dead-modules:guard` 0、`vite build` PASS（`ConnectionsPage` 懒加载独立 chunk 144 kB，`index` 主包 105 kB）；
+  - 运维与迁移脚本：`quotehub/scripts` 5/5 PASS（`release_infra.py` `systemd` 原子替换 + 回滚、`health_probe.py`、`migrate_infra_mcp_keys_to_pg.py`、`backup_infra_pg.py`）。
+- **剩余边界（诚实标注）**：
+  - 真机微信 WebView / iOS Safari 输入框 1rem 防缩放与暗色主题主观观感仍以 CSS 令牌与自动化契约守卫覆盖，未在真机 iOS 设备上实测；
+  - 生产硬切后的 Flyway `V28`–`V30` 执行、仅迁移有效 Key、PG 备份、全链路 `health_probe.py` 与 MCP v2 生产只读实测将在上线阶段补验并留档。
