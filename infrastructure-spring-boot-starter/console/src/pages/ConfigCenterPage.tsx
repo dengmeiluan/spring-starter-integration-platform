@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SearchInput } from '../components/SearchInput';
 import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
@@ -1399,14 +1399,14 @@ export default function ConfigCenterPage() {
                           } else if (key === 'query-mcp') {
                             /*
                              * 2026-11-21 R161 收口·R164 移交件：此前裸拼
-                             * '/mcp?mcp-tool=infra_config_center' 只选工具不带参——用户
+                             * '/mcp?mcp-tool=infra_configs' 只选工具不带参——用户
                              * 到落点还得手抄 dataId。升级 buildMcpQueryUrl 预填
                              * {dataId}（接收端 consumeMcpDeepLink 落进 02 重放框，
                              * get 动作按 dataId 单查，参数名与工具 schema 一致）；
                              * 跳转走 postMessage 双轨 + navigate 兜底（IAB 嵌入下
                              * iframe shim 跳转 query 会丢，只走 navigate 预填就白带）。
                              */
-                            const mcpUrl = buildMcpQueryUrl('infra_config_center', { dataId: entry.dataId });
+                            const mcpUrl = buildMcpQueryUrl('infra_configs', { dataId: entry.dataId });
                             postCrossModuleNavToHost(mcpUrl);
                             navigateConsoleRoute(mcpUrl);
                           }
@@ -2851,7 +2851,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   return (
                     <span className="config-center-row-format">
                       <span className="infra-code-chip" title={entry.format}>{entry.format}</span>
-                      <span style={{ opacity: 0.75 }}>
+                      <span>
                         {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
                       </span>
                       {(() => {

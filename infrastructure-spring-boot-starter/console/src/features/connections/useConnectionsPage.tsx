@@ -999,7 +999,27 @@ export function useConnectionsPage(active: boolean) {
   usePageHotkeys('.infrastructure-connections-page', [
     { id: 'palette', onTrigger: () => setPaletteOpen((open) => !open) },
   ]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key.toLowerCase() !== 'k'
+        || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return;
+      }
+      const page = document.querySelector('.infrastructure-connections-page');
+      if (!page || page.closest('.infra-keepalive-page[hidden]')) {
+        return;
+      }
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
   const runPaletteCommand = useCallback((command: PaletteCommand) => {
+    if (command.kind === 'navigate-mcp') {
+      navigate('/mcp');
+      return;
+    }
     if (command.kind === 'filter-health') {
       replaceQuery({ ...query, healthStates: ['DEGRADED', 'BLOCKED'] } as InfrastructureConnectionQuery);
       return;
@@ -1020,7 +1040,7 @@ export function useConnectionsPage(active: boolean) {
     if (command.kind === 'cp-auto-refresh-off') {
       setAutoRefreshSec(0);
     }
-  }, [exportTable, query, replaceQuery]);
+  }, [exportTable, navigate, query, replaceQuery]);
   const openPaletteItem = useCallback((item: PaletteResultItem) => {
     // objectType = 后端 V11 snake 契约（CONNECTION/PLATFORM_LINK）。
     // 「打开连接（按名称检索）」= 同页动作：navigate 同页只改 search、组件不重挂载

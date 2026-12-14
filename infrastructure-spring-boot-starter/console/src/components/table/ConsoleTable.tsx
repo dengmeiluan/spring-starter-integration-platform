@@ -662,7 +662,7 @@ export function ConsoleTable<Row extends object>({
           ? { onContextMenu: (event: ReactMouseEvent<HTMLTableCellElement>) => onHeaderContextMenu(column.key, event) }
           : {}),
         ...(column.sortKind
-          ? { 'aria-sort': order === 'ascend' ? 'ascending' : order === 'descend' ? 'descending' : 'none' }
+          ? { role: 'columnheader', 'aria-sort': order === 'ascend' ? 'ascending' : order === 'descend' ? 'descending' : 'none' }
           : {}),
       }),
     } as NonNullable<TableProps<Row>['columns']>[number];

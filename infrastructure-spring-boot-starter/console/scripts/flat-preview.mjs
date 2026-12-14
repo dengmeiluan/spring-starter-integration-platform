@@ -39,6 +39,7 @@
  * 方法与参数位置；`POST`/`PUT` 的 body 由分发处解析后以 `requestBody` 传进 `api()`。
  */
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -1393,7 +1394,7 @@ function api(path, search, requestBody) {
   return null;
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   // 门禁观测探针（非 API 面）：内容检索 / 资源校验慢路径的发起与断连计数
   if (path === '/__preview/probe') {
@@ -1582,7 +1583,27 @@ http.createServer(async (req, res) => {
       res.writeHead(404); res.end();
     }
   }
-}).listen(PORT, '127.0.0.1', () => {
+});
+
+// The preview serves the same event socket endpoint as the host. A valid upgrade
+// keeps read-only previews connected instead of repeatedly logging handshake errors.
+server.on('upgrade', (request, socket) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  const key = request.headers['sec-websocket-key'];
+  if (!url.pathname.endsWith('/ws/infrastructure') || !key || url.searchParams.get('token') !== 'preview-token') {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+    + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.on('error', () => socket.destroy());
+  socket.on('data', (frame) => {
+    if ((frame[0] & 0x0f) === 0x08) socket.end(Buffer.from([0x88, 0x00]));
+  });
+});
+
+server.listen(PORT, '127.0.0.1', () => {
   process.stdout.write(`flat-preview: http://127.0.0.1:${PORT}/index.html#/connections\n`);
   process.stdout.write(`mock 数据：scripts/design-mock-data.mjs + 本文件（**改完要重启预览站**）\n`);
   // 2026-11-19 踩到：改完 mock 忘了重启，验的其实是**旧替身**——「芯片点了表格不动」

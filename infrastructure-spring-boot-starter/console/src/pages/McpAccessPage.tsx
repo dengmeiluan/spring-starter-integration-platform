@@ -114,6 +114,7 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
   })();
 
   const current = WORKBENCHES.find((item) => item.key === activeTab) ?? WORKBENCHES[0];
+  const compactWorkbenchTabs = typeof window !== 'undefined' && window.innerWidth <= 900;
 
   return (
     <div className="mcp-tools-page page-panel">
@@ -208,7 +209,13 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
       <div className="mcp-workbench">
         <div className="mcp-workbench-bar">
           <div className="mcp-workbench-tabs" role="tablist" aria-label="MCP 工作台" onKeyDown={onTabKeyDown} tabIndex={-1}>
-            {WORKBENCHES.map((item, index) => (
+            {WORKBENCHES.map((item, index) => {
+              const badge = item.key === 'overview' ? (overview?.enabled ? '在线' : '未启用')
+                : item.key === 'tools' ? `${tools.length} 组`
+                  : item.key === 'clients' ? `${CLIENT_COUNT} 家`
+                    : item.key === 'keys' ? `${keys.length} 把`
+                      : callsLoaded ? `${calls.length} 条` : '读取中';
+              return (
               <button
                 key={item.key}
                 ref={(node) => { tabRefs.current[index] = node; }}
@@ -219,21 +226,18 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
                 aria-controls={`mcp-panel-${item.key}`}
                 tabIndex={activeTab === item.key ? 0 : -1}
                 className={`mcp-workbench-tab${activeTab === item.key ? ' is-active' : ''}`}
-                aria-label={item.label}
+                aria-label={`${compactWorkbenchTabs ? item.railLabel : item.label} ${badge}`}
                 title={item.label}
                 onClick={() => setActiveTab(item.key)}
               >
-                <span className="mcp-workbench-tab-label">{item.label}</span>
-                <span className="mcp-workbench-tab-label-short">{item.railLabel}</span>
-                <span className={`mcp-workbench-tab-badge${item.key === 'overview' && overview?.enabled ? ' is-on' : ''}`}>
-                  {item.key === 'overview' ? (overview?.enabled ? '在线' : '未启用')
-                    : item.key === 'tools' ? `${tools.length} 组`
-                      : item.key === 'clients' ? `${CLIENT_COUNT} 家`
-                        : item.key === 'keys' ? `${keys.length} 把`
-                          : callsLoaded ? `${calls.length} 条` : '读取中'}
+                <span id={`mcp-tab-label-${item.key}`} className="mcp-workbench-tab-label">{item.label}</span>
+                <span id={`mcp-tab-short-${item.key}`} className="mcp-workbench-tab-label-short">{item.railLabel}</span>
+                <span id={`mcp-tab-badge-${item.key}`} className={`mcp-workbench-tab-badge${item.key === 'overview' && overview?.enabled ? ' is-on' : ''}`}>
+                  {badge}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
           <div className="mcp-workbench-meta">
             <span>{tools.length} 组 · {actionCount} 动作</span>

@@ -1030,7 +1030,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
               )}
               onRowActivate={(item) => selectSource(item.sourceId)}
               rowProps={(item) => ({
-                'aria-pressed': selected?.sourceId === item.sourceId,
+                'aria-selected': selected?.sourceId === item.sourceId,
               })}
               data={ordered}
               pagination={{ pageSize: 20, pageSizeOptions: [20, 50, 100], showSizeChanger: true, visibility: 'always' }}

@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 宿主（quotehub）内「基础设施 MCP 能力闭环」验收（2026-11-24）。
  *
@@ -106,7 +106,7 @@ record('端点发现（GET）', discovery.status === 200, `HTTP ${discovery.stat
 const tools = await rpc('tools/list', {});
 const toolNames = (tools.json?.result?.tools || []).map((t) => t.name);
 record('tools/list 返回工具册', tools.status === 200 && toolNames.length > 0, `${toolNames.length} 个工具`);
-for (const expected of ['infra_connections', 'infra_resources', 'infra_config_center', 'infra_session']) {
+for (const expected of ['infra_connections', 'infra_resources', 'infra_configs', 'infra_session']) {
   record(`工具册含 ${expected}`, toolNames.includes(expected));
 }
 
@@ -134,15 +134,15 @@ if (searchOk) {
 }
 
 // ⑤ 配置中心（用户：「生产/测试配置拉下来对键值」的入口）
-const cfg = await callTool('infra_config_center', { action: 'list-namespaces' });
+const cfg = await callTool('infra_configs', { action: 'list-namespaces' });
 const cfgOk = Boolean(cfg.payload) && !cfg.out.json?.error;
-recordTimed('infra_config_center.list-namespaces 可读（≤2s）', cfgOk && withinBudget(cfg), cfg.ms,
+recordTimed('infra_configs.list-namespaces 可读（≤2s）', cfgOk && withinBudget(cfg), cfg.ms,
   cfgOk ? '已返回命名空间清单' : String(cfg.text).slice(0, 100), cfg);
 
 // ⑤.0 配置读取：≤2s 内必须以「真实条目」或「结构化数据面码」作答——不许挂起。
 // 本机到 MSE 数据面不可达时 DATA_PLANE_TIMEOUT 是边界事实（用户生产宿主在内网可读）；
 // 但换成任意未知错误就是真失败。
-const cfgList = await callTool('infra_config_center', { action: 'list-configs', namespaceId: 'qa' });
+const cfgList = await callTool('infra_configs', { action: 'list-configs', namespaceId: 'qa' });
 const cfgListText = String(cfgList.out.json?.error?.message || '');
 const cfgListItems = cfgList.payload?.items || cfgList.payload?.records || [];
 const cfgStructured = /DATA_PLANE_TIMEOUT|NAMESPACE_NOT|SOURCE_NOT|NOT_CONFIGURED/.test(cfgListText);

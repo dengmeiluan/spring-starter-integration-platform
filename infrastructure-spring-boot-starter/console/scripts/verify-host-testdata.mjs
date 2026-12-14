@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 宿主 MCP「测试数据面能力」真机门禁（2026-11-24）。
  *
@@ -154,8 +154,8 @@ if (!cg) {
 }
 
 // ③ 配置差异：qa ↔ uat（两端都是测试命名空间；只报计数，不出内容）
-const listQa = await callTool('infra_config_center', { action: 'list-configs', namespaceId: QA });
-const listUat = await callTool('infra_config_center', { action: 'list-configs', namespaceId: UAT });
+const listQa = await callTool('infra_configs', { action: 'list-configs', namespaceId: QA });
+const listUat = await callTool('infra_configs', { action: 'list-configs', namespaceId: UAT });
 const qaItems = listQa.payload?.items || listQa.payload?.records || [];
 const nameOf = (i) => i.dataId || i.id || i.name;
 const groupOf = (i) => i.group || i.groupName || 'DEFAULT_GROUP';
@@ -175,7 +175,7 @@ if (/DATA_PLANE_TIMEOUT|NAMESPACE_NOT/.test(listQa.error) || qaItems.length === 
   let diffDetail = '';
   for (const { dataId, qaGroup, uatGroup } of candidates) {
     // 组必须随行带入：只传 dataId 会落默认组 → CONFIG_NOT_FOUND（生产实测踩到）
-    const diff = await callTool('infra_config_center', {
+    const diff = await callTool('infra_configs', {
       action: 'diff', leftNamespaceId: QA, leftGroup: qaGroup, leftDataId: dataId,
       rightNamespaceId: UAT, rightGroup: uatGroup, ignoreWhitespace: true,
     });

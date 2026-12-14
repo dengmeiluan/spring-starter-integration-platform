@@ -77,6 +77,9 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
       currentQuery={currentQuery}
       onToggleFilter={onToggleFilter}
       onRunCommand={onRunCommand}
+      navigationCommands={[
+        { key: 'nav-mcp', label: '打开 MCP 接入', kind: 'navigate-mcp' },
+      ]}
       emptyCommands={[
         ...EMPTY_STATE_COMMANDS,
         // 二百四十四批（质感 #2）：表格域命令（空态命令面=主发现位）

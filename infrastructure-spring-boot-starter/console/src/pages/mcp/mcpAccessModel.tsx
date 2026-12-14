@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import {
 type McpCallRow,
 type McpKeyRecord
@@ -473,15 +473,14 @@ export const CONFIG_ARG_LINK_KEYS = ['dataId'] as const;
 
 /**
  * 按工具的链接规则：keys=可点参数名（wire 名），target=值点击后的落点页。
- * 2026-11-21 波8 M3：新增 infra_config_center → 配置中心（dataId 可点，cc-kw 深链；
+ * 2026-11-21 波8 M3：新增 infra_configs → 配置中心（dataId 可点，cc-kw 深链；
  * 坐标齐时拼 cc-ns/cc-group——见 openConfigCenterFromAudit）。
  */
 export const ARG_LINK_RULES: Record<string, { keys: readonly string[]; target: 'connections' | 'resources' | 'config' }> = {
   infra_connections: { keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' },
   infra_resources: { keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' },
-  infra_configs: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
   infra_config_write: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
-  infra_config_center: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
+  infra_configs: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
 };
 
 

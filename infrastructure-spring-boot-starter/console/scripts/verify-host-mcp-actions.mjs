@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 宿主 MCP **全动作巡检**（2026-11-27）：把 tools/list 声明的每个 action 都真实调用一次，
  * 验证「可达 / 诚实拒绝 / 写底线」，而不是只抽样几条。
@@ -138,7 +138,7 @@ if (tableKey) {
   const detail = dataOf((await call('infra_resources', { action: 'get', resourceKey: tableKey })).message);
   variant = detail.structureVariants?.[0]?.structureVariantId || variant;
 }
-const configsOut = await call('infra_config_center', { action: 'list-configs', namespaceId: 'qa', pageSize: 3 });
+const configsOut = await call('infra_configs', { action: 'list-configs', namespaceId: 'qa', pageSize: 3 });
 const configs = dataOf(configsOut.message).records || [];
 const cfg = configs[0];
 const cfgGroup = cfg?.group || 'DEFAULT_GROUP';
@@ -176,34 +176,34 @@ const CASES = [
   ['infra_platform_links', 'update', { id: '1', linkName: 'audit-x', confirm: true }, WRITE],
   ['infra_platform_links', 'delete', { id: '1', confirm: true }, WRITE],
   ['infra_unified_search', 'search', { q: 'kafka', limit: 5 }, READ],
-  ['infra_config_center', 'list-namespaces', {}, READ],
-  ['infra_config_center', 'list-groups', {}, READ],
-  ['infra_config_center', 'list-configs', { namespaceId: 'qa', pageSize: 3 }, READ],
-  ['infra_config_center', 'get-config', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
-  ['infra_config_center', 'search-content', { keyword: 'server', namespaceId: 'qa' }, READ],
-  ['infra_config_center', 'list-history', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
-  ['infra_config_center', 'list-listeners', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
-  ['infra_config_center', 'publish-audit', { namespaceId: 'qa' }, READ],
-  ['infra_config_center', 'referencing-resources', { dataId: cfgData }, READ],
-  ['infra_config_center', 'diff',
+  ['infra_configs', 'list-namespaces', {}, READ],
+  ['infra_configs', 'list-groups', {}, READ],
+  ['infra_configs', 'list-configs', { namespaceId: 'qa', pageSize: 3 }, READ],
+  ['infra_configs', 'get-config', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
+  ['infra_configs', 'search-content', { keyword: 'server', namespaceId: 'qa' }, READ],
+  ['infra_configs', 'list-history', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
+  ['infra_configs', 'list-listeners', { namespaceId: 'qa', group: cfgGroup, dataId: cfgData }, READ],
+  ['infra_configs', 'publish-audit', { namespaceId: 'qa' }, READ],
+  ['infra_configs', 'referencing-resources', { dataId: cfgData }, READ],
+  ['infra_configs', 'diff',
     { leftNamespaceId: 'qa', leftGroup: cfgGroup, leftDataId: cfgData,
       rightNamespaceId: 'uat', rightGroup: cfgGroup, rightDataId: cfgData }, READ],
-  ['infra_config_center', 'publish-config',
+  ['infra_configs', 'publish-config',
     { namespaceId: 'qa', group: 'DEFAULT_GROUP', dataId: 'audit-never.properties', content: 'x=1', confirm: true }, WRITE],
-  ['infra_config_center', 'delete-config',
+  ['infra_configs', 'delete-config',
     { namespaceId: 'qa', group: 'DEFAULT_GROUP', dataId: 'audit-never.properties', confirm: true }, WRITE],
-  ['infra_config_center', 'rollback-config',
+  ['infra_configs', 'rollback-config',
     { namespaceId: 'qa', group: 'DEFAULT_GROUP', dataId: 'audit-never.properties', nid: 1, confirm: true }, WRITE],
 ];
 if (topicKey) CASES.push(['infra_resources', 'topic-config', { resourceKey: topicKey }, READ]);
 if (groupKey) CASES.push(['infra_resources', 'consumer-group-detail', { resourceKey: groupKey }, READ]);
 if (indexKey) CASES.push(['infra_resources', 'index-mapping', { resourceKey: indexKey }, READ]);
 if (cfg?.dataId) {
-  CASES.push(['infra_config_center', 'diff-group',
+  CASES.push(['infra_configs', 'diff-group',
     { leftNamespaceId: 'qa', leftGroup: cfgGroup, rightNamespaceId: 'uat', rightGroup: cfgGroup }, READ]);
-  CASES.push(['infra_config_center', 'get-configs',
+  CASES.push(['infra_configs', 'get-configs',
     { namespaceId: 'qa', group: cfgGroup, dataIds: [cfgData] }, READ]);
-  CASES.push(['infra_config_center', 'get-history',
+  CASES.push(['infra_configs', 'get-history',
     { namespaceId: 'qa', group: cfgGroup, dataId: cfgData, nid: 1 }, READ]);
 }
 

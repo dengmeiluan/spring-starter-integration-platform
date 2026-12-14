@@ -193,7 +193,7 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
             <Button
               size="small"
               className="infra-palette-trigger"
-              aria-label="命令面板（Ctrl+K）"
+              aria-label="命令面板"
               onClick={() => setPaletteOpen(true)}
             >
               命令面板

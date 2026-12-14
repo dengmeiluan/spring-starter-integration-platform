@@ -81,6 +81,7 @@ export function ReadoutCell({
       {sharePct != null && sharePct > 0 ? (
         <span
           className="infra-readout-share"
+          role="img"
           aria-label={`占总量 ${sharePct}%`}
           title={`占总量 ${sharePct}%`}
         >
@@ -101,7 +102,7 @@ export function ReadoutCell({
       type="button"
       className={classes}
       onClick={onClick}
-      aria-label={label}
+      aria-label={`${typeof value === 'string' || typeof value === 'number' ? `${value} ` : ''}${label}`}
       aria-pressed={pressed}
       title={title}
     >
@@ -111,6 +112,7 @@ export function ReadoutCell({
     <div
       className={classes}
       tabIndex={tooltip ? 0 : undefined}
+      role={tooltip ? 'group' : undefined}
       title={title}
       aria-label={tooltip
         ? `${label}：${typeof value === 'string' ? value : ''}（读数，不可点击；可聚焦查看说明）`

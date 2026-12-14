@@ -1,4 +1,4 @@
-import type { InputRef } from 'antd';
+﻿import type { InputRef } from 'antd';
 import React,{ useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -1705,7 +1705,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   /*
    * 2026-11-21 波8 M3 板块打通·05 → 配置中心（与上面两个跳转器同族）：留档详情里
-   * infra_config_center 的 dataId 参数值——「这次调用碰了哪条配置」的线索。深链走
+   * infra_configs 的 dataId 参数值——「这次调用碰了哪条配置」的线索。深链走
    * 配置中心的 cc-kw=dataId（与它自己的可分享链接同一条通道，ConfigCenterPage
    * CONFIG_CENTER_URL_KEYS 认这组参）；**坐标齐时拼 cc-ns/cc-group**（argsDigest 里
    * 的 namespaceId/group 是字符串时），命中组直接定位，否则只按关键词检索。

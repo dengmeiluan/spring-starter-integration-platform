@@ -1,4 +1,4 @@
-import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+﻿import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // **miscCoreTests 合集**（2026-11-16 合并）
 //
 // 由 11 个「无文档/脚本引用」的独立测试文件合并：
@@ -543,7 +543,7 @@ test('关键判据落在结构化锚点上（属性标签 / 方法签名 / 错�
   assert.match(source, /requireVisibleNamespace/, '多命名空间判据应锚定 requireVisibleNamespace 方法');
   assert.match(source, /NAMESPACE_NOT_VISIBLE/, '多命名空间判据应锚定错误码');
   // MCP 工具：必须锚定登记名与动作
-  assert.match(source, /register\\\("infra_config_center"/, 'MCP 工具判据应锚定登记名');
+  assert.match(source, /register\\\("infra_configs"/, 'MCP 工具判据应锚定登记名');
 });
 
 test('自检当前必须是零失败（承诺仍然成立）', () => {

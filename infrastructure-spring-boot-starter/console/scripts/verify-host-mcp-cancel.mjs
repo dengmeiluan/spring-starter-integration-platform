@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 宿主 MCP「可取消 + 异步续传」真机验收（2026-11-24）。
  *
@@ -84,7 +84,7 @@ record('服务卡声明取消/硬顶/续传',
 let slow = null;
 {
   const probeId = `cancel-probe-cc-${Date.now()}`;
-  const probe = await callWithId(probeId, 'infra_config_center', {
+  const probe = await callWithId(probeId, 'infra_configs', {
     action: 'list-configs', namespaceId: 'qa', pageSize: 5,
   });
   const probeMsg = String(probe.json?.error?.message

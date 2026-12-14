@@ -91,7 +91,7 @@ readoutCollapsed ? null : (
                   className={classes}
                   role="button"
                   tabIndex={0}
-                  aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
+                  aria-label={`${sourceDescriptors.length}来源，点击查看各来源的资源数`}
                   title="点击查看各来源的资源数，并可一键按来源筛选"
                 >
                   {body}
@@ -204,7 +204,7 @@ readoutCollapsed ? null : (
                 <button
                   type="button"
                   className={`infra-resource-summary-chip${query.sourceIds?.length ? ' is-active' : ''}`}
-                  aria-label="按来源筛选"
+                  aria-label={`多源 ${catalogStats!.sourceCounts!.length}，按来源筛选`}
                 >
                   多源 {catalogStats!.sourceCounts!.length}
                 </button>

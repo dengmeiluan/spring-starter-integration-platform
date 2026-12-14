@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 设计验收 mock 数据（三中心全量形状）。
  *
  * 用途：让**真实构建产物**在浏览器里渲染出有内容的三页，供设计/像素取证
@@ -1081,7 +1081,7 @@ export const MCP_OVERVIEW_MOCK = {
       ],
     },
     {
-      name: 'infra_config_center',
+      name: 'infra_configs',
       inputSchema: {
         type: 'object',
         required: ['action', 'dataId'],
@@ -1099,6 +1099,28 @@ export const MCP_OVERVIEW_MOCK = {
         { action: 'list-configs', write: false, productionWrite: 'NOT_APPLICABLE' },
         { action: 'get-config', write: false, productionWrite: 'NOT_APPLICABLE' },
         { action: 'diff', write: false, productionWrite: 'NOT_APPLICABLE' },
+      ],
+    },
+    {
+      name: 'infra_diagnose',
+      inputSchema: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', description: '排障目标：service / resource / connection' },
+          serviceId: { type: 'string', description: '服务或应用标识（action=service）' },
+          resourceKey: { type: 'string', description: '逻辑资源键（action=resource）' },
+          connectionId: { type: 'string', description: '连接 ID（action=connection）' },
+          environment: { type: 'string', description: '环境白名单内的环境' },
+          depth: { type: 'string', description: '结果深度：summary / standard / deep' },
+        },
+      },
+      readOnly: true,
+      actions: ['service', 'resource', 'connection'],
+      actionPolicy: [
+        { action: 'service', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'resource', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'connection', write: false, productionWrite: 'NOT_APPLICABLE' },
       ],
     },
     {
@@ -1199,7 +1221,7 @@ export const MCP_OVERVIEW_MOCK = {
     { key: 'manageAll', label: '查看/管理他人密钥', permission: 'infra:mcp:key:manage-all', granted: false },
   ],
   summary: {
-    keys: 3, writeKeys: 1, tools: 5, resources: 3, resourceTemplates: 2, prompts: 3, permissions: [],
+    keys: 3, writeKeys: 1, tools: 6, resources: 3, resourceTemplates: 2, prompts: 3, permissions: [],
   },
 };
 
@@ -1217,7 +1239,7 @@ const MCP_KEY_MOCK = [
     name: 'cursor-readonly',
     owner: 'zhangsan',
     role: 'OPERATOR',
-    allowedTools: ['infra_connections', 'infra_resources', 'infra_config_center'],
+    allowedTools: ['infra_connections', 'infra_resources', 'infra_configs'],
     permissions: ['infra:connection:view', 'infra:resource-locator:view', 'infra:config:view'],
     requestsPerMinute: 60,
     dailyQuota: 5000,
@@ -1229,7 +1251,7 @@ const MCP_KEY_MOCK = [
     revokedAt: null,
     requestCount: 1843,
     errorCount: 27,
-    toolCounts: { infra_connections: 1204, infra_resources: 512, infra_config_center: 127 },
+    toolCounts: { infra_connections: 1204, infra_resources: 512, infra_configs: 127 },
     dailyCounts: {
       [utcDayKey(0)]: 128,
       [utcDayKey(-DAY)]: 96,
@@ -1360,7 +1382,7 @@ export const MCP_KEYS_MOCK = {
     { name: 'infra_connections', readOnly: false, actions: ['list', 'refresh'] },
     { name: 'infra_resources', readOnly: false, actions: ['search', 'refresh-single'] },
     { name: 'infra_platform_links', readOnly: false, actions: ['list', 'create', 'update', 'delete'] },
-    { name: 'infra_config_center', readOnly: true, actions: ['list-namespaces', 'list-configs', 'get-config', 'diff'] },
+    { name: 'infra_configs', readOnly: true, actions: ['list-namespaces', 'list-configs', 'get-config', 'diff'] },
     { name: 'infra_session', readOnly: true, actions: ['session'] },
   ],
   auditRetentionDays: 30,
@@ -2423,8 +2445,8 @@ export const SECURITY_AUDIT_EVENTS_MOCK = [
     keyId: 'kb-opswrite1',
     domain: 'CONFIG_CENTER',
     module: 'infrastructure-mcp',
-    action: 'infra_config_center.publish-config',
-    resource: 'method=tools/call;tool=infra_config_center;action=publish-config;scope=endpoint-account',
+    action: 'infra_configs.publish-config',
+    resource: 'method=tools/call;tool=infra_configs;action=publish-config;scope=endpoint-account',
     environment: 'prod',
     method: 'MCP',
     path: '/quotehub/infra/mcp',

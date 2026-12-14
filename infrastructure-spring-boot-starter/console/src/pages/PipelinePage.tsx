@@ -394,7 +394,7 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {updatedAt ? `更新于 ${formatEpochMillis(updatedAt)}` : '尚未加载'}
             </Typography.Text>
-            <Switch size="small" checked={autoRefresh} onChange={setAutoRefresh} /> <span style={{ fontSize: 12 }}>自动刷新</span>
+            <Switch size="small" aria-label="自动刷新接入链路" checked={autoRefresh} onChange={setAutoRefresh} /> <span style={{ fontSize: 12 }}>自动刷新</span>
             <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => { void load().then(() => notify('接入链路已刷新', { tone: 'success' })); }}>
               刷新
             </Button>
@@ -459,11 +459,12 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
 
       <div className="pipeline-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 6, flex: '0 0 auto' }}>
         <SearchInput width={260} marginBottom={0} ariaLabel="按连接名 / 实例 / 命名空间筛选接入链路" placeholder="连接名 / 实例 / 命名空间" value={keyword} onChange={setKeyword} />
-        <Select mode="multiple" allowClear placeholder="环境" style={{ minWidth: 140 }} value={envFilter} onChange={setEnvFilter} options={envOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
-        <Select mode="multiple" allowClear placeholder="产品" style={{ minWidth: 180 }} value={productFilter} onChange={setProductFilter} options={productOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
+        <Select mode="multiple" allowClear aria-label="按环境筛选接入链路" placeholder="环境" style={{ minWidth: 140 }} value={envFilter} onChange={setEnvFilter} options={envOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
+        <Select mode="multiple" allowClear aria-label="按产品筛选接入链路" placeholder="产品" style={{ minWidth: 180 }} value={productFilter} onChange={setProductFilter} options={productOptions.map((v) => ({ value: v, label: v }))} maxTagCount={2} />
         <Select
           mode="multiple"
           allowClear
+          aria-label="按归因筛选接入链路"
           placeholder="归因"
           style={{ minWidth: 150 }}
           value={attributions}

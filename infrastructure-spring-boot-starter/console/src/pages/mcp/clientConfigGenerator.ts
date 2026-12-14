@@ -1,4 +1,4 @@
-import {
+﻿import {
   CLIENTS,
   buildCurlProbeCommand,
   buildJsonConfigObject,
@@ -90,7 +90,6 @@ const TOOL_PERMISSION_RECOMMENDATIONS: Record<string, readonly string[]> = {
   infra_connections: ['infra:connection:view'],
   infra_resources: ['infra:resource-locator:view'],
   infra_configs: ['infra:config:view'],
-  infra_config_center: ['infra:config:view'],
   infra_topology: ['infra:connection:view', 'infra:config:view', 'infra:resource-locator:view'],
   infra_platform_links: ['infra:resource-locator:view'],
   infra_tasks: [],

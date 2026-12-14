@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -7,7 +7,7 @@ import test from 'node:test';
  *
  * <h3>为什么需要</h3>
  * 仓库已有 `mcpDocsDrift.test.ts` 守着「HTTP 端点必须全部写进 docs/MCP.md」，
- * 但 **action 层面没有对应守卫**：`infra_config_center` 新增 `list-groups` 时，
+ * 但 **action 层面没有对应守卫**：`infra_configs` 新增 `list-groups` 时，
  * 代码、注册表、契约测试三处都同步了，文档却静静漏了——对外能力没有文档等于只做了一半。
  *
  * <h3>怎么判</h3>

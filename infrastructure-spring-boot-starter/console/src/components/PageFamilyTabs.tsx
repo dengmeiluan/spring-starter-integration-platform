@@ -22,7 +22,7 @@ export const PageFamilyTabs: React.FC<{ active: IngestionFamilyTab }> = ({ activ
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   };
   return (
-    <div className="infra-family-tabs" role="tablist" aria-label="接入治理">
+    <div className="infra-family-tabs" role="navigation" aria-label="接入治理">
       <Segmented
         size="small"
         value={active}

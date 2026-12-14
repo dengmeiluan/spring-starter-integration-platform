@@ -1,4 +1,4 @@
-# 深度对比回归优化战役台账(DEEP-COMPARE-50)
+﻿# 深度对比回归优化战役台账(DEEP-COMPARE-50)
 
 > 开卷:2026-11-19。用户令「视觉操作审视审计+深度对比回归优化等等任何细节 50 轮」。
 > 范式沿用 ES 控制台 LAYOUT-AESTHETIC-50 战役:一轮=一个具体发现→修复→验证,
@@ -632,7 +632,7 @@ memo 复活。
   默认序=页码+末行稳定键掐头防重(漂移窗口如实注明,推荐带 sortBy);
   稳定键用 connectionId 非 displayName(qa/uat/prod 同名连接存在)。
 
-### R112 [MCP] infra_config_center.get-configs 批量取原文 — ✅ 已落(2026-11-19,W18)
+### R112 [MCP] infra_configs.get-configs 批量取原文 — ✅ 已落(2026-11-19,W18)
 - dataIds 1~10(超限 -32602 带上限),逐项隔离失败(404/白名单拒落该项
   error 短码绝不连坐)+errors 计数;守卫逐项 getConfig 同链零旁路;
   配额=一次调用一条(上限 10 收敛变相绕限额风险,取舍在注释)。
@@ -1223,7 +1223,7 @@ memo 复活。
   connectionId}+fieldAllowlist+expiresAt,effective=基线∩命中 override **只收不放**,过期条目
   回基线,clock 注入;前端 override 编辑器+试算/inspector 透传;顺手修 api 层 asFields 对象形
   断点=试算面板连接行对照恒空);密码红线三道防线测试锁定(签发 400/目录不可勾/配置面打码)。
-  顺手件:动作策略/参数定义表列宽拖拽+审计 keyName title+ARG_LINK_RULES 补 infra_config_center
+  顺手件:动作策略/参数定义表列宽拖拽+审计 keyName title+ARG_LINK_RULES 补 infra_configs
   (审计 dataId 可点跳配置中心)。**后端 +18、前端 +11 测试**。
 - **R164 [配置中心写侧闭环+用户双红线](全栈)**:用户双红线立法——**public 命名空间无条件禁写**
   (PUBLIC_WRITE_FORBIDDEN,判据三形态:namespaceId 空串/字面 public/显示名 public,**无任何开关
@@ -1524,7 +1524,7 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **R214 [MCP 口径] session 细粒度回显+补全纪律**:infra_session 出参补 fieldAllowlistCount/namespacesCount/scopeOverrideCount 三计数(agent 自检面;McpOutputSchemaTest 反射契约强制 Registry schema 同步三行);completionNamespaceIds 按 policy.namespaces 过滤(「补全永不建议 invoker 会拒的参数」判例落地)。
 - **R215 [打通] 连接→资源/配置同源反查两端点(S6 P0-1/P0-2)**:InfrastructureConnectionRelationService+snapshot mapper 两查询(PUBLISHED 快照 connection_source_key join 目录活跃行,判据=relatedConnections:1841 的镜像,canonical key 同键空间 2.0.53 已统一);related-resources 加查 infra:resource-locator:view 无权 null(照 V14 计数判例——明细行比计数更敏感);诚实 javadoc「同源坐标反查(source_key=dataId join),非内容级引用分析」;连接不在快照=400 第三态。
 - **R216 [配置中心] 任意两历史版本互 diff(S3 P0,回滚安全链最后一块)**:service diffHistory default 方法(getHistoryContent/getConfig 取数原语+ConfigDiffEngine 同一行级算法)+"current"哨兵(两侧均可);**脱敏定案:两侧同链脱敏后比对,两版口令都打码→identical=true 是打码口径真值,VO masked=true+honestNote 非空如实标注**「真实差异可能被掩盖」——宁可诚实降级不伪造零差异;REST /diff-history(infra:config:view,行文本绝不进审计)。
-- **R217 [MCP 面] infra_config_center 13→16 action**:rollback-config(四道门全镜像 delete-config:allow-write+双权+per-key ns+confirm;守卫链由 service.rollback 承担;回执含 md5)/publish-audit(available:false 结构化降级与「没有流水」严格区分;分页 -32602 超限)/referencing-resources(出参即 REST VO 原样三态;AccessScope 按 key 是否持资源查看权装配);McpAdminOverview.isWriteAction 补 rollback-config(总览写标记);两码两事实逐一钉住。
+- **R217 [MCP 面] infra_configs 13→16 action**:rollback-config(四道门全镜像 delete-config:allow-write+双权+per-key ns+confirm;守卫链由 service.rollback 承担;回执含 md5)/publish-audit(available:false 结构化降级与「没有流水」严格区分;分页 -32602 超限)/referencing-resources(出参即 REST VO 原样三态;AccessScope 按 key 是否持资源查看权装配);McpAdminOverview.isWriteAction 补 rollback-config(总览写标记);两码两事实逐一钉住。
 - **R218 [资源] sources VO 三字段+firstSeenAt(斥候情报修正)**:实际补 lastAttemptAt(ISO)/durationMillis/resourceCount(**nextAttemptAt 波9 已在,斥候预判过时;断点在 VO 组装层非 mapper——scan_state BaseColumns 一直含三列**);GroupVO firstSeenAt(toGroup min 聚合与 lastSeenAt max 同循环反向比较,双位置交叉赋值测试防拿首行当聚合);W-F11 前端消费:Sources 目录第 7 列「扫描概况」(RelativeTime+formatDuration 人话+scanNextAttemptText 单源退避重试文本,缺席整段不渲染)/资源详情「首次发现」与「最近发现」成对(表格不加列,负向断言锁死)/ScanStatusBadge 悬停重试时刻。
 - **R219 [布局] 展开收起清零批(S1 十八条,固定宽度族全站零漏)**:P0×2=三页共用 ⌘K PageQuickPalette 320→960 会话态(>9 行才渲染钮;ConfigCenterPage 判例同构,弹窗内会话态不落盘判例)+ConfigEditDrawer 校验门 180;P1×6=导入清单 260/契约代码区 300(规则 yml 同类名跟随)/验证历史 280/刷新结果清单 240/结构预览 300/变体 B 下拉 showSearch;P2×10=rail title/失败 reason per-span title/DDL 420/诊断报告(钮在 pre 外防污染取证纯文本)/MCP 三列表「显示全部」/窄屏树 200→min(60vh,480px)/覆盖条件与权限串 Select showSearch/⌘K palette navActions 可选 props(默认=现状零接线)。
 - **R220 [视觉] 元数据类型档+死类清零(S2 五条,扁平高亮 92%→全档)**:metadataValueKind 纯函数(METADATA_LABELS 30+ 键单源→number/datetime/identifier 三档,未知键一律 text 零猜测;数字=--infra-type-number+tabular/时间=--infra-type-datetime/标识=mono)/RelativeTime 死类收编(.infra-relative-time 零定义→mono+tabular+secondary,4 消费点自动跟随)/预检计数 tabular-nums×2/MCP lifecycle+key-foot 时间戳 mono/detail 数字值档(纯数字才染,"true" 类字符串经 NaN 判天然不染——宁可少标不可错标)。

@@ -1319,11 +1319,11 @@ body .infra-console-shell .ant-segmented-thumb { outline: 1px solid var(--qh-con
   background: var(--qh-error-bg);
 }
 .infra-semantic-tag--info.ant-tag {
-  color: var(--qh-primary);
+  color: var(--qh-primary) !important;
   background: var(--qh-primary-bg);
 }
 .infra-semantic-tag--neutral.ant-tag {
-  color: var(--qh-text-secondary);
+  color: var(--qh-text) !important;
   background: var(--qh-muted-bg);
 }
 /* 刀1 分类色三档（2026-11-19）：与语义五档同形态（柔底 + 字色，字重/圆角继承基类），
@@ -1495,6 +1495,10 @@ mark {
 html[data-theme='light'] .ant-typography.ant-typography-secondary,
 html[data-theme='light'] .ant-typography-secondary {
   color: var(--qh-text-tertiary);
+}
+html[data-theme='dark'] .ant-typography.ant-typography-secondary,
+html[data-theme='dark'] .ant-typography-secondary {
+  color: var(--qh-text-secondary) !important;
 }
 /* 占位符同病：antd 默认灰 1.83:1，是审计里最差的一处 */
 html[data-theme='light'] .ant-select-placeholder,

@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
@@ -749,7 +749,7 @@ test('顶部工作台栏窄档用正式短名，不靠省略号（「接…」�
   assert.match(page, /railLabel: '审计'/, '缺 05 的短名');
   assert.match(page, /className="mcp-workbench-tab-label-short">\{item\.railLabel\}/, '顶部工作台栏没有渲染短名');
   // 读屏仍用全名：短名只解决排版，不该改变用户听到的名字。
-  assert.match(page, /aria-label=\{item\.label\}/, '工作台标签的可访问名没有用全名');
+  assert.match(page, /aria-label=\{`\$\{compactWorkbenchTabs \? item\.railLabel : item\.label\}/, '工作台标签没有绑定可访问名称');
   assert.match(css, /@media \(max-width: 900px\) \{\s*\n\s*\.mcp-workbench-tab-label \{ display: none; \}/, '没有按宽度切换全名/短名');
 });
 
@@ -2215,10 +2215,10 @@ test('签发默认档读后端 defaultCredentialScope，三道回落 full（2026
   assert.match(page, /default-credential-scope 决定/, '口径说明缺「默认档由宿主决定」标注');
 });
 
-test('审计 argsDigest 的参数链接按工具规则表收口：infra_connections 原样 + infra_resources → 资源中心 + infra_config_center → 配置中心（2026-11-21 K7 随迁 / 波8 M3）', () => {
+test('审计 argsDigest 的参数链接按工具规则表收口：infra_connections 原样 + infra_resources → 资源中心 + infra_configs → 配置中心（2026-11-21 K7 随迁 / 波8 M3）', () => {
   // 动线：留档详情里「这次调用碰了哪条连接/哪个资源/哪条配置」的线索是 connectionId/keyword、
   // resourceKey/keyword 与 dataId 参数值。2026-11-20 只对 infra_connections 做；2026-11-21 K7
-  // 泛化为按工具的规则表（ARG_LINK_RULES）；波8 M3 补 infra_config_center → 配置中心
+  // 泛化为按工具的规则表（ARG_LINK_RULES）；波8 M3 补 infra_configs → 配置中心
   // （dataId 可点，坐标齐时拼 cc-ns/cc-group）。仍然只对表内工具做：其它工具的参数值
   // 点了没有落点，全变链接是噪声。
   assert.match(page, /const CONNECTION_ARG_LINK_KEYS = \['connectionId', 'keyword'\]/, '连接侧待链接参数集缺失或被扩大');
@@ -2228,7 +2228,7 @@ test('审计 argsDigest 的参数链接按工具规则表收口：infra_connecti
   assert.match(page, /const ARG_LINK_RULES: Record<string, \{ keys: readonly string\[\]; target: 'connections' \| 'resources' \| 'config' \}>/, '缺按工具的链接规则表（或 target 联合类型没扩 config）');
   assert.match(page, /infra_connections: \{ keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' \}/, '连接侧规则条缺失或落点被改');
   assert.match(page, /infra_resources: \{ keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' \}/, '资源侧规则条缺失或落点被改');
-  assert.match(page, /infra_config_center: \{ keys: CONFIG_ARG_LINK_KEYS, target: 'config' \}/, '配置侧规则条缺失（波8 M3）');
+  assert.match(page, /infra_configs: \{ keys: CONFIG_ARG_LINK_KEYS, target: 'config' \}/, '配置侧规则条缺失（波8 M3）');
   // 惰性裁决：只在展开行才 argLinksFor（内部 JSON.parse）——一页 500 行不该行行白 parse
   // 2026-12-01 收编：排障包改为 expandable.expandedRowRender，未展开行不执行 renderCallDetail（惰性化归 antd）
   assert.match(page, /const argLinks = argLinksFor\(call\.tool, call\.argsDigest \?\? ''\);/, '留档行没有走规则表裁决');

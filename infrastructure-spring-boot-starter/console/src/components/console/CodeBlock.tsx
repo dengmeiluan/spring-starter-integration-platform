@@ -60,7 +60,7 @@ export function CodeBlock({ text = '', lang = 'plain', wrap = false, plain = fal
     classes.push(className);
   }
   return (
-    <pre className={classes.join(' ')}>
+    <pre className={classes.join(' ')} tabIndex={0} aria-label="代码内容，可滚动查看">
       {children != null ? children : plain ? text : renderTokens(text, lang)}
     </pre>
   );

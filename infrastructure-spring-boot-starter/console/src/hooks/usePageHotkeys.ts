@@ -62,4 +62,5 @@ export function usePageHotkeys(
     enableOnFormTags: true,
     enableOnContentEditable: true,
   });
+
 }

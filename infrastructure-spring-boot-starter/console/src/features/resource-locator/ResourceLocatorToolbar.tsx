@@ -251,7 +251,7 @@ export function ResourceLocatorToolbar({ model }: { model: ResourceLocatorPageMo
               二百八十三批：文案与连接中心统一为「命令面板」（2.0.53 同一动作
               同一词纪律），kbd 角标两侧同款，aria 快捷键披露不丢；
               2026-12-08：与左簇控件统一 small 尺寸 + Space wrap，1280/1440 零右裁切 */}
-          <Button size="small" aria-label="命令面板（Ctrl+K）" onClick={() => setPaletteOpen(true)}>命令面板 <span className="infra-kbd-hint">Ctrl K</span></Button>
+          <Button size="small" onClick={() => setPaletteOpen(true)}>命令面板 <span className="infra-kbd-hint" aria-hidden="true">Ctrl K</span></Button>
           {requeryAffordance.visible ? (
             <Button
               size="small"

@@ -61,6 +61,7 @@ export interface CommandPaletteProps {
   onToggleFilter: (field: FilterField, value: string) => void;
   currentQuery?: InfrastructureConnectionQuery;
   onRunCommand: (command: PaletteCommand) => void;
+  navigationCommands?: readonly PaletteCommand[];
   onOpenItem: (item: PaletteResultItem) => void;
   searchFn: (keyword: string) => Promise<PaletteResultGroup[]>;
   suggestFn?: (keyword: string) => Promise<InfrastructureSuggestVO[]>;
@@ -156,6 +157,17 @@ export function CommandPalette(props: CommandPaletteProps) {
     selected,
   });
   const emptyCommands = props.emptyCommands ?? EMPTY_STATE_COMMANDS;
+  const navigationCommands = useMemo(
+    () => props.navigationCommands ?? [],
+    [props.navigationCommands],
+  );
+  const navigationMatch = useMemo(() => {
+    const needle = keyword.trim().toLocaleLowerCase();
+    if (!needle) {
+      return null;
+    }
+    return navigationCommands.find((command) => command.label.toLocaleLowerCase().includes(needle)) ?? null;
+  }, [keyword, navigationCommands]);
   const secondaryActions = useMemo(
     () => (selected ? secondaryActionsFor(selected) : []),
     [selected],
@@ -223,6 +235,12 @@ export function CommandPalette(props: CommandPaletteProps) {
         loop
         vimBindings={false}
         onKeyDownCapture={(event) => {
+          if (event.key === 'Enter' && navigationMatch) {
+            event.preventDefault();
+            props.onRunCommand(navigationMatch);
+            close();
+            return;
+          }
           if (event.key === 'Escape' && selected) {
             event.preventDefault();
             event.stopPropagation();
@@ -237,6 +255,20 @@ export function CommandPalette(props: CommandPaletteProps) {
             className="command-palette-input"
             placeholder={props.placeholder ?? '搜索连接 / 平台链接，或输入条件值（~ 容错 · * 通配 · 空格 AND）'}
             value={keyword}
+            onKeyDownCapture={(event) => {
+              const entered = event.currentTarget instanceof HTMLInputElement
+                ? event.currentTarget.value.trim().toLocaleLowerCase()
+                : '';
+              const enteredNavigation = navigationCommands.find((command) => (
+                command.label.toLocaleLowerCase().includes(entered)
+              ));
+              if (event.key === 'Enter' && (enteredNavigation || navigationMatch)) {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onRunCommand(enteredNavigation ?? navigationMatch!);
+                close();
+              }
+            }}
             onValueChange={(value) => {
               setKeyword(value);
               setSelected(null);
@@ -251,6 +283,21 @@ export function CommandPalette(props: CommandPaletteProps) {
           </div>
 
           <Command.List className="command-palette-list" aria-label="命令与搜索结果">
+            {navigationCommands.length ? (
+              <Command.Group heading="页面导航" className="command-palette-section">
+                {navigationCommands.map((command) => (
+                  <Command.Item
+                    key={command.key}
+                    value={command.key}
+                    keywords={[command.label]}
+                    className="command-palette-item"
+                    onSelect={() => { props.onRunCommand(command); close(); }}
+                  >
+                    {command.label}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            ) : null}
             {state === 'empty' ? (
               <>
                 {emptyCommands.length ? (

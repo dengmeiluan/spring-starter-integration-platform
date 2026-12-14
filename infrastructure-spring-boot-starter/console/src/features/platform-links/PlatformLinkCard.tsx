@@ -290,7 +290,7 @@ export function PlatformLinkActionsCell({
             type="text"
             className="platform-link-nav-btn"
             title={`在连接中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的连接`}
-            aria-label="看该环境的连接"
+            aria-label="连接，看该环境的连接"
             onClick={() => goConnectionsFromPlatformLinks(link.environment, navigateInConsole)}
           >
             连接
@@ -302,7 +302,7 @@ export function PlatformLinkActionsCell({
             type="text"
             className="platform-link-nav-btn"
             title={`在资源中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的资源`}
-            aria-label="看该环境的资源"
+            aria-label="资源，看该环境的资源"
             onClick={() => goResourceLocatorFromPlatformLinks(link.environment, navigateInConsole)}
           >
             资源

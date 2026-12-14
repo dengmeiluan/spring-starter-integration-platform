@@ -89,7 +89,8 @@
   flex: 0 0 auto;
   font-size: var(--infra-font-size-tag);
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  color: var(--qh-text);
+  opacity: 1;
 }
 
 .platform-links-table-wrap {

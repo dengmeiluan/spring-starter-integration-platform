@@ -79,7 +79,7 @@ export function CopyButton({
   }
   const button = (
     <Button
-      aria-label={label}
+      aria-label={text && !label.includes(text) ? `${text}（${label}）` : label}
       className={className}
       disabled={disabled}
       icon={icon ?? <CopyOutlined />}

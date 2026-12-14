@@ -54,6 +54,11 @@ const ROUTE_LABELS: Record<string, string> = {
 };
 
 const ROUTE_HASHES = Object.keys(ROUTE_LABELS);
+const ROUTE_ALIASES: Record<string, string> = {
+  '#/resources': '#/resource-locator',
+  '#/configs': '#/config-center',
+  '#/links': '#/platform-links',
+};
 
 const renderRouteElement = (routeHash: string, active: boolean): React.ReactNode => {
   switch (routeHash) {
@@ -106,8 +111,9 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
     const split = raw.indexOf('?');
     const base = split >= 0 ? raw.slice(0, split) : raw;
     const inline = split >= 0 ? raw.slice(split + 1) : '';
-    const route = Object.prototype.hasOwnProperty.call(ROUTE_LABELS, base) ? base : '#/connections';
-    if (inline) {
+    const canonical = ROUTE_ALIASES[base] ?? base;
+    const route = Object.prototype.hasOwnProperty.call(ROUTE_LABELS, canonical) ? canonical : '#/connections';
+    if (inline || ROUTE_ALIASES[base]) {
       const merged = new URLSearchParams(window.location.search);
       new URLSearchParams(inline).forEach((value, key) => {
         if (!merged.has(key)) {
@@ -134,7 +140,7 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
       const normalized = currentHash();
       if (normalized !== window.location.hash) {
         // 未知 hash 纠正写回（replaceState 不产生历史条目；shim 包装会保 search）
-        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/connections`);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${normalized}`);
       }
       setHash(normalized);
       // KeepAlive：登记已访问页（Set 不可变更新保证重渲染）
@@ -225,7 +231,6 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
           <button
             type="button"
             className="infra-spine-cmd"
-            aria-label="打开全局命令面板（Ctrl+K）"
             title="全局命令面板（Ctrl/⌘+K）"
             onClick={() => {
               window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -233,7 +238,7 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
           >
             <SearchOutlined className="infra-spine-cmd-icon" aria-hidden="true" />
             <span className="infra-spine-cmd-label">快速跳转 / 搜索</span>
-            <kbd className="infra-spine-cmd-kbd">
+            <kbd className="infra-spine-cmd-kbd" aria-hidden="true">
               {displayHotkeyKeys(HOTKEYS.find((entry) => entry.id === 'palette')?.keys ?? 'mod+k')}
             </kbd>
           </button>
@@ -247,6 +252,7 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
               ) : null}
               <a
                 href={item.hash}
+                aria-label={item.label}
                 aria-current={hash === item.hash ? 'page' : undefined}
                 onClick={(event) => {
                   // 跨页导航清掉 search：env/product/page 等参数名三页共享，裸 <a href="#/...">

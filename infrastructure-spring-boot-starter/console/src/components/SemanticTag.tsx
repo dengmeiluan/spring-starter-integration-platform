@@ -67,7 +67,9 @@ export function SemanticTag({
       onClose={onClose}
       onClick={onClick as React.MouseEventHandler<HTMLSpanElement> | undefined}
       onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement> | undefined}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel
+        ? `${ariaLabel}${typeof children === 'string' ? `，${children}` : ''}`
+        : undefined}
       className={`infra-semantic-tag infra-semantic-tag--${tone}${className ? ` ${className}` : ''}`}
     >
       {children}
