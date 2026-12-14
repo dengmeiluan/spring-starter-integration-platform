@@ -77,7 +77,7 @@ public final class SchemaMigrationTests {
                     .run(context -> {
                         assertNull("上下文不应启动失败：" + context.getStartupFailure(),
                                 context.getStartupFailure());
-                        DataSource ds = context.getBean(DataSource.class);
+                        DataSource ds = context.getBean("infrastructureDataSource", DataSource.class);
                         assertEquals(1, countTable(ds, "INFRASTRUCTURE_SCHEMA_HISTORY"));
                         assertEquals(1, countTable(ds, "INFRA_MIGRATOR_PROBE"));
                     });
@@ -90,7 +90,7 @@ public final class SchemaMigrationTests {
                     .run(context -> {
                         assertNull("上下文不应启动失败：" + context.getStartupFailure(),
                                 context.getStartupFailure());
-                        assertEquals(0, countTable(context.getBean(DataSource.class),
+                        assertEquals(0, countTable(context.getBean("infrastructureDataSource", DataSource.class),
                                 "INFRASTRUCTURE_SCHEMA_HISTORY"));
                     });
         }
@@ -103,7 +103,7 @@ public final class SchemaMigrationTests {
                         assertNull("迁移目录缺失不应导致启动失败：" + context.getStartupFailure(),
                                 context.getStartupFailure());
                         assertEquals("迁移目录缺失时不应创建 history 表", 0,
-                                countTable(context.getBean(DataSource.class),
+                                countTable(context.getBean("infrastructureDataSource", DataSource.class),
                                         "INFRASTRUCTURE_SCHEMA_HISTORY"));
                     });
         }
@@ -118,7 +118,7 @@ public final class SchemaMigrationTests {
                         assertNull("目录无脚本不应导致启动失败：" + context.getStartupFailure(),
                                 context.getStartupFailure());
                         assertEquals("目录无脚本时不应创建 history 表", 0,
-                                countTable(context.getBean(DataSource.class),
+                                countTable(context.getBean("infrastructureDataSource", DataSource.class),
                                         "INFRASTRUCTURE_SCHEMA_HISTORY"));
                     });
         }
@@ -253,7 +253,7 @@ public final class SchemaMigrationTests {
                     .run(context -> {
                         assertNull("auto-ddl 开启不应启动失败：" + context.getStartupFailure(),
                                 context.getStartupFailure());
-                        Integer count = new JdbcTemplate(context.getBean(DataSource.class))
+                        Integer count = new JdbcTemplate(context.getBean("infrastructureDataSource", DataSource.class))
                                 .queryForObject("SELECT COUNT(*) FROM infra_migrator_probe", Integer.class);
                         assertNotNull("auto-ddl 后 fixture 表 infra_migrator_probe 应可查", count);
                     });
