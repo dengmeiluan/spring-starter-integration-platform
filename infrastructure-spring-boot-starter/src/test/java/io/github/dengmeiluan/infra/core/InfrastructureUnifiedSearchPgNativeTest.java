@@ -7,6 +7,8 @@ import org.springframework.util.StreamUtils;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class InfrastructureUnifiedSearchPgNativeTest {
 
@@ -31,6 +33,38 @@ class InfrastructureUnifiedSearchPgNativeTest {
         assertTrue(v30.contains("'MCP_KEY'"));
         assertTrue(v30.contains("namespace_id"));
         assertTrue(v30.contains("USING bm25"));
+    }
+
+    @Test
+    void v31DefinesIdempotentExactPrefixAndTrigramIndexes() throws Exception {
+        String v31 = readResource("infra-schema-pg/V31__unified_search_exact_prefix_indexes.sql")
+                .toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ");
+        String[] indexes = {
+                "create index if not exists idx_infra_unified_search_exact on infra_unified_search_doc (object_type, lower(object_key))",
+                "create index if not exists idx_infra_unified_search_title_exact on infra_unified_search_doc (object_type, lower(title))",
+                "create index if not exists idx_infra_unified_search_key_prefix on infra_unified_search_doc (lower(object_key) text_pattern_ops)",
+                "create index if not exists idx_infra_unified_search_title_prefix on infra_unified_search_doc (lower(title) text_pattern_ops)",
+                "create index if not exists idx_infra_cfg_snap_data_id_lower on infra_config_snapshot (lower(data_id) text_pattern_ops)",
+                "create index if not exists idx_infra_cfg_snap_data_id_trgm on infra_config_snapshot using gin (lower(data_id) gin_trgm_ops)",
+                "create index if not exists idx_infra_cfg_snap_content_trgm on infra_config_snapshot using gin (lower(content_masked) gin_trgm_ops)"
+        };
+        for (String index : indexes) {
+            assertTrue(v31.contains(index), "V31 缺少索引定义: " + index);
+        }
+        assertEquals(7, occurrences(v31, "create index if not exists "),
+                "V31 必须恰好包含七条 IF NOT EXISTS 索引语句");
+        assertEquals(7, occurrences(v31, "create index "),
+                "V31 不能包含非幂等 CREATE INDEX 语句");
+    }
+
+    private static int occurrences(String text, String needle) {
+        int count = 0;
+        int offset = 0;
+        while ((offset = text.indexOf(needle, offset)) >= 0) {
+            count++;
+            offset += needle.length();
+        }
+        return count;
     }
 
     private static String readResource(String path) throws Exception {

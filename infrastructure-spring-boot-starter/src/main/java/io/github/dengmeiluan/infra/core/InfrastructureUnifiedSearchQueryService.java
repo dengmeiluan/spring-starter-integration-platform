@@ -226,12 +226,15 @@ public class InfrastructureUnifiedSearchQueryService {
         if (pushdownTypes.isEmpty()) {
             return Collections.emptyList();
         }
-        List<InfrastructureUnifiedSearchDoc> docs = docMapper.search(
+        List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
+                docMapper,
                 normalized,
                 InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
                 pushdownTypes,
                 clamped,
-                authzSourceKeys);
+                authzSourceKeys,
+                null,
+                null);
         List<InfrastructureUnifiedSearchVO> vos = toVos(docs);
         if (pushdownTypes.contains("CONFIG")) {
             // 活桥结果并入后统一分组：GROUP_ORDER 里 CONFIG 紧跟 CONNECTION，
@@ -314,7 +317,7 @@ public class InfrastructureUnifiedSearchQueryService {
             return Collections.emptyList();
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
-        if (configSnapshotStore != null && configSnapshotStore.countAll() > 0L) {
+        if (configSnapshotStore != null && configSnapshotStore.hasAnySnapshot()) {
             List<io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore.SnapshotHit> hits =
                     configSnapshotStore.searchConfigCoordinates(normalized, environments, allowedNamespaces, clamped);
             List<InfrastructureUnifiedSearchVO> pgHits = new ArrayList<InfrastructureUnifiedSearchVO>(hits.size());

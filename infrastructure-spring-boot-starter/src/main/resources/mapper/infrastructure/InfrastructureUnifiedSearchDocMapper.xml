@@ -196,44 +196,11 @@
         SET LOCAL statement_timeout = 120000
     </update>
 
-    <!-- 命令面板检索。
-         召回：search_text @@@ pdb.phrase_prefix(ARRAY[token]) 每 token 独立谓词 AND
-         连接，唯一走 bm25 索引的谓词。
-         2026-09-01 关键修正：此前把全部 token 塞进单个 phrase_prefix 数组——那是
-         「短语+尾前缀」语义，要求 token 按序相邻；而 search_text 的索引分词是
-         jieba（DB 侧），查询侧是边界切分（Java 侧），两者 token 序不对齐：
-         实测 q=tdmysql_tx_spider_conn 拆 4 段短语 0 命中（数据层 3 行明明都在，
-         search_text 补裸名后仍空才暴露这第二层）。独立谓词 AND=「每个 token 各自
-         前缀命中」，与分词器无关，实测 3 命中。
-         排序：title 精确档置顶（title::pdb.literal 那一列的用途），再按 pdb.score。
-         title 只排序不召回——它上面没有独立 B-Tree，OR 进 WHERE 会让 83 万行的
-         RESOURCE 分区退化成顺序扫描；而三类对象的 title 词元本就都在 search_text 里，
-         召回不因此变窄（详见 mapper 接口 javadoc）。
-         objectTypes 由调用侧按调用者权限裁剪（连接/资源分属两个权限域），
-         #{} 绑定，无拼接注入面。
-         RESOURCE/SOURCE 行级 fail-closed（V19，2026-11-21 波8 R166 B4）：
-         RESOURCE 行按 source_keys 与授权集**数组求交**（&&，任一 key 命中即行可见，
-         与资源主查询 TrustedLocationExists 的 EXISTS 半连接等价——那边是
-         catalog 行 source_key IN 授权集，这边把同一集合物化进 doc 行）；
-         SOURCE 行的 object_key 就是 source_key 本身，直接 IN 授权集。
-         authzSourceKeys 为 null（调用方未带判据，如 MCP 面）时**两类行整段丢弃**
-         而非放行——判据缺席即不可见，这是放行 RESOURCE 的先决条件本身；
-         「为什么单行丢弃而非组放行」：判据是行级的（不同组挂不同来源），
-         一组判据失败只能说明那一行不可见，把整组 RESOURCE 全放或全禁都会
-         把「部分来源可见」的用户推向两个错极端之一。 -->
-    <select id="search" resultMap="UnifiedSearchDocMap">
-        select <include refid="BaseColumns"/>
-        from infra_unified_search_doc
-        where object_type in
-        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
-            #{objectType}
-        </foreach>
-        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
-            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
-        </foreach>
+    <!-- Shared type and resource/source row-level authorization for all search tiers. -->
+    <sql id="SearchAuthorizationFilter">
         and (
             object_type not in ('RESOURCE', 'SOURCE')
-            <if test="authzSourceKeys != null">
+            <if test="authzSourceKeys != null and authzSourceKeys.size() > 0">
                 or (object_type = 'RESOURCE'
                     and source_keys is not null
                     and source_keys &amp;&amp; ARRAY
@@ -247,9 +214,85 @@
                     </foreach>)
             </if>
         )
-        order by case when title = #{keyword} then 0 else 1 end asc,
-                 pdb.score(id) desc,
-                 title asc
+    </sql>
+
+    <!-- MCP scope is enforced in SQL. CONFIG namespaces are checked here and again on the
+         snapshot coordinate path, while other object types retain their existing semantics. -->
+    <sql id="SearchOptionalScopes">
+        <if test="environments != null and environments.size() > 0">
+            and lower(environment) in
+            <foreach collection="environments" item="environment" open="(" separator="," close=")">
+                lower(#{environment})
+            </foreach>
+        </if>
+        <if test="namespaceIds != null and namespaceIds.size() > 0">
+            and (object_type != 'CONFIG' or namespace_id in
+            <foreach collection="namespaceIds" item="namespaceId" open="(" separator="," close=")">
+                #{namespaceId}
+            </foreach>)
+        </if>
+    </sql>
+
+    <!-- Exact tier uses the V31 lower(object_key/title) expression indexes. -->
+    <select id="searchExact" resultMap="UnifiedSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        and (lower(object_key) = lower(#{keyword}) or lower(title) = lower(#{keyword}))
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by lower(title) asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <!-- Prefix tier binds a literal escaped prefix, so user '%' and '_' stay data. -->
+    <select id="searchPrefix" resultMap="UnifiedSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        and (lower(object_key) like #{keywordPrefix} escape '!'
+             or lower(title) like #{keywordPrefix} escape '!')
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by lower(title) asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <!-- BM25 recall remains bounded and score-ordered as the third tier. -->
+    <select id="search" resultMap="UnifiedSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
+            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
+        </foreach>
+        <include refid="SearchAuthorizationFilter"/>
+        order by pdb.score(id) desc, title asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <select id="searchScoped" resultMap="UnifiedSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
+            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
+        </foreach>
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by pdb.score(id) desc, title asc, object_type asc, object_key asc
         limit #{limit}
     </select>
 </mapper>

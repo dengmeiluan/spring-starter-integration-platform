@@ -134,6 +134,28 @@ public final class UnifiedSearchResourceGateTests {
         }
 
         @Override
+        public List<InfrastructureUnifiedSearchDoc> searchExact(String keyword,
+                List<String> objectTypes, int limit, List<String> authzSourceKeys,
+                List<String> environments, List<String> namespaceIds) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<InfrastructureUnifiedSearchDoc> searchPrefix(String keywordPrefix,
+                List<String> objectTypes, int limit, List<String> authzSourceKeys,
+                List<String> environments, List<String> namespaceIds) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public List<InfrastructureUnifiedSearchDoc> searchScoped(String keyword,
+                List<String> prefixTokens, List<String> objectTypes, int limit,
+                List<String> authzSourceKeys, List<String> environments,
+                List<String> namespaceIds) {
+            return search(keyword, prefixTokens, objectTypes, limit, authzSourceKeys);
+        }
+
+        @Override
         public int upsertBatch(List<InfrastructureUnifiedSearchDoc> docs) {
             throw new UnsupportedOperationException();
         }

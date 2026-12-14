@@ -30,6 +30,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchService;
+import io.github.dengmeiluan.infra.core.UnifiedSearchQueryPlanner;
 import io.github.dengmeiluan.infra.core.JdbcConfigPublishAuditStore;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
@@ -1778,12 +1779,19 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (pushdownTypes.isEmpty()) {
                     return unifiedSearchEnvelope(Collections.<InfrastructureUnifiedSearchGroupVO>emptyList());
                 }
-                List<InfrastructureUnifiedSearchDoc> docs = unifiedSearchMapper.search(
+                List<String> searchEnvironments = McpScopeEnforcer.intersectEnvironments(
+                        principal, McpArgumentValidator.strings(args, "environments"));
+                List<String> searchNamespaces = McpScopeEnforcer.intersectNamespaces(
+                        principal, McpArgumentValidator.strings(args, "namespaces"));
+                List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
+                        unifiedSearchMapper,
                         normalized,
                         InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
                         pushdownTypes,
                         window,
-                        authzSourceKeys);
+                        authzSourceKeys,
+                        searchEnvironments,
+                        searchNamespaces);
                 // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
@@ -1804,10 +1812,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                  * ——「配置坐标命中已翻尽」，工具描述同步声明该上限（兵蚁 P3-1 修）。
                  */
                 if (objectTypes.contains("CONFIG") && unifiedSearchQueryService != null) {
-                    List<String> cfgEnvs = McpScopeEnforcer.intersectEnvironments(
-                            principal, McpArgumentValidator.strings(args, "environments"));
-                    List<String> cfgNs = McpScopeEnforcer.intersectNamespaces(
-                            principal, McpArgumentValidator.strings(args, "namespaces"));
+                    List<String> cfgEnvs = searchEnvironments;
+                    List<String> cfgNs = searchNamespaces;
                     List<InfrastructureUnifiedSearchVO> cfgHits = (cfgEnvs == null && cfgNs == null)
                             ? unifiedSearchQueryService.searchConfigObjects(
                                     normalized, principal.getPermissions(), offset + clampedLimit)

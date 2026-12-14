@@ -338,7 +338,7 @@ public final class CatalogMapperTests {
         private static final String[] STATEMENT_IDS = {
                 "upsertBatch", "deleteByObjectType", "countByObjectType",
                 "rebuildResourceDocs", "rebuildPlatformLinkDocs",
-                "setMaintenanceStatementTimeout", "search"};
+                "setMaintenanceStatementTimeout", "search", "searchExact", "searchPrefix", "searchScoped"};
 
         /** 三条写路径——每一条都必须自己推进 update_time。 */
         private static final String[] WRITE_STATEMENT_IDS = {
@@ -455,20 +455,36 @@ public final class CatalogMapperTests {
             }
         }
 
-        /**
-         * 检索侧：召回谓词必须走 bm25（{@code @@@}），且 title 精确档必须参与排序。
-         * 前者没了就是全表顺序扫描（RESOURCE 分区 83 万行量级）；
-         * 后者没了「敲全名」会排在一堆部分匹配之后。
-         */
+        /** 检索由独立的 exact/prefix B-tree stages 加 BM25 第三档组成。 */
         @Test
-        void searchRecallsThroughBm25AndRanksExactTitleFirst() throws IOException {
+        void searchUsesBm25AsTheThirdRankTierAndExactPrefixHaveDedicatedQueries() throws IOException {
             String body = statementBody(readLowercase(XML_FILE), "search");
             assertTrue(body.contains("@@@") && body.contains("pdb.phrase_prefix"),
                     "search 的召回谓词必须走 bm25 —— 否则 83 万行 RESOURCE 分区顺序扫描");
-            assertTrue(body.contains("case when title = #{keyword}"),
-                    "search 必须让 title 精确档参与排序 —— 这是 title::pdb.literal 那一列的用途");
             assertTrue(body.contains("pdb.score(id)"),
-                    "search 必须按 bm25 相关性排序");
+                    "BM25 第三档必须按相关性排序");
+            String exact = statementBody(readLowercase(XML_FILE), "searchExact");
+            assertTrue(exact.contains("lower(object_key) = lower(#{keyword})"));
+            assertTrue(exact.contains("lower(title) = lower(#{keyword})"));
+            String prefix = statementBody(readLowercase(XML_FILE), "searchPrefix");
+            assertTrue(prefix.contains("lower(object_key) like #{keywordprefix} escape '!'"));
+            assertTrue(prefix.contains("lower(title) like #{keywordprefix} escape '!'"));
+            String xml = readLowercase(XML_FILE);
+            for (String id : new String[] {"search", "searchExact", "searchPrefix", "searchScoped"}) {
+                String query = statementBody(xml, id);
+                assertTrue(query.contains("<include refid=\"searchauthorizationfilter\"/>"),
+                        id + " 必须复用 RESOURCE/SOURCE fail-closed 授权条件");
+            }
+            for (String id : new String[] {"searchExact", "searchPrefix", "searchScoped"}) {
+                String query = statementBody(xml, id);
+                assertTrue(query.contains("<include refid=\"searchoptionalscopes\"/>"),
+                        id + " 必须下推环境与命名空间作用域");
+            }
+            assertTrue(xml.contains("lower(environment) in"));
+            assertTrue(xml.contains("object_type != 'config' or namespace_id in"));
+            assertTrue(xml.contains("source_keys is not null"));
+            assertTrue(xml.contains("source_keys &amp;&amp; array"));
+            assertTrue(xml.contains("object_key in"));
         }
 
         /**
