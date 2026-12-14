@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // **miscCoreTests 合集**（2026-11-16 合并）
 //
 // 由 11 个「无文档/脚本引用」的独立测试文件合并：
@@ -683,10 +684,7 @@ test('release 与 snapshot 两个 repository 都配了（release-only 仓库会�
 
 // ── 原 pageSizeTierAlignment.test.ts ─────────────────────
 {
-const connectionsPage = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-));
+const connectionsPage = stripComments(connectionsImplementationSource());
   const resourcePage = stripComments(resourceLocatorImplementationRawSource());
 const locatorView = stripComments(readFileSync(
   new URL('../src/features/resource-locator/resourceLocatorView.ts', import.meta.url),

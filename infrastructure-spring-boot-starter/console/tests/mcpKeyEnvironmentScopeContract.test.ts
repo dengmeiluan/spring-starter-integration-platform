@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 一键环境标识（2026-11-24）：签发面板必须能圈环境，且提交侧真的带上它。
@@ -9,7 +10,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * <p>只验「UI 上有个框」是没用的——漏在提交载荷里，用户勾了等于没勾（静默失效）。
  * 这里同时钉住：字段在（类型/表单/载荷三处）、不会默认限制、以及文案不吹牛。
  */
-const page = stripComments(readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8'));
+const page = stripComments(mcpAccessImplementationSource());
 const api = stripComments(readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8'));
 
 test('key 类型与草稿都有 environments（三处齐）', () => {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const read = (rel: string) => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
@@ -14,7 +15,7 @@ const toolbar = read('../src/features/connections/ToolbarFilters.tsx');
 const healthBand = read('../src/pages/ConnectionHealthBand.tsx');
 const scanTimeline = read('../src/features/resource-locator/ScanTimeline.tsx');
 const detailDrawer = read('../src/features/connections/DetailDrawer.tsx');
-const resourceLocatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const resourceLocatorPage = resourceLocatorImplementationSource();
 const connectionsCss = read('../src/styles/connections.css');
 const polishCss = read('../src/styles/polish.css');
 

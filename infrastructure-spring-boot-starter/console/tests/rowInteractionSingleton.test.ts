@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import { rowKeyAction, rowNavKeyOf } from '../src/features/table-align/rowNav.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const SRC = new URL('../src/', import.meta.url);
 const readSrc = (rel: string) => stripComments(readFileSync(new URL(rel, SRC), 'utf8').replace(/\r\n/g, '\n'));
@@ -56,7 +57,7 @@ test('行交互与键盘分派单源：唯一在 ConsoleTable 内接线，宿主
   assert.match(readSrc('features/config-center/ContentSearchPanel.tsx'), /onRowActivate=\{onOpenMatch\}/);
   assert.match(readSrc('features/config-center/ConfigHistoryPanel.tsx'), /onRowActivate=\{\(row\) =>/);
   assert.match(readSrc('features/connections/ConnectionsTable.tsx'), /onRowActivate=\{props\.onOpenDetails\}/);
-  assert.match(readSrc('pages/ResourceLocatorPage.tsx'), /onRowActivate=\{\(record\) => openDetail\(record\)\}/);
+  assert.match(resourceLocatorImplementationSource(), /onRowActivate=\{\(record\) => openDetail\(record\)\}/);
 
   // rowKeyAction 只允许在 ConsoleTable 与 rowNav 自身出现，不得回潮到宿主
   const keyActionUsers = readdirSync(SRC, { recursive: true })

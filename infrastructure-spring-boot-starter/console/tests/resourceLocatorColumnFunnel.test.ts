@@ -18,6 +18,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { register } from 'node:module';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 // columnFunnelView.ts 运行时引 resourceLocatorView / connectionCapabilities 等
 // vite 风格无扩展名模块——测试进程内补解析（manualCopy.test.ts 同款判例）；
@@ -39,7 +40,7 @@ const read = (rel: string) => stripComments(
   fs.readFileSync(path.resolve(here, rel), 'utf8'),
 );
 const funnelTsx = read('../src/features/resource-locator/ColumnFunnel.tsx');
-const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const locatorPage = resourceLocatorImplementationSource();
 
 /* ═══ ① 值分布装配 ═══ */
 

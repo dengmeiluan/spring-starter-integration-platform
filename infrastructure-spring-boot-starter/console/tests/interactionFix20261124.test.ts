@@ -5,6 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 
@@ -68,7 +69,7 @@ test('宿主全局 code 装饰不得改造抽屉坐标（2026-11-24 生产截图
 });
 
 test('台账刷新不得把「全部 key」静默收窄成第一把 key（2026-11-25 清空又弹回实测）', () => {
-  const page = read('src/pages/McpAccessPage.tsx');
+  const page = mcpAccessImplementationSource();
   // 旧写法：current 无效时回落到 keys[0]——任何一次 loadKeys 完成都会把
   // 「全部 key」拉成某把 key，清空筛选后 12ms 草稿就被改写。
   assert.ok(!/envelope\.keys\[0\]\?\.id \?\? null/.test(page),

@@ -17,6 +17,7 @@ import {
   semanticTagOfKvValue,
   shouldRenderSparkline,
 } from '../src/features/resource-locator/kvPresentation.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 2026-12-08 抽屉常驻环境/实例上下文 + 全局表格化 KV + 双表去重契约测试。
@@ -220,7 +221,7 @@ test('8. 全站彻底清零左侧 K-V 布局（detail-drawer / sources / mcp / p
   const mcpCss = stripCssComments(readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8'));
   const polishCss = stripCssComments(readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8'));
   const sourcesPageSrc = readFileSync(new URL('../src/pages/SourcesPage.tsx', import.meta.url), 'utf8');
-  const mcpPageSrc = readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8');
+  const mcpPageSrc = mcpAccessImplementationSource();
   assert.doesNotMatch(stripCssComments(drawerCss), /grid-template-columns:\s*(?:88|120|160)px\s+minmax\(0,\s*1fr\)/);
   assert.doesNotMatch(sourcesCss, /\.sources-rule-kv|\.sources-conventions\s+li/);
   assert.doesNotMatch(mcpCss, /\.mcp-detail-line|\.mcp-detail-label/);

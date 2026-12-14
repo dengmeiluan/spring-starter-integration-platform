@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * **每个页面文档必须有恰好一个 h1，且标题层级不跳级**。
@@ -53,7 +54,7 @@ test('每个页面标题都是 h1（level={1}），不许再用 level={4}', () =
 });
 
 test('MCP 工作台标题是 h2，不是 h5', () => {
-  const source = read(join(PAGES, 'McpAccessPage.tsx'));
+  const source = mcpAccessImplementationSource();
   assert.match(source, /level=\{2\} className="mcp-stage-title"/, '工作台标题不是 h2');
   assert.ok(!/level=\{5\} className="mcp-stage-title"/.test(source), '工作台标题又退回 h5');
 });

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 /**
  * 命中导航单一实现契约（2026-12-02 首次收编；2026-12-07 并入唯一表内检索钩子 useTableSearch）。
@@ -12,9 +14,12 @@ import { stripComments } from './helpers/sourceText.ts';
  * 本测试盯住「页面不再各自实现命中导航」「全站只有 useTableSearch 一处消费游标算法」。</p>
  */
 const SRC = new URL('../src/', import.meta.url);
-const read = (file: string) => stripComments(
-  readFileSync(new URL(file, SRC), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/ConnectionsPage.tsx'
+  ? connectionsImplementationSource()
+  : file === 'pages/ResourceLocatorPage.tsx'
+    ? resourceLocatorImplementationSource()
+    : stripComments(readFileSync(new URL(file, SRC), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 test('两页均走 ConsoleTable 内置检索导航，不再本地写命中导航', () => {
   for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
@@ -25,7 +30,7 @@ test('两页均走 ConsoleTable 内置检索导航，不再本地写命中导航
     assert.doesNotMatch(source, /\b(prevCursor|nextCursor|clampCursor)\(/, `${file}：还在页面侧直接调游标算法`);
   }
   assert.match(read('features/connections/ConnectionsTable.tsx'), /<ConsoleTable<InfrastructureConnectionVO>/);
-  assert.match(read('pages/ResourceLocatorPage.tsx'), /<ConsoleTable<InfrastructureResourceGroupVO>/);
+  assert.match(resourceLocatorImplementationSource(), /<ConsoleTable<InfrastructureResourceGroupVO>/);
 });
 
 test('useTableSearch 是全站唯一消费 prevCursor/nextCursor/clampCursor 的导航源', () => {

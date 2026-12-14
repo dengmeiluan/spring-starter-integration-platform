@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // **miscUiTests 合集**（2026-11-16 合并）
 //
 // 由 4 个「无文档/脚本引用」的独立测试文件合并：
@@ -21,6 +22,7 @@ import { createSearchDebounceCore } from '../src/features/table-align/searchDebo
 import { aggCellText, rowCountText } from '../src/features/table-align/aggSummary.ts';
 import { targetRowIndex } from '../src/features/table-align/rowNav.ts';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 // ── 原 darkModeBanner.test.ts ────────────────────────────
 {
@@ -159,14 +161,8 @@ const hookSource = stripComments(readFileSync(
   new URL('../src/hooks/useSessionDismissedBanners.ts', import.meta.url),
   'utf8',
 ));
-const connectionsSource = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-));
-const locatorSource = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+const connectionsSource = stripComments(connectionsImplementationSource());
+const locatorSource = stripComments(resourceLocatorImplementationSource());
 
 test('session banner hook persists through sessionStorage with degraded fallback', () => {
   assert.ok(hookSource.includes('sessionStorage.getItem'));

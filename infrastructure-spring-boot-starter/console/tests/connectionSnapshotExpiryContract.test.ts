@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -20,10 +21,7 @@ const hook = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
-const page = readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-).replace(/\r\n/g, '\n');
+const page = connectionsImplementationSource().replace(/\r\n/g, '\n');
 
 test('两条触发路径共用同一个回调（合并的成果）', () => {
   assert.match(hook, /if \(!cacheExpiresAt \|\| isSecretExpired\(cacheExpiresAt\)\) \{\s*\n\s*handleExpired\(\);/);

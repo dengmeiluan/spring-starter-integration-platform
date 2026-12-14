@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // appCrossCuttingContracts：域合并测试文件。成员为原测试文件整块收录（裸块作用域隔离，
 // 顶层 const/function 互不可见——与单文件时代语义一致）。合并由脚本生成，
 // 改动请改到成员块内并保持「原 X」标记可追溯。
@@ -352,10 +353,7 @@ const gridSource = stripComments(readFileSync(
   new URL('../src/pages/HealthHeatGrid.tsx', import.meta.url),
   'utf8',
 ));
-const pageSource = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+const pageSource = stripComments(resourceLocatorImplementationSource());
 const cssSource = stripComments(readFileSync(
   new URL('../src/styles/resource-locator.css', import.meta.url),
   'utf8',
@@ -845,7 +843,7 @@ const dbSrc = stripComments(readFileSync(
   join(CONSOLE, 'src', 'features', 'table-align', 'searchDebounce.ts'),
   'utf8',
 ));
-const pageSrc = stripComments(readFileSync(join(CONSOLE, 'src', 'pages', 'ConnectionsPage.tsx'), 'utf8'));
+const pageSrc = stripComments(connectionsImplementationSource());
 
 test('搜索防抖时长必须 > 0（改成 0 会让逐键重扫回来）', () => {
   const m = /SEARCH_DEBOUNCE_MS\s*=\s*(\d+)/.exec(dbSrc);
@@ -1614,7 +1612,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   const here = dirname(fileURLToPath(import.meta.url));
   const src = join(here, '..', 'src');
   const chrome = stripComments(readFileSync(join(src, 'features', 'connections', 'ConnectionPageChrome.tsx'), 'utf8'));
-  const page = stripComments(readFileSync(join(src, 'pages', 'ConnectionsPage.tsx'), 'utf8'));
+  const page = stripComments(connectionsImplementationSource());
   const hook = stripComments(readFileSync(join(src, 'hooks', 'useChromeCollapse.ts'), 'utf8'));
 
   test('页头有「收起概览」按钮且带 aria-expanded', () => {

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 接入页 W6 两批改动的机器守卫（2026-11-21，天罗工蚁 W-MCP-A）。
@@ -26,7 +27,7 @@ import { stripComments } from './helpers/sourceText.ts';
  */
 
 const page = stripComments(
-  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+  mcpAccessImplementationSource().replace(/\r\n/g, '\n'),
 );
 const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 

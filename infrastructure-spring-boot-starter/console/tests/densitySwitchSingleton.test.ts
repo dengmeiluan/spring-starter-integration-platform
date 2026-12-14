@@ -18,6 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, '../src');
@@ -56,7 +57,7 @@ test('两宿主接线同一组件：连接中心 icon 形态、资源中心 segm
     /<DensitySwitch variant="icon" value=\{tablePrefs\.density\} onChange=\{applyTableDensity\} \/>/,
     '连接中心密度必须走 DensitySwitch icon 形态',
   );
-  const resources = read('pages/ResourceLocatorPage.tsx');
+  const resources = resourceLocatorImplementationSource();
   assert.match(
     resources,
     /<DensitySwitch value=\{tablePrefs\.density\} onChange=\{applyTableDensity\} \/>/,

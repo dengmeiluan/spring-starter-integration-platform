@@ -10,6 +10,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const read = (url: URL) => stripComments(readFileSync(url, 'utf8'));
 
@@ -56,13 +59,17 @@ test('各域档位映射保留且已委托共享渲染（8 个宿主；MCP 状�
     ['components/ResourceCloudLiveSection.tsx', /<StatusDot tone=\{online \? 'ok' : 'warn'\} \/>/],
   ];
   for (const [rel, pattern] of hosts) {
-    const src = read(new URL(`../src/${rel}`, import.meta.url));
+    const src = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource()
+      : rel === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+        : read(new URL(`../src/${rel}`, import.meta.url));
     assert.match(src, pattern, `${rel} 状态点未走共享 StatusDot`);
     assert.doesNotMatch(src, /<i className=\{`infra-dot|<i className=\{infraDotClass/, `${rel} 仍有内联状态点渲染`);
   }
   const distDrawers = read(new URL('../src/features/resource-locator/ResourceDistributionDrawers.tsx', import.meta.url));
   assert.match(distDrawers, /<ScanStatusBadge status=\{orphan\.scanStatus\} \/>/, 'ResourceDistributionDrawers 孤儿状态未委托 ScanStatusBadge');
-  const mcp = read(new URL('../src/pages/McpAccessPage.tsx', import.meta.url));
+  const mcp = mcpAccessImplementationSource();
   assert.match(mcp, /<SemanticTag tone=\{status\.tone\}>/, 'MCP 密钥状态未统一走 SemanticTag');
 });
 

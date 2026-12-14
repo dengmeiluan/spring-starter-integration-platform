@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // connectionPresetUiContract：列布局 preset 菜单（「视图」聚合钮）的源码契约
 // （2026-11-19，CMP R6-UI，对标 ES 法则 7 的救急出口——列被调乱后一键回到调好的那版）。
 // 为什么读源码而不是跑渲染：node --test 无 DOM，React 渲染链不可直跑——按本仓
@@ -14,10 +15,7 @@ const controlsSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionListControls.tsx', import.meta.url),
   'utf8',
 )).replace(/\r\n/g, '\n');
-const pageSource = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-)).replace(/\r\n/g, '\n');
+const pageSource = stripComments(connectionsImplementationSource()).replace(/\r\n/g, '\n');
 // 内核源（锁「保存链路的快照摄取在内核」这一环——UI 只交当前 prefs 状态）。
 const prefsSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionTablePrefs.ts', import.meta.url),

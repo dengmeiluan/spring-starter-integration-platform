@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 手柄键盘调宽单例契约（2026-11-27「同类数据同一组件」）。
@@ -11,9 +12,10 @@ import test from 'node:test';
  * 步长 8/24 与 16/48 两档、方向左右两向，但结构同构。现收进 utils/resizeKeydown，
  * 步长/方向/边界经 options 传入——本契约为单源语义兜底。
  */
-const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/McpAccessPage.tsx'
+  ? mcpAccessImplementationSource()
+  : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 test('resizeKeydown：Home 复位 + 箭头步进 + 方向 + 钳制', () => {
   const source = read('utils/resizeKeydown.ts');

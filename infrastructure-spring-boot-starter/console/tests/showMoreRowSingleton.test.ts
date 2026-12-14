@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 「显示更多 / 加载更多」页脚单例契约（2026-11-27「同类数据同一组件」）。
@@ -38,7 +40,9 @@ const PAGINATED_TABLE_HOSTS: string[] = [
 
 test('非表格 UI 列表的展开出口统一走 ShowMoreRow（import + JSX 使用 + 宿主侧文案）', () => {
   for (const [file, labels] of NON_TABLE_HOSTS) {
-    const source = read(file);
+    const source = file === 'pages/McpAccessPage.tsx'
+      ? mcpAccessImplementationSource()
+      : resourceLocatorImplementationSource();
     assert.match(
       source,
       /import \{ ShowMoreRow \} from '(\.\.\/)+(components\/console|console\/ShowMoreRow)/,

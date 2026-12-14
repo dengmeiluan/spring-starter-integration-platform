@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 分页原语单例契约（2026-11-27）。
@@ -42,7 +43,9 @@ test('除 ConsolePager 外不得直连 antd <Pagination>', () => {
 
 test('列表页摘要口径统一为「共 N · 第 x/y 页 · 每页 M」', () => {
   for (const file of ['features/connections/ConnectionTableRegion.tsx', 'pages/McpAccessPage.tsx', 'features/connections/ConnectionInstancesPanel.tsx']) {
-    const source = stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
+    const source = file === 'pages/McpAccessPage.tsx'
+      ? mcpAccessImplementationSource()
+      : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
     // 2026-12-01：连接表摘要改用归一后的 paged* 三元组（容错服务端缺 pageNum/pageSize），
     // 口径不变——仍是「共 N 条 · 第 x/y 页 · 每页 M 条」，窗口放宽到 340 容下归一表达式。
     // 2026-12-02：分页条并入引擎后，摘要从 JSX 属性变为 pagination 对象字段（summary:），

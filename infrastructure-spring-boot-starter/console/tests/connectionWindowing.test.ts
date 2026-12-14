@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const readSource = (path: string) => stripComments(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const consoleTable = readSource('../src/components/table/ConsoleTable.tsx');
 const tableWindow = readSource('../src/components/table/useTableWindow.ts');
 const tbody = readSource('../src/features/windowedTableTbody.tsx');
 const connectionsTable = readSource('../src/features/connections/ConnectionsTable.tsx');
-const resourceContent = readSource('../src/pages/ResourceLocatorPage.tsx');
+const resourceContent = resourceLocatorImplementationSource();
 
 test('virtualization threshold preserves the small-table render path', () => {
   assert.match(tableWindow, /export const TABLE_WINDOWING_MIN_ROWS = 80;/);

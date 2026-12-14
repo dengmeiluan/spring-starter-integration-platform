@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -11,7 +12,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * （用户以为拿到了全量）。这里逐环钉住，任何一环被拿掉都红。
  */
 const api = stripComments(readFileSync(new URL('../src/api/infrastructure.ts', import.meta.url), 'utf8'));
-const page = stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'));
+const page = stripComments(connectionsImplementationSource());
 const menu = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionListControls.tsx', import.meta.url), 'utf8'));
 

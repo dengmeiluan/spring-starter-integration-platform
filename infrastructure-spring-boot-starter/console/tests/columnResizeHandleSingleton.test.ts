@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 /**
  * 表头列宽手柄单例契约（2026-11-27「同类数据同一组件」）。
@@ -11,9 +13,12 @@ import test from 'node:test';
  * ant-col-resize-grip（HeaderResizeGrip 只测量 th 宽，语义全部委托）。ARIA、
  * 文案、键盘（8/24、Home 复位）与焦点语义单源；几何类由宿主传入。
  */
-const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/ConnectionsPage.tsx'
+  ? connectionsImplementationSource()
+  : file === 'pages/McpAccessPage.tsx'
+    ? mcpAccessImplementationSource()
+    : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 test('组件持有完整 ARIA window-splitter 语义与单档文案', () => {
   const source = read('components/ColumnResizeHandle.tsx');
@@ -58,7 +63,7 @@ test('六个可调表面全部走同一组件，antd 表只测量不复制语义
     assert.doesNotMatch(src, /<ColumnResizeHandle/, `${page}：仍在手写列宽手柄（应交给统一引擎）`);
     assert.doesNotMatch(src, /role="separator"/, `${page}：又手写了一份列宽手柄 ARIA 块`);
   }
-  assert.match(read('pages/McpAccessPage.tsx'), /tableId="mcp\|(audit|keys|actions|params)"/, 'MCP 页面没有走统一表格引擎');
+  assert.match(mcpAccessImplementationSource(), /tableId="mcp\|(audit|keys|actions|params)"/, 'MCP 页面没有走统一表格引擎');
   const surface = read('components/table/ConsoleTable.tsx');
   // 2026-12-01：手柄只在 header.cell 工厂（HeaderResizeCell）挂一次；引擎引用工厂即可。
   assert.match(surface, /createHeaderResizeCell/, '统一引擎必须提供手柄（经 header.cell 工厂）');
@@ -89,7 +94,7 @@ test('表头键盘只有一套步长：8/24 + Home 复位（统一引擎 + 宿�
     }
   }
   // MCP 三张表（审计/密钥/工具）已由引擎接管，16/48 第二档不得出现在表头钩子。
-  const mcp = read('pages/McpAccessPage.tsx');
+  const mcp = mcpAccessImplementationSource();
   assert.doesNotMatch(mcp, /handleResizeKeydown\(event, \{\s*\n\s*currentWidth: (auditColWidths|keyColWidths|widths)\[index\][\s\S]{0,200}step: 16/, 'MCP 表头仍用 16/48 第二档');
   // 存储键名里含 auditColWidths/keyColWidths 是引擎的 storageKey（不是页面自持状态）
   assert.doesNotMatch(mcp, /const \[(auditColWidths|keyColWidths), set/, 'MCP 表头列宽仍由页面自持（应交给引擎）');

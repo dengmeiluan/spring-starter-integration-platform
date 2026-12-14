@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
 import { readConfigCenterUrlState } from '../src/features/config-center/configCenterUrlState.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 2026-11-20 W3 可用性三批的回归锁（六组）：
@@ -36,7 +37,7 @@ const batchBar = read('../src/features/connections/ConnectionBatchBar.tsx');
 const exportDrawer = read('../src/features/connections/ExportDrawer.tsx');
 const detailDrawer = read('../src/features/connections/DetailDrawer.tsx');
 const renderers = read('../src/features/connections/connectionColumnRenderers.tsx');
-const locator = read('../src/pages/ResourceLocatorPage.tsx');
+const locator = resourceLocatorImplementationSource();
 const panels = read('../src/components/ResourceDetailPanels.tsx');
 const refreshDrawer = read('../src/features/resource-locator/RefreshSourceDrawer.tsx');
 const connectionsCss = read('../src/styles/connections.css');
@@ -240,5 +241,7 @@ test('详情抽屉类型徽标用 resourceTypeTone（与主表同口径，不再
     /tone=\{resourceTypeTone\(detail\.resource\.resourceType\)\}/,
   );
   // import 落在 resourceLocatorView（resourceColumns 同源），防漂移到别的模块
-  assert.match(locator, /resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary/);
+  assert.match(locator, /import \{[^}]*resourceTypeOptions[^}]*\} from '[^']*resourceLocatorView'/);
+  assert.match(locator, /import \{[^}]*resourceTypeTone[^}]*\} from '[^']*resourceLocatorView'/);
+  assert.match(locator, /import \{[^}]*resourceLocationSummary[^}]*\} from '[^']*resourceLocatorView'/);
 });

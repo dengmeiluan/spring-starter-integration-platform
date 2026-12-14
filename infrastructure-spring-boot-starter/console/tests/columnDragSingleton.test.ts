@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 拖拽调宽统一机制契约（2026-11-27「同类数据同一组件」）。
@@ -11,9 +12,10 @@ import test from 'node:test';
  * 自定义表格族还缺 antd 表族已有的拖拽期 `col-resize` 光标 + 禁选反馈。
  * 现统一 utils/beginDragResize（机制与视觉反馈一份），钳制经 options 传入。
  */
-const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/McpAccessPage.tsx'
+  ? mcpAccessImplementationSource()
+  : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 test('beginDragResize：方向/取整/上下限/光标/禁选与退出复位', () => {
   const source = read('utils/beginDragResize.ts');
@@ -47,7 +49,7 @@ test('三页不再手写 mousemove 循环，全部走 beginDragResize', () => {
 test('分栏站点传方向与边界（左右分栏方向相反）', () => {
   // 2026-12-08：MCP 接入页拆除 02 工具/资源左右分栏后保留三处分栏：
   // 04 检查器与 01 体检在右栏（direction: -1），03 客户端目录在左栏（direction: 1）。
-  const mcp = read('pages/McpAccessPage.tsx');
+  const mcp = mcpAccessImplementationSource();
   for (const [fn, dir] of [
     ['startInspectorResize', 'direction: -1,'],
     ['startOverviewSplitResize', 'direction: -1,'],

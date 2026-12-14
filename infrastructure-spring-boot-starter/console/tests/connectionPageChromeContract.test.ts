@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -21,10 +22,7 @@ const source = stripComments(readFileSync(
   'utf8',
 )).replace(/\r\n/g, '\n');
 
-const connectionsPageSource = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-)).replace(/\r\n/g, '\n');
+const connectionsPageSource = stripComments(connectionsImplementationSource()).replace(/\r\n/g, '\n');
 
 test('横幅进常驻插槽，多行面板走文档流且验证面板下沉至健康带正下方', () => {
   assert.match(source, /<div className="infra-notice-strip">/);

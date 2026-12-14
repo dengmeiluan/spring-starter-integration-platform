@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -11,7 +12,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * ③ 抽屉在导出中把主位换成「取消导出」；④ 取消不能被报成「导出失败」。
  */
 const api = stripComments(readFileSync(new URL('../src/api/infrastructure.ts', import.meta.url), 'utf8'));
-const page = stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'));
+const page = stripComments(connectionsImplementationSource());
 const drawer = stripComments(readFileSync(new URL('../src/features/connections/ExportDrawer.tsx', import.meta.url), 'utf8'));
 
 test('导出 API 接受 AbortSignal 并透传给 axios', () => {

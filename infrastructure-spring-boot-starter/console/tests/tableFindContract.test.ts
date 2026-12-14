@@ -5,6 +5,9 @@ import test from 'node:test';
 import { normalizeTableMatch } from '../src/components/table/useTableSearch.ts';
 import { nextCursor, prevCursor, clampCursor } from '../src/utils/table-core/hitCursor.ts';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 /* R5 表内查找（useTableSearch + ConsoleTable 单源）契约：三遍归一匹配 + 游标回绕/钳位 + 引擎独占接线。 */
 
@@ -90,14 +93,8 @@ const regionSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionTableRegion.tsx', import.meta.url),
   'utf8',
 ));
-const pageSource = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-));
-const locatorSource = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+const pageSource = connectionsImplementationSource();
+const locatorSource = stripComments(resourceLocatorImplementationSource());
 
 test('接线①：Ctrl+F 捕获级接管——capture:true + preventDefault + stopPropagation + 输入态让出 + Esc + 150ms 防抖', () => {
   assert.match(hookSource, /addEventListener\('keydown', onKeyDown, true\)/);
@@ -170,7 +167,11 @@ test('全站数据表都具备表内查找（ConsoleTable 默认启用 + 核心�
       re: /<ConsoleTable<InfrastructureConnectionVO>[\s\S]{0,600}?findTextOf=\{findTextOf\}/ },
   ];
   for (const { name, file, re } of surfaces) {
-    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const src = file === 'pages/McpAccessPage.tsx'
+      ? mcpAccessImplementationSource()
+      : file === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+        : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
     assert.match(src, re, `${name}：数据表必须经 ConsoleTable 具备表内查找`);
   }
 });

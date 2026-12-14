@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -34,6 +35,7 @@ import {
   ipAllowlistPostureMeta,
 } from '../src/features/mcp/ipAllowlistPosture.ts';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 const read = (rel: string) => stripComments(
   readFileSync(new URL(rel, import.meta.url), 'utf8'),
@@ -341,7 +343,7 @@ test('DBX 导出 IP 白名单门禁（口径 1）：ipAllowed=false 仅禁用全
   const api = read('../src/api/infrastructure.ts');
   const dbxPolicy = read('../src/api/dbxExportPolicy.ts');
   const controls = read('../src/features/connections/ConnectionListControls.tsx');
-  const page = read('../src/pages/ConnectionsPage.tsx');
+  const page = connectionsImplementationSource();
 
   assert.match(api, /ipAllowed\?: boolean;/);
   assert.match(api, /resolveDbxErrorIpAllowed/);
@@ -445,7 +447,7 @@ test('配置中心：移除硬编码「全环境密钥脱敏」；qa/uat 未脱�
 
 test('MCP 接入总览：分层 IP 边界态势纯函数 + 紧凑单行布局 + 403 MCP_IP_DENIED 排障文案 + 零裸 IP 泄露', () => {
   const mcpApi = read('../src/api/mcp.ts');
-  const mcpPage = read('../src/pages/McpAccessPage.tsx');
+  const mcpPage = mcpAccessImplementationSource();
   const postureSrc = read('../src/features/mcp/ipAllowlistPosture.ts');
 
   assert.match(mcpApi, /ipAllowlist\?: McpIpAllowlistStatus;/);

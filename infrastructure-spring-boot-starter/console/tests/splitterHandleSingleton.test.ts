@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 分栏手柄单例契约（2026-11-27「同类数据同一组件」）。
@@ -65,7 +66,9 @@ test('剩余分栏宿主全部使用 SplitterHandle 且保留各自几何类', (
   ];
   let total = 0;
   for (const [file, classes] of hosts) {
-    const source = stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
+    const source = file === 'pages/McpAccessPage.tsx'
+      ? mcpAccessImplementationSource()
+      : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
     const uses = (source.match(/<SplitterHandle/g) ?? []).length;
     total += uses;
     assert.ok(uses > 0, `${file}：未使用 SplitterHandle`);

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 表头排序统一契约（2026-11-27「表头操作深度细节」）。
@@ -11,9 +13,10 @@ import test from 'node:test';
  * 连接「健康」列还有受控 sortOrder 映射缺陷（点后 URL 变、表头永不点亮）。
  * 本契约钉：单一指示器组件、单一循环语义、单一文案句法、受控回读经映射。
  */
-const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/McpAccessPage.tsx'
+  ? mcpAccessImplementationSource()
+  : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 test('排序指示器单源：所有可排序列经 ConsoleTable sortKind 统一注入（不许各页自写）', () => {
   // 2026-12-07 收编：所有表格只经唯一入口 ConsoleTable，列只需声明 sortKind，
@@ -72,7 +75,7 @@ test('受控 sort 回读必须经列 key↔服务端字段双向映射（health�
     /key: CONNECTION_SORT_COLUMN_KEY_BY_FIELD\[sort\.field\] \?\? sort\.field/,
     'connectionSortToConsoleSort 未经反向映射——点健康列(verifiedAt)后表头不亮',
   );
-  const page = read('pages/ConnectionsPage.tsx');
+  const page = connectionsImplementationSource();
   assert.match(page, /connectionSortToConsoleSort\(tableSort\)/, 'ConnectionsPage 未把受控排序经映射交给 ConsoleTable');
   assert.match(
     page,

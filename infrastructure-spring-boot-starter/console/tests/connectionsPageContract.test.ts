@@ -1,13 +1,11 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
 
-const source = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-));
+const source = stripComments(connectionsImplementationSource());
 // A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
 // Plan2-E1：导出预检抽屉已拆为 features/connections/ExportDrawer.tsx，
 // 其行为断言读组件源码（exportDrawerSource），接线断言读页面源码。
@@ -1793,7 +1791,7 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(savedViewsMenuSource, /还没有保存过视图/);
   assert.match(
     stripComments(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8')).length > 0
-      ? stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'))
+      ? stripComments(connectionsImplementationSource())
       : '',
     /optionsLoading: !listLoadedOnce && !listLoadFailed/,
   );
@@ -1954,27 +1952,16 @@ test('行底单一来源：默认/悬停/异常/勾选都写 --row-bg，格子�
   assert.doesNotMatch(styles, /\.infrastructure-connections-page[^{]*tr\.connection-row-unhealthy > td \{\s*background:/);
 });
 
-// ══ 页面行数预算（2026-11-13，结构债专项）═══════════════════════════════════
-// 4k 行页面每加一个功能都在「按行区间手术 → 白屏 → 回滚」的边缘试探；本预算的作用不是
-// 逼人拆到某个数字，而是**让「又胖回去了」这件事在 CI 里可见**：净增必须随任务评审上调，
-// 不许静默膨胀。下沉方向：hooks/useConnectionLiveStatus（在线态）、hooks/useConnectionSavedViews
-// （常用视图）、hooks/useConnectionLongJob（长任务启动编排）、features/connections/connectionColumnRenderers
-// （列渲染器 407 行）——每搬一段都要过「构建 → 真渲染 → 契约」三道闸。
-//
-// 2026-11-26 上调 3620 → 3640（+20）：统一排序语义（tableKit 的列 kind 与首点方向）
-// 属于本轮组件统一评审的一部分，未引入自由逻辑；
-// 2026-11-14 上调 3580 → 3620（+40），理由与本纪律要求的一致：
-//   修「整页白屏（React #185 无限 setState）」时，把四条**不稳定引用**改为 ref 读取并就地
-//   写清原因（antd `useMessage()` 的 messageApi、react-router 的 navigate 每帧换引用；
-//   `longJobGuards`/`longJobContext` 需要 useMemo 固定）。净增 26 行，全部是注释与
-//   useMemo 包装。这些注释不是装饰——**没有它们，下一个人会再次把 messageApi 放进依赖数组**，
-//   然后又是一次白屏。预算数字上调 40 给这类「防复发注释」留余量。
-test('页面行数预算：连接页不得静默膨胀（当前 3646，上限 3660）', () => {
-  const lines = source.replace(/\r\n/g, '\n').trimEnd().split('\n').length;
+// 连接页实现已拆到 useConnectionsPage 与独立视图模块。保留入口体积守卫，避免把编排塞回页面壳。
+test('页面入口预算：连接页不得静默膨胀', () => {
+  const lines = readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .trimEnd()
+    .split('\n')
+    .length;
   assert.ok(
-    lines <= 3660,
-    `ConnectionsPage ${lines} 行超过预算 3660——净增请先判断能否下沉到 hooks/features；`
-      + '确需新增请随任务评审上调这个数（与 CSS 预算同一纪律）',
+    lines <= 220,
+    `ConnectionsPage 入口 ${lines} 行超过 220 行——页面编排应留在 useConnectionsPage 与独立视图模块`,
   );
 });
 

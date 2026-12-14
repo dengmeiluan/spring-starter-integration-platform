@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -14,10 +15,7 @@ import test from 'node:test';
  * 逐条写死：谁、在什么时机、作废到哪个粒度。将来无论把作废动作搬到哪个 hook 里，
  * **这张表不许变**——变了就是行为变更，需要单独评审。
  */
-const page = readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-).replace(/\r\n/g, '\n');
+const page = connectionsImplementationSource().replace(/\r\n/g, '\n');
 
 const factory = readFileSync(
   new URL('../src/features/connections/connectionSecretActions.ts', import.meta.url),

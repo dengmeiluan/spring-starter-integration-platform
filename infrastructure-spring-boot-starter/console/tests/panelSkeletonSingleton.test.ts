@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 面板/抽屉「首载占位」单例契约（2026-11-27「同类数据同一组件」）。
@@ -29,7 +30,7 @@ const HOSTS = [
 
 test('三个宿主首载占位全部走 PanelSkeleton', () => {
   for (const file of HOSTS) {
-    const source = read(file);
+    const source = file === 'pages/ResourceLocatorPage.tsx' ? resourceLocatorImplementationSource() : read(file);
     assert.match(source, /import \{ PanelSkeleton \} from/, `${file}：未 import PanelSkeleton`);
     assert.match(source, /<PanelSkeleton\b/, `${file}：没有 PanelSkeleton 使用点`);
     assert.doesNotMatch(

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
 import { resourceLocatorColumnsSource, resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * R185 波10 W-F1（布局弹性八刀）守卫：扫描状态/diff 表列宽拖拽、来源目录死轨道
@@ -16,7 +17,7 @@ const read = (rel: string) => stripComments(readFileSync(
 
 const locator = `${resourceLocatorImplementationSource()}\n${resourceLocatorColumnsSource()}`;
 const sources = read('../src/pages/SourcesPage.tsx');
-const mcp = read('../src/pages/McpAccessPage.tsx');
+const mcp = mcpAccessImplementationSource();
 const locatorCss = read('../src/styles/resource-locator.css');
 const sourcesCss = read('../src/styles/sources.css');
 const mcpCss = read('../src/styles/mcp-tools.css');

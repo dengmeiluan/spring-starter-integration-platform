@@ -16,6 +16,7 @@ import { splitLiteralHits } from '../src/utils/highlightText.ts';
 import { summarize } from '../src/utils/table-core/summarize.ts';
 import { unzipSync, strFromU8 } from 'fflate';
 import { buildXlsx, cleanXmlText } from '../src/utils/table-core/xlsx.ts';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 import { clampPage, toOffset, pageFromParams, pageToParams } from '../src/hooks/useServerPagination.ts';
 import { Children, createElement, isValidElement } from 'react';
 import { mapMeasureRowKey } from '../src/utils/measureRowChildren.ts';
@@ -549,7 +550,9 @@ test('架构守卫：测量行重挂必须两表共用共享工具（267 去重�
   // 2026-12-07 终极单源收敛：两表均通过 ConsoleTable virtual prop 启用窗口化，
   // ConsoleTable → useTableWindow → useWindowedTbodyComponents → mapMeasureRowKey 仅一处实现。
   for (const page of ['../src/pages/ResourceLocatorPage.tsx', '../src/features/connections/ConnectionsTable.tsx']) {
-    const src = read(page);
+    const src = page.endsWith('ResourceLocatorPage.tsx')
+      ? resourceLocatorImplementationRawSource()
+      : read(page);
     assert.ok(
       src.includes('<ConsoleTable<') && /virtual=\{\{\s*estimatedRowHeight:\s*\d+\s*\}\}/.test(src),
       `${page} 未经统一 ConsoleTable virtual 接入窗口化——246 根治/267 去重架构被拆`,

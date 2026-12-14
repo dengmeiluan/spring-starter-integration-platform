@@ -197,7 +197,7 @@ test('resource page injects copySafeIdentifier into panels', () => {
   assert.ok(pageSource.includes('onCopy={copySafeIdentifier}'));
   // 2026-12-02：回执统一出口再收敛——copySafeIdentifier 直接委托 copyWithToast
   // （空值守卫 + 内容摘要 + unverified 自救），页面只 import 单源一个名字。
-  assert.ok(pageSource.includes("import { copyWithToast } from '../utils/manualCopy'"));
+  assert.ok(pageSource.includes("import { copyWithToast } from '../../utils/manualCopy'"));
 });
 
 test('copyable hover affordance exists in panel css', () => {

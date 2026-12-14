@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -31,7 +32,7 @@ const read = (url: string) => stripComments(
   readFileSync(new URL(url, import.meta.url), 'utf8'),
 ).replace(/\r\n/g, '\n');
 
-const page = read('../src/pages/ConnectionsPage.tsx');
+const page = connectionsImplementationSource();
 const exportDrawer = read('../src/features/connections/ExportDrawer.tsx');
 const connectionsTable = read('../src/features/connections/ConnectionsTable.tsx');
 const tableRegion = read('../src/features/connections/ConnectionTableRegion.tsx');

@@ -33,7 +33,7 @@ function listSources(): string[] {
  */
 const WHITELIST: Record<string, string> = {
   'features/connections/connectionExportWorkflow.ts': 'saveInfrastructureExport 的 DI 契约（create/click/revoke 三回调可测，测试直接注入）',
-  'pages/ConnectionsPage.tsx': '注入上述 DI 回调（页面侧的一次性适配）',
+  'features/connections/useConnectionsPage.tsx': '注入上述 DI 回调（连接中心 hook 的一次性适配）',
 };
 
 test('文件落盘单源：createObjectURL / 手搓 anchor 只许在 tableExport.saveBlob', () => {

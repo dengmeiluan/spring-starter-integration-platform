@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -19,10 +20,7 @@ const hook = readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n');
 
-const page = readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-).replace(/\r\n/g, '\n');
+const page = connectionsImplementationSource().replace(/\r\n/g, '\n');
 
 test('页面不得再出现底层方法名（意图必须在调用点可见）', () => {
   for (const raw of ['refreshList', 'changeFilter', 'closeDrawer', 'selectConnection']) {

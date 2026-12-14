@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 import test from 'node:test';
 
 /**
@@ -13,9 +16,14 @@ import test from 'node:test';
  * 2026-11-27 补齐：连接中心 / 资源中心 / 服务配置三页也挂同一门禁（此前无 token
  * 时直接进页面、显示接口错误态）。六页现在同形：无会话 → 同一 Result 块。
  */
-const read = (file: string) => stripComments(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'),
-).replace(/\r\n/g, '\n');
+const read = (file: string) => (file === 'pages/ConnectionsPage.tsx'
+  ? connectionsImplementationSource()
+  : file === 'pages/McpAccessPage.tsx'
+    ? mcpAccessImplementationSource()
+    : file === 'pages/ResourceLocatorPage.tsx'
+      ? resourceLocatorImplementationSource()
+      : stripComments(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')))
+  .replace(/\r\n/g, '\n');
 
 const HOSTS = [
   'pages/SourcesPage.tsx',

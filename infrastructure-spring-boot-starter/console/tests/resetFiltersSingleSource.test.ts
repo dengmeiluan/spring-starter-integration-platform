@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 「清除全部筛选」动作单源守卫（2026-12-03）。
@@ -72,7 +73,7 @@ test('Sources 筛选态工具栏常驻清除入口（恢复路径不能只在空
 });
 
 test('MCP 密钥台账：工具栏常驻清除 + 空态区分无数据与筛选归零', () => {
-  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
+  const src = mcpAccessImplementationSource();
   const row = /ariaLabel="按名称、前缀或归属搜索密钥"[\s\S]{0,2000}?<\/div>/.exec(src)?.[0] ?? '';
   assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '筛选行缺常驻清除入口');
   assert.match(row, /keyStatusFilter !== 'all'/, '筛选行清除入口条件漏了状态筛选');
@@ -83,7 +84,7 @@ test('MCP 密钥台账：工具栏常驻清除 + 空态区分无数据与筛选�
 });
 
 test('MCP 工具目录：读写筛选参与空态并且可一次清除', () => {
-  const src = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
+  const src = mcpAccessImplementationSource();
   const row = /ariaLabel="按工具名或动作名过滤工具"[\s\S]{0,1600}?<\/div>/.exec(src)?.[0] ?? '';
   assert.match(row, /<ResetFiltersButton[\s\S]{0,200}?variant="quiet"/, '工具筛选行缺常驻清除入口');
   assert.match(row, /setToolFilter\('all'\)/, '清除入口漏清读写筛选');

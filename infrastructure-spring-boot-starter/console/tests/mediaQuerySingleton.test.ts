@@ -9,6 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (url: URL) => stripComments(readFileSync(url, 'utf8'));
@@ -35,14 +37,18 @@ test('三页断点判据都走共享钩子，不再内联手写', () => {
     ['pages/SourcesPage.tsx', /const wideLayout = useMediaQuery\('\(min-width: 1181px\)'\);/],
   ];
   for (const [rel, pattern] of hosts) {
-    const src = read(new URL(`../src/${rel}`, import.meta.url));
+    const src = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource()
+      : rel === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+        : read(new URL(`../src/${rel}`, import.meta.url));
     assert.match(src, pattern, `${rel} 断点判据未走 useMediaQuery`);
     assert.doesNotMatch(src, /matchMedia\(/, `${rel} 仍在手写 matchMedia 订阅`);
   }
 });
 
 test('资源目录 compact 判据随断点变化重算（mem 依赖含它）', () => {
-  const src = read(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url));
+  const src = resourceLocatorImplementationSource();
   assert.match(src, /compact: compactViewport,/, '列装配仍读一次性 matches');
   assert.match(src, /\[compactViewport, copySafeIdentifier/, 'useMemo 依赖缺 compactViewport（跨断点列集不刷新）');
 });

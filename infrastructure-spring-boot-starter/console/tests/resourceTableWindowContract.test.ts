@@ -1,7 +1,9 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 资源表首窗不得为 0（2026-11-24 实测缺陷的行为锁）。
@@ -17,7 +19,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * records.length 为触发条件）——删掉它同样会让窗口失去收敛能力。
  */
 const page = stripComments(
-  readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8'),
+  resourceLocatorImplementationSource(),
 );
 const windowHook = stripComments(
   readFileSync(new URL('../src/components/table/useTableWindow.ts', import.meta.url), 'utf8'),
@@ -76,8 +78,7 @@ test('列宽手柄样式单源收敛（console-table.css）且两主表走 Conso
   assert.match(consoleTable, /beginTableColumnResize\(/, '统一引擎未接右侧让位拖拽');
   const connectionsTable = readFileSync(
     new URL('../src/features/connections/ConnectionsTable.tsx', import.meta.url), 'utf8');
-  const connectionsPage = readFileSync(
-    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8');
+  const connectionsPage = connectionsImplementationSource();
   for (const [name, src] of [['连接表', connectionsTable], ['资源表', page]]) {
     assert.match(src, /<ConsoleTable</, `${name} 未走统一 ConsoleTable`);
     assert.match(src, /onWidthsChange=/, `${name} 未把列宽提交回偏好`);

@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -24,10 +25,7 @@ import test from 'node:test';
  * 2. 失败/抛错的导出**也清一次**（不能泄漏）；
  * 3. 清理必须发生在**下载动作之后**（文件落地 → 立刻清内存）。
  */
-const page = readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-).replace(/\r\n/g, '\n');
+const page = connectionsImplementationSource().replace(/\r\n/g, '\n');
 
 test('导出流程里作废只出现一处（重复作废是白做工，也会掩盖漏清）', () => {
   const exportBlock = /const executeExport = useCallback\(async[\s\S]*?\n  \}, \[/.exec(page);

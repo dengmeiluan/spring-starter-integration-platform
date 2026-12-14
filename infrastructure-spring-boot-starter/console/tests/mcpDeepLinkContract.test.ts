@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 接入页 URL 深链**接收端**的机器守卫（2026-11-20，板块打通的 MCP 半）。
@@ -31,7 +32,7 @@ import { stripComments } from './helpers/sourceText.ts';
  */
 
 const page = stripComments(
-  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+  mcpAccessImplementationSource().replace(/\r\n/g, '\n'),
 );
 
 test('深链三参数都在挂载 effect 里被读取', () => {

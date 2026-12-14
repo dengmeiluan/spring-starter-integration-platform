@@ -18,6 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, '../src');
@@ -29,7 +30,7 @@ const DIRECT_CALL_WHITELIST: Record<string, string> = {
   'utils/manualCopy.ts': '底层定义与高层单源自身的实现',
   'components/ManualCopyDrawer.tsx': '抽屉内「重试」按钮：成功即关抽屉，不走 toast',
   'pages/ConfigCenterPage.tsx': '右键菜单用 ctxStatus 就地反馈（不弹 toast）',
-  'pages/ConnectionsPage.tsx': '批量复制计数文案（已复制 N 条/排除 M 条）+ secretActions 布尔回执',
+  'features/connections/useConnectionsPage.tsx': '连接中心 hook 的一次性适配仍需保留批量复制计数回执',
 };
 
 function listSources(): string[] {
@@ -59,7 +60,7 @@ test('口令纪律：两个已知的密钥/口令复制点必须 preview:false�
     /copyWithToast\(secret\.value, '密码', \{ preview: false \}\)/,
     '平台链接「复制密码」必须 preview:false（toast 不许出现密文前 40 字符）',
   );
-  const mcp = stripComments(fs.readFileSync(path.join(SRC, 'pages/McpAccessPage.tsx'), 'utf8'));
+  const mcp = mcpAccessImplementationSource();
   assert.match(
     mcp,
     /copyWithToast\(secret, `「\$\{key\.name\}」的完整 key`, \{ preview: false \}\)/,

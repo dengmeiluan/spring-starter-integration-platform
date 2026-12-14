@@ -8,6 +8,7 @@ import {
   resourceSavedViewItems,
 } from '../src/features/resource-locator/savedViewsResourceView.ts';
 import { parseLocatorQuery } from '../src/features/resource-locator/resourceLocatorView.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 资源定位页常用视图（SavedView 扩 resource-locator）：
@@ -118,10 +119,10 @@ test('hook：通用 useSavedViews 四段编排（列表/应用/保存/删除）+
 });
 
 test('页面：hook 接线 + 应用视图同步 matchMode 派生态并保留页长 + 删除确认', () => {
-  const pageSource = readSource('../src/pages/ResourceLocatorPage.tsx');
+  const pageSource = resourceLocatorImplementationSource();
   const menuSource = readSource('../src/components/SavedViewsMenu.tsx');
   // 页面只通过统一 useSavedViews hook + SavedViewsMenu 取得这组能力（不得直接调 listSavedViews）
-  assert.match(pageSource, /from '\.\.\/hooks\/useSavedViews'/);
+  assert.match(pageSource, /from '(?:\.\.\/)+hooks\/useSavedViews'/);
   assert.match(pageSource, /useSavedViews\(\{\s*scope: 'resource-locator',[\s\S]{0,200}?save: saveResourceSavedView,\s*parseFragment: queryFromResourceSavedView,\s*replaceQuery: applySavedViewQuery/);
   assert.match(pageSource, /<SavedViewsMenu\s+views=\{savedViewsState\}/);
   assert.doesNotMatch(pageSource, /listSavedViews\('resource-locator'\)/,

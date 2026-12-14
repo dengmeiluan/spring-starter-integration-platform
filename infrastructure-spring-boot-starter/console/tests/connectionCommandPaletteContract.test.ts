@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -55,10 +56,7 @@ test('空态命令面完整：四种导出 + 自动刷新开关（不再挂退�
 test('「最近使用」记录失败不阻塞跳转', () => {
   assert.match(source, /onRecordRecentObject\(item\.objectType, item\.objectKey\)/);
   // 页面侧接的是 catch 兜底（记不上也要去）
-  const page = stripComments(readFileSync(
-    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-    'utf8',
-  )).replace(/\r\n/g, '\n');
+  const page = stripComments(connectionsImplementationSource()).replace(/\r\n/g, '\n');
   assert.match(page, /void recordRecentObject\(objectType, objectKey\)\.catch\(\(\) => undefined\)/);
 });
 

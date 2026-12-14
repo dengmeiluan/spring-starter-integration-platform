@@ -43,8 +43,8 @@ const SRC = path.resolve(here, '../src');
 const PERSISTED_ISO_WHITELIST: Record<string, number> = {
   'features/connections/connectionTablePrefs.ts': 1,   // 列偏好 savedAt
   'features/connections/DetailDrawer.tsx': 1,         // 连接详情复制记录的 ISO 时间
+  'pages/mcp/McpOverviewTab.tsx': 1,                  // MCP 连通性检查 checkedAt
   'features/resource-locator/scanTimelineView.ts': 1, // 扫描快照 capturedAt
-  'pages/McpAccessPage.tsx': 1,                       // 连通性检查 checkedAt
 };
 
 function listSources(): string[] {

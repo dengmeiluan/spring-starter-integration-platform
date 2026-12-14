@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * 只读代码块统一契约（2026-11-26「同类数据同一组件」）：
@@ -18,7 +19,7 @@ test('共享 CodeBlock：容器类与分词器唯一', () => {
 });
 
 test('MCP 与来源页：只读代码块都走 CodeBlock，不再自造 pre 容器', () => {
-  const mcp = read('pages/McpAccessPage.tsx');
+  const mcp = mcpAccessImplementationSource();
   assert.ok(mcp.includes('<CodeBlock'), 'MCP 页未使用共享 CodeBlock');
   assert.ok(!mcp.includes('className="mcp-code-block"'), 'MCP 页仍有私有代码块容器');
   const sources = read('pages/SourcesPage.tsx');

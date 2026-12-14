@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -705,7 +706,7 @@ test('二百七十二批：更多筛选弹层摘要条守卫（265 深化定稿�
   assert.ok(css.includes('.infra-more-filters-foot {'), '弹层摘要条规则缺失——265 深化（跨双栏实时预览+一键清空）被拆');
   assert.ok(css.includes('.infra-more-filters-foot-summary'), '摘要文本规则缺失');
   assert.ok(css.includes('.infra-more-filters-clear'), '清空钮规则缺失');
-  const page = readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const page = resourceLocatorImplementationSource().replace(/\r\n/g, '\n');
   assert.ok(page.includes('infra-more-filters-foot'), '页面未挂载弹层摘要条');
   assert.ok(page.includes('clearMoreFilters'), '一键清空动作缺失');
   assert.ok(page.includes('已选 {moreFilterCount} 类'), '摘要文案口径变更未同步守卫');

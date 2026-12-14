@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 接入控制台（五工作台）的机器守卫。
@@ -35,7 +36,7 @@ const RE_EOL = new RegExp(String.fromCharCode(13) + '?' + String.fromCharCode(10
 const CH_LF = String.fromCharCode(10);
 const readKit = () => stripComments(readFileSync(new URL('../src/components/console/tableKit.tsx', import.meta.url), 'utf8')).replace(RE_EOL, CH_LF);
 const page = stripComments(
-  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+  mcpAccessImplementationSource().replace(/\r\n/g, '\n'),
 );
 const api = readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const app = readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -510,7 +511,7 @@ test('「运行体检」必须做判定，不能只把两个响应打印出来�
   // 实测缺陷：原来它只是 JSON.stringify(overview + keys) 然后无条件提示「体检通过」——
   // 零可用 key（所有请求 401）也照样「通过」。体检不体检，比没有体检更危险。
   // 2026-11-18：导入行新增 usableKeyCount（JSON 快照复用同一份判定），断言放宽到「从 mcpDoctor 导入」
-  assert.match(page, /import \{[^}]*runMcpDoctor[^}]*\} from '\.\/mcpDoctor'/, '页面没有接判定模块');
+  assert.match(page, /import \{[^}]*runMcpDoctor[^}]*\} from '(?:\.\/|\.\.\/)mcpDoctor'/, '页面没有接判定模块');
   assert.match(page, /const report = runMcpDoctor\(input\)/, '体检没有调用判定函数');
   assert.match(page, /report\.verdict === 'fail'/, '体检没有按结论分流提示');
   // 结果必须显示出来（逐条「结论 + 建议」），不能只弹一条 toast
@@ -1627,7 +1628,7 @@ test('04 读数带可收起：只藏数字格与用量图，操作按钮保留�
   assert.match(page, /consolePrefsStorage\.getItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'\)/);
   assert.match(page, /consolePrefsStorage\.setItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'/);
   assert.match(page, /<ReadoutBand[\s\S]{0,80}?ariaLabel="密钥台账读数"[\s\S]{0,60}?items=\{overviewCollapsed \? undefined : \[/, '收起时没有藏数字格');
-  assert.match(page, /overviewCollapsed \? null : usageBars/, '收起时没有藏用量图（读数带的一半）');
+  assert.match(page, /overviewCollapsed \? null : \(/, '收起时没有隐藏用量图（读数带的一半）');
   // 2026-11-19：aria-pressed 改 aria-expanded——它是展开/收起语义不是按压选中，且取值
   // 须取反（collapsed=true 时 expanded=false），与 ConfigCenter/ResourceLocator 同类开关对齐。
   assert.match(page, /aria-expanded=\{!overviewCollapsed\}/, '收起开关没有展开态语义');
@@ -1823,7 +1824,7 @@ test('R33: 反馈单源——页面不再 useApp/messageApi，antd 也不引入 
   assert.doesNotMatch(page, /\bmessageApi\b/, '仍残留 messageApi 调用——旧通道没有拆干净');
   assert.doesNotMatch(page, /\bmessageHolder\b/, '仍渲染 messageHolder——死渲染会随迁移腐烂');
   assert.doesNotMatch(page, /import \{[^}]*\bmessage\b[^}]*\} from 'antd'/, 'antd 导入里还留着 message（回流即静默坑）');
-  assert.match(page, /import \{ notify \} from '\.\.\/components\/notice';/, '没有接入 notify 单源入口');
+  assert.match(page, /import \{ notify \} from '(?:\.\.\/)+components\/notice';/, '没有接入 notify 单源入口');
 });
 
 test('R33: notify 接线在场——文案不变，tone 按语义分流', () => {
@@ -1862,7 +1863,7 @@ test('R33: 「复制 key 失败」toast 附「轮换」动作——提示即出�
  */
 
 test('R40: liveCall 行有「粘贴 probe 结果」入口——只吃结果，不吃密钥（2026-11-19）', () => {
-  assert.match(page, /import \{[^}]*parseProbeOutput[^}]*\} from '\.\/mcpDoctor'/, '页面没有接 probe 输出解析器（回填通道断在解析层）');
+  assert.match(page, /import \{[^}]*parseProbeOutput[^}]*\} from '(?:\.\/|\.\.\/)mcpDoctor'/, '页面没有接 probe 输出解析器（回填通道断在解析层）');
   // 入口必须在 liveCall 行上：贴到别处等于让读者自己找哪项能回填
   assert.match(page, /check\.key === 'liveCall' \? \([\s\S]{0,900}?粘贴 probe 结果/, '粘贴入口不在 liveCall 行上');
   // 粘贴框要有可访问名（读屏念得出它收的是什么），placeholder 只描述输出形态

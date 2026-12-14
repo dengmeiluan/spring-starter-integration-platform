@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 顶部工作台栏 + 统一安全审计「人维度」与 9 列防截字重构契约守卫（2026-12-08）。
@@ -20,7 +21,7 @@ const read = (rel: string) => stripComments(
 
 const apiSrc = read('../src/api/securityAudit.ts');
 const panelSrc = read('../src/features/audit/UnifiedSecurityAuditPanel.tsx');
-const mcpPageSrc = read('../src/pages/McpAccessPage.tsx');
+const mcpPageSrc = mcpAccessImplementationSource();
 const mcpCss = read('../src/styles/mcp-tools.css');
 const controlPlaneCss = read('../src/styles/control-plane.css');
 

@@ -44,8 +44,9 @@ test('宿主不许自拼排序：sortDirections/sortOrder 只许在引擎里出�
   const whitelist = new Set([
     'components/console/tableKit.tsx',
     'features/connections/connectionColumns.tsx',
-    'pages/ConnectionsPage.tsx',
+    'features/connections/useConnectionsPage.tsx',
     'pages/ResourceLocatorPage.tsx',
+    'features/resource-locator/useResourceLocatorPage.tsx',
   ]);
   const offenders: string[] = [];
   const walk = (dir: string): string[] => {

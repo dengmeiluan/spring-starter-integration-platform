@@ -17,6 +17,7 @@ import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searc
 import { stripComments } from './helpers/sourceText.ts';
 import { useAuthStore } from '../src/store/auth.ts';
 import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 // ── 原 commandPaletteView.test.ts ────────────────────────────
 {
@@ -273,10 +274,9 @@ test('suppresses the global error toast when the page owns error presentation', 
 // ── 原 infraTerms.test.ts ────────────────────────────
 {
 const here = path.dirname(fileURLToPath(import.meta.url));
-const readSource = (name: string) => fs.readFileSync(
-  path.resolve(here, `../src/pages/${name}`),
-  'utf8',
-);
+const readSource = (name: string) => name === 'ConnectionsPage.tsx'
+  ? connectionsImplementationSource()
+  : fs.readFileSync(path.resolve(here, `../src/pages/${name}`), 'utf8');
 // Plan2-E1 壳瘦身：连接域组件迁入 features/connections/，字阶断言一并覆盖
 const readFeature = (name: string) => fs.readFileSync(
   path.resolve(here, `../src/features/connections/${name}`),
@@ -310,7 +310,7 @@ test('worded actions reference the shared terms constants', () => {
   const locator = resourceLocatorImplementationSource();
   assert.match(locator, /INFRA_TERMS\.refreshSources/);
   assert.match(locator, /INFRA_TERMS\.verifyReadonly/);
-  const connections = readSource('ConnectionsPage.tsx') + readFeature('DetailDrawer.tsx');
+  const connections = connectionsImplementationSource() + readFeature('DetailDrawer.tsx');
   assert.match(connections, /INFRA_TERMS\.verifyReadonly/);
 });
 }
@@ -320,7 +320,7 @@ test('worded actions reference the shared terms constants', () => {
 const authStore = stripComments(readFileSync(new URL('../src/store/auth.ts', import.meta.url), 'utf8'));
 const request = stripComments(readFileSync(new URL('../src/api/request.ts', import.meta.url), 'utf8'));
 const socket = stripComments(readFileSync(new URL('../src/socket/infraSocket.ts', import.meta.url), 'utf8'));
-const connectionsPage = stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'));
+const connectionsPage = stripComments(connectionsImplementationSource());
 // 2026-11-13：连接页的横幅条（含 SessionExpiredNotice）下沉到 ConnectionPageChrome。
 // 「两页都挂载失效位」的契约不变，只是连接页那一份现在住在这个模块里——按归属读取。
 const connectionsChrome = stripComments(readFileSync(
@@ -422,7 +422,9 @@ test('六页都必须有失败态的显式呈现', () => {
   for (const [label, rel] of PAGES) {
     const file = join(SRC, rel);
     assert.ok(existsSync(file), `页面文件不存在：${rel}`);
-    const src = stripComments(readFileSync(file, 'utf8'));
+    const src = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource()
+      : stripComments(readFileSync(file, 'utf8'));
     // 至少要有一种失败态呈现：Result / Alert / Failed 状态 / 失败文案
     const hasFailureUi = /<Result|<Alert|ant-alert|Failed|failed|加载失败|请求失败|读取失败|未加载/.test(src);
     if (!hasFailureUi) missing.push(`${label}（${rel}）`);
@@ -437,7 +439,9 @@ test('六页都必须有失败态的显式呈现', () => {
 test('失败态必须给出「怎么办」', () => {
   const missing = [];
   for (const [label, rel] of PAGES) {
-    const src = stripComments(readFileSync(join(SRC, rel), 'utf8'));
+    const src = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource()
+      : stripComments(readFileSync(join(SRC, rel), 'utf8'));
     const hasAction = /重试|重新加载|再试|重新读取|重新进入/.test(src);
     if (!hasAction) missing.push(label);
   }
@@ -462,7 +466,14 @@ test('必须区分「会话失效」与「网络失败」（处置完全不同�
   //      「用不用某个组件」是实现选择，「有没有说清怎么办」才是契约。
   const missing = [];
   for (const [label, rel] of PAGES) {
-    const src = stripComments(readFileSync(join(SRC, rel), 'utf8'));
+    const src = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource() + stripComments(readFileSync(
+        new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
+        'utf8',
+      ))
+      : rel === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+        : stripComments(readFileSync(join(SRC, rel), 'utf8'));
     // 两种合法实现：共享组件（会话横幅 / 权限状态结果），或内联文案里明确指向「回门户 / 重新进入」
     const usesSharedComponent = /<SessionExpiredNotice[^>]*\/?>|<PermissionStateResult[^>]*\/?>/.test(src);
     const hasInlineGuidance = /会话已失效[\s\S]{0,40}(回|重新进入)|回到门户|从门户/.test(src);

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { resourceLocatorColumnsSource } from './helpers/resourceLocatorSource.ts';
+import { resourceLocatorColumnsSource, resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 import assert from 'node:assert/strict';
 
 import { firstSortDirection, nextSortDirection } from '../src/components/console/tableSort.ts';
@@ -73,8 +75,16 @@ test('列表页必须使用共享分页条/排序语义（走 ConsoleTable 单�
     ['pages/ConnectionsPage.tsx', ['firstSortDirection', 'sortKind:']],
   ];
   for (const [file, needles] of files) {
-    const pageSource = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
-    const source = file === 'pages/ResourceLocatorPage.tsx' ? pageSource + resourceLocatorColumnsSource() : pageSource;
+    const pageSource = file === 'pages/McpAccessPage.tsx'
+      ? mcpAccessImplementationSource()
+      : file === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+      : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const source = file === 'pages/ResourceLocatorPage.tsx'
+      ? pageSource + resourceLocatorColumnsSource()
+      : file === 'pages/ConnectionsPage.tsx'
+        ? connectionsImplementationSource()
+        : pageSource;
     for (const needle of needles) {
       assert.ok(source.includes(needle), `${file} 未使用共享原语：${needle}`);
     }

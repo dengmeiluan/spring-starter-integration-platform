@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -117,7 +118,7 @@ test('ScanTimeline：手动刷新快照逐源结果走 StatusDot 圆点族，失
 });
 
 test('ConnectionsPage：已检测字段名收编 infra-code-chip，裸 antd Tag 退役', () => {
-  const source = readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const source = connectionsImplementationSource().replace(/\r\n/g, '\n');
   assert.match(
     source,
     /observedFieldNames\.map\(\(field\) => \(\s*<span key=\{field\} className="infra-code-chip">\{field\}<\/span>/,

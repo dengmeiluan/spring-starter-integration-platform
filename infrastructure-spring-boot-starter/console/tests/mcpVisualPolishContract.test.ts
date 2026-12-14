@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 接入页「机器串与读数可读性」批次的机器守卫（2026-11-20）。
@@ -23,13 +24,13 @@ import { stripComments } from './helpers/sourceText.ts';
  */
 
 const page = stripComments(
-  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+  mcpAccessImplementationSource().replace(/\r\n/g, '\n'),
 );
 const api = readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('JSON 着色：分词用 config-center 的 jsonLineTokens，着色复用 infra-ddl-token-* 既有类', () => {
-  assert.match(page, /import \{ jsonLineTokens \} from '\.\.\/features\/config-center\/configLineTokenize';/, '没有引入 jsonLineTokens 纯函数');
+  assert.match(page, /import \{ jsonLineTokens \} from '[^']*features\/config-center\/configLineTokenize';/, '没有引入 jsonLineTokens 纯函数');
   assert.match(page, /className=\{`infra-ddl-token-\$\{token\.kind\}`\}/, 'token 没有映射到 infra-ddl-token-* 既有类');
   // plain 态不上类（infra-ddl-token-plain 不存在，配了就是死样式）
   assert.match(page, /token\.kind === 'plain'[\s\S]{0,80}?<React\.Fragment/, 'plain token 应走无类 Fragment');

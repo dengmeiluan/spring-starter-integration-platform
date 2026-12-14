@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 资源详情深链（2026-11-24，用户令「实例链接给我发下」）：
@@ -10,8 +11,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * 页面必须认这个参数并直接打开详情抽屉；键形白名单只挡 URL 噪音
  * （路径分隔/尖括号），真实键与 mock 键都放行，非法时忽略。
  */
-const page = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8'));
+const page = stripComments(resourceLocatorImplementationSource());
 
 test('页面读取 ?resourceKey= 并做 URL 噪音白名单', () => {
   assert.match(page,

@@ -59,10 +59,6 @@ const hook = stripComments(
 const modal = stripComments(
   readFileSync(new URL('../src/pages/PlatformLinkEditModal.tsx', import.meta.url), 'utf8'),
 );
-const page = stripComments(
-  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8'),
-);
-
 test('hook：命中分支 preventDefault + onSubmit，未命中不吞；确认层默认探测 antd 确认弹层', () => {
   assert.match(hook, /event\.preventDefault\(\)/, '命中分支必须 preventDefault（挡原生隐式提交）');
   assert.match(hook, /onSubmit\(\)/, '命中分支必须调 onSubmit');
@@ -87,14 +83,19 @@ test('PlatformLinkEditModal：表单根容器接 Enter，can 复用在途/会话
 });
 
 test('McpAccessPage：签发/编辑表单接 Enter，can 复用 draftMissing 闸与既有 submitDraft', () => {
-  assert.match(page, /useModalEnter\(\{/, '表单未接 useModalEnter');
-  assert.match(page, /onKeyDown=\{keyFormKeyDown\}/, '表单根容器未挂 Enter 处理器');
-  // 切片锚定到「调用处 → keyForm 定义」之间，防 import 行兜底匹配。
-  // 锚点必须写全 `const keyForm = `：本页还有 keyFormKeyDown，短锚会切到调用行自身。
-  const wire = page.slice(page.indexOf('useModalEnter({'), page.indexOf('const keyForm = '));
-  assert.ok(wire.includes('useModalEnter({'), '接线切片为空：useModalEnter 调用应在 keyForm 之前');
+  const workbench = stripComments(readFileSync(
+    new URL('../src/pages/mcp/useMcpWorkbench.tsx', import.meta.url), 'utf8',
+  ));
+  const form = stripComments(readFileSync(
+    new URL('../src/pages/mcp/McpKeyForm.tsx', import.meta.url), 'utf8',
+  ));
+  assert.match(workbench, /useModalEnter\(\{/, '表单未接 useModalEnter');
+  assert.match(form, /onKeyDown=\{keyFormKeyDown\}/, '表单根容器未挂 Enter 处理器');
+  const wire = workbench.slice(workbench.indexOf('useModalEnter({'));
+  assert.ok(wire.includes('useModalEnter({'), 'hook 接线切片为空');
   assert.match(wire, /active: formOpen/, 'active 必须绑定表单开关 formOpen');
   assert.match(wire, /draftMissing\.length === 0 && !submitting/,
     'can 必须与提交按钮同一道闸（draftMissing + 在途锁）');
   assert.match(wire, /void submitDraft\(\)/, 'onSubmit 必须复用既有提交函数 submitDraft');
+  assert.match(form, /disabled=\{draftMissing\.length > 0\}/, '提交按钮必须与 can 共享 draftMissing 闸');
 });

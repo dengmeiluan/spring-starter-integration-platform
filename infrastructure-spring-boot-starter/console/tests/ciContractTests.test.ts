@@ -776,7 +776,8 @@ function assembledProps(file) {
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONSOLE_ROOT = resolve(HERE, '..');
-const PAGE = join(CONSOLE_ROOT, 'src/pages/ConnectionsPage.tsx');
+const PAGE = join(CONSOLE_ROOT, 'src/features/connections/ConnectionsToolbar.tsx');
+const BATCH_PAGE = join(CONSOLE_ROOT, 'src/features/connections/ConnectionsBatchActions.tsx');
 /** 连带读取调用点所在的下沉模块：组件可能在页面里，也可能在页面挂载的区域壳里。 */
 const REGION = join(CONSOLE_ROOT, 'src/features/connections/ConnectionTableRegion.tsx');
 
@@ -869,7 +870,7 @@ for (const { component, contractFile, interfaceName, files } of CASES) {
 // 守卫跟着搬，**上限不减**：迁移中掉参数必须照样红。
 const SNELL_CASES = [
   { component: 'ConnectionsTable', file: REGION, minimum: 24 },
-  { component: 'ConnectionBatchBar', file: PAGE, minimum: 37 },
+  { component: 'ConnectionBatchBar', file: BATCH_PAGE, minimum: 37 },
 ];
 
 for (const { component, file, minimum } of SNELL_CASES) {

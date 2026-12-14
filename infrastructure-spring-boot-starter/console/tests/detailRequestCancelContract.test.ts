@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,7 +66,7 @@ test('资源「配置原文」定义区：topic-config / index-mapping / consume
     assert.match(slice, /signal:\s*options\?\.signal\s*\?\?\s*currentNavigationSignal\(\)/,
       `${fn} 缺 signal（读中间件的定义端点，关抽屉后仍在跑）`);
   }
-  const page = stripComments(read('src', 'pages', 'ResourceLocatorPage.tsx'));
+  const page = resourceLocatorImplementationSource();
   assert.match(page, /definitionAbortRef\.current\?\.abort\(\)/,
     'loadDefinition/关闭路径缺 abort');
   const close = page.slice(page.indexOf('const closeDetail = useCallback'), page.indexOf('const closeDetail = useCallback') + 700);
@@ -90,7 +91,7 @@ test('配置「监听者」面板：读 Nacos 的请求也要可中止', () => {
 });
 
 test('ResourceLocatorPage：换资源与关抽屉都要 abort table-metadata', () => {
-  const page = stripComments(read('src', 'pages', 'ResourceLocatorPage.tsx'));
+  const page = resourceLocatorImplementationSource();
   assert.match(page, /tableMetadataAbortRef\.current\?\.abort\(\)/,
     '缺 tableMetadataAbortRef abort');
   const close = page.slice(page.indexOf('const closeDetail = useCallback'), page.indexOf('const closeDetail = useCallback') + 600);

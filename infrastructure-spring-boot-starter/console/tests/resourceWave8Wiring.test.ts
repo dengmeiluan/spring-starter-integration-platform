@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 // 2026-11-21 波8 B3 接线契约（node:test 无浏览器环境，按本仓惯例锁源码文本，
 // configCenterDrawerContract 判例——一律 stripComments）。
 //
@@ -29,7 +30,7 @@ const read = (rel: string) => stripComments(
 );
 const locatorPage = resourceLocatorImplementationSource();
 const columnsTsx = read('../src/features/resource-locator/resourceColumns.tsx');
-const connectionsPage = read('../src/pages/ConnectionsPage.tsx');
+const connectionsPage = connectionsImplementationSource();
 const apiSource = read('../src/api/infrastructure.ts');
 const locatorCss = read('../src/styles/resource-locator.css');
 

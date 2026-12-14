@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -32,10 +33,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * 此前该函数无 RESOURCE 分支，点开是 no-op。修复=复用 buildConnectionToResourceUrl
  * 按资源名（title→q）跳资源页；连接页没有资源详情抽屉，页面跳转是如实降级。
  */
-const page = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-)).replace(/\r\n/g, '\n');
+const page = stripComments(connectionsImplementationSource()).replace(/\r\n/g, '\n');
 const card = stripComments(readFileSync(
   new URL('../src/features/platform-links/PlatformLinkCard.tsx', import.meta.url),
   'utf8',

@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -98,7 +99,7 @@ test('DBX 口径 1 UI 接线：ConnectionListControls 在 dbxExportIpAllowed=fal
 });
 
 test('DBX 口径 1 UI 接线：ConnectionsPage 仅按 isDbxScopeBlockedByIp 拦截 scope=all，不拦截 non-production', () => {
-  const page = read('../src/pages/ConnectionsPage.tsx');
+  const page = connectionsImplementationSource();
   const fnStart = page.indexOf('const exportDbxConfig = useCallback(');
   assert.ok(fnStart > 0);
   const fnSlice = page.slice(fnStart, fnStart + 2200);

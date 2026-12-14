@@ -4,6 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /*
  * 页面快捷键单源守卫（2026-12-03 收编）。
@@ -88,13 +90,17 @@ test('消费方统一使用 usePageHotkeys 接线（配置中心经 QuickCommand
     'pages/ResourceLocatorPage.tsx',
   ];
   for (const rel of consumers) {
-    const code = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
+    const code = rel === 'pages/ConnectionsPage.tsx'
+      ? connectionsImplementationSource()
+      : rel === 'pages/ResourceLocatorPage.tsx'
+        ? resourceLocatorImplementationSource()
+        : stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
     assert.match(
       code,
       /usePageHotkeys\(/,
       `${rel} 没有走 usePageHotkeys——快捷键接线回潮成手写 window keydown`,
     );
-    assert.match(code, /import \{ usePageHotkeys \} from '\.\.\/hooks\/usePageHotkeys'/, `${rel} 缺少单源 hook 导入`);
+    assert.match(code, /import \{ usePageHotkeys \} from '(?:\.\.\/)+hooks\/usePageHotkeys'/, `${rel} 缺少单源 hook 导入`);
   }
   const configCenter = stripComments(fs.readFileSync(path.join(SRC, 'pages/ConfigCenterPage.tsx'), 'utf8'));
   assert.match(configCenter, /<QuickCommandPalette\b/, 'ConfigCenterPage 未通过共享 QuickCommandPalette 接入 ⌘K');

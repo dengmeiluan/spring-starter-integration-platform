@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { mcpAccessImplementationSource } from './helpers/mcpAccessSource.ts';
 
 /**
  * MCP 面板的「生产导出令牌」入口（2026-11-24）。
@@ -10,7 +11,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * 「某台机器拿生产配置导入自己的 DBX」，入口必须在他眼前。这里钉住：
  * 入口在、权限门控、走 OAuth 两步、audience=mcp、明文只显示一次且不冒充 key。
  */
-const page = stripComments(readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8'));
+const page = stripComments(mcpAccessImplementationSource());
 
 test('入口与权限门控都在', () => {
   assert.match(page, /EXPORT_PROD_PERMISSION = 'infra:connection:export-production'/,

@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -24,10 +25,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * 之后都必须有说明（notify 反馈或注释标注「用户主动」）。
  * 2026-11-19 R36：页面反馈从 messageApi 收口 notify，判据同步为 notify 调用形态。
  */
-const page = stripComments(readFileSync(
-  new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-  'utf8',
-)).replace(/\r\n/g, '\n');
+const page = stripComments(connectionsImplementationSource()).replace(/\r\n/g, '\n');
 
 test('runPreflight 内每一处关闭预检都必须有解释', () => {
   const block = /const runPreflight = useCallback\(async[\s\S]*?\n  \}, \[/.exec(page);

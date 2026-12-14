@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
 import { buildColumnMenuItems } from '../src/features/table-align/columnMenu.ts';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 列头右键菜单单一实现契约（2026-12-02「多套相同职责组件必须合并单一组件」）。
@@ -17,9 +19,11 @@ const read = (file: string) => stripComments(
 ).replace(/\r\n/g, '\n');
 
 test('两页均 import buildColumnMenuItems，且不再各自拼菜单项', () => {
-  for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
-    const source = read(file);
-    assert.match(source, /import \{ buildColumnMenuItems \} from '\.\.\/features\/table-align\/columnMenu'/, `${file}：未 import 共享工厂`);
+  for (const [file, source] of [
+    ['pages/ConnectionsPage.tsx', connectionsImplementationSource()],
+    ['pages/ResourceLocatorPage.tsx', resourceLocatorImplementationSource()],
+  ]) {
+    assert.match(source, /import \{ buildColumnMenuItems \} from '[^']*(?:features\/)?table-align\/columnMenu'/, `${file}：未 import 共享工厂`);
     assert.doesNotMatch(source, /label: '复制列名'/, `${file}：还在本地拼菜单项（应走 buildColumnMenuItems）`);
     assert.doesNotMatch(source, /label: '冻结到此列'/, `${file}：还在本地拼冻结项`);
   }
@@ -74,9 +78,11 @@ import { computeMovedOrder, computeVisibilityColumns } from '../src/features/tab
 import type { ColumnDef } from '../src/features/tablePrefs.ts';
 
 test('列偏好动作也只剩一份：两页都用 useColumnPrefs，不再本地写 applyTablePrefs 拼装', () => {
-  for (const file of ['pages/ConnectionsPage.tsx', 'pages/ResourceLocatorPage.tsx']) {
-    const source = read(file);
-    assert.match(source, /import \{ useColumnPrefs \} from '\.\.\/features\/table-align\/useColumnPrefs'/, `${file}：未用共享钩子`);
+  for (const [file, source] of [
+    ['pages/ConnectionsPage.tsx', connectionsImplementationSource()],
+    ['pages/ResourceLocatorPage.tsx', resourceLocatorImplementationSource()],
+  ]) {
+    assert.match(source, /import \{ useColumnPrefs \} from '[^']*(?:features\/)?table-align\/useColumnPrefs'/, `${file}：未用共享钩子`);
     assert.doesNotMatch(source, /const moveColumnOrder = useCallback/, `${file}：还本地实现 moveColumnOrder`);
     assert.doesNotMatch(source, /const toggleColumnVisibility = useCallback/, `${file}：还本地实现 toggleColumnVisibility`);
     assert.doesNotMatch(source, /const applyTableDensity = useCallback/, `${file}：还本地实现 applyTableDensity`);

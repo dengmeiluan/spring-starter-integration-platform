@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
@@ -46,10 +47,7 @@ test('分页条经统一引擎渲染，并保留区域样式类', () => {
 
 test('右键菜单由调用方 preventDefault 后传入坐标', () => {
   // 区域壳只负责渲染菜单；preventDefault 在页面侧 onContextMenu 里
-  const page = stripComments(readFileSync(
-    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-    'utf8',
-  ).replace(/\r\n/g, '\n'));
+  const page = stripComments(connectionsImplementationSource().replace(/\r\n/g, '\n'));
   assert.match(page, /event\.preventDefault\(\);\s*\n\s*setCtxMenu\(\{ x: event\.clientX, y: event\.clientY, record \}\)/);
   assert.match(source, /<TableContextMenu/);
 });
@@ -73,10 +71,7 @@ test('换页长与换页是两个分支，不互相吞并', () => {
 test('R32 表内查找语料含人话标签（健康判定+产品标签），中文排障词可搜', () => {
   // 2026-12-07：表内查找收编进 ConsoleTable，ConnectionsPage 构造 findTextOf（含健康人话、产品标签、
   // 健康原因原文），经 ConnectionTableRegion → ConnectionsTable 透传给 ConsoleTable。
-  const page = stripComments(readFileSync(
-    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-    'utf8',
-  ).replace(/\r\n/g, '\n'));
+  const page = stripComments(connectionsImplementationSource().replace(/\r\n/g, '\n'));
   assert.match(page, /connectionHealthRowPresentation\(r\)\.text/, '缺健康人话语料');
   assert.match(page, /connectionProductLabel\(r\.productType\)/, '缺产品标签语料');
   assert.match(page, /row\.healthReasonText/, '缺健康原因原文语料');
@@ -106,10 +101,7 @@ test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-too
   // 跳转走 postCrossModuleNavToHost 双轨。
   // 2026-11-22 波14 W-A5：页面侧 onOpenMcpQuery 死接线双侧删除（B5 遗留的保留
   // prop 面不再需要——区域壳 props 与页面传参同步清理，断言改为「不得再出现」）。
-  const page = stripComments(readFileSync(
-    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
-    'utf8',
-  ).replace(/\r\n/g, '\n'));
+  const page = stripComments(connectionsImplementationSource().replace(/\r\n/g, '\n'));
   assert.doesNotMatch(
     page,
     /onOpenMcpQuery/,

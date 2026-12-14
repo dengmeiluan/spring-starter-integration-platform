@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /**
  * 行内加载行单例契约（2026-11-27「同类数据同一组件」）。
@@ -29,7 +31,7 @@ const SAVED_VIEWS_DELEGATORS = [
 
 test('行内加载全部走 InlineLoading，保存视图宿主委托 SavedViewsMenu，不再 Spin+文案手拼', () => {
   for (const file of HOSTS) {
-    const source = read(file);
+    const source = file === 'pages/ConnectionsPage.tsx' ? connectionsImplementationSource() : read(file);
     assert.match(source, /import \{ InlineLoading \} from/, `${file}：未 import InlineLoading`);
     assert.match(source, /<InlineLoading\b/, `${file}：没有 InlineLoading 使用点`);
     assert.doesNotMatch(
@@ -39,7 +41,9 @@ test('行内加载全部走 InlineLoading，保存视图宿主委托 SavedViewsM
     );
   }
   for (const file of SAVED_VIEWS_DELEGATORS) {
-    const source = read(file);
+    const source = file === 'pages/ResourceLocatorPage.tsx'
+      ? resourceLocatorImplementationSource()
+      : read(file);
     assert.match(source, /<SavedViewsMenu\b/, `${file}：未委托共享 SavedViewsMenu`);
     assert.doesNotMatch(
       source,

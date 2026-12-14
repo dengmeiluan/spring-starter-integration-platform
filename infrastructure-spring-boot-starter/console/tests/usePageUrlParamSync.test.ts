@@ -1,3 +1,4 @@
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
   type PageUrlParamSyncOptions,
   type PageUrlParamSyncTarget,
 } from '../src/hooks/usePageUrlParamSync.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 /*
  * usePageUrlParamSync 行为 + 三页接线契约（2026-11-20，工蚁 W7）。
@@ -238,8 +240,8 @@ const read = (rel: string) => stripComments(
 );
 const hookSource = read('../src/hooks/usePageUrlParamSync.ts');
 const configCenterPage = read('../src/pages/ConfigCenterPage.tsx');
-const connectionsPage = read('../src/pages/ConnectionsPage.tsx');
-const resourceLocatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const connectionsPage = connectionsImplementationSource();
+const resourceLocatorPage = resourceLocatorImplementationSource();
 const configCenterUrlState = read('../src/features/config-center/configCenterUrlState.ts');
 const crossModuleNav = read('../src/pages/crossModuleNav.ts');
 const locatorView = read('../src/features/resource-locator/resourceLocatorView.ts');

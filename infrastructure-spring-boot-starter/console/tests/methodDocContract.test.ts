@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { connectionsImplementationSource } from './helpers/connectionsSource.ts';
 
 /**
  * **方法文档不得变成空话**（2026-11-14）。
@@ -58,7 +59,7 @@ test('§8 举例的实现名真实存在（改名却不同步文档 = 文档在�
   const snapshotHook = read(join(CONSOLE, 'src/hooks/useConnectionSnapshotExpiry.ts'));
   assert.ok(snapshotHook.includes('onExpired'), '§8 说合并成 onExpired，但钩子里没有这个名字');
 
-  const page = read(join(CONSOLE, 'src/pages/ConnectionsPage.tsx'));
+  const page = connectionsImplementationSource();
   assert.ok(page.includes('disposeExportSecrets'), '§8 说导出用幂等清理器 disposeExportSecrets，但页面里没有');
   // ⚠ 失败时报出足以定位的信息（2026-11-14）：CI 上这条曾经红过而本机绿，
   // 「找不到那句话」本身没法排查——到底是路径错了、文件被截断、还是内容不同？
@@ -73,7 +74,7 @@ test('§8 举例的实现名真实存在（改名却不同步文档 = 文档在�
     // 上一次只报「找不到那句话」，无法区分是路径错、文件被截断，还是内容不同。
     assert.fail(
       `§8 说预检静默关闭已补解释，但页面里找不到那句解释。\n`
-      + `  读取路径: ${join(CONSOLE, 'src/pages/ConnectionsPage.tsx')}\n`
+      + `  读取路径: 连接中心实现源码（${join(CONSOLE, 'src/pages/ConnectionsPage.tsx')} + src/features/connections/*）\n`
       + `  字符数: ${page.length}\n`
       + `  含 CRLF: ${/\r\n/.test(page)}\n`
       + `  「快照已轮换」附近: ${around}\n`
