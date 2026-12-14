@@ -8,6 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -31,8 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *   <li>PG 模式下由 Flyway {@code V28} 独占建表与索引（跳过运行期 DDL，零 WARN）；</li>
  *   <li>策略字段原生 {@code JSONB}，彻底剥离原每次调用都要重写的大 JSON 账本列；</li>
- *   <li>配额预占走单条原子 HOT {@code UPDATE ... RETURNING}（{@code fillfactor=80} 零索引膨胀），
- *       且内置 {@code enabled=TRUE AND revoked_at=0 AND expires_at} 校验保证撤销瞬时生效；</li>
+ *   <li>生产配额预占在单一事务中锁定 Key 行，原子验证活跃态与日/月配额并提交 Bucket4j 状态；</li>
  *   <li>统计更新走批量写合并 + PG {@code SET LOCAL synchronous_commit = off}；</li>
  *   <li>非 PG（H2 离线单测）自动切 ANSI SQL + 按 {@code keyId} 分段锁兜底。</li>
  * </ul>
@@ -80,6 +81,9 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "month_count BIGINT NOT NULL"
             + ")";
 
+    private static final String CREATE_RATE_BUCKET_TABLE_H2_SQL = "CREATE TABLE IF NOT EXISTS infra_mcp_key_rate_bucket ("
+            + "key_id VARCHAR(64) NOT NULL PRIMARY KEY, state_data VARBINARY(4096) NOT NULL)";
+
     private static final String INSERT_COLUMNS =
             "(id, prefix, name, owner_name, role_name, credential_scope, allow_write, key_hash,"
             + " secret_encrypted, allowed_tools, permissions, field_allowlist, namespaces,"
@@ -123,7 +127,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + " window_start, window_count, day_key, day_count, month_key, month_count"
             + " FROM " + TABLE;
 
-    /** 单条 HOT 原子配额预占 SQL（PG 原生，非索引列更新零索引膨胀，含撤销/过期实时检查）。 */
+    /** 兼容旧固定窗口 API 的 PG 原子预占 SQL。新认证路径使用事务化 Bucket4j 预占。 */
     private static final String PG_ATOMIC_RESERVE_SQL = "UPDATE " + TABLE
             + " SET window_start = CASE WHEN ? - window_start >= 60000 OR window_start = 0 THEN ? ELSE window_start END,"
             + "     window_count = CASE WHEN ? - window_start >= 60000 OR window_start = 0 THEN 1 ELSE window_count + 1 END,"
@@ -148,12 +152,14 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + " WHERE id = ?";
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate quotaTransactions;
     private final ObjectMapper objectMapper;
     private final boolean postgres;
     private final ConcurrentHashMap<String, Object> localKeyLocks = new ConcurrentHashMap<String, Object>();
 
     public JdbcMcpKeyStore(DataSource dataSource, ObjectMapper objectMapper) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.quotaTransactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
         this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
         if (!this.postgres) {
@@ -173,6 +179,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
     /** 仅非 PG 离线单测（H2）走元数据预判建表/补列，彻底消除运行期 DDL 噪音。 */
     private void ensureH2Schema() {
         jdbc.execute(CREATE_TABLE_H2_SQL);
+        jdbc.execute(CREATE_RATE_BUCKET_TABLE_H2_SQL);
         try {
             jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_key_hash ON " + TABLE + " (key_hash)");
         } catch (RuntimeException ex) {
@@ -261,6 +268,49 @@ public class JdbcMcpKeyStore implements McpKeyStore {
     }
 
     @Override
+    public McpKeyRecord updateWithRateLimitConfiguration(McpKeyRecord record, long nowMs) {
+        if (record == null || record.getId() == null) {
+            return null;
+        }
+        return quotaTransactions.execute(status -> jdbc.execute((ConnectionCallback<McpKeyRecord>) connection -> {
+            McpKeyRecord current = findForUpdate(connection, record.getId());
+            if (current == null) {
+                return null;
+            }
+            record.setRequestCount(current.getRequestCount());
+            record.setErrorCount(current.getErrorCount());
+            record.setWindowStart(current.getWindowStart());
+            record.setWindowCount(current.getWindowCount());
+            record.setDayKey(current.getDayKey());
+            record.setDayCount(current.getDayCount());
+            record.setMonthKey(current.getMonthKey());
+            record.setMonthCount(current.getMonthCount());
+            record.setLastUsedAt(current.getLastUsedAt());
+            record.setLastTool(current.getLastTool());
+            String updateSql = postgres ? UPDATE_SQL_PG : UPDATE_SQL_ANSI;
+            try (PreparedStatement update = connection.prepareStatement(updateSql)) {
+                Object[] args = updateArgs(record);
+                for (int index = 0; index < args.length; index++) {
+                    update.setObject(index + 1, args[index]);
+                }
+                if (update.executeUpdate() == 0) {
+                    return null;
+                }
+            }
+            if (record.getRequestsPerMinute() > 0
+                    && current.getRequestsPerMinute() != record.getRequestsPerMinute()) {
+                byte[] state = findRateBucketStateForUpdate(connection, record.getId());
+                byte[] refreshed = McpKeyRateBucket.refreshConfiguration(
+                        state, record.getRequestsPerMinute(), nowMs);
+                if (refreshed != state && refreshed != null) {
+                    writeRateBucketState(connection, record.getId(), refreshed);
+                }
+            }
+            return record;
+        }));
+    }
+
+    @Override
     public McpKeyRecord revoke(String id, long revokedAt) {
         int rows = jdbc.update("UPDATE " + TABLE + " SET enabled=?, revoked_at=? WHERE id=?",
                 Boolean.FALSE, Long.valueOf(revokedAt), id);
@@ -289,6 +339,114 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             return reserveQuotaPostgres(keyId, nowMs, dayKey, monthKey);
         }
         return reserveQuotaAnsiLocked(keyId, nowMs, dayKey, monthKey);
+    }
+
+    @Override
+    public QuotaReservationResult reserveQuotaAtomicSmooth(String keyId, long nowMs,
+                                                           String dayKey, String monthKey) {
+        if (keyId == null) {
+            return QuotaReservationResult.unusable();
+        }
+        return quotaTransactions.execute(status -> jdbc.execute((ConnectionCallback<QuotaReservationResult>) connection -> {
+            McpKeyRecord current = findForUpdate(connection, keyId);
+            if (current == null || !current.isUsable(nowMs)) {
+                return QuotaReservationResult.unusable();
+            }
+
+            McpKeyRateBucket.Decision rateDecision = null;
+            if (current.getRequestsPerMinute() > 0) {
+                byte[] storedState = findRateBucketStateForUpdate(connection, keyId);
+                rateDecision = McpKeyRateBucket.tryConsume(
+                        storedState, current.getRequestsPerMinute(), nowMs,
+                        current.getWindowStart(), current.getWindowCount());
+                if (!rateDecision.isAllowed()) {
+                    if (rateDecision.getState() != null) {
+                        writeRateBucketState(connection, keyId, rateDecision.getState());
+                    }
+                    return QuotaReservationResult.rateLimited(
+                            rateDecision.getRetryAfterSeconds(), current.getRequestsPerMinute());
+                }
+            }
+
+            long dayCount = dayKey.equals(current.getDayKey()) ? current.getDayCount() : 0L;
+            if (current.getDailyQuota() > 0 && dayCount >= current.getDailyQuota()) {
+                return QuotaReservationResult.dailyQuotaExceeded(current.getDailyQuota());
+            }
+            long monthCount = monthKey.equals(current.getMonthKey()) ? current.getMonthCount() : 0L;
+            if (current.getMonthlyQuota() > 0 && monthCount >= current.getMonthlyQuota()) {
+                return QuotaReservationResult.monthlyQuotaExceeded(current.getMonthlyQuota());
+            }
+
+            long windowStart = current.getWindowStart();
+            long windowCount = current.getWindowCount();
+            if (nowMs - windowStart >= WINDOW_MILLIS || windowStart == 0L) {
+                windowStart = nowMs;
+                windowCount = 0L;
+            }
+
+            if (rateDecision != null) {
+                writeRateBucketState(connection, keyId, rateDecision.getState());
+            }
+
+            long nextWindowCount = windowCount + 1L;
+            long nextDayCount = dayCount + 1L;
+            long nextMonthCount = monthCount + 1L;
+            long nextRequestCount = current.getRequestCount() + 1L;
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE " + TABLE + " SET window_start=?, window_count=?, day_key=?, day_count=?,"
+                            + " month_key=?, month_count=?, request_count=? WHERE id=?")) {
+                update.setLong(1, windowStart);
+                update.setLong(2, nextWindowCount);
+                update.setString(3, dayKey);
+                update.setLong(4, nextDayCount);
+                update.setString(5, monthKey);
+                update.setLong(6, nextMonthCount);
+                update.setLong(7, nextRequestCount);
+                update.setString(8, keyId);
+                if (update.executeUpdate() == 0) {
+                    status.setRollbackOnly();
+                    return QuotaReservationResult.unusable();
+                }
+            }
+            return QuotaReservationResult.allowed(windowStart, nextWindowCount, dayKey, nextDayCount,
+                    monthKey, nextMonthCount, nextRequestCount);
+        }));
+    }
+
+    private McpKeyRecord findForUpdate(Connection connection, String keyId) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement(SELECT_COLUMNS + " WHERE id=? FOR UPDATE")) {
+            select.setString(1, keyId);
+            try (ResultSet result = select.executeQuery()) {
+                return result.next() ? toRecord(result) : null;
+            }
+        }
+    }
+
+    private static byte[] findRateBucketStateForUpdate(Connection connection, String keyId) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement(
+                "SELECT state_data FROM infra_mcp_key_rate_bucket WHERE key_id=? FOR UPDATE")) {
+            select.setString(1, keyId);
+            try (ResultSet result = select.executeQuery()) {
+                return result.next() ? result.getBytes(1) : null;
+            }
+        }
+    }
+
+    private static void writeRateBucketState(Connection connection, String keyId, byte[] state) throws SQLException {
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE infra_mcp_key_rate_bucket SET state_data=? WHERE key_id=?")) {
+            update.setBytes(1, state);
+            update.setString(2, keyId);
+            if (update.executeUpdate() > 0) {
+                return;
+            }
+        }
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO infra_mcp_key_rate_bucket (key_id, state_data) VALUES (?,?)")) {
+            insert.setString(1, keyId);
+            insert.setBytes(2, state);
+            insert.executeUpdate();
+        }
     }
 
     private QuotaReservationResult reserveQuotaPostgres(String keyId, long nowMs, String dayKey, String monthKey) {

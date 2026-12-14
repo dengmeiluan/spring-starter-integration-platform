@@ -86,7 +86,7 @@ public class McpTopologyHandler {
             if (args.get("limit") != null) {
                 legacyArgs.put("limit", args.get("limit"));
             }
-            return invoker.invokeLegacy("infra_connections", "connection-impact", principal, legacyArgs);
+            return invoker.invokeDomainAction("infra_connections", "connection-impact", principal, legacyArgs);
         }
 
         throw McpException.actionUnsupported("infra_topology", action);

@@ -1,6 +1,9 @@
 package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
+import io.github.dengmeiluan.infra.mcp.action.McpDiagnoseRequest;
+import io.github.dengmeiluan.infra.mcp.action.McpDiagnoseResponse;
+import com.networknt.schema.JsonSchema;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,13 +14,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI-Native MCP v2 工具注册表：12 个严格读写分离工具（共 68 动作）。
+ * AI-Native MCP v2 工具注册表：13 个严格读写分离工具（共 73 动作）。
  *
  * <p>核心设计原则：
  * <ul>
  *   <li>读写彻底拆离：8 个只读工具全部标 {@code readOnlyHint=true, destructiveHint=false, idempotentHint=true}；</li>
  *   <li>权限自裁：只读 Key 的 {@code tools/list} 完全不暴露 3 个写工具，非 ADMIN 完全不暴露 2 个管理工具；</li>
- *   <li>极低 Token 税：全量 12 工具描述符 ≤25 KB（较 v1 120 KB 降幅 ≥80%），零内部日期/波次日志；</li>
+ *   <li>工具列表上限 32 KB，零内部日期/波次日志；</li>
  *   <li>严格 Draft 2020-12 {@code outputSchema}：统一信封 + 递归剥离 null，彻底消灭 {@code MCP_INVALID_RESULT}。</li>
  * </ul>
  */
@@ -25,6 +28,7 @@ public class McpToolRegistry {
 
     public static final String TOOL_SESSION = "infra_session";
     public static final String TOOL_SEARCH = "infra_search";
+    public static final String TOOL_DIAGNOSE = "infra_diagnose";
     public static final String TOOL_CONNECTIONS = "infra_connections";
     public static final String TOOL_RESOURCES = "infra_resources";
     public static final String TOOL_CONFIGS = "infra_configs";
@@ -46,6 +50,7 @@ public class McpToolRegistry {
     private static final List<String> CATEGORIES = Arrays.asList("DATABASE", "CACHE", "MQ", "SEARCH", "VECTOR", "OTHER");
 
     private final Map<String, McpToolDefinition> tools = new LinkedHashMap<String, McpToolDefinition>();
+    private final Map<String, JsonSchema> outputSchemas = new LinkedHashMap<String, JsonSchema>();
 
     public McpToolRegistry() {
         registerReadOnly(TOOL_SESSION,
@@ -59,6 +64,13 @@ public class McpToolRegistry {
                 Collections.singletonList("search"),
                 searchProperties(),
                 envelopeOutputSchema("Grouped unified search hits"));
+
+        Map<String, Object> diagnoseProperties = diagnoseInputProperties();
+        registerReadOnlyWithSchema(TOOL_DIAGNOSE,
+                "One-call, permission-filtered, read-only diagnosis for a service, logical resource, or connection.",
+                Arrays.asList("service", "resource", "connection"),
+                diagnoseProperties,
+                McpSchemaContracts.diagnoseOutputSchema(McpDiagnoseResponse.Data.class));
 
         registerReadOnly(TOOL_CONNECTIONS,
                 "Read-only connection directory: list/instances/get/related/verify/census/verification-history/redis-key-probe/cloud-api/dbx-config.",
@@ -130,12 +142,23 @@ public class McpToolRegistry {
                 adminWriteProperties(),
                 envelopeOutputSchema("Key rotation or revocation receipt"),
                 true);
+
+        for (McpToolDefinition definition : tools.values()) {
+            outputSchemas.put(definition.getName(), McpSchemaContracts.compile(definition.getOutputSchema()));
+            McpSchemaContracts.compile(definition.getInputSchema());
+        }
     }
 
     private void registerReadOnly(String name, String description, List<String> actions,
                                   Map<String, Object> extraProps, Map<String, Object> outputSchema) {
         tools.put(name, new McpToolDefinition(name, description, new LinkedHashSet<String>(actions),
                 true, false, true, false, inputSchema(actions, extraProps), outputSchema, false));
+    }
+
+    private void registerReadOnlyWithSchema(String name, String description, List<String> actions,
+                                            Map<String, Object> inputSchema, Map<String, Object> outputSchema) {
+        tools.put(name, new McpToolDefinition(name, description, new LinkedHashSet<String>(actions),
+                true, false, true, false, inputSchema, outputSchema, false));
     }
 
     private void registerTaskTool(String name, String description, List<String> actions,
@@ -174,6 +197,13 @@ public class McpToolRegistry {
     }
 
     public static boolean visibleTo(McpToolDefinition def, McpPrincipal principal) {
+        if (TOOL_DIAGNOSE.equals(def.getName())
+                && (principal == null
+                || (!principal.hasPermission("infra:connection:view")
+                && !principal.hasPermission("infra:config:view")
+                && !principal.hasPermission("infra:resource-locator:view")))) {
+            return false;
+        }
         if (def.isAdminOnly()) {
             if (principal == null || McpKeyRole.of(principal.getPermissions()) != McpKeyRole.ADMIN) {
                 return false;
@@ -239,6 +269,19 @@ public class McpToolRegistry {
         return tools.get(name);
     }
 
+    /** Checks a normalized tools/call response against the registered Draft 2020-12 contract. */
+    public void validateOutput(String name, Object structuredEnvelope) {
+        JsonSchema schema = outputSchemas.get(name);
+        if (schema == null) {
+            throw McpException.internal("registered output schema is unavailable");
+        }
+        java.util.Set<com.networknt.schema.ValidationMessage> errors =
+                schema.validate(McpSchemaContracts.jsonNode(structuredEnvelope));
+        if (!errors.isEmpty()) {
+            throw McpException.internal("tool output does not match its registered schema");
+        }
+    }
+
     // ───────────────────────── Compact Input Schemas ─────────────────────────
 
     private static Map<String, Object> inputSchema(List<String> actions, Map<String, Object> extraProps) {
@@ -249,10 +292,38 @@ public class McpToolRegistry {
         }
         Map<String, Object> schema = new LinkedHashMap<String, Object>();
         schema.put("type", "object");
+        schema.put("$schema", McpSchemaContracts.DRAFT_2020_12);
         schema.put("properties", props);
         schema.put("required", Collections.singletonList("action"));
         schema.put("additionalProperties", Boolean.FALSE);
         return schema;
+    }
+
+    private static Map<String, Object> diagnoseInputProperties() {
+        Map<String, Object> generated = McpSchemaContracts.diagnoseInputSchema(McpDiagnoseRequest.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> properties = (Map<String, Object>) generated.get("properties");
+        properties.put("action", enumProp("Diagnosis target", Arrays.asList("service", "resource", "connection")));
+        generated.put("required", Collections.singletonList("action"));
+        List<Map<String, Object>> requirements = new ArrayList<Map<String, Object>>();
+        requirements.add(actionRequirement("service", "serviceId"));
+        requirements.add(actionRequirement("resource", "resourceKey"));
+        requirements.add(actionRequirement("connection", "connectionId"));
+        generated.put("allOf", requirements);
+        return generated;
+    }
+
+    private static Map<String, Object> actionRequirement(String action, String argument) {
+        Map<String, Object> condition = new LinkedHashMap<String, Object>();
+        condition.put("properties", Collections.<String, Object>singletonMap(
+                "action", Collections.<String, Object>singletonMap("const", action)));
+        condition.put("required", Collections.singletonList("action"));
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("required", Collections.singletonList(argument));
+        Map<String, Object> branch = new LinkedHashMap<String, Object>();
+        branch.put("if", condition);
+        branch.put("then", result);
+        return branch;
     }
 
     private static Map<String, Object> sessionProperties() {
@@ -528,6 +599,7 @@ public class McpToolRegistry {
 
         Map<String, Object> schema = new LinkedHashMap<String, Object>();
         schema.put("type", "object");
+        schema.put("$schema", McpSchemaContracts.DRAFT_2020_12);
         schema.put("properties", props);
         schema.put("required", Arrays.asList("action", "ok", "data"));
         schema.put("additionalProperties", Boolean.FALSE);

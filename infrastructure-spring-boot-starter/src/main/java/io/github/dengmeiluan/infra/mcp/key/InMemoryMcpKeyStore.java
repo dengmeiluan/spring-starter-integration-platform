@@ -26,6 +26,7 @@ public class InMemoryMcpKeyStore implements McpKeyStore {
 
     private final Map<String, McpKeyRecord> byId = new LinkedHashMap<String, McpKeyRecord>();
     private final Map<String, String> idByHash = new LinkedHashMap<String, String>();
+    private final Map<String, byte[]> rateBucketStates = new LinkedHashMap<String, byte[]>();
 
     @Override
     public synchronized List<McpKeyRecord> list() {
@@ -77,6 +78,20 @@ public class InMemoryMcpKeyStore implements McpKeyStore {
             idByHash.put(record.getKeyHash(), record.getId());
         }
         return record;
+    }
+
+    @Override
+    public synchronized McpKeyRecord updateWithRateLimitConfiguration(McpKeyRecord record, long nowMs) {
+        McpKeyRecord updated = update(record);
+        if (updated != null && updated.getRequestsPerMinute() > 0) {
+            byte[] state = rateBucketStates.get(updated.getId());
+            byte[] refreshed = McpKeyRateBucket.refreshConfiguration(
+                    state, updated.getRequestsPerMinute(), nowMs);
+            if (refreshed != state && refreshed != null) {
+                rateBucketStates.put(updated.getId(), refreshed);
+            }
+        }
+        return updated;
     }
 
     @Override
@@ -142,5 +157,61 @@ public class InMemoryMcpKeyStore implements McpKeyStore {
                 record.getDayKey(), record.getDayCount(),
                 record.getMonthKey(), record.getMonthCount(),
                 record.getRequestCount());
+    }
+
+    @Override
+    public synchronized QuotaReservationResult reserveQuotaAtomicSmooth(String keyId, long nowMs,
+                                                                         String dayKey, String monthKey) {
+        McpKeyRecord record = keyId == null ? null : byId.get(keyId);
+        if (record == null || !record.isUsable(nowMs)) {
+            return QuotaReservationResult.unusable();
+        }
+
+        McpKeyRateBucket.Decision rateDecision = null;
+        if (record.getRequestsPerMinute() > 0) {
+            rateDecision = McpKeyRateBucket.tryConsume(
+                    rateBucketStates.get(keyId), record.getRequestsPerMinute(), nowMs,
+                    record.getWindowStart(), record.getWindowCount());
+            if (!rateDecision.isAllowed()) {
+                if (rateDecision.getState() != null) {
+                    rateBucketStates.put(keyId, rateDecision.getState());
+                }
+                return QuotaReservationResult.rateLimited(
+                        rateDecision.getRetryAfterSeconds(), record.getRequestsPerMinute());
+            }
+        }
+
+        long windowStart = record.getWindowStart();
+        long windowCount = record.getWindowCount();
+        if (nowMs - windowStart >= 60_000L || windowStart == 0L) {
+            windowStart = nowMs;
+            windowCount = 0L;
+        }
+        long dayCount = dayKey.equals(record.getDayKey()) ? record.getDayCount() : 0L;
+        if (record.getDailyQuota() > 0 && dayCount >= record.getDailyQuota()) {
+            return QuotaReservationResult.dailyQuotaExceeded(record.getDailyQuota());
+        }
+        long monthCount = monthKey.equals(record.getMonthKey()) ? record.getMonthCount() : 0L;
+        if (record.getMonthlyQuota() > 0 && monthCount >= record.getMonthlyQuota()) {
+            return QuotaReservationResult.monthlyQuotaExceeded(record.getMonthlyQuota());
+        }
+
+        if (rateDecision != null) {
+            rateBucketStates.put(keyId, rateDecision.getState());
+        }
+
+        long monthCountAfterReservation = monthCount + 1L;
+        long dayCountAfterReservation = dayCount + 1L;
+        windowCount++;
+        record.setWindowStart(windowStart);
+        record.setWindowCount(windowCount);
+        record.setDayKey(dayKey);
+        record.setDayCount(dayCountAfterReservation);
+        record.setMonthKey(monthKey);
+        record.setMonthCount(monthCountAfterReservation);
+        record.setRequestCount(record.getRequestCount() + 1L);
+        record.getDailyCounts().put(dayKey, Long.valueOf(dayCountAfterReservation));
+        return QuotaReservationResult.allowed(windowStart, windowCount, dayKey, dayCountAfterReservation,
+                monthKey, monthCountAfterReservation, record.getRequestCount());
     }
 }

@@ -61,7 +61,7 @@ public class McpAdminAndTaskHandler {
         }
         if ("calls".equals(action) || "call-stats".equals(action)
                 || "keys-list".equals(action) || "keys-get".equals(action)) {
-            return invoker.invokeLegacy("infra_mcp_admin", action, principal, args);
+            return invoker.invokeDomainAction("infra_mcp_admin", action, principal, args);
         }
         throw McpException.actionUnsupported("infra_admin_read", action);
     }
@@ -79,7 +79,7 @@ public class McpAdminAndTaskHandler {
             throw new McpException(-32602, "CONFIRM_REQUIRED: " + action + " 必须显式传入 confirm=true", data);
         }
         if ("keys-rotate".equals(action) || "keys-revoke".equals(action)) {
-            return invoker.invokeLegacy("infra_mcp_admin", action, principal, args);
+            return invoker.invokeDomainAction("infra_mcp_admin", action, principal, args);
         }
         throw McpException.actionUnsupported("infra_admin_write", action);
     }

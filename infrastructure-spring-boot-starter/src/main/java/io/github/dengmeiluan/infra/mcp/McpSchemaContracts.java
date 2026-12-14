@@ -1,0 +1,131 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.github.victools.jsonschema.generator.Option;
+import com.github.victools.jsonschema.generator.OptionPreset;
+import com.github.victools.jsonschema.generator.SchemaGenerator;
+import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder;
+import com.github.victools.jsonschema.generator.SchemaVersion;
+import com.github.victools.jsonschema.module.jackson.JacksonModule;
+import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationModule;
+import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationOption;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.SpecVersion;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Shared Draft 2020-12 generation and runtime validation for the MCP tool contracts. */
+public final class McpSchemaContracts {
+
+    public static final String DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    private static final JsonSchemaFactory FACTORY = JsonSchemaFactory.getInstance(
+            SpecVersion.VersionFlag.V202012);
+    private static final SchemaGenerator GENERATOR = new SchemaGenerator(new SchemaGeneratorConfigBuilder(
+            MAPPER, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
+            .with(new JacksonModule())
+            .with(new JakartaValidationModule(
+                    JakartaValidationOption.NOT_NULLABLE_FIELD_IS_REQUIRED,
+                    JakartaValidationOption.NOT_NULLABLE_METHOD_IS_REQUIRED))
+            .with(Option.SCHEMA_VERSION_INDICATOR,
+                    Option.FORBIDDEN_ADDITIONAL_PROPERTIES_BY_DEFAULT,
+                    Option.INLINE_ALL_SCHEMAS)
+            .build());
+
+    private McpSchemaContracts() {
+    }
+
+    public static Map<String, Object> diagnoseInputSchema(Class<?> requestType) {
+        Map<String, Object> schema = objectMap(GENERATOR.generateSchema(requestType));
+        schema.put("$schema", DRAFT_2020_12);
+        schema.put("additionalProperties", Boolean.FALSE);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+        properties.put("depth", enumSchema("summary", "standard", "deep"));
+        properties.put("environment", stringSchema());
+        return schema;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> diagnoseOutputSchema(Class<?> dataType) {
+        Map<String, Object> dataSchema = objectMap(GENERATOR.generateSchema(dataType));
+        dataSchema.remove("$schema");
+        Object dataPropsObj = dataSchema.get("properties");
+        if (dataPropsObj instanceof Map) {
+            Object nextCallObj = ((Map<String, Object>) dataPropsObj).get("nextCall");
+            if (nextCallObj instanceof Map) {
+                Object nextCallPropsObj = ((Map<String, Object>) nextCallObj).get("properties");
+                if (nextCallPropsObj instanceof Map) {
+                    Object argsObj = ((Map<String, Object>) nextCallPropsObj).get("arguments");
+                    if (argsObj instanceof Map) {
+                        ((Map<String, Object>) argsObj).put("additionalProperties", Boolean.TRUE);
+                    }
+                }
+            }
+        }
+
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("action", stringSchema());
+        properties.put("ok", booleanSchema());
+        properties.put("async", booleanSchema());
+        properties.put("data", dataSchema);
+        properties.put("meta", metadataSchema());
+
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("$schema", DRAFT_2020_12);
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", Arrays.asList("action", "ok", "data"));
+        schema.put("additionalProperties", Boolean.FALSE);
+        return schema;
+    }
+
+    public static JsonSchema compile(Map<String, Object> schema) {
+        return FACTORY.getSchema(jsonNode(schema));
+    }
+
+    public static JsonNode jsonNode(Object value) {
+        return MAPPER.valueToTree(value);
+    }
+
+    private static Map<String, Object> objectMap(JsonNode node) {
+        return MAPPER.convertValue(node, MAPPER.getTypeFactory().constructMapType(
+                LinkedHashMap.class, String.class, Object.class));
+    }
+
+    private static Map<String, Object> enumSchema(String... values) {
+        Map<String, Object> schema = stringSchema();
+        schema.put("enum", Arrays.asList(values));
+        return schema;
+    }
+
+    private static Map<String, Object> stringSchema() {
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "string");
+        return schema;
+    }
+
+    private static Map<String, Object> booleanSchema() {
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "boolean");
+        return schema;
+    }
+
+    private static Map<String, Object> metadataSchema() {
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "object");
+        schema.put("additionalProperties", Boolean.TRUE);
+        return schema;
+    }
+}

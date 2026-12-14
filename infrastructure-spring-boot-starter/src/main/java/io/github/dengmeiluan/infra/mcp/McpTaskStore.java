@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code config:<name>}）。{@code tasks/get}、{@code tasks/cancel} 与 {@code tasks/list}
  * 均严格校验 {@code ownerKeyId}，不匹配一律按不存在处理（零存在性侧信道，且不得删除他人任务）。
  */
-final class McpTaskStore {
+public final class McpTaskStore {
 
     /** 结果保留时长：取走前最多留 10 分钟（够客户端轮询与网络重试幂等读取）。 */
     static final long RESULT_TTL_MS = 10 * 60 * 1000L;
@@ -116,7 +116,7 @@ final class McpTaskStore {
      * <p>若检测到本地或跨实例取消标志，立即同步取消当前 {@link InfrastructureCancelContext}
      * 并抛出 {@link CancellationException}，让远端工作线程立刻停止。</p>
      */
-    static void reportProgress(String phase, long processed, long total,
+    public static void reportProgress(String phase, long processed, long total,
                                String resumeCursor, Object partialResult) {
         ProgressSink sink = ACTIVE_SINK.get();
         if (sink != null) {

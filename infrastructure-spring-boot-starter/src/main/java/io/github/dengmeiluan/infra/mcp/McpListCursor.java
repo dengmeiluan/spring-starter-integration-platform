@@ -46,10 +46,10 @@ import java.util.Map;
  *     依赖窗口不变；key 模式本可放宽，但两种模式两套规则的心智成本高于收益。</li>
  * </ul>
  */
-final class McpListCursor {
+public final class McpListCursor {
 
     /** key 模式单次续页最多向后扫描的页数（漂移兜底：防一次游标调用拉穿整个目录）。 */
-    static final int MAX_SCAN_PAGES = 50;
+    public static final int MAX_SCAN_PAGES = 50;
 
     /** 游标 JSON 只含字符串/整数/null，裸 mapper 足够（不碰 Instant 等需要 jsr310 的类型）。 */
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -58,31 +58,31 @@ final class McpListCursor {
     }
 
     /** 单页数据源：按页码取一页；返回 null 表示数据面缺席（服务返回 null，非「空页」）。 */
-    interface PageSource<T> {
+    public interface PageSource<T> {
         List<T> fetch(int pageNum);
     }
 
     /** 行的排序键规范形：数值键转十进制字符串、时间键转 epoch 毫秒字符串；null 保留。 */
-    interface ValueOf<T> {
+    public interface ValueOf<T> {
         String value(T row);
     }
 
     /** 行的稳定键（连接 connectionId / 资源 resourceKey）：唯一且跨调用不变。 */
-    interface KeyOf<T> {
+    public interface KeyOf<T> {
         String key(T row);
     }
 
     /** 解码后的游标上下文。mode=page 时 sortBy 恒 null、pageNum 是「下一页页码」；mode=key 时 pageNum 是「末行所在页」（起点提示）。 */
-    static final class Decoded {
-        final String mode;
-        final String sortBy;
-        final String sortOrder;
-        final int pageNum;
-        final int pageSize;
-        final String lastValue;
-        final String lastKey;
+    public static final class Decoded {
+        public final String mode;
+        public final String sortBy;
+        public final String sortOrder;
+        public final int pageNum;
+        public final int pageSize;
+        public final String lastValue;
+        public final String lastKey;
 
-        Decoded(String mode, String sortBy, String sortOrder,
+        public Decoded(String mode, String sortBy, String sortOrder,
                 int pageNum, int pageSize, String lastValue, String lastKey) {
             this.mode = mode;
             this.sortBy = sortBy;
@@ -95,12 +95,12 @@ final class McpListCursor {
     }
 
     /** 切片结果：records=本页行，nextCursor=null 表示没有更多；absent=数据面缺席。 */
-    static final class Served<T> {
-        final List<T> records;
-        final String nextCursor;
-        final boolean absent;
+    public static final class Served<T> {
+        public final List<T> records;
+        public final String nextCursor;
+        public final boolean absent;
 
-        Served(List<T> records, String nextCursor, boolean absent) {
+        public Served(List<T> records, String nextCursor, boolean absent) {
             this.records = records;
             this.nextCursor = nextCursor;
             this.absent = absent;
@@ -113,7 +113,7 @@ final class McpListCursor {
      * -32602 一轮自我纠正。空白游标也是 -32602：要么不传（首页/偏移翻页），要么传
      * nextCursor 原值，「传了但传空」没有合法语义。
      */
-    static Decoded take(Map<String, Object> args, String tool) {
+    public static Decoded take(Map<String, Object> args, String tool) {
         Object raw = args.get("cursor");
         if (raw == null) {
             return null;
@@ -135,7 +135,7 @@ final class McpListCursor {
     }
 
     /** 编码：URL-safe Base64（无填充），JSON 字段名收缩（lv/lk）控制游标长度。 */
-    static String encode(String tool, String mode, String sortBy, String sortOrder,
+    public static String encode(String tool, String mode, String sortBy, String sortOrder,
                          int pageNum, int pageSize, String lastValue, String lastKey) {
         Map<String, Object> json = new java.util.LinkedHashMap<String, Object>();
         json.put("v", Integer.valueOf(1));
@@ -156,7 +156,7 @@ final class McpListCursor {
     }
 
     /** 解码：Base64/JSON/字段类型/工具绑定任一不对齐都是 -32602（坏游标，别猜语义）。 */
-    static Decoded decode(String raw, String expectedTool) {
+    public static Decoded decode(String raw, String expectedTool) {
         Map<?, ?> json;
         try {
             json = JSON.readValue(Base64.getUrlDecoder().decode(raw), Map.class);
@@ -204,7 +204,7 @@ final class McpListCursor {
      * 探测「还有更多」，不进本页、只用于编下一个游标。扫到空页=翻完（nextCursor
      * 置 null）；扫到页数上限=如实带游标返回已收集行（还有未扫完的可能，不能谎称翻完）。
      */
-    static <T> Served<T> serveKeyset(String tool, Decoded cursor, boolean numeric,
+    public static <T> Served<T> serveKeyset(String tool, Decoded cursor, boolean numeric,
                                      PageSource<T> source, ValueOf<T> valueOf, KeyOf<T> keyOf) {
         boolean desc = "desc".equals(cursor.sortOrder);
         List<T> collected = new ArrayList<T>();
@@ -259,7 +259,7 @@ final class McpListCursor {
      * 头部行（一行级漂移的重复防线），非空即继续发游标。整页级漂移窗口仍在——
      * 首版取舍见类注释，推荐客户端带 sortBy 用游标。
      */
-    static <T> Served<T> servePage(String tool, Decoded cursor,
+    public static <T> Served<T> servePage(String tool, Decoded cursor,
                                    PageSource<T> source, KeyOf<T> keyOf) {
         List<T> rows = source.fetch(cursor.pageNum);
         if (rows == null) {
@@ -282,7 +282,7 @@ final class McpListCursor {
      * nulls last 双向一致），并列再比稳定键（方向随排序方向反转，对齐 SQL 的
      * id asc/desc 决胜列语义）。
      */
-    static boolean isAfter(String rowValue, String rowKey, String cursorValue, String cursorKey,
+    public static boolean isAfter(String rowValue, String rowKey, String cursorValue, String cursorKey,
                            boolean numeric, boolean desc) {
         int cmp = compareAsc(rowValue, cursorValue, numeric);
         if (cmp != 0) {

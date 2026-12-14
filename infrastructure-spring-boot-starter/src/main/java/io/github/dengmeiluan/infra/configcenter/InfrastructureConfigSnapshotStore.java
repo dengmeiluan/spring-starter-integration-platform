@@ -466,7 +466,7 @@ public class InfrastructureConfigSnapshotStore {
             return Collections.emptyList();
         }
         StringBuilder sql = new StringBuilder(
-                "SELECT namespace_id, environment, group_name, data_id, nacos_md5, has_secrets, line_count"
+                "SELECT namespace_id, environment, group_name, data_id, nacos_md5, has_secrets, line_count, last_synced_at"
                         + " FROM " + TABLE + " WHERE (namespace_id, group_name, data_id) IN (");
         List<Object> params = new ArrayList<Object>();
         for (int i = 0; i < coordinateKeys.size(); i++) {
@@ -487,10 +487,14 @@ public class InfrastructureConfigSnapshotStore {
             return Collections.emptyList();
         }
         sql.append(") ORDER BY namespace_id ASC, group_name ASC, data_id ASC");
-        return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> new SnapshotMetadata(
-                rs.getString("namespace_id"), rs.getString("environment"),
-                rs.getString("group_name"), rs.getString("data_id"),
-                rs.getString("nacos_md5"), rs.getBoolean("has_secrets"), rs.getInt("line_count")));
+        return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> {
+            java.sql.Timestamp lastSyncedAt = rs.getTimestamp("last_synced_at");
+            return new SnapshotMetadata(
+                    rs.getString("namespace_id"), rs.getString("environment"),
+                    rs.getString("group_name"), rs.getString("data_id"),
+                    rs.getString("nacos_md5"), rs.getBoolean("has_secrets"), rs.getInt("line_count"),
+                    lastSyncedAt == null ? null : lastSyncedAt.toInstant());
+        });
     }
 
     public static final class SnapshotMetadata {
@@ -501,9 +505,16 @@ public class InfrastructureConfigSnapshotStore {
         private final String nacosMd5;
         private final boolean hasSecrets;
         private final int lineCount;
+        private final java.time.Instant lastSyncedAt;
 
         public SnapshotMetadata(String namespaceId, String environment, String groupName, String dataId,
                                 String nacosMd5, boolean hasSecrets, int lineCount) {
+            this(namespaceId, environment, groupName, dataId, nacosMd5, hasSecrets, lineCount, null);
+        }
+
+        public SnapshotMetadata(String namespaceId, String environment, String groupName, String dataId,
+                                String nacosMd5, boolean hasSecrets, int lineCount,
+                                java.time.Instant lastSyncedAt) {
             this.namespaceId = namespaceId;
             this.environment = environment;
             this.groupName = groupName;
@@ -511,6 +522,7 @@ public class InfrastructureConfigSnapshotStore {
             this.nacosMd5 = nacosMd5;
             this.hasSecrets = hasSecrets;
             this.lineCount = lineCount;
+            this.lastSyncedAt = lastSyncedAt;
         }
 
         public String getNamespaceId() { return namespaceId; }
@@ -520,6 +532,7 @@ public class InfrastructureConfigSnapshotStore {
         public String getNacosMd5() { return nacosMd5; }
         public boolean isHasSecrets() { return hasSecrets; }
         public int getLineCount() { return lineCount; }
+        public java.time.Instant getLastSyncedAt() { return lastSyncedAt; }
 
         public String coordinateKey() {
             return SnapshotRow.coordinateKey(namespaceId, groupName, dataId);

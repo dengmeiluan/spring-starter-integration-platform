@@ -30,13 +30,13 @@ class McpV2ToolRegistryAndSchemaContractTest {
             JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
 
     @Test
-    void registryExposes12SplitReadWriteToolsWithin25KbAndCleanMetadata() throws Exception {
+    void registryExposes13SplitReadWriteToolsWithin32KbAndCleanMetadata() throws Exception {
         McpToolRegistry registry = new McpToolRegistry();
         List<McpToolDefinition> all = registry.all();
-        assertEquals(12, all.size(), "MCP v2 must register exactly 12 clean read/write split tools");
+        assertEquals(13, all.size(), "MCP v2 must register exactly 13 clean read/write split tools");
 
         List<String> expectedReadOnly = Arrays.asList(
-                "infra_session", "infra_search", "infra_connections", "infra_resources",
+                "infra_session", "infra_search", "infra_diagnose", "infra_connections", "infra_resources",
                 "infra_configs", "infra_topology", "infra_platform_links", "infra_admin_read");
         for (String name : expectedReadOnly) {
             McpToolDefinition def = registry.find(name);
@@ -63,27 +63,37 @@ class McpV2ToolRegistryAndSchemaContractTest {
         assertTrue(registry.find("infra_topology").getActions().contains("app-dependencies"));
         assertTrue(registry.find("infra_resources").getActions().contains("database-schema-diff"));
 
-        // Verify total ADMIN tools/list size <= 25 KB and zero internal changelog noise
+        // Verify total ADMIN tools/list size <= 32 KB and zero internal changelog noise
         List<Map<String, Object>> descriptors = new ArrayList<Map<String, Object>>();
         int totalActions = 0;
         for (McpToolDefinition def : all) {
             descriptors.add(def.toDescriptor());
             totalActions += def.getActions().size();
         }
-        // 2(session)+1(search)+10(connections)+21(resources)+14(configs)+2(topology)+2(platform_links)+3(tasks)+3(config_write)+6(ops_write)+4(admin_read)+2(admin_write) = 70
-        assertEquals(70, totalActions, "Must cover all 65 legacy capabilities + 5 new AI/task actions (70 total)");
+        // 2(session)+1(search)+3(diagnose)+10(connections)+21(resources)+14(configs)+2(topology)+2(platform_links)+3(tasks)+3(config_write)+6(ops_write)+4(admin_read)+2(admin_write) = 73
+        assertEquals(73, totalActions, "Must cover all 65 existing capabilities + 5 AI/task actions + 3 diagnosis targets");
 
         String json = MAPPER.writeValueAsString(Collections.singletonMap("tools", descriptors));
         int bytes = json.getBytes(StandardCharsets.UTF_8).length;
-        assertTrue(bytes <= 25_600, "ADMIN tools/list must be <= 25 KB, actual=" + bytes);
+        assertTrue(bytes <= 32_768, "ADMIN tools/list must be <= 32 KB, actual=" + bytes);
         assertFalse(json.contains("2026-"), "tools/list must not leak internal changelog dates");
         assertFalse(json.contains("波9"), "tools/list must not leak internal wave jargon");
         assertFalse(json.contains("波10"), "tools/list must not leak internal wave jargon");
 
         // Validate every tool's outputSchema compiles and passes Draft 2020-12 against normalized null-bearing payload
         for (McpToolDefinition def : all) {
+            assertEquals(McpSchemaContracts.DRAFT_2020_12, def.getInputSchema().get("$schema"),
+                    def.getName() + " inputSchema must identify Draft 2020-12");
+            assertEquals(McpSchemaContracts.DRAFT_2020_12, def.getOutputSchema().get("$schema"),
+                    def.getName() + " outputSchema must identify Draft 2020-12");
             JsonNode schemaNode = MAPPER.valueToTree(def.getOutputSchema());
             JsonSchema schema = SCHEMA_FACTORY.getSchema(schemaNode);
+
+            if (McpToolRegistry.TOOL_DIAGNOSE.equals(def.getName())) {
+                assertEquals(Boolean.FALSE, def.getInputSchema().get("additionalProperties"));
+                assertEquals(Boolean.FALSE, def.getOutputSchema().get("additionalProperties"));
+                continue;
+            }
 
             Map<String, Object> rawData = new LinkedHashMap<String, Object>();
             rawData.put("sample", "ok");
@@ -160,6 +170,32 @@ class McpV2ToolRegistryAndSchemaContractTest {
         assertTrue(((Number) meta.get("returned")).intValue() < 400);
         assertEquals(400, ((Number) meta.get("total")).intValue());
         assertNotNull(meta.get("nextHint"));
+    }
+
+    @Test
+    void diagnoseSchemasAreStrictDraft202012AndKeepCustomHostEnvironmentsValid() throws Exception {
+        McpToolDefinition diagnose = new McpToolRegistry().find(McpToolRegistry.TOOL_DIAGNOSE);
+        JsonSchema inputSchema = SCHEMA_FACTORY.getSchema(MAPPER.valueToTree(diagnose.getInputSchema()));
+
+        assertTrue(inputSchema.validate(MAPPER.readTree(
+                "{\"action\":\"service\",\"serviceId\":\"order-api\","
+                        + "\"environment\":\"pre-release\",\"depth\":\"deep\"}")).isEmpty());
+        assertFalse(inputSchema.validate(MAPPER.readTree(
+                "{\"action\":\"service\",\"environment\":\"qa\"}")).isEmpty(),
+                "service action must require serviceId");
+        assertFalse(inputSchema.validate(MAPPER.readTree(
+                "{\"action\":\"resource\",\"resourceKey\":\"rk-1\",\"unexpected\":true}")).isEmpty(),
+                "diagnosis input must reject unknown fields");
+        assertFalse(inputSchema.validate(MAPPER.readTree(
+                "{\"action\":\"connection\",\"connectionId\":\"c-1\",\"depth\":\"detailed\"}")).isEmpty(),
+                "depth must use the supported values");
+
+        JsonNode output = MAPPER.valueToTree(diagnose.getOutputSchema());
+        JsonSchema outputSchema = SCHEMA_FACTORY.getSchema(output);
+        assertEquals(McpSchemaContracts.DRAFT_2020_12, output.get("$schema").asText());
+        assertFalse(outputSchema.validate(MAPPER.readTree(
+                "{\"action\":\"service\",\"ok\":true,\"data\":{},\"extra\":true}")).isEmpty(),
+                "diagnosis envelope must reject unknown fields");
     }
 
     @Test

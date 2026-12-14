@@ -35,14 +35,14 @@ public class McpPlatformLinkHandler {
                 legacyArgs.put("keyword", kw);
             }
             legacyArgs.remove("q");
-            Object raw = invoker.invokeLegacy("infra_platform_links", "list", principal, legacyArgs);
+            Object raw = invoker.invokeDomainAction("infra_platform_links", "list", principal, legacyArgs);
             if (raw instanceof Map) {
                 return filterPlatformLinksPage((Map<String, Object>) raw, principal);
             }
             return raw;
         }
         if ("get".equals(action)) {
-            Object raw = invoker.invokeLegacy("infra_platform_links", "get", principal, args);
+            Object raw = invoker.invokeDomainAction("infra_platform_links", "get", principal, args);
             if (raw instanceof Map) {
                 Object env = ((Map<?, ?>) raw).get("environment");
                 if (env != null && !McpScopeEnforcer.isEnvironmentAllowed(principal, String.valueOf(env))) {
@@ -68,7 +68,7 @@ public class McpPlatformLinkHandler {
         } else {
             throw McpException.actionUnsupported("infra_ops_write", action);
         }
-        return invoker.invokeLegacy("infra_platform_links", legacyAction, principal, args);
+        return invoker.invokeDomainAction("infra_platform_links", legacyAction, principal, args);
     }
 
     @SuppressWarnings("unchecked")

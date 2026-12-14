@@ -166,9 +166,9 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > `maskProductionSecrets=true`）：密钥/账号/URL 值一律 `******`，键名与结构保留，
 > 正对「生产 vs 测试看哪些键值没对齐」；生产可写凭证明文永不出现在任何回包。
 
-### MCP v2 读写分离 12 工具面（2026-12-14 升级，共 70 动作）
+### MCP v2 读写分离 13 工具面（2026-12-14 升级，共 73 动作）
 
-- 只读与任务工具：`infra_session`、`infra_search`、`infra_connections`、`infra_resources`、`infra_configs`、`infra_topology`、`infra_platform_links`、`infra_tasks`
+- 只读与任务工具：`infra_session`、`infra_search`、`infra_diagnose`、`infra_connections`、`infra_resources`、`infra_configs`、`infra_topology`、`infra_platform_links`、`infra_tasks`
 - 受控写工具（需 `allowWrite=true` + `confirm=true`，严禁生产/public 写）：`infra_config_write`、`infra_ops_write`
 - 管理面工具（仅 `ADMIN` 角色）：`infra_admin_read`、`infra_admin_write`（需 `allowWrite=true` + `confirm=true`）
 
@@ -176,6 +176,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 |---|---|---|---|
 | `infra_session` | `session` / `security-audit` | session：认证即得；security-audit：`infra:mcp:overview` | 当前 Key 身份、权限、作用域、配额余量与统一安全审计流水（含 UI / WS / MCP 通道） |
 | `infra_search` | `search` | 具备 connection / config / resource-locator 读权限之一 | PG BM25 统一全文搜索（连接、资源、配置、平台链接、MCP Key），按主体权限与环境作用域自动裁剪 |
+| `infra_diagnose` | `service` / `resource` / `connection` | 具备 `infra:connection:view`、`infra:config:view` 或 `infra:resource-locator:view` 之一；每个对象仍按其所属权限与 scope 独立过滤 | 一跳聚合服务、逻辑资源或连接的配置/依赖/健康证据、发现、建议与当前权限可见的只读 `nextCall`；Draft 2020-12 严格结构，不含明文凭据或配置正文 |
 | `infra_connections` | `list` / `instances` / `get` / `related` / `verify` / `census` / `verification-history` / `redis-key-probe` / `cloud-api` / `dbx-config` | `infra:connection:view`（生产 `dbx-config` 另需导出授权与一次性 `exportToken`） | 连接目录分页（支持 `compact`/`fields` 投影与游标）、实例聚合、连接清册、连通校验、校验历史、Redis 元信息只读探针、云 OpenAPI 与脱敏 DBX 导出 |
 | `infra_resources` | `search` / `get` / `hosting` / `sources` / `refresh-policy` / `table-metadata` / `table-inspect` / `database-inspect` / `database-schema-diff` / `table-schema-diff` / `topic-health` / `topic-config` / `consumer-group-inspect` / `consumer-group-detail` / `index-inspect` / `index-mapping` / `detail-panels` / `cloud-detail` / `verify` / `live-search` / `console-link` | `infra:resource-locator:view`（`verify`/`live-search` 另需 `config` 权限） | 资源目录检索与一站式数据面只读侦察（默认 `includeDdl=false`、支持跨环境库结构 Diff `database-schema-diff` 与 Topic 实时客户端 IP/堆积 `topic-health(includeClients=true)`） |
 | `infra_configs` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `namespace-drift` / `list-history` / `get-history` / `list-listeners` / `publish-audit` / `referencing-resources` | `infra:config:view`（支持传 `environment`/`leftEnvironment`/`rightEnvironment` 自动解析 `namespaceId`） | Nacos 配置只读检索、脱敏正文、批量获取、跨环境 Diff、基于 PG 覆盖索引毫秒级 `namespace-drift` 与 BM25 `search-content`、变更历史、监听者与发布审计 |
@@ -259,7 +260,7 @@ null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取�
   SQL），扫描页数有硬上限 50，到上限如实返回已收集行+继续游标、不谎称翻完。
 - **REST 侧不动**：这是 MCP 面的翻页增强，REST 端点保持 `pageNum`/`pageSize` 契约。
 
-2026-11-19 起，`infra_config_center` 新增 `get-configs`（复数，**批量取原文**）——排障
+2026-11-19 起，`infra_configs` 新增 `get-configs`（复数，**批量取原文**）——排障
 对比 5-10 份配置时逐份 `get-config` 要打满整轮工具调用：
 
 - **入参**：`namespaceId`（必填）+ `dataIds`（必填，字符串数组 **1~10 条**，超 10 条
@@ -273,7 +274,7 @@ null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取�
   脱敏 / 截断），零旁路；配额按「一次 tools/call 一条」计（批量不放大计费，反向由
   上限 10 收敛——本工具面向排障对比，不是配置导出）。
 
-2026-11-20 起，`infra_config_center` 新增 `diff-group`（**组级跨环境对比**，把前端
+2026-11-20 起，`infra_configs` 新增 `diff-group`（**组级跨环境对比**，把前端
 GroupDiffDrawer 的组级对比语义下沉到工具面）与 `search-content`（**按内容找配置**——
 改了个密码/域名，想知道哪些配置文件里有）：
 
@@ -331,12 +332,31 @@ title asc）取满 `offset+limit` 取数窗口，再窗口内切片**——排�
   （`platform_group asc, sort_no asc, id asc` 稳定全序）。`completion/complete` 对
   `sortBy` 的枚举候选按工具分家，与各自校验白名单同源。
 
-2026-11-19 R21 起，`tools/list` 的每个工具描述符带 **`outputSchema`**（JSON Schema，MCP 规范
+2026-11-19 R21 起，`tools/list` 的每个工具描述符带 **`inputSchema`** 和 **`outputSchema`**（JSON Schema，MCP 规范
 字段）：描述的是 `tools/call` 结果里 `content[0].text` 反序列化后的 **data 形状**（本服务把工具
 返回统一包在 MCP content 信封里，schema 针对 data 本身）。按 `McpToolInvoker` 各分支的**真实
 返回**写实声明，多 action 工具用 `oneOf` 逐动作列顶层形状（宁粗勿假：records 行内字段多且
 演进快，只承诺到「调用方能解析」的粒度）。契约测试 `McpToolingTests$McpOutputSchemaTest`
 用「序列化真实返回对象 → 字段名对账」钉住 schema 与实现的漂移。
+
+所有 MCP v2 工具的输入与输出 schema 标注 `https://json-schema.org/draft/2020-12/schema`。
+`infra_diagnose` 的输入和输出由 Java 21 record 生成，嵌套输出对象关闭额外字段，并由
+NetworkNT Draft 2020-12 校验器在注册与调用返回时检查。输入 `action` 取 `service`、`resource`
+或 `connection`，分别要求 `serviceId`、`resourceKey` 或 `connectionId`。`environment` 接受
+宿主登记的环境名称，`depth` 为 `summary`、`standard` 或 `deep`。
+
+```json
+{
+  "action": "service",
+  "serviceId": "order-api",
+  "environment": "qa",
+  "depth": "standard"
+}
+```
+
+成功回包为 `{ action, ok, data }`。`data` 含 `subject`、`health`、`findings[]`、
+`dependencies` 与 `recommendations[]`，可见后续操作时附带 `nextCall: { tool, arguments, reason }`。
+`nextCall` 仅引用当前调用者有权使用的只读工具。配置正文、密码、密钥及凭据不会进入该回包。
 
 ## 4.1 生产写禁令（硬不变量，不是配置）
 
@@ -355,8 +375,8 @@ MCP 的调用方在进程之外、不在任何一次评审里——生产写漂�
 | `infra_platform_links.create` | 请求里的 `environment` | 指向生产 → 拒绝 |
 | `infra_platform_links.update` | **既有行 + 新值两侧都查** | 既有行在生产 → 拒绝（改到 qa 也算对生产行的写）；新值指向生产 → 拒绝 |
 | `infra_platform_links.delete` | 既有行 | 既有行在生产 → 拒绝 |
-| `infra_config_center.publish-config`（2026-11-21） | 目标命名空间的环境（**服务层**判定，与 REST `POST /config-center/publish` 同一条链） | 生产命名空间 → `PRODUCTION_PUBLISH_FORBIDDEN`（`-32003`）；**例外语义**：本行不是 `McpProductionGuard` 的代码硬不变量——`infrastructure.config-center.allow-publish-production=true` 显式打开时生产可发（REST 与 MCP 同时放行，发布动作的生产策略由宿主运维决策；其余五行的硬禁令没有任何配置能打开） |
-| `infra_config_center.delete-config`（2026-11-21 波10） | 目标命名空间的环境（**服务层**判定，与 REST `POST /config-center/delete` 同一条链） | 生产命名空间 → `PRODUCTION_DELETE_FORBIDDEN`（`-32003`）；例外语义同上——`infrastructure.config-center.allow-delete-production` 独立开关控制（**刻意不复用发布开关**：删除不可逆，语义更重，宿主运维应单独决策）；`expectedMd5` MCP 面必传防误删 |
+| `infra_config_write.publish-config`（2026-11-21） | 目标命名空间的环境（**服务层**判定，与 REST `POST /config-center/publish` 同一条链） | 生产命名空间 → `PRODUCTION_PUBLISH_FORBIDDEN`（`-32003`）；**例外语义**：本行不是 `McpProductionGuard` 的代码硬不变量——`infrastructure.config-center.allow-publish-production=true` 显式打开时生产可发（REST 与 MCP 同时放行，发布动作的生产策略由宿主运维决策；其余五行的硬禁令没有任何配置能打开） |
+| `infra_config_write.delete-config`（2026-11-21 波10） | 目标命名空间的环境（**服务层**判定，与 REST `POST /config-center/delete` 同一条链） | 生产命名空间 → `PRODUCTION_DELETE_FORBIDDEN`（`-32003`）；例外语义同上——`infrastructure.config-center.allow-delete-production` 独立开关控制（**刻意不复用发布开关**：删除不可逆，语义更重，宿主运维应单独决策）；`expectedMd5` MCP 面必传防误删 |
 
 **生产判定是白名单，不是黑名单**（2026-11-14 改的，别按旧口径理解）：
 
@@ -463,7 +483,7 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 | `infra://platform-links` | 平台链接全量列表 | `infra:resource-locator:view` |
 | `infra://configs/{namespaceId}/{dataId}{?group}` | **单份配置原文**（2026-11-19 刀2：模板形态，不进 `resources/list` 的具体资源列表） | `infra:config:view` |
 
-`infra://configs/*` 与 MCP 工具 `infra_config_center.get-config` **同读语义**（同一个
+`infra://configs/*` 与 MCP 工具 `infra_configs.get-config` **同读语义**（同一个
 `InfrastructureConfigCenterService#getConfig`，可见命名空间、group 白名单、原文脱敏
 「三守卫」全部在服务内部发生，资源面零旁路）；`{?group}` 是 RFC 6570 可选查询参数
 （实例化形如 `infra://configs/ns-qa/app.yaml?group=QA_GROUP`，缺省 `DEFAULT_GROUP`）。
@@ -533,7 +553,7 @@ Redis key 是否存在与类型），把用户真实会问的一串问题串成�
 只给到工具名 → 补该工具 action 清单；给了 `tool.action` 没给参数名 → 补该动作的参数名
 （与 invoker 校验白名单**同一份常量**，绝不建议一个会被 `-32602` 拒掉的参数）；
 给了参数名 → 枚举参数（`sortBy` / `sortOrder` / `matchMode` / `productTypes` / `resourceTypes` /
-`structureStatuses`）补合法值，`infra_config_center` 的 `namespaceId` 类参数在配置中心可用
+`structureStatuses`）补合法值，`infra_configs` 的 `namespaceId` 类参数在配置中心可用
 （且 key 有 `infra:config:view`）时回真实命名空间，未装配/无权限如实为空。
 候选上限 20 条（截断时 `total` 报全量数、`hasMore` 如实置位）；空 ref / 未知 ref
 返回空候选数组而非报错——补全是尽力而为语义。
@@ -723,7 +743,7 @@ MCP 客户端都支持的最古老传输），对服务端说 **streamable HTTP*
 ## 7. 安全姿态（默认 fail-closed）
 
 - 默认只读；写/破坏性动作需 `allow-write: true` + 对应权限 + `confirm: true` + 审计（连接 `refresh`、配置发布 `publish-config` 已按此门禁接入）。
-- **生产写永远不出 MCP**（§4.1）：不是「默认关闭」，是代码里的硬不变量，无配置可开。唯一例外：`infra_config_center.publish-config` 的生产拒由**服务层**承担（与 REST `/config-center/publish` 同一条链、`allow-publish-production` 控制）——该动作的生产策略语义与 REST 完全一致，不因走 MCP 面而更宽或更窄（见 §4.1 表末行）。`delete-config`（2026-11-21 波10 起）同款服务层例外，独立开关 `allow-delete-production` 控制。
+- **生产写永远不出 MCP**（§4.1）：不是「默认关闭」，是代码里的硬不变量，无配置可开。唯一例外：`infra_config_write.publish-config` 的生产拒由**服务层**承担（与 REST `/config-center/publish` 同一条链、`allow-publish-production` 控制）——该动作的生产策略语义与 REST 完全一致，不因走 MCP 面而更宽或更窄（见 §4.1 表末行）。`delete-config`（2026-11-21 波10 起）同款服务层例外，独立开关 `allow-delete-production` 控制。
 - **secret-reveal / copy 默认完全不进 MCP 工具面**（最敏感能力）。
 - key 比对定长比较；key 从密管/环境注入，勿明文入库。
 - 多实例部署时 key 配置应一致（或改由 `McpKeyStore` SPI 统一管理，后续切片）。
@@ -1107,6 +1127,7 @@ HOST_MCP_TOKEN=<operator-key> node scripts/verify-host-mcp-actions.mjs   --base 
 
 | 用户原话（典型） | 动作 | 返回里直接读 |
 |---|---|---|
+| 这个服务/资源/连接为什么异常？下一步可以查什么？ | `infra_diagnose.service`（`serviceId`）、`infra_diagnose.resource`（`resourceKey`）或 `infra_diagnose.connection`（`connectionId`），可加 `environment` 与 `depth` | 一跳汇总 `data.subject` / `health` / `findings[]` / `dependencies` / `recommendations[]`；`nextCall` 只给当前权限可见的只读动作 |
 | 这个表/这个 topic 在哪个实例？实例链接发我 | `infra_resources.get`（`resourceKey`） | `locations[]`（instanceId/instanceName/namespaceId/group/dataId/connectionId/环境）+ `structureVariants[]`；要人可点的控制台链接再调 `infra_resources.console-link`（`pageType` 按资源类型） |
 | 这个表预估数据量多少？ | `infra_resources.table-metadata`（`resourceKey`+`structureVariantId`） | `estimatedRows`（null=统计不可得，**不是 0**）+ `estimatedRowsSource` + `statisticsUpdatedAt` |
 | 表结构是什么？索引都有哪些？ | 同上 | `columns[]`（名/类型/可空/默认/注释）+ `indexes[]`（名/唯一性/列序）+ `ddl`/`ddlSections` |

@@ -4,12 +4,15 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadConfig;
 
 import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder.McpCallContextView;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -17,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,8 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
@@ -148,11 +152,8 @@ public class McpJsonRpcHandler {
         this.batchBudgetMs = millis;
         return this;
     }
-    private static final ExecutorService TOOL_EXECUTOR = Executors.newCachedThreadPool((runnable) -> {
-        Thread thread = new Thread(runnable, "infra-mcp-tool");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static final ExecutorService TOOL_EXECUTOR = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("infra-mcp-tool-", 1L).factory());
     /** 共享守护定时器池：替代每异步任务起一条 sleep 180s 的裸线程，任务完成即 cancel ScheduledFuture。 */
     private static final ScheduledExecutorService CEILING_SCHEDULER =
             Executors.newScheduledThreadPool(2, new java.util.concurrent.ThreadFactory() {
@@ -175,8 +176,58 @@ public class McpJsonRpcHandler {
      */
     /** 重型数据面并发上限（16 槽；轻量 PG/控制面工具绕过该信号量，不与重任务互相阻塞）。 */
     static final int MAX_INFLIGHT_TOOL_TASKS = 16;
-    private static final java.util.concurrent.atomic.AtomicInteger INFLIGHT_TOOL_TASKS =
-            new java.util.concurrent.atomic.AtomicInteger();
+    static final int MAX_TOTAL_INFLIGHT_TOOL_TASKS = 128;
+    private static final Bulkhead TOOL_TASK_BULKHEAD = Bulkhead.of("infra-mcp-tools",
+            BulkheadConfig.custom().maxConcurrentCalls(MAX_TOTAL_INFLIGHT_TOOL_TASKS)
+                    .maxWaitDuration(Duration.ZERO).build());
+    private static final Bulkhead HEAVY_TOOL_TASK_BULKHEAD = Bulkhead.of("infra-mcp-heavy-tools",
+            BulkheadConfig.custom().maxConcurrentCalls(MAX_INFLIGHT_TOOL_TASKS)
+                    .maxWaitDuration(Duration.ZERO).build());
+
+    private static final class TaskPermits {
+        private final boolean heavy;
+        private final AtomicInteger state = new AtomicInteger();
+
+        private TaskPermits(boolean heavy) {
+            this.heavy = heavy;
+        }
+
+        private static TaskPermits acquire(boolean heavy) {
+            if (!TOOL_TASK_BULKHEAD.tryAcquirePermission()) {
+                return null;
+            }
+            if (heavy && !HEAVY_TOOL_TASK_BULKHEAD.tryAcquirePermission()) {
+                TOOL_TASK_BULKHEAD.onComplete();
+                return null;
+            }
+            return new TaskPermits(heavy);
+        }
+
+        private boolean markRunning() {
+            return state.compareAndSet(0, 1);
+        }
+
+        private boolean cancelBeforeStart() {
+            if (state.compareAndSet(0, 2)) {
+                release();
+                return true;
+            }
+            return false;
+        }
+
+        private void finish() {
+            if (state.compareAndSet(1, 2)) {
+                release();
+            }
+        }
+
+        private void release() {
+            TOOL_TASK_BULKHEAD.onComplete();
+            if (heavy) {
+                HEAVY_TOOL_TASK_BULKHEAD.onComplete();
+            }
+        }
+    }
 
 
     /** 实现基线（协议身份仍以 {@link McpProtocol#BASELINE} 为唯一真相）。 */
@@ -298,6 +349,11 @@ public class McpJsonRpcHandler {
      * 加批内序号后缀比拆 requestId 更不破坏「一次请求一个 id」的既有语义。
      */
     public Object handle(String body, String authorizationHeader, McpCallContext transport) {
+        return handleInternal(body, authorizationHeader, transport, null, false);
+    }
+
+    private Object handleInternal(String body, String authorizationHeader, McpCallContext transport,
+                                  JsonNode parsedRoot, boolean alreadyParsed) {
         McpCallContext context = transport == null ? new McpCallContext() : transport;
         String requestId = context.ensureRequestId();
         long startedAt = System.currentTimeMillis();
@@ -307,7 +363,7 @@ public class McpJsonRpcHandler {
         McpPrincipal principal = null;
         Map<String, Object> response;
         try {
-            JsonNode root = objectMapper.readTree(body == null ? "" : body);
+            JsonNode root = alreadyParsed ? parsedRoot : objectMapper.readTree(body == null ? "" : body);
             if (root != null && root.isArray()) {
                 // 2025-03-26 批量：整个数组的响应不是本方法能表达的形状（List），交专门路径。
                 // 批内各项的审计/配额在递归调用本方法时逐条发生——批量不是「一次调用」，
@@ -680,13 +736,7 @@ public class McpJsonRpcHandler {
                     }
                     continue;
                 }
-                Object outcome;
-                try {
-                    outcome = handle(objectMapper.writeValueAsString(item), authorizationHeader, context);
-                } catch (JsonProcessingException ex) {
-                    // 已解析的 JsonNode 再序列化理论上不会失败，这里兜的是未来实现变化
-                    outcome = failure(null, -32600, "INVALID_REQUEST: 批内项无法处理: " + ex.getOriginalMessage());
-                }
+                Object outcome = handleInternal(null, authorizationHeader, context, item, true);
                 if (isNotificationItem(item)) {
                     // 通知项：单条链路已留档（不计费），但规范要求它不占响应位
                     continue;
@@ -933,6 +983,19 @@ public class McpJsonRpcHandler {
                 throw McpException.forbidden("infra_topology.app-dependencies 需要 infra:connection:view 或 infra:config:view");
             }
         }
+        if (McpToolRegistry.TOOL_DIAGNOSE.equals(tool)) {
+            if ("service".equals(action)
+                    && !principal.hasPermission("infra:connection:view")
+                    && !principal.hasPermission("infra:config:view")) {
+                throw McpException.forbidden("infra_diagnose.service 需要 infra:connection:view 或 infra:config:view");
+            }
+            if ("resource".equals(action) && !principal.hasPermission("infra:resource-locator:view")) {
+                throw McpException.forbidden("infra_diagnose.resource 需要 infra:resource-locator:view");
+            }
+            if ("connection".equals(action) && !principal.hasPermission("infra:connection:view")) {
+                throw McpException.forbidden("infra_diagnose.connection 需要 infra:connection:view");
+            }
+        }
 
         // 显式环境/命名空间作用域前置校验
         String singleEnv = McpArgumentValidator.string(safeArgs, "environment");
@@ -1104,6 +1167,9 @@ public class McpJsonRpcHandler {
             envelope = McpStructuredContentNormalizer.wrapSuccess(action, rawData, meta);
         }
         Map<String, Object> guarded = McpPayloadGuard.guard(envelope, McpPayloadGuard.DEFAULT_MAX_SYNC_BYTES);
+        if (definition != null && definition.getOutputSchema() != null) {
+            registry.validateOutput(definition.getName(), guarded);
+        }
         String text = objectMapper.writeValueAsString(guarded);
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
@@ -1151,7 +1217,7 @@ public class McpJsonRpcHandler {
      * {@code resources/templates/list} 同款收窄：模板的 URI scheme 决定归属工具——
      * {@code toolForUri} 按前缀匹配，天然认得 RFC 6570 模板形态
      * （{@code infra://connections/{connectionId}} → infra_connections、
-     * {@code infra://configs/{namespaceId}/{dataId}{?group}} → infra_config_center）。
+     * {@code infra://configs/{namespaceId}/{dataId}{?group}} → infra_configs）。
      */
     private static List<Map<String, Object>> visibleTemplates(McpPrincipal principal) {
         List<Map<String, Object>> visible = new ArrayList<Map<String, Object>>();
@@ -1412,32 +1478,43 @@ public class McpJsonRpcHandler {
         final AtomicReference<ScheduledFuture<?>> ceilingRef = new AtomicReference<ScheduledFuture<?>>();
         final AtomicReference<ScheduledFuture<?>> remoteCancelRef = new AtomicReference<ScheduledFuture<?>>();
         final boolean countsAgainstHeavyLimit = !isLightweightTool(tool);
+        final TaskPermits taskPermits = TaskPermits.acquire(countsAgainstHeavyLimit);
 
         InfrastructureCancelContext.registerToken(cancelToken);
         if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
             InfrastructureCancelContext.registerAlias(httpRequestId, cancelToken);
         }
 
-        entry.onCancel(() -> {
-            slot.onCancel(tasks, "客户端已取消");
-            cancelToken.cancel("mcp-client-cancelled");
-        });
-
-        if (countsAgainstHeavyLimit && INFLIGHT_TOOL_TASKS.incrementAndGet() > MAX_INFLIGHT_TOOL_TASKS) {
-            INFLIGHT_TOOL_TASKS.decrementAndGet();
+        if (taskPermits == null) {
             inFlight.release(entry);
             InfrastructureCancelContext.unregisterToken(cancelToken);
             if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
                 InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
             }
             throw McpException.rateLimited("MCP_SERVER_BUSY",
-                    "SERVER_BUSY: " + label + " 重型数据面并发读已达上限（" + MAX_INFLIGHT_TOOL_TASKS
+                    "SERVER_BUSY: " + label + " MCP 工具并发读已达上限（总量 "
+                            + MAX_TOTAL_INFLIGHT_TOOL_TASKS + "，重型数据面 " + MAX_INFLIGHT_TOOL_TASKS
                             + "），本次未执行；请 " + (DATA_STORE_RETRY_AFTER_MS / 1000L) + " 秒后重试。", 5);
         }
+
+        entry.onCancel(() -> {
+            slot.onCancel(tasks, "客户端已取消");
+            cancelToken.cancel("mcp-client-cancelled");
+            if (taskPermits.cancelBeforeStart()) {
+                InfrastructureCancelContext.unregisterToken(cancelToken);
+                if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
+                    InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
+                }
+                inFlight.release(entry);
+            }
+        });
 
         Future<T> future;
         try {
             future = TOOL_EXECUTOR.submit(() -> {
+                if (!taskPermits.markRunning()) {
+                    throw new java.util.concurrent.CancellationException("MCP task cancelled before start");
+                }
                 McpCallContext previousCallContext = McpCallContext.enter(context);
                 McpTaskStore.ProgressSink previousSink = McpTaskStore.enterActive(slot);
                 try (InfrastructureCancelContext.Scope cancelScope =
@@ -1492,16 +1569,12 @@ public class McpJsonRpcHandler {
                         InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
                     }
                     inFlight.release(entry);
-                    if (countsAgainstHeavyLimit) {
-                        INFLIGHT_TOOL_TASKS.decrementAndGet();
-                    }
+                    taskPermits.finish();
                 }
             });
         } catch (java.util.concurrent.RejectedExecutionException rejected) {
             inFlight.release(entry);
-            if (countsAgainstHeavyLimit) {
-                INFLIGHT_TOOL_TASKS.decrementAndGet();
-            }
+            taskPermits.cancelBeforeStart();
             InfrastructureCancelContext.unregisterToken(cancelToken);
             if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
                 InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
@@ -1557,6 +1630,7 @@ public class McpJsonRpcHandler {
             entry.markCancelled();
             slot.onCancel(tasks, "服务端处理被中断");
             future.cancel(true);
+            taskPermits.cancelBeforeStart();
             inFlight.release(entry);
             throw McpException.cancelled(label);
         } catch (java.util.concurrent.CancellationException cancelled) {
@@ -1739,7 +1813,7 @@ public class McpJsonRpcHandler {
      *     同一份常量，见 {@link McpToolInvoker#completionArgumentNames}——补全绝不建议
      *     一个会被 -32602 拒掉的参数）；</li>
      * <li>给了参数名 → 枚举参数（sortBy/sortOrder/matchMode/productTypes/resourceTypes/
-     *     structureStatuses）给合法值；{@code infra_config_center.*} 的 namespaceId 类参数
+     *     structureStatuses）给合法值；{@code infra_configs.*} 的 namespaceId 类参数
      *     在配置中心可用时回真实命名空间（不可用如实为空）；运行时数据（keyword、连接 id）
      *     依旧不猜——客户端能用 tools/call 自己取。</li>
      * </ul>

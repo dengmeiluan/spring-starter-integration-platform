@@ -167,7 +167,7 @@ public final class McpServerCard {
                 "按关键词/环境定位服务，拿到连接目录"));
         rows.add(recommend("infra_resources", Arrays.asList("search"),
                 "按 BM25 检索资源目录（库/表/Topic/索引）"));
-        rows.add(recommend("infra_config_center", Arrays.asList("diff"),
+        rows.add(recommend("infra_configs", Arrays.asList("diff"),
                 "按 Data ID 对比两套环境的配置差异"));
         // 只推荐注册表里真实存在的工具：推荐一个不存在的名字，客户端会立刻撞 -32601
         List<Map<String, Object>> filtered = new ArrayList<Map<String, Object>>();

@@ -109,6 +109,9 @@ public class InfrastructureTopologyQueryService {
                 cfg.put("md5", metadata.getNacosMd5());
                 cfg.put("hasSecrets", Boolean.valueOf(metadata.isHasSecrets()));
                 cfg.put("lineCount", Integer.valueOf(metadata.getLineCount()));
+                if (metadata.getLastSyncedAt() != null) {
+                    cfg.put("lastSyncedAt", metadata.getLastSyncedAt());
+                }
             }
             configs.add(cfg);
         }
@@ -140,9 +143,16 @@ public class InfrastructureTopologyQueryService {
             String env = vo != null && vo.getEnvironment() != null ? vo.getEnvironment() : edge.getEnvironment();
             if (env != null) item.put("environment", env);
             if (vo != null) {
+                if (vo.getNamespaceId() != null) item.put("namespaceId", vo.getNamespaceId());
                 if (vo.getInstanceName() != null) item.put("instanceName", vo.getInstanceName());
                 if (vo.getEndpointSummary() != null) item.put("endpointSummary", vo.getEndpointSummary());
                 if (vo.getConnectivityStatus() != null) item.put("connectivityStatus", vo.getConnectivityStatus());
+                if (vo.getHealthState() != null) item.put("healthState", vo.getHealthState());
+                if (vo.getHealthReasonCode() != null) item.put("healthReasonCode", vo.getHealthReasonCode());
+                if (vo.getHealthReasonText() != null) item.put("healthReasonText", vo.getHealthReasonText());
+                if (vo.getParseStatus() != null) item.put("parseStatus", vo.getParseStatus());
+                if (vo.getLatencyMs() != null) item.put("latencyMs", vo.getLatencyMs());
+                if (vo.isStale()) item.put("stale", Boolean.TRUE);
                 if (vo.getResourceCount() != null) item.put("resourceCount", vo.getResourceCount());
             } else if (edge.getTargetLabel() != null) {
                 item.put("label", edge.getTargetLabel());
@@ -231,6 +241,61 @@ public class InfrastructureTopologyQueryService {
             }
         }
         return map;
+    }
+
+    /** One snapshot read for a set of connection definitions. Callers still apply their own scope. */
+    public List<InfrastructureConnectionVO> connectionDefinitions(List<String> connectionIds) {
+        if (connectionIds == null || connectionIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> requested = new LinkedHashSet<String>(connectionIds);
+        List<InfrastructureConnectionVO> rows = new ArrayList<InfrastructureConnectionVO>();
+        for (InfrastructureConnectionVO connection : indexConnections().values()) {
+            if (requested.contains(connection.getConnectionId())) {
+                rows.add(connection);
+            }
+        }
+        rows.sort(java.util.Comparator.comparing(InfrastructureConnectionVO::getConnectionId));
+        return rows;
+    }
+
+    /** Set-based reverse impact for a resource backed by several physical connections. */
+    public Map<String, Object> connectionsReverseImpact(List<String> connectionIds,
+                                                       List<String> environments,
+                                                       List<String> namespaces) {
+        List<DependencyEdge> incoming = edgeStore.findByTargets(
+                InfrastructureDependencyEdgeStore.TYPE_CONNECTION, connectionIds, environments);
+        Set<String> allowedNamespaces = namespaces == null || namespaces.isEmpty()
+                ? null : new LinkedHashSet<String>(namespaces);
+        Map<String, Map<String, Object>> configs = new LinkedHashMap<String, Map<String, Object>>();
+        for (DependencyEdge edge : incoming) {
+            String[] coordinate = edge.getSourceKey().split("\\|", 3);
+            if (coordinate.length != 3
+                    || (allowedNamespaces != null && !allowedNamespaces.contains(coordinate[0]))) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("namespaceId", coordinate[0]);
+            row.put("group", coordinate[1]);
+            row.put("dataId", coordinate[2]);
+            if (edge.getEnvironment() != null) {
+                row.put("environment", edge.getEnvironment());
+            }
+            configs.putIfAbsent(edge.getSourceKey(), row);
+        }
+        List<DependencyEdge> appEdges = edgeStore.findByTargets(
+                InfrastructureDependencyEdgeStore.TYPE_CONFIG,
+                new ArrayList<String>(configs.keySet()), environments);
+        Set<String> apps = new LinkedHashSet<String>();
+        for (DependencyEdge edge : appEdges) {
+            if (InfrastructureDependencyEdgeStore.TYPE_APP.equals(edge.getSourceType())) {
+                apps.add(edge.getSourceKey());
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("referencingConfigs", new ArrayList<Map<String, Object>>(configs.values()));
+        result.put("affectedApps", new ArrayList<String>(apps));
+        return result;
     }
 
     private static Map<String, Object> buildSummary(int configCount, int connCount, Map<String, Integer> byProduct) {

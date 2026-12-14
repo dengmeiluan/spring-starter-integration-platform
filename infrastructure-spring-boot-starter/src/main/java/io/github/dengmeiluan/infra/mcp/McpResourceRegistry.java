@@ -16,7 +16,7 @@ import java.util.Map;
  * 它是「配置文件原文」，与「目录条目」是两种东西——所以不进 {@code resources/list}
  * 的具体资源列表（客户端会把一份 Nacos 原文当成一个可寻址的资源节点），
  * 而是按「命名空间 + Data ID」的坐标经 {@code resources/read} 精确取原文，
- * 读语义与工具面 {@code infra_config_center.get-config} 完全同源（同一服务、同一套
+ * 读语义与工具面 {@code infra_configs.get-config} 完全同源（同一服务、同一套
  * 可见命名空间 / group 白名单 / 原文脱敏守卫，见 {@link McpResourceReader}）。
  *
  * <h3>URI 前缀 {@code infra://} 的理由</h3>
@@ -45,7 +45,7 @@ public final class McpResourceRegistry {
     /**
      * 单份配置原文模板（2026-11-19 刀2）。RFC 6570 形式：
      * {@code {namespaceId}} / {@code {dataId}} 必填，{@code {?group}} 是可选查询参数
-     * （缺省走服务的 DEFAULT_GROUP），读语义与工具面 {@code infra_config_center.get-config}
+     * （缺省走服务的 DEFAULT_GROUP），读语义与工具面 {@code infra_configs.get-config}
      * 完全同源，没有任何旁路。
      */
     public static final String CONFIG_TEMPLATE =
@@ -56,7 +56,7 @@ public final class McpResourceRegistry {
     /** 资源读取所需的权限串（与工具面同一套，不放宽）。 */
     static final String CONNECTION_VIEW = "infra:connection:view";
     static final String RESOURCE_VIEW = "infra:resource-locator:view";
-    /** 配置原文读取的门禁：与工具面 infra_config_center.get-config 同一权限串。 */
+    /** 配置原文读取的门禁：与工具面 infra_configs.get-config 同一权限串。 */
     static final String CONFIG_VIEW = "infra:config:view";
 
     private static final List<String> CONCRETE = Collections.unmodifiableList(
@@ -116,14 +116,14 @@ public final class McpResourceRegistry {
         // 会按 format 精确回报（见 McpResourceReader#configMimeType）。
         List<Map<String, Object>> configArguments = new ArrayList<Map<String, Object>>();
         configArguments.add(argument("namespaceId",
-                "命名空间 ID；可从工具 infra_config_center.list-namespaces 取（须对本 key 可见）", true));
-        configArguments.add(argument("dataId", "配置的 Data ID；可从 infra_config_center.list-configs 取", true));
+                "命名空间 ID；可从工具 infra_configs.list-namespaces 取（须对本 key 可见）", true));
+        configArguments.add(argument("dataId", "配置的 Data ID；可从 infra_configs.list-configs 取", true));
         configArguments.add(argument("group",
                 "可选分组（RFC 6570 {?group} 查询参数形态）；缺省 DEFAULT_GROUP。"
                         + "分组白名单内的分组才读得到——与工具面同一条守卫", false));
         rows.add(template(CONFIG_TEMPLATE, "infra-config-content",
                 "单份配置原文（按命名空间 + Data ID 精确取，可带 {?group} 可选参数）。"
-                        + "与 MCP 工具 infra_config_center.get-config 同读语义、同 group 白名单"
+                        + "与 MCP 工具 infra_configs.get-config 同读语义、同 group 白名单"
                         + "与原文脱敏纪律（生产命名空间默认打码，contents 里 masked=true 如实标注）；"
                         + "受限凭据口径（credentialScope 非 full）的 key：内容无论命名空间"
                         + "一律按生产纪律脱敏（masked 如实标注）。"

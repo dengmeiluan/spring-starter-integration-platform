@@ -41,7 +41,7 @@ public class McpConfigHandler {
             if (snapStore != null) {
                 return searchContentViaPg(principal, normalized, snapStore);
             }
-            return invoker.invokeLegacy("infra_config_center", "search-content", principal, stripHelperArgs(normalized));
+            return invoker.invokeDomainAction("infra_config_center", "search-content", principal, stripHelperArgs(normalized));
         }
 
         // PG 覆盖索引零 TOAST 快速路径：namespace-drift
@@ -67,12 +67,12 @@ public class McpConfigHandler {
                 drift.put("source", "pg-config-snapshot");
                 return drift;
             }
-            return invoker.invokeLegacy("infra_config_center", "namespace-drift", principal, stripHelperArgs(normalized));
+            return invoker.invokeDomainAction("infra_config_center", "namespace-drift", principal, stripHelperArgs(normalized));
         }
 
         // 其余只读动作前执行 McpScopeEnforcer 命名空间/环境双向校验
         enforceNamespaceScopes(principal, args, normalized);
-        return invoker.invokeLegacy("infra_config_center", action, principal, stripHelperArgs(normalized));
+        return invoker.invokeDomainAction("infra_config_center", action, principal, stripHelperArgs(normalized));
     }
 
     public Object handleWrite(McpPrincipal principal, String action, Map<String, Object> args) {
@@ -91,7 +91,7 @@ public class McpConfigHandler {
         boolean confirm = Boolean.TRUE.equals(args.get("confirm"));
         McpScopeEnforcer.requireNonProdWrite(principal, env, nsId, confirm, "infra_config_write." + action);
         if ("publish-config".equals(action) || "delete-config".equals(action) || "rollback-config".equals(action)) {
-            return invoker.invokeLegacy("infra_config_center", action, principal, stripHelperArgs(normalized));
+            return invoker.invokeDomainAction("infra_config_center", action, principal, stripHelperArgs(normalized));
         }
         throw McpException.actionUnsupported("infra_config_write", action);
     }

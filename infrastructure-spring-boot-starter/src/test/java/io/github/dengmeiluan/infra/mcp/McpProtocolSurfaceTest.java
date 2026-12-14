@@ -977,39 +977,40 @@ class McpProtocolSurfaceTest {
     }
 
     /**
-     * 2026-11-22 波10 R187 之二：批量循环里「已解析 JsonNode 再序列化」的防御性兜底
-     * （handleBatch 的 catch JsonProcessingException——理论上不可达，兜的是未来实现
-     * 变化）。用 mock ObjectMapper 逼出该分支，钉住行为契约：**兜底以 id=null 的
-     * -32600 错误对象占位**，绝不吞项（吞项 = 客户端少一条响应、对不上序号）、
-     * 也不连坐（异常被该项独立消化，不外抛废全批）。
+    /**
+     * Wave B4 零二次序列化契约：handleBatch 直接分派已解析 JsonNode，绝不再调
+     * ObjectMapper#writeValueAsString（即使 writeValueAsString 抛异常也不影响正常项），
+     * 同时批内非法非对象项仍独立返回 -32600 而不吞项、不连坐。
      */
     @Test
-    void batchSerializationFallbackRejectsItemAsInvalidRequestWhenWriteAsStringFails()
+    void batchDispatchesParsedJsonNodesWithoutReserializationAndIsolatesMalformedItems()
             throws Exception {
-        com.fasterxml.jackson.databind.node.ArrayNode batch =
-                new ObjectMapper().createArrayNode();
-        batch.addObject().put("jsonrpc", "2.0").put("id", 7).put("method", "ping");
-        ObjectMapper mapper = mock(ObjectMapper.class);
-        org.mockito.Mockito.when(mapper.readTree(org.mockito.ArgumentMatchers.anyString()))
-                .thenReturn(batch);
-        org.mockito.Mockito.when(mapper.writeValueAsString(org.mockito.ArgumentMatchers.any()))
-                .thenThrow(new com.fasterxml.jackson.core.JsonProcessingException("boom") { });
+        ObjectMapper mapper = new ObjectMapper() {
+            @Override
+            public String writeValueAsString(Object value)
+                    throws com.fasterxml.jackson.core.JsonProcessingException {
+                throw new com.fasterxml.jackson.core.JsonProcessingException("boom") { };
+            }
+        };
         McpProperties properties = properties();
         McpJsonRpcHandler handler = new McpJsonRpcHandler(new McpToolRegistry(),
                 new McpAccessService(properties, new NoOpInfrastructureAuditLogger()),
                 okDispatcher(), mapper, new McpCallAuditRecorder(
                         new InMemoryMcpCallAuditStore(), properties),
                 reader(properties), properties, "/mcp");
-        Object response = handler.handle("[{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}]",
+        Object response = handler.handle("[{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"},\"not-an-object\"]",
                 "Bearer " + TOKEN);
-        assertTrue(response instanceof List, "兜底不废全批：批次照常回响应数组");
+        assertTrue(response instanceof List, "批次照常回响应数组");
         List<?> items = (List<?>) response;
-        assertEquals(1, items.size(), "序列化失败的项以错误对象占位，不吞项");
-        Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) items.get(0)).get("error");
+        assertEquals(2, items.size(), "有效项与非法项均不吞项");
+        Map<?, ?> first = (Map<?, ?>) items.get(0);
+        assertEquals(7, ((Number) first.get("id")).intValue());
+        assertNotNull(first.get("result"), "直接分派 JsonNode 不触发二次序列化，ping 正常返回");
+        Map<?, ?> second = (Map<?, ?>) items.get(1);
+        Map<?, ?> error = (Map<?, ?>) second.get("error");
+        assertNotNull(error, "非法批内项应返回错误对象");
         assertEquals(-32600, ((Number) error.get("code")).intValue());
-        assertTrue(String.valueOf(error.get("message")).contains("无法处理"),
-                "兜底文案指明是批内项处理失败：" + error.get("message"));
-        assertNull(((Map<?, ?>) items.get(0)).get("id"));
+        assertNull(second.get("id"));
     }
 
     // ───────────────────────── 拒绝链日志字段 ─────────────────────────

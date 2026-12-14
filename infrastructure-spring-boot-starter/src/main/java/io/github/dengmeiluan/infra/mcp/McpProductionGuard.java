@@ -37,7 +37,7 @@ import java.util.Set;
  *   <li>平台链接改/删：先查既有行的环境，既有行在生产 → 拒绝（改与删都算写）。</li>
  * </ol>
  */
-final class McpProductionGuard {
+public final class McpProductionGuard {
 
     /**
      * 生产环境的**词元**集合（小写、按分隔符切词后比对）。
@@ -91,7 +91,7 @@ final class McpProductionGuard {
      * <p>保留词元解析而不改成字符串相等，是为了让 {@code intl-qa}、{@code cn_uat}、
      * {@code qa2} 这类带前后缀的测试环境仍被正确识别为测试（否则会把它们误锁）。
      */
-    static boolean isProduction(String environment) {
+    public static boolean isProduction(String environment) {
         if (environment == null || environment.trim().isEmpty()) {
             // 没配置环境 ≠ 不是生产。这是 fail-closed 的核心一条。
             return true;
@@ -118,7 +118,7 @@ final class McpProductionGuard {
     }
 
     /** 环境集合里是否含生产。 */
-    static boolean containsProduction(Iterable<String> environments) {
+    public static boolean containsProduction(Iterable<String> environments) {
         if (environments == null) {
             return false;
         }
@@ -136,7 +136,7 @@ final class McpProductionGuard {
      * <p>空 {@code environments} 不是「不限」，而是「全部」——它会扫到生产连接，
      * 所以与显式写 {@code prod} 同罪，一样拒绝。
      */
-    static void requireNonProductionConnectionRefresh(InfrastructureConnectionQuery query) {
+    public static void requireNonProductionConnectionRefresh(InfrastructureConnectionQuery query) {
         List<String> environments = query == null ? null : query.getEnvironments();
         if (environments == null || environments.isEmpty()) {
             throw McpException.forbidden("MCP 不得触发生产写：连接刷新必须显式限定非生产环境。"
@@ -154,7 +154,7 @@ final class McpProductionGuard {
      * <p>调用方自报的环境可以撒慌（把 prod 资源说成 qa），所以必须回查服务。
      * 查不到位置时也拒绝——「查不到」不等于「不在生产」。
      */
-    static void requireNonProductionResourceRefresh(
+    public static void requireNonProductionResourceRefresh(
             InfrastructureResourceLocatorService resources,
             String resourceKey,
             io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope access) {
@@ -196,7 +196,7 @@ final class McpProductionGuard {
      *       fail-closed 判定（只有明确属于测试白名单的命名空间放行）。</li>
      * </ol>
      */
-    static void requireNonProductionConfigWrite(
+    public static void requireNonProductionConfigWrite(
             String namespaceId,
             InfrastructureConfigCenterService configCenterService) {
         String trimmed = namespaceId == null ? null : namespaceId.trim();
@@ -307,7 +307,7 @@ final class McpProductionGuard {
     }
 
     /** 平台链接写入（新增/修改）的生产写禁令：看请求里要写进去的环境。 */
-    static void requireNonProductionPlatformLinkWrite(InfrastructurePlatformLinkSaveRequest request) {
+    public static void requireNonProductionPlatformLinkWrite(InfrastructurePlatformLinkSaveRequest request) {
         if (request != null && isProduction(request.getEnvironment())) {
             throw McpException.forbidden("MCP 不得触发生产写：平台链接的 environment 指向生产环境 "
                     + request.getEnvironment());
@@ -320,7 +320,7 @@ final class McpProductionGuard {
      * <p>只查新值不够——把一条生产链接「改到 qa」同样是对生产行的写；
      * 只查既有行也不够——把一条 qa 链接「改到 prod」等于在生产建档。两边都查。
      */
-    static void requireNonProductionPlatformLinkMutation(
+    public static void requireNonProductionPlatformLinkMutation(
             InfrastructurePlatformLinkService platformLinks,
             Long id,
             InfrastructurePlatformLinkSaveRequest request) {

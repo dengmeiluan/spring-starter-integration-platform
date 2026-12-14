@@ -16,6 +16,7 @@ const read = (relative) => readFileSync(fileURLToPath(new URL(relative, import.m
 
 const registry = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolRegistry.java');
 const invoker = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolInvoker.java');
+const dispatcher = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolDispatcher.java');
 const docs = read('../../../docs/MCP.md');
 
 const declared = [...registry.matchAll(/public static final String TOOL_[A-Z_]+ = "(infra_[a-z_]+)";/g)].map((m) => m[1]);
@@ -35,6 +36,12 @@ test('声明的工具面与派发实现一一对应（declared == dispatchable�
   );
 });
 
+test('McpToolInvoker 是实现稳定 dispatcher 契约的路由门面', () => {
+  assert.match(invoker, /class McpToolInvoker implements McpToolDispatcher/);
+  assert.doesNotMatch(invoker, /extends McpActionRuntime/);
+  assert.match(dispatcher, /Object invoke\(McpPrincipal principal, String tool, String action, Map<String, Object> arguments\)/);
+});
+
 test('敏感动作默认不进 MCP 工具面（secret reveal/copy）', () => {
   assert.doesNotMatch(registry, /"(reveal|copy)"/, 'secret-reveal/copy 默认不得声明进 MCP 工具面');
 });
@@ -43,6 +50,16 @@ test('每个声明的工具都在 docs/MCP.md 登记', () => {
   for (const tool of declared) {
     assert.match(docs, new RegExp('`' + tool + '`'), `${tool} 未在 docs/MCP.md 登记`);
   }
+});
+
+test('诊断工具动作与文档一致，配置工具使用 infra_configs 唯一名称', () => {
+  assert.ok(declared.includes('infra_diagnose'), 'registry 未声明 infra_diagnose');
+  for (const action of ['service', 'resource', 'connection']) {
+    assert.match(docs, new RegExp(`infra_diagnose\\.${action}`), `MCP.md 未记录 infra_diagnose.${action}`);
+  }
+  assert.ok(declared.includes('infra_configs'), 'registry 未声明 infra_configs');
+  assert.doesNotMatch(registry, /"infra_config_center"/, 'Java registry 不得包含废弃配置工具名');
+  assert.doesNotMatch(docs, /infra_config_center/, 'MCP.md 不得包含废弃配置工具名');
 });
 
 test('MCP.md 记录端点、协议与安全姿态', () => {

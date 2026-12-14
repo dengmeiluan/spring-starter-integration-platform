@@ -6,7 +6,7 @@ import java.util.Map;
 /**
  * MCP 密钥持久化 SPI（宿主可整体替换为 Bean）。
  *
- * <p>PG 架构升级版提供原子配额预占（{@link #reserveQuotaAtomic}）与批量写合并统计
+ * <p>PG 架构升级版提供原子配额预占（{@link #reserveQuotaAtomicSmooth}）与批量写合并统计
  * （{@link #batchRecordStats}），在 PG 底座上直接走单条 HOT {@code UPDATE ... RETURNING}
  * 与多行批量写，消除并发穿透与写放大。</p>
  */
@@ -27,6 +27,11 @@ public interface McpKeyStore {
     /** 原地更新（保留 id 与哈希，语义见 PUT 契约）。返回更新后的记录。 */
     McpKeyRecord update(McpKeyRecord record);
 
+    /** Update key policy and its persistent Bucket4j configuration as one store operation. */
+    default McpKeyRecord updateWithRateLimitConfiguration(McpKeyRecord record, long nowMs) {
+        return update(record);
+    }
+
     /** 撤销：置 enabled=false + revokedAt。返回撤销后的记录；未命中返回 null。 */
     McpKeyRecord revoke(String id, long revokedAt);
 
@@ -34,7 +39,8 @@ public interface McpKeyStore {
     void recordCall(McpKeyRecord record);
 
     /**
-     * 原子预占一次配额（60s 窗口 → UTC 日 → UTC 月 + 活跃态校验）。
+     * 兼容预占接口，使用 60s 固定窗口 → UTC 日 → UTC 月 + 活跃态校验。
+     * 新的认证调用使用 {@link #reserveQuotaAtomicSmooth}。
      * 默认实现供纯自定义/Mock SPI 兜底；{@link JdbcMcpKeyStore} 与 {@link InMemoryMcpKeyStore}
      * 均提供真并发安全的原子覆盖。
      */
@@ -80,6 +86,15 @@ public interface McpKeyStore {
                 record.getDayKey(), record.getDayCount(),
                 record.getMonthKey(), record.getMonthCount(),
                 record.getRequestCount());
+    }
+
+    /**
+     * Smooth-refill variant used by {@link McpKeyService}. Existing custom stores retain their
+     * atomic fixed-window implementation until they provide their own shared Bucket4j state.
+     */
+    default QuotaReservationResult reserveQuotaAtomicSmooth(
+            String keyId, long nowMs, String dayKey, String monthKey) {
+        return reserveQuotaAtomic(keyId, nowMs, dayKey, monthKey);
     }
 
     /**

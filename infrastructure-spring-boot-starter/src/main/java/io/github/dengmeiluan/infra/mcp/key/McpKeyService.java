@@ -9,6 +9,8 @@ import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -43,9 +45,8 @@ import java.util.function.LongSupplier;
  *       AES-GCM 密文（回显），明文不进记录、不进日志、不进 redacted。</li>
  *   <li><b>轮换让旧明文立即失效</b>：轮换换掉的是 {@code keyHash}，认证只认哈希——
  *       旧 key 下一次请求就 401，不需要任何黑名单/宽限期。</li>
- *   <li><b>配额顺序严格</b>：60s 固定窗口 → UTC 日 → UTC 月。<b>先判三项、再统一记账</b>：
- *       若先自增窗口计数再判日配额，被日配额拒掉的请求会白吃掉本分钟的额度，
- *       调用方在 429 之后换来的还是 429（一个自锁的限流器）。</li>
+ *   <li><b>配额预占严格</b>：Bucket4j Greedy RPM → UTC 日 → UTC 月。
+ *       只有三项都通过才提交 Bucket4j token 与配额计数，日/月拒绝不会消耗速率 token。</li>
  * </ol>
  *
  * <h3>为什么配额是「每实例独立」</h3>
@@ -70,17 +71,7 @@ public class McpKeyService implements DisposableBean {
     private static final long DAY_MILLIS = 86_400_000L;
     /** 认证热路径短缓存（5 秒），任何写操作或原子限流返回 UNUSABLE 时立即驱逐。 */
     private static final long AUTH_CACHE_TTL_MS = 5_000L;
-    private static final int AUTH_CACHE_MAX_SIZE = 2048;
-
-    private static final class CachedAuthEntry {
-        final McpKeyRecord record;
-        final long expiresAtMs;
-
-        CachedAuthEntry(McpKeyRecord record, long expiresAtMs) {
-            this.record = record;
-            this.expiresAtMs = expiresAtMs;
-        }
-    }
+    private static final int AUTH_CACHE_MAX_SIZE = 4096;
 
     private final McpProperties properties;
     private final McpKeyStore store;
@@ -90,8 +81,7 @@ public class McpKeyService implements DisposableBean {
     private final LongSupplier clock;
     private final McpCallAuditRecorder auditRecorder;
     private final SecureRandom random = new SecureRandom();
-    private final ConcurrentHashMap<String, CachedAuthEntry> authCache =
-            new ConcurrentHashMap<String, CachedAuthEntry>();
+    private final Cache<String, McpKeyRecord> authCache;
     private final ConcurrentHashMap<String, McpKeyStore.KeyStatDelta> pendingStats =
             new ConcurrentHashMap<String, McpKeyStore.KeyStatDelta>();
     private final ScheduledExecutorService statFlushExecutor;
@@ -119,6 +109,11 @@ public class McpKeyService implements DisposableBean {
         this.auditLogger = auditLogger;
         this.clock = clock;
         this.auditRecorder = auditRecorder;
+        this.authCache = Caffeine.newBuilder()
+                .maximumSize(AUTH_CACHE_MAX_SIZE)
+                .expireAfterWrite(AUTH_CACHE_TTL_MS, TimeUnit.MILLISECONDS)
+                .ticker(() -> TimeUnit.MILLISECONDS.toNanos(this.clock.getAsLong()))
+                .build();
         if (store != null && store.prefersStatCoalescing()) {
             this.statFlushExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "infra-mcp-key-stat-flush");
@@ -166,13 +161,12 @@ public class McpKeyService implements DisposableBean {
     }
 
     private void evictAuthCacheByKeyId(String keyId) {
-        if (keyId == null || authCache.isEmpty()) {
+        if (keyId == null || authCache.estimatedSize() == 0L) {
             return;
         }
-        for (Map.Entry<String, CachedAuthEntry> entry : authCache.entrySet()) {
-            if (entry.getValue() != null && entry.getValue().record != null
-                    && keyId.equals(entry.getValue().record.getId())) {
-                authCache.remove(entry.getKey());
+        for (Map.Entry<String, McpKeyRecord> entry : authCache.asMap().entrySet()) {
+            if (entry.getValue() != null && keyId.equals(entry.getValue().getId())) {
+                authCache.invalidate(entry.getKey());
             }
         }
     }
@@ -444,7 +438,7 @@ public class McpKeyService implements DisposableBean {
                         + policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
                         record.getFieldAllowlist(), record.getNamespaces(), record.getEnvironments(),
                         record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size()));
-        store.update(record);
+        store.updateWithRateLimitConfiguration(record, now);
         evictAuthCacheByKeyId(record.getId());
         audit(caller, "key.update", true, "id=" + record.getId());
         return record;
@@ -1059,28 +1053,22 @@ public class McpKeyService implements DisposableBean {
         }
         String hash = sha256Hex(plaintext);
         long now = clock.getAsLong();
-        CachedAuthEntry cached = authCache.get(hash);
-        if (cached != null && now < cached.expiresAtMs && cached.record != null) {
-            if (cached.record.isUsable(now)) {
-                return cached.record;
-            }
-            authCache.remove(hash);
+        McpKeyRecord record = authCache.get(hash, ignored -> {
+            McpKeyRecord loaded = store.findByHash(hash);
+            return loaded != null && loaded.isUsable(now) ? loaded : null;
+        });
+        if (record == null) {
             return null;
         }
-        McpKeyRecord record = store.findByHash(hash);
-        if (record == null || !record.isUsable(now)) {
-            authCache.remove(hash);
+        if (!record.isUsable(clock.getAsLong())) {
+            authCache.invalidate(hash);
             return null;
         }
-        if (authCache.size() >= AUTH_CACHE_MAX_SIZE) {
-            authCache.clear();
-        }
-        authCache.put(hash, new CachedAuthEntry(record, now + AUTH_CACHE_TTL_MS));
         return record;
     }
 
     /**
-     * 原子配额预占（60s 窗口 → UTC 日 → UTC 月 + 撤销/过期强校验，单次原子落账）。
+     * 原子配额预占（Bucket4j Greedy RPM → UTC 日 → UTC 月 + 撤销/过期强校验）。
      */
     public void reserveQuota(McpKeyRecord record) {
         if (record == null) {
@@ -1090,7 +1078,7 @@ public class McpKeyService implements DisposableBean {
         String dayKey = McpKeyRecord.utcDayKey(now);
         String monthKey = McpKeyRecord.utcMonthKey(now);
         McpKeyStore.QuotaReservationResult result =
-                store.reserveQuotaAtomic(record.getId(), now, dayKey, monthKey);
+                store.reserveQuotaAtomicSmooth(record.getId(), now, dayKey, monthKey);
         if (result == null) {
             throw McpKeyException.revokedOrExpired(record.getId());
         }

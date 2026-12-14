@@ -156,7 +156,7 @@ class McpFinalReviewHardeningTest {
         group.put("items", Arrays.asList(prodItem, qaItem));
         Map<String, Object> rawResp = new LinkedHashMap<String, Object>();
         rawResp.put("groups", Collections.singletonList(group));
-        when(invoker.invokeLegacy(eq("infra_unified_search"), eq("search"), any(), any())).thenReturn(rawResp);
+        when(invoker.invokeDomainAction(eq("infra_unified_search"), eq("search"), any(), any())).thenReturn(rawResp);
 
         McpPrincipal nsRestricted = new McpPrincipal(
                 "ns-qa-agent", perms, false, "key",

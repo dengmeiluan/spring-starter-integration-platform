@@ -22,7 +22,7 @@ public class McpSessionHandler {
     @SuppressWarnings("unchecked")
     public Object handle(McpPrincipal principal, String action, Map<String, Object> args) {
         if ("session".equals(action)) {
-            Object raw = invoker.invokeLegacy("infra_session", "session", principal, args);
+            Object raw = invoker.invokeDomainAction("infra_session", "session", principal, args);
             if (raw instanceof Map) {
                 Map<String, Object> map = new LinkedHashMap<String, Object>((Map<String, Object>) raw);
                 map.put("scopeSummary", McpScopeEnforcer.scopeSummary(principal));
@@ -31,7 +31,7 @@ public class McpSessionHandler {
             return raw;
         }
         if ("security-audit".equals(action)) {
-            return invoker.invokeLegacy("infra_session", "security-audit", principal, args);
+            return invoker.invokeDomainAction("infra_session", "security-audit", principal, args);
         }
         throw McpException.actionUnsupported("infra_session", action);
     }

@@ -102,7 +102,7 @@ public class McpResourceHandler {
             enforceResourceKeyEnvironmentScope(principal, resourceKey);
         }
 
-        Object raw = invoker.invokeLegacy("infra_resources", action, principal, norm);
+        Object raw = invoker.invokeDomainAction("infra_resources", action, principal, norm);
         raw = filterUnauthorizedLocations(principal, raw);
         if ("table-metadata".equals(action) || "table-inspect".equals(action)) {
             return applyIncludeDdlProjection(raw, includeDdl);
@@ -123,7 +123,7 @@ public class McpResourceHandler {
             }
             McpScopeEnforcer.requireNonProdWrite(principal, McpArgumentValidator.string(args, "environment"),
                     null, confirm, "infra_ops_write.resource-refresh-single");
-            return invoker.invokeLegacy("infra_resources", "refresh-single", principal, args);
+            return invoker.invokeDomainAction("infra_resources", "refresh-single", principal, args);
         }
         if ("resource-refresh-stale".equals(action)) {
             List<String> envs = McpArgumentValidator.strings(args, "environments");
@@ -140,7 +140,7 @@ public class McpResourceHandler {
             if (!envs.isEmpty()) {
                 legacyArgs.put("environments", envs);
             }
-            return invoker.invokeLegacy("infra_resources", "refresh-stale", principal, legacyArgs);
+            return invoker.invokeDomainAction("infra_resources", "refresh-stale", principal, legacyArgs);
         }
         throw McpException.actionUnsupported(McpToolRegistry.TOOL_OPS_WRITE, action);
     }

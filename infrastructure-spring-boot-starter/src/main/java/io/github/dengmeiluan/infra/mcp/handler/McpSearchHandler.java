@@ -52,7 +52,7 @@ public class McpSearchHandler {
         if (effectiveNs != null && !effectiveNs.isEmpty()) {
             legacyArgs.put("namespaces", effectiveNs);
         }
-        Object raw = invoker.invokeLegacy("infra_unified_search", "search", principal, legacyArgs);
+        Object raw = invoker.invokeDomainAction("infra_unified_search", "search", principal, legacyArgs);
         if (!(raw instanceof Map)) {
             return raw;
         }
