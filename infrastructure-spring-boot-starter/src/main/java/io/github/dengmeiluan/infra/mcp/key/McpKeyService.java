@@ -1171,17 +1171,111 @@ public class McpKeyService implements DisposableBean {
     /** 基于同库 PG infra_mcp_call 覆盖索引直出单 Key 或全局的近 N 天用量趋势与工具分布。 */
     public McpCallAuditStore.KeyUsageSummary usageTrend(Caller caller, String keyId, int days) {
         int clampedDays = Math.max(1, Math.min(31, days));
-        if (keyId != null && !keyId.trim().isEmpty()) {
-            requireAccessible(caller, keyId.trim());
-        } else if (caller != null && !caller.canManageAll()) {
-            return McpCallAuditStore.KeyUsageSummary.empty();
+        String normalizedKeyId = keyId == null || keyId.trim().isEmpty() ? null : keyId.trim();
+        if (normalizedKeyId != null) {
+            requireAccessible(caller, normalizedKeyId);
         }
         if (auditRecorder == null) {
             return McpCallAuditStore.KeyUsageSummary.empty();
         }
-        return auditRecorder.summarizeKeyUsage(
-                keyId == null || keyId.trim().isEmpty() ? null : keyId.trim(),
-                clampedDays, 20, clock.getAsLong());
+        long now = clock.getAsLong();
+        if (normalizedKeyId != null || caller == null || caller.canManageAll()) {
+            return auditRecorder.summarizeKeyUsage(normalizedKeyId, clampedDays, 20, now);
+        }
+        // 非 manage-all 用户请求 keyId=null 时：只聚合本人名下所有 Key，严格属主隔离
+        List<McpKeyRecord> ownKeys = list(caller);
+        long total = 0L;
+        long failed = 0L;
+        Map<String, Long> dailyCounts = new LinkedHashMap<String, Long>();
+        Map<String, Long> toolCounts = new LinkedHashMap<String, Long>();
+        List<Map<String, Object>> recentCalls = new ArrayList<Map<String, Object>>();
+        for (McpKeyRecord rec : ownKeys) {
+            McpCallAuditStore.KeyUsageSummary part = auditRecorder.summarizeKeyUsage(
+                    rec.getId(), clampedDays, 10, now);
+            total += part.getTotalCalls();
+            failed += part.getFailedCalls();
+            for (Map.Entry<String, Long> e : part.getDailyCounts().entrySet()) {
+                Long prev = dailyCounts.get(e.getKey());
+                dailyCounts.put(e.getKey(), Long.valueOf((prev == null ? 0L : prev.longValue()) + e.getValue().longValue()));
+            }
+            for (Map.Entry<String, Long> e : part.getToolCounts().entrySet()) {
+                Long prev = toolCounts.get(e.getKey());
+                toolCounts.put(e.getKey(), Long.valueOf((prev == null ? 0L : prev.longValue()) + e.getValue().longValue()));
+            }
+            recentCalls.addAll(part.getRecentCalls());
+        }
+        Collections.sort(recentCalls, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> a, Map<String, Object> b) {
+                long ta = a.get("at") instanceof Number ? ((Number) a.get("at")).longValue() : 0L;
+                long tb = b.get("at") instanceof Number ? ((Number) b.get("at")).longValue() : 0L;
+                return Long.compare(tb, ta);
+            }
+        });
+        if (recentCalls.size() > 20) {
+            recentCalls = new ArrayList<Map<String, Object>>(recentCalls.subList(0, 20));
+        }
+        return new McpCallAuditStore.KeyUsageSummary(total, failed, dailyCounts, toolCounts, recentCalls);
+    }
+
+    /** 控制台 REST 视图：返回补齐连续 N 天桶（UTC 日期升序）的用量趋势与工具分布。 */
+    public Map<String, Object> usageTrendView(Caller caller, String keyId, Integer days) {
+        int clampedDays = days == null ? 7 : Math.max(1, Math.min(31, days.intValue()));
+        String normalizedKeyId = keyId == null || keyId.trim().isEmpty() ? null : keyId.trim();
+        McpCallAuditStore.KeyUsageSummary summary = usageTrend(caller, normalizedKeyId, clampedDays);
+        long now = clock.getAsLong();
+
+        List<Map<String, Object>> daily = new ArrayList<Map<String, Object>>(clampedDays);
+        Map<String, Long> orderedDailyCounts = new LinkedHashMap<String, Long>(clampedDays);
+        for (int i = clampedDays - 1; i >= 0; i--) {
+            String dayKey = McpKeyRecord.utcDayKey(now - i * DAY_MILLIS);
+            Long raw = summary.getDailyCounts().get(dayKey);
+            long count = raw == null ? 0L : raw.longValue();
+            orderedDailyCounts.put(dayKey, Long.valueOf(count));
+            Map<String, Object> point = new LinkedHashMap<String, Object>();
+            point.put("date", dayKey);
+            point.put("count", Long.valueOf(count));
+            daily.add(point);
+        }
+
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("days", Integer.valueOf(clampedDays));
+        view.put("keyId", normalizedKeyId);
+        view.put("scope", normalizedKeyId != null ? "key"
+                : (caller != null && caller.canManageAll() ? "global" : "own"));
+        view.put("totalCalls", Long.valueOf(summary.getTotalCalls()));
+        view.put("failedCalls", Long.valueOf(summary.getFailedCalls()));
+        view.put("daily", daily);
+        view.put("dailyCounts", orderedDailyCounts);
+        view.put("toolCounts", summary.getToolCounts());
+        view.put("recentCalls", summary.getRecentCalls());
+        view.put("source", auditRecorder == null ? "none" : auditRecorder.source());
+        view.put("durable", Boolean.valueOf(auditRecorder != null && auditRecorder.isDurable()));
+        return view;
+    }
+
+    /** 包内助手：供在线试调服务鉴权并取回记录。 */
+    McpKeyRecord requireAccessibleRecord(Caller caller, String id) {
+        return requireAccessible(caller, id);
+    }
+
+    /** 包内助手：供服务端进程内在线试调瞬时解密明文（不直接暴露到浏览器，不走明文回显审计）。 */
+    String decryptSecretForLiveProbe(Caller caller, String id) {
+        McpKeyRecord record = requireAccessible(caller, id);
+        assertUsable(record, clock.getAsLong());
+        if (!StringUtils.hasText(record.getSecretEncrypted())) {
+            throw McpKeyException.secretNotSaved(id);
+        }
+        String secret = cipher.decrypt(record.getSecretEncrypted());
+        if (secret == null) {
+            throw McpKeyException.secretUnreadable(id);
+        }
+        return secret;
+    }
+
+    void recordLiveProbeAudit(Caller caller, McpKeyRecord record, boolean ok, long totalMs) {
+        audit(caller, "key.live-probe", ok,
+                "id=" + (record == null ? "-" : record.getId()) + " ms=" + totalMs);
     }
 
     // ───────────────────────── 内部工具 ─────────────────────────

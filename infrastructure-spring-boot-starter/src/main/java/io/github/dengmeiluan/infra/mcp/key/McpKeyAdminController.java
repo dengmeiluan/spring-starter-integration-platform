@@ -52,10 +52,19 @@ public class McpKeyAdminController {
     private final McpKeyService service;
     /** 宿主安全上下文；未提供时为 null（MCP 可独立于核心开门，见自动配置注释）。 */
     private final InfrastructureSecurityContext securityContext;
+    /** 浏览器在线只读试调编排器（可选软注入，独立开门/单测时允许为 null）。 */
+    private final McpKeyLiveProbeService liveProbeService;
 
     public McpKeyAdminController(McpKeyService service, InfrastructureSecurityContext securityContext) {
+        this(service, securityContext, null);
+    }
+
+    public McpKeyAdminController(McpKeyService service,
+                                 InfrastructureSecurityContext securityContext,
+                                 McpKeyLiveProbeService liveProbeService) {
         this.service = service;
         this.securityContext = securityContext;
+        this.liveProbeService = liveProbeService;
     }
 
     /** key 台账（redacted）+ 面板伴生信息（调用者 / 上限 / 可签发工具面 / 保留期）。 */
@@ -248,6 +257,35 @@ public class McpKeyAdminController {
             @Override
             public Map<String, Object> get() {
                 return issued(service.rotate(caller(), id));
+            }
+        });
+    }
+
+    /** 近 N 天用量趋势（PG 覆盖索引直出，支持单 Key 实时联动或全局/本人汇总）。 */
+    @GetMapping("/usage-trend")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<Result<Map<String, Object>>> usageTrend(
+            @RequestParam(value = "keyId", required = false) final String keyId,
+            @RequestParam(value = "days", required = false) final Integer days) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                return service.usageTrendView(caller(), keyId, days);
+            }
+        });
+    }
+
+    /** 浏览器一键在线只读试调：服务端进程内执行 initialize -> tools/list -> infra_session -> infra_connections，绝不返回明文。 */
+    @PostMapping("/{id}/live-probe")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<Result<Map<String, Object>>> liveProbe(@PathVariable("id") final String id) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                if (liveProbeService == null) {
+                    throw McpKeyException.invalidRequest("当前宿主未启用 MCP 在线试调组件");
+                }
+                return liveProbeService.liveProbe(caller(), id);
             }
         });
     }

@@ -18,6 +18,7 @@ import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
 import io.github.dengmeiluan.infra.mcp.key.InMemoryMcpKeyStore;
 import io.github.dengmeiluan.infra.mcp.key.JdbcMcpKeyStore;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyAdminController;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyLiveProbeService;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyStore;
 import io.github.dengmeiluan.infra.mcp.key.McpSecretCipher;
@@ -202,13 +203,26 @@ public class InfrastructureMcpAutoConfiguration {
      * 此时 {@code InfrastructureSecurityContext} 可能不存在——控制器收到 null 后 fail-closed（403 + 修法报文），
      * 而不是启动即炸。
      */
+    @Bean("infrastructureMcpKeyLiveProbeService")
+    @ConditionalOnMissingBean
+    public McpKeyLiveProbeService infrastructureMcpKeyLiveProbeService(
+            McpKeyService keyService,
+            ObjectProvider<McpJsonRpcHandler> rpcHandlerProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider) {
+        return new McpKeyLiveProbeService(keyService,
+                rpcHandlerProvider == null ? null : rpcHandlerProvider.getIfAvailable(),
+                objectMapperProvider == null ? null : objectMapperProvider.getIfAvailable());
+    }
+
     @Bean("infrastructureMcpKeyAdminController")
     @ConditionalOnMissingBean
     public McpKeyAdminController infrastructureMcpKeyAdminController(
             McpKeyService keyService,
-            ObjectProvider<InfrastructureSecurityContext> securityContextProvider) {
+            ObjectProvider<InfrastructureSecurityContext> securityContextProvider,
+            ObjectProvider<McpKeyLiveProbeService> liveProbeServiceProvider) {
         return new McpKeyAdminController(keyService,
-                securityContextProvider == null ? null : securityContextProvider.getIfAvailable());
+                securityContextProvider == null ? null : securityContextProvider.getIfAvailable(),
+                liveProbeServiceProvider == null ? null : liveProbeServiceProvider.getIfAvailable());
     }
 
     @Bean("infrastructureMcpAccessService")
