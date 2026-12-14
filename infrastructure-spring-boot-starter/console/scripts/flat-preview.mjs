@@ -433,6 +433,12 @@ function mutate(method, path, body, search) {
     });
     return { total: results.length, succeeded: results.filter((r) => r.success).length, failed: results.filter((r) => !r.success).length, results };
   }
+  if (method === 'POST' && path.endsWith('/infrastructure/config-center/snapshot/sync')) {
+    return { synced: 12, skipped: 0, durationMs: 38 };
+  }
+  if (method === 'POST' && path.endsWith('/infrastructure/platform-links/import')) {
+    return { imported: Array.isArray(body?.items) ? body.items.length : 0, skipped: 0 };
+  }
   // MCP 浏览器一键在线试调（服务端进程内 4 步只读验证，绝不返回明文）
   if (method === 'POST' && /\/mcp\/keys\/[^/]+\/live-probe$/.test(path)) {
     return {
@@ -722,6 +728,12 @@ function api(path, search, requestBody) {
       __rows: rows.length,
       __scanned: (MCP_CALLS_MOCK.calls || []).length,
     };
+  }
+  if (path.endsWith('/infrastructure/config-center/snapshot/status')) {
+    return { enabled: true, totalSnapshots: 24, lastSyncedAt: new Date().toISOString(), namespaces: 4 };
+  }
+  if (path.endsWith('/infrastructure/platform-links/export')) {
+    return { exportedAt: new Date().toISOString(), items: platformLinks };
   }
   if (path.endsWith('/infrastructure/mcp/keys/usage-trend')) {
     const params = new URLSearchParams(search || '');

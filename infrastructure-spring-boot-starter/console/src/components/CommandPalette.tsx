@@ -561,7 +561,7 @@ export function QuickCommandPalette({
   const [expanded, setExpanded] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  usePageHotkeys('.infra-quick-palette-host', [
+  usePageHotkeys(hostRef, [
     {
       key: 'k',
       onTrigger: () => {

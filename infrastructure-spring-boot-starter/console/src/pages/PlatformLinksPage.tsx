@@ -19,13 +19,16 @@ import { notify } from '../components/NoticeHost';
 import PageFamilyTabs from '../components/PageFamilyTabs';
 import { SearchInput } from '../components/SearchInput';
 import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';
-import { PlusOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import {
   copyPlatformLinkSecret,
   deletePlatformLink,
+  exportPlatformLinks,
+  importPlatformLinks,
   listPlatformLinks,
   revealPlatformLinkSecret,
 } from '../api/infrastructure';
+import { downloadText } from '../features/table-align/tableExport';
 import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';
 import { ApiError } from '../api/request';
 import PermissionButton from '../components/PermissionButton';
@@ -35,6 +38,7 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { goConnectionsFromPlatformLinks } from './crossModuleNav';
 import { useNavigate } from '../shell/reactRouterShim';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
+import { exportDateStamp } from '../utils/datetime';
 import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import { connectionEnvironmentLabel } from '../features/connections/connectionCapabilities';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
@@ -430,6 +434,50 @@ export default function PlatformLinksPage() {
     handleDelete,
   ]);
 
+  const importFileRef = React.useRef<HTMLInputElement | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  const handleExportJson = useCallback(async () => {
+    setTransferBusy(true);
+    try {
+      const payload = await exportPlatformLinks();
+      downloadText(
+        `platform-links-${exportDateStamp()}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json;charset=utf-8',
+      );
+      notify('已导出平台链接 JSON（不含明文密码）', { tone: 'success' });
+    } catch (error) {
+      notify(errorTextOf(error), { tone: 'warning' });
+    } finally {
+      setTransferBusy(false);
+    }
+  }, []);
+
+  const handleImportFile = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) {
+      return;
+    }
+    setTransferBusy(true);
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw) as unknown;
+      const body = Array.isArray(parsed)
+        ? { items: parsed }
+        : (parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { items: [] });
+      await importPlatformLinks(body);
+      notify('平台链接 JSON 导入成功，已刷新列表', { tone: 'success' });
+      const fresh = await listPlatformLinks();
+      setLinks(Array.isArray(fresh) ? fresh : []);
+    } catch (error) {
+      notify(error instanceof SyntaxError ? '导入文件不是合法的 JSON 格式' : errorTextOf(error), { tone: 'warning' });
+    } finally {
+      setTransferBusy(false);
+    }
+  }, []);
+
   if (!token) {
     return (
       <div className="platform-links-page page-panel">
@@ -507,6 +555,34 @@ export default function PlatformLinksPage() {
                   onClick={() => { setKeyword(''); setEnvFilter(''); setSelectedGroup(null); }}
                 />
               </span>
+            ) : null}
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={transferBusy}
+              onClick={() => void handleExportJson()}
+            >
+              导出
+            </Button>
+            {canConfig ? (
+              <>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  aria-label="选择要导入的平台链接 JSON 文件"
+                  onChange={(event) => void handleImportFile(event)}
+                />
+                <Button
+                  size="small"
+                  icon={<UploadOutlined />}
+                  loading={transferBusy}
+                  onClick={() => importFileRef.current?.click()}
+                >
+                  导入
+                </Button>
+              </>
             ) : null}
             <PermissionButton
               permission={CONFIG_PERMISSION}

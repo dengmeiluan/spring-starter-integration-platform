@@ -27,12 +27,15 @@ export function TableContextMenu(props: { x: number; y: number; items: TableCell
 
   return (
     <div
+      role="presentation"
       style={{ position: 'fixed', inset: 0, zIndex: 1200 }}
       onClick={props.onClose}
       onContextMenu={(e) => { e.preventDefault(); props.onClose(); }}
     >
       <div
         ref={ref}
+        role="menu"
+        tabIndex={-1}
         /* 二百四十四批：类名补挂（冒烟/CSS 可定位）+ 令牌改既有语义键——
            此前 --infra-bg-elevated/--infra-danger 两键不存在（未登记进色板），
            暗色下 fallback #fff 让菜单白底黑字（fallback 漂移病类，216/53 批同款） */
@@ -43,6 +46,7 @@ export function TableContextMenu(props: { x: number; y: number; items: TableCell
           borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,.18)',
         }}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') props.onClose(); }}
       >
         {props.items.map((it) => (
           <button

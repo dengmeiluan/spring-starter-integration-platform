@@ -32,6 +32,7 @@ import EmptyState from '../components/EmptyState';
 import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';
 import { buildSourcesUrl } from './crossModuleNav';
 import { formatDateTime, formatEpochMillis } from '../utils/datetime.ts';
+import { requestFailureReason } from '../utils/requestFailure';
 import { SearchInput } from '../components/SearchInput';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -87,7 +88,7 @@ const sourceKeys = (label: string, raw: { productType?: string | null; environme
   };
 };
 
-const PipelinePage: React.FC = () => {
+const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
   const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
@@ -157,7 +158,7 @@ const PipelinePage: React.FC = () => {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setLoadError(error instanceof Error ? error.message : '加载失败');
+        setLoadError(requestFailureReason(error));
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -171,10 +172,10 @@ const PipelinePage: React.FC = () => {
   }, [canView, load]);
 
   useEffect(() => {
-    if (!autoRefresh || !canView) return undefined;
+    if (!active || !autoRefresh || !canView) return undefined;
     const timer = window.setInterval(() => { void load(); }, AUTO_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, canView, load]);
+  }, [active, autoRefresh, canView, load]);
 
   const sseRefreshTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -184,7 +185,7 @@ const PipelinePage: React.FC = () => {
     }
   }, []);
   const sseStream = useInfraStatusStream({
-    enabled: hasToken && !sessionExpired && canView,
+    enabled: active && hasToken && !sessionExpired && canView,
     onEvent: (event) => {
       if (!isConnectionRefreshSignal(event) && !isCatalogRefreshSignal(event)) {
         return;

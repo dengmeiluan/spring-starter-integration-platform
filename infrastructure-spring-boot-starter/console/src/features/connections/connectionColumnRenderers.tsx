@@ -470,7 +470,7 @@ export function buildConnectionColumnRenderers(
         const copyBusy = Boolean(secretActionKeyRef.current);
         const copyDisabled = copyBusy || snapshotExpired;
         return (
-          <div className="connection-quick-actions" onClick={(event) => event.stopPropagation()}>
+          <div className="connection-quick-actions" role="presentation" onClick={(event) => event.stopPropagation()}>
             {preferredFormat ? (
               // The disabled button dispatches no mouse events, so the tooltip has to hang
               // on a wrapper span; otherwise a greyed copy icon explains nothing.

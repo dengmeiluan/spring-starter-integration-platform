@@ -676,11 +676,11 @@ body .infra-console-shell .infra-ddl-token-val {
   body .ant-modal .ant-modal-content {
     padding: 16px;
   }
-  /* iOS 防自动放大：窄屏输入控件字号不低于 16px */
+  /* iOS 防自动放大：窄屏输入控件字号强制不低于 1rem (16px)，同时走字阶令牌 */
   body .infra-console-shell input:not([type='checkbox']):not([type='radio']):not([type='range']),
   body .infra-console-shell textarea,
   body .infra-console-shell select {
-    font-size: var(--infra-font-size-strong);
+    font-size: max(var(--infra-font-size-strong), 1rem);
   }
 }
 

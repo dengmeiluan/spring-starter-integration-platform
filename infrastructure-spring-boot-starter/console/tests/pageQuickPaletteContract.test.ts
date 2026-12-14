@@ -28,7 +28,7 @@ const links = stripComments(readFileSync(
 test('R15: 面板组件具备 ⌘K 开关 + 回车执行 + 空态 hint', () => {
   // 2026-12-03：⌘K 接线收编到 usePageHotkeys（组合键判定/隐藏页让出单源），
   // 面板只保留按键语义（K → 开合 + 清空输入）。
-  assert.match(palette, /usePageHotkeys\('\.infra-quick-palette-host', \[/, '没有 ⌘K 开关接线（应走 usePageHotkeys 单源）');
+  assert.match(palette, /usePageHotkeys\(hostRef, \[/, '没有 ⌘K 开关接线（应走 usePageHotkeys 单源并传实例 hostRef）');
   assert.match(palette, /key: 'k'/, '面板没有绑定 K 键');
   assert.match(palette, /event\.key === 'Enter'[\s\S]{0,160}?const target = matches\[clampedIndex\];[\s\S]{0,60}?if \(target\) runAction\(target\);/, '回车没有执行当前选中结果');
   assert.match(palette, /没有匹配的动作——换个更短的关键词试试/, '空态缺下一步 hint');

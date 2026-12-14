@@ -176,7 +176,7 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 .mcp-flag.is-scope { color: var(--qh-primary); background: var(--qh-primary-bg); }
 
 .mcp-muted { color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
-.mcp-note { margin: 0; max-width: 82ch; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-tertiary); }
+.mcp-note { margin: 0; max-width: 82ch; font-size: var(--infra-font-size-group); line-height: 1.7; color: var(--qh-text-tertiary); }
 .mcp-note-tight { margin-top: -2px; }
 .mcp-note code, .mcp-card code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); padding: 1px 4px; background: var(--qh-bg-code); border-radius: var(--infra-radius-md); }
 
@@ -210,7 +210,7 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 /* UI 添加型客户端（snippet: 'ui'）的「设置路径 + 操作步骤」小卡：与 mcp-code-block 同
    容器几何（同底、同圆角、同内距），但正文走正文字体——它是要被读懂的操作说明，
    不是要被逐字复制的机器串；步骤内嵌的 URL/Authorization 仍用 mcp-cell-mono 等宽体。 */
-.mcp-ui-steps { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); max-width: 100%; overflow-wrap: anywhere; }
+.mcp-ui-steps { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-size: var(--infra-font-size-group); line-height: 1.6; color: var(--qh-text-secondary); max-width: 100%; overflow-wrap: anywhere; }
 .mcp-ui-steps-path { margin: 0 0 6px; color: var(--qh-text); }
 .mcp-ui-steps-list { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
 
@@ -244,7 +244,7 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 .mcp-step-hint { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 折叠头外观在 FoldSection（.infra-fold-summary）；这里只留 MCP 摘要行的宽度上限。 */
 .mcp-details-summary { max-width: 72ch; }
-.mcp-details-body { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-secondary); max-width: 82ch; }
+.mcp-details-body { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; font-size: var(--infra-font-size-group); line-height: 1.7; color: var(--qh-text-secondary); max-width: 82ch; }
 
 .mcp-command-code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); background: var(--qh-bg-code); border-radius: var(--infra-radius-md); padding: 4px 8px; overflow-x: auto; white-space: nowrap; }
 
@@ -287,7 +287,7 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 .mcp-client-spec-kv .infra-kv-table { grid-template-columns: minmax(160px, 1.3fr) minmax(200px, 1.85fr) minmax(88px, 0.75fr) minmax(136px, 1.1fr) !important; }
 .mcp-trouble-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; min-width: 0; }
 .mcp-trouble { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
-.mcp-trouble-title { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-text); }
+.mcp-trouble-title { font-size: var(--infra-font-size-body); font-weight: 600; color: var(--qh-text); }
 .mcp-trouble-body { font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); overflow-wrap: anywhere; }
 /* 边界块：反色陈述而不是藏起来（`MCP Server 不是客户端`） */
 .mcp-boundary { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--qh-fill-quaternary); border-radius: var(--infra-radius-lg); min-width: 0; }

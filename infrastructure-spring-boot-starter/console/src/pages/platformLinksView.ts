@@ -1,4 +1,5 @@
 import { formatRelativeFromEpoch, formatShortDateTime } from '../utils/datetime.ts';
+import { failureHint } from '../utils/failureHints.ts';
 import type {
   InfrastructurePlatformLinkSavePayload,
   InfrastructurePlatformLinkVO,
@@ -21,6 +22,10 @@ export function platformLinkErrorText(code: string, fallback?: string): string {
   const raw = (code || '').trim();
   if (raw && Object.prototype.hasOwnProperty.call(PLATFORM_LINK_ERROR_TEXTS, raw)) {
     return PLATFORM_LINK_ERROR_TEXTS[raw];
+  }
+  const sharedHint = raw ? failureHint(raw, undefined) : undefined;
+  if (sharedHint) {
+    return sharedHint;
   }
   if (fallback && /[一-龥]/.test(fallback) && fallback.length <= 60) {
     return fallback;

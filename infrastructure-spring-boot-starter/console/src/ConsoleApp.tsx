@@ -1,14 +1,14 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { PanelSkeleton } from './components/console/PanelSkeleton';
-import { Alert, Button, ConfigProvider, Switch, theme as antdTheme } from 'antd';
+import { Alert, Button, ConfigProvider, Dropdown, Switch, theme as antdTheme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-// 2.0.30 路由级代码分割：三页各自懒加载（单块 1372KB → 壳+按需页面块）。
-// 壳切换是 hash 路由的整页替换，懒加载只影响首次进入某页的一次性网络成本。
-import ConnectionsPage from './pages/ConnectionsPage';
+// 路由级代码分割：含 ConnectionsPage 在内的全部 7 页按需懒加载，显著压缩首屏主块体积。
+const ConnectionsPage = React.lazy(() => import('./pages/ConnectionsPage'));
 import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
 import NoticeHost from './components/NoticeHost';
-import { ApiOutlined, BranchesOutlined, ClusterOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined, SearchOutlined } from '@ant-design/icons';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
+import { ApiOutlined, BranchesOutlined, ClusterOutlined, DatabaseOutlined, DeploymentUnitOutlined, EllipsisOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined, SearchOutlined } from '@ant-design/icons';
 import { CONSOLE_BUILT_AT, CONSOLE_VERSION, CONSOLE_VERSION_SHORT } from './lib/buildInfo';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
@@ -48,45 +48,40 @@ const PageSkeleton = (
   </div>
 );
 
-const ROUTES: Record<string, React.ReactNode> = {
-  '#/connections': <ConnectionsPage />,
-  '#/resource-locator': (
-    <Suspense fallback={PageSkeleton}>
-      <ResourceLocatorPage />
-    </Suspense>
-  ),
-  '#/platform-links': (
-    <Suspense fallback={PageSkeleton}>
-      <PlatformLinksPage />
-    </Suspense>
-  ),
-  // 接入与规则：多源 SPI 的可见面（来源目录 + 契约骨架 + 接入四步）
-  '#/sources': (
-    <Suspense fallback={PageSkeleton}>
-      <SourcesPage />
-    </Suspense>
-  ),
-  // 服务配置：Nacos 配置文件本身的浏览与原文（独立于连接中心的解析视图）
-  '#/config-center': (
-    <Suspense fallback={PageSkeleton}>
-      <ConfigCenterPage />
-    </Suspense>
-  ),
-  // MCP 接入：五工作台控制台（信号链 + 工具目录 + 客户端矩阵 + 密钥台账 + 调用审计）。
-  // 2026-11-17 从「只读工具面」重做：hash 保持 #/mcp（外部链接与书签不失效），
-  // 页面名与左轨标签改成「MCP 接入」——页面已经不只是「看工具」了。
-  '#/mcp': (
-    <Suspense fallback={PageSkeleton}>
-      <McpAccessPage />
-    </Suspense>
-  ),
-  // 接入链路（2026-11-27）：实例→命名空间→配置→连接→资源 五段解析健康的常驻监控面。
-  '#/pipeline': (
-    <Suspense fallback={PageSkeleton}>
-      <PipelinePage />
-    </Suspense>
-  ),
+const ROUTE_LABELS: Record<string, string> = {
+  '#/connections': '连接中心',
+  '#/resource-locator': '资源中心',
+  '#/platform-links': '平台链接',
+  '#/sources': '接入与规则',
+  '#/config-center': '服务配置',
+  '#/mcp': 'MCP 接入',
+  '#/pipeline': '接入链路',
 };
+
+const ROUTE_HASHES = Object.keys(ROUTE_LABELS);
+
+const renderRouteElement = (routeHash: string, active: boolean): React.ReactNode => {
+  switch (routeHash) {
+    case '#/connections':
+      return <ConnectionsPage />;
+    case '#/resource-locator':
+      return <ResourceLocatorPage />;
+    case '#/platform-links':
+      return <PlatformLinksPage />;
+    case '#/sources':
+      return <SourcesPage active={active} />;
+    case '#/config-center':
+      return <ConfigCenterPage />;
+    case '#/mcp':
+      return <McpAccessPage />;
+    case '#/pipeline':
+      return <PipelinePage active={active} />;
+    default:
+      return <ConnectionsPage />;
+  }
+};
+
+const MOBILE_PRIMARY_HASHES = new Set(['#/connections', '#/resource-locator', '#/config-center', '#/mcp']);
 
 // 2026-11-27 信息架构重整：7 个入口按「连接与资源 / 接入治理 / 配置与集成」三段分组，
 // 页面照旧（路由与门禁不变），只统一导航分组与定位文案——接入治理段内含三张页内页签
@@ -132,7 +127,7 @@ export default function ConsoleApp() {
     const split = raw.indexOf('?');
     const base = split >= 0 ? raw.slice(0, split) : raw;
     const inline = split >= 0 ? raw.slice(split + 1) : '';
-    const route = Object.prototype.hasOwnProperty.call(ROUTES, base) ? base : '#/connections';
+    const route = Object.prototype.hasOwnProperty.call(ROUTE_LABELS, base) ? base : '#/connections';
     if (inline) {
       const merged = new URLSearchParams(window.location.search);
       new URLSearchParams(inline).forEach((value, key) => {
@@ -407,35 +402,68 @@ export default function ConsoleApp() {
             </div>
           ) : null}
           <main className="infra-console-body">
-            {/* 2026-09-02 KeepAlive：已访问页保持挂载（display:none 切换可见性），
-                消灭切 tab 的卸载重挂→重拉数据→骨架闪屏。未访问页仍懒加载（首次进入
-                才拉代码分块）。ROUTES 值是既定元素树，key 固定保证状态跨切换保留。 */}
-            {Object.entries(ROUTES).map(([routeHash, page]) => {
+            {/* KeepAlive + 路由级错误边界 + active 透传（隐藏态暂停 SSE 与轮询） */}
+            {ROUTE_HASHES.map((routeHash) => {
               if (!visitedHashes.has(routeHash)) {
                 return null;
               }
+              const isActive = routeHash === hash;
               return (
-                <div key={routeHash} hidden={routeHash !== hash} className="infra-keepalive-page">
-                  {page}
+                <div key={routeHash} hidden={!isActive} className="infra-keepalive-page">
+                  <RouteErrorBoundary routeLabel={ROUTE_LABELS[routeHash]}>
+                    <Suspense fallback={PageSkeleton}>
+                      {renderRouteElement(routeHash, isActive)}
+                    </Suspense>
+                  </RouteErrorBoundary>
                 </div>
               );
             })}
           </main>
         </div>
-        {/* 微信式移动端底栏（≤640 显示）：桌面左轨在手机上不可用，
-            六页导航必须以拇指可达的底部标签形式保留——隐藏导航等于删功能。 */}
+        {/* 移动端底栏（≤640 显示）：收口为 4 主入口 + 1「更多」菜单（≤5 项），跨页切 tab 同步清 location.search。 */}
         <nav className="infra-tabbar" aria-label="移动端主导航">
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.filter((item) => MOBILE_PRIMARY_HASHES.has(item.hash)).map((item) => (
             <a
               key={item.hash}
               href={item.hash}
               aria-current={hash === item.hash ? 'page' : undefined}
               className={hash === item.hash ? 'infra-tabbar-item active' : 'infra-tabbar-item'}
+              onClick={(event) => {
+                if (item.hash !== window.location.hash && window.location.search) {
+                  event.preventDefault();
+                  window.history.pushState(null, '', `${window.location.pathname}${item.hash}`);
+                  window.dispatchEvent(new HashChangeEvent('hashchange'));
+                }
+              }}
             >
               <span className="infra-tabbar-icon" aria-hidden="true">{item.icon}</span>
               <span className="infra-tabbar-label">{item.short}</span>
             </a>
           ))}
+          <Dropdown
+            trigger={['click']}
+            placement="topRight"
+            menu={{
+              items: NAV_ITEMS.filter((item) => !MOBILE_PRIMARY_HASHES.has(item.hash)).map((item) => ({
+                key: item.hash,
+                icon: item.icon,
+                label: item.label,
+                onClick: () => {
+                  window.history.pushState(null, '', `${window.location.pathname}${item.hash}`);
+                  window.dispatchEvent(new HashChangeEvent('hashchange'));
+                },
+              })),
+            }}
+          >
+            <button
+              type="button"
+              className={!MOBILE_PRIMARY_HASHES.has(hash) ? 'infra-tabbar-item active' : 'infra-tabbar-item'}
+              aria-label="更多页面导航"
+            >
+              <span className="infra-tabbar-icon" aria-hidden="true"><EllipsisOutlined /></span>
+              <span className="infra-tabbar-label">更多</span>
+            </button>
+          </Dropdown>
         </nav>
         {/* 手动复制兜底（全站唯一实例）：自动复制被浏览器拒绝时的统一补救面 */}
         <ManualCopyDrawer />

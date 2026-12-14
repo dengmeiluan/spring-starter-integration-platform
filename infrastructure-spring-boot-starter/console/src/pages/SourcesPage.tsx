@@ -33,6 +33,7 @@ import { PermissionStateResult } from '../components/PermissionStateResult';
 import { SplitterHandle } from '../components/SplitterHandle';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { copyWithToast } from '../utils/manualCopy';
+import { requestFailureReason } from '../utils/requestFailure';
 // 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
 // （相对主文案 + title 绝对）；耗时 formatDuration（ms→人话，与扫描态势区同源）；
 // 失败退避重试文案复用 resourceLocatorView.scanNextAttemptText——退避时刻的人话
@@ -432,7 +433,7 @@ function SourcesRuleList({ rules, sourceId, onLookup, onLookupResources }: {
   );
 }
 
-export default function SourcesPage() {
+export default function SourcesPage({ active = true }: { active?: boolean } = {}) {
   const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   // 2026-11-25：扫描态势「刷新陈旧」是测试域重扫动作，只对持 refresh 权限的会话露出。
@@ -608,7 +609,7 @@ export default function SourcesPage() {
     }
   }, []);
   const sseStream = useInfraStatusStream({
-    enabled: Boolean(token) && !sessionExpired && canView,
+    enabled: active && Boolean(token) && !sessionExpired && canView,
     onEvent: (event) => {
       if (!isCatalogRefreshSignal(event)) {
         return;
@@ -640,7 +641,7 @@ export default function SourcesPage() {
       }
       await load();
     } catch (error) {
-      notify(error instanceof Error ? error.message : '操作失败', { tone: 'warning' });
+      notify(requestFailureReason(error), { tone: 'warning' });
     } finally {
       setTogglingMatch(null);
     }

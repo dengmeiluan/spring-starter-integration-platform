@@ -1108,3 +1108,32 @@ export async function fetchConfigReferencingResources(params: {
     resources: Array.isArray(data?.resources) ? data.resources : [],
   };
 }
+
+export interface ConfigSnapshotStatus {
+  enabled: boolean;
+  totalSnapshots: number;
+  lastSyncedAt?: string | null;
+  namespaces?: number;
+}
+
+export async function getConfigSnapshotStatus(options?: { signal?: AbortSignal }): Promise<ConfigSnapshotStatus> {
+  const data = await request.get<unknown, Partial<ConfigSnapshotStatus> | null>(`${BASE}/snapshot/status`, {
+    suppressGlobalError: true,
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  return {
+    enabled: data?.enabled !== false,
+    totalSnapshots: Number(data?.totalSnapshots ?? 0),
+    lastSyncedAt: typeof data?.lastSyncedAt === 'string' ? data.lastSyncedAt : null,
+    namespaces: data?.namespaces == null ? undefined : Number(data.namespaces),
+  };
+}
+
+export async function triggerConfigSnapshotSync(): Promise<Record<string, unknown>> {
+  const data = await request.post<unknown, Record<string, unknown> | null>(
+    `${BASE}/snapshot/sync`,
+    {},
+    { suppressGlobalError: true, timeout: LONG_TASK_TIMEOUT_MS },
+  );
+  return data && typeof data === 'object' ? data : {};
+}

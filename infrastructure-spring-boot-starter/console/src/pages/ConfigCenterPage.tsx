@@ -4,7 +4,7 @@ import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { Alert, Button, Dropdown, Menu, Select, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
-import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isMaskedConfigWriteForbidden, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
+import { deleteConfig, diffConfig, getConfigContent, getConfigSnapshotStatus, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isMaskedConfigWriteForbidden, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, triggerConfigSnapshotSync, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace, type ConfigSnapshotStatus } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import { exportDateStamp, formatEpochMillis } from '../utils/datetime.ts';
@@ -2306,6 +2306,38 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     }
   };
 
+  const [snapshotStatus, setSnapshotStatus] = useState<ConfigSnapshotStatus | null>(null);
+  const [snapshotSyncing, setSnapshotSyncing] = useState(false);
+
+  const loadSnapshotStatus = useCallback(async () => {
+    try {
+      const st = await getConfigSnapshotStatus();
+      setSnapshotStatus(st);
+    } catch {
+      // 快照服务未启用或网络抖动时不打断主列表
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionToken) {
+      return;
+    }
+    void loadSnapshotStatus();
+  }, [sessionToken, loadSnapshotStatus]);
+
+  const handleSyncSnapshot = useCallback(async () => {
+    setSnapshotSyncing(true);
+    try {
+      await triggerConfigSnapshotSync();
+      notify('PG 配置快照同步已触发并完成刷新', { tone: 'success' });
+      await loadSnapshotStatus();
+    } catch (err) {
+      notify(requestFailureReason(err) || '快照同步失败，请稍后重试', { tone: 'warning' });
+    } finally {
+      setSnapshotSyncing(false);
+    }
+  }, [loadSnapshotStatus]);
+
   if (!sessionToken) {
     return (
       <div className="infrastructure-config-center-page page-panel">
@@ -2329,18 +2361,37 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         chromeCollapsed={overviewCollapsed}
         onToggleChrome={toggleOverview}
         aside={(
-          <Button
-            type="link"
-            size="small"
-            icon={<SafetyCertificateOutlined />}
-            onClick={() => {
-              const url = `${MCP_ACCESS_PATH}?mcp-tab=audit`;
-              postCrossModuleNavToHost(url);
-              navigateConsoleRoute(url);
-            }}
-          >
-            安全审计
-          </Button>
+          <Space size={6}>
+            {snapshotStatus ? (
+              <Tooltip
+                title={snapshotStatus.lastSyncedAt
+                  ? `PG 检索快照：${snapshotStatus.totalSnapshots} 份，最近同步 ${snapshotStatus.lastSyncedAt}`
+                  : `PG 检索快照：${snapshotStatus.totalSnapshots} 份（尚未触发全量同步）`}
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  loading={snapshotSyncing}
+                  onClick={() => void handleSyncSnapshot()}
+                >
+                  快照同步{snapshotStatus.totalSnapshots > 0 ? ` (${snapshotStatus.totalSnapshots})` : ''}
+                </Button>
+              </Tooltip>
+            ) : null}
+            <Button
+              type="link"
+              size="small"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => {
+                const url = `${MCP_ACCESS_PATH}?mcp-tab=audit`;
+                postCrossModuleNavToHost(url);
+                navigateConsoleRoute(url);
+              }}
+            >
+              安全审计
+            </Button>
+          </Space>
         )}
       />
 
@@ -3170,9 +3221,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           {rowMenu ? (
             <div
               className="config-center-row-ctx"
+              role="presentation"
               style={{ position: 'fixed', left: rowMenu.x, top: rowMenu.y, zIndex: 1050 }}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => setRowMenu(null)}
+              onKeyDown={(event) => { if (event.key === 'Escape') setRowMenu(null); }}
               onContextMenu={(event) => { event.preventDefault(); setRowMenu(null); }}
             >
               <Menu {...configRowMenu(rowMenu.entry)} />

@@ -6882,7 +6882,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       */}
       <div className="mcp-workbench">
         <div className="mcp-workbench-bar">
-          <div className="mcp-workbench-tabs" role="tablist" aria-label="MCP 工作台" onKeyDown={onTabKeyDown}>
+          <div className="mcp-workbench-tabs" role="tablist" aria-label="MCP 工作台" onKeyDown={onTabKeyDown} tabIndex={-1}>
             {WORKBENCHES.map((item, index) => (
               <button
                 key={item.key}
@@ -6987,6 +6987,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               tabIndex={0}
               onClick={selectSecretText}
               onFocus={selectSecretText}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  selectSecretText();
+                }
+              }}
             >
               {secretModal.secret}
             </code>

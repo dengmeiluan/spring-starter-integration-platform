@@ -178,6 +178,7 @@ function ColumnFunnelHead({
                 key={entry.value}
                 role="option"
                 aria-selected={selected.includes(entry.value)}
+                tabIndex={index === activeIndex ? 0 : -1}
                 className="infra-column-funnel-option"
                 data-active={index === activeIndex || undefined}
                 style={{
@@ -190,6 +191,12 @@ function ColumnFunnelHead({
                   background: index === activeIndex ? 'var(--infra-fill)' : undefined,
                 }}
                 onClick={() => onToggle(entry.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onToggle(entry.value);
+                  }
+                }}
                 onMouseEnter={() => setActiveIndex(index)}
               >
                 <Checkbox

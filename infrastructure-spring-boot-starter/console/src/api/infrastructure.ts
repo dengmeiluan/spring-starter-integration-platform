@@ -1988,6 +1988,23 @@ export function copyPlatformLinkSecret(id: number) {
   );
 }
 
+export async function exportPlatformLinks(): Promise<Record<string, unknown>> {
+  const data = await request.get<unknown, Record<string, unknown> | null>(
+    '/infrastructure/platform-links/export',
+    { suppressGlobalError: true },
+  );
+  return data && typeof data === 'object' ? data : { items: [] };
+}
+
+export async function importPlatformLinks(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const data = await request.post<unknown, Record<string, unknown> | null>(
+    '/infrastructure/platform-links/import',
+    payload,
+    { suppressGlobalError: true },
+  );
+  return data && typeof data === 'object' ? data : {};
+}
+
 /** 云元数据实时面板（2026-11-27）：与 MCP cloud-api 同一条服务链（只读）。 */
 export interface CloudDomainState {
   testConfigured: boolean;

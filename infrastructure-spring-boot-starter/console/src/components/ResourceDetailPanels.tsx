@@ -1060,8 +1060,16 @@ function ChildTable({
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <span
                     className="infra-panel-navigable"
+                    role="button"
+                    tabIndex={0}
                     title={`点击查看该${target.label}`}
                     onClick={() => go(text, target.resourceType)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        go(text, target.resourceType);
+                      }
+                    }}
                   >
                     {text}
                   </span>
@@ -1084,8 +1092,18 @@ function ChildTable({
               return (
                 <span
                   className={canCopy ? 'infra-panel-bar-cell infra-panel-copyable' : 'infra-panel-bar-cell'}
+                  role={canCopy ? 'button' : undefined}
+                  tabIndex={canCopy ? 0 : undefined}
                   title={canCopy ? `点击复制：${title}` : undefined}
                   onClick={canCopy && onCopy ? () => onCopy(text, title) : undefined}
+                  onKeyDown={canCopy && onCopy
+                    ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onCopy(text, title);
+                      }
+                    }
+                    : undefined}
                 >
                   {ratio > 0 ? (
                     <span
