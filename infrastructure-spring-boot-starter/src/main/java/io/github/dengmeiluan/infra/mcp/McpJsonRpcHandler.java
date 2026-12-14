@@ -830,7 +830,10 @@ public class McpJsonRpcHandler {
                         + "（infrastructure.enabled=false）：tools/call 暂不可用。");
             }
 
-            // 2. 结构/权限校验全部通过后才预占配额（PG 原子 UPDATE ... RETURNING）
+            // 2. 权限 / 作用域 / 关键入参前置校验（不通过绝不扣配额）
+            preValidateBeforeQuota(principal, tool, action, arguments);
+
+            // 3. 结构/权限/作用域校验全部通过后才预占配额（PG 原子 UPDATE ... RETURNING）
             accessService.reserveQuota(principal);
             quotaReserved = true;
 
@@ -894,6 +897,94 @@ public class McpJsonRpcHandler {
                     Long.valueOf(System.currentTimeMillis() - invokeStartedAt));
         }
         return withProtocolFields(success(id, contentResult(action, data, definition, principal)), context);
+    }
+
+    /**
+     * 配额预占前的轻量守卫：提前拦截权限缺失、作用域越权与明确缺失的单键必填参数，
+     * 避免错误调用白白消耗 RPM / 日 / 月配额。
+     */
+    private static void preValidateBeforeQuota(McpPrincipal principal,
+                                               String tool,
+                                               String action,
+                                               Map<String, Object> arguments) {
+        Map<String, Object> safeArgs = arguments == null ? Collections.<String, Object>emptyMap() : arguments;
+        if (McpToolRegistry.TOOL_CONNECTIONS.equals(tool) && !principal.hasPermission("infra:connection:view")) {
+            throw McpException.forbidden("infra_connections 需要权限 infra:connection:view");
+        }
+        if (McpToolRegistry.TOOL_CONFIGS.equals(tool) && !principal.hasPermission("infra:config:view")) {
+            throw McpException.forbidden("infra_configs 需要权限 infra:config:view");
+        }
+        if (McpToolRegistry.TOOL_CONFIG_WRITE.equals(tool) && !principal.hasPermission("infra:config:write")) {
+            throw McpException.forbidden("infra_config_write 需要权限 infra:config:write");
+        }
+        if (McpToolRegistry.TOOL_RESOURCES.equals(tool) && !principal.hasPermission("infra:resource-locator:view")) {
+            throw McpException.forbidden("infra_resources 需要权限 infra:resource-locator:view");
+        }
+        if (McpToolRegistry.TOOL_PLATFORM_LINKS.equals(tool) && !principal.hasPermission("infra:resource-locator:view")) {
+            throw McpException.forbidden("infra_platform_links 需要权限 infra:resource-locator:view");
+        }
+        if (McpToolRegistry.TOOL_TOPOLOGY.equals(tool)) {
+            if ("connection-impact".equals(action) && !principal.hasPermission("infra:connection:view")) {
+                throw McpException.forbidden("infra_topology.connection-impact 需要 infra:connection:view");
+            }
+            if ("app-dependencies".equals(action)
+                    && !principal.hasPermission("infra:connection:view")
+                    && !principal.hasPermission("infra:config:view")) {
+                throw McpException.forbidden("infra_topology.app-dependencies 需要 infra:connection:view 或 infra:config:view");
+            }
+        }
+
+        // 显式环境/命名空间作用域前置校验
+        String singleEnv = McpArgumentValidator.string(safeArgs, "environment");
+        if (singleEnv != null) {
+            McpScopeEnforcer.requireEnvironmentAllowed(principal, singleEnv);
+        }
+        String leftEnv = McpArgumentValidator.string(safeArgs, "leftEnvironment");
+        if (leftEnv != null) {
+            McpScopeEnforcer.requireEnvironmentAllowed(principal, leftEnv);
+        }
+        String rightEnv = McpArgumentValidator.string(safeArgs, "rightEnvironment");
+        if (rightEnv != null) {
+            McpScopeEnforcer.requireEnvironmentAllowed(principal, rightEnv);
+        }
+        List<String> envs = McpArgumentValidator.strings(safeArgs, "environments");
+        if (!envs.isEmpty()) {
+            McpScopeEnforcer.intersectEnvironments(principal, envs);
+        }
+        String nsId = McpArgumentValidator.string(safeArgs, "namespaceId");
+        if (nsId != null) {
+            McpScopeEnforcer.requireNamespaceAllowed(principal, nsId, singleEnv);
+        }
+        String leftNs = McpArgumentValidator.string(safeArgs, "leftNamespaceId");
+        if (leftNs != null) {
+            McpScopeEnforcer.requireNamespaceAllowed(principal, leftNs, leftEnv);
+        }
+        String rightNs = McpArgumentValidator.string(safeArgs, "rightNamespaceId");
+        if (rightNs != null) {
+            McpScopeEnforcer.requireNamespaceAllowed(principal, rightNs, rightEnv);
+        }
+        List<String> namespaces = McpArgumentValidator.strings(safeArgs, "namespaces");
+        if (!namespaces.isEmpty()) {
+            McpScopeEnforcer.intersectNamespaces(principal, namespaces);
+        }
+
+        // 关键单键必填参数前置校验（避免漏参浪费配额）
+        if ((McpToolRegistry.TOOL_CONNECTIONS.equals(tool) && "get".equals(action))
+                || (McpToolRegistry.TOOL_TOPOLOGY.equals(tool) && "connection-impact".equals(action))) {
+            if (McpArgumentValidator.string(safeArgs, "connectionId") == null) {
+                throw McpException.invalidParams("参数 connectionId 必填");
+            }
+        }
+        if (McpToolRegistry.TOOL_TOPOLOGY.equals(tool) && "app-dependencies".equals(action)) {
+            if (McpArgumentValidator.string(safeArgs, "appName") == null) {
+                throw McpException.invalidParams("参数 appName 必填");
+            }
+        }
+        if (McpToolRegistry.TOOL_SEARCH.equals(tool) && "search".equals(action)) {
+            if (McpArgumentValidator.keyword(safeArgs) == null) {
+                throw McpException.invalidParams("参数 keyword（或别名 q）必填");
+            }
+        }
     }
 
     private Map<String, Object> recordRecoverableToolError(Object id, McpPrincipal principal,

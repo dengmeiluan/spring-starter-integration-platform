@@ -195,12 +195,13 @@ public class InfrastructureAutoConfiguration {
             org.springframework.beans.factory.BeanFactory beanFactory,
             org.springframework.beans.factory.ObjectProvider<javax.sql.DataSource> hostDataSources,
             org.springframework.beans.factory.ObjectProvider<com.fasterxml.jackson.databind.ObjectMapper> mapperProvider) {
-        javax.sql.DataSource ds = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
-        if (ds == null) {
+        javax.sql.DataSource readDs = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
+        javax.sql.DataSource maintDs = InfrastructureDataSourceResolver.resolveMaintenanceDataSource(beanFactory, hostDataSources);
+        if (readDs == null) {
             return null;
         }
         return new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore(
-                ds, mapperProvider == null ? null : mapperProvider.getIfAvailable());
+                readDs, maintDs == null ? readDs : maintDs, mapperProvider == null ? null : mapperProvider.getIfAvailable());
     }
 
     /** 应用/配置/连接依赖图 PG 存储（表 infra_dependency_edge）。 */
@@ -210,11 +211,13 @@ public class InfrastructureAutoConfiguration {
     infrastructureDependencyEdgeStore(
             org.springframework.beans.factory.BeanFactory beanFactory,
             org.springframework.beans.factory.ObjectProvider<javax.sql.DataSource> hostDataSources) {
-        javax.sql.DataSource ds = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
-        if (ds == null) {
+        javax.sql.DataSource readDs = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
+        javax.sql.DataSource maintDs = InfrastructureDataSourceResolver.resolveMaintenanceDataSource(beanFactory, hostDataSources);
+        if (readDs == null) {
             return null;
         }
-        return new io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore(ds);
+        return new io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore(
+                readDs, maintDs == null ? readDs : maintDs);
     }
 
     /** 脱敏配置快照与依赖图增量同步服务（仅当配置中心与 PG 存储均在场时启动定时同步）。 */

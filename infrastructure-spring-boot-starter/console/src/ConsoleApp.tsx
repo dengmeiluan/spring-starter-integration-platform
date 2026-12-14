@@ -63,9 +63,9 @@ const ROUTE_HASHES = Object.keys(ROUTE_LABELS);
 const renderRouteElement = (routeHash: string, active: boolean): React.ReactNode => {
   switch (routeHash) {
     case '#/connections':
-      return <ConnectionsPage />;
+      return <ConnectionsPage active={active} />;
     case '#/resource-locator':
-      return <ResourceLocatorPage />;
+      return <ResourceLocatorPage active={active} />;
     case '#/platform-links':
       return <PlatformLinksPage />;
     case '#/sources':
@@ -73,11 +73,11 @@ const renderRouteElement = (routeHash: string, active: boolean): React.ReactNode
     case '#/config-center':
       return <ConfigCenterPage />;
     case '#/mcp':
-      return <McpAccessPage />;
+      return <McpAccessPage active={active} />;
     case '#/pipeline':
       return <PipelinePage active={active} />;
     default:
-      return <ConnectionsPage />;
+      return <ConnectionsPage active={active} />;
   }
 };
 

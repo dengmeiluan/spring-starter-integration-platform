@@ -95,13 +95,14 @@ public class McpKeyLiveProbeService {
         }
 
         // Step 4: infra_connections.list(pageSize=3, compact=true)
-        if (!visibleTools.contains(McpToolRegistry.TOOL_CONNECTIONS)) {
+        if (!visibleTools.contains(McpToolRegistry.TOOL_CONNECTIONS)
+                || !recordAllowsAction(record, McpToolRegistry.TOOL_CONNECTIONS, "list")) {
             Map<String, Object> skipped = new LinkedHashMap<String, Object>();
             skipped.put("name", McpToolRegistry.TOOL_CONNECTIONS);
             skipped.put("ok", Boolean.TRUE);
             skipped.put("skipped", Boolean.TRUE);
             skipped.put("ms", Long.valueOf(0L));
-            skipped.put("summary", "该 Key 未授权 infra_connections，已跳过只读样本探查");
+            skipped.put("summary", "该 Key 未授权 infra_connections:list，已跳过只读样本探查");
             steps.add(skipped);
         } else {
             Map<String, Object> connArgs = new LinkedHashMap<String, Object>();
@@ -135,6 +136,26 @@ public class McpKeyLiveProbeService {
         @SuppressWarnings("unchecked")
         Map<String, Object> scrubbed = (Map<String, Object>) scrubSecret(report, secret);
         return scrubbed;
+    }
+
+    private static boolean recordAllowsAction(McpKeyRecord record, String tool, String action) {
+        if (record == null) {
+            return false;
+        }
+        List<String> allowed = record.getAllowedTools();
+        if (allowed == null || allowed.isEmpty()) {
+            return true;
+        }
+        for (String entry : allowed) {
+            if (entry == null) {
+                continue;
+            }
+            String trimmed = entry.trim();
+            if (tool.equals(trimmed) || (tool + ":*").equals(trimmed) || (tool + ":" + action).equals(trimmed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private StepOutcome executeRpcStep(String stepName, String authHeader, String payloadJson) {

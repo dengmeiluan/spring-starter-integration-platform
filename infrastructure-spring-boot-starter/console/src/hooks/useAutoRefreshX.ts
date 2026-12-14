@@ -14,7 +14,12 @@ export function useAutoRefreshX(opts: {
   tick: () => void | Promise<void>;
   /** tick 再验（如请求在途/loading 时跳过本轮），缺省恒 true */
   guard?: () => boolean;
+  /** KeepAlive 页面可见态；false 时自动暂停轮询，缺省 true */
+  active?: boolean;
 }) {
+  const active = opts.active ?? true;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const tickRef = useRef(opts.tick);
   tickRef.current = opts.tick;
   const guardRef = useRef(opts.guard);
@@ -34,13 +39,18 @@ export function useAutoRefreshX(opts: {
 
   useEffect(() => {
     const ctrl = ctrlRef.current!;
-    const onVisibility = () => ctrl.setVisible(!document.hidden);
-    document.addEventListener('visibilitychange', onVisibility);
+    const syncVisibility = () => ctrl.setVisible(!document.hidden && activeRef.current);
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', syncVisibility);
       ctrl.stop();
     };
   }, []);
+
+  useEffect(() => {
+    ctrlRef.current!.setVisible(!document.hidden && active);
+  }, [active]);
 
   useEffect(() => {
     const ctrl = ctrlRef.current!;

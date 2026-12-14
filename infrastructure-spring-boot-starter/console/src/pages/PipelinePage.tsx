@@ -18,6 +18,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import PageFamilyTabs from '../components/PageFamilyTabs';
 import { PageMasthead } from '../components/PageMasthead';
+import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import { LiveTelemetryPill } from '../components/LiveTelemetryPill';
 import { isCatalogRefreshSignal, isConnectionRefreshSignal, useInfraStatusStream } from '../utils/infraStatusStream';
 import { fetchConnectionsPage, getLocatorSourcesWithPolicy } from '../api/infrastructure';
@@ -624,6 +625,31 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
         归因：已下线（连通+扫描双证据失败，默认不参与本页链路匹配）、未解析（聚合无状态/ERROR）、匹配不上（有扫描源但实例未对上或零资源）、
         连通失败（网络层连不上）、认证/权限受限（可达但拿不到数据）、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
+      <QuickCommandPalette
+        actions={[
+          {
+            id: 'pipeline-refresh',
+            label: '刷新接入链路状态',
+            hint: '本页操作',
+            keywords: ['refresh', 'reload', '刷新', '链路'],
+            run: () => { void load(); },
+          },
+          {
+            id: 'pipeline-reset-filters',
+            label: '清除当前筛选条件',
+            hint: '本页操作',
+            keywords: ['reset', 'clear', '重置', '筛选'],
+            run: () => resetFilters(),
+          },
+          {
+            id: 'pipeline-toggle-auto-refresh',
+            label: autoRefresh ? '关闭 30 秒自动刷新' : '开启 30 秒自动刷新',
+            hint: '本页操作',
+            keywords: ['auto', 'refresh', '自动刷新', '轮询'],
+            run: () => setAutoRefresh((prev) => !prev),
+          },
+        ] satisfies QuickAction[]}
+      />
       {refreshPolicy?.known && !refreshPolicy.staleRefreshEnabled ? (
         <Typography.Paragraph type="warning" className="infra-list-footnote">
           自动重扫已关闭：本页数据只反映「最近一次扫描」的结果，来源不会自动更新。

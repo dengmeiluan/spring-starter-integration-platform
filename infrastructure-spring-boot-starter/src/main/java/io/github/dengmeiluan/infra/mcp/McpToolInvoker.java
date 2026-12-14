@@ -1804,9 +1804,16 @@ public class McpToolInvoker implements McpToolDispatcher {
                  * ——「配置坐标命中已翻尽」，工具描述同步声明该上限（兵蚁 P3-1 修）。
                  */
                 if (objectTypes.contains("CONFIG") && unifiedSearchQueryService != null) {
-                    items.addAll(slice(unifiedSearchQueryService.searchConfigObjects(
-                            normalized, principal.getPermissions(), offset + clampedLimit),
-                            offset, offset + clampedLimit));
+                    List<String> cfgEnvs = McpScopeEnforcer.intersectEnvironments(
+                            principal, McpArgumentValidator.strings(args, "environments"));
+                    List<String> cfgNs = McpScopeEnforcer.intersectNamespaces(
+                            principal, McpArgumentValidator.strings(args, "namespaces"));
+                    List<InfrastructureUnifiedSearchVO> cfgHits = (cfgEnvs == null && cfgNs == null)
+                            ? unifiedSearchQueryService.searchConfigObjects(
+                                    normalized, principal.getPermissions(), offset + clampedLimit)
+                            : unifiedSearchQueryService.searchConfigObjects(
+                                    normalized, principal.getPermissions(), cfgEnvs, cfgNs, offset + clampedLimit);
+                    items.addAll(slice(cfgHits, offset, offset + clampedLimit));
                 }
                 /*
                  * SOURCE 活桥（2026-11-22 与 RESOURCE 判据接线同批）：来源不进 doc 表

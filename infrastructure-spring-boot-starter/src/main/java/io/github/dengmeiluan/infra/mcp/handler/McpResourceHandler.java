@@ -95,7 +95,15 @@ public class McpResourceHandler {
             norm.put("operation", norm.remove("cloudOperation"));
         }
 
+        // Critical-1 纵深守卫：单 resourceKey 读动作在调用方省略 environment 参数时，
+        // 仍按 detail.locations 强校 Key 的 environments 作用域，杜绝 qa Key 跨环境读 prod 资源。
+        String resourceKey = McpArgumentValidator.string(norm, "resourceKey");
+        if (resourceKey != null) {
+            enforceResourceKeyEnvironmentScope(principal, resourceKey);
+        }
+
         Object raw = invoker.invokeLegacy("infra_resources", action, principal, norm);
+        raw = filterUnauthorizedLocations(principal, raw);
         if ("table-metadata".equals(action) || "table-inspect".equals(action)) {
             return applyIncludeDdlProjection(raw, includeDdl);
         }
@@ -109,6 +117,10 @@ public class McpResourceHandler {
         boolean dryRun = Boolean.TRUE.equals(args.get("dryRun"));
         boolean confirm = Boolean.TRUE.equals(args.get("confirm"));
         if ("resource-refresh-single".equals(action)) {
+            String resourceKey = McpArgumentValidator.string(args, "resourceKey");
+            if (resourceKey != null) {
+                enforceResourceKeyEnvironmentScope(principal, resourceKey);
+            }
             McpScopeEnforcer.requireNonProdWrite(principal, McpArgumentValidator.string(args, "environment"),
                     null, confirm, "infra_ops_write.resource-refresh-single");
             return invoker.invokeLegacy("infra_resources", "refresh-single", principal, args);
@@ -131,6 +143,81 @@ public class McpResourceHandler {
             return invoker.invokeLegacy("infra_resources", "refresh-stale", principal, legacyArgs);
         }
         throw McpException.actionUnsupported(McpToolRegistry.TOOL_OPS_WRITE, action);
+    }
+
+    private void enforceResourceKeyEnvironmentScope(McpPrincipal principal, String resourceKey) {
+        if (principal == null || resourceKey == null || resourceKey.trim().isEmpty()) {
+            return;
+        }
+        Set<String> allowedEnvs = McpScopeEnforcer.policyOf(principal).getEnvironments();
+        if (allowedEnvs == null || allowedEnvs.isEmpty()) {
+            return;
+        }
+        InfrastructureResourceLocatorService locator = invoker.getResourceLocatorService();
+        if (locator == null) {
+            return;
+        }
+        InfrastructureResourceDetailVO detail = locator.detail(
+                resourceKey,
+                new InfrastructureAccessScope(
+                        principal.hasPermission("infra:resource-locator:view"),
+                        principal.hasPermission("infra:config:view")));
+        if (detail == null || detail.getLocations() == null || detail.getLocations().isEmpty()) {
+            return;
+        }
+        boolean anyAllowed = false;
+        for (InfrastructureResourceLocationVO loc : detail.getLocations()) {
+            if (loc != null && McpScopeEnforcer.isEnvironmentAllowed(principal, loc.getEnvironment())) {
+                anyAllowed = true;
+                break;
+            }
+        }
+        if (!anyAllowed) {
+            throw McpScopeEnforcer.scopeForbidden(
+                    "资源 " + resourceKey + " 不在当前 Key 授权环境内（allowedEnvironments=" + allowedEnvs + "）");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object filterUnauthorizedLocations(McpPrincipal principal, Object raw) {
+        if (principal == null || !(raw instanceof Map)) {
+            return raw;
+        }
+        Set<String> allowedEnvs = McpScopeEnforcer.policyOf(principal).getEnvironments();
+        if (allowedEnvs == null || allowedEnvs.isEmpty()) {
+            return raw;
+        }
+        Map<String, Object> map = new LinkedHashMap<String, Object>((Map<String, Object>) raw);
+        filterLocationListField(principal, map, "locations");
+        filterLocationListField(principal, map, "locationCandidates");
+        Object detailObj = map.get("detail");
+        if (detailObj instanceof Map) {
+            Map<String, Object> detailCopy = new LinkedHashMap<String, Object>((Map<String, Object>) detailObj);
+            filterLocationListField(principal, detailCopy, "locations");
+            map.put("detail", detailCopy);
+        }
+        return map;
+    }
+
+    private static void filterLocationListField(McpPrincipal principal, Map<String, Object> container, String field) {
+        Object listObj = container.get(field);
+        if (!(listObj instanceof List)) {
+            return;
+        }
+        List<Object> kept = new ArrayList<Object>();
+        for (Object item : (List<?>) listObj) {
+            String env = null;
+            if (item instanceof Map) {
+                Object e = ((Map<?, ?>) item).get("environment");
+                env = e == null ? null : String.valueOf(e);
+            } else if (item instanceof InfrastructureResourceLocationVO) {
+                env = ((InfrastructureResourceLocationVO) item).getEnvironment();
+            }
+            if (env == null || McpScopeEnforcer.isEnvironmentAllowed(principal, env)) {
+                kept.add(item);
+            }
+        }
+        container.put(field, kept);
     }
 
     /**

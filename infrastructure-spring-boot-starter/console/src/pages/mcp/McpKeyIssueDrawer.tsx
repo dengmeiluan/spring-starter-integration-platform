@@ -17,7 +17,7 @@ export interface McpKeyIssueDrawerProps {
   submitting: boolean;
   draftMissing: string[];
   onClose: () => void;
-  onSubmit: () => void;
+  onSubmit: () => void | Promise<void>;
   onToggleAllowWrite: (checked: boolean) => void;
   onApplyRecommendedPermissions: (permissions: string[], enableWriteGate: boolean) => void;
   basicBody: React.ReactNode;

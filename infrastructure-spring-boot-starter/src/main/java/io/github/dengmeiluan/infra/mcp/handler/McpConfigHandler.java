@@ -83,7 +83,7 @@ public class McpConfigHandler {
         String env = McpArgumentValidator.string(args, "environment");
         String nsId = McpArgumentValidator.string(args, "namespaceId");
         if (nsId == null && env != null) {
-            nsId = resolveNamespaceIdForEnvironment(env);
+            nsId = resolveNamespaceIdForEnvironment(env, true);
             if (nsId != null) {
                 normalized.put("namespaceId", nsId);
             }
@@ -138,22 +138,24 @@ public class McpConfigHandler {
             out.put("keyword", kw);
         }
         String env = McpArgumentValidator.string(args, "environment");
-        if (env != null && McpArgumentValidator.string(args, "namespaceId") == null) {
-            String resolved = resolveNamespaceIdForEnvironment(env);
+        // search-content 走 PG 快照时按 environments 跨全部命名空间检索，不收窄成单一 namespaceId
+        if (!"search-content".equals(action) && env != null && McpArgumentValidator.string(args, "namespaceId") == null) {
+            boolean strictUnique = !"list-configs".equals(action);
+            String resolved = resolveNamespaceIdForEnvironment(env, strictUnique);
             if (resolved != null) {
                 out.put("namespaceId", resolved);
             }
         }
         String leftEnv = McpArgumentValidator.string(args, "leftEnvironment");
         if (leftEnv != null && McpArgumentValidator.string(args, "leftNamespaceId") == null) {
-            String resolved = resolveNamespaceIdForEnvironment(leftEnv);
+            String resolved = resolveNamespaceIdForEnvironment(leftEnv, true);
             if (resolved != null) {
                 out.put("leftNamespaceId", resolved);
             }
         }
         String rightEnv = McpArgumentValidator.string(args, "rightEnvironment");
         if (rightEnv != null && McpArgumentValidator.string(args, "rightNamespaceId") == null) {
-            String resolved = resolveNamespaceIdForEnvironment(rightEnv);
+            String resolved = resolveNamespaceIdForEnvironment(rightEnv, true);
             if (resolved != null) {
                 out.put("rightNamespaceId", resolved);
             }
@@ -176,7 +178,7 @@ public class McpConfigHandler {
         }
     }
 
-    private String resolveNamespaceIdForEnvironment(String environment) {
+    private String resolveNamespaceIdForEnvironment(String environment, boolean requireUnique) {
         InfrastructureConfigCenterService cfgSvc = invoker.getConfigCenterService();
         if (cfgSvc == null || environment == null || environment.trim().isEmpty()) {
             return null;
@@ -194,15 +196,36 @@ public class McpConfigHandler {
             String nsEnv = ns.getEnvironment() != null ? McpScopeEnforcer.normalizeEnv(ns.getEnvironment())
                     : McpScopeEnforcer.inferEnvironmentFromNamespace(
                             ns.getNamespaceName() != null ? ns.getNamespaceName() : ns.getNamespaceId());
+            if (ns.getNamespaceId() != null && ns.getNamespaceId().equalsIgnoreCase(environment.trim())) {
+                return ns.getNamespaceId();
+            }
             if (targetEnv.equals(nsEnv)) {
                 exactMatches.add(ns);
-            } else if (ns.getNamespaceId() != null && ns.getNamespaceId().equalsIgnoreCase(environment.trim())) {
-                return ns.getNamespaceId();
             } else if (ns.getNamespaceName() != null && ns.getNamespaceName().equalsIgnoreCase(environment.trim())) {
                 exactMatches.add(ns);
             }
         }
-        if (!exactMatches.isEmpty()) {
+        if (exactMatches.size() == 1) {
+            return exactMatches.get(0).getNamespaceId();
+        }
+        if (exactMatches.size() > 1) {
+            if (requireUnique) {
+                List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>(exactMatches.size());
+                for (InfrastructureConfigNamespaceVO ns : exactMatches) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("namespaceId", ns.getNamespaceId());
+                    item.put("namespaceName", ns.getNamespaceName());
+                    item.put("environment", ns.getEnvironment());
+                    candidates.add(item);
+                }
+                Map<String, Object> data = new LinkedHashMap<String, Object>();
+                data.put("errorCode", "AMBIGUOUS_NAMESPACE");
+                data.put("candidates", candidates);
+                throw new McpException(-32602,
+                        "AMBIGUOUS_NAMESPACE: 环境 " + environment + " 对应多个命名空间（" + exactMatches.size()
+                                + " 个），请显式传入 namespaceId",
+                        data);
+            }
             return exactMatches.get(0).getNamespaceId();
         }
         return null;

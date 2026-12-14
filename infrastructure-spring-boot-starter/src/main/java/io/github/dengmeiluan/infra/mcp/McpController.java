@@ -359,7 +359,10 @@ public class McpController {
             if (serverName != null && host.equalsIgnoreCase(serverName)) {
                 return true;
             }
-            return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+            return "localhost".equalsIgnoreCase(host)
+                    || "127.0.0.1".equals(host)
+                    || "::1".equals(host)
+                    || "[::1]".equals(host);
         } catch (IllegalArgumentException ex) {
             return false;
         }

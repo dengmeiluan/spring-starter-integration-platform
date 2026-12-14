@@ -182,7 +182,7 @@ class McpV2AiWorkflowActionsTest {
         Object searchOut = invoker.invoke(
                 fullReadOnlyPrincipal(), McpToolRegistry.TOOL_CONFIGS, "search-content", searchArgs);
         assertNotNull(searchOut);
-        verify(snapStore).searchContent(eq("polarpg"), any(), eq(Collections.singletonList("ns-qa-001")),
+        verify(snapStore).searchContent(eq("polarpg"), eq(Collections.singletonList("qa")), org.mockito.ArgumentMatchers.isNull(),
                 any(), eq(true), eq(McpCredentialScope.FULL), anyInt());
     }
 

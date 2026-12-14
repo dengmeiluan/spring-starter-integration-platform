@@ -417,7 +417,7 @@ export function isResultStale(
   return staleQueryFingerprint(lastQuery) !== staleQueryFingerprint(currentQuery);
 }
 
-export default function ResourceLocatorPage() {
+export default function ResourceLocatorPage({ active = true }: { active?: boolean } = {}) {
   const navigate = useNavigate();
   // 220 批：跨模块跳连接中心统一出口——postMessage 请门户切 tab 并透传筛选
   // （IAB 内「跳过去但没过滤」修复），iframe 内部 shim 跳转兜底（独立打开不变）
@@ -928,6 +928,7 @@ export default function ResourceLocatorPage() {
     intervalSec: autoRefreshSec,
     tick: () => void loadResources(query),
     guard: () => !loading,
+    active,
   });
 
   // 2.0.33 状态持久化：全量 query 回写 URL（q/mode/env/product/type/structure/parent/

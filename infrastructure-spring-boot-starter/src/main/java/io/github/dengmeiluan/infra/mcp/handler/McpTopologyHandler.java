@@ -7,6 +7,7 @@ import io.github.dengmeiluan.infra.mcp.McpPrincipal;
 import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -69,6 +70,11 @@ public class McpTopologyHandler {
                 Map<String, Object> out = new LinkedHashMap<String, Object>(graphImpact);
                 out.put("source", "pg-dependency-graph");
                 out.put("credentialScope", principal.getCredentialScope().wireName());
+                if (!principal.hasPermission("infra:config:view")) {
+                    out.put("definingConfigs", Collections.emptyList());
+                    out.put("referencingConfigs", Collections.emptyList());
+                    out.put("configRefsRedacted", Boolean.TRUE);
+                }
                 return out;
             }
             // 回落既有关系服务实现（单测未装配 PG 依赖图时）
@@ -92,7 +98,6 @@ public class McpTopologyHandler {
             return Collections.emptyMap();
         }
         McpCredentialPolicy policy = McpScopeEnforcer.policyOf(principal);
-        boolean revealsEndpoint = policy.getCredentialScope().revealsEndpoint();
         Map<String, Object> out = new LinkedHashMap<String, Object>(raw);
         out.put("credentialScope", policy.getCredentialScope().wireName());
         Object connsObj = raw.get("connections");
@@ -103,13 +108,26 @@ public class McpTopologyHandler {
                     continue;
                 }
                 Map<String, Object> row = new LinkedHashMap<String, Object>((Map<String, Object>) item);
-                if (!revealsEndpoint) {
+                InfrastructureConnectionVO probe = InfrastructureConnectionVO.builder()
+                        .connectionId(strOrNull(row.get("connectionId")))
+                        .environment(strOrNull(row.get("environment")))
+                        .productType(strOrNull(row.get("productType")))
+                        .endpointSummary(strOrNull(row.get("endpointSummary")))
+                        .build();
+                InfrastructureConnectionVO redacted = policy.applyTo(probe, "infra_topology", "app-dependencies");
+                if (redacted.getEndpointSummary() == null) {
                     row.remove("endpointSummary");
+                } else {
+                    row.put("endpointSummary", redacted.getEndpointSummary());
                 }
                 cleaned.add(row);
             }
             out.put("connections", cleaned);
         }
         return out;
+    }
+
+    private static String strOrNull(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 }

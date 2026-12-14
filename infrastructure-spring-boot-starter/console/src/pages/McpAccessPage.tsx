@@ -888,7 +888,7 @@ const REPLAY_ARGS_URL_LIMIT = 2000;
  */
 const RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD = 3;
 
-export default function McpAccessPage() {
+export default function McpAccessPage({ active = true }: { active?: boolean } = {}) {
   const canView = useAuthStore((state) => state.permissions.includes(VIEW_PERMISSION));
   // 权限串裁决按钮可见性：没权限就不渲染，而不是让人点了再吃 403。
   // 三枚分开（overview / issue / revoke / audit）：能看台账 ≠ 能签发 ≠ 能撤销。
@@ -1529,14 +1529,14 @@ export default function McpAccessPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canView, activeTab, inspectorTab, selectedKeyId]);
 
-  // 实时开关：10s 轮询。放在 effect 里而不是组件体，避免每次渲染重建定时器。
+  // 实时开关：10s 轮询。放在 effect 里而不是组件体，避免每次渲染重建定时器；KeepAlive 隐藏态暂停。
   useEffect(() => {
-    if (!liveEnabled || activeTab !== 'audit' || !canView) {
+    if (!active || !liveEnabled || activeTab !== 'audit' || !canView) {
       return;
     }
     const timer = window.setInterval(() => void loadCalls(selectedKeyId ?? undefined), 10_000);
     return () => window.clearInterval(timer);
-  }, [liveEnabled, activeTab, canView, loadCalls, selectedKeyId]);
+  }, [active, liveEnabled, activeTab, canView, loadCalls, selectedKeyId]);
 
   // ─────────────────────────── 复制 / 下载 ─────────────────────────────────
 
@@ -2159,9 +2159,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     return [...names].sort().map((name) => ({ value: name, label: name, title: name }));
   }, [tools]);
 
-  const submitDraft = useCallback(async () => {
+  const submitDraft = useCallback(async (): Promise<boolean> => {
     if (!draft.name.trim() || draft.allowedTools.length === 0) {
-      return;
+      return false;
     }
     setSubmitting(true);
     const spec: McpKeySpecInput = {
@@ -2204,8 +2204,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         setFormOpen(false);
         await loadKeys();
       }
+      return true;
     } catch (error) {
       notify(errorText(error, '签发/保存失败'), { tone: 'warning' });
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -7073,7 +7075,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         submitting={submitting}
         draftMissing={draftMissing}
         onClose={() => setIssueDrawerOpen(false)}
-        onSubmit={() => { void submitDraft(); setIssueDrawerOpen(false); }}
+        onSubmit={async () => {
+          if (await submitDraft()) {
+            setIssueDrawerOpen(false);
+          }
+        }}
         onToggleAllowWrite={(checked) => setDraft({ ...draft, allowWrite: checked })}
         onApplyRecommendedPermissions={(permissions, enableWriteGate) => setDraft({
           ...draft,

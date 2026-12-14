@@ -315,17 +315,16 @@ public class InfrastructureUnifiedSearchQueryService {
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
         if (configSnapshotStore != null && configSnapshotStore.countAll() > 0L) {
-            io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult pgRes =
-                    configSnapshotStore.searchContent(
-                            normalized, environments, allowedNamespaces, null, false,
-                            io.github.dengmeiluan.infra.mcp.key.McpCredentialScope.FULL, clamped);
-            List<InfrastructureUnifiedSearchVO> pgHits = new ArrayList<InfrastructureUnifiedSearchVO>();
-            for (io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult.Match match : pgRes.getMatches()) {
+            List<io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore.SnapshotHit> hits =
+                    configSnapshotStore.searchConfigCoordinates(normalized, environments, allowedNamespaces, clamped);
+            List<InfrastructureUnifiedSearchVO> pgHits = new ArrayList<InfrastructureUnifiedSearchVO>(hits.size());
+            for (io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore.SnapshotHit hit : hits) {
                 InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
                 vo.setObjectType("CONFIG");
-                vo.setObjectKey(match.getNamespaceId() + "|" + match.getGroup() + "|" + match.getDataId());
-                vo.setTitle(match.getDataId());
-                vo.setSubtitle(match.getNamespaceId() + "/" + match.getGroup());
+                vo.setObjectKey(hit.getNamespaceId() + "|" + hit.getGroupName() + "|" + hit.getDataId());
+                vo.setTitle(hit.getDataId());
+                vo.setSubtitle(hit.getNamespaceId() + "/" + hit.getGroupName());
+                vo.setEnvironment(hit.getEnvironment());
                 pgHits.add(vo);
             }
             return Collections.unmodifiableList(pgHits);

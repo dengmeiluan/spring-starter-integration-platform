@@ -72,13 +72,23 @@ public class InfrastructureDependencyEdgeStore {
             + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private final JdbcTemplate jdbc;
+    private final JdbcTemplate writeJdbc;
     private final boolean postgres;
 
     public InfrastructureDependencyEdgeStore(DataSource dataSource) {
-        this.jdbc = new JdbcTemplate(dataSource);
-        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        this(dataSource, dataSource);
+    }
+
+    public InfrastructureDependencyEdgeStore(DataSource readDataSource, DataSource maintenanceWriteDataSource) {
+        DataSource effectiveWrite = maintenanceWriteDataSource == null ? readDataSource : maintenanceWriteDataSource;
+        this.jdbc = new JdbcTemplate(readDataSource);
+        this.writeJdbc = new JdbcTemplate(effectiveWrite);
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(effectiveWrite);
         if (!this.postgres) {
-            jdbc.execute(CREATE_H2_SQL);
+            writeJdbc.execute(CREATE_H2_SQL);
+            if (readDataSource != effectiveWrite && !InfrastructureDataSourceResolver.isPostgreSql(readDataSource)) {
+                jdbc.execute(CREATE_H2_SQL);
+            }
         }
     }
 
@@ -127,7 +137,7 @@ public class InfrastructureDependencyEdgeStore {
 
     /** 原子替换某条配置关联的全部依赖边（删除旧边 + 批量写入新边，PG 启用 synchronous_commit=off）。 */
     public void replaceEdgesForConfig(final String configCoordinateKey, final List<DependencyEdge> edges) {
-        jdbc.execute((ConnectionCallback<Void>) connection -> {
+        writeJdbc.execute((ConnectionCallback<Void>) connection -> {
             boolean prevAuto = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);

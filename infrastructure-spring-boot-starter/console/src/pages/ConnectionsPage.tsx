@@ -253,7 +253,7 @@ const readInitialPageSize = (): number => {
 // queryFingerprint / distributionSegments / createExportRequestId 已下沉至
 // connectionPagePresentation（纯函数，便于单测）。
 
-export default function ConnectionsPage() {
+export default function ConnectionsPage({ active = true }: { active?: boolean } = {}) {
   /* 2026-11-19 R36：本页反馈已全部收口 notify 单源（NoticeHost 承载），antd
      useMessage 退役。历史包袱注记：messageApi 每次渲染都是新对象，曾三度把
      依赖它的 useCallback/useMemo 推进 React #185 无限 setState（整页白屏），
@@ -540,6 +540,7 @@ export default function ConnectionsPage() {
     intervalSec: autoRefreshSec,
     tick: () => void loadConnections(queryRef.current, pageNumRef.current, pageSizeRef.current),
     guard: () => !loading,
+    active,
   });
   /*
    * DBX 一键导入配置（2026-11-24）：全部去重后的连接导出成 DBX 原生可直导的 JSON。

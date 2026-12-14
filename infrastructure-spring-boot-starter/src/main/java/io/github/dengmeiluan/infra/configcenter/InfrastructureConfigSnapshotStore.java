@@ -92,16 +92,47 @@ public class InfrastructureConfigSnapshotStore {
             + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private final JdbcTemplate jdbc;
+    private final JdbcTemplate writeJdbc;
     private final ObjectMapper objectMapper;
     private final boolean postgres;
 
     public InfrastructureConfigSnapshotStore(DataSource dataSource, ObjectMapper objectMapper) {
-        this.jdbc = new JdbcTemplate(dataSource);
+        this(dataSource, dataSource, objectMapper);
+    }
+
+    public InfrastructureConfigSnapshotStore(DataSource readDataSource,
+                                             DataSource maintenanceWriteDataSource,
+                                             ObjectMapper objectMapper) {
+        DataSource effectiveWrite = maintenanceWriteDataSource == null ? readDataSource : maintenanceWriteDataSource;
+        this.jdbc = new JdbcTemplate(readDataSource);
+        this.writeJdbc = new JdbcTemplate(effectiveWrite);
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
-        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(dataSource);
+        this.postgres = InfrastructureDataSourceResolver.isPostgreSql(effectiveWrite);
         if (!this.postgres) {
-            jdbc.execute(CREATE_H2_SQL);
+            writeJdbc.execute(CREATE_H2_SQL);
+            if (readDataSource != effectiveWrite && !InfrastructureDataSourceResolver.isPostgreSql(readDataSource)) {
+                jdbc.execute(CREATE_H2_SQL);
+            }
         }
+    }
+
+    public static final class SnapshotHit {
+        private final String namespaceId;
+        private final String environment;
+        private final String groupName;
+        private final String dataId;
+
+        public SnapshotHit(String namespaceId, String environment, String groupName, String dataId) {
+            this.namespaceId = namespaceId;
+            this.environment = environment;
+            this.groupName = groupName;
+            this.dataId = dataId;
+        }
+
+        public String getNamespaceId() { return namespaceId; }
+        public String getEnvironment() { return environment; }
+        public String getGroupName() { return groupName; }
+        public String getDataId() { return dataId; }
     }
 
     public boolean isPostgreSql() {
@@ -189,7 +220,7 @@ public class InfrastructureConfigSnapshotStore {
             return;
         }
         final String sql = postgres ? PG_UPSERT_SQL : H2_MERGE_SQL;
-        jdbc.execute((ConnectionCallback<Void>) connection -> {
+        writeJdbc.execute((ConnectionCallback<Void>) connection -> {
             boolean prevAuto = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
@@ -254,8 +285,57 @@ public class InfrastructureConfigSnapshotStore {
     }
 
     public int deleteByCoordinate(String namespaceId, String groupName, String dataId) {
-        return jdbc.update("DELETE FROM " + TABLE + " WHERE namespace_id = ? AND group_name = ? AND data_id = ?",
+        return writeJdbc.update("DELETE FROM " + TABLE + " WHERE namespace_id = ? AND group_name = ? AND data_id = ?",
                 namespaceId, groupName, dataId);
+    }
+
+    /**
+     * 统一搜索专用 CONFIG 坐标检索：同时命中 {@code data_id}、{@code group_name} 与脱敏 {@code search_text}，
+     * 并将 {@code environments} / {@code namespaces} 下推到 SQL WHERE，同时回填 {@code environment} 列。
+     */
+    public List<SnapshotHit> searchConfigCoordinates(String keyword,
+                                                     List<String> environments,
+                                                     List<String> namespaces,
+                                                     int limit) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String needleLower = keyword.trim().toLowerCase(Locale.ROOT);
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        StringBuilder sql = new StringBuilder(
+                "SELECT namespace_id, environment, group_name, data_id FROM " + TABLE + " WHERE 1=1");
+        List<Object> params = new ArrayList<Object>();
+        if (environments != null && !environments.isEmpty()) {
+            sql.append(" AND LOWER(environment) IN (");
+            for (int i = 0; i < environments.size(); i++) {
+                if (i > 0) sql.append(',');
+                sql.append('?');
+                params.add(environments.get(i).trim().toLowerCase(Locale.ROOT));
+            }
+            sql.append(')');
+        }
+        if (namespaces != null && !namespaces.isEmpty()) {
+            sql.append(" AND namespace_id IN (");
+            for (int i = 0; i < namespaces.size(); i++) {
+                if (i > 0) sql.append(',');
+                sql.append('?');
+                params.add(namespaces.get(i).trim());
+            }
+            sql.append(')');
+        }
+        String likePattern = "%" + escapeLike(needleLower) + "%";
+        sql.append(" AND (LOWER(data_id) LIKE ? ESCAPE '!' OR LOWER(group_name) LIKE ? ESCAPE '!' OR LOWER(search_text) LIKE ? ESCAPE '!')");
+        params.add(likePattern);
+        params.add(likePattern);
+        params.add(likePattern);
+        sql.append(" ORDER BY CASE WHEN LOWER(data_id) LIKE ? ESCAPE '!' THEN 0 ELSE 1 END, namespace_id ASC, data_id ASC LIMIT ")
+                .append(safeLimit);
+        params.add(likePattern);
+        return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> new SnapshotHit(
+                rs.getString("namespace_id"),
+                rs.getString("environment"),
+                rs.getString("group_name"),
+                rs.getString("data_id")));
     }
 
     public long countAll() {

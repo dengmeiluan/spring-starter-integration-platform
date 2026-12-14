@@ -584,7 +584,7 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
                     matched.add(conn);
                 }
             }
-            return matched.isEmpty() ? all : matched;
+            return matched;
         }
     }
 }
