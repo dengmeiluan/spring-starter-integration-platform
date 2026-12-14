@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 // 2026-11-19 R22：call 参数拼装纯函数（CLI 顶层 import 即执行，故抽独立模块供测试）
 import { buildCallRequest, coerceArgValue, parseCallArgv } from '../callArgs.mjs';
+import { CLIENTS as TEMPLATE_CLIENTS } from '../clientTemplates.mjs';
 
 /**
  * MCP 工具契约 parity（零依赖，纯源码对账）——照搬 ES 工作台 CI 的 tool-contract parity。
@@ -17,8 +18,13 @@ const registry = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpTo
 const invoker = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolInvoker.java');
 const docs = read('../../../docs/MCP.md');
 
-const declared = [...registry.matchAll(/register\("(infra_[a-z_]+)"/g)].map((m) => m[1]);
-const dispatchable = [...invoker.matchAll(/"(infra_[a-z_]+)"\.equals\(tool\)/g)].map((m) => m[1]);
+const declared = [...registry.matchAll(/public static final String TOOL_[A-Z_]+ = "(infra_[a-z_]+)";/g)].map((m) => m[1]);
+const toolConstMap = new Map(
+  [...registry.matchAll(/public static final String (TOOL_[A-Z_]+) = "(infra_[a-z_]+)";/g)].map((m) => [m[1], m[2]]),
+);
+const dispatchable = [...invoker.matchAll(/McpToolRegistry\.(TOOL_[A-Z_]+)\.equals\(tool\)/g)]
+  .map((m) => toolConstMap.get(m[1]))
+  .filter(Boolean);
 
 test('声明的工具面与派发实现一一对应（declared == dispatchable）', () => {
   assert.ok(declared.length >= 2, '未解析到工具声明——判据空转');
@@ -169,9 +175,7 @@ test('波14 usage 不再把 --surface 宣称为全局选项（与实际行为对
 });
 
 test('波14 README 客户端家数与 CLI 名册实数对账（不写死，单一事实来源）', () => {
-  // 2026-11-20 纠偏判例（docs/MCP.md §8.1 ③）：家数写死会随矩阵增长漂移成假信息——
-  // 这里不钉数字，钉「README 说的数 == CLI 名册的数」。
-  const roster = [...cli.matchAll(/\{ id: '([a-z0-9-]+)',/g)].map((m) => m[1]);
+  const roster = TEMPLATE_CLIENTS.map((c) => c.id);
   assert.ok(roster.length >= 30, `只解析到 ${roster.length} 家名册——判据空转`);
   const claimed = (readme.match(/(\d+) 家客户端/) ?? [])[1];
   assert.ok(claimed, 'README 未写「N 家客户端」——应与 CLI 名册对账给出实数');

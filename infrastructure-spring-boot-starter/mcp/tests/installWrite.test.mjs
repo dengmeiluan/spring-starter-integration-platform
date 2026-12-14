@@ -338,7 +338,7 @@ test('--write codex 段整段替换：段外配置与注释一字不动、段内
     assert.ok(!merged.includes('stale-token'), '旧 token 不得残留');
     assert.ok(!merged.includes('http://old.example'), '旧 URL 不得残留');
     // 新段形态（与 install 打印片段同源）且旧 env 子表被整段吃掉、不与新的重复
-    assert.match(merged, /\[mcp_servers\.infrastructure\]\ncommand = "node"/);
+    assert.match(merged, /\[mcp_servers\.infrastructure\]\ncommand = ".*node.*"/i);
     assert.match(merged, /INFRA_MCP_URL = "http:\/\/127\.0\.0\.1:5602\/mcp"/);
     assert.equal((merged.match(/\[mcp_servers\.infrastructure\]/g) || []).length, 1, '主段头只能有一份');
     assert.equal((merged.match(/\[mcp_servers\.infrastructure\.env\]/g) || []).length, 1, 'env 子表头只能有一份');
@@ -458,7 +458,7 @@ test('波8 新客户端 --print 片段形态：kilo=mcp/type:remote、q-cli=stdi
 
     // Continue：YAML 列表形态（官方 reference 文档化的 name/command/args/env），走 stdio 桥
     const con = shapeOf('continue');
-    assert.match(con, /mcpServers:\n  - name: infrastructure\n    command: node/, 'Continue 是 mcpServers YAML 列表');
+    assert.match(con, /mcpServers:\n  - name: infrastructure\n    command: ".*node.*"/i, 'Continue 是 mcpServers YAML 列表');
     assert.match(con, /INFRA_MCP_TOKEN: "unit-test-token"/);
 
     // Crush：crushrc（Bash）官方接法就是 mcp add 命令行

@@ -26,103 +26,73 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCallRequest, parseCallArgv } from './callArgs.mjs';
+import { CLIENTS as TEMPLATE_CLIENTS, generateClientConfig, resolveEndpointUrl } from './clientTemplates.mjs';
 
 const BRIDGE_PATH = fileURLToPath(new URL('./infra-mcp-stdio.mjs', import.meta.url));
+const CLI_PATH = fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url));
 const DEFAULT_URL = process.env.INFRA_MCP_URL || 'http://127.0.0.1:5602/mcp';
 const DEFAULT_TOKEN = process.env.INFRA_MCP_TOKEN || '';
+const DEFAULT_AUTH_MODE = (process.env.INFRA_MCP_AUTH_MODE || 'bearer').toLowerCase();
+const REQUEST_TIMEOUT_MS = 30_000;
 
-// cli：该客户端官方 CLI 的可执行命令名，detect 逐个探测（where/which 语义，只探名册声明的命令）。
-// null = 无 CLI（GUI/插件/远程）或命令名未在官方文档核实——不虚构（2026-11-21 detect 增强战役）。
-// 守卫 mcpAccessPageContract 按 `{ id: '...'` 对账页面与 CLI 的 id 集合：名册成员/顺序/configPath 均不变。
-const CLIENTS = [
-  { id: 'generic-http', name: '通用 HTTP', kind: 'remote', configPath: '任意支持 Streamable HTTP 的客户端', snippet: 'json', cli: null },
-  { id: 'cursor', name: 'Cursor', kind: 'ide', configPath: join(homedir(), '.cursor', 'mcp.json'), snippet: 'json', cli: 'cursor' },
-  { id: 'claude-code', name: 'Claude Code', kind: 'cli', configPath: join(process.cwd(), '.mcp.json'), snippet: 'command', cli: 'claude' },
-  { id: 'claude-desktop', name: 'Claude Desktop', kind: 'desktop', configPath: process.platform === 'win32'
-    ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
-    : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), snippet: 'json', cli: null },
-  { id: 'vscode', name: 'VS Code', kind: 'ide', configPath: join(process.cwd(), '.vscode', 'mcp.json'), snippet: 'vscode', cli: 'code' },
-  { id: 'windsurf', name: 'Windsurf', kind: 'ide', configPath: join(homedir(), '.codeium', 'windsurf', 'mcp_config.json'), snippet: 'json', cli: 'windsurf' },
-  { id: 'codex', name: 'Codex', kind: 'cli', configPath: join(homedir(), '.codex', 'config.toml'), snippet: 'toml', cli: 'codex' },
-  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'cli', configPath: join(process.cwd(), 'cordis.yml'), snippet: 'yaml', cli: null },
-  { id: 'opencode', name: 'OpenCode', kind: 'cli', configPath: join(homedir(), '.config', 'opencode', 'opencode.json'), snippet: 'json', cli: 'opencode' },
-  { id: 'trae', name: 'TRAE', kind: 'ide', configPath: join(process.cwd(), '.trae', 'mcp.json'), snippet: 'json', cli: null },
-  { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'cli', configPath: join(homedir(), '.codebuddy', '.mcp.json'), snippet: 'json', cli: 'codebuddy' },
-  { id: 'qoder', name: 'Qoder', kind: 'cli', configPath: join(homedir(), '.qoder', 'settings.json'), snippet: 'json', cli: 'qoder' },
-  { id: 'cherry-studio', name: 'Cherry Studio', kind: 'desktop', configPath: '面板内粘贴', snippet: 'json', cli: null },
-  { id: 'antigravity', name: 'Antigravity', kind: 'ide', configPath: join(homedir(), '.gemini', 'config', 'mcp_config.json'), snippet: 'json', cli: null },
-  // 2026-11-20 与页面 CLIENTS 同批补的 7 家（守卫 mcpAccessPageContract 对账两边 id 集合）：
-  // 每家 configPath 按官方文档核实，没有官方出处的国产客户端不进清单。
-  { id: 'gemini-cli', name: 'Gemini CLI', kind: 'cli', configPath: join(homedir(), '.gemini', 'settings.json'), snippet: 'json', cli: 'gemini' },
-  { id: 'cline', name: 'Cline', kind: 'ide', configPath: join(homedir(), '.cline', 'data', 'settings', 'cline_mcp_settings.json'), snippet: 'json', cli: null },
-  { id: 'roo-code', name: 'Roo Code', kind: 'ide', configPath: join(process.cwd(), '.roo', 'mcp.json'), snippet: 'json', cli: null },
-  { id: 'zed', name: 'Zed', kind: 'ide', configPath: join(homedir(), '.config', 'zed', 'settings.json'), snippet: 'json', cli: 'zed' },
-  { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml', cli: 'goose' },
-  { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json', cli: null },
-  { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json', cli: null },
-  // 2026-11-21 波8 R162 名册扩展：候选 6 家核实进 5 家，Aider 不进（官方 config 参考
-  // https://aider.chat/docs/config.html 无任何 MCP 选项，无原生 MCP 客户端支持——第三方
-  // 包装器的存在恰恰反证官方没有）。每家 configPath 按官方文档核实（铁律：无官方出处不进清单）。
-  // Continue：路径 https://docs.continue.dev/customize/deep-dives/configuration（~/.continue/config.yaml）；
-  //   形状 https://docs.continue.dev/customize/deep-dives/mcp 与 https://docs.continue.dev/reference
-  //   （mcpServers 是 YAML 列表：name/command/args/env；远程 headers 无官方文档，片段给 stdio 形态）。
-  //   无官方 CLI（VS Code/JetBrains 插件）→ cli=null；YAML → 拒写通道。
-  { id: 'continue', name: 'Continue', kind: 'ide', configPath: join(homedir(), '.continue', 'config.yaml'), snippet: 'yaml', cli: null },
-  // Kilo Code：https://kilo.ai/docs/automate/mcp/using-in-kilo-code（全局 ~/.config/kilo/kilo.jsonc，
-  //   kilo.json 变体同页；MCP 嵌在 mcp 键下、远程条目 type:remote + url + headers——headers 官方
-  //   有示例，是少数远程直连带 Bearer 的确定形态）；CLI 命令 kilo：https://kilo.ai/docs/code-with-ai/platforms/cli。
-  //   configPath 取 kilo.json（纯 JSON 语义；jsonc 带注释时 JSON 解析失败会走拒写保护，宁拒不误写）。
-  { id: 'kilo-code', name: 'Kilo Code', kind: 'cli', configPath: join(homedir(), '.config', 'kilo', 'kilo.json'), snippet: 'json', cli: 'kilo' },
-  // Amazon Q Developer CLI：https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/command-line-mcp-config-CLI.html
-  //   （mcpServers 键；远程仅 OAuth/开放端点、无 headers 文档）+ https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/mcp-ide.html
-  //   （"mcp.json files may also be used by the Q CLI"；~/.aws/amazonq/mcp.json 是官方文档记载的全局
-  //   legacy 位置，useLegacyMcpJson 默认 true 仍读）。远程带不上 Bearer → 接入正路走 stdio 桥
-  //   （command/args/env 是官方字段）；CLI 命令 q（q mcp add）。
-  { id: 'q-cli', name: 'Amazon Q Developer CLI', kind: 'cli', configPath: join(homedir(), '.aws', 'amazonq', 'mcp.json'), snippet: 'json', cli: 'q' },
-  // Crush：https://github.com/charmbracelet/crush（README Configuration/MCPs 段：配置是 crushrc
-  //   ——Bash 语法，官方接法 mcp add --type http --url … --header Authorization …；旧 JSON 格式
-  //   官方已标 deprecated，且 JSON 状态文件明确「不是配置、不要手编」）。crushrc 无既有通道 → 拒写；
-  //   CLI 命令 crush（README 同页：crush logs 等）。
-  { id: 'crush', name: 'Crush', kind: 'cli', configPath: join(homedir(), '.config', 'crush', 'crushrc'), snippet: 'command', cli: 'crush' },
-  // Warp：https://docs.warp.dev/agents/capabilities/mcp（全局 ~/.warp/.mcp.json；mcpServers 下远程
-  //   条目官方示例就是 url + headers，Bearer 可直连）；warp CLI 有 mcp 子命令：https://docs.warp.dev/developers/cli。
-  { id: 'warp', name: 'Warp', kind: 'cli', configPath: join(homedir(), '.warp', '.mcp.json'), snippet: 'json', cli: 'warp' },
-  // 2026-11-21 波9 W-F5 名册扩展（29→33，斥候 S5 #11-14 四家官方文档全核实；铁律同上批：
-  // 无官方出处不进清单）。写入通道裁决：四家键结构清晰且 deepUpsert 通用深度合并可直达
-  // （copilot-cli/droid/augment 走默认 mcpServers 形态；amp 是字面键 amp.mcpServers，
-  // 单键链 ['amp.mcpServers','infrastructure'] 长度 2，无需改合并实现）——全部可写。
-  // GitHub Copilot CLI：https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
-  //   （用户级 ~/.copilot/mcp-config.json 顶层 mcpServers；远程条目官方示例 type:"http"+url+headers；
-  //   官方命令 copilot mcp add --transport http <name> <url> --header "Authorization: Bearer <key>"）。
-  //   与在册 copilot-agent（.github/mcp.json 仓库托管）是两个客户端两条路径，不重复。
-  //   snippet='command' 与 claude-code 同判例：打印官方 mcp add 命令，--write 落盘用文件形态
-  //   （jsonFragmentFor 特判）。
-  { id: 'copilot-cli', name: 'GitHub Copilot CLI', kind: 'cli', configPath: join(homedir(), '.copilot', 'mcp-config.json'), snippet: 'command', cli: 'copilot' },
-  // Amp（Sourcegraph）：https://ampcode.com/docs/customize/mcp（用户配置 ~/.config/amp/settings.json；
-  //   键是字面量 "amp.mcpServers"——点号在键名字符串内、非嵌套对象，官方 JSON 示例逐字；
-  //   远程条目 url+headers、无 type 键，官方 linear/sourcegraph 示例均无（有 url 即远程）。
-  //   官方命令 amp mcp remote add <name> <url> --auth bearer）。
-  { id: 'amp', name: 'Amp', kind: 'cli', configPath: join(homedir(), '.config', 'amp', 'settings.json'), snippet: 'json', cli: 'amp' },
-  // Droid（Factory）：https://docs.factory.com/harness/mcp（用户级 ~/.factory/mcp.json 顶层
-  //   mcpServers；远程条目官方示例 type:"http"+url+headers；官方命令 droid mcp add <name> <url>
-  //   --type http --header "Authorization: Bearer <key>"，且 add 固定写进用户级配置）。
-  { id: 'droid', name: 'Droid', kind: 'cli', configPath: join(homedir(), '.factory', 'mcp.json'), snippet: 'json', cli: 'droid' },
-  // Augment Code / Auggie：https://docs.augmentcode.com/setup-augment/mcp（VS Code 插件侧
-  //   Settings 面板 / Easy MCP）+ https://docs.augmentcode.com/cli/integrations（Auggie CLI：
-  //   ~/.augment/settings.json 顶层 mcpServers；远程条目官方示例 type:"http"+url+headers，
-  //   "Headers are relevant for HTTP and SSE transports only"）。CLI 命令 auggie——运行期
-  //   --mcp-config 可临时覆盖，无 mcp add 子命令（不虚构）。
-  { id: 'augment', name: 'Augment Code / Auggie', kind: 'cli', configPath: join(homedir(), '.augment', 'settings.json'), snippet: 'json', cli: 'auggie' },
-  // 2026-11-20 zcode 接入战役：ZCode 对 http transport 响应做严格校验（本仓响应顶层非标 requestId 键被拒），
-  // 接入正路是 stdio 桥；snippet 标 'command' 指「以 command（stdio）形态接入」，实际片段是 config.json 里的 JSON。
-  { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command', cli: 'zcode' },
-  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command', cli: 'node' },
-  { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command', cli: 'node' },
-];
+function resolveClientConfigPath(id, defaultPath) {
+  if (id === 'cursor') return join(homedir(), '.cursor', 'mcp.json');
+  if (id === 'claude-code') return join(process.cwd(), '.mcp.json');
+  if (id === 'claude-desktop') {
+    return process.platform === 'win32'
+      ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+      : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (id === 'vscode') return join(process.cwd(), '.vscode', 'mcp.json');
+  if (id === 'windsurf') return join(homedir(), '.codeium', 'windsurf', 'mcp_config.json');
+  if (id === 'codex') return join(homedir(), '.codex', 'config.toml');
+  if (id === 'deepseek-runtime') return join(process.cwd(), 'cordis.yml');
+  if (id === 'opencode') return join(homedir(), '.config', 'opencode', 'opencode.json');
+  if (id === 'trae') return join(process.cwd(), '.trae', 'mcp.json');
+  if (id === 'codebuddy') return join(homedir(), '.codebuddy', '.mcp.json');
+  if (id === 'qoder') return join(homedir(), '.qoder', 'settings.json');
+  if (id === 'antigravity') return join(homedir(), '.gemini', 'config', 'mcp_config.json');
+  if (id === 'gemini-cli') return join(homedir(), '.gemini', 'settings.json');
+  if (id === 'cline') return join(homedir(), '.cline', 'data', 'settings', 'cline_mcp_settings.json');
+  if (id === 'roo-code') return join(process.cwd(), '.roo', 'mcp.json');
+  if (id === 'zed') return join(homedir(), '.config', 'zed', 'settings.json');
+  if (id === 'goose') return join(homedir(), '.config', 'goose', 'config.yaml');
+  if (id === 'copilot-agent') return join(process.cwd(), '.github', 'mcp.json');
+  if (id === 'continue') return join(homedir(), '.continue', 'config.yaml');
+  if (id === 'kilo-code') return join(homedir(), '.config', 'kilo', 'kilo.json');
+  if (id === 'q-cli') return join(homedir(), '.aws', 'amazonq', 'mcp.json');
+  if (id === 'crush') return join(homedir(), '.config', 'crush', 'crushrc');
+  if (id === 'warp') return join(homedir(), '.warp', '.mcp.json');
+  if (id === 'copilot-cli') return join(homedir(), '.copilot', 'mcp-config.json');
+  if (id === 'amp') return join(homedir(), '.config', 'amp', 'settings.json');
+  if (id === 'droid') return join(homedir(), '.factory', 'mcp.json');
+  if (id === 'augment') return join(homedir(), '.augment', 'settings.json');
+  if (id === 'zcode') return join(homedir(), '.zcode', 'cli', 'config.json');
+  if (id === 'stdio-bridge') return BRIDGE_PATH;
+  if (id === 'local-node') return CLI_PATH;
+  return defaultPath;
+}
+
+const CLIENTS = TEMPLATE_CLIENTS.map((c) => ({
+  id: c.id,
+  name: c.name,
+  kind: c.kind,
+  configPath: resolveClientConfigPath(c.id, c.defaultPath),
+  snippet: c.snippet,
+  cli: c.cli,
+}));
 
 function parseArgs(argv) {
-  const args = { command: argv[0] || 'help', json: false, surface: 'full', client: 'generic-http', url: DEFAULT_URL, token: DEFAULT_TOKEN, write: false };
-  // install 的客户端既可 --client ID 也可位置参数（install cursor）；第一个非选项 token 视为 client
+  const args = {
+    command: argv[0] || 'help',
+    json: false,
+    surface: 'full',
+    client: 'generic-http',
+    url: DEFAULT_URL,
+    token: DEFAULT_TOKEN,
+    authMode: DEFAULT_AUTH_MODE === 'x-mcp-token' ? 'x-mcp-token' : 'bearer',
+    write: false,
+  };
   let positionalClient;
   for (let i = 1; i < argv.length; i += 1) {
     const value = argv[i];
@@ -132,6 +102,7 @@ function parseArgs(argv) {
     else if (value === '--client') args.client = argv[++i] || args.client;
     else if (value === '--url') args.url = argv[++i] || args.url;
     else if (value === '--token') args.token = argv[++i] || args.token;
+    else if (value === '--auth-mode') args.authMode = argv[++i] || args.authMode;
     else if (value === '--surface') args.surface = argv[++i] || args.surface;
     else if (!value.startsWith('--') && positionalClient === undefined) positionalClient = value;
   }
@@ -147,8 +118,19 @@ function print(value, jsonOutput) {
 
 function commandFound(command) {
   if (!command) return false;
-  const names = process.platform === 'win32' ? [command, `${command}.cmd`, `${command}.exe`] : [command];
-  return String(process.env.PATH || '').split(delimiter).some((dir) => names.some((name) => existsSync(join(dir, name))));
+  if (process.platform === 'win32') {
+    const exts = String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD;.PS1')
+      .split(';')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const names = [command, ...exts.map((ext) => `${command}${ext}`)];
+    const pathValue = process.env.PATH || process.env.Path || '';
+    return String(pathValue)
+      .split(delimiter)
+      .filter(Boolean)
+      .some((dir) => names.some((name) => existsSync(join(dir, name))));
+  }
+  return String(process.env.PATH || '').split(delimiter).filter(Boolean).some((dir) => existsSync(join(dir, command)));
 }
 
 function clientById(id) {
@@ -201,102 +183,24 @@ function detectTable(rows) {
 }
 
 function endpoint(url, surface) {
-  if (surface !== 'compact') return url;
-  return `${url}${url.includes('?') ? '&' : '?'}surface=compact`;
+  return resolveEndpointUrl(url, surface);
 }
 
-function jsonConfig(client, url, token, surface) {
-  const value = token || '<YOUR_MCP_TOKEN>';
-  const target = endpoint(url, surface);
-  if (client.id === 'vscode' || client.id === 'copilot-agent') {
-    return { servers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
-  }
-  // Zed 不原生讲 HTTP MCP：按官方文档经 mcp-remote 桥包成本地 context_server。
-  if (client.id === 'zed') {
-    return { context_servers: { infrastructure: { command: { path: 'npx', args: ['mcp-remote', target, '--header', `Authorization: Bearer ${value}`] } } } };
-  }
-  // Kilo Code 的服务器清单嵌在 mcp 键（OpenCode 系血统）；远程条目官方形态 type:remote + url + headers。
-  if (client.id === 'kilo-code') {
-    return { mcp: { infrastructure: { type: 'remote', url: target, headers: { Authorization: `Bearer ${value}` } } } };
-  }
-  // Amazon Q CLI 的远程 http 只支持 OAuth/开放端点（headers 无官方文档，直连带不上 Bearer）：
-  // 官方文档化的 stdio 形态（command/args/env）+ 本仓 stdio 桥是确定可用的接入路径（与 codex 同思路）。
-  if (client.id === 'q-cli') {
-    return { mcpServers: { infrastructure: { command: 'node', args: [BRIDGE_PATH], env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value } } } };
-  }
-  // Claude Desktop（2026-11-21 波10 P0 死配置修复）：claude_desktop_config.json 只认 stdio
-  // 的 command/args/env，不支持 type:http/url/headers 远程条目（官方 model-config 文档
-  // 仅有 stdio 形态；自家 console McpAccessPage 的 note 同口径——「只认 mcpServers」）。
-  // 此前走默认分支产 http 形态 = 落盘即死配置（Claude Desktop 加载不到任何东西且无报错）。
-  // 接入正路走本仓 stdio 桥（与 q-cli 同思路）；command 用 process.execPath 给出本机
-  // node 绝对路径——GUI 应用拉子进程不查 shell PATH，简名 node 会因路径缺失静默失败（zcode 判例）。
-  if (client.id === 'claude-desktop') {
-    return { mcpServers: { infrastructure: { command: process.execPath, args: [BRIDGE_PATH], env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value } } } };
-  }
-  // Warp 远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连。
-  if (client.id === 'warp') {
-    return { mcpServers: { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };
-  }
-  // Amp 的服务器清单嵌在字面键 "amp.mcpServers"（点号是键名一部分，非嵌套对象——官方 JSON
-  // 示例逐字）；远程条目 url+headers 即远程、无 type 键（官方 linear/sourcegraph 示例均无，
-  // 与 warp 同判例：不虚构 type）。单键链 ['amp.mcpServers','infrastructure'] 可走既有深度合并。
-  if (client.id === 'amp') {
-    return { 'amp.mcpServers': { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };
-  }
-  return { mcpServers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
+function generatedFor(client, url, token, surface, authMode = 'bearer') {
+  return generateClientConfig({
+    clientId: client.id,
+    endpointUrl: url,
+    token,
+    authMode,
+    nodePath: process.execPath,
+    bridgePath: BRIDGE_PATH,
+    cliPath: CLI_PATH,
+    surface,
+  });
 }
 
-function configFor(client, url, token, surface) {
-  const value = token || '<YOUR_MCP_TOKEN>';
-  const target = endpoint(url, surface);
-  if (client.snippet === 'toml') {
-    return `[mcp_servers.infrastructure]\ncommand = "node"\nargs = ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n\n[mcp_servers.infrastructure.env]\nINFRA_MCP_URL = "${target}"\nINFRA_MCP_TOKEN = "${value}"`;
-  }
-  if (client.snippet === 'yaml') {
-    // Goose 的 MCP server 叫 extension（顶级 extensions 键）；远程 HTTP 没有稳定 yaml 形状，
-    // 给本仓 stdio 桥是确定可用的接入路径（与 codex 的 toml 桥同一思路）。
-    if (client.id === 'goose') {
-      return `extensions:\n  infrastructure:\n    cmd: node\n    args: ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n    env:\n      INFRA_MCP_URL: "${target}"\n      INFRA_MCP_TOKEN: "${value}"`;
-    }
-    // Continue 的 mcpServers 是 YAML 列表（name/command/args/env，官方 reference 文档化的 stdio
-    // 形态）；远程 headers 无官方文档——给 stdio 桥而非虚构 headers 键（与 goose 同一取舍）。
-    if (client.id === 'continue') {
-      return `mcpServers:\n  - name: infrastructure\n    command: node\n    args:\n      - "${BRIDGE_PATH.replaceAll('\\', '\\\\')}"\n    env:\n      INFRA_MCP_URL: "${target}"\n      INFRA_MCP_TOKEN: "${value}"`;
-    }
-    return `plugins:\n  - id: infrastructure-mcp\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      transport: streamable-http\n      url: "${target}"\n      headers:\n        Authorization: "Bearer ${value}"`;
-  }
-  if (client.snippet === 'command') {
-    // Crush 的配置是 crushrc（Bash 语法）：官方接法就是 mcp add 命令行（README MCPs 段）
-    if (client.id === 'crush') {
-      return `mcp add infrastructure --type http --url "${target}" --header Authorization "Bearer ${value}"`;
-    }
-    if (client.id === 'zcode') {
-      // ZCode 的服务器清单嵌在 mcp.servers（不是顶层 mcpServers），粘错层级不报错、只是不加载；
-      // 且 http 直连会被其严格校验拒绝（判例见 docs/MCP.md §6 zcode 小节）——只给 stdio 桥形态。
-      // command 用 process.execPath 给出本机 node 绝对路径：ZCode 配置不展开模板变量、不查 PATH 简名。
-      return JSON.stringify({
-        mcp: { servers: { infrastructure: {
-          command: process.execPath,
-          args: [BRIDGE_PATH],
-          env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value },
-        } } },
-      }, null, 2);
-    }
-    if (client.id === 'stdio-bridge') {
-      return `node "${BRIDGE_PATH}"\n# INFRA_MCP_URL=${target}\n# INFRA_MCP_TOKEN=${value}`;
-    }
-    if (client.id === 'claude-code') {
-      // Claude Code 有自己的 mcp add 子命令：给 probe 命令是「能跑但不是接入」的误导。
-      return `claude mcp add --transport http infrastructure ${target} --header "Authorization: Bearer ${value}"`;
-    }
-    if (client.id === 'copilot-cli') {
-      // GitHub Copilot CLI 同判例（官方接法就是 mcp add 命令，docs.github.com 的 add-mcp-servers
-      // 远程示例逐字）：给 probe 命令同样是「能跑但不是接入」的误导。
-      return `copilot mcp add --transport http infrastructure ${target} --header "Authorization: Bearer ${value}"`;
-    }
-    return `node "${fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url))}" probe --url "${target}" --token "${value}" --json`;
-  }
-  return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
+function configFor(client, url, token, surface, authMode = 'bearer') {
+  return generatedFor(client, url, token, surface, authMode).content;
 }
 
 // ═══ 2026-11-21 install --write：从「打印片段」升级到「真落盘」 ═══
@@ -332,16 +236,8 @@ function tokenIsPlaceholder(token) {
  * 取「可合并进配置文件的 JSON 片段」文本；null 表示该客户端不支持自动写入。
  * WYSIWYG：落盘内容与 install 打印的片段同源（configFor/jsonConfig），绝不另造一份形状。
  */
-function jsonFragmentFor(client, url, token, surface) {
-  if (client.snippet === 'json' || client.id === 'zcode') return configFor(client, url, token, surface);
-  // claude-code 默认打印 `claude mcp add` 命令（官方推荐入口），但工程级 .mcp.json 文件同样
-  // 是官方支持的配置（形状 mcpServers）——--write 落盘用文件形态。
-  // copilot-cli 同判例（2026-11-21 波9）：打印官方 `copilot mcp add` 命令，用户级
-  // ~/.copilot/mcp-config.json（顶层 mcpServers）同为官方文档化配置——--write 落盘用文件形态。
-  // vscode 同理（2026-11-21 修正）：片段 {servers:{infrastructure:…}} 与 copilot-agent 同形，
-  // 是可安全深度合并的 JSON——此前被 snippet!=='json' 一刀切误拒，属于拒写矛盾。
-  if (client.id === 'claude-code' || client.id === 'vscode' || client.id === 'copilot-cli') return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
-  return null;
+function jsonFragmentFor(client, url, token, surface, authMode = 'bearer') {
+  return generatedFor(client, url, token, surface, authMode).writableJsonFragment;
 }
 
 function isPlainObject(value) {
@@ -394,10 +290,9 @@ function backupTimestamp() {
  * install --write 主逻辑。返回 { written:true, …报告 }；不支持自动写入时返回
  * { written:false, reason }；文件损坏/形状可疑时直接抛错——原文件一字节不动，绝不猜测修复。
  */
-function writeInstall(client, url, token, surface) {
-  // TOML 客户端（codex）走段级 upsert 通道，与 JSON 深度合并并列（2026-11-21 波7 K11）
-  if (client.snippet === 'toml') return writeTomlInstall(client, url, token, surface);
-  const fragmentText = jsonFragmentFor(client, url, token, surface);
+function writeInstall(client, url, token, surface, authMode = 'bearer') {
+  if (client.snippet === 'toml') return writeTomlInstall(client, url, token, surface, authMode);
+  const fragmentText = jsonFragmentFor(client, url, token, surface, authMode);
   if (fragmentText === null || NO_CONFIG_FILE.has(client.id) || EXEC_SELF_CONFIG.has(client.id)) {
     return { written: false, client: client.id, configPath: client.configPath, reason: refusalReason(client) };
   }
@@ -518,11 +413,10 @@ function upsertTomlSection(text, sectionName, sectionBody) {
  * 备份 .bak-<时间戳>（同秒加序号）、BOM 剥离、无法安全定位段的形态抛错拒写
  * （原文件一字节不动、非零退出）。落盘段与 install 打印的 toml 片段同源（configFor）。
  */
-function writeTomlInstall(client, url, token, surface) {
+function writeTomlInstall(client, url, token, surface, authMode = 'bearer') {
   if (NO_CONFIG_FILE.has(client.id) || EXEC_SELF_CONFIG.has(client.id)) {
     return { written: false, client: client.id, configPath: client.configPath, reason: refusalReason(client) };
   }
-  // 与 JSON 通道同一条纪律：占位符 token 落盘 = 永远 401 的死配置，拒写（打印模式不受影响）
   if (tokenIsPlaceholder(token)) {
     return { written: false, client: client.id, configPath: client.configPath, reason: '未设置 INFRA_MCP_TOKEN，拒绝落盘占位符（会写成永远 401 的死配置）；请 export INFRA_MCP_TOKEN 后重试，或用 --print 手动粘贴' };
   }
@@ -534,10 +428,9 @@ function writeTomlInstall(client, url, token, surface) {
   if (existed) {
     originalBytes = readFileSync(configPath);
     originalText = originalBytes.toString('utf8');
-    // UTF-8 BOM 是编码装饰不是内容：剥掉只为合并，备份仍存原字节（与 JSON 通道同款）
     if (originalText.charCodeAt(0) === 0xfeff) originalText = originalText.slice(1);
   }
-  const sectionBody = configFor(client, url, token, surface);
+  const sectionBody = configFor(client, url, token, surface, authMode);
   let newText;
   try {
     newText = upsertTomlSection(originalText, sectionName, sectionBody);
@@ -565,24 +458,42 @@ function extractJson(text) {
   try { return JSON.parse(payload); } catch { return null; }
 }
 
-function headers(token) {
-  const result = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-  if (token) result.authorization = `Bearer ${token}`;
+function headers(token, authMode = 'bearer') {
+  const result = {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    'mcp-protocol-version': '2025-06-18',
+  };
+  if (token) {
+    if (authMode === 'x-mcp-token') result['x-mcp-token'] = token;
+    else result.authorization = `Bearer ${token}`;
+  }
   return result;
 }
 
-async function request(url, token, method, payload) {
-  const response = await fetch(url, { method, headers: headers(token), ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
-  const text = await response.text();
-  const data = extractJson(text);
-  return { response, text, data };
+async function request(url, token, method, payload, authMode = 'bearer') {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort('request-timeout'), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: headers(token, authMode),
+      signal: controller.signal,
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+    const text = await response.text();
+    const data = extractJson(text);
+    return { response, text, data };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function probe(args) {
-  const card = await request(args.url, args.token, 'GET');
+  const card = await request(args.url, args.token, 'GET', undefined, args.authMode);
   if (!card.response.ok || !card.data) throw new Error(`服务卡失败：HTTP ${card.response.status} ${card.text.slice(0, 200)}`);
-  const init = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'infra-mcp-cli', version: '1.0.0' } } });
-  const tools = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  const init = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'infra-mcp-cli', version: '2.0.0' } } }, args.authMode);
+  const tools = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, args.authMode);
   if (!init.response.ok || !init.data || init.data.error) throw new Error(`initialize 失败：${init.text.slice(0, 300)}`);
   if (!tools.response.ok || !tools.data || tools.data.error) throw new Error(`tools/list 失败：${tools.text.slice(0, 300)}`);
   return {
@@ -591,10 +502,6 @@ async function probe(args) {
     protocolVersion: card.data.protocolVersion || init.data.result?.protocolVersion || 'unknown',
     serverInfo: card.data.serverInfo || null,
     toolCount: Array.isArray(tools.data.result?.tools) ? tools.data.result.tools.length : 0,
-    // 只回显 infra_mcp_ 前缀（10 字符）：多带 4 位密钥字符即部分密钥泄漏——
-    // probe 输出常被粘贴到 issue/聊天里，前缀本身已足够确认「用的哪把 key」。
-    // 兵蚁 P2-2 修：token 无 infra_mcp_ 前缀时（宿主自定 token 形态），前 10 字符
-    // 就是密钥本体——此时整个回显 ***（不为无前缀形态开泄漏面）。
     keyPrefix: args.token
       ? (args.token.startsWith('infra_mcp_') ? 'infra_mcp_…' : '***')
       : null,
@@ -602,15 +509,10 @@ async function probe(args) {
   };
 }
 
-/**
- * call 子命令（2026-11-19 R22）：试跑单个工具。
- * 错误如实透传：JSON-RPC error（code/message/data 原样 pretty-print）且退出码非零；
- * HTTP 非 200 / 响应不是 JSON 也如实报告，不把失败伪装成空结果。
- */
 async function callTool(argv) {
   const parsed = parseCallArgv(argv);
   const payload = buildCallRequest(parsed.tool, parsed.arguments);
-  const { response, text, data } = await request(parsed.url, parsed.token, 'POST', payload);
+  const { response, text, data } = await request(parsed.url, parsed.token, 'POST', payload, parsed.authMode);
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`);
   }
@@ -643,12 +545,11 @@ try {
     else console.log(detectTable(detect()));
   } else if (args.command === 'install' || args.command === 'config') {
     const client = clientById(args.client);
-    const snippet = configFor(client, args.url, args.token, args.surface);
+    const snippet = configFor(client, args.url, args.token, args.surface, args.authMode);
     if (!args.write) {
-      // 安全默认：只打印片段，绝不动文件（--print 显式回到此模式）
       print({ client: client.id, url: endpoint(args.url, args.surface), config: snippet }, args.json);
     } else {
-      const result = writeInstall(client, args.url, args.token, args.surface);
+      const result = writeInstall(client, args.url, args.token, args.surface, args.authMode);
       if (result.written) print(result, args.json);
       else {
         // 诚实拒绝：片段仍给全供手动粘贴；退出码非零——脚本必须能判定「没写进去」
