@@ -186,6 +186,159 @@ public class InfrastructureAutoConfiguration {
                 scanSchedulerProvider == null ? null : scanSchedulerProvider.getIfAvailable());
     }
 
+    /** 脱敏配置快照 PG 存储（表 infra_config_snapshot）。 */
+    @Bean("infrastructureConfigSnapshotStore")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore
+    infrastructureConfigSnapshotStore(
+            org.springframework.beans.factory.BeanFactory beanFactory,
+            org.springframework.beans.factory.ObjectProvider<javax.sql.DataSource> hostDataSources,
+            org.springframework.beans.factory.ObjectProvider<com.fasterxml.jackson.databind.ObjectMapper> mapperProvider) {
+        javax.sql.DataSource ds = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
+        if (ds == null) {
+            return null;
+        }
+        return new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore(
+                ds, mapperProvider == null ? null : mapperProvider.getIfAvailable());
+    }
+
+    /** 应用/配置/连接依赖图 PG 存储（表 infra_dependency_edge）。 */
+    @Bean("infrastructureDependencyEdgeStore")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore
+    infrastructureDependencyEdgeStore(
+            org.springframework.beans.factory.BeanFactory beanFactory,
+            org.springframework.beans.factory.ObjectProvider<javax.sql.DataSource> hostDataSources) {
+        javax.sql.DataSource ds = InfrastructureDataSourceResolver.resolveInfraDataSource(beanFactory, hostDataSources);
+        if (ds == null) {
+            return null;
+        }
+        return new io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore(ds);
+    }
+
+    /** 脱敏配置快照与依赖图增量同步服务（仅当配置中心与 PG 存储均在场时启动定时同步）。 */
+    @Bean("infrastructureConfigSnapshotSyncService")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService
+    infrastructureConfigSnapshotSyncService(
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore> snapshotStoreProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore> edgeStoreProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService> configCenterProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.InfrastructureConnectionService> connectionServiceProvider) {
+        io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapStore =
+                snapshotStoreProvider == null ? null : snapshotStoreProvider.getIfAvailable();
+        io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore edgeStore =
+                edgeStoreProvider == null ? null : edgeStoreProvider.getIfAvailable();
+        io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService ccService =
+                configCenterProvider == null ? null : configCenterProvider.getIfAvailable();
+        if (snapStore == null || edgeStore == null || ccService == null) {
+            return null;
+        }
+        io.github.dengmeiluan.infra.core.InfrastructureConnectionService connService =
+                connectionServiceProvider == null ? null : connectionServiceProvider.getIfAvailable();
+        io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService.NacosSnapshotSource source =
+                new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService.NacosSnapshotSource() {
+                    @Override
+                    public java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO> listNamespaces() {
+                        return ccService.listNamespaces();
+                    }
+
+                    @Override
+                    public java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO> listAllConfigs(String namespaceId) {
+                        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO> all =
+                                new java.util.ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO>();
+                        int page = 1;
+                        while (page <= 20) {
+                            io.github.dengmeiluan.infra.common.PageResult<
+                                    io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO> pr =
+                                    ccService.listConfigs(namespaceId, null, null, page, 100);
+                            if (pr == null || pr.getRecords() == null || pr.getRecords().isEmpty()) {
+                                break;
+                            }
+                            all.addAll(pr.getRecords());
+                            if (all.size() >= pr.getTotal() || pr.getRecords().size() < 100) {
+                                break;
+                            }
+                            page++;
+                        }
+                        return all;
+                    }
+
+                    @Override
+                    public io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO fetchRawConfig(
+                            String namespaceId, String group, String dataId) {
+                        return ccService.getConfig(namespaceId, group, dataId);
+                    }
+                };
+        java.util.function.Supplier<java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO>> connSupplier = () -> {
+            if (connService == null) {
+                return java.util.Collections.emptyList();
+            }
+            try {
+                io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery req =
+                        new io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery();
+                req.setPageNum(1);
+                req.setPageSize(2000);
+                io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO page = connService.list(req);
+                return page == null || page.getRecords() == null
+                        ? java.util.Collections.<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO>emptyList()
+                        : page.getRecords();
+            } catch (RuntimeException ex) {
+                return java.util.Collections.emptyList();
+            }
+        };
+        io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService syncService =
+                new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService(
+                        snapStore, edgeStore, source, connSupplier, null);
+        syncService.startScheduler(15L, 300L);
+        return syncService;
+    }
+
+    /** 一跳拓扑查询服务（app-dependencies / connection-impact）。 */
+    @Bean("infrastructureTopologyQueryService")
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService
+    infrastructureTopologyQueryService(
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore> edgeStoreProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore> snapshotStoreProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.core.InfrastructureConnectionService> connectionServiceProvider) {
+        io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore edgeStore =
+                edgeStoreProvider == null ? null : edgeStoreProvider.getIfAvailable();
+        if (edgeStore == null) {
+            return null;
+        }
+        io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapStore =
+                snapshotStoreProvider == null ? null : snapshotStoreProvider.getIfAvailable();
+        io.github.dengmeiluan.infra.core.InfrastructureConnectionService connService =
+                connectionServiceProvider == null ? null : connectionServiceProvider.getIfAvailable();
+        java.util.function.Supplier<java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO>> connSupplier = () -> {
+            if (connService == null) {
+                return java.util.Collections.emptyList();
+            }
+            try {
+                io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery req =
+                        new io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery();
+                req.setPageNum(1);
+                req.setPageSize(2000);
+                io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO page = connService.list(req);
+                return page == null || page.getRecords() == null
+                        ? java.util.Collections.<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO>emptyList()
+                        : page.getRecords();
+            } catch (RuntimeException ex) {
+                return java.util.Collections.emptyList();
+            }
+        };
+        return new io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService(
+                edgeStore, snapStore, connSupplier);
+    }
+
     /**
      * RedisTemplate 在场时的二级实现。@ConditionalOnClass 隔离在嵌套配置类：
      * 无 data-redis 的宿主上本类整体不激活，方法签名不触发 RedisTemplate 类加载。

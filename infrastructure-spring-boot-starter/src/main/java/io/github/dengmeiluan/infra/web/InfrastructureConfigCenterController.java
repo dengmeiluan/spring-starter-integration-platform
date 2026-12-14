@@ -222,6 +222,9 @@ public class InfrastructureConfigCenterController {
                 + ";dataIdDigest=" + auditDigestService.digestKeyword(body.getDataId());
         auditEnrichment.setResource("action=CONFIG_PUBLISH" + scope + ";status=STARTED");
         InfrastructureConfigPublishResult result = service.publish(body);
+        if (snapshotSyncService != null) {
+            snapshotSyncService.syncSingleAfterMutation(body.getNamespaceId(), body.getGroup(), body.getDataId());
+        }
         auditEnrichment.setResource("action=CONFIG_PUBLISH" + scope
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
@@ -256,6 +259,9 @@ public class InfrastructureConfigCenterController {
                 + ";dataIdDigest=" + auditDigestService.digestKeyword(body.getDataId());
         auditEnrichment.setResource("action=CONFIG_DELETE" + scope + ";status=STARTED");
         InfrastructureConfigDeleteResult result = service.deleteConfig(body);
+        if (snapshotSyncService != null) {
+            snapshotSyncService.deleteSingleAfterMutation(body.getNamespaceId(), body.getGroup(), body.getDataId());
+        }
         auditEnrichment.setResource("action=CONFIG_DELETE" + scope
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
@@ -296,6 +302,9 @@ public class InfrastructureConfigCenterController {
             }
             try {
                 service.deleteConfig(item);
+                if (snapshotSyncService != null) {
+                    snapshotSyncService.deleteSingleAfterMutation(namespaceId, group, dataId);
+                }
                 results.add(InfrastructureConfigBatchResult.Item.ok(namespaceId, group, dataId));
                 succeeded++;
             } catch (InfrastructureConfigCenterException ex) {
@@ -346,6 +355,9 @@ public class InfrastructureConfigCenterController {
             }
             try {
                 service.publish(item);
+                if (snapshotSyncService != null) {
+                    snapshotSyncService.syncSingleAfterMutation(namespaceId, group, dataId);
+                }
                 results.add(InfrastructureConfigBatchResult.Item.ok(namespaceId, group, dataId));
                 succeeded++;
             } catch (InfrastructureConfigCenterException ex) {
@@ -398,6 +410,9 @@ public class InfrastructureConfigCenterController {
                 + ";nid=" + body.getNid();
         auditEnrichment.setResource("action=CONFIG_ROLLBACK" + scope + ";status=STARTED");
         InfrastructureConfigRollbackResult result = service.rollback(body);
+        if (snapshotSyncService != null) {
+            snapshotSyncService.syncSingleAfterMutation(body.getNamespaceId(), body.getGroup(), body.getDataId());
+        }
         auditEnrichment.setResource("action=CONFIG_ROLLBACK" + scope
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
@@ -706,8 +721,17 @@ public class InfrastructureConfigCenterController {
                 + ";group=" + safe(group)
                 + ";" + auditDigestService.digestKeyword(keyword);
         auditEnrichment.setResource("action=CONFIG_SEARCH_CONTENT" + scope + ";status=STARTED");
-        ConfigContentSearchResult result =
-                service.searchContent(keyword, namespaceId, group);
+        boolean usedPgSnapshot = false;
+        ConfigContentSearchResult result;
+        if (snapshotStore != null && snapshotStore.countAll() > 0L) {
+            List<String> nsFilter = isBlank(namespaceId) ? null : Collections.singletonList(namespaceId.trim());
+            result = snapshotStore.searchContent(
+                    keyword, null, nsFilter, group, true,
+                    io.github.dengmeiluan.infra.mcp.key.McpCredentialScope.FULL, size + 1);
+            usedPgSnapshot = true;
+        } else {
+            result = service.searchContent(keyword, namespaceId, group);
+        }
 
         List<Map<String, Object>> matches = new ArrayList<>();
         List<ConfigContentSearchResult.Match> all = result.getMatches();
@@ -738,6 +762,10 @@ public class InfrastructureConfigCenterController {
         body.put("truncated", truncated);
         body.put("errors", errors);
         body.put("durationMs", result.getDurationMs());
+        body.put("source", usedPgSnapshot ? "pg-snapshot" : "nacos-live");
+        if (snapshotSyncService != null) {
+            body.put("snapshotStatus", snapshotSyncService.getSyncStatus());
+        }
 
         int matchCount = matches.size();
         auditEnrichment.setOutcomeCounts(matchCount, matchCount, 0, 0);
@@ -747,6 +775,42 @@ public class InfrastructureConfigCenterController {
                 + ";truncated=" + truncated
                 + ";status=SUCCESS");
         return noStore(Result.ok(body));
+    }
+
+    private io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapshotStore;
+    private io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService snapshotSyncService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSnapshotComponents(
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapshotStore,
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService snapshotSyncService) {
+        this.snapshotStore = snapshotStore;
+        this.snapshotSyncService = snapshotSyncService;
+    }
+
+    @GetMapping("/snapshot/status")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<Map<String, Object>>> snapshotStatus() {
+        if (snapshotSyncService == null) {
+            Map<String, Object> fallback = new LinkedHashMap<String, Object>();
+            fallback.put("available", Boolean.FALSE);
+            return noStore(Result.ok(fallback));
+        }
+        Map<String, Object> status = new LinkedHashMap<String, Object>(snapshotSyncService.getSyncStatus());
+        status.put("available", Boolean.TRUE);
+        return noStore(Result.ok(status));
+    }
+
+    @PostMapping("/snapshot/sync")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<Map<String, Object>>> syncSnapshotNow() {
+        if (snapshotSyncService == null) {
+            Map<String, Object> fallback = new LinkedHashMap<String, Object>();
+            fallback.put("triggered", Boolean.FALSE);
+            fallback.put("reason", "SNAPSHOT_NOT_ENABLED");
+            return noStore(Result.ok(fallback));
+        }
+        return noStore(Result.ok(snapshotSyncService.triggerManualSync()));
     }
 
     /** search-content 默认页大小（与 MCP 面同一副护栏）。 */

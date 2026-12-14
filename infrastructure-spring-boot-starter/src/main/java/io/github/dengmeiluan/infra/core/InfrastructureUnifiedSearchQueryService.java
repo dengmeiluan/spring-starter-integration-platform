@@ -154,6 +154,15 @@ public class InfrastructureUnifiedSearchQueryService {
         this.securityContext = securityContext;
     }
 
+    private io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore configSnapshotStore;
+
+    /** PG 配置快照直查注入（存在且有数据时优先走 PG 毫秒级检索，替代 800ms 实时 Nacos 活桥）。 */
+    @Autowired(required = false)
+    public void setConfigSnapshotStore(
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore configSnapshotStore) {
+        this.configSnapshotStore = configSnapshotStore;
+    }
+
     /** 配置中心服务注入（可缺，理由见字段注释）。 */
     @Autowired(required = false)
     public void setConfigCenterService(InfrastructureConfigCenterService configCenterService) {
@@ -286,20 +295,44 @@ public class InfrastructureUnifiedSearchQueryService {
      */
     public List<InfrastructureUnifiedSearchVO> searchConfigObjects(
             String keyword, Set<String> permissions, int limit) {
-        if (configCenterService == null) {
-            // 桥缺席是合法部署形态（config-center 缺省关门），静默空组而非报错
-            return Collections.emptyList();
-        }
+        return searchConfigObjects(keyword, permissions, null, null, limit);
+    }
+
+    /**
+     * CONFIG 统一搜索：优先走 PG {@code infra_config_snapshot} 毫秒级检索（下推 environments + namespaces），
+     * 仅在 PG 快照尚未装配或冷启动首同步前兜底数据面。
+     */
+    public List<InfrastructureUnifiedSearchVO> searchConfigObjects(
+            String keyword, Set<String> permissions,
+            List<String> environments, List<String> allowedNamespaces, int limit) {
         String normalized = InfrastructureUnifiedSearchService.normalizeKeyword(keyword);
         if (normalized.isEmpty()) {
             return Collections.emptyList();
         }
         if (permissions == null
                 || !permissions.contains(InfrastructureUnifiedSearchService.PERMISSION_CONFIG_VIEW)) {
-            // fail-closed：无配置域查看权不触数据面（与 searchableObjectTypes 同一判定）
             return Collections.emptyList();
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
+        if (configSnapshotStore != null && configSnapshotStore.countAll() > 0L) {
+            io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult pgRes =
+                    configSnapshotStore.searchContent(
+                            normalized, environments, allowedNamespaces, null, false,
+                            io.github.dengmeiluan.infra.mcp.key.McpCredentialScope.FULL, clamped);
+            List<InfrastructureUnifiedSearchVO> pgHits = new ArrayList<InfrastructureUnifiedSearchVO>();
+            for (io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult.Match match : pgRes.getMatches()) {
+                InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
+                vo.setObjectType("CONFIG");
+                vo.setObjectKey(match.getNamespaceId() + "|" + match.getGroup() + "|" + match.getDataId());
+                vo.setTitle(match.getDataId());
+                vo.setSubtitle(match.getNamespaceId() + "/" + match.getGroup());
+                pgHits.add(vo);
+            }
+            return Collections.unmodifiableList(pgHits);
+        }
+        if (configCenterService == null) {
+            return Collections.emptyList();
+        }
 
         List<InfrastructureConfigNamespaceVO> namespaces = visibleNamespaces();
         if (namespaces == null || namespaces.isEmpty()) {

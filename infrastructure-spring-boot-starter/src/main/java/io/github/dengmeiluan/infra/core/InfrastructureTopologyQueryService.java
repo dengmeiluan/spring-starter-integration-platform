@@ -1,0 +1,229 @@
+package io.github.dengmeiluan.infra.core;
+
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore;
+import io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore.DependencyEdge;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * 基于 PG 覆盖索引依赖图（{@code infra_dependency_edge}）的一站式拓扑查询服务。
+ *
+ * <p>将 AI Agent 原先需要 4-8 轮的「查某业务应用依赖的全部配置 + DB/Redis/MQ + 托管资源」
+ * 与「查某连接被哪些业务配置/应用引用」压缩为单次 PG 毫秒级图查询。</p>
+ */
+public class InfrastructureTopologyQueryService {
+
+    private final InfrastructureDependencyEdgeStore edgeStore;
+    private final InfrastructureConfigSnapshotStore snapshotStore;
+    private final Supplier<List<InfrastructureConnectionVO>> connectionSupplier;
+
+    public InfrastructureTopologyQueryService(
+            InfrastructureDependencyEdgeStore edgeStore,
+            InfrastructureConfigSnapshotStore snapshotStore,
+            Supplier<List<InfrastructureConnectionVO>> connectionSupplier) {
+        this.edgeStore = edgeStore;
+        this.snapshotStore = snapshotStore;
+        this.connectionSupplier = connectionSupplier;
+    }
+
+    /**
+     * 一跳查询应用全部配置与托管连接依赖。
+     */
+    public Map<String, Object> appDependencies(String appName,
+                                               List<String> environments,
+                                               List<String> namespaces) {
+        String normalizedApp = appName == null ? "" : appName.trim().toLowerCase(Locale.ROOT);
+        List<DependencyEdge> appEdges = edgeStore.findBySource(
+                InfrastructureDependencyEdgeStore.TYPE_APP, normalizedApp, environments);
+
+        List<String> matchedAppCandidates = Collections.emptyList();
+        if (appEdges.isEmpty() && !normalizedApp.isEmpty()) {
+            matchedAppCandidates = edgeStore.findMatchingApps(normalizedApp, environments, 10);
+            if (matchedAppCandidates.size() == 1) {
+                normalizedApp = matchedAppCandidates.get(0);
+                appEdges = edgeStore.findBySource(
+                        InfrastructureDependencyEdgeStore.TYPE_APP, normalizedApp, environments);
+            }
+        }
+
+        Set<String> allowedNamespaces = null;
+        if (namespaces != null && !namespaces.isEmpty()) {
+            allowedNamespaces = new LinkedHashSet<String>();
+            for (String ns : namespaces) {
+                if (ns != null && !ns.trim().isEmpty()) {
+                    allowedNamespaces.add(ns.trim());
+                }
+            }
+        }
+
+        List<String> configCoordKeys = new ArrayList<String>();
+        List<Map<String, Object>> configs = new ArrayList<Map<String, Object>>();
+        for (DependencyEdge edge : appEdges) {
+            String coordKey = edge.getTargetKey();
+            String[] parts = coordKey.split("\\|", 3);
+            String nsId = parts.length > 0 ? parts[0] : "";
+            String group = parts.length > 1 ? parts[1] : "";
+            String dataId = parts.length > 2 ? parts[2] : edge.getTargetLabel();
+            if (allowedNamespaces != null && !allowedNamespaces.contains(nsId)) {
+                continue;
+            }
+            configCoordKeys.add(coordKey);
+            Map<String, Object> cfg = new LinkedHashMap<String, Object>();
+            cfg.put("namespaceId", nsId);
+            cfg.put("group", group);
+            cfg.put("dataId", dataId);
+            if (edge.getEnvironment() != null) {
+                cfg.put("environment", edge.getEnvironment());
+            }
+            if (snapshotStore != null) {
+                InfrastructureConfigSnapshotStore.SnapshotRow snap =
+                        snapshotStore.findByCoordinate(nsId, group, dataId);
+                if (snap != null) {
+                    cfg.put("md5", snap.getNacosMd5());
+                    cfg.put("hasSecrets", Boolean.valueOf(snap.isHasSecrets()));
+                    cfg.put("lineCount", Integer.valueOf(snap.getLineCount()));
+                }
+            }
+            configs.add(cfg);
+        }
+
+        List<DependencyEdge> connEdges = edgeStore.findBySources(
+                InfrastructureDependencyEdgeStore.TYPE_CONFIG, configCoordKeys, environments);
+        Map<String, InfrastructureConnectionVO> connById = indexConnections();
+
+        Map<String, Map<String, Object>> connMap = new LinkedHashMap<String, Map<String, Object>>();
+        Map<String, Integer> byProduct = new LinkedHashMap<String, Integer>();
+        for (DependencyEdge edge : connEdges) {
+            String connId = edge.getTargetKey();
+            if (connMap.containsKey(connId)) {
+                continue;
+            }
+            InfrastructureConnectionVO vo = connById.get(connId);
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("connectionId", connId);
+            item.put("edgeType", edge.getEdgeType());
+            item.put("confidence", Integer.valueOf(edge.getConfidence()));
+            if (edge.getEvidence() != null) item.put("evidence", edge.getEvidence());
+            if (edge.getSourceLabel() != null) item.put("referencedByDataId", edge.getSourceLabel());
+            String product = vo != null && vo.getProductType() != null ? vo.getProductType() : edge.getProductType();
+            if (product != null) {
+                item.put("productType", product);
+                Integer prev = byProduct.get(product);
+                byProduct.put(product, Integer.valueOf(prev == null ? 1 : prev.intValue() + 1));
+            }
+            String env = vo != null && vo.getEnvironment() != null ? vo.getEnvironment() : edge.getEnvironment();
+            if (env != null) item.put("environment", env);
+            if (vo != null) {
+                if (vo.getInstanceName() != null) item.put("instanceName", vo.getInstanceName());
+                if (vo.getEndpointSummary() != null) item.put("endpointSummary", vo.getEndpointSummary());
+                if (vo.getConnectivityStatus() != null) item.put("connectivityStatus", vo.getConnectivityStatus());
+                if (vo.getResourceCount() != null) item.put("resourceCount", vo.getResourceCount());
+            } else if (edge.getTargetLabel() != null) {
+                item.put("label", edge.getTargetLabel());
+            }
+            connMap.put(connId, item);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("appName", normalizedApp);
+        result.put("configs", configs);
+        result.put("connections", new ArrayList<Map<String, Object>>(connMap.values()));
+        result.put("summary", buildSummary(configs.size(), connMap.size(), byProduct));
+        if (!matchedAppCandidates.isEmpty() && configs.isEmpty()) {
+            result.put("appCandidates", matchedAppCandidates);
+        }
+        return result;
+    }
+
+    /** 逆向影响面查询：某条连接由哪些配置定义、被哪些业务配置/应用引用。 */
+    public Map<String, Object> connectionReverseImpact(String connectionId,
+                                                       List<String> environments,
+                                                       List<String> namespaces) {
+        List<DependencyEdge> incoming = edgeStore.findByTarget(
+                InfrastructureDependencyEdgeStore.TYPE_CONNECTION, connectionId, environments);
+        Set<String> allowedNamespaces = null;
+        if (namespaces != null && !namespaces.isEmpty()) {
+            allowedNamespaces = new LinkedHashSet<String>(namespaces);
+        }
+        List<Map<String, Object>> definingConfigs = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> referencingConfigs = new ArrayList<Map<String, Object>>();
+        List<String> configKeys = new ArrayList<String>();
+
+        for (DependencyEdge edge : incoming) {
+            String coordKey = edge.getSourceKey();
+            String[] parts = coordKey.split("\\|", 3);
+            String nsId = parts.length > 0 ? parts[0] : "";
+            String group = parts.length > 1 ? parts[1] : "";
+            String dataId = parts.length > 2 ? parts[2] : edge.getSourceLabel();
+            if (allowedNamespaces != null && !allowedNamespaces.contains(nsId)) {
+                continue;
+            }
+            configKeys.add(coordKey);
+            Map<String, Object> ref = new LinkedHashMap<String, Object>();
+            ref.put("namespaceId", nsId);
+            ref.put("group", group);
+            ref.put("dataId", dataId);
+            if (edge.getEnvironment() != null) ref.put("environment", edge.getEnvironment());
+            ref.put("confidence", Integer.valueOf(edge.getConfidence()));
+            if (edge.getEvidence() != null) ref.put("evidence", edge.getEvidence());
+            if (InfrastructureDependencyEdgeStore.EDGE_CONFIG_DEFINES_CONN.equals(edge.getEdgeType())) {
+                definingConfigs.add(ref);
+            } else {
+                referencingConfigs.add(ref);
+            }
+        }
+
+        Set<String> affectedApps = new LinkedHashSet<String>();
+        for (String cfgKey : configKeys) {
+            List<DependencyEdge> appEdges = edgeStore.findByTarget(
+                    InfrastructureDependencyEdgeStore.TYPE_CONFIG, cfgKey, environments);
+            for (DependencyEdge appEdge : appEdges) {
+                if (InfrastructureDependencyEdgeStore.TYPE_APP.equals(appEdge.getSourceType())) {
+                    affectedApps.add(appEdge.getSourceKey());
+                }
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("connectionId", connectionId);
+        out.put("definingConfigs", definingConfigs);
+        out.put("referencingConfigs", referencingConfigs);
+        out.put("affectedApps", new ArrayList<String>(affectedApps));
+        return out;
+    }
+
+    private Map<String, InfrastructureConnectionVO> indexConnections() {
+        Map<String, InfrastructureConnectionVO> map = new HashMap<String, InfrastructureConnectionVO>();
+        if (connectionSupplier == null) {
+            return map;
+        }
+        List<InfrastructureConnectionVO> list = connectionSupplier.get();
+        if (list == null) {
+            return map;
+        }
+        for (InfrastructureConnectionVO vo : list) {
+            if (vo != null && vo.getConnectionId() != null) {
+                map.put(vo.getConnectionId(), vo);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, Object> buildSummary(int configCount, int connCount, Map<String, Integer> byProduct) {
+        Map<String, Object> s = new LinkedHashMap<String, Object>();
+        s.put("configCount", Integer.valueOf(configCount));
+        s.put("connectionCount", Integer.valueOf(connCount));
+        s.put("byProduct", byProduct);
+        return s;
+    }
+}

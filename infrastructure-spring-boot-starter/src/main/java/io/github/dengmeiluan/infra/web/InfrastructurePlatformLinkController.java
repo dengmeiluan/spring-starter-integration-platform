@@ -281,6 +281,85 @@ public class InfrastructurePlatformLinkController {
         }
     }
 
+    /** 导出平台链接 JSON（仅含脱敏元数据，永不含秘钥明文，供人工备份与跨 PG 迁移）。 */
+    @GetMapping("/export")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<java.util.Map<String, Object>>> exportLinks() {
+        java.util.List<InfrastructurePlatformLinkVO> all = service.list();
+        java.util.List<java.util.Map<String, Object>> items = new java.util.ArrayList<java.util.Map<String, Object>>();
+        if (all != null) {
+            for (InfrastructurePlatformLinkVO vo : all) {
+                java.util.Map<String, Object> row = new java.util.LinkedHashMap<String, Object>();
+                row.put("linkName", vo.getLinkName());
+                row.put("platformGroup", vo.getPlatformGroup());
+                row.put("environment", vo.getEnvironment());
+                row.put("url", vo.getUrl());
+                row.put("account", vo.getAccount());
+                row.put("remark", vo.getRemark());
+                row.put("hasSecret", Boolean.valueOf(vo.isHasSecret()));
+                items.add(row);
+            }
+        }
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("version", Integer.valueOf(1));
+        payload.put("exportedAt", Long.valueOf(System.currentTimeMillis()));
+        payload.put("count", Integer.valueOf(items.size()));
+        payload.put("items", items);
+        return noStore(Result.ok(payload));
+    }
+
+    /** 幂等导入平台链接（按 linkName + environment 匹配 upsert，不覆盖已有未传密文）。 */
+    @PostMapping("/import")
+    @PreAuthorize("hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<java.util.Map<String, Object>>> importLinks(
+            @RequestBody java.util.List<InfrastructurePlatformLinkSaveRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            throw new BizException("导入列表不能为空");
+        }
+        java.util.List<InfrastructurePlatformLinkVO> existing = service.list();
+        java.util.Map<String, Long> keyToId = new java.util.HashMap<String, Long>();
+        if (existing != null) {
+            for (InfrastructurePlatformLinkVO vo : existing) {
+                String k = linkNaturalKey(vo.getLinkName(), vo.getEnvironment());
+                if (vo.getId() != null) {
+                    keyToId.put(k, vo.getId());
+                }
+            }
+        }
+        int created = 0;
+        int updated = 0;
+        int skipped = 0;
+        for (InfrastructurePlatformLinkSaveRequest req : requests) {
+            if (req == null || req.getLinkName() == null || req.getLinkName().trim().isEmpty()
+                    || req.getUrl() == null || req.getUrl().trim().isEmpty()) {
+                skipped++;
+                continue;
+            }
+            String k = linkNaturalKey(req.getLinkName(), req.getEnvironment());
+            Long existingId = keyToId.get(k);
+            if (existingId != null) {
+                service.update(existingId, req);
+                updated++;
+            } else {
+                InfrastructurePlatformLinkVO saved = service.create(req);
+                if (saved != null && saved.getId() != null) {
+                    keyToId.put(k, saved.getId());
+                }
+                created++;
+            }
+        }
+        java.util.Map<String, Object> summary = new java.util.LinkedHashMap<String, Object>();
+        summary.put("created", Integer.valueOf(created));
+        summary.put("updated", Integer.valueOf(updated));
+        summary.put("skipped", Integer.valueOf(skipped));
+        return noStore(Result.ok(summary));
+    }
+
+    private static String linkNaturalKey(String name, String env) {
+        return (name == null ? "" : name.trim().toLowerCase(java.util.Locale.ROOT))
+                + "|" + (env == null ? "" : env.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
     private void audit(String action, String method, String url, boolean success,
                        String errorMsg, String resource) {
         if (auditLogger == null) {
