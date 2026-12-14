@@ -107,7 +107,8 @@ class McpKeyAdminControllerTest {
     void controllerIsNotAComponentScannableStereotype() {
         assertNull(McpKeyAdminController.class.getAnnotation(Component.class),
                 "不能是 @Component：组件扫描会绕过 infrastructure.mcp.enabled，关闭态宿主启动即失败");
-        assertNull(McpKeyAdminController.class.getAnnotation(Controller.class));
+        assertNotNull(McpKeyAdminController.class.getAnnotation(Controller.class),
+                "Spring 6.2 MVC 需要 Controller stereotype 才能发现 RequestMapping");
         assertNull(McpKeyAdminController.class.getAnnotation(Service.class));
         assertNotNull(McpKeyAdminController.class.getAnnotation(
                 org.springframework.web.bind.annotation.RequestMapping.class),

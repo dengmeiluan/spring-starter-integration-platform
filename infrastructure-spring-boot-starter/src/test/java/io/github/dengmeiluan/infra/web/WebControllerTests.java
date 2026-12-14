@@ -70,7 +70,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;

@@ -2,7 +2,7 @@ package io.github.dengmeiluan.infra.dto;
 
 import lombok.Data;
 
-import javax.validation.constraints.Size;
+import jakarta.validation.constraints.Size;
 
 /**
  * PUT note 请求体（V21）。resourceKey 走 URL query（PUT 语义：目标由 URL 指定），

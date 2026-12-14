@@ -21,8 +21,9 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.stereotype.Controller;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,12 +32,10 @@ import java.util.Map;
  * MCP streamable-HTTP 端点。POST 承载 JSON-RPC；GET 返回**服务卡**（P3）。
  * 认证在 handler 内按请求头 Bearer 校验（非 Spring Security 会话）。
  *
- * <p><b>刻意不用 @RestController/@Controller 构造型</b>：构造型会让组件扫描无条件注册本类，
- * 导致 infrastructure.mcp.enabled=false 的宿主/测试上下文里 McpController 被扫到却拿不到
- * McpJsonRpcHandler 而启动失败（实测 8 个 config 测试红）。改为类级 @RequestMapping +
- * @ResponseBody（非构造型，不被扫描），仅由 InfrastructureMcpAutoConfiguration 的 @Bean 在
- * 开关开启时注册；Spring MVC 的 AbstractHandlerMethodMapping 依据类级 @RequestMapping 仍能
- * 把它识别为 handler。请求映射/JSON 序列化行为不变。
+ * <p>Spring Framework 6.2 的 MVC 映射要求 {@code @Controller} stereotype。该类保留
+ * {@code @RequestMapping + @ResponseBody}，并由 starter 组件扫描显式排除，仅由
+ * {@link InfrastructureMcpAutoConfiguration} 的 {@code @Bean} 在开关开启时注册，避免
+ * {@code infrastructure.mcp.enabled=false} 时越过门控。
  *
  * <h3>P2：X-Request-Id 三处一致</h3>
  * 客户端传了就用、没传就生成，然后**必须**回写到响应头（见 {@link McpCallContext}）。
@@ -52,6 +51,7 @@ import java.util.Map;
  */
 @RequestMapping
 @ResponseBody
+@Controller("infrastructureMcpController")
 public class McpController {
 
     private static final Logger log = LoggerFactory.getLogger(McpController.class);

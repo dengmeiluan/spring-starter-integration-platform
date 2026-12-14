@@ -65,7 +65,7 @@ public class InfrastructureConfigCenterDeleteEndpointTests {
     public void deleteEndpointIsPostWithBothViewAndWriteAuthorities() throws Exception {
         Method delete = InfrastructureConfigCenterController.class
                 .getDeclaredMethod("delete",
-                        InfrastructureConfigDeleteRequest.class, javax.servlet.http.HttpServletRequest.class);
+                        InfrastructureConfigDeleteRequest.class, jakarta.servlet.http.HttpServletRequest.class);
         PostMapping post = delete.getAnnotation(PostMapping.class);
         assertNotNull("delete 必须是 POST（写动作不得挂在 GET/DELETE 动词上——REST 面与 /publish 对称）",
                 post);
@@ -169,7 +169,7 @@ public class InfrastructureConfigCenterDeleteEndpointTests {
         return body;
     }
 
-    private static javax.servlet.http.HttpServletRequest request() {
+    private static jakarta.servlet.http.HttpServletRequest request() {
         return new InfrastructureRequestFieldGuardTestsFakeRequest();
     }
 

@@ -1,6 +1,6 @@
 package io.github.dengmeiluan.infra.common;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 
 public final class InfrastructureRequestPath {
 

@@ -8,22 +8,24 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.stereotype.Controller;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * 基础设施实时状态 SSE 端点（{@code GET /api/infrastructure/events/stream}）。
  *
- * <p>刻意不用 {@code @RestController} 构造型（沿 {@code InfrastructureSecurityAuditController}
- * 判例），由 {@code InfrastructureAutoConfiguration} 显式注册为 {@code @Bean @ConditionalOnMissingBean}。
- * 首帧 {@code snapshot} 仅读取进程内热缓存（零 DB 查询，稳定 &lt; 20ms），并显式下发
+ * <p>使用 {@code @Controller} stereotype 以兼容 Spring Framework 6.2 的 MVC 映射发现，
+ * 同时从 starter 组件扫描中排除，由 {@code InfrastructureAutoConfiguration} 显式注册为
+ * {@code @Bean @ConditionalOnMissingBean}。首帧 {@code snapshot} 仅读取进程内热缓存（零 DB 查询，稳定 &lt; 20ms），并显式下发
  * {@code Cache-Control: no-store, no-cache} 与 {@code X-Accel-Buffering: no} 防止代理缓冲。</p>
  */
 @RequestMapping("/api/infrastructure/events")
 @ResponseBody
+@Controller("infrastructureStatusSseController")
 public class InfrastructureStatusSseController {
 
     private final InfrastructureStatusSseHub sseHub;

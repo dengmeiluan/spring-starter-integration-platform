@@ -2749,7 +2749,7 @@ public class McpToolInvoker implements McpToolDispatcher {
     private final java.util.concurrent.ConcurrentHashMap<String, Object> detailPanelLocks =
             new java.util.concurrent.ConcurrentHashMap<String, Object>();
 
-    @javax.annotation.PreDestroy
+    @jakarta.annotation.PreDestroy
     void shutdownCensusRefresher() {
         censusRefresher.shutdownNow();
     }

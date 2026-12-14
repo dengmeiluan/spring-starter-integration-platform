@@ -152,7 +152,7 @@ class HostJwtAuthenticationTest {
     @Test
     void tokenWithoutInfraPermissionIsForbiddenByPreAuthorize() {
         // 追加一个「已登录但没有任何 infra:* 权限」的用户：必须 403（而非 200），
-        // 用来证明 @EnableGlobalMethodSecurity 真的生效、而不是把 @PreAuthorize 忽略掉。
+        // 用来证明 @EnableMethodSecurity 真的生效、而不是把 @PreAuthorize 忽略掉。
         jdbcTemplate.update("INSERT INTO sys_user (id, username, nickname, status) VALUES (9003, 'carol', 'Carol', 1)");
         ResponseEntity<String> response = callWithToken(token("carol", "jti-carol", 10));
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode(),

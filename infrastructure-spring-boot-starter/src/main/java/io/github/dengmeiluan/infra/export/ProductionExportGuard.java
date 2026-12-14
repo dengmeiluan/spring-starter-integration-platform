@@ -8,7 +8,7 @@ import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 import io.github.dengmeiluan.infra.spi.InfrastructureCache;
 
 import java.io.File;
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.KeyFactory;

@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -437,13 +438,8 @@ public final class SelfHostedRocketMqProviderTests {
 
         private static final class ThrowingBodyResponse implements ClientHttpResponse {
             @Override
-            public HttpStatus getStatusCode() {
+            public HttpStatusCode getStatusCode() {
                 return HttpStatus.INTERNAL_SERVER_ERROR;
-            }
-
-            @Override
-            public int getRawStatusCode() {
-                return HttpStatus.INTERNAL_SERVER_ERROR.value();
             }
 
             @Override

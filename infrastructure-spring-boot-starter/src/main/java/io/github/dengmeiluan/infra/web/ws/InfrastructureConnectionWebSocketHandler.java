@@ -234,10 +234,8 @@ public class InfrastructureConnectionWebSocketHandler extends TextWebSocketHandl
         if (session.getUri() == null) {
             return null;
         }
-        // F4：UriComponentsBuilder 在原始（未解码）query 上切对（getRawQuery 口径），
-        // 值再经 UriUtils 做 URL-decode（Spring 5.2/5.3 的 getQueryParams() 不解码，
-        // 必须显式 decode）；旧手工 split("&") 在 URI.getQuery() 已解码的文本上二次
-        // 切分，token 值内含编码分隔符（%26/%3D）时被截断。
+        // UriComponentsBuilder 在 raw query 上拆分参数，保留编码值；随后显式 URL decode。
+        // token 含编码分隔符（%26/%3D）时不会被截断。
         String token = UriComponentsBuilder.fromUri(session.getUri())
                 .build()
                 .getQueryParams()
@@ -245,9 +243,6 @@ public class InfrastructureConnectionWebSocketHandler extends TextWebSocketHandl
         if (token == null) {
             return null;
         }
-        // 复审 Minor 兜底：非法 % 序列（如 token=%zz）时 UriUtils.decode 抛
-        // IllegalArgumentException；按 token 无效处理（返回 null），握手走既有
-        // 「token 缺失/无效 → POLICY_VIOLATION」路径干净关闭，而非以未捕获异常失败。
         try {
             token = UriUtils.decode(token, StandardCharsets.UTF_8).trim();
         } catch (IllegalArgumentException ignored) {

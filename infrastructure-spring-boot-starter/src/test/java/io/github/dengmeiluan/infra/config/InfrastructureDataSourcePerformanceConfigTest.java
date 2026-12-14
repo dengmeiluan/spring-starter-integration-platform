@@ -36,6 +36,7 @@ class InfrastructureDataSourcePerformanceConfigTest {
             assertEquals(5_000L, maintenance.getConnectionTimeout());
             assertEquals(240_000L, maintenance.getIdleTimeout());
             assertEquals(600_000L, maintenance.getMaxLifetime());
+            assertEquals(240_000L, maintenance.getKeepaliveTime());
             assertPgTuning(maintenance.getDataSourceProperties(), "statement_timeout=120000");
 
             assertEquals(12, read.getMaximumPoolSize());
@@ -43,13 +44,9 @@ class InfrastructureDataSourcePerformanceConfigTest {
             assertEquals(1_500L, read.getConnectionTimeout());
             assertEquals(240_000L, read.getIdleTimeout());
             assertEquals(600_000L, read.getMaxLifetime());
+            assertEquals(240_000L, read.getKeepaliveTime());
             assertPgTuning(read.getDataSourceProperties(), "statement_timeout=5000");
-
-            assertEquals(2, config.activeKeepaliveExecutorCount());
-            config.destroy();
-            assertEquals(0, config.activeKeepaliveExecutorCount());
         } finally {
-            config.destroy();
             read.close();
             maintenance.close();
         }

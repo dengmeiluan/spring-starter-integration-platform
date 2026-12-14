@@ -36,9 +36,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.util.ClassUtils;
 
 import javax.sql.DataSource;
@@ -52,7 +52,7 @@ import javax.sql.DataSource;
  * bean 名一律 {@code infrastructure} 前缀——宿主可能同时引入别的 MCP starter
  * （实测过 {@code mcpAccessService} 这类通用名直接撞车启动失败）。
  */
-@Configuration
+@AutoConfiguration
 /*
  * 2026-11-26 生产事故修正（方向修正）：MCP 允许「独立于核心开门」
  * （infrastructure.enabled=false + mcp.enabled=true，见 McpProductionWriteE2ETest），

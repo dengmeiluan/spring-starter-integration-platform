@@ -3,7 +3,7 @@ package io.github.dengmeiluan.infra.host;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.security.config.annotation.method.configuration.EnableGlobalMethodSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 
 /**
@@ -29,14 +29,14 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
  *       本宿主是独立进程，没有其他模块替它开启。</li>
  *   <li>{@code @EnableScheduling}：连接中心/资源目录的扫描、快照刷新、审计清理等后台任务
  *       全部由本服务自己跑，不再依赖主站进程存活。</li>
- *   <li>{@code @EnableGlobalMethodSecurity}：starter 控制器用 {@code @PreAuthorize}
+ *   <li>{@code @EnableMethodSecurity}：starter 控制器用 {@code @PreAuthorize}
  *       做按钮级门禁（{@code infra:connection:view} 等）。</li>
  * </ul>
  */
 @SpringBootApplication
 @EnableWebSocket
 @EnableScheduling
-@EnableGlobalMethodSecurity(prePostEnabled = true)
+@EnableMethodSecurity(prePostEnabled = true)
 public class QuoteHubInfraHostApplication {
 
     public static void main(String[] args) {

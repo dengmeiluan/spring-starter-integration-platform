@@ -673,13 +673,13 @@ public class DefaultInfrastructureMilvusCatalogDataPlane implements MilvusCatalo
                 }
 
                 @Override
-                public String getMethodValue() {
-                    return delegate.getMethodValue();
+                public URI getURI() {
+                    return delegate.getURI();
                 }
 
                 @Override
-                public URI getURI() {
-                    return delegate.getURI();
+                public java.util.Map<String, Object> getAttributes() {
+                    return delegate.getAttributes();
                 }
 
                 @Override

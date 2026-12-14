@@ -8,11 +8,12 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 本服务的 HTTP 安全边界。
@@ -45,33 +46,32 @@ public class HostSecurityConfig {
             throws Exception {
         http
                 // 无 Cookie 会话：token 在 Authorization 头里，CSRF 无从谈起
-                .csrf().disable()
-                .httpBasic().disable()
-                .formLogin().disable()
-                .logout().disable()
-                .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS)
-                .and()
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // 控制台里有同源 iframe/预览场景，保留 sameOrigin
-                .headers().frameOptions().sameOrigin()
-                .and()
-                .authorizeRequests()
-                .antMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .antMatchers("/error", "/favicon.ico").permitAll()
-                .antMatchers("/console/**").permitAll()
-                .antMatchers("/ws/infrastructure").permitAll()
-                .antMatchers("/mcp", "/mcp/**").permitAll()
-                .antMatchers("/internal/sync/**").permitAll()
-                .antMatchers("/api/**").authenticated()
-                .anyRequest().denyAll()
-                .and()
-                .exceptionHandling()
-                .authenticationEntryPoint((request, response, authException) ->
-                        writeJson(response, HttpServletResponse.SC_UNAUTHORIZED,
-                                "{\"code\":401,\"message\":\"未登录或会话已失效\"}"))
-                .accessDeniedHandler((request, response, accessDeniedException) ->
-                        writeJson(response, HttpServletResponse.SC_FORBIDDEN,
-                                "{\"code\":403,\"message\":\"无权访问\"}"))
-                .and()
+                .headers(headers -> headers
+                        .frameOptions(frameOptions -> frameOptions.sameOrigin()))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/error", "/favicon.ico").permitAll()
+                        .requestMatchers("/console/**").permitAll()
+                        .requestMatchers("/ws/infrastructure").permitAll()
+                        .requestMatchers("/mcp", "/mcp/**").permitAll()
+                        .requestMatchers("/internal/sync/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                        .requestMatchers("/api/**").authenticated()
+                        .anyRequest().denyAll())
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, authException) ->
+                                writeJson(response, HttpServletResponse.SC_UNAUTHORIZED,
+                                        "{\"code\":401,\"message\":\"未登录或会话已失效\"}"))
+                        .accessDeniedHandler((request, response, accessDeniedException) ->
+                                writeJson(response, HttpServletResponse.SC_FORBIDDEN,
+                                        "{\"code\":403,\"message\":\"无权访问\"}")))
                 .addFilterBefore(new HostJwtAuthenticationFilter(authenticationService),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();

@@ -63,7 +63,7 @@ public class InfrastructureConfigCenterRollbackEndpointTest {
     public void rollbackEndpointIsPostWithBothViewAndWriteAuthorities() throws Exception {
         Method rollback = InfrastructureConfigCenterController.class
                 .getDeclaredMethod("rollback",
-                        InfrastructureConfigRollbackRequest.class, javax.servlet.http.HttpServletRequest.class);
+                        InfrastructureConfigRollbackRequest.class, jakarta.servlet.http.HttpServletRequest.class);
         PostMapping post = rollback.getAnnotation(PostMapping.class);
         assertNotNull("rollback 必须是 POST（写动作不得挂在 GET/DELETE 动词上——与 /publish、/delete 对称）",
                 post);
@@ -150,7 +150,7 @@ public class InfrastructureConfigCenterRollbackEndpointTest {
         return body;
     }
 
-    private static javax.servlet.http.HttpServletRequest request() {
+    private static jakarta.servlet.http.HttpServletRequest request() {
         return new InfrastructureRequestFieldGuardTestsFakeRequest();
     }
 

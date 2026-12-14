@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.stereotype.Controller;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -28,9 +29,9 @@ import java.util.Map;
 /**
  * 统一基础设施安全审计查询与导出 REST 控制器（{@code /api/infrastructure/audit}）。
  *
- * <p>刻意不用 {@code @RestController} 构造型（同 {@code McpController} / {@code McpKeyAdminController}
- * 判例），由 {@link InfrastructureSecurityAuditAutoConfiguration} 显式注册为 {@code @Bean}，避免
- * 测试切片扫描时误装配。</p>
+ * <p>使用 {@code @Controller} stereotype 以兼容 Spring Framework 6.2 的 MVC 映射发现，
+ * 同时从 starter 组件扫描中排除，由 {@link InfrastructureSecurityAuditAutoConfiguration}
+ * 显式注册为 {@code @Bean}，避免测试切片扫描时越过自动配置门控。</p>
  *
  * <p><b>RBAC 收口（fail-closed）</b>：
  * <ul>
@@ -43,6 +44,7 @@ import java.util.Map;
  */
 @RequestMapping("/api/infrastructure/audit")
 @ResponseBody
+@Controller("infrastructureSecurityAuditController")
 public class InfrastructureSecurityAuditController {
 
     private static final String PERM_OVERVIEW = "infra:mcp:overview";

@@ -175,7 +175,7 @@ public class InfrastructureConfigCenterBatchEndpointTests {
         return item;
     }
 
-    private static javax.servlet.http.HttpServletRequest request() {
+    private static jakarta.servlet.http.HttpServletRequest request() {
         return new org.springframework.mock.web.MockHttpServletRequest(
                 "POST", "/api/infrastructure/config-center/batch-delete");
     }

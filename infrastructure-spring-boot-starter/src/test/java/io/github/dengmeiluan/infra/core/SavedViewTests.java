@@ -1041,7 +1041,7 @@ public final class SavedViewTests {
         /** 超限拒：逐维度按 DTO 的 {@code @Size} 上限 +1 真撞，不靠反射读常量自说自话。 */
         @Test
         void resourceDecodeRejectsDimensionsBeyondTheDtoSizeCap() throws Exception {
-            for (Map.Entry<String, javax.validation.constraints.Size> entry
+            for (Map.Entry<String, jakarta.validation.constraints.Size> entry
                     : resourceSizeCaps().entrySet()) {
                 String dimension = entry.getKey();
                 int max = entry.getValue().max();
@@ -1158,16 +1158,16 @@ public final class SavedViewTests {
         // ------------------------------------------------------------------ 工具
 
         /** 资源 DTO 数组维度的 {@code @Size} 上限（反射读注解，不抄常量）。 */
-        private static Map<String, javax.validation.constraints.Size> resourceSizeCaps() {
-            Map<String, javax.validation.constraints.Size> caps =
-                    new LinkedHashMap<String, javax.validation.constraints.Size>();
+        private static Map<String, jakarta.validation.constraints.Size> resourceSizeCaps() {
+            Map<String, jakarta.validation.constraints.Size> caps =
+                    new LinkedHashMap<String, jakarta.validation.constraints.Size>();
             for (Field field : InfrastructureResourceQuery.class.getDeclaredFields()) {
                 if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) {
                     continue;
                 }
                 if (List.class.isAssignableFrom(field.getType())) {
-                    javax.validation.constraints.Size size =
-                            field.getAnnotation(javax.validation.constraints.Size.class);
+                    jakarta.validation.constraints.Size size =
+                            field.getAnnotation(jakarta.validation.constraints.Size.class);
                     assertNotNull(size, "资源数组维度缺 @Size：" + field.getName());
                     caps.put(field.getName(), size);
                 }

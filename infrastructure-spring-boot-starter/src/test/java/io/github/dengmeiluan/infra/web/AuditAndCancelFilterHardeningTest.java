@@ -44,9 +44,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.prepost.PreAuthorize;
 
-import javax.servlet.AsyncEvent;
-import javax.servlet.AsyncListener;
-import javax.servlet.FilterChain;
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
+import jakarta.servlet.FilterChain;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.time.Clock;
@@ -274,7 +274,7 @@ class AuditAndCancelFilterHardeningTest {
 
         // /refresh-single @PreAuthorize 必须同时要求 infra:resource-locator:view 与 refresh
         Method refreshSingleMethod = InfrastructureResourceLocatorController.class.getDeclaredMethod(
-                "refreshSingle", String.class, javax.servlet.http.HttpServletRequest.class);
+                "refreshSingle", String.class, jakarta.servlet.http.HttpServletRequest.class);
         PreAuthorize ann = refreshSingleMethod.getAnnotation(PreAuthorize.class);
         assertNotNull(ann);
         assertTrue(ann.value().contains("infra:resource-locator:view"));

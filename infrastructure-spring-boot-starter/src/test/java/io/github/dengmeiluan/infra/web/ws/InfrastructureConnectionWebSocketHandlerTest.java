@@ -16,7 +16,6 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
-import java.lang.reflect.Field;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,7 +28,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -296,18 +294,20 @@ class InfrastructureConnectionWebSocketHandlerTest {
     }
 
     @Test
-    void handshakeRejectsTokenWithIllegalPercentEncoding() throws Exception {
-        // 复审 Minor：token 值含非法 % 序列（%zz）时 UriUtils.decode 抛
-        // IllegalArgumentException；握手必须兜底按 token 无效处理——走既有
-        // 「token 缺失/无效 → POLICY_VIOLATION」路径干净关闭，且不以未捕获
-        // 异常失败、不触碰 SPI 认证。
-        when(session.getUri()).thenReturn(uriWithRawQuery("token=%zz"));
+    void handshakeDecodesPercentEncodedPercentInTokenValue() throws Exception {
+        // %25 表示 token 值中的字面百分号。认证 SPI 收到一次解码后的值，
+        // 字面 %zz 保持原样并由宿主认证设施判断有效性。
+        when(session.getUri()).thenReturn(
+                URI.create("ws://localhost/ws/infrastructure?token=%25zz"));
+
+        InfraUser user = infraUser("infra:connection:view");
+        when(securityContext.authenticateToken("%zz")).thenReturn(user);
 
         handler.afterConnectionEstablished(session);
 
-        verify(session).close(CloseStatus.POLICY_VIOLATION);
-        assertFalse(attributes.containsKey("infraUser"));
-        verify(securityContext, never()).authenticateToken(anyString());
+        verify(session, never()).close(any(CloseStatus.class));
+        verify(securityContext).authenticateToken("%zz");
+        assertEquals(user, attributes.get("infraUser"));
     }
 
     @Test
@@ -475,35 +475,4 @@ class InfrastructureConnectionWebSocketHandlerTest {
                 0, 5, null, "infra-receipt-1");
     }
 
-    /**
-     * 构造 rawQuery 原样含非法 % 序列（如 token=%zz）的握手 URI。java.net.URI 的
-     * 公共构造无法表达该形态：单参构造对非法转义对直接抛 URISyntaxException，
-     * 多参构造把 % 重编码为 %25；而真实容器可按原始请求行宽松构造出此类 URI，
-     * 故此处以 Unsafe 分配实例后直写字段还原容器行为（仅测试用途，JDK 8）。
-     */
-    private static URI uriWithRawQuery(String rawQuery) throws Exception {
-        Field theUnsafe = Unsafe.class.getDeclaredField("theUnsafe");
-        theUnsafe.setAccessible(true);
-        Unsafe unsafe = (Unsafe) theUnsafe.get(null);
-        URI uri = (URI) unsafe.allocateInstance(URI.class);
-        setUriField(uri, "scheme", "ws");
-        setUriField(uri, "host", "localhost");
-        setUriIntField(uri, "port", -1);
-        setUriField(uri, "path", "/ws/infrastructure");
-        setUriField(uri, "query", rawQuery);
-        setUriField(uri, "string", "ws://localhost/ws/infrastructure?" + rawQuery);
-        return uri;
-    }
-
-    private static void setUriField(URI uri, String name, Object value) throws Exception {
-        Field field = URI.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(uri, value);
-    }
-
-    private static void setUriIntField(URI uri, String name, int value) throws Exception {
-        Field field = URI.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.setInt(uri, value);
-    }
 }

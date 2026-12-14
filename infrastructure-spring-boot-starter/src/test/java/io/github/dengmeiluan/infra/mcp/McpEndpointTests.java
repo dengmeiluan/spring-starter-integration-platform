@@ -438,10 +438,11 @@ public final class McpEndpointTests {
 
         @Test
         void controllerIsNotAComponentScannableStereotype() {
-            // 构造型 = 会被组件扫描无条件收录 → 绕过 @ConditionalOnProperty
+            // Spring 6.2 的 RequestMappingHandlerMapping 只识别 Controller stereotype。
+            // 自动配置的组件扫描排除该类，仍由 infrastructure.mcp.enabled 门控注册。
             assertNull(McpAdminController.class.getAnnotation(Component.class),
-                    "McpAdminController 不能是 @Component，否则 mcp.enabled=false 的宿主启动即失败");
-            assertNull(McpAdminController.class.getAnnotation(Controller.class));
+                    "Controller 由自动配置门控注册，不能直接声明 @Component");
+            assertNotNull(McpAdminController.class.getAnnotation(Controller.class));
             assertNull(McpAdminController.class.getAnnotation(Service.class));
             // 但仍必须能被 Spring MVC 识别成 handler：类级 @RequestMapping
             assertNotNull(McpAdminController.class.getAnnotation(RequestMapping.class),

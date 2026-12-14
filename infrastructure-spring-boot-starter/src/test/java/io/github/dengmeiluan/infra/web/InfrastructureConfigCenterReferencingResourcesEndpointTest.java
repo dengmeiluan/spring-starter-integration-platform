@@ -70,7 +70,7 @@ public class InfrastructureConfigCenterReferencingResourcesEndpointTest {
     public void endpointIsGetWithConfigViewAuthority() throws Exception {
         Method method = InfrastructureConfigCenterController.class.getDeclaredMethod(
                 "referencingResources", String.class, String.class, String.class,
-                int.class, javax.servlet.http.HttpServletRequest.class);
+                int.class, jakarta.servlet.http.HttpServletRequest.class);
         GetMapping get = method.getAnnotation(GetMapping.class);
         assertNotNull("referencing-resources 必须是 GET（只读反查）", get);
         assertEquals("/referencing-resources", get.value()[0]);
@@ -156,7 +156,7 @@ public class InfrastructureConfigCenterReferencingResourcesEndpointTest {
         SecurityContextHolder.clearContext();
     }
 
-    private static javax.servlet.http.HttpServletRequest request() {
+    private static jakarta.servlet.http.HttpServletRequest request() {
         return new FakeRequest();
     }
 

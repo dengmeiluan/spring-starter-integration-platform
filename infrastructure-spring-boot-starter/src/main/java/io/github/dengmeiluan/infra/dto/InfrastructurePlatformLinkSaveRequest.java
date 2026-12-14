@@ -3,8 +3,8 @@ package io.github.dengmeiluan.infra.dto;
 import lombok.Data;
 import lombok.ToString;
 
-import javax.validation.constraints.NotBlank;
-import javax.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 @Data
 public class InfrastructurePlatformLinkSaveRequest extends StrictJsonBody {

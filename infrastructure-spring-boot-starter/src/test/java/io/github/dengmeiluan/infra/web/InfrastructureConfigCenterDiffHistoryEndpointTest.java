@@ -65,7 +65,7 @@ public class InfrastructureConfigCenterDiffHistoryEndpointTest {
         Method diffHistory = InfrastructureConfigCenterController.class
                 .getDeclaredMethod("diffHistory",
                         String.class, String.class, String.class, String.class, String.class,
-                        javax.servlet.http.HttpServletRequest.class);
+                        jakarta.servlet.http.HttpServletRequest.class);
         GetMapping get = diffHistory.getAnnotation(GetMapping.class);
         assertNotNull("diff-history 必须是 GET（只读比对，不挂在写动词上）", get);
         assertEquals("/diff-history", get.value()[0]);
@@ -137,7 +137,7 @@ public class InfrastructureConfigCenterDiffHistoryEndpointTest {
 
     // ── 夹具 ──────────────────────────────────────────────────────────────
 
-    private static javax.servlet.http.HttpServletRequest request() {
+    private static jakarta.servlet.http.HttpServletRequest request() {
         return new DiffHistoryFakeRequest();
     }
 

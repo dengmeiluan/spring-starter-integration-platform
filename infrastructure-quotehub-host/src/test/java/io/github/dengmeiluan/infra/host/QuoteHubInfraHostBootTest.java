@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -88,7 +89,7 @@ class QuoteHubInfraHostBootTest {
         assertNotNull(applicationContext.getBean("hostSecurityFilterChain"), "安全过滤链必须装配");
         assertNotNull(applicationContext.getBean(io.github.dengmeiluan.infra.core.InfrastructureConnectionService.class),
                 "连接中心服务必须装配");
-        javax.validation.Validator validator = applicationContext.getBean(javax.validation.Validator.class);
+        jakarta.validation.Validator validator = applicationContext.getBean(jakarta.validation.Validator.class);
         assertNotNull(validator, "spring-boot-starter-validation 必须启用，使 @Valid 约束在运行期生效");
     }
 
@@ -128,6 +129,34 @@ class QuoteHubInfraHostBootTest {
         assertEquals("UP", body.path("data").path("infraPg").asText(),
                 "health 必须显式探测 Infra PG 数据源连通性");
         assertEquals("UP", body.path("data").path("infra").asText());
+    }
+
+    @Test
+    void actuatorHealthIsPublicWithoutDependencyDetails() throws Exception {
+        ResponseEntity<String> response = restTemplate.getForEntity("/actuator/health", String.class);
+        assertTrue(response.getStatusCode().is2xxSuccessful()
+                        || response.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE,
+                "Actuator health 应返回健康状态，实际=" + response.getStatusCode()
+                        + " body=" + response.getBody());
+        JsonNode body = objectMapper.readTree(response.getBody());
+        assertTrue(body.path("status").asText().equals("UP")
+                        || body.path("status").asText().equals("DOWN"),
+                "Actuator health 应返回标准 UP/DOWN 状态");
+        assertFalse(body.has("components"), "Actuator health 不能暴露组件细节");
+    }
+
+    @Test
+    void actuatorPathsOutsideHealthRemainDenied() {
+        ResponseEntity<String> info = restTemplate.getForEntity("/actuator/info", String.class);
+        assertTrue(info.getStatusCode() == HttpStatus.UNAUTHORIZED
+                        || info.getStatusCode() == HttpStatus.FORBIDDEN,
+                "Actuator info 必须拒绝访问，实际=" + info.getStatusCode());
+
+        ResponseEntity<String> postHealth = restTemplate.postForEntity(
+                "/actuator/health", null, String.class);
+        assertTrue(postHealth.getStatusCode() == HttpStatus.UNAUTHORIZED
+                        || postHealth.getStatusCode() == HttpStatus.FORBIDDEN,
+                "Actuator health 非 GET 必须拒绝访问，实际=" + postHealth.getStatusCode());
     }
 
     @Test

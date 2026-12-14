@@ -20,12 +20,11 @@ import javax.sql.DataSource;
  * 只见宿主自身的 sqlSessionFactory。starter 自身 @MapperScan(sqlSessionFactoryRef =
  * "infrastructureSqlSessionFactory") 为按名显式引用，不受候选标记影响。
  *
- * <p>实现说明：@Bean(defaultCandidate=false) 是 Spring Framework 6.1 才引入的属性，
- * 本 starter 编译基线与目标宿主均在 Spring 5.x（Boot 2.3/2.7），不可用；其 6.1 内部
- * 实现亦是将 Bean 定义 setAutowireCandidate(false)。故此处以 static
- * BeanFactoryPostProcessor 在 Bean 实例化前完成同等标记，语义与
- * defaultCandidate=false 完全等价。static 方法声明：避免触发所在 @Configuration
- * 类的提前实例化。
+ * <p>候选守卫通过 BeanFactoryPostProcessor 在 Bean 实例化前将定义设为
+ * autowireCandidate=false。Spring Framework 6.2 的 defaultCandidate=false 只会将 Bean
+ * 排除出普通类型注入，仍允许带限定条件的注入；此处保留完整的按类型排除行为。starter
+ * 内部依赖通过 BeanFactory 按名获取，不受影响。static 方法声明可避免所在 @Configuration
+ * 类提前实例化。
  */
 @Configuration
 @MapperScan(basePackages = "io.github.dengmeiluan.infra.mapper",

@@ -21,6 +21,9 @@ server:
 spring:
   application:
     name: quotehub-infra-host
+  threads:
+    virtual:
+      enabled: true
   # 与主站同款：本地开发可直接复用根目录 .env（properties 格式），
   # 生产由 systemd EnvironmentFile / 容器 env 注入；文件不存在时静默跳过。
   config:
@@ -56,6 +59,15 @@ spring:
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
 
 mybatis:
   # 本服务没有自己的 mapper。这里必须显式限定成 mapper/*.xml（与 QuoteHub 主站同一写法）：

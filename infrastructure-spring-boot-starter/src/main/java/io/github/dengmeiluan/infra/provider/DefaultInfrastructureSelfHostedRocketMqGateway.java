@@ -93,7 +93,7 @@ public class DefaultInfrastructureSelfHostedRocketMqGateway implements SelfHoste
                     request -> request.getHeaders().setBasicAuth(
                             username, password, StandardCharsets.UTF_8),
                     response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
+                        if (!response.getStatusCode().isSameCodeAs(HttpStatus.OK)) {
                             throw discoveryFailed();
                         }
                         long contentLength = response.getHeaders().getContentLength();
@@ -331,7 +331,8 @@ public class DefaultInfrastructureSelfHostedRocketMqGateway implements SelfHoste
         }
 
         @Override
-        public void handleError(org.springframework.http.client.ClientHttpResponse response) {
+        public void handleError(java.net.URI url, HttpMethod method,
+                                org.springframework.http.client.ClientHttpResponse response) {
         }
     }
 }

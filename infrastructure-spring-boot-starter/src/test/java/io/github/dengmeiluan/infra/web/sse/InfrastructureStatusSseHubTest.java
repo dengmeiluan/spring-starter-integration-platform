@@ -23,7 +23,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.URI;
@@ -211,7 +211,7 @@ class InfrastructureStatusSseHubTest {
 
         ResponseStatusException rejected = assertThrows(ResponseStatusException.class,
                 () -> hub.subscribe(Collections.<String, Object>emptyMap()));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, rejected.getStatus());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, rejected.getStatusCode());
         assertEquals(2, hub.activeSubscriberCount());
     }
 

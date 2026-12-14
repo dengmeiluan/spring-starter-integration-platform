@@ -433,7 +433,7 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
                                         org.springframework.http.MediaType.APPLICATION_JSON));
                     },
                     response -> {
-                        if (response.getStatusCode() != HttpStatus.OK) {
+                        if (!response.getStatusCode().isSameCodeAs(HttpStatus.OK)) {
                             return null;
                         }
                         if (response.getHeaders().getContentLength() > MAX_RESPONSE_BYTES) {
@@ -677,13 +677,13 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
                 }
 
                 @Override
-                public String getMethodValue() {
-                    return delegate.getMethodValue();
+                public URI getURI() {
+                    return delegate.getURI();
                 }
 
                 @Override
-                public URI getURI() {
-                    return delegate.getURI();
+                public java.util.Map<String, Object> getAttributes() {
+                    return delegate.getAttributes();
                 }
 
                 @Override

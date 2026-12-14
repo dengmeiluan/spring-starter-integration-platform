@@ -23,7 +23,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -228,7 +228,7 @@ public class InfrastructureExceptionHandler {
      */
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<Result<InfrastructureErrorVO>> handleDataAccess(
-            DataAccessException ex, javax.servlet.http.HttpServletRequest request) {
+            DataAccessException ex, jakarta.servlet.http.HttpServletRequest request) {
         log.error("[Infrastructure] 数据访问失败 path={} type={} msg={}",
                 request == null ? "-" : request.getRequestURI(),
                 ex.getClass().getSimpleName(),

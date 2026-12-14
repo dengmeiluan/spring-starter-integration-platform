@@ -2,7 +2,6 @@ package io.github.dengmeiluan.infra.config;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.BeanFactory;
-import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,11 +11,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 1.0.17：infra 独立 PG 数据源——资源目录/连接中心存储底座强制 PG，不再跟随宿主 MySQL。
@@ -32,7 +26,7 @@ import java.util.concurrent.TimeUnit;
  * 宿主按类型注入 DataSource 时只见宿主自身的 @Primary 数据源，双候选不打架。
  */
 @Configuration
-public class InfrastructureDataSourceConfig implements DisposableBean {
+public class InfrastructureDataSourceConfig {
 
     static final String DATASOURCE_BEAN = "infrastructureDataSource";
 
@@ -41,27 +35,6 @@ public class InfrastructureDataSourceConfig implements DisposableBean {
 
     /** 连接快照发布事务模板 bean 名（发布链路编程式事务显式绑定，见 bean 注释）。 */
     public static final String TRANSACTION_TEMPLATE_BEAN = "infrastructureTransactionTemplate";
-
-    private final List<ScheduledExecutorService> keepaliveExecutors =
-            new CopyOnWriteArrayList<ScheduledExecutorService>();
-
-    @Override
-    public void destroy() {
-        for (ScheduledExecutorService executor : keepaliveExecutors) {
-            executor.shutdownNow();
-        }
-        keepaliveExecutors.clear();
-    }
-
-    int activeKeepaliveExecutorCount() {
-        int active = 0;
-        for (ScheduledExecutorService executor : keepaliveExecutors) {
-            if (!executor.isShutdown()) {
-                active++;
-            }
-        }
-        return active;
-    }
 
     @Bean(DATASOURCE_BEAN)
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = DATASOURCE_BEAN)
@@ -136,6 +109,7 @@ public class InfrastructureDataSourceConfig implements DisposableBean {
         long maxLifetime = Math.max(60_000L, ds.getMaxLifetimeMs());
         long idleTimeout = Math.min(Math.max(30_000L, ds.getIdleTimeoutMs()), maxLifetime - 60_000L);
         dataSource.setMaxLifetime(maxLifetime);
+        dataSource.setKeepaliveTime(240_000L);
         // 显式设 idleTimeout < maxLifetime，消除 HikariCP 启动 WARN 并启用空闲连接自动回收
         dataSource.setIdleTimeout(idleTimeout);
 
@@ -163,22 +137,6 @@ public class InfrastructureDataSourceConfig implements DisposableBean {
         if (StringUtils.hasText(ds.getSchema())) {
             dataSource.setConnectionInitSql("SET search_path TO " + ds.getSchema() + ", public");
         }
-        // 4 分钟一次 SELECT 1 保活（Hikari 3.4.5 无 keepaliveTime），纳入 DisposableBean 生命周期随容器关闭销毁
-        ScheduledExecutorService keepalive = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, poolName + "-keepalive");
-            thread.setDaemon(true);
-            return thread;
-        });
-        keepaliveExecutors.add(keepalive);
-        keepalive.scheduleWithFixedDelay(() -> {
-            try (java.sql.Connection connection = dataSource.getConnection()) {
-                if (!connection.isValid(2)) {
-                    connection.close();
-                }
-            } catch (Exception failure) {
-                // 保活探测失败静默：Hikari 已标坏并重建，下次心跳再验证
-            }
-        }, 4, 4, TimeUnit.MINUTES);
         return dataSource;
     }
 

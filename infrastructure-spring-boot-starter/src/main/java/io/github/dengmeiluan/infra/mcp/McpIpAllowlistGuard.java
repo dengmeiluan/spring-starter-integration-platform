@@ -3,7 +3,7 @@ package io.github.dengmeiluan.infra.mcp;
 import io.github.dengmeiluan.infra.security.IpAllowlistMatcher;
 import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 

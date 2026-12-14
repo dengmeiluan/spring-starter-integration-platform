@@ -58,7 +58,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureSecretRevealRequest;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionSnapshotCache.CachedSnapshot;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionSnapshotCache.DiscoveryKey;
 import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
-import javax.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotBlank;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;

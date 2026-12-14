@@ -9,7 +9,7 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration
 @ConditionalOnWebApplication
-@ConditionalOnClass(name = "javax.servlet.Filter")
+@ConditionalOnClass(name = "jakarta.servlet.Filter")
 public class InfrastructureInteractiveRouteFilterRegistration {
 
     @Bean

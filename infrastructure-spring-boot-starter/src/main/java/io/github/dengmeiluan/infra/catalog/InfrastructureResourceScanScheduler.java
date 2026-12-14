@@ -104,7 +104,7 @@ public class InfrastructureResourceScanScheduler {
                 });
     }
 
-    @javax.annotation.PreDestroy
+    @jakarta.annotation.PreDestroy
     void shutdownDispatcher() {
         scanDispatcher.shutdownNow();
     }

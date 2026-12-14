@@ -2,7 +2,7 @@ package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 
 /**

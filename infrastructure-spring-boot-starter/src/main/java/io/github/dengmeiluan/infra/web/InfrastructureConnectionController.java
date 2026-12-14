@@ -51,8 +51,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import javax.validation.Valid;
-import javax.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -212,7 +212,7 @@ public class InfrastructureConnectionController {
     public ResponseEntity<?> dbxConfig(
             String scope,
             String exportToken,
-            javax.servlet.http.HttpServletRequest request) throws Exception {
+            jakarta.servlet.http.HttpServletRequest request) throws Exception {
         return dbxConfig(scope, exportToken, null, request);
     }
 
@@ -222,7 +222,7 @@ public class InfrastructureConnectionController {
             @RequestParam(value = "scope", required = false, defaultValue = "all") String scope,
             @RequestHeader(value = "X-Infra-Export-Token", required = false) String exportToken,
             @RequestParam(value = "encryptForKeyId", required = false) String encryptForKeyId,
-            javax.servlet.http.HttpServletRequest request) throws Exception {
+            jakarta.servlet.http.HttpServletRequest request) throws Exception {
         InfraUser currentUser = securityContext.currentUser();
         TrustedClientIpResolver.ResolvedClientIp resolvedIp = resolveExportClientIp(request);
         String clientIp = resolvedIp.getClientIp();
@@ -427,7 +427,7 @@ public class InfrastructureConnectionController {
     }
 
     private TrustedClientIpResolver.ResolvedClientIp resolveExportClientIp(
-            javax.servlet.http.HttpServletRequest request) {
+            jakarta.servlet.http.HttpServletRequest request) {
         if (exportGuard != null) {
             return exportGuard.resolveClientIp(request);
         }
@@ -435,14 +435,14 @@ public class InfrastructureConnectionController {
     }
 
     /** 统一委托 {@link ProductionExportGuard#resolveClientIp} 抗伪造来源 IP 解析。 */
-    private String exportClientIp(javax.servlet.http.HttpServletRequest request) {
+    private String exportClientIp(jakarta.servlet.http.HttpServletRequest request) {
         return resolveExportClientIp(request).getClientIp();
     }
 
     private void auditDbxIpDenial(InfraUser user,
                                   boolean production,
                                   String resource,
-                                  javax.servlet.http.HttpServletRequest request,
+                                  jakarta.servlet.http.HttpServletRequest request,
                                   TrustedClientIpResolver.ResolvedClientIp resolvedIp,
                                   boolean spoof) {
         if (securityAuditService != null) {
@@ -516,11 +516,11 @@ public class InfrastructureConnectionController {
                 .body(body);
     }
 
-    private boolean hasSignatureHeaders(javax.servlet.http.HttpServletRequest request) {
+    private boolean hasSignatureHeaders(jakarta.servlet.http.HttpServletRequest request) {
         return request != null && request.getHeader(ProductionExportGuard.HEADER_SIGNATURE) != null;
     }
 
-    private Map<String, String> headerMap(javax.servlet.http.HttpServletRequest request) {
+    private Map<String, String> headerMap(jakarta.servlet.http.HttpServletRequest request) {
         Map<String, String> headers = new java.util.LinkedHashMap<>();
         if (request == null) {
             return headers;
@@ -536,7 +536,7 @@ public class InfrastructureConnectionController {
         return headers;
     }
 
-    private String pathAndQuery(javax.servlet.http.HttpServletRequest request) {
+    private String pathAndQuery(jakarta.servlet.http.HttpServletRequest request) {
         if (request == null) {
             return "/";
         }

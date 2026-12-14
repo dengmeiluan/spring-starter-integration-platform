@@ -2,7 +2,7 @@ package io.github.dengmeiluan.infra.dto;
 
 import lombok.Data;
 
-import javax.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotBlank;
 
 @Data
 public class InfrastructureSecretRevealRequest {

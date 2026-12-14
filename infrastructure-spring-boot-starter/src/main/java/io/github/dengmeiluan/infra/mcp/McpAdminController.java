@@ -7,6 +7,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.stereotype.Controller;
 
 import java.util.Map;
 
@@ -18,14 +19,10 @@ import java.util.Map;
  * 他要看的就是 key 清单本身。这道门禁因此走**宿主会话权限**（{@code infra:mcp:overview}），
  * 与浏览器里其它控制台页面同一套鉴权。
  *
- * <h3>为什么是「非构造型」（类级 @RequestMapping + @ResponseBody，不是 @RestController）</h3>
- * 构造型注解会被 {@code @ComponentScan("io.github.dengmeiluan.infra")} **无条件**收录，
- * 绕过 {@code @ConditionalOnProperty(infrastructure.mcp.enabled)}：
- * 于是 {@code mcp.enabled=false} 的宿主里这个 bean 仍被创建，而它依赖的
- * {@code McpProperties} 只在开关打开时才注册 → 启动直接失败。
- * 这正是 {@link McpController} 当年踩过的同一个坑（实测 19 个既有测试上下文红），
- * 也是本仓已固化的规矩：**门禁 bean 用非构造型 + gated @Bean**。
- * Spring MVC 仍会依据类级 @RequestMapping 把它识别成 handler，请求映射与 JSON 序列化不变。
+ * <h3>门控与 MVC stereotype</h3>
+ * Spring Framework 6.2 需要 {@code @Controller} stereotype 才会发现类级映射。该类从
+ * starter 组件扫描中排除，仅由 {@code infrastructure.mcp.enabled} 门控的自动配置 bean
+ * 注册，关闭态不会创建它或其 {@code McpProperties} 依赖。
  *
  * <p>安全口径（三条，缺一条面板就是新的泄漏面）：
  * <ol>
@@ -36,6 +33,7 @@ import java.util.Map;
  */
 @RequestMapping("/api/infrastructure/mcp")
 @ResponseBody
+@Controller("infrastructureMcpAdminController")
 public class McpAdminController {
 
     /** 独立的只读权限串：看 MCP 配置面 ≠ 能用 MCP 写。 */

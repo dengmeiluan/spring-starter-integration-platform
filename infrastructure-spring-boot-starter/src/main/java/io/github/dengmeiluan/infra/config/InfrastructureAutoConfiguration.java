@@ -10,6 +10,7 @@ import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.RedisInfrastructureCache;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -21,6 +22,7 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.data.redis.core.RedisTemplate;
 
 /**
@@ -38,14 +40,22 @@ import org.springframework.data.redis.core.RedisTemplate;
  * <p>F2 静默防护：审计 SPI 走默认 no-op 注册分支（宿主未提供实现）时各打一行
  * 启动 WARN——审计事件被丢弃是 SAFE-12 合规风险，不得静默。
  */
-@Configuration
+@AutoConfiguration
 @ConditionalOnProperty(prefix = "infrastructure", name = "enabled", matchIfMissing = true)
 @AutoConfigureAfter(name = {
         "org.mybatis.spring.boot.autoconfigure.MybatisAutoConfiguration",
         "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration"})
 @EnableConfigurationProperties({InfrastructureProperties.class,
         io.github.dengmeiluan.infra.export.ProductionExportProperties.class})
-@ComponentScan("io.github.dengmeiluan.infra")
+@ComponentScan(value = "io.github.dengmeiluan.infra", excludeFilters = @ComponentScan.Filter(
+        type = FilterType.ASSIGNABLE_TYPE,
+        classes = {
+                io.github.dengmeiluan.infra.mcp.McpController.class,
+                io.github.dengmeiluan.infra.mcp.McpAdminController.class,
+                io.github.dengmeiluan.infra.mcp.key.McpKeyAdminController.class,
+                io.github.dengmeiluan.infra.audit.InfrastructureSecurityAuditController.class,
+                io.github.dengmeiluan.infra.web.sse.InfrastructureStatusSseController.class
+        }))
 @Import({
         InfrastructureMyBatisConfig.class,
         InfrastructureSchemaConfig.class,

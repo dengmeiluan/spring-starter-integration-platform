@@ -252,7 +252,7 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
                                                 org.springframework.http.MediaType.APPLICATION_JSON));
                             },
                             response -> {
-                                if (response.getStatusCode() != HttpStatus.OK) {
+                                if (!response.getStatusCode().isSameCodeAs(HttpStatus.OK)) {
                                     return null;
                                 }
                                 long contentLength = response.getHeaders().getContentLength();
@@ -783,13 +783,13 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
                 }
 
                 @Override
-                public String getMethodValue() {
-                    return delegate.getMethodValue();
+                public URI getURI() {
+                    return delegate.getURI();
                 }
 
                 @Override
-                public URI getURI() {
-                    return delegate.getURI();
+                public java.util.Map<String, Object> getAttributes() {
+                    return delegate.getAttributes();
                 }
 
                 @Override

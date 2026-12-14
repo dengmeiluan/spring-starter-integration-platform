@@ -4,28 +4,24 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!-- 开源父 POM：只从 Maven Central 解析，任何人 clone 即可构建。
-         2026-11-13 之前继承内部 `com.innodealing:dm-boot-parent`（Boot 2.3.12 仲裁），
-         那使本仓在公共网络里**无法构建**——开源第一道门就过不去。
-         Boot 2.7 是 Java 8 可用的最后一个 Boot 线（2.7.x 支持 Java 8+），
-         对宿主是「最小可用升级」：仍是 javax.* 命名空间，不需要 Jakarta 迁移。 -->
+    <!-- 官方 Spring Boot 父 POM；依赖只从 Maven Central 解析。 -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>2.7.18</version>
+        <version>3.4.13</version>
         <relativePath/>
     </parent>
 
     <!-- 目录名 = artifactId；版本形态 x.y.z.RELEASE（沿用本仓历史版本形态）。 -->
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.1.0.RELEASE</version>
+    <version>3.0.0.RELEASE</version>
     <packaging>jar</packaging>
     <name>infrastructure-spring-boot-starter</name>
     <description>基础设施连接中心与资源目录 starter（console 内嵌）</description>
 
     <properties>
-        <java.version>1.8</java.version>
+        <java.version>21</java.version>
         <!-- javac 默认平台编码（Windows 为 GBK），中文注释会乱码编译失败，必须显式 UTF-8。 -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -36,8 +32,8 @@
              用 fork（进程级隔离）而不是 threadCount：测试之间有静态状态与 Spring 上下文，
              进程隔离才不需要逐个证明「这个测试是线程安全」的。 -->
         <surefire.forkCount>4</surefire.forkCount>
-        <mybatis.version>2.3.2</mybatis.version>
-        <!-- H2 钉 1.4.200（Boot 2.7 默认 2.1.214 会改掉这批测试的前提）。
+        <mybatis.version>3.0.5</mybatis.version>
+        <!-- H2 钉 1.4.200，保留 SQL 执行探针对旧 MySQL 方言的兼容行为。
              这里的 H2 不是「随手用的内存库」，而是 SQL 执行探针的载体：
              `FacetValueSqlExecutionTest` / `SavedViewSqlExecutionTest` 等**故意**把生产的
              MySQL 方言 DDL（`AUTO_INCREMENT` / 行内 `COMMENT` / `KEY idx_...`）与 PG 的
@@ -74,6 +70,18 @@
         </profile>
     </profiles>
 
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-bom</artifactId>
+                <version>0.10.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -85,6 +93,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <!-- 宿主必带栈一律 provided：版本决定权交回宿主，避免两套版本被 Maven 就近原则静默裁决。
              WS 推送通道由宿主按需自带。 -->
@@ -99,19 +111,21 @@
             <version>${mybatis.version}</version>
             <scope>provided</scope>
         </dependency>
-        <!-- provided：宿主 quotehub 主仓已带 flyway-core（Boot 2.7 BOM 仲裁 8.5.x）。
-             worktree 分支暂缺时由 starter 侧 @ConditionalOnClass 优雅降级并 WARN（Task 2 实现），
-             不得改 compile——避免 starter 自带旧版 flyway 激活宿主 Boot 自动配置后与编程式迁移打架。 -->
+        <!-- Flyway implementation and database plugin are supplied by the host. -->
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
             <scope>provided</scope>
         </dependency>
-        <!-- scanner 经 java.sql 标准 API 使用；provided 交宿主决定，钉 8.0.33 与 quotehub 对齐 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- scanner 经 java.sql 标准 API 使用；provided 交宿主决定，版本由 Boot BOM 仲裁。 -->
         <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
-            <version>8.0.33</version>
             <scope>provided</scope>
         </dependency>
         <!-- 1.0.17：infra 存储底座强制 PG（资源目录检索迁 PG，内存检索退役）。
@@ -128,44 +142,37 @@
             <version>3.1.2</version>
             <scope>provided</scope>
         </dependency>
-        <!-- 2026-11-29：Oracle / SQL Server 元数据扫描直接引 JDBC 驱动（用户裁决「直接引包」）。
-             宿主通常不带这两种驱动，故 compile 随 starter 传递；两者均 Java 8 兼容、Maven Central 可达。
+        <!-- Oracle / SQL Server 元数据扫描直接引 JDBC 驱动，宿主通常不带，故 compile 随 starter 传递。
              注意：驱动只解决协议层——若目标端口被安全组丢弃（生产实测 1521/1433 超时），
              扫描仍会以 SOURCE_UNREACHABLE 如实失败，不会伪造资源。 -->
         <dependency>
             <groupId>com.oracle.database.jdbc</groupId>
-            <artifactId>ojdbc8</artifactId>
-            <version>19.8.0.0</version>
+            <artifactId>ojdbc11</artifactId>
+            <version>23.5.0.24.07</version>
         </dependency>
         <dependency>
             <groupId>com.microsoft.sqlserver</groupId>
             <artifactId>mssql-jdbc</artifactId>
-            <version>9.4.1.jre8</version>
+            <version>12.8.1.jre11</version>
         </dependency>
 
         <!-- ===== Task 3 迁入代码依赖缺口补齐（C2 规程：宿主必带栈一律 provided；版本=worktree backend mvn -o dependency:list 实证仲裁值） ===== -->
-        <!-- 迁入 DTO/VO/model 大量使用 lombok 注解；对齐宿主声明（1.18.32 + optional），dependency:list 实证 1.18.32 (optional) -->
+        <!-- Lombok 版本由 Spring Boot BOM 管理。 -->
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
-            <version>1.18.32</version>
             <optional>true</optional>
         </dependency>
-        <!-- 迁入 DTO 使用 javax.validation 约束注解（@Size/@NotBlank/@Valid 等）；编译期只需注解 API。
-             不引 spring-boot-starter-validation：其传递 tomcat-embed-el 被 dm-boot-parent 仲裁 9.0.46
-             （本地仓库无，离线不可解析），且 EL 实现属宿主运行期职责。
-             对齐宿主 provided，dependency:list 实证 jakarta.validation-api 2.0.2（宿主 validation starter 传递值） -->
+        <!-- 编译期只需注解 API；宿主提供 Jakarta Validation 实现。 -->
         <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>
-            <version>2.0.2</version>
             <scope>provided</scope>
         </dependency>
-        <!-- controller @PreAuthorize 与 AccessDeniedException 仅需 security-core 两个类；宿主安全栈必带，dependency:list 实证 5.7.11 -->
+        <!-- controller @PreAuthorize 与 AccessDeniedException 使用宿主安全栈。 -->
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-core</artifactId>
-            <version>5.7.11</version>
             <scope>provided</scope>
         </dependency>
         <!-- RocketMQ 只读探针 DefaultMQAdminExt/AclClientRPCHook；对齐宿主 provided，dependency:list 实证 4.9.8（tools 传递 client/acl/common/remoting 4.9.8） -->
@@ -175,11 +182,10 @@
             <version>4.9.8</version>
             <scope>provided</scope>
         </dependency>
-        <!-- LettuceRedisReadOnlyProbe 直连 Redis；宿主 data-redis 传递 lettuce，dependency:list 实证 6.1.10.RELEASE -->
+        <!-- LettuceRedisReadOnlyProbe 直连 Redis；宿主 data-redis 传递 Lettuce。 -->
         <dependency>
             <groupId>io.lettuce</groupId>
             <artifactId>lettuce-core</artifactId>
-            <version>6.1.10.RELEASE</version>
             <scope>provided</scope>
         </dependency>
         <!-- RedisInfrastructureCache 自动配置的编译锚点；宿主技术栈，版本交回宿主 BOM -->
@@ -280,6 +286,104 @@
             <scope>provided</scope>
         </dependency>
 
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+            <version>2.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-bulkhead</artifactId>
+            <version>2.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-timelimiter</artifactId>
+            <version>2.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-retry</artifactId>
+            <version>2.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j_jdk17-core</artifactId>
+            <version>8.11.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j_jdk17-lettuce</artifactId>
+            <version>8.11.0</version>
+        </dependency>
+        <dependency>
+            <groupId>net.javacrumbs.shedlock</groupId>
+            <artifactId>shedlock-spring</artifactId>
+            <version>6.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>net.javacrumbs.shedlock</groupId>
+            <artifactId>shedlock-provider-jdbc-template</artifactId>
+            <version>6.3.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.java-diff-utils</groupId>
+            <artifactId>java-diff-utils</artifactId>
+            <version>4.15</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.re2j</groupId>
+            <artifactId>re2j</artifactId>
+            <version>1.7</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+            <version>33.4.0-jre</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.seancfoley</groupId>
+            <artifactId>ipaddress</artifactId>
+            <version>5.5.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-csv</artifactId>
+            <version>1.12.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>1.5.6</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.victools</groupId>
+            <artifactId>jsonschema-generator</artifactId>
+            <version>4.37.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.victools</groupId>
+            <artifactId>jsonschema-module-jackson</artifactId>
+            <version>4.37.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.victools</groupId>
+            <artifactId>jsonschema-module-jakarta-validation</artifactId>
+            <version>4.37.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp-spring-webmvc</artifactId>
+        </dependency>
+
         <!-- 配置项元数据（IDE 提示），编译期生成、不参与运行 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -302,12 +406,10 @@
         <!-- 域套件容器（*Tests.java）用 @Suite + @SelectClasses 显式选中嵌套成员类：
              surefire 默认类路径扫描会跳过一切带 $ 的嵌套类（实测 includes 也拉不回来），
              显式选择是唯一可靠通路；jupiter 与 vintage 对显式选中的类都执行。
-             junit-platform-suite 不在 Boot BOM 管理清单里，与 vintage 引擎同代（1.8.x），
-             钉 1.8.2 对齐 junit-bom 5.8.2（Boot 2.7.18 仲裁的 jupiter 代际）。 -->
+             JUnit Platform 版本由 Boot BOM 仲裁。 -->
         <dependency>
             <groupId>org.junit.platform</groupId>
             <artifactId>junit-platform-suite</artifactId>
-            <version>1.8.2</version>
             <scope>test</scope>
         </dependency>
         <!-- 存量测试里有 17 个类是 JUnit 4（`import org.junit.Test`）。Boot 2.3 的
@@ -339,19 +441,23 @@
         <dependency>
             <groupId>org.glassfish</groupId>
             <artifactId>jakarta.el</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <!-- MCP v2 outputSchema 真实 Draft 2020-12 校验门禁（离线仓已就绪，仅 test scope） -->
-        <dependency>
-            <groupId>com.networknt</groupId>
-            <artifactId>json-schema-validator</artifactId>
-            <version>1.5.1</version>
+            <version>4.0.2</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>21</release>
+                    <parameters>true</parameters>
+                    <encoding>UTF-8</encoding>
+                    <proc>full</proc>
+                </configuration>
+            </plugin>
             <!-- 测试并行：fork 进程级隔离，按机器核数拉开（默认值见 properties 的 surefire.forkCount）。
                  reuseForks=true 让每个 fork 复用 JVM，省掉反复启动的 2-4s。
                  2026-11-16 套件化后实测（28 核 / 3460 测试）：forkCount 4 与 8 均约 84s——

@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.stereotype.Controller;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,14 +40,14 @@ import java.util.Map;
  *       ≠ 能撤销（{@code infra:mcp:key:revoke}）。</li>
  * </ol>
  *
- * <h3>为什么不是构造型（@RestController）</h3>
- * 同 {@code McpAdminController}/{@code McpController}：{@code @ComponentScan("io.github.dengmeiluan.infra")}
- * 会**无条件**收录构造型 bean，绕过 {@code infrastructure.mcp.enabled} 闸门，于是关闭态宿主里
- * 这个 bean 会被创建却拿不到 {@code McpKeyService} → 启动失败。故用类级 {@code @RequestMapping} +
- * {@code @ResponseBody}，仅由自动配置的 {@code @Bean} 在开关打开时注册。
+ * <h3>门控与 MVC stereotype</h3>
+ * Spring Framework 6.2 需要 {@code @Controller} stereotype 才会发现类级映射。该类从
+ * starter 组件扫描中排除，仅由 {@code infrastructure.mcp.enabled} 门控的自动配置 bean
+ * 注册，关闭态不会创建它或其 {@code McpKeyService} 依赖。
  */
 @RequestMapping("/api/infrastructure/mcp/keys")
 @ResponseBody
+@Controller("infrastructureMcpKeyAdminController")
 public class McpKeyAdminController {
 
     private final McpKeyService service;

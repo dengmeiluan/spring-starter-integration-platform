@@ -3,8 +3,8 @@ package io.github.dengmeiluan.infra.dto;
 import io.github.dengmeiluan.infra.core.InfrastructureTemplateKey;
 import lombok.Data;
 
-import javax.validation.constraints.NotBlank;
-import javax.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 
 /** 导出模板内容预览请求（复制/导出前「先看后拿」）。 */
 @Data

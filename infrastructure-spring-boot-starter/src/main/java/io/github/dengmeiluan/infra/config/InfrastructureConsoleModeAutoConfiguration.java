@@ -6,8 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 
 /**
  * 独立模式（infrastructure.mode=console）内置鉴权装配。
@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Configuration;
  * 支撑独立/本机运行（demo-host / 独立 server）。宿主自有实现仍经
  * {@code @ConditionalOnMissingBean} 优先。
  */
-@Configuration
+@AutoConfiguration
 @ConditionalOnProperty(prefix = "infrastructure", name = "mode", havingValue = "console")
 public class InfrastructureConsoleModeAutoConfiguration {
 
