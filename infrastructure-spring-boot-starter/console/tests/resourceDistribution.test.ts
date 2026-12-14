@@ -19,6 +19,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { register } from 'node:module';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 // resourceDistributionView.ts 运行时引 connectionPagePresentation（vite 风格无扩展名
 // 模块）——测试进程内补解析（resourceLocatorColumnFunnel.test.ts 同款判例）。
@@ -46,7 +47,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => stripComments(
   fs.readFileSync(path.resolve(here, rel), 'utf8'),
 );
-const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const locatorPage = resourceLocatorImplementationSource();
 const drawersTsx = read('../src/features/resource-locator/ResourceDistributionDrawers.tsx');
 const apiSource = read('../src/api/infrastructure.ts');
 const sourcesPage = read('../src/pages/SourcesPage.tsx');

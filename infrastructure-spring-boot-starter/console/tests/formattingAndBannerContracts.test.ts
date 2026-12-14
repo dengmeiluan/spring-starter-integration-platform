@@ -278,7 +278,7 @@ test('autoRefreshController：ms=0 时 setOn(true) 不启动；guard 全程 fals
 
 test('导出组装：CSV 转义/JSON 对象化/MD 表格', () => {
   const head = ['id', 'name'];
-  assert.equal(toCsv(head, [['a', 'x"y']]), '"id","name"\n"a","x""y"');
+  assert.equal(toCsv(head, [['a', 'x"y']]), '"id","name"\r\n"a","x""y"');
   assert.deepEqual(JSON.parse(toJson(head, [['a', 'x"y']])), [{ id: 'a', name: 'x"y' }]);
   assert.ok(toMarkdown(head, [['a', 'b']]).includes('| a | b |'));
 });

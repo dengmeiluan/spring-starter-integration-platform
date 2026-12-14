@@ -32,7 +32,7 @@ const view = stripComments(readFileSync(
 ));
 
 test('platform link api wraps the six backend endpoints with suppressed global errors', () => {
-  assert.match(api, /export function listPlatformLinks\(\)/);
+  assert.match(api, /export function listPlatformLinks\(signal\?: AbortSignal\)/);
   assert.match(api, /export function createPlatformLink\(/);
   assert.match(api, /export function updatePlatformLink\(/);
   assert.match(api, /export function deletePlatformLink\(/);

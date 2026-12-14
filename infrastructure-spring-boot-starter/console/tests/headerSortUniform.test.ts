@@ -25,7 +25,7 @@ test('排序指示器单源：所有可排序列经 ConsoleTable sortKind 统一
     'features/connections/connectionColumnRenderers.tsx',
     'features/resource-locator/resourceColumns.tsx',
     'pages/PipelinePage.tsx',
-    'pages/ResourceLocatorPage.tsx',
+    'features/resource-locator/resourceColumns.tsx',
     'pages/McpAccessPage.tsx',
     'pages/ConfigCenterPage.tsx',
   ];
@@ -53,7 +53,7 @@ test('三态循环单源：方向序列只在 ConsoleTable / tableKit 生成，�
     'features/connections/connectionColumnRenderers.tsx',
     'features/resource-locator/resourceColumns.tsx',
     'pages/PipelinePage.tsx',
-    'pages/ResourceLocatorPage.tsx',
+    'features/resource-locator/resourceColumns.tsx',
     'pages/McpAccessPage.tsx',
     'pages/ConfigCenterPage.tsx',
   ]) {

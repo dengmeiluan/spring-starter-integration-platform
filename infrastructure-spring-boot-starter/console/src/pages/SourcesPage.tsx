@@ -8,7 +8,6 @@ import {
   KEYWORD_MODE_HINT,
   KNOWN_KEYWORD_FIELDS,
   SEARCHABLE_KEYWORD_FIELDS,
-  getLocatorSources,
   setSourceMatchEnabled,
 } from '../api/infrastructure';
 import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructure';
@@ -22,6 +21,7 @@ import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import { SearchInput } from '../components/SearchInput';
 import { ApiError } from '../api/request';
 import { useAuthStore } from '../store/auth';
+import { useSourcesCatalog } from '../features/sources/sourcesQueries';
 import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -447,8 +447,6 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   // 没有 token = 根本没建立会话（直接开页面/门户未注入）：不能转骨架，也不能说无权限
   const token = useAuthStore((state) => state.token);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /*
@@ -574,33 +572,27 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
   // 展开态刻意不持久化：这是浏览便利，不是用户偏好（克制）。
   const RULE_COLLAPSE_THRESHOLD = 5;
 
+  const sourcesQuery = useSourcesCatalog(active && canView);
+  const loading = sourcesQuery.isPending;
+  const sourceQueryStatus = sourcesQuery.error instanceof ApiError ? sourcesQuery.error.httpStatus : undefined;
+  const loadFailed = sourcesQuery.isError && sourceQueryStatus !== 404 && sourceQueryStatus !== 405;
+  const { refetch: refetchSources } = sourcesQuery;
   const load = useCallback(async () => {
-    setLoading(true);
-    setLoadFailed(false);
-    try {
-      const list = await getLocatorSources();
-      setSources(list);
-      setSelectedId((current) => (
-        current && list.some((item) => item.sourceId === current)
-          ? current
-          : (list[0]?.sourceId ?? null)
-      ));
-    } catch (error) {
-      // 404/405 = 该后端没有多源端点（单源部署），属于约定的降级路径，不算加载失败
-      const apiError = error instanceof ApiError ? error : null;
-      const status = apiError?.httpStatus;
-      const missingEndpoint = status === 404 || status === 405;
-      setSources([]);
-      setLoadFailed(!missingEndpoint);
-      setSelectedId(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    const result = await refetchSources();
+    const list = result.data?.sources;
+    if (!list) return;
+    setSources(list);
+    setSelectedId((current) => current && list.some((item) => item.sourceId === current)
+      ? current : list[0]?.sourceId ?? null);
+  }, [refetchSources]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const list = sourcesQuery.data?.sources;
+    if (!list) return;
+    setSources(list);
+    setSelectedId((current) => current && list.some((item) => item.sourceId === current)
+      ? current : list[0]?.sourceId ?? null);
+  }, [sourcesQuery.data]);
 
   const sseRefreshTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -930,6 +922,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
             <ScanTimeline
               sources={allOrdered}
               canRefresh={canRefresh}
+              active={active}
               onSourcesChanged={() => { void load(); }}
             />
           ) : null}

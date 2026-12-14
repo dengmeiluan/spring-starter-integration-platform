@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { fetchEventSource } from '@microsoft/fetch-event-source';
 import { resolveContextPath } from '../api/request';
 import { useAuthStore } from '../store/auth';
 import {
   EMPTY_TELEMETRY_SUMMARY,
-  createSseParser,
   extractActiveJob,
   extractTelemetrySummary,
   nextReconnectDelayMs,
@@ -55,6 +55,33 @@ type EventListener = (event: InfraStreamEvent) => void;
 
 const NON_RETRYABLE_STATUSES = new Set([401, 403, 404, 405, 501]);
 
+export function infraStreamHeaders(token: string, lastEventId?: string): Record<string, string> {
+  return {
+    Accept: 'text/event-stream',
+    Authorization: `Bearer ${token}`,
+    ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}),
+  };
+}
+
+export function markInfraStreamSessionExpired(): void {
+  useAuthStore.getState().markSessionExpired();
+}
+
+export function infraStreamRetryDelay(attempt: number, random = Math.random): number {
+  const base = nextReconnectDelayMs(attempt);
+  return Math.round(base * (0.8 + random() * 0.4));
+}
+
+class FatalSseError extends Error {}
+
+export function validateInfraStreamResponse(response: Pick<Response, 'ok' | 'status' | 'headers'>): void {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (response.status === 401) markInfraStreamSessionExpired();
+  if (NON_RETRYABLE_STATUSES.has(response.status)) throw new FatalSseError(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!contentType.includes('text/event-stream')) throw new FatalSseError('Invalid event stream content type');
+}
+
 function resolveStreamEndpoint(): string {
   return `${resolveContextPath()}/api/infrastructure/events/stream`;
 }
@@ -78,8 +105,10 @@ class InfraStatusStreamManager {
   private reconnectAttempt = 0;
   private running = false;
   private currentToken: string | null = null;
+  private lastEventId: string | undefined;
   private unsubAuth: (() => void) | null = null;
   private visibilityBound = false;
+  private networkBound = false;
 
   getSnapshot(): InfraStatusStreamSnapshot {
     return this.snapshot;
@@ -160,6 +189,19 @@ class InfraStatusStreamManager {
     this.connectIfEligible();
   };
 
+  private handleOnline = () => {
+    if (this.snapshot.status === 'offline' && this.subscriberCount > 0) {
+      this.reconnectAttempt = 0;
+      this.connectIfEligible();
+    }
+  };
+
+  private handleOffline = () => {
+    this.clearReconnectTimer();
+    this.abortActive();
+    if (this.subscriberCount > 0) this.emitState({ status: 'offline' });
+  };
+
   private startWatching() {
     if (typeof window === 'undefined') {
       return;
@@ -172,6 +214,7 @@ class InfraStatusStreamManager {
           return;
         }
         this.currentToken = nextToken;
+        this.lastEventId = undefined;
         this.clearReconnectTimer();
         this.abortActive();
         this.reconnectAttempt = 0;
@@ -193,6 +236,11 @@ class InfraStatusStreamManager {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
       this.visibilityBound = true;
     }
+    if (!this.networkBound) {
+      window.addEventListener('online', this.handleOnline);
+      window.addEventListener('offline', this.handleOffline);
+      this.networkBound = true;
+    }
     this.connectIfEligible();
   }
 
@@ -206,6 +254,11 @@ class InfraStatusStreamManager {
     if (this.visibilityBound && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
       this.visibilityBound = false;
+    }
+    if (this.networkBound && typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleOnline);
+      window.removeEventListener('offline', this.handleOffline);
+      this.networkBound = false;
     }
     this.reconnectAttempt = 0;
     this.emitState({ status: 'idle', activeJob: null, telemetry: EMPTY_TELEMETRY_SUMMARY, liveEventCount: 0 });
@@ -237,7 +290,7 @@ class InfraStatusStreamManager {
       return;
     }
     this.clearReconnectTimer();
-    const delay = nextReconnectDelayMs(this.reconnectAttempt);
+    const delay = infraStreamRetryDelay(this.reconnectAttempt);
     this.reconnectAttempt += 1;
     this.emitState({ status: 'reconnecting' });
     this.reconnectTimer = window.setTimeout(() => {
@@ -277,88 +330,45 @@ class InfraStatusStreamManager {
     });
 
     try {
-      const headers: Record<string, string> = {
-        Accept: 'text/event-stream',
-        Authorization: `Bearer ${token}`,
-      };
-      const response = await fetch(resolveStreamEndpoint(), {
+      await fetchEventSource(resolveStreamEndpoint(), {
         method: 'GET',
-        headers,
+        headers: infraStreamHeaders(token, this.lastEventId),
         credentials: 'same-origin',
         cache: 'no-store',
         signal: controller.signal,
+        openWhenHidden: false,
+        async onopen(response) {
+          validateInfraStreamResponse(response);
+        },
+        onmessage: (message) => {
+          if (message.id) this.lastEventId = message.id;
+          this.reconnectAttempt = 0;
+          if (this.snapshot.status !== 'connected') this.emitState({ status: 'connected' });
+          this.emitEvent(parseInfraStreamFrame({ event: message.event, data: message.data, id: message.id }));
+        },
+        onclose: () => { throw new Error('Event stream closed'); },
+        onerror: (error) => {
+          if (controller.signal.aborted || error instanceof FatalSseError) throw error;
+          this.emitState({ status: 'reconnecting' });
+          const delay = infraStreamRetryDelay(this.reconnectAttempt);
+          this.reconnectAttempt += 1;
+          return delay;
+        },
       });
-
-      if (controller.signal.aborted) {
-        return;
-      }
-
-      if (!response.ok) {
-        this.running = false;
-        if (NON_RETRYABLE_STATUSES.has(response.status)) {
-          this.emitState({ status: 'offline', activeJob: null });
-          return;
-        }
-        this.scheduleReconnect();
-        return;
-      }
-
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.includes('text/event-stream')) {
-        this.running = false;
-        this.emitState({ status: 'offline', activeJob: null });
-        return;
-      }
-
-      this.reconnectAttempt = 0;
-      this.emitState({ status: 'connected' });
-
-      const parser = createSseParser((frame) => {
-        const event = parseInfraStreamFrame(frame);
-        this.emitEvent(event);
-      });
-
-      if (response.body && typeof response.body.getReader === 'function') {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        while (true) {
-          const { value, done } = await reader.read();
-          if (controller.signal.aborted) {
-            return;
-          }
-          if (done) {
-            break;
-          }
-          if (value) {
-            parser.push(decoder.decode(value, { stream: true }));
-          }
-        }
-        const tail = decoder.decode();
-        if (tail) {
-          parser.push(tail);
-        }
-        parser.flush();
-      } else {
-        const text = await response.text();
-        if (controller.signal.aborted) {
-          return;
-        }
-        parser.push(text);
-        parser.flush();
-      }
-
-      this.running = false;
-      if (this.snapshot.demoMode) {
+      if (!controller.signal.aborted && this.snapshot.demoMode) {
         this.emitState({ status: 'idle', activeJob: null });
-        return;
       }
-      this.scheduleReconnect();
-    } catch {
-      this.running = false;
-      if (controller.signal.aborted) {
-        return;
+    } catch (error) {
+      if (!controller.signal.aborted && error instanceof FatalSseError) {
+        this.emitState({ status: 'offline', activeJob: null });
+      } else if (!controller.signal.aborted) {
+        this.scheduleReconnect();
       }
-      this.scheduleReconnect();
+    } finally {
+      if (this.abortController === controller) {
+        this.running = false;
+        this.abortController = null;
+      }
     }
   }
 }

@@ -572,6 +572,7 @@ export function ConsoleTable<Row extends object>({
     const extra = rowProps ? rowProps(row, fullIndex) : {};
     return {
       ...extra,
+      ...(windowState.active ? { 'data-index': windowState.base + (index ?? 0) } : {}),
       'data-find-row': String(fullIndex),
       ...(activeRowKey !== null && keyOfRow(row, fullIndex) === activeRowKey ? { 'aria-current': 'true' as const } : {}),
       ...(rowFocusable ? { tabIndex: 0 } : {}),
@@ -614,7 +615,7 @@ export function ConsoleTable<Row extends object>({
         if (navigate(row, fullIndex, action)) event.preventDefault();
       },
     } as HTMLAttributes<HTMLElement>;
-  }, [activeRowKey, keyOfRow, navigate, onRowActivate, onRowContextMenu, onRowCopy, onRowEscape, pageOffset, rowFocusable, rowProps, windowState.base]);
+  }, [activeRowKey, keyOfRow, navigate, onRowActivate, onRowContextMenu, onRowCopy, onRowEscape, pageOffset, rowFocusable, rowProps, windowState.active, windowState.base]);
 
   /* ════ 列装配 ════ */
   const resizableOf = useCallback((column: ConsoleTableColumn<Row>) => column.resizable !== false && column.width !== 'auto', []);

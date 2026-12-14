@@ -100,7 +100,10 @@ test('applyListSort：lastModified 按时间排序，数据面没给的行恒排
 /* ── 相对时间（最近变更列的展示格式） ────────────────────────────────────── */
 
 test('formatRelativeTime：档位与诚实回落', () => {
-  const now = Date.now();
+  const originalNow = Date.now;
+  const now = new Date(2026, 5, 15, 12).getTime();
+  Date.now = () => now;
+  try {
   assert.equal(formatRelativeTime(now - 5_000), '刚刚');
   assert.equal(formatRelativeTime(now - 3 * 60_000), '3 分钟前');
   assert.equal(formatRelativeTime(now - 2 * 3_600_000), '2 小时前');
@@ -109,6 +112,9 @@ test('formatRelativeTime：档位与诚实回落', () => {
   assert.match(formatRelativeTime(now - 45 * 86_400_000), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   // 未来时间（时钟漂移）不编造负相对值，回落绝对格式
   assert.match(formatRelativeTime(now + 60_000), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  } finally {
+    Date.now = originalNow;
+  }
 });
 
 /* ── 红线入口接线（读源码文本，configCenterRowActions 同款裁决） ─────────── */

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Button,
   Result,
@@ -25,7 +26,6 @@ import {
   deletePlatformLink,
   exportPlatformLinks,
   importPlatformLinks,
-  listPlatformLinks,
   revealPlatformLinkSecret,
 } from '../api/infrastructure';
 import { downloadText } from '../features/table-align/tableExport';
@@ -41,6 +41,9 @@ import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { exportDateStamp } from '../utils/datetime';
 import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import { connectionEnvironmentLabel } from '../features/connections/connectionCapabilities';
+import { parsePlatformLinksImport } from '../features/platform-links/platformLinksImport';
+import { queryClient } from '../api/queryClient';
+import { platformLinksQueryOptions } from '../features/platform-links/platformLinksQueries';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
 import {
   filterPlatformLinks,
@@ -78,6 +81,7 @@ export default function PlatformLinksPage() {
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   const token = useAuthStore((state) => state.token);
 
+  const linksQuery = useQuery({ ...platformLinksQueryOptions(), enabled: Boolean(token) });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [links, setLinks] = useState<InfrastructurePlatformLinkVO[]>([]);
@@ -105,7 +109,9 @@ export default function PlatformLinksPage() {
     setLoading(true);
     setLoadError('');
     try {
-      const data = await listPlatformLinks();
+      const queryOptions = platformLinksQueryOptions();
+      await queryClient.invalidateQueries({ queryKey: queryOptions.queryKey, exact: true });
+      const data = await queryClient.fetchQuery({ ...queryOptions, staleTime: 0 });
       setLinks(Array.isArray(data) ? data : []);
     } catch (error) {
       const apiError = error instanceof ApiError ? error : null;
@@ -117,8 +123,13 @@ export default function PlatformLinksPage() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (linksQuery.data) setLinks(linksQuery.data);
+    setLoading(linksQuery.isFetching);
+    if (linksQuery.isError) {
+      const apiError = linksQuery.error instanceof ApiError ? linksQuery.error : null;
+      setLoadError(platformLinkErrorText(apiError?.domainCode ?? '', apiError?.message));
+    }
+  }, [linksQuery.data, linksQuery.error, linksQuery.isError, linksQuery.isFetching]);
 
   // KeepAlive 二次进入重读 ?q= / ?env= 深链
   const refreshConsumed = usePageUrlParamSync({
@@ -464,19 +475,18 @@ export default function PlatformLinksPage() {
     try {
       const raw = await file.text();
       const parsed = JSON.parse(raw) as unknown;
-      const body = Array.isArray(parsed)
-        ? { items: parsed }
-        : (parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { items: [] });
+      const body = parsePlatformLinksImport(parsed);
       await importPlatformLinks(body);
       notify('平台链接 JSON 导入成功，已刷新列表', { tone: 'success' });
-      const fresh = await listPlatformLinks();
-      setLinks(Array.isArray(fresh) ? fresh : []);
+      await load();
     } catch (error) {
-      notify(error instanceof SyntaxError ? '导入文件不是合法的 JSON 格式' : errorTextOf(error), { tone: 'warning' });
+      notify(error instanceof SyntaxError
+        ? '导入文件不是合法的 JSON 格式'
+        : error instanceof Error ? error.message : errorTextOf(error), { tone: 'warning' });
     } finally {
       setTransferBusy(false);
     }
-  }, []);
+  }, [load]);
 
   if (!token) {
     return (

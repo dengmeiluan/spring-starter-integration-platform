@@ -20,6 +20,7 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 import { execFileSync } from 'node:child_process';
 import { installHashPreservingHistory, preserveHash } from '../src/shell/reactRouterShim.ts';
 import { stripComments } from './helpers/sourceText.ts';
@@ -686,10 +687,7 @@ const connectionsPage = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
   'utf8',
 ));
-const resourcePage = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+  const resourcePage = stripComments(resourceLocatorImplementationRawSource());
 const locatorView = stripComments(readFileSync(
   new URL('../src/features/resource-locator/resourceLocatorView.ts', import.meta.url),
   'utf8',
@@ -971,10 +969,7 @@ test('源码里必须留下「哪些读数不该做成可点」的说明', () =>
 {
 /** Plan2-D2：资源中心对齐的页面契约——结构预览开关、空态双段叙事、Modal=0、行同构基础。 */
 
-const page = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+const page = stripComments(resourceLocatorImplementationRawSource());
 // 深拆：资源表列装配下沉为纯工厂，名称 cell 类族等列内结构断言改读该模块源。
 const cols = stripComments(readFileSync(
   new URL('../src/features/resource-locator/resourceColumns.tsx', import.meta.url),

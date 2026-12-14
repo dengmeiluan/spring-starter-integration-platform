@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 import { clampPanelColWidth, panelWidthKey, parsePanelColWidths, PANEL_COL_WIDTHS_STORAGE_KEY, compareCellValues, isEmptyCellValue } from '../src/features/resource-locator/panelTableView.ts';
 import { SPARKLINE_LAG_KEYWORD, SPARKLINE_MAX_RESOURCES, SPARKLINE_MAX_SAMPLES, formatCountText, parsePanelNumber, recordLagSamples, sampleLagEntries, sparklinePoints, sparklineTitle } from '../src/features/resource-locator/panelSparkline.ts';
 
@@ -148,10 +149,7 @@ test('resize handle css sits on panel th without breaking sticky head', () => {
 });
 
 test('round 48: definition/index tables reuse the same resize paradigm', () => {
-  const locatorPage = readFileSync(
-    new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-    'utf8',
-  );
+  const locatorPage = resourceLocatorImplementationRawSource();
   const normalizedPage = normalized(locatorPage);
   // 2026-12-07 收编 ConsoleTable 单源：抽屉子表共用 infra.locator.defColWidths.v1，
   // 逐列声明 widthKey: 'def|*' / 'idx|*' 保持独立命名空间。
@@ -176,10 +174,7 @@ const rendererSource = readFileSync(
   new URL('../src/components/ResourceDetailPanels.tsx', import.meta.url),
   'utf8',
 );
-const pageSource = readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-);
+const pageSource = resourceLocatorImplementationRawSource();
 const cssSource = readFileSync(
   new URL('../src/styles/detail-drawer.css', import.meta.url),
   'utf8',
@@ -233,10 +228,7 @@ const rendererSource = readFileSync(
   new URL('../src/components/ResourceDetailPanels.tsx', import.meta.url),
   'utf8',
 );
-const pageSource = readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-);
+const pageSource = resourceLocatorImplementationRawSource();
 const cssSource = readFileSync(
   new URL('../src/styles/detail-drawer.css', import.meta.url),
   'utf8',
@@ -326,7 +318,7 @@ test('navigable affordance exists in panel css', () => {
 {
 // 第四十二轮（2026-09-07 可视化轴第二批）：面板堆积趋势 sparkline 契约。
 // 采样=KV_TABLE 中 label 含「堆积」的条目（与 41 轮列条形同关键词，关键词集合
-// 在此锁定）；渲染=值旁内联 SVG 折线（历史 >=2 点才画，纯展示层不碰复制/跳转）。
+// 在此锁定）；渲染=值旁懒加载 ECharts 折线（历史 >=2 点才画，纯展示层不碰复制/跳转）。
 
 const rendererSource = readFileSync(
   new URL('../src/components/ResourceDetailPanels.tsx', import.meta.url),
@@ -428,23 +420,18 @@ test('renderer wires sampling on load success and renders inline trend', () => {
   const order = src.indexOf('recordLagSamples(historyRef.current, key, result);')
     < src.indexOf('setPanels(result);');
   assert.ok(order);
-  // 渲染条件：历史 >=2 点触发（TrendSparkline 内部再经 shouldRenderSparkline 抑制全 0 水平线）
+  // 渲染条件：历史 >=2 点触发；具体图表复用共享 SparklineChart。
   assert.ok(src.includes('series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null'));
   // 纯展示层：sparkline 不挂复制（复制经智能白名单 isCopyWorthyEntry + CopyButton 挂载，互不干扰）
   assert.ok(src.includes('<KeyValueList'));
   assert.ok(src.includes('isCopyWorthyEntry(entry.label, entry.displayValue)'));
   assert.ok(src.includes('onCopy={() => onCopy(entry.displayValue, entry.label)}'));
-  // 折线+面积+末端点三件套与 hover 态
-  assert.ok(src.includes('className="infra-panel-sparkline-line"'));
-  assert.ok(src.includes('className="infra-panel-sparkline-area"'));
-  assert.ok(src.includes('className="infra-panel-sparkline-dot"'));
+  assert.ok(src.includes('<SparklineChart values={values} label={title} width={96} height={36} />'));
+  assert.ok(src.includes('sparklineTitle(values)'));
 });
 
 test('sparkline css layers use brand color without stealing click', () => {
-  assert.ok(cssSource.includes('.infra-panel-sparkline-line {'));
-  assert.ok(cssSource.includes('stroke: var(--qh-primary);'));
-  assert.ok(cssSource.includes('.infra-panel-sparkline-area {'));
-  assert.ok(cssSource.includes('.infra-panel-sparkline:hover .infra-panel-sparkline-area'));
+  assert.ok(cssSource.includes('.infra-panel-sparkline {'));
   // KV 值行内联布局（趋势与值同行，空间不挤占 Descriptions 两列）
   assert.ok(cssSource.includes('.infra-panel-kv-value-row {'));
 });
@@ -524,10 +511,7 @@ test('drawer default width is 1080 (bigger canvas, memory still wins)', () => {
   );
   assert.ok(consoleDrawer.includes('const DEFAULT_FALLBACK_WIDTH = `min(${DRAWER_DEFAULT_WIDTH}px, 100vw)`;'));
   assert.ok(consoleDrawer.includes('const resolvedWidth = drawerWidth ?? numericSize(defaultWidth);'));
-  const locatorDrawer = readFileSync(
-    new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-    'utf8',
-  );
+  const locatorDrawer = resourceLocatorImplementationRawSource();
   const connectionDrawer = readFileSync(
     new URL('../src/features/connections/DetailDrawer.tsx', import.meta.url),
     'utf8',

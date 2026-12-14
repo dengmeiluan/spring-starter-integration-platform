@@ -662,23 +662,6 @@
   flex: none;
   line-height: 0;
 }
-.infra-panel-sparkline-line {
-  fill: none;
-  stroke: var(--qh-primary);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.infra-panel-sparkline-area {
-  fill: var(--qh-primary);
-  opacity: 0.12;
-}
-.infra-panel-sparkline-dot {
-  fill: var(--qh-primary);
-}
-.infra-panel-sparkline:hover .infra-panel-sparkline-area {
-  opacity: 0.2;
-}
 
 /* 第四十四轮（2026-09-07 可视化轴第三批）：存储分布占比条——数据/索引双色
    堆叠（数据=品牌青、索引=琥珀可关注语义），底槽用斑马色收容量；图例色点

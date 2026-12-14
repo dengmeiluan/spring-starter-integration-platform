@@ -59,5 +59,5 @@ test('saveBlob 契约：撤销延后 30s；downloadText/downloadXlsx 都委托�
   assert.match(src, /URL\.revokeObjectURL\(url\), 30_000\)/, '撤销必须延后 30s（0/立即撤销在慢内核下会取消下载）');
   // 两个既有入口都只调 saveBlob，不再各自手搓 anchor
   assert.match(src, /export function downloadText[\s\S]{0,200}?saveBlob\(filename, new Blob/, 'downloadText 未委托 saveBlob');
-  assert.match(src, /export function downloadXlsx[\s\S]{0,120}?saveBlob\(filename, new Blob/, 'downloadXlsx 未委托 saveBlob');
+  assert.match(src, /export async function downloadXlsx[\s\S]{0,220}?const bytes = await buildXlsx\(sheets\);[\s\S]{0,180}?saveBlob\(filename, new Blob/, 'downloadXlsx 未懒加载 XLSX 写入器并委托 saveBlob');
 });

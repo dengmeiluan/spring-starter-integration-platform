@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 // 中文断言 + 读 src 源码 → 必须剥注释（sourceTextConvention 元守卫）：
 // 组件/页面注释里就写着类名与「手写副本」字样，不剥会假绿/误伤。
 import { stripComments } from './helpers/sourceText.ts';
@@ -20,7 +21,7 @@ const source = (rel: string) =>
 
 const component = source('components/EmptyState.tsx');
 const polish = source('styles/polish.css');
-const resourcePage = source('pages/ResourceLocatorPage.tsx');
+const resourcePage = resourceLocatorImplementationRawSource();
 
 test('三件套结构：柔光圆底类 + 主文案位 + hint 位 + 行动钮位，既有消费点形态不破', () => {
   // 组件侧：四个结构位类名齐备，且不再依赖 antd Empty（image 位已被自绘圆底接替）

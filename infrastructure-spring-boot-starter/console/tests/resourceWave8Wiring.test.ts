@@ -21,12 +21,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => stripComments(
   fs.readFileSync(path.resolve(here, rel), 'utf8'),
 );
-const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const locatorPage = resourceLocatorImplementationSource();
 const columnsTsx = read('../src/features/resource-locator/resourceColumns.tsx');
 const connectionsPage = read('../src/pages/ConnectionsPage.tsx');
 const apiSource = read('../src/api/infrastructure.ts');
@@ -102,7 +103,7 @@ test('任务8：类型色卡——字段表与结构对比表都走 typeTagProps
   // 2026-12-07：字段结构重复预览视图已退役，收编为单一 ConsoleTable（resources|columns）+ 变体对比表（resources|structure-diff），两处均走 typeTagProps 单源。
   assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(value\)\}>\{value\}<\/span>/, '对比视图 A/B 列类型本体');
   assert.match(locatorPage, /<span \{\.\.\.typeTagProps\(value\)\}>\{value \|\| '-'\}<\/span>/, '字段表类型本体');
-  assert.match(locatorPage, /import \{ typeTagProps \} from '\.\.\/features\/shared\/typeTone';/, '单源 import（不自建映射表）');
+  assert.match(locatorPage, /import \{ typeTagProps \} from '\.\.\/shared\/typeTone';/, '单源 import（不自建映射表）');
 });
 
 test('任务9：MCP 预填——buildMcpQueryUrl 统一构造器 + 当前资源名 keyword', () => {

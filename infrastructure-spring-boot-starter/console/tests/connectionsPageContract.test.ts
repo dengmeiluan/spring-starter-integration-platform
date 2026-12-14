@@ -1867,7 +1867,7 @@ test('二百四十六批：测量行按列宽签名重挂——表头 colgroup �
     'utf8',
   ));
   assert.match(consoleTableSource, /const widthSignature = useMemo\(/);
-  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(spacers, widthSignature\)/);
+  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(\{ top, bottom \}, widthSignature, virtualizer\.measureElement\)/);
   const tbodySource = stripComments(readFileSync(
     new URL('../src/features/windowedTableTbody.tsx', import.meta.url),
     'utf8',

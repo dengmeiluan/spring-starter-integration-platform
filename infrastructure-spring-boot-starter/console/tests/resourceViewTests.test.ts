@@ -2,6 +2,7 @@
 // 顶层 const/function 互不可见——与单文件时代语义一致）。合并由脚本生成，
 // 改动请改到成员块内并保持「原 X」标记可追溯。
 import assert from 'node:assert/strict';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 import test from 'node:test';
 import { pageFromParams, pageToParams } from '../src/hooks/useServerPagination.ts';
 import { DEFAULT_PAGE_SIZE, MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locatorReturnPath, parseLocatorQuery, serializeLocatorQuery } from '../src/features/resource-locator/resourceLocatorView.ts';
@@ -1059,10 +1060,7 @@ test('chips 侧脏输入（重复/未 trim）也被规范——往返以规范�
 
 // ── 原 resourceLocatorDrawer.test.ts ────────────────────────────
 {
-const resourceLocatorPage = stripComments(readFileSync(
-  new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-  'utf8',
-));
+const resourceLocatorPage = stripComments(resourceLocatorImplementationRawSource());
 
 test('renders the table comment above the field structure tabs', () => {
   assert.match(

@@ -22,43 +22,38 @@ const page = stripComments(
 const windowHook = stripComments(
   readFileSync(new URL('../src/components/table/useTableWindow.ts', import.meta.url), 'utf8'),
 );
-const syncHook = stripComments(
-  readFileSync(new URL('../src/hooks/useTableWindowSync.ts', import.meta.url), 'utf8'),
+const tbody = stripComments(
+  readFileSync(new URL('../src/features/windowedTableTbody.tsx', import.meta.url), 'utf8'),
 );
 const consoleTable = stripComments(
   readFileSync(new URL('../src/components/table/ConsoleTable.tsx', import.meta.url), 'utf8'),
 );
 
-test('窗口化初始渲染窗口必须非空（空窗会死锁成空表）', () => {
+test('虚拟窗口由 TanStack Virtual 初始化并保留过扫缓冲', () => {
   // 2026-12-07：窗口化收编进 ConsoleTable + useTableWindow 单源；资源表经 virtual prop 接入。
   assert.match(page, /<ConsoleTable<InfrastructureResourceGroupVO>[\s\S]{0,1600}?virtual=\{\{ estimatedRowHeight: 65 \}\}/,
     '资源表未启用 ConsoleTable 内置窗口化');
-  const match = windowHook.match(
-    /const INITIAL_WINDOW:\s*WindowedRenderView\s*=\s*\{\s*start:\s*0,\s*count:\s*(\d+)\s*\};/,
-  );
-  assert.ok(match, '找不到 useTableWindow 的 INITIAL_WINDOW 常量声明');
-  const count = Number(match[1]);
-  assert.ok(count > 0,
-    `首窗 count=${count}——为 0 时一旦同步 effect 未生效，表格会永久空白（页脚仍显示总数）`);
-  assert.ok(count >= 20, `首窗 count=${count} 偏小，首屏可能露白；建议 ≥20`);
-  assert.match(windowHook, /useState<WindowedRenderView>\(INITIAL_WINDOW\)/,
-    'renderWindow 初始态必须绑定非空 INITIAL_WINDOW');
+  assert.match(windowHook, /useVirtualizer\(\{/,
+    'useTableWindow 未通过 TanStack Virtual 创建虚拟窗口');
+  assert.match(windowHook, /overscan:\s*OVERSCAN_ROWS/,
+    '虚拟窗口缺少首屏外缓冲行');
+  assert.match(windowHook, /count:\s*active \? total : 0/,
+    '虚拟行数必须跟随表格启用状态与实际行数');
 });
 
-test('窗口同步 effect 仍在，且由数据总行数驱动收敛', () => {
-  // 没有这条 effect，窗口永远不会从首窗收敛到真实滚动位置
+test('动态行测量、占位高度与键盘锚点接入 TanStack Virtual', () => {
   assert.match(consoleTable, /useTableWindow<Row>\(\{\s*enabled: Boolean\(virtual\),\s*total: pageRows\.length,/,
     'ConsoleTable 未把数据行数接入 useTableWindow');
   assert.match(windowHook, /const SCROLLER_SELECTOR = '\.ant-table-body, \.ant-table-content';/,
     'useTableWindow 滚动容器选择器缺失（需覆盖 .ant-table-body 与 .ant-table-content）');
-  assert.match(windowHook, /useTableWindowSync\(\{[\s\S]{0,200}?scrollerSelector: SCROLLER_SELECTOR,\s*total: active \? total : 0,[\s\S]{0,120}?setRenderWindow,/,
-    'useTableWindow 未将 total 与 setRenderWindow 接入 useTableWindowSync');
-  assert.match(syncHook, /region\?\.querySelector<HTMLElement>\(scrollerSelector\)/,
-    'useTableWindowSync 未在容器内查找滚动体');
-  assert.match(syncHook, /setRenderWindow\(\(\) => next\);/,
-    'useTableWindowSync 缺 setRenderWindow 同步回调');
-  assert.match(syncHook, /\}, \[regionRef, scrollerSelector, total, rowHeight, setRenderWindow, anchorIndex\]\);/,
-    'useTableWindowSync 依赖数组必须含 total 与 rowHeight（数据到达时收敛）');
+  assert.match(windowHook, /measureElement:\s*\(element\) => element\.getBoundingClientRect\(\)\.height/,
+    '虚拟行需测量实际高度以处理展开诊断内容');
+  assert.match(windowHook, /defaultRangeExtractor/,
+    '键盘导航锚点需继续纳入虚拟窗口');
+  assert.match(windowHook, /virtualizer\.measureElement/,
+    'TanStack Virtual 的动态高度测量函数未接入 tbody');
+  assert.match(tbody, /measureElementRef\.current\?\.\(node\)/,
+    'tbody 行 ref 未将真实 DOM 行提交给虚拟测量器');
 });
 
 /*

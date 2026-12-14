@@ -15,6 +15,7 @@ import EmptyState from '../../components/EmptyState';
 import { PanelSkeleton } from '../../components/console/PanelSkeleton';
 import SemanticTag, { EnvTag, ScanStatusBadge } from '../../components/SemanticTag';
 import { StatusDot } from '../../components/StatusDot';
+import { ResourceMatrixHeatmap } from '../../components/charts/ResourceMatrixHeatmap';
 import { scanStatusPresentation } from './scanTimelineView';
 import { providerTypeLabel, resourceTypeLabel } from './resourceLocatorView';
 import { buildSourcesUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
@@ -204,6 +205,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
       ) : null}
       {!loading && view.rows.length ? (
         <div className="infra-detail-stack" aria-label="实例与资源类型热力矩阵">
+          <ResourceMatrixHeatmap rows={view.rows} types={view.types.map((type) => type.resourceType)} maxValue={maxCell} />
           <ConsoleTable<MatrixRow>
             tableId="resources|dist-matrix"
             density="compact"

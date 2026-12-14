@@ -16,6 +16,7 @@ import { parseSearchSyntax, SYNTAX_LABELS } from '../src/pages/searchSyntax.ts';
 import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searchBoxLogic.ts';
 import { stripComments } from './helpers/sourceText.ts';
 import { useAuthStore } from '../src/store/auth.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 // ── 原 commandPaletteView.test.ts ────────────────────────────
 {
@@ -306,7 +307,7 @@ test('all infrastructure page sources avoid drifted wording', () => {
 });
 
 test('worded actions reference the shared terms constants', () => {
-  const locator = readSource('ResourceLocatorPage.tsx');
+  const locator = resourceLocatorImplementationSource();
   assert.match(locator, /INFRA_TERMS\.refreshSources/);
   assert.match(locator, /INFRA_TERMS\.verifyReadonly/);
   const connections = readSource('ConnectionsPage.tsx') + readFeature('DetailDrawer.tsx');
@@ -326,7 +327,7 @@ const connectionsChrome = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
   'utf8',
 ));
-const locatorPage = stripComments(readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8'));
+const locatorPage = resourceLocatorImplementationSource();
 const capabilities = stripComments(readFileSync(new URL('../src/features/connections/connectionCapabilities.ts', import.meta.url), 'utf8'));
 const notice = stripComments(readFileSync(new URL('../src/components/SessionExpiredNotice.tsx', import.meta.url), 'utf8'));
 

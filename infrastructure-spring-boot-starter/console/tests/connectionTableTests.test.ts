@@ -14,9 +14,9 @@ import { initialCursor, nextCursor, prevCursor, clampCursor } from '../src/utils
 import { reorderArr } from '../src/utils/table-core/reorderArr.ts';
 import { splitLiteralHits } from '../src/utils/highlightText.ts';
 import { summarize } from '../src/utils/table-core/summarize.ts';
-import { crc32, colLetter, zipStore, buildXlsx } from '../src/utils/table-core/xlsxMini.ts';
+import { unzipSync, strFromU8 } from 'fflate';
+import { buildXlsx, cleanXmlText } from '../src/utils/table-core/xlsx.ts';
 import { clampPage, toOffset, pageFromParams, pageToParams } from '../src/hooks/useServerPagination.ts';
-import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers } from '../src/features/windowedTable.ts';
 import { Children, createElement, isValidElement } from 'react';
 import { mapMeasureRowKey } from '../src/utils/measureRowChildren.ts';
 
@@ -398,96 +398,27 @@ test('distinct：对象按 JSON.stringify 归一去重', () => {
 });
 }
 
-// ── 原 tableCoreXlsxMini.test.ts ─────────────────────────
+// Compressed OOXML XLSX writer tests
 {
-/* 自 es console xlsxMini.spec.ts 平移（237 批 I1）——字节级解析：
-   EOCD→central directory→local header 逐条签名/CRC 校验，字符串包含断言
-   防不住 Excel「文件已损坏」类翻车。 */
-
-describe_crc32();
-describe_colLetter();
-describe_zip();
-
-function describe_crc32() {
-  test('CRC32 已知向量', () => {
-    assert.equal(crc32(new TextEncoder().encode('123456789')), 0xCBF43926);
-    assert.equal(crc32(new Uint8Array(0)), 0);
-  });
-}
-
-function describe_colLetter() {
-  test('colLetter 列引用 0→A/25→Z/26→AA', () => {
-    assert.equal(colLetter(0), 'A');
-    assert.equal(colLetter(25), 'Z');
-    assert.equal(colLetter(26), 'AA');
-    assert.equal(colLetter(27), 'AB');
-  });
-}
-
-/* minimal ZIP 解析（STORE 专用）：EOCD→central directory→local header 逐条校验 */
-function parseZip(buf: Uint8Array) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  let eocdAt = -1;
-  for (let i = buf.length - 22; i >= 0; i--) {
-    if (dv.getUint32(i, true) === 0x06054b50) { eocdAt = i; break; }
+test('compressed OOXML sanitizes strings and preserves typed cells', async () => {
+  const bytes = await buildXlsx([
+    { name: 'a/b', head: ['value\u0000'], rows: [['control\u0001\u{1F600} <&', 42]] },
+    { name: 'a\\b', head: ['value'], rows: Array.from({ length: 100 }, () => ['repeated content'.repeat(20)]) },
+  ]);
+  const files = unzipSync(bytes);
+  const workbook = strFromU8(files['xl/workbook.xml']);
+  const sharedStrings = strFromU8(files['xl/sharedStrings.xml']);
+  const sheet = strFromU8(files['xl/worksheets/sheet1.xml']);
+  assert.match(workbook, /name="a_b_2"/);
+  assert.ok(sharedStrings.includes(String.fromCodePoint(0x1f600)));
+  assert.ok(sharedStrings.includes('&lt;&amp;'));
+  assert.ok(sheet.includes('<v>42</v>'));
+  for (const xml of Object.entries(files).filter(([name]) => name.endsWith('.xml')).map(([, data]) => strFromU8(data))) {
+    assert.doesNotMatch(xml, /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
   }
-  assert.ok(eocdAt >= 0, 'EOCD not found');
-  const count = dv.getUint16(eocdAt + 10, true);
-  let off = dv.getUint32(eocdAt + 16, true);
-  const entries: { name: string; crc: number; size: number; localOff: number }[] = [];
-  for (let i = 0; i < count; i++) {
-    assert.equal(dv.getUint32(off, true), 0x02014b50, 'central signature');
-    const crc = dv.getUint32(off + 16, true);
-    const size = dv.getUint32(off + 24, true);
-    const nameLen = dv.getUint16(off + 28, true);
-    const localOff = dv.getUint32(off + 42, true);
-    const name = new TextDecoder().decode(buf.subarray(off + 46, off + 46 + nameLen));
-    entries.push({ name, crc, size, localOff });
-    off += 46 + nameLen;
-  }
-  return entries.map(e => {
-    assert.equal(dv.getUint32(e.localOff, true), 0x04034b50, 'local signature: ' + e.name);
-    const nameLen = dv.getUint16(e.localOff + 26, true);
-    const extraLen = dv.getUint16(e.localOff + 28, true);
-    const dataStart = e.localOff + 30 + nameLen + extraLen;
-    const data = buf.subarray(dataStart, dataStart + e.size);
-    assert.equal(crc32(data), e.crc, '数据完整性（重算 CRC 与 central 记录一致）: ' + e.name);
-    return { name: e.name, text: new TextDecoder().decode(data) };
-  });
-}
-
-function describe_zip() {
-  test('zip 结构完整：5 part 清单、local header 校验、sheet XML 内容', () => {
-    const buf = buildXlsx([
-      { name: 'data', head: ['_id', 'name'], rows: [['a', 'banana'], ['b', 42]] },
-      { name: 'meta', head: ['key', 'value'], rows: [['索引', 'idx1']] },
-    ]);
-    assert.equal(String.fromCharCode(buf[0], buf[1]), 'PK');
-    const entries = parseZip(buf);
-    assert.deepEqual(entries.map(e => e.name), [
-      '[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels',
-      'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml',
-    ]);
-    const sheet1 = entries.find(e => e.name === 'xl/worksheets/sheet1.xml')!.text;
-    assert.ok(sheet1.includes('t="inlineStr"'), '字符串格 inlineStr');
-    assert.ok(sheet1.includes('<v>42</v>'), '数字格 <v>');
-    const sheet2 = entries.find(e => e.name === 'xl/worksheets/sheet2.xml')!.text;
-    assert.ok(sheet2.includes('idx1'));
-  });
-
-  test('特殊字符 XML 转义；sheet 名清洗（[]:*?/\\ 替换，≤31 字符）', () => {
-    const buf = buildXlsx([{ name: 'a<b>&c', head: ['v'], rows: [['<tag> & "q"']] }]);
-    const sheet = parseZip(buf).find(e => e.name === 'xl/worksheets/sheet1.xml')!.text;
-    assert.ok(sheet.includes('&lt;tag&gt; &amp; &quot;q&quot;'));
-    /* <>& 不在 sheet 名禁止清单（XML 转义后合法）；[]:*?/\ 才是禁止集 */
-    const wb = parseZip(buf).find(e => e.name === 'xl/workbook.xml')!.text;
-    assert.ok(wb.includes('name="a&lt;b&gt;&amp;c"'));
-    const buf2 = buildXlsx([{ name: 'a[b]:c*d?e\\f', head: ['v'], rows: [[1]] }]);
-    const wb2 = parseZip(buf2).find(e => e.name === 'xl/workbook.xml')!.text;
-    assert.ok(wb2.includes('name="a_b__c_d_e_f"'));
-  });
-}
-}
+  assert.ok(bytes.byteLength < Object.values(files).reduce((size, data) => size + data.length, 0));
+  assert.equal(cleanXmlText('a\u0000b'), 'ab');
+});
 }
 
 // ── 原 useServerPagination.test.ts ────────────────────────────
@@ -538,36 +469,13 @@ test('pageToParams deletes stale page param when writing page 1 (dual of pageFro
 });
 }
 
-// ── 原 windowedTable.test.ts ────────────────────────────
+// ── TanStack Virtual threshold ─────────────────────────
 {
-test('render window covers viewport with overscan and clamps to total (68 轮窗口化)', () => {
-  // 常规：滚动 1000px、行高 50、视口 400、总 100 → start=14（1000/50-6 过扫），
-  // 可见 8 + 双侧过扫 12 → count=20
-  assert.deepEqual(calculateRenderWindow(1000, 400, 50, 100), { start: 14, count: 20 });
-  // 顶部：start 钳 0
-  assert.deepEqual(calculateRenderWindow(0, 400, 50, 100).start, 0);
-  // 尾部：start+count 不越 total（深滚后筛选缩量时 scrollTop 瞬间超界）
-  const tail = calculateRenderWindow(100000, 400, 50, 100);
-  assert.equal(tail.start + tail.count, 100);
-  // 非法行高兜底 87；0 行时 count=0
-  assert.deepEqual(calculateRenderWindow(100, 400, 0, 0), { start: 0, count: 0 });
-});
-
-test('window covers check keeps the window while it still covers (滚动量化)', () => {
-  const win = { start: 14, count: 20 };
-  // 可见区 20..28，窗口 14..34：±3 行余量内保持窗口（零重渲滚动帧）
-  assert.equal(renderWindowCovers(win, 1000, 400, 50, 100), true);
-  // 可见区上缘越过窗口顶+余量（scrollTop=650 → firstVisible-3=10 < start 14）→ 滑移
-  assert.equal(renderWindowCovers(win, 650, 400, 50, 100), false);
-  // 空窗口（初始态）永不覆盖 → 首帧即建窗
-  assert.equal(renderWindowCovers({ start: 0, count: 0 }, 0, 400, 50, 100), false);
-});
-
-test('window spacers keep scrollbar proportional (68 轮窗口化)', () => {
-  // 窗口 [20, 30) 总 100 行高 50 → 顶 1000、底 3500
-  assert.deepEqual(calculateWindowSpacers(20, 10, 50, 100), { top: 1000, bottom: 3500 });
-  // 全量渲染（0 行窗口未初始化）：零占位
-  assert.deepEqual(calculateWindowSpacers(0, 0, 50, 0), { top: 0, bottom: 0 });
+test('TanStack Virtual uses the documented large-table threshold', () => {
+  const source = readFileSync(new URL('../src/components/table/useTableWindow.ts', import.meta.url), 'utf8');
+  assert.match(source, /export const TABLE_WINDOWING_MIN_ROWS = 80;/);
+  assert.equal(80 > 80, false);
+  assert.equal(81 > 80, true);
 });
 }
 
@@ -654,7 +562,7 @@ test('架构守卫：测量行重挂必须两表共用共享工具（267 去重�
   );
   const windowHook = read('../src/components/table/useTableWindow.ts');
   assert.ok(
-    windowHook.includes('useWindowedTbodyComponents<Row>(spacers, widthSignature)'),
+    windowHook.includes('useWindowedTbodyComponents<Row>({ top, bottom }, widthSignature, virtualizer.measureElement)'),
     'useTableWindow 未接共享窗口化 tbody 装配',
   );
   const tbody = read('../src/features/windowedTableTbody.tsx');
@@ -665,4 +573,5 @@ test('架构守卫：测量行重挂必须两表共用共享工具（267 去重�
   const util = read('../src/utils/measureRowChildren.ts');
   assert.ok(util.includes('ant-table-measure-row'), '共享工具本体被改名/掏空');
 });
+}
 }

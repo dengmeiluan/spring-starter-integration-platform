@@ -16,7 +16,7 @@ import type {
 import ColumnTitle from '../../components/ColumnTitle';
 import { HighlightText } from '../../components/HighlightText';
 import { RelativeTime } from '../../utils/RelativeTime';
-import { computeLastColumnFill } from '../windowedTable';
+import { computeLastColumnFill } from '../table/lastColumnFill';
 import type { TablePrefs } from '../tablePrefs';
 import { displayValue } from './resourcePagePresentation';
 import { EMPTY_VALUE } from '../../utils/emptyValue.ts';

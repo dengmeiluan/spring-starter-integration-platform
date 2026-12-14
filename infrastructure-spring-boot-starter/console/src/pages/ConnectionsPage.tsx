@@ -8,7 +8,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
-import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, fetchDbxExportAuthorization, recordRecentObject, saveSavedView, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, fetchDbxExportAuthorization, recordRecentObject, saveSavedView, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureConnectionPageQuery, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { queryClient } from '../api/queryClient';
+import { connectionsPageQueryOptions } from '../features/connections/connectionsQueries';
 import {
   formatDbxIpDeniedNotice,
   isDbxExportDeniedByIp,
@@ -681,7 +683,7 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
   ): Promise<InfrastructureConnectionListVO> => {
     const sort = tableSortRef.current;
     try {
-      return await fetchConnectionsPage({
+      const params: InfrastructureConnectionPageQuery = {
         ...nextQuery,
         pageNum: page,
         pageSize: size,
@@ -689,7 +691,13 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
         sortOrder: sort?.order === 'ascend' ? 'asc' : 'desc',
         // 2026-11-23：翻页不重复携带全量选项值域；首屏/筛选变更（page=1）才要。
         includeOptions: page === 1,
-      }, signal);
+      };
+      const query = connectionsPageQueryOptions(params);
+      return await queryClient.fetchQuery({
+        ...query,
+        staleTime: 30_000,
+        queryFn: ({ signal: querySignal }) => fetchConnectionsPage(params, AbortSignal.any([signal, querySignal])),
+      });
     } catch (error) {
       if (signal.aborted) {
         // 被新请求顶替（hook 内 abort 前序）：以哨兵终结，页面静默让位。

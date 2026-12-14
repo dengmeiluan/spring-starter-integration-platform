@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 // ── 原 miscContract1Tests.test.ts ────────────────────────────
 {
@@ -952,7 +953,8 @@ const css = stripComments(readFileSync(new URL('../src/styles/sources.css', impo
 const api = stripComments(readFileSync(new URL('../src/api/infrastructure.ts', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
 test('数据只来自公开的来源声明端点，页面不写任何来源配置', () => {
-  assert.match(page, /getLocatorSources\(\)/);
+  const queries = stripComments(readFileSync(new URL('../src/features/sources/sourcesQueries.ts', import.meta.url), 'utf8'));
+  assert.match(queries, /getLocatorSourcesWithPolicy\(signal\)/);
   assert.match(api, /'\/infrastructure\/resource-locator\/sources'/, '端点路径漂移了——它是公开契约');
   // 只读面：页面里不得出现任何写请求（POST/PUT/DELETE）
   assert.doesNotMatch(page, /request\.(post|put|delete|patch)/);
@@ -960,9 +962,7 @@ test('数据只来自公开的来源声明端点，页面不写任何来源配�
 });
 
 test('单源部署按约定降级：404/405 不当作加载失败', () => {
-  assert.match(page, /httpStatus/);
-  assert.match(page, /missingEndpoint = status === 404 \|\| status === 405/);
-  assert.match(page, /setLoadFailed\(!missingEndpoint\)/);
+  assert.match(page, /sourceQueryStatus !== 404 && sourceQueryStatus !== 405/);
   // 降级态有明确说明与下一步，而不是红条
   assert.match(page, /当前部署未声明多源目录/);
   assert.match(page, /InfrastructureSourceProvider/);

@@ -1,5 +1,5 @@
-import { useMemo, useRef } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
 import type { TableProps } from 'antd';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
 
@@ -20,14 +20,23 @@ export interface WindowSpacers {
 export function useWindowedTbodyComponents<Row>(
   windowSpacers: WindowSpacers,
   declaredWidthSignature: string,
+  measureElement?: (element: HTMLTableRowElement) => void,
 ): TableProps<Row>['components'] {
   const windowSpacersRef = useRef(windowSpacers);
   windowSpacersRef.current = windowSpacers;
   const signatureRef = useRef(declaredWidthSignature);
   signatureRef.current = declaredWidthSignature;
+  const measureElementRef = useRef(measureElement);
+  measureElementRef.current = measureElement;
 
   return useMemo<TableProps<Row>['components']>(() => ({
     body: {
+      row: function WindowRow({ children, ...props }: HTMLAttributes<HTMLTableRowElement>) {
+        const setRowRef = useCallback((node: HTMLTableRowElement | null) => {
+          if (node && node.hasAttribute('data-index')) measureElementRef.current?.(node);
+        }, []);
+        return <tr {...props} ref={setRowRef}>{children}</tr>;
+      },
       wrapper: function WindowTbody({ children, className, style }: {
         children?: ReactNode; className?: string; style?: CSSProperties;
       }) {

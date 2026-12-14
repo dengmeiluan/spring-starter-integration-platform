@@ -4,12 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = stripComments(fs.readFileSync(
-  path.resolve(here, '../src/pages/ResourceLocatorPage.tsx'),
-  'utf8',
-));
+const source = resourceLocatorImplementationSource();
 
 // 2026-11-20 用户令「扁平化不代表没有高亮区分：属性定义/元数据/键值配置要分层」——
 // 本文件钉资源域四刀的新契约（既有 page contract 未覆盖，防后续回退）。
@@ -59,10 +57,7 @@ test('页头多源弹层：sourcePickerView 检索+分批对齐读数带入口�
 // 刀4：资源→配置打通——位置行三坐标齐全时「查看配置」走 cc-* 深链，
 // 复用连接中心 W3 connectionConfigProfileUrl（cc-ns/cc-group/cc-kw 同一 URL 契约）
 test('位置行声明配置：三坐标齐全才渲染「查看配置」，cc-* 深链复用 connectionConfigProfileUrl', () => {
-  assert.match(
-    source,
-    /import \{[^}]*\bconnectionConfigProfileUrl\b[^}]*\} from '\.\.\/features\/connections\/connectionColumnRenderers'/,
-  );
+  assert.match(source, /import \{ connectionConfigProfileUrl \} from '\.\.\/\.\.\/features\/connections\/connectionColumnRenderers'/);
   assert.match(source, /const locationConfigProfileUrl = \(location: \{/);
   // 缺任一坐标返回 null，调用方不渲染入口（W3「缺字段不降级成灰项」同一判例）
   assert.match(source, /if \(!namespaceId \|\| !group \|\| !dataId\) \{/);

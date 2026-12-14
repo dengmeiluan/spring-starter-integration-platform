@@ -4,6 +4,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 // 纯函数直测（crossModuleNav.ts 是纯模块，node:test 可 import——crossModuleNavA3 同款）
 import {
   buildConfigCenterUrl,
@@ -234,7 +235,7 @@ test('跳转②：goConnectionsFromConfigCenter 产出 c-q=应用名 + from=服�
 /* ══ ⑦ 波12 Lead 补刀：资源→配置 from 生产方接线 ═════════════════════════ */
 
 test('from③：资源位置行「查看配置」携带 from=资源中心——返回条全动线闭合', () => {
-  const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+  const locatorPage = resourceLocatorImplementationSource();
   // 接线形态：locationConfigProfileUrl 委托 connectionConfigProfileUrl 时传资源侧 from
   const callAt = locatorPage.indexOf('connectionConfigProfileUrl(');
   assert.ok(callAt >= 0, '资源页必须复用连接域深链构造器（cc-* 契约单源）');

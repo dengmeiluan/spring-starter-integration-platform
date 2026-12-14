@@ -1919,10 +1919,10 @@ export interface InfrastructurePlatformLinkSavePayload {
   sortNo: number;
 }
 
-export function listPlatformLinks() {
+export function listPlatformLinks(signal?: AbortSignal) {
   return request.get<unknown, InfrastructurePlatformLinkVO[]>(
     '/infrastructure/platform-links',
-    { suppressGlobalError: true },
+    { signal, suppressGlobalError: true },
   );
 }
 

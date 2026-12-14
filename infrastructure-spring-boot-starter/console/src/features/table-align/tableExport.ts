@@ -1,17 +1,18 @@
-/* 二百三十八批 I4：表数据文件导出组装（es 导出族的 infra 版——CSV(BOM)/JSON/MD/XLSX）。
-   列集=可见列（所见即所导）；JSON 行含 id 字段（文档语义）；
-   XLSX 走 table-core/xlsxMini（data sheet + meta sheet）。 */
+/* 可见列导出，CSV 使用 RFC 4180，XLSX 在导出时加载压缩写入器。 */
 
-import { buildXlsx } from '../../utils/table-core/xlsxMini.ts';
+import Papa from 'papaparse';
+import { buildXlsx } from '../../utils/table-core/xlsx.ts';
 
 export function csvCell(v: unknown): string {
-  return '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  return Papa.unparse([[String(v ?? '')]], { quotes: true, escapeFormulae: true });
 }
 
 export function toCsv(head: string[], rows: unknown[][]): string {
-  return [head.map(csvCell).join(',')]
-    .concat(rows.map(r => r.map(csvCell).join(',')))
-    .join('\n');
+  return Papa.unparse([head, ...rows.map((row) => row.map((value) => String(value ?? '')))], {
+    quotes: true,
+    newline: '\r\n',
+    escapeFormulae: true,
+  });
 }
 
 export function toJson(head: string[], rows: unknown[][]): string {
@@ -55,6 +56,7 @@ export function downloadText(filename: string, content: string, mime: string, op
   saveBlob(filename, new Blob([opts?.bom ? '\ufeff' + content : content], { type: mime }));
 }
 
-export function downloadXlsx(filename: string, sheets: { name: string; head: string[]; rows: unknown[][] }[]): void {
-  saveBlob(filename, new Blob([buildXlsx(sheets) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+export async function downloadXlsx(filename: string, sheets: { name: string; head: string[]; rows: unknown[][] }[]): Promise<void> {
+  const bytes = await buildXlsx(sheets);
+  saveBlob(filename, new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resourceLocatorImplementationRawSource } from './helpers/resourceLocatorSource.ts';
 import { readFileSync } from 'node:fs';
 import {
   createRefreshRequest,
@@ -1597,10 +1598,7 @@ test('sql highlight marks backtick identifiers and numeric literals (2026-09-01 
 });
 
 test('ddl download button saves full sql as a file', () => {
-  const source = stripComments(readFileSync(
-    new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
-    'utf8',
-  ));
+  const source = stripComments(resourceLocatorImplementationRawSource());
   // DDL 卡片双通道导出：复制（剪贴板）+ 下载（Blob 文件，不受剪贴板限制）
   assert.match(source, /DownloadOutlined/);
   // 2026-12-02 落盘单源：DDL 下载走 saveBlob（撤销延后 30s 在 tableExport 内统一）。

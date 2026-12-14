@@ -10,12 +10,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
 import { resourceDetailMock } from '../scripts/design-mock-data.mjs';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => stripComments(
   fs.readFileSync(path.resolve(here, rel), 'utf8'),
 ).replace(/\r\n/g, '\n');
-const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const locatorPage = resourceLocatorImplementationSource();
 
 test('relatedConnections 两态渲染：null 整节不渲染、空数组显示「无关联连接」、有值出按钮', () => {
   // 条件挂载锚：null（反查不可得）整节消失——绝不冒充「无连接」

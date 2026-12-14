@@ -2,6 +2,7 @@ import { Tooltip } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import SemanticTag from '../components/SemanticTag';
+import { healthSegmentWidths } from '../features/connections/healthSegmentWidths';
 // 2026-11-21 R161 B6 健康态势出线：异常块「同环境资源检索」次级动作，URL 用
 // crossModuleNav.buildConnectionToResourceUrl 现成构造器（签名/用法与 ConnectionsPage
 // openConnectionInResourceLocator 同款：environments+productTypes → env/product 裸参），
@@ -101,13 +102,8 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
   // 213 批审计#13：单色 percent 条升级三段堆积条（可达=绿/失败=红/待验证=轨道灰）
   // ——三态互斥且和=总数，可堆叠（1601-1604 教训只禁「互相重叠的维度」）；
   // 失败占比一眼可辨，不再只活在 Tooltip 里。未加载/零总数=整条轨道灰。
-  const meterTotal = Math.max(props.totalCount, 0);
-  const seg = (count: number) => (meterTotal > 0
-    ? `${Math.round((count / meterTotal) * 100)}%`
-    : '0%');
-  const pendingSegWidth = meterTotal > 0
-    ? `${100 - Math.round((props.reachableCount / meterTotal) * 100) - Math.round((props.failedCount / meterTotal) * 100)}%`
-    : '100%';
+  const [reachableWidth, failedWidth, pendingWidth] = healthSegmentWidths(props.reachableCount, props.failedCount, props.totalCount);
+  const pendingSegWidth = `${pendingWidth}%`;
   return (
     <div className="infra-connection-health-band">
       <SemanticTag tone={!props.loaded || props.sourceTotal === 0 ? 'neutral' : props.sourceOk === props.sourceTotal ? 'success' : 'warning'}>
@@ -126,10 +122,10 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
           {meterPrefix}{' '}
           <span className="infra-health-meter-bar" aria-hidden="true">
             {props.loaded && props.reachableCount > 0 ? (
-              <i className="is-reachable" style={{ width: seg(props.reachableCount) }} />
+              <i className="is-reachable" style={{ width: `${reachableWidth}%` }} />
             ) : null}
             {props.loaded && props.failedCount > 0 ? (
-              <i className="is-failed" style={{ width: seg(props.failedCount) }} />
+              <i className="is-failed" style={{ width: `${failedWidth}%` }} />
             ) : null}
             <i className="is-pending" style={{ width: props.loaded ? pendingSegWidth : '100%' }} />
           </span>

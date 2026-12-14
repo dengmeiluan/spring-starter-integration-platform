@@ -1,6 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resourceLocatorColumnsSource, resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
 import { INFRA_DESIGN_TOKENS, INFRA_FONT_MONO, INFRA_FONT_SANS } from '../src/design/tokens.ts';
 
@@ -119,7 +120,7 @@ test('结构契约：左轨 + 读数带 + 统一数据表格三件套必须在�
 
 test('交互质量：左轨焦点环 + 字段结构统一走 ConsoleTable', () => {
   const shell = source('styles/shell.css');
-  const page = source('pages/ResourceLocatorPage.tsx');
+  const page = resourceLocatorImplementationSource() + resourceLocatorColumnsSource();
   assert.match(
     shell,
     /\.infra-spine-item:focus-visible \{[\s\S]{0,80}?outline: 2px solid var\(--infra-primary\)/,

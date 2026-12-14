@@ -4,12 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = stripComments(fs.readFileSync(
-  path.resolve(here, '../src/pages/ResourceLocatorPage.tsx'),
-  'utf8',
-));
+const source = resourceLocatorImplementationSource();
 // Plan2-壳瘦身：刷新来源进度抽屉已拆为子组件，其断言读合并源。
 const drawerSource = stripComments(fs.readFileSync(
   path.resolve(here, '../src/features/resource-locator/RefreshSourceDrawer.tsx'),
@@ -338,7 +336,7 @@ test('二百四十六批：测量行按列宽签名重挂——表头 colgroup �
     'utf8',
   ));
   assert.match(consoleTableSource, /const widthSignature = useMemo\(/);
-  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(spacers, widthSignature\)/);
+  assert.match(tableWindowSource, /useWindowedTbodyComponents<Row>\(\{ top, bottom \}, widthSignature, virtualizer\.measureElement\)/);
   assert.ok(
     stripComments(fs.readFileSync(new URL('../src/features/windowedTableTbody.tsx', import.meta.url), 'utf8'))
       .includes('mapMeasureRowKey(children, signatureRef.current)'),
@@ -757,11 +755,9 @@ test('options failure keeps its own retry affordance out of list error state', (
   assert.match(source, /setOptionsLoadFailed\(false\)/);
   // 等价断言（替代计划原文中与当前代码结构不吻合的正则）：
   // 直接截取 loadOptions 函数体，断言其中不再出现 setListErrorCode
-  const loadOptionsBody = source.match(
-    /const loadOptions = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[\]\);/,
-  );
-  assert.ok(loadOptionsBody, 'loadOptions useCallback should exist');
-  assert.doesNotMatch(loadOptionsBody[0], /setListErrorCode/);
+  const optionsErrorEffect = source.match(/if \(!resourceOptionsQuery\.isError \|\| resourceOptionsQuery\.data !== undefined\) return;[\s\S]{0,260}setOptionsLoadFailed\(true\)/);
+  assert.ok(optionsErrorEffect, 'Query 选项错误独立更新来源错误态');
+  assert.doesNotMatch(optionsErrorEffect[0], /setListErrorCode/);
 });
 
 test('options failure alert retries loadOptions', () => {
@@ -912,10 +908,10 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
   // 变成多行，整行匹配随即失效。改为「取出依赖块 → 逐个断言」，既不受换行/排序影响，
   // 也比整行匹配更能表达本意（每一类渲染状态都必须被追踪）。
   const sourceLf = source.split(String.fromCharCode(13)).join('');
-  const blockStart = sourceLf.indexOf('  }, [\n    actionLoading,');
-  assert.ok(blockStart > 0, '找不到 detail tabs memo 的依赖块');
-  const blockEnd = sourceLf.indexOf('  ]);', blockStart);
-  assert.ok(blockEnd > blockStart, '依赖块未正确闭合');
+  const blockStart = sourceLf.indexOf('const detailTabContext = useMemo(');
+  assert.ok(blockStart > 0, '找不到稳定的 detail tab context');
+  const blockEnd = sourceLf.indexOf('const detailTabs = useMemo', blockStart);
+  assert.ok(blockEnd > blockStart, 'detail tabs 未消费稳定 context');
   const depsBlock = sourceLf.slice(blockStart, blockEnd);
   const required = [
     'actionLoading', 'copySafeIdentifier',
@@ -927,7 +923,7 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
     // columnKeyword / structureView 状态随旧双视图退役，其余状态全部仍在依赖中。
     'definitionLoadedKey', 'goConnections',
     'loadTableMetadata', 'drillDrawerResource', 'openDetail',
-    'refreshAffordance.disabled', 'refreshAffordance.hint',
+    'refreshAffordance',
     'refreshSingleLoading', 'refreshStarting', 'runRefreshSingle', 'selectedResourceKey',
   ];
   for (const dep of required) {
@@ -1011,7 +1007,7 @@ test('scan coverage feeds empty-state progress and credential failure list (P2 �
 
 test('options failure attributes the cause and hides retry when forbidden', () => {
   // M6：catch 记录 domainCode 驱动分档文案；forbidden 重试必败不渲染按钮
-  assert.match(source, /setOptionsErrorCode\(error instanceof ApiError \? error\.domainCode : undefined\)/);
+  assert.match(source, /resourceOptionsQuery\.error instanceof ApiError\s*\? resourceOptionsQuery\.error\.domainCode : undefined/);
   assert.match(source, /setOptionsErrorCode\(undefined\)/);
   assert.match(source, /optionsErrorPresentation\.kind === 'forbidden'/);
   assert.match(source, /当前账号无筛选选项加载权限/);
@@ -1306,9 +1302,9 @@ test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（�
 });
 
 test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
-  // 声明端点独立拉取，失败静默降级（单源/旧后端无 /sources）
-  assert.match(source, /getLocatorSources\(\)/);
-  assert.match(source, /catch\(\(\) => \{\}\)/);
+  // 多源声明与 SourcesPage/Pipeline 共用 Query，失败时 sourceDescriptors 留空，单源自然降级。
+  assert.match(source, /useSourcesCatalog\(active && Boolean\(sessionToken\) && !sessionExpired\)/);
+  assert.match(source, /sourcesCatalogQuery\.data\.sources/);
   assert.match(source, /sourceDescriptorById/);
   // 摘要行：优先级/条目数/关键字模式与规则数；契约复制不带数据
   assert.match(source, /infra-source-filter-meta/);

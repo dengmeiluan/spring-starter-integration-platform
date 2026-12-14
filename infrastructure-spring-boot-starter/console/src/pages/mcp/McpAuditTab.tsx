@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import SemanticTag from '../../components/SemanticTag';
 import type { McpUsageTrendResponse } from '../../api/mcp';
+import { TrendBarChart } from '../../components/charts/TrendBarChart';
 
 export interface McpAuditTabTrendProps {
   trend: McpUsageTrendResponse | null;
@@ -22,10 +23,6 @@ export const McpAuditTab = React.memo(function McpAuditTab({
   onRefresh,
 }: McpAuditTabTrendProps) {
   const daily = useMemo(() => trend?.daily ?? [], [trend]);
-  const peak = useMemo(
-    () => daily.reduce((max, item) => Math.max(max, item.count), 0),
-    [daily],
-  );
   const topTools = useMemo(() => {
     const entries = Object.entries(trend?.toolCounts ?? {});
     entries.sort((a, b) => b[1] - a[1]);
@@ -56,22 +53,11 @@ export const McpAuditTab = React.memo(function McpAuditTab({
           刷新趋势
         </Button>
       </div>
-      <div className="mcp-bars" role="img" aria-label={`${scopeLabel} 近 7 天调用趋势柱图`}>
-        {daily.map((item) => {
-          const heightPct = peak > 0 ? Math.max(8, Math.round((item.count / peak) * 100)) : 4;
-          return (
-            <Tooltip key={item.date} title={`${item.date}（UTC）：${item.count} 次`}>
-              <div className="mcp-bar-col">
-                <span className="mcp-bar-value">{item.count}</span>
-                <div className="mcp-bar-track">
-                  <div className="mcp-bar-fill" style={{ height: `${heightPct}%` }} />
-                </div>
-                <span className="mcp-bar-label">{item.date.slice(5)}</span>
-              </div>
-            </Tooltip>
-          );
-        })}
-      </div>
+      <TrendBarChart
+        data={daily.map((item) => ({ date: item.date, success: item.count }))}
+        ariaLabel={`${scopeLabel} 近 ${trend?.days ?? 7} 天调用趋势`}
+        height={216}
+      />
       {topTools.length > 0 ? (
         <div className="mcp-actions-row" aria-label="高频工具分布">
           <span className="mcp-muted">高频工具：</span>

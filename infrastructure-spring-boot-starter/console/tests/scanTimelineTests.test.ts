@@ -39,6 +39,7 @@ const sourceOf = (relative: string) => stripComments(readFileSync(
 ).replace(/\r\n/g, '\n'));
 
 const timelineSource = sourceOf('../src/features/resource-locator/ScanTimeline.tsx');
+const resourceQueriesSource = sourceOf('../src/features/resource-locator/resourceQueries.ts');
 const badgeSource = sourceOf('../src/components/SemanticTag.tsx');
 const sourcesPageSource = sourceOf('../src/pages/SourcesPage.tsx');
 
@@ -429,11 +430,12 @@ test('ScanTimeline 诚实降级：无扫描信号一句话说明，不摆空壳�
 
 // ── 6. 波14 W-A7：读数常新（双通道重拉）+ 失败优先 ─────────────────────────
 
-test('ScanTimeline 读数常新：60s 定时 + 刷新任务锚定/终态事件触发重拉 + 数据时刻标注', () => {
+test('ScanTimeline 读数常新：Query 60s 可见态轮询 + 刷新任务锚定/终态事件触发重拉', () => {
   // 页面 KeepAlive 常驻，挂载拉一次 = 徽标陈旧数小时还像实时——双通道重拉是
   // 本页诚实纪律的硬约束。定时通道：60s interval（与后端 options 服务端缓存同节拍）
-  assert.match(timelineSource, /setInterval\(fetchCoverage, 60_000\)/, '缺 60s 定时重拉通道');
-  assert.match(timelineSource, /clearInterval/, '定时器未随卸载清理');
+  assert.match(timelineSource, /useResourceOptions\(active, 60_000\)/, '缺 Query 60s 定时重拉配置');
+  assert.match(resourceQueriesSource, /refetchIntervalInBackground:\s*false/, '隐藏页面仍在后台轮询');
+  assert.match(resourceQueriesSource, /refetchInterval:\s*enabled \? refetchInterval : false/, 'KeepAlive 隐藏时未停止轮询');
   // 事件通道：coverage 只在资源刷新任务推进中变化——锚定（jobId 变化）与落终态
   // 两个时刻重拉，逐源事件不拉（308 源任务=308 次 GET 无意义）
   assert.match(timelineSource, /snapshot\.jobId !== mark\.jobId \|\| \(terminal && !mark\.terminal\)/, '缺事件触发重拉判据（锚定/终态）');

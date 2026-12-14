@@ -34,7 +34,6 @@ import {
 } from '../api/infrastructure';
 import {
   recordLagSamples,
-  sparklinePoints,
   sparklineTitle,
   SparklineHistory,
 } from '../features/resource-locator/panelSparkline';
@@ -48,6 +47,7 @@ import {
 import { panelAgeText } from '../features/resource-locator/resourcePagePresentation';
 import { EMPTY_VALUE } from '../utils/emptyValue.ts';
 import { ConsoleTable, type ConsoleTableColumn } from './table/ConsoleTable';
+import { SparklineChart } from './charts/SparklineChart';
 
 /**
  * 2026-09-04 资源元信息面板通用渲染器：消费 ResourceDetailPanelProvider 的结构化
@@ -910,37 +910,14 @@ function StorageSplitBar({ split }: { split: StorageSplit }) {
 // 第四十二轮（2026-09-07 可视化轴第二批）：堆积趋势 sparkline——KV 概览堆积条目
 // 值旁内联 SVG 折线（渲染器 TTL/手动刷新统一采样最近 N 次），零依赖。折线+低透明
 // 度面积+末端点标当前值；纯展示层不参与点击（复制语义留在值上，互不干扰）。
-const SPARKLINE_WIDTH = 72;
-const SPARKLINE_HEIGHT = 18;
-const SPARKLINE_PAD = 2;
-
 function TrendSparkline({ values, label }: { values: number[]; label: string }) {
   if (!shouldRenderSparkline(values)) {
     return null;
   }
-  const points = sparklinePoints(values, SPARKLINE_WIDTH, SPARKLINE_HEIGHT, SPARKLINE_PAD);
-  if (points.length === 0) {
-    return null;
-  }
-  const line = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const [firstX] = points[0];
-  const [lastX, lastY] = points[points.length - 1];
-  const floor = SPARKLINE_HEIGHT - 1;
-  const area = `${line} ${lastX.toFixed(1)},${floor} ${firstX.toFixed(1)},${floor}`;
   const title = `${label}：${sparklineTitle(values)}`;
   return (
     <span className="infra-panel-sparkline" title={title} aria-label={title}>
-      <svg
-        width={SPARKLINE_WIDTH}
-        height={SPARKLINE_HEIGHT}
-        viewBox={`0 0 ${SPARKLINE_WIDTH} ${SPARKLINE_HEIGHT}`}
-        aria-hidden="true"
-        focusable="false"
-      >
-        <polygon className="infra-panel-sparkline-area" points={area} />
-        <polyline className="infra-panel-sparkline-line" points={line} />
-        <circle className="infra-panel-sparkline-dot" cx={lastX.toFixed(1)} cy={lastY.toFixed(1)} r="2" />
-      </svg>
+      <SparklineChart values={values} label={title} width={96} height={36} />
     </span>
   );
 }

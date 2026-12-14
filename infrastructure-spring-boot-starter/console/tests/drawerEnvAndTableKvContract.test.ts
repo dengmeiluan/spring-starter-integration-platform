@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
+import { resourceLocatorImplementationSource } from './helpers/resourceLocatorSource.ts';
 import {
   chunkHorizontalColumns,
   envBadgeText,
@@ -36,7 +37,7 @@ const readCode = (rel: string) => stripComments(
 const kvListSrc = readCode('components/KeyValueList.tsx');
 const panelsSrc = readCode('components/ResourceDetailPanels.tsx');
 const cloudLiveSrc = readCode('components/ResourceCloudLiveSection.tsx');
-const locatorPageSrc = readCode('pages/ResourceLocatorPage.tsx');
+const locatorPageSrc = resourceLocatorImplementationSource();
 const consoleTableSrc = readCode('components/table/ConsoleTable.tsx');
 const tableCss = readCode('styles/console-table.css');
 const drawerCss = readCode('styles/detail-drawer.css');

@@ -7,7 +7,7 @@ import type { TdHTMLAttributes } from 'react';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import type { ConsoleSortState, ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import ColumnTitle from '../../components/ColumnTitle';
-import { computeLastColumnFill } from '../windowedTable';
+import { computeLastColumnFill } from '../table/lastColumnFill';
 import { applyColumnOrder } from '../tablePrefs';
 import { ANT_TABLE_INJECTED_COLUMN_WIDTH } from './connectionPagePresentation';
 import { compactColumns, visibleColumns, widthOf } from './connectionTablePrefs';

@@ -9,12 +9,8 @@ import { notify } from '../../components/notice';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatClock, formatDateTime, formatDuration } from '../../utils/datetime.ts';
 import { StatusDot } from '../../components/StatusDot';
-import {
-  getInfrastructureResourceOptions,
-  refreshStaleSources,
-} from '../../api/infrastructure';
+import { refreshStaleSources } from '../../api/infrastructure';
 import type {
-  InfrastructureResourceScanCoverageVO,
   ResourceSourceDescriptor,
 } from '../../api/infrastructure';
 import { subscribeUserEvent } from '../../socket/infraSocket';
@@ -41,6 +37,7 @@ import {
   saveScanSnapshot,
 } from './scanTimelineView';
 import type { ScanPostureRow, ScanRefreshSnapshot } from './scanTimelineView';
+import { useResourceOptions } from './resourceQueries';
 
 
 
@@ -59,8 +56,9 @@ import type { ScanPostureRow, ScanRefreshSnapshot } from './scanTimelineView';
  * 本会话从未打开过本页（懒加载分块未拉）时发生的刷新不会被记录，快照区显示
  * 诚实空态而非假装全知。
  */
-export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: {
+export default function ScanTimeline({ sources, canRefresh, onSourcesChanged, active = true }: {
   sources: ResourceSourceDescriptor[];
+  active?: boolean;
   /** 只在 key 持 `infra:resource-locator:refresh` 时露出「刷新陈旧」入口。 */
   canRefresh?: boolean;
   /** 刷新成功后通知宿主页重读来源目录（徽标/概况随之更新）。 */
@@ -69,35 +67,18 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
   // 失败细节来自 options 端点的 scanCoverage（sources 端点无 errorCode——后端 VO 实读）。
   // 聚合查询失败/无可见来源/单源部署时后端下发 null：降级为「悬停细节缺失」，
   // 主读数不受影响（走 sources 本地聚合）。60s 服务端缓存，成本一次 GET。
-  const [coverage, setCoverage] = useState<InfrastructureResourceScanCoverageVO | null>(null);
   const [snapshot, setSnapshot] = useState<ScanRefreshSnapshot | null>(() => loadScanSnapshot());
   // 波14 W-A7 任务1：页面 KeepAlive 常驻，挂载只拉一次 = 徽标/读数陈旧数小时还像实时。
   // 双通道重拉：60s 定时（与后端 options 服务端缓存同节拍，拉了就有新值）+ 事件触发
   // （资源刷新任务的锚定/终态时刻，见下方 snapshot effect）。拉取时刻如实展示在
   // 头部「最后更新 HH:mm:ss」——数据时刻与墙上时钟可对账，不冒充实时。
-  const [coverageUpdatedAt, setCoverageUpdatedAt] = useState<number | null>(null);
-  const aliveRef = useRef(true);
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => { aliveRef.current = false; };
-  }, []);
+  const coverageQuery = useResourceOptions(active, 60_000);
+  const coverage = coverageQuery.data?.scanCoverage ?? null;
+  const coverageUpdatedAt = coverageQuery.dataUpdatedAt || null;
+  const { refetch: refetchCoverage } = coverageQuery;
   const fetchCoverage = useCallback(() => {
-    getInfrastructureResourceOptions()
-      .then((options) => {
-        if (!aliveRef.current) return;
-        setCoverage(options.scanCoverage ?? null);
-        setCoverageUpdatedAt(Date.now());
-      })
-      .catch(() => {
-        if (!aliveRef.current) return;
-        setCoverage(null);
-      });
-  }, []);
-  useEffect(() => {
-    fetchCoverage();
-    const timer = window.setInterval(fetchCoverage, 60_000);
-    return () => { window.clearInterval(timer); };
-  }, [fetchCoverage]);
+    void refetchCoverage();
+  }, [refetchCoverage]);
 
   /*
    * 2026-11-25（2.0.161）「刷新陈旧」：定时轮扫关闭或节奏拉长时，元数据会整体变旧

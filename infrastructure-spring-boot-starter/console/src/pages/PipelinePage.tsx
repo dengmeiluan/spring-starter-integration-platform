@@ -21,8 +21,7 @@ import { PageMasthead } from '../components/PageMasthead';
 import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import { LiveTelemetryPill } from '../components/LiveTelemetryPill';
 import { isCatalogRefreshSignal, isConnectionRefreshSignal, useInfraStatusStream } from '../utils/infraStatusStream';
-import { fetchConnectionsPage, getLocatorSourcesWithPolicy } from '../api/infrastructure';
-import type { InfrastructureConnectionVO } from '../api/infrastructure';
+import type { LocatorRefreshPolicy } from '../api/infrastructure';
 import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { PermissionStateResult } from '../components/PermissionStateResult';
@@ -37,14 +36,13 @@ import { requestFailureReason } from '../utils/requestFailure';
 import { SearchInput } from '../components/SearchInput';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { usePipelineRows } from '../features/pipeline/pipelineQueries';
 import {
-  STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, scanContextOf, summarizeStages, toPipelineRow, userListCounts,
+  STAGE_ORDER, TRIAGE_ORDER, USER_LISTS, applyFilters, summarizeStages, userListCounts,
   type PipelineRow, type StageKey, type StageStatus, type TriageKey, type UserListKey,
 } from '../features/pipeline/pipelineView';
 
 const VIEW_PERMISSION = 'infra:connection:view';
-const AUTO_REFRESH_MS = 60_000;
-const PAGE_SIZE = 200;
 
 const STATUS_COLOR: Record<StageStatus, string> = {
   ok: 'var(--qh-success)',
@@ -77,18 +75,6 @@ const triageTone = (key: TriageKey): SemanticTagTone => (
         : 'neutral'
 );
 
-interface ScanSource { sourceId?: string | null; scanStatus?: string | null; errorCode?: string | null; lastAttemptAt?: string | null; consecutiveFailures?: number | null; productType?: string | null; environment?: string | null; instanceName?: string | null; }
-
-/** 来源条目 → 匹配键（显式字段优先；缺省时拆 sourceLabel「产品 · 环境 · 实例」）。 */
-const sourceKeys = (label: string, raw: { productType?: string | null; environment?: string | null; instanceName?: string | null }): ScanSource & { productType: string; environment: string; instanceName: string } => {
-  const parts = String(label || '').split(' · ');
-  return {
-    productType: (raw.productType || parts[0] || '').trim(),
-    environment: (raw.environment || parts[1] || '').trim(),
-    instanceName: (raw.instanceName || parts[2] || '').trim(),
-  };
-};
-
 const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
   const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
@@ -101,7 +87,7 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rows, setRows] = useState<PipelineRow[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const [refreshPolicy, setRefreshPolicy] = useState<import('../api/infrastructure').LocatorRefreshPolicy | null>(null);
+  const [refreshPolicy, setRefreshPolicy] = useState<LocatorRefreshPolicy | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [envFilter, setEnvFilter] = useState<string[]>([]);
@@ -111,7 +97,6 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
   const [stageFilter, setStageFilter] = useState<StageKey | null>(null);
   const [attributions, setAttributions] = useState<TriageKey[]>([]);
   const [userList, setUserList] = useState<UserListKey | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
   /* 列表语言统一（2026-12-07）：三态本地排序、本地分页、列宽记忆与表内查找全由 ConsoleTable 托管。 */
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
@@ -121,62 +106,19 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
      压成「未.../METADA.../2026/12/08 0...」不可读——1280 及以下保留完整列宽 + 表内平滑横滚。 */
   const fitColumnWidths = useMediaQuery('(min-width: 1440px)');
 
-  const load = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const first = await fetchConnectionsPage({ pageNum: 1, pageSize: PAGE_SIZE }, controller.signal);
-      let records: InfrastructureConnectionVO[] = first.records || [];
-      const total = Number(first.total || records.length);
-      for (let pageNum = 2; records.length < total && pageNum <= 6 && !controller.signal.aborted; pageNum += 1) {
-        const next = await fetchConnectionsPage({ pageNum, pageSize: PAGE_SIZE }, controller.signal);
-        const part = next.records || [];
-        if (!part.length) break;
-        records = records.concat(part);
-      }
-      const { sources, refreshPolicy } = await getLocatorSourcesWithPolicy();
-      if (!controller.signal.aborted) setRefreshPolicy(refreshPolicy);
-      const scanSources = (sources || []).map((s) => ({
-        ...sourceKeys(String(s.sourceLabel || ''), {
-          productType: s.productType, environment: s.environment, instanceName: s.instanceName,
-        }),
-        sourceId: s.sourceId,
-        scanStatus: s.scanStatus, errorCode: s.errorCode, lastAttemptAt: s.lastAttemptAt,
-        consecutiveFailures: s.consecutiveFailures,
-        // 2026-11-28：服务端下发的真实实例名集合（sourceLabel 第三段是注册别名，不能用来匹配）
-        instanceNames: s.instanceNames ?? null,
-      }));
-      const built = records.map((c) => {
-        const ctx = scanContextOf(c, scanSources);
-        return toPipelineRow(c, ctx.matched, ctx);
-      });
-      if (!controller.signal.aborted) {
-        setRows(built);
-        setUpdatedAt(Date.now());
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setLoadError(requestFailureReason(error));
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
+  const pipelineQuery = usePipelineRows(active && canView && !sessionExpired, autoRefresh);
+  const { refetch: refetchPipeline } = pipelineQuery;
+  const load = useCallback(async () => { await refetchPipeline(); }, [refetchPipeline]);
+  useEffect(() => {
+    setLoading(pipelineQuery.isFetching);
+    if (pipelineQuery.data) {
+      setRows(pipelineQuery.data.rows);
+      setUpdatedAt(pipelineQuery.dataUpdatedAt || Date.now());
+      setRefreshPolicy(pipelineQuery.data.refreshPolicy);
+      setLoadError(null);
     }
-  }, []);
-
-  useEffect(() => {
-    if (!canView) return undefined;
-    void load();
-    return () => abortRef.current?.abort();
-  }, [canView, load]);
-
-  useEffect(() => {
-    if (!active || !autoRefresh || !canView) return undefined;
-    const timer = window.setInterval(() => { void load(); }, AUTO_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [active, autoRefresh, canView, load]);
+    if (pipelineQuery.isError) setLoadError(requestFailureReason(pipelineQuery.error));
+  }, [pipelineQuery.data, pipelineQuery.dataUpdatedAt, pipelineQuery.error, pipelineQuery.isError, pipelineQuery.isFetching]);
 
   const sseRefreshTimerRef = useRef<number | null>(null);
   useEffect(() => () => {

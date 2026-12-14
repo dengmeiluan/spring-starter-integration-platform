@@ -1,16 +1,15 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { TableProps } from 'antd';
-import { calculateWindowSpacers, type WindowedRenderView } from '../../features/windowedTable';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { useWindowedTbodyComponents } from '../../features/windowedTableTbody';
-import { useTableWindowSync } from '../../hooks/useTableWindowSync';
+import { includeVirtualAnchor } from '../../features/table/virtualRange';
 
 /**
  * 表格窗口化单源（2026-12-07 收进引擎）。
  *
- * <p>此前窗口化由宿主自装：连接表（ConnectionsTable）用 useTableWindowSync，资源中心
- * （ResourceLocatorPage）手写了一份等价的滚动→窗口同步；行高校准写了三遍、兜底行高
- * 常量（87/65）散落十处。宿主只需声明 `virtual`，其余（切片、占位行、行高实测、
+ * <p>表格窗口由 TanStack Virtual 管理。宿主只声明 `virtual`，这里负责连接行切片、
+ * 上下占位行、动态高度测量、
  * 键盘导航锚点、查找出窗滑动）全部在这里。</p>
  *
  * <p>滚动容器约定：有 `scroll.y` 时 antd 的滚动体是 `.ant-table-body`，否则是
@@ -19,17 +18,16 @@ import { useTableWindowSync } from '../../hooks/useTableWindowSync';
 export const TABLE_WINDOWING_MIN_ROWS = 80;
 const SCROLLER_SELECTOR = '.ant-table-body, .ant-table-content';
 /** 首窗保守上限：首帧不露白，同步 effect 收敛前也不会空表（2026-11-24 空窗死锁判例）。 */
-const INITIAL_WINDOW: WindowedRenderView = { start: 0, count: 40 };
-const FALLBACK_ROW_HEIGHT = 52;
+const OVERSCAN_ROWS = 12;
 
 export interface TableWindowOptions {
   enabled: boolean;
   total: number;
   containerRef: RefObject<HTMLDivElement | null>;
-  /** 行高变化的外部信号（密度切换等）。 */
-  densitySignal?: unknown;
   /** 声明列宽签名（列宽变化时重挂测量行）。 */
   widthSignature: string;
+  /** 行高变化的外部信号（密度切换等）。 */
+  densitySignal?: unknown;
   estimatedRowHeight?: number;
 }
 
@@ -47,67 +45,55 @@ export interface TableWindowState<Row> {
 }
 
 export function useTableWindow<Row>(opts: TableWindowOptions): TableWindowState<Row> {
-  const { enabled, total, containerRef, densitySignal, widthSignature, estimatedRowHeight } = opts;
+  const { enabled, total, containerRef, widthSignature, densitySignal, estimatedRowHeight } = opts;
   const active = enabled && total > TABLE_WINDOWING_MIN_ROWS;
-  const [renderWindow, setRenderWindow] = useState<WindowedRenderView>(INITIAL_WINDOW);
-  const [measured, setMeasured] = useState(0);
-  const rowHeight = measured || estimatedRowHeight || FALLBACK_ROW_HEIGHT;
-
-  useLayoutEffect(() => {
-    if (total === 0) {
-      setMeasured(0);
-      return;
-    }
-    const row = containerRef.current?.querySelector<HTMLElement>('.ant-table-tbody > tr.ant-table-row');
-    if (!row) return;
-    const h = row.offsetHeight;
-    if (h > 0) setMeasured((current) => (current === h ? current : h));
-  }, [total, densitySignal, containerRef]);
-
   const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
   const anchorTimer = useRef<number | null>(null);
+  const virtualizer = useVirtualizer({
+    count: active ? total : 0,
+    getScrollElement: () => containerRef.current?.querySelector<HTMLElement>(SCROLLER_SELECTOR) ?? null,
+    estimateSize: () => estimatedRowHeight ?? 52,
+    overscan: OVERSCAN_ROWS,
+    getItemKey: (index) => index,
+    measureElement: (element) => element.getBoundingClientRect().height,
+    rangeExtractor: (range) => includeVirtualAnchor(defaultRangeExtractor(range), anchorIndex, total),
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+  useEffect(() => {
+    virtualizer.measure();
+  }, [densitySignal, virtualizer, widthSignature]);
+  const start = active && virtualItems.length ? virtualItems[0].index : 0;
+  const end = active && virtualItems.length ? virtualItems[virtualItems.length - 1].index + 1 : total;
+  const top = active && virtualItems.length ? virtualItems[0].start : 0;
+  const bottom = active && virtualItems.length ? Math.max(0, virtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end) : 0;
+
   const anchor = useCallback((index: number) => {
     setAnchorIndex(index);
     if (anchorTimer.current !== null) window.clearTimeout(anchorTimer.current);
     anchorTimer.current = window.setTimeout(() => setAnchorIndex(null), 600);
   }, []);
+  useEffect(() => () => {
+    if (anchorTimer.current !== null) window.clearTimeout(anchorTimer.current);
+  }, []);
 
-  useTableWindowSync({
-    regionRef: containerRef,
-    scrollerSelector: SCROLLER_SELECTOR,
-    total: active ? total : 0,
-    rowHeight,
-    renderWindow,
-    setRenderWindow,
-    anchorIndex,
-  });
-
-  const windowed = active && renderWindow.count > 0;
-  const spacers = useMemo(
-    () => (windowed
-      ? calculateWindowSpacers(renderWindow.start, renderWindow.count, rowHeight, total)
-      : { top: 0, bottom: 0 }),
-    [windowed, renderWindow, rowHeight, total],
-  );
-  const tbody = useWindowedTbodyComponents<Row>(spacers, widthSignature);
+  const windowed = active && virtualItems.length > 0;
+  const tbody = useWindowedTbodyComponents<Row>({ top, bottom }, widthSignature, virtualizer.measureElement);
 
   const slice = useCallback(
-    (rows: Row[]) => (windowed ? rows.slice(renderWindow.start, renderWindow.start + renderWindow.count) : rows),
-    [windowed, renderWindow],
+    (rows: Row[]) => (windowed ? rows.slice(start, end) : rows),
+    [windowed, start, end],
   );
 
   const scrollToIndex = useCallback((index: number) => {
-    const scroller = containerRef.current?.querySelector<HTMLElement>(SCROLLER_SELECTOR);
-    if (!scroller) return;
-    scroller.scrollTop = Math.max(0, rowHeight * index - scroller.clientHeight / 2);
-  }, [containerRef, rowHeight]);
+    virtualizer.scrollToIndex(index, { align: 'auto', behavior: 'smooth' });
+  }, [virtualizer]);
 
   return {
     active: windowed,
-    base: windowed ? renderWindow.start : 0,
+    base: windowed ? start : 0,
     slice,
     components: active ? tbody : undefined,
-    rowHeight,
+    rowHeight: estimatedRowHeight ?? 52,
     anchor,
     scrollToIndex,
   };
