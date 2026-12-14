@@ -341,6 +341,13 @@
             <artifactId>jakarta.el</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- MCP v2 outputSchema 真实 Draft 2020-12 校验门禁（离线仓已就绪，仅 test scope） -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>1.5.1</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
