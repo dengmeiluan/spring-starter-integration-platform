@@ -15,7 +15,7 @@ import SemanticTag from '../components/SemanticTag';
 import { PanelSkeleton } from '../components/console/PanelSkeleton';
 import { ResetFiltersButton } from '../components/console/ResetFiltersButton';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import PageFamilyTabs from '../components/PageFamilyTabs';
 import { SearchInput } from '../components/SearchInput';
 import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';

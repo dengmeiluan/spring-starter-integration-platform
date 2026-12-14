@@ -17,6 +17,7 @@
  * text / 未知格式不硬猜，返回空（没有语法就没有体检项）。
  */
 import { normalizeConfigFormat } from './configFormat.ts';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 
 import { classifyConfigLine } from './configLineTokenize.ts';
 
@@ -270,7 +271,7 @@ const VALIDATE_PREF_KEY = 'infra.config.contentValidate.v1';
 
 export function readValidatePref(): boolean {
   try {
-    return window.localStorage.getItem(VALIDATE_PREF_KEY) === '1';
+    return consolePrefsStorage.getItem(VALIDATE_PREF_KEY) === '1';
   } catch {
     // localStorage 被禁用（隐私模式/配额满）：当作默认关，不影响查看
     return false;
@@ -279,7 +280,7 @@ export function readValidatePref(): boolean {
 
 export function persistValidatePref(open: boolean): void {
   try {
-    window.localStorage.setItem(VALIDATE_PREF_KEY, open ? '1' : '0');
+    consolePrefsStorage.setItem(VALIDATE_PREF_KEY, open ? '1' : '0');
   } catch {
     // 写不进只影响「下次还记得」，不影响本次查看
   }

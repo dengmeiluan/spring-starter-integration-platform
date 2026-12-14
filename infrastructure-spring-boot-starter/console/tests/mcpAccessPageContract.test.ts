@@ -1594,10 +1594,10 @@ test('壳层登记了 MCP 路由、新页面名与左轨标签', () => {
   assert.match(app, /MCP 接入/);
   assert.match(app, /McpAccessPage/);
   assert.doesNotMatch(app, /McpToolsPage/, 'ConsoleApp 仍引用旧页面名——lazy import 会解析失败');
-  const imports = app.split('\n').filter((line) => /^import\s+'\.\/styles\//.test(line));
-  const mcpAt = imports.findIndex((line) => line.includes('mcp-tools.css'));
-  const polishAt = imports.findIndex((line) => line.includes('polish.css'));
-  assert.ok(mcpAt >= 0 && polishAt >= 0 && mcpAt < polishAt, 'mcp-tools.css 未接进固定级联序');
+  const styles = stripComments(readFileSync(new URL('../src/styles/tailwind.css', import.meta.url), 'utf8'));
+  assert.match(styles, /@import "\.\/mcp-tools\.css" layer\(components\);/);
+  assert.match(styles, /@import "\.\/polish\.css" layer\(components\);/);
+  assert.ok(styles.indexOf('mcp-tools.css') < styles.indexOf('polish.css'), 'mcp-tools.css 未接进固定级联序');
 });
 
 test('顶部单行水平工作台栏：消除侧栏套侧栏与 150px 空白展开死列，舞台获得 100% 全宽', () => {
@@ -1624,6 +1624,8 @@ test('04 读数带可收起：只藏数字格与用量图，操作按钮保留�
   // 与连接页/服务配置页同一个 useChromeCollapse、本页自己的偏好键——
   // 在别的页收起不该把这页也收起。收起时保留身份行与刷新/签发（在 ReadoutBand.scope 中常驻）。
   assert.match(page, /useChromeCollapse\('infra\.mcp\.overviewCollapsed\.v1'\)/, '没有接入收起 hook 或偏好键不是本页自己的');
+  assert.match(page, /consolePrefsStorage\.getItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'\)/);
+  assert.match(page, /consolePrefsStorage\.setItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'/);
   assert.match(page, /<ReadoutBand[\s\S]{0,80}?ariaLabel="密钥台账读数"[\s\S]{0,60}?items=\{overviewCollapsed \? undefined : \[/, '收起时没有藏数字格');
   assert.match(page, /overviewCollapsed \? null : usageBars/, '收起时没有藏用量图（读数带的一半）');
   // 2026-11-19：aria-pressed 改 aria-expanded——它是展开/收起语义不是按压选中，且取值
@@ -1808,11 +1810,10 @@ test('R19: 「按工具累计」chip 可点——带着 key 作用域跳 05 按�
 /*
  * ═══════════════ 2026-11-19 R33：MCP 页通知收编（最后一批）═══════════════
  *
- * <p>本页是全站 toast 反馈迁 notify 单源（ConsoleApp 挂载的 <NoticeHost />）的收尾页。
- * 为什么必须收编：message.useMessage() 与 NoticeHost 并存就是两条反馈链路——
+ * <p>本页是全站 toast 反馈迁 notify 单源（ConsoleApp 挂载的 sonner Toaster）的收尾页。
+ * 为什么必须收编：message.useMessage() 与单源 Toaster 并存就是两条反馈链路——
  * 位置、时长、语气档各自演化，同一个「已复制」在两页长得不一样只是时间问题；
- * 且附动作 toast（R11/R24 的能力）只有 notify 有载体。文案逐字不变；error 档
- * notify 无对应语气，统一落最近警示档 warning（R23a 同口径）。
+ * 且附动作 toast（R11/R24 的能力）只有 notify 有载体。文案逐字不变，error 使用真实错误语气。
  */
 
 test('R33: 反馈单源——页面不再 useApp/messageApi，antd 也不引入 message（2026-11-19）', () => {
@@ -1822,19 +1823,19 @@ test('R33: 反馈单源——页面不再 useApp/messageApi，antd 也不引入 
   assert.doesNotMatch(page, /\bmessageApi\b/, '仍残留 messageApi 调用——旧通道没有拆干净');
   assert.doesNotMatch(page, /\bmessageHolder\b/, '仍渲染 messageHolder——死渲染会随迁移腐烂');
   assert.doesNotMatch(page, /import \{[^}]*\bmessage\b[^}]*\} from 'antd'/, 'antd 导入里还留着 message（回流即静默坑）');
-  assert.match(page, /import \{ notify \} from '\.\.\/components\/NoticeHost';/, '没有接入 notify 单源入口');
+  assert.match(page, /import \{ notify \} from '\.\.\/components\/notice';/, '没有接入 notify 单源入口');
 });
 
-test('R33: notify 接线在场——文案不变，tone 按语义分流（error 档落 warning）', () => {
+test('R33: notify 接线在场——文案不变，tone 按语义分流', () => {
   // success 档代表：撤销是用户主动动作的完成回执
   assert.match(page, /notify\('已撤销', \{ tone: 'success' \}\)/, '撤销回执没有走 notify（或丢了 success 语气）');
   // 体检结论按 verdict 分流（fail=warning / 过=success）——分流被抹平就成了「全绿」
   assert.match(page, /notify\(report\.summary, \{ tone: 'warning' \}\)/, '体检 fail 结论没有落 warning 档');
   assert.match(page, /notify\(report\.summary, \{ tone: 'success' \}\)/, '体检通过结论没有落 success 档');
-  // 错误文案全部落最近警示档 warning（notify 无 error 档，R23a 口径）：
+  // 错误文案使用真实 error 档：
   // 五条单行 errorText 路由（更早留档/导出/签发保存/轮换/撤销）一条都不许丢
-  const routed = [...page.matchAll(/notify\(errorText\([^)]*\), \{ tone: 'warning' \}\)/g)].length;
-  assert.ok(routed >= 5, `errorText 错误只有 ${routed} 条按 warning 档走 notify——应有 5 条（含附动作那条为多行形态）`);
+  const routed = [...page.matchAll(/notify\(errorText\([^)]*\), \{ tone: 'error' \}\)/g)].length;
+  assert.ok(routed >= 5, `errorText 错误只有 ${routed} 条按 error 档走 notify——应有 5 条（含附动作那条为多行形态）`);
 });
 
 test('R33: 「复制 key 失败」toast 附「轮换」动作——提示即出口，轮换成功不叠 toast（2026-11-19）', () => {

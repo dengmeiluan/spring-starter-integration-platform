@@ -182,8 +182,8 @@ test('折行开关：localStorage 持久化（键登记 prefsKeys），开时 wr
   // 偏好键登记（prefsAllowlist 对账：没登记就红）
   assert.match(prefsKeys, /'infra\.config\.editWrap\.v1'/, '折行键必须登记 prefsKeys（没登记会被 allowlist 守卫抓）');
   assert.match(editDrawer, /const EDIT_WRAP_PREF_KEY = 'infra\.config\.editWrap\.v1';/, '编辑器必须用登记键读写');
-  assert.match(editDrawer, /localStorage\.getItem\(EDIT_WRAP_PREF_KEY\) === '1'/, '默认必须不折（载荷 1/0，缺省关）');
-  assert.match(editDrawer, /localStorage\.setItem\(EDIT_WRAP_PREF_KEY, next \? '1' : '0'\);/, '翻转必须写回（持久化）');
+  assert.match(editDrawer, /consolePrefsStorage\.getItem\(EDIT_WRAP_PREF_KEY\) === '1'/, '默认必须不折（载荷 1/0，缺省关）');
+  assert.match(editDrawer, /consolePrefsStorage\.setItem\(EDIT_WRAP_PREF_KEY, next \? '1' : '0'\);/, '翻转必须写入统一偏好 store');
   // 开时 wrap=soft + pre-wrap；行号槽收起（textarea 折行下行号无法与视觉行对齐）
   assert.match(editDrawer, /wrap=\{wrapDraft \? 'soft' : 'off'\}/, 'wrap 属性必须随开关切 soft/off');
   // whiteSpace 两态随 2026-11-22 overlay 语法高亮移入共享几何（textarea 与 overlay

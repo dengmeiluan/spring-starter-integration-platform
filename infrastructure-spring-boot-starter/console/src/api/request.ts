@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import { useAuthStore } from '../store/auth';
 import type { ApiResult } from '../types';
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
@@ -159,8 +159,8 @@ request.interceptors.response.use(
       const apiError = toApiError(result, response.status);
       if (shouldPresentRequestError(response.config)) {
         // 2026-11-19 R23a：全局兜底错误迁 notify 单源（antd 静态 message 无 App
-        // 上下文时静默不显示，是既知坑）；tone 无 error 档，落最近警示档 warning。
-        notify(apiError.message, { tone: 'warning' });
+        // 上下文时静默不显示，是既知坑）。
+        notify(apiError.message, { tone: 'error' });
       }
       return Promise.reject(apiError);
     }
@@ -192,7 +192,7 @@ request.interceptors.response.use(
       // 2026-11-19 R23a：同上，网络层/HTTP 错误的全局兜底也迁 notify 单源。
       // 取消是用户/导航的选择，不是错误——静默（2026-11-24：换页中断读请求后
       // 每页都会弹一条「已取消」，比不取消更吵）。
-      notify(apiError.message, { tone: 'warning' });
+      notify(apiError.message, { tone: 'error' });
     }
     return Promise.reject(apiError);
   },

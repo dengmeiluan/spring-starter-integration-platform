@@ -64,7 +64,7 @@ test('面板类型段渲染 SemanticTag：分组头整枚徽标，最近使用�
   // 最近使用条目：类型徽标在前、条目主文本仍是标题（徽标只做身份扫读，不抢主信息）
   assert.match(
     palette,
-    /<SemanticTag tone=\{paletteObjectTypeTone\(item\.objectType\)\}>\s*\{paletteObjectTypeLabel\(item\.objectType\)\}\s*<\/SemanticTag>\s*\{item\.title\}/,
+    /<SemanticTag tone=\{paletteObjectTypeTone\(item\.objectType\)\}>\s*\{paletteObjectTypeLabel\(item\.objectType\)\}\s*<\/SemanticTag>[\s\S]{0,180}<HighlightMatch text=\{item\.title\}/,
     '最近使用条目应为「类型徽标 + 标题主文本」，且 tone 走 paletteObjectTypeTone',
   );
 });
@@ -77,8 +77,8 @@ test('编辑抽屉经 ConsoleDrawer 接 useResizableDrawer：独立键记忆、�
   assert.match(modal, /defaultWidth="min\(640px, 100vw\)"/, '无记忆宽度时必须回退默认串');
   // 拖拽记忆与手柄三件套收敛到唯一 ConsoleDrawer 外壳
   assert.match(consoleDrawer, /useResizableDrawer\(/, 'ConsoleDrawer 未接入 useResizableDrawer');
-  assert.match(consoleDrawer, /drawerWidth !== undefined \? drawerWidth : defaultWidth/, 'ConsoleDrawer 未在无记忆宽度时回退 defaultWidth');
-  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawer, /drawerWidth \?\? numericSize\(defaultWidth\)/, 'ConsoleDrawer 未在无记忆宽度时回退 defaultWidth');
+  assert.match(consoleDrawer, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
 });
 
 // ── 4. 掩码占位 mono ─────────────────────────────────────

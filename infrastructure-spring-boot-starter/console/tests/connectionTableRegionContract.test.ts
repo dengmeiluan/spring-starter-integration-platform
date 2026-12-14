@@ -54,9 +54,9 @@ test('右键菜单由调用方 preventDefault 后传入坐标', () => {
   assert.match(source, /<TableContextMenu/);
 });
 
-test('换页长：显式传参重载 + 写 localStorage + 清 URL page 参数', () => {
+test('换页长：显式传参重载 + 写入 ConsolePrefs + 清 URL page 参数', () => {
   assert.match(source, /table\.onPageSizeChange\(nextPageSize\)/);
-  assert.match(source, /window\.localStorage\.setItem\(table\.pageSizeStorageKey/);
+  assert.match(source, /consolePrefsStorage\.setItem\(table\.pageSizeStorageKey/);
   assert.match(source, /pageToParams\(params, 1\)/);
   assert.match(source, /window\.history\.replaceState/);
 });

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Segmented, Tooltip } from 'antd';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 
 /**
  * 连接中心的两种浏览粒度（2026-11-25）。
@@ -16,7 +17,7 @@ const VIEW_SWITCH_HINT = '实例视图按「产品 + 实例」去重；同实例
 export function useConnectionViewSwitch(): [ConnectionViewMode, (mode: ConnectionViewMode) => void] {
   const [view, setView] = useState<ConnectionViewMode>(() => {
     try {
-      return window.localStorage.getItem(STORAGE_KEY) === 'instances' ? 'instances' : 'list';
+      return consolePrefsStorage.getItem(STORAGE_KEY) === 'instances' ? 'instances' : 'list';
     } catch {
       return 'list';
     }
@@ -24,7 +25,7 @@ export function useConnectionViewSwitch(): [ConnectionViewMode, (mode: Connectio
   const change = useCallback((mode: ConnectionViewMode) => {
     setView(mode);
     try {
-      window.localStorage.setItem(STORAGE_KEY, mode);
+      consolePrefsStorage.setItem(STORAGE_KEY, mode);
     } catch {
       /* 无痕模式可能抛错：视图仍可切，只是不记忆 */
     }

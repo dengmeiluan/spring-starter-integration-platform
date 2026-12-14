@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 import { Alert, Button, Input, Tooltip, Typography } from 'antd';
 import { EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { CopyButton } from './CopyButton';
@@ -135,7 +136,7 @@ const NOTE_TEXT_MAX_LENGTH = 1024;
 
 function readCollapsedPanelSections(): Set<string> {
   try {
-    const raw = window.localStorage.getItem(PANEL_SECTIONS_COLLAPSED_KEY);
+    const raw = consolePrefsStorage.getItem(PANEL_SECTIONS_COLLAPSED_KEY);
     if (!raw) {
       return new Set();
     }
@@ -216,7 +217,7 @@ export function ResourceDetailPanels({ resourceKey, environment, active, onCopy,
         next.add(storageKey);
       }
       try {
-        window.localStorage.setItem(PANEL_SECTIONS_COLLAPSED_KEY, JSON.stringify([...next]));
+        consolePrefsStorage.setItem(PANEL_SECTIONS_COLLAPSED_KEY, JSON.stringify([...next]));
       } catch {
         /* 写不进只影响「记忆」，本次切换不受影响 */
       }

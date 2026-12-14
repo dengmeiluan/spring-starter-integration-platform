@@ -62,7 +62,7 @@ await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-           localStorage.setItem('infra-console-theme', 'light');`,
+           localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));`,
 });
 
 const AUDIT = `(() => {

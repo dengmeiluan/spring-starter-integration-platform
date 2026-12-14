@@ -83,7 +83,7 @@ test('.ant-table 样式覆写只允许出现在 src/styles/console-table.css', (
   const stylesDir = new URL('../src/styles/', import.meta.url);
   const offenders: string[] = [];
   for (const file of readdirSync(stylesDir)) {
-    if (!file.endsWith('.css') || file === 'console-table.css' || file === 'antd-dark-vars.css') continue;
+    if (!file.endsWith('.css') || file === 'console-table.css') continue;
     const css = readFileSync(new URL(`../src/styles/${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     if (/\.ant-table\b|\.ant-table-/.test(css)) offenders.push(file);
   }

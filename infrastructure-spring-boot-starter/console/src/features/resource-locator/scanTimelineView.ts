@@ -21,6 +21,7 @@ import type {
   InfrastructureResourceScanCoverageVO,
   ResourceSourceDescriptor,
 } from '../../api/infrastructure';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 
 // ── 徽标映射 ──────────────────────────────────────────────────────────────
 
@@ -336,7 +337,7 @@ function isScanRefreshSnapshot(value: unknown): value is ScanRefreshSnapshot {
 }
 
 /** 读最近一次快照；无/损坏/隐私模式一律 null（快照是增强，不是数据面）。 */
-export function loadScanSnapshot(storage: ScanSnapshotStorage = window.localStorage): ScanRefreshSnapshot | null {
+export function loadScanSnapshot(storage: ScanSnapshotStorage = consolePrefsStorage): ScanRefreshSnapshot | null {
   try {
     const raw = storage.getItem(SCAN_SNAPSHOT_STORAGE_KEY);
     if (!raw) return null;
@@ -348,14 +349,14 @@ export function loadScanSnapshot(storage: ScanSnapshotStorage = window.localStor
 
 export function saveScanSnapshot(
   snapshot: ScanRefreshSnapshot,
-  storage: ScanSnapshotStorage = window.localStorage,
+  storage: ScanSnapshotStorage = consolePrefsStorage,
 ): void {
   try {
     storage.setItem(SCAN_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
   } catch { /* 隐私模式/配额满：只失去回看，不影响本次会话 */ }
 }
 
-export function clearScanSnapshot(storage: ScanSnapshotStorage = window.localStorage): void {
+export function clearScanSnapshot(storage: ScanSnapshotStorage = consolePrefsStorage): void {
   try {
     storage.removeItem(SCAN_SNAPSHOT_STORAGE_KEY);
   } catch { /* 同上 */ }

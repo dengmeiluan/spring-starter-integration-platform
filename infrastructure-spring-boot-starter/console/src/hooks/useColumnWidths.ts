@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 import {
   clampPanelColWidth,
   parsePanelColWidths,
@@ -14,7 +15,7 @@ import {
 export function useColumnWidths(storageKey: string) {
   const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
     try {
-      return parsePanelColWidths(window.localStorage.getItem(storageKey));
+      return parsePanelColWidths(consolePrefsStorage.getItem(storageKey));
     } catch {
       return {};
     }
@@ -46,7 +47,7 @@ export function useColumnWidths(storageKey: string) {
         };
         setColWidths(next);
         try {
-          window.localStorage.setItem(storageKey, JSON.stringify(next));
+          consolePrefsStorage.setItem(storageKey, JSON.stringify(next));
         } catch {
           /* 非浏览器环境/隐私模式：仅内存态 */
         }
@@ -64,7 +65,7 @@ export function useColumnWidths(storageKey: string) {
     delete next[widthKey];
     setColWidths(next);
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
+      consolePrefsStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
       /* 非浏览器环境/隐私模式 */
     }
@@ -76,7 +77,7 @@ export function useColumnWidths(storageKey: string) {
     colWidthsRef.current = merged;
     setColWidths(merged);
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(merged));
+      consolePrefsStorage.setItem(storageKey, JSON.stringify(merged));
     } catch {
       /* 非浏览器环境/隐私模式 */
     }
@@ -93,7 +94,7 @@ export function useColumnWidths(storageKey: string) {
       };
       setColWidths(next);
       try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
+        consolePrefsStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
         /* 非浏览器环境/隐私模式 */
       }
@@ -105,7 +106,7 @@ export function useColumnWidths(storageKey: string) {
     colWidthsRef.current = {};
     setColWidths({});
     try {
-      window.localStorage.removeItem(storageKey);
+      consolePrefsStorage.removeItem(storageKey);
     } catch {
       /* 非浏览器环境/隐私模式 */
     }

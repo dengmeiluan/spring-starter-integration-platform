@@ -79,7 +79,7 @@ function installFailureLayer(theme) {
   return send('Page.addScriptToEvaluateOnNewDocument', {
     source: `
       localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-      localStorage.setItem('infra-console-theme', '${theme}');
+      localStorage.setItem('infra.console.prefs.v1', JSON.stringify({state:{theme:'${theme}'},version:1}));
       document.addEventListener('DOMContentLoaded', function () {
         setTimeout(function () {
           const Base = window.XMLHttpRequest;

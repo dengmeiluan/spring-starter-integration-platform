@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **87** 个脚本，其中 **0** 个缺头注释。
+共 **86** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -21,7 +21,6 @@
 | `demo-backend.mjs` | 在线演示站的合成数据层（2026-11-14） | — |
 | `design-mock-data.mjs` | 设计验收 mock 数据（三中心全量形状）。 | — |
 | `flat-preview.mjs` | 扁平化像素验收预览器（零依赖）。 | — |
-| `gen-dark-vars.mjs` | 68 轮主题架构：抓取亮→暗切换的全部 CSS 自定义属性 diff，生成静态暗色覆盖表 | — |
 | `lint-guard.mjs` | ESLint 增量守卫：不允许新增 lint 问题。 | — |
 | `mcp-production-ban.mjs` | 生产写禁令对抗测试的跨平台入口（2026-11-25）。 | — |
 | `predicates.mjs` | 门禁判据（纯函数，可单测自证）。 | — |
@@ -46,7 +45,7 @@
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
 | `verify-click-census.mjs` | 能力点击普查（2026-11-24，用户要求「mock 页面全部板块全部能力可复现点击」）。 | Chrome |
 | `verify-cls.mjs` | 加载期布局偏移（CLS）门禁（2026-11-24 v3.20）。 | Chrome / 自动起预览站 |
-| `verify-col-resize.mjs` | 列宽拖拽「方向」门禁（2026-11-27 用户实报补装）。 | 自动起预览站 |
+| `verify-col-resize.mjs` | 列宽拖拽与表头交互丝滑度门禁（2026-12-08 升级：1:1 独立列宽 + 零误排序 + Esc 回滚 + Home 复位）。 | 自动起预览站 |
 | `verify-connections-instances.mjs` | 连接中心「实例聚合」视图真交互验收（2026-11-25）。 | 自动起预览站 |
 | `verify-dark-surfaces.mjs` | 暗色面全量扫描（2026-11-25，用户「暗色主题下的问题怎么还没修复完」「全面扫描」）。 | Chrome |
 | `verify-dbx-export.mjs` | DBX 一键导入配置导出 · 真实交互门禁（2026-11-24 v3.28）。 | Chrome / 自动起预览站 |

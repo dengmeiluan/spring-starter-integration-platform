@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { readExpandedPreference, useConsolePrefsStore } from '../store/consolePrefs.ts';
 
 /**
  * 折叠 / 展开偏好持久化单源（2026-12-07 合并 features/connections/expandedPreference
@@ -6,20 +7,12 @@ import { useCallback, useState } from 'react';
  */
 export function useExpandedPreference(storageKey: string) {
   const [expanded, setExpanded] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(storageKey) === '1';
-    } catch {
-      return false;
-    }
+    return readExpandedPreference(storageKey);
   });
   const toggle = useCallback(() => {
     setExpanded((current) => {
       const next = !current;
-      try {
-        window.localStorage.setItem(storageKey, next ? '1' : '0');
-      } catch {
-        /* 隐私模式：仅本次内存态 */
-      }
+      useConsolePrefsStore.getState().setExpanded(storageKey, next);
       return next;
     });
   }, [storageKey]);

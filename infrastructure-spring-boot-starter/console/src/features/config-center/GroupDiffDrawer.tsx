@@ -6,7 +6,7 @@ import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { EmptyState } from '../../components/EmptyState';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
 import { downloadText } from '../table-align/tableExport';
 import { exportDateStamp } from '../../utils/datetime.ts';
 import { SoftBreakText } from '../../components/SoftBreakText';

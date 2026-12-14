@@ -24,10 +24,10 @@ import { EmptyState } from '../components/EmptyState';
 import { KeyValueList, type KeyValueItem } from '../components/KeyValueList';
 import { ConsoleTable, type ConsoleSortState, type ConsoleTableColumn } from '../components/table/ConsoleTable';
 import { StatusDot } from '../components/StatusDot';
-// 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
+// 2026-11-19 R36：连接页反馈收口 notify 单源（sonner Toaster）。为什么：antd useMessage
 // 的 messageApi 每次渲染都是新对象（见下方白屏事故链），而 notify 是模块级函数、
 // 引用恒定——依赖数组从此不再需要为它写 ref 镜像或防抖注释。
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
 import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
@@ -80,6 +80,7 @@ import { buildConnectionFamilySegmentOptions } from './familySegmentOptions';
 import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColumns } from '../features/connections/connectionTablePrefs';
 import { CONNECTION_DEFAULT_PAGE_SIZE, withPageSizeParam } from '../features/connections/connectionPager';
 import type { TablePrefs } from '../features/connections/connectionTablePrefs';
+import { consolePrefsStorage, readTablePrefs, useConsolePrefsStore } from '../store/consolePrefs.ts';
 import { buildColumnMenuItems } from '../features/table-align/columnMenu';
 import { useColumnPrefs } from '../features/table-align/useColumnPrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
@@ -234,7 +235,7 @@ const isValidPageSize = (value: number): boolean =>
   (CONNECTION_PAGE_SIZE_OPTIONS as readonly number[]).includes(value);
 
 const readPersistedPageSize = (): number => {
-  const raw = window.localStorage.getItem(CONNECTION_PAGE_SIZE_STORAGE_KEY);
+  const raw = consolePrefsStorage.getItem(CONNECTION_PAGE_SIZE_STORAGE_KEY);
   const value = Number(raw);
   return isValidPageSize(value) ? value : CONNECTION_DEFAULT_PAGE_SIZE;
 };
@@ -254,7 +255,7 @@ const readInitialPageSize = (): number => {
 // connectionPagePresentation（纯函数，便于单测）。
 
 export default function ConnectionsPage({ active = true }: { active?: boolean } = {}) {
-  /* 2026-11-19 R36：本页反馈已全部收口 notify 单源（NoticeHost 承载），antd
+  /* 2026-11-19 R36：本页反馈已全部收口 notify 单源（sonner Toaster 承载），antd
      useMessage 退役。历史包袱注记：messageApi 每次渲染都是新对象，曾三度把
      依赖它的 useCallback/useMemo 推进 React #185 无限 setState（整页白屏），
      为此养过 messageApiRef 镜像与成段「不许进依赖」注释——notify 是模块级
@@ -461,8 +462,8 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
       ? { field: knownField, order } : null;
   });
   // W3 规格D6：密度与列可见性偏好（localStorage 持久化，merge 纯函数负责容错回退）。
-  const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => mergeColumnPrefs(
-    window.localStorage.getItem(TABLE_PREFS_STORAGE_KEY),
+  const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => (
+    readTablePrefs(TABLE_PREFS_STORAGE_KEY, mergeColumnPrefs) ?? mergeColumnPrefs(null)
   ));
   // 健康带「待验证」展开面板开关（W1 只读统计；W2 在面板内回归验证动作）。
   const [pendingExpanded, setPendingExpanded] = useState(false);
@@ -1156,7 +1157,7 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
   const [paletteOpen, setPaletteOpen] = useState(false);
   // ⌘K 命令面板快捷键走 usePageHotkeys；表内查找 Ctrl/⌘+F 由 ConsoleTable 内置 useTableSearch 接管。
   usePageHotkeys('.infrastructure-connections-page', [
-    { key: 'k', onTrigger: () => setPaletteOpen((open) => !open) },
+    { id: 'palette', onTrigger: () => setPaletteOpen((open) => !open) },
   ]);
   const runPaletteCommand = useCallback((command: PaletteCommand) => {
     if (command.kind === 'filter-health') {
@@ -1294,14 +1295,7 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
   // + widths 列宽拖拽记忆 2026-09-06）。
   const applyTablePrefs = useCallback((next: TablePrefs) => {
     setTablePrefs(next);
-    window.localStorage.setItem(TABLE_PREFS_STORAGE_KEY, JSON.stringify({
-      hidden: next.columns.filter((column) => !column.visible).map((column) => column.key),
-      density: next.density,
-      widths: next.widths,
-      // 二百四十四批（E 批）：列序/前 N 列冻结偏好
-      order: next.order,
-      freezeN: next.freezeN,
-    }));
+    useConsolePrefsStore.getState().setTablePrefs(TABLE_PREFS_STORAGE_KEY, next);
   }, []);
   /* 2026-12-02 合并重复实现：三个列偏好动作收进 features/table-align/useColumnPrefs。 */
   const { moveColumnOrder, toggleColumnVisibility, setFreezeN, resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs } = useColumnPrefs(
@@ -2997,7 +2991,7 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
   return (
     <div className={`page-panel infrastructure-connections-page${connectionView === 'instances' ? ' is-instances-view' : ''}`}>
       <ConnectionPageChrome
-        // 2026-11-19 R36：页面反馈已走 NoticeHost，antd message 容器退役——
+        // 2026-11-19 R36：页面反馈已走 sonner，antd message 容器退役——
         // Chrome 的插槽（ReactNode）传 null 保持其 props 契约不变（锁外组件）。
         contextHolder={null}
         sessionExpired={sessionExpired}

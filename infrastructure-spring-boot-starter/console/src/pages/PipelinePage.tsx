@@ -27,7 +27,7 @@ import { useAuthStore } from '../store/auth';
 import ConsoleSessionGate from '../components/ConsoleSessionGate';
 import { PermissionStateResult } from '../components/PermissionStateResult';
 import { LoadFailureAlert } from '../components/LoadFailureAlert';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import SemanticTag, { type SemanticTagTone } from '../components/SemanticTag';
 import EmptyState from '../components/EmptyState';
 import { ConsoleTable, type ConsoleTableColumn } from '../components/table/ConsoleTable';

@@ -66,7 +66,7 @@ await send('Page.enable');
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'dbx-gate'},version:0}));
-    localStorage.setItem('infra-console-theme', 'light');
+    localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
     // 连接视图偏好持久化（2026-11-25 实例聚合）：本门禁按「连接表格」定位首行，
     // 固定从列表档开跑（否则沿用上一轮实例视图 → 表格选择器整片落空）。
     localStorage.setItem('infra.connections.viewMode.v1', 'list');

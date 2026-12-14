@@ -55,7 +55,7 @@ await send('Emulation.setDeviceMetricsOverride', {
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'render-check'},version:0}));
-    localStorage.setItem('infra-console-theme', JSON.stringify({state:{mode:'light'},version:0}));
+    localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
   `,
 });
 

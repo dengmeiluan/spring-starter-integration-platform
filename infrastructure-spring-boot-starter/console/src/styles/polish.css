@@ -424,8 +424,7 @@
 
 /* 深色下的横幅底色（2026-11-14 补）：
    实测深色模式下 `infra-slim-alert` 系列横幅仍是浅色底 + 深色字——与整页深色画面割裂。
-   根因是 `antd-dark-vars.css` 的暗色变量只作用于 `html[data-theme='dark'] [class*='css-var-']`，
-   而这些 Alert 渲染在 ConfigProvider 容器之外，拿不到翻转后的 `--ant-color-*-bg`。
+   Ant Design 暗色算法由 ConfigProvider 供给；这些根级 Alert 仍需令牌化语义底色。
    这里按语义令牌显式给出暗色底/边/字，**不硬编码颜色**（值取自 tokens.css 的暗色语义层）。 */
 html[data-theme='dark'] .infra-slim-alert.ant-alert-warning,
 html[data-theme='dark'] .infra-session-expired-notice.ant-alert-warning {
@@ -763,20 +762,9 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   line-height: 16px;
 }
 
-/* 行/列右键菜单：条目 hover 反馈（此前只有内联壳样式，按钮无 hover）+ 暗色投影 */
-.infra-ctx-menu button:hover {
-  background: var(--qh-fill-secondary);
-}
-html[data-theme='dark'] .infra-ctx-menu {
-  box-shadow: none !important;
-}
-
 /* ===== 微信扁平暗色：antd 覆盖层/表单表面跟随自研令牌 ===== */
-/* 陈旧生成物 antd-dark-vars.css 的浮层/输入仍是旧紫 rgba(28,27,46,.92)；此处以令牌直管
-   暗色覆盖层与表单表面（表格保留原样，避免与 .infrastructure-table 冻结列底冲突）。
-   令牌来自 tokens.ts，双主题同源。必须带 html 前缀抬一级特异性：antd6 样式经 cssinjs
-   在运行时注入 <head> 尾部，与构建期 CSS 同特异性时后写者胜（实测 [data-theme] 版的
-   抽屉/输入覆盖全部落败，命令面板整面仍是旧紫）。 */
+/* 暗色覆盖层与表单表面走同一套设计令牌，表格冻结列由 .infrastructure-table 规则管理。
+   html 前缀用于确保主题令牌优先于 Ant Design 运行时样式。 */
 html[data-theme='dark'] .ant-modal-content,
 html[data-theme='dark'] .ant-modal-container,
 html[data-theme='dark'] .ant-drawer-content,

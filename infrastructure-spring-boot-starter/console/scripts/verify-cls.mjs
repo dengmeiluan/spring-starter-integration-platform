@@ -81,7 +81,7 @@ await send('Network.setCacheDisabled', { cacheDisabled: true });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'cls-check'},version:0}));
-    localStorage.setItem('infra-console-theme', 'light');
+    localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
     // 连接视图偏好持久化（2026-11-25 实例聚合）：固定从列表档开跑，否则 CLS 用例的
     // 「连接行」选择器会落在实例视图上，整条用例变成假红。
     localStorage.setItem('infra.connections.viewMode.v1', 'list');

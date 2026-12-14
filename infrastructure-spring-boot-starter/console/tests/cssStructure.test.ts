@@ -30,10 +30,9 @@ const STYLE_FILES = [
   // 2026-12-07 精密控制面 v4：全站唯一表格样式层 + 全局界面语言层（彻底取代旧 wechat-flat.css）。
   'console-table.css',
   'control-plane.css',
-  // 68 轮：antd 暗色变量静态覆盖表（生成物）——主题切换纯 CSS 级联的关键，
-  // 必须最后导入；令牌变化时用 console/scripts/gen-dark-vars.mjs 再生成（二百四十四批 I4 收编入仓）。
-  'antd-dark-vars.css',
 ] as const;
+const STYLE_ENTRY_FILE = 'tailwind.css';
+const STYLE_IMPORT_ORDER = [...STYLE_FILES];
 
 const stylesDir = new URL('../src/styles/', import.meta.url);
 const styleSource = (f: string) => readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -93,28 +92,32 @@ export function parseCssRules(css: string, minRules = 4): Array<{ media: string 
   return rules;
 }
 
-test('六个切片只从 ConsoleApp.tsx 按固定级联序单点导入', () => {
-  const app = consoleAppSource();
-  const importLines = app
+test('Tailwind 样式入口从 main.tsx 单点导入，切片按固定级联序加载', () => {
+  const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const importLines = main
     .split('\n')
     .filter((l) => l.match(/^import\s+'\.\/styles\//));
   assert.deepEqual(
     importLines.map((l) => l.replace(/^import\s+'\.\/styles\//, '').replace(/';$/, '')),
-    [...STYLE_FILES],
-    '切片导入与固定级联序不一致——顺序即行为，不得重排；新增切片请同步 STYLE_FILES',
+    [STYLE_ENTRY_FILE],
+    'main.tsx 必须只导入 Tailwind 样式入口',
   );
+  const entry = styleSource(STYLE_ENTRY_FILE);
+  const componentImports = [...entry.matchAll(/^@import "\.\/([^\"]+)" layer\(components\);$/gm)]
+    .map((match) => match[1]);
+  assert.deepEqual(componentImports, STYLE_IMPORT_ORDER, 'Tailwind 样式中的切片级联顺序漂移');
   // 单点导入：其余任何 src 文件都不得再引 styles/*.css（双重导入会随模块图顺序漂移级联）
   const offenders: string[] = [];
   for (const f of readdirSync(new URL('../src', import.meta.url), { recursive: true }) as string[]) {
-    if (!/\.(tsx?|css)$/.test(f) || f === 'ConsoleApp.tsx') continue;
+    if (!/\.(tsx?|css)$/.test(f) || f === 'ConsoleApp.tsx' || f === 'main.tsx') continue;
     const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
     if (/import\s+'\.\/styles\/|import\s+'\.\.\/styles\//.test(src)) offenders.push(f);
   }
-  assert.deepEqual(offenders, [], 'styles/ 只允许 ConsoleApp.tsx 单点导入，发现绕过入口的引用');
+  assert.deepEqual(offenders, [], '样式切片只允许从 styles/tailwind.css 导入，发现绕过入口的引用');
 });
 
 // 机器生成的单规则切片（一条覆盖规则承载全部变量）：不适用 >3 规则启发式
-const GENERATED_STYLE_FILES = ['antd-dark-vars.css'] as const;
+const GENERATED_STYLE_FILES: readonly string[] = [];
 
 test('全站无重复选择器——同 (媒体上下文, 选择器) 只允许出现一次', () => {
   const seen = new Map<string, number>();
@@ -136,16 +139,17 @@ test('全站无重复选择器——同 (媒体上下文, 选择器) 只允许�
   );
 });
 
-test('切片目录之外无孤儿样式文件、切片内不得再 @import', () => {
+test('切片目录之外无孤儿样式文件，Tailwind 入口统一导入切片', () => {
   const files = readdirSync(stylesDir).filter((f) => f.endsWith('.css'));
   assert.deepEqual(
-    files.filter((f) => !(STYLE_FILES as readonly string[]).includes(f)),
+    files.filter((f) => f !== STYLE_ENTRY_FILE && !(STYLE_FILES as readonly string[]).includes(f)),
     [],
-    'styles/ 下出现未登记的切片——请加入 STYLE_FILES 并接进 ConsoleApp 导入序',
+    'styles/ 下出现未登记切片——请加入 STYLE_FILES 并接入 Tailwind 入口',
   );
   for (const f of STYLE_FILES) {
-    assert.doesNotMatch(styleSource(f), /^\s*@import/m, `${f} 内部不得再 @import（保持单层结构）`);
+    assert.doesNotMatch(styleSource(f), /^\s*@import/m, `${f} 只能由 Tailwind 入口导入`);
   }
+  assert.match(styleSource(STYLE_ENTRY_FILE), /@import "tailwindcss"/);
 });
 
 /**
@@ -474,8 +478,10 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 页头实时 SSE 胶囊、桌面侧栏分组发丝与 3px 钴蓝选中条、ScanTimeline 防右缘裁切覆写。
  * **2026-12-08 2.0.442 全站横向列头表格重构 + 彻底清零左侧 K-V 布局回调（10803 → 10517，净删 286 行 CSS）**：
  * 平台链接退役旧竖向分组卡片堆叠样式，detail-drawer/sources/mcp/polish 彻底退役旧左侧 K-V（88/120/160/84/64px）规则，
- * 全站抽屉/约定/客户端接入/审计展开行统一收编为横向列头规格表。基线同步收回至 10517，维持 40 行真实余量护栏。 */
-const STYLE_LINE_BASELINE = 10517;
+ * 全站抽屉/约定/客户端接入/审计展开行统一收编为横向列头规格表。基线同步收回至 10517，维持 40 行真实余量护栏。
+ * 2026-12-14 U1：移除 379 行 CDP antd-dark-vars 生成覆写，主题转 ConfigProvider 原生算法；
+ * 新增 Tailwind v4 入口与运维 UI 令牌，原生 Drawer 调宽移除 26 行旧手柄规则，实测 10187，基线同步收回。 */
+const STYLE_LINE_BASELINE = 10187;
 /* 2026-12-01 +76：表格架构统一（2026-12-01）——表头整格拖拽/禁选字/手柄锚列缘/排序三角悬停显影/抽屉表头同底色，
    全部并入共享样式层（ConsoleTable 单源），有意识的交互语言统一，非静默膨胀。
    +65：实例聚合改共享列头列表（产品/实例/端点/环境/配置）、MCP 审计真实数据列宽与单行截断、
@@ -487,7 +493,7 @@ const STYLE_LINE_HEADROOM = 40;
 test('样式总行数不增（基线 + 余量口径）', () => {
   // A2 拆分当天：2554 行（合并 4 组重复选择器后）+ 0 行入口。上限钉在拆分前原文件行数。
   // 后续任务加样式导致超预算时，随评审有意识地上调这个数，而不是静默膨胀。
-  const total = [...STYLE_FILES].reduce((n, f) => n + styleSource(f).trimEnd().split('\n').length, 0);
+  const total = [...STYLE_FILES, STYLE_ENTRY_FILE].reduce((n, f) => n + styleSource(f).trimEnd().split('\n').length, 0);
   assert.ok(
     // 2.0.53（2716→2937）：堆叠单元格样式命令面板浮卡化+键盘导航底栏、UNKNOWN 静默档弱化徽标、
     // 抽屉折叠头摘要、更多筛选弹层说明位——四项有意识的体验增量，非静默膨胀。

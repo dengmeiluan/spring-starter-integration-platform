@@ -66,6 +66,7 @@ const orphans = [];
 for (const file of srcFiles) {
   const rel = relative(ROOT, file).split(sep).join('/');
   if (ENTRY_ALLOWLIST.has(rel)) continue;
+  if (rel.startsWith('src/__tests__/')) continue;
 
   const selfDir = dirname(file);
   const base = basename(file).replace(/\.(ts|tsx)$/, '');

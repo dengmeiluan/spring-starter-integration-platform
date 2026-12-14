@@ -17,21 +17,36 @@ export function HighlightText({
   keyword,
   literal = false,
   active = true,
+  matchIndexes,
+  hitClassName,
 }: {
   text: string;
   keyword?: string | null;
   literal?: boolean;
   active?: boolean;
+  matchIndexes?: readonly number[];
+  hitClassName?: string;
 }) {
   if (!active) {
     return <>{text}</>;
   }
-  const segments = literal ? splitLiteralHits(text, keyword) : highlightSegments(text, keyword);
+  const segments = matchIndexes
+    ? text.split('').reduce<Array<{ text: string; hit: boolean }>>((parts, character, index) => {
+      const hit = matchIndexes.includes(index);
+      const previous = parts[parts.length - 1];
+      if (previous?.hit === hit) {
+        previous.text += character;
+      } else {
+        parts.push({ text: character, hit });
+      }
+      return parts;
+    }, [])
+    : literal ? splitLiteralHits(text, keyword) : highlightSegments(text, keyword);
   return (
     <>
       {segments.map((segment, i) => (
         segment.hit
-          ? <mark key={i}>{segment.text}</mark>
+          ? <mark key={i} className={hitClassName}>{segment.text}</mark>
           : <span key={i}>{segment.text}</span>
       ))}
     </>

@@ -1052,12 +1052,13 @@ test('权限门禁复用资源目录 view 权限串', () => {
   assert.match(page, /无来源目录查看权限/);
 });
 
-test('壳层登记了接入与规则路由与左轨导航项', () => {
+test('壳层登记了接入与规则路由与左轨导航项，Tailwind 入口维持样式序', () => {
   assert.match(app, /'#\/sources'/);
   assert.match(app, /接入与规则/);
   assert.match(app, /SourcesPage/);
   // 导入序：sources.css 必须排在 polish.css 之前（共享层最后覆盖）
-  const importOrder = app.split('\n').filter((line) => /^import\s+'\.\/styles\//.test(line));
+  const styles = stripComments(readFileSync(new URL('../src/styles/tailwind.css', import.meta.url), 'utf8'));
+  const importOrder = styles.split('\n').filter((line) => /^@import "\.\//.test(line) && line.includes('layer(components)'));
   const sourcesAt = importOrder.findIndex((line) => line.includes('sources.css'));
   const polishAt = importOrder.findIndex((line) => line.includes('polish.css'));
   assert.ok(sourcesAt >= 0 && polishAt >= 0 && sourcesAt < polishAt, 'sources.css 未接进固定级联序');
@@ -1624,7 +1625,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
 
   test('连接页把收起状态持久化并传给页头', () => {
     assert.match(hook, /infra\.conn\.overviewCollapsed\.v1/, '缺少持久化 key（状态与持久化在 hooks/useChromeCollapse）');
-    assert.match(hook, /localStorage\.setItem\(KEY/, '切换后必须写回 localStorage');
+    assert.match(hook, /setChromeCollapsed\(KEY, next\)/, '切换后必须写入统一 ConsolePrefs store');
     assert.match(page, /chromeCollapsed=\{chromeCollapsed\}/, '必须把 collapsed 状态传给页头');
     assert.match(page, /onToggleChrome=\{/, '必须把切换回调传给页头');
   });

@@ -9,7 +9,8 @@ import { isRequestCancelled } from '../../api/apiError';
 import { getConfigHistoryContent, fetchConfigHistoryDiff, type ConfigContent, type ConfigHistoryDiff, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 import { copyWithToast } from '../../utils/manualCopy';
 import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
@@ -257,11 +258,11 @@ export default function ConfigContentDrawer({
   }, []);
   /** 校验面板展开态（2026-11-22，见 ISSUES_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
   const [issuesExpanded, setIssuesExpanded] = useState(
-    () => localStorage.getItem(ISSUES_EXPANDED_PREF_KEY) === '1',
+    () => consolePrefsStorage.getItem(ISSUES_EXPANDED_PREF_KEY) === '1',
   );
   const toggleIssuesExpanded = React.useCallback(() => {
     setIssuesExpanded((current) => {
-      localStorage.setItem(ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      consolePrefsStorage.setItem(ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
       return !current;
     });
   }, []);

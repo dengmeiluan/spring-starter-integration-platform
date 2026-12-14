@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 /*
  * 版本徽标（2026-11-24 用户令「quotehub 页面没显示当前版本，不知道升级没」）：
@@ -13,7 +14,7 @@ const projectVersion = /<artifactId>infrastructure-spring-boot-starter<\/artifac
   .exec(pomXml)?.[1] ?? 'dev';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [tailwindcss(), react()],
   define: {
     __INFRA_VERSION__: JSON.stringify(projectVersion),
     __INFRA_BUILT_AT__: JSON.stringify(new Date().toISOString()),
@@ -40,6 +41,12 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) {
             return undefined;
+          }
+          if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) {
+            return 'echarts';
+          }
+          if (id.includes('/node_modules/@codemirror/') || id.includes('/node_modules/@lezer/')) {
+            return 'codemirror';
           }
           // 注意：@ant-design/icons 必须与 antd 同块——跨块初始化顺序会造成
           // 模块求值 TDZ 白屏（第七轮实测）；框架族整块缓存即可。

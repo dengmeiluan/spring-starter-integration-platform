@@ -101,8 +101,8 @@ test('刀7：筛选回声 chips——title 全文 + 超长截断', () => {
 });
 
 test('刀8：01 总览体检栏可收起——键记忆 + 单列降级 + 展开按钮位置恒定', () => {
-  assert.match(mcp, /window\.localStorage\.getItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'\) === '1'/, '收起态没有按 railCollapsed 键模式读回');
-  assert.match(mcp, /localStorage\.setItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'/, '收起态没有写 localStorage');
+  assert.match(mcp, /consolePrefsStorage\.getItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'\) === '1'/, '收起态没有按 ConsolePrefs 读回');
+  assert.match(mcp, /consolePrefsStorage\.setItem\('infra\.mcp\.overviewDoctorCollapsed\.v1'/, '收起态没有写 ConsolePrefs');
   assert.match(mcp, /is-doctor-collapsed/, '收起态容器类缺失');
   assert.match(mcp, /aria-label="展开检查器"/, '收起后应留「展开检查器」按钮');
   assert.match(mcp, /aria-label="收起检查器"/, '体检卡头应有收起入口');

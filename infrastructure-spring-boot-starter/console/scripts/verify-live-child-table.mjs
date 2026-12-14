@@ -64,7 +64,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(() => {
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'live-child-table' }, version: 0 }));
-    localStorage.setItem('infra-console-theme', JSON.stringify({ state: { mode: 'light' }, version: 0 }));
+    localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
   });
 
   await page.goto(`${BASE}?lc=${Date.now()}#/resource-locator`, { waitUntil: 'domcontentloaded' });

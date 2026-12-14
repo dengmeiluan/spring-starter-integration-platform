@@ -35,8 +35,8 @@ test('保留分栏的页面统一用 usePanelSplitWidth，且全仓不再本地�
 
 test('钩子本体：钳制读回 + 持久化 + 拖拽 + 键盘四段齐全', () => {
   const hook = read('features/usePanelSplitWidth.ts');
-  assert.match(hook, /Number\.isFinite\(raw\) && raw >= minWidth && raw <= maxWidth \? Math\.round\(raw\) : defaultWidth/, '缺钳制读回');
-  assert.match(hook, /window\.localStorage\.setItem\(storageKey, String\(width\)\)/, '缺持久化写回');
+  assert.match(hook, /stored !== undefined && stored >= minWidth && stored <= maxWidth\s*\? Math\.round\(stored\)\s*: defaultWidth/, '缺钳制读回');
+  assert.match(hook, /setPanelSplitWidth\(storageKey, width\)/, '缺 ConsolePrefs 写回');
   assert.match(hook, /beginDragResize\(event, \{/, '缺统一拖拽');
   assert.match(hook, /cursor: 'ew-resize'/, '拖拽缺分栏光标');
   assert.match(hook, /handleResizeKeydown\(event, \{/, '缺键盘调宽');

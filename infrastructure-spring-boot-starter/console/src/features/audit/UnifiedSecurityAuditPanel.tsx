@@ -21,7 +21,7 @@ import { isRequestCancelled } from '../../api/apiError';
 import { isPermissionDenied } from '../apiError';
 import CopyButton from '../../components/CopyButton';
 import EmptyState from '../../components/EmptyState';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
 import ReadoutBand from '../../components/ReadoutBand';
 import SearchInput from '../../components/SearchInput';
 import SemanticTag, { EnvTag, type SemanticTagTone } from '../../components/SemanticTag';

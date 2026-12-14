@@ -165,7 +165,7 @@ record('点击「取消校验」', Boolean(clicked));
 let noticeText = '';
 for (let i = 0; i < 25; i += 1) {
   await sleep(200);
-  // NoticeHost 用 role=status 的固定容器（不是 antd message），判据按它的真实 DOM 取
+  // sonner 提示使用 role=status，判据直接读取可见通知
   noticeText = String(await evalJs(`(() => {
     const nodes = [...document.querySelectorAll('[role=status], [role=alert]')]
       .filter((n) => n.getClientRects().length);

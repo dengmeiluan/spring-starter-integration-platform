@@ -59,7 +59,7 @@ const evalJs = async (expr) => {
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `try {
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'preview-token' }, version: 0 }));
-    if (!localStorage.getItem('infra-console-theme')) localStorage.setItem('infra-console-theme', 'light');
+    if (!localStorage.getItem('infra.console.prefs.v1')) localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
   } catch (e) { /* 隐私模式忽略 */ }`,
 });
 const goto = async (hash) => {

@@ -337,10 +337,10 @@ export function installDemoBackend() {
       JSON.stringify({ state: { token: 'demo-readonly' }, version: 0 }),
     );
   }
-  if (!window.localStorage.getItem('infra-console-theme')) {
+  if (!window.localStorage.getItem('infra.console.prefs.v1')) {
     window.localStorage.setItem(
-      'infra-console-theme',
-      JSON.stringify({ state: { mode: 'light' }, version: 0 }),
+      'infra.console.prefs.v1',
+      JSON.stringify({ state: { theme: 'light' }, version: 1 }),
     );
   }
 }

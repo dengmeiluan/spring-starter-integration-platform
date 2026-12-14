@@ -15,6 +15,7 @@ import {
   type Density,
   type TablePrefs,
 } from '../tablePrefs.ts';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 export { DENSITIES, visibleColumns, scrollXOf, widthOf };
 export type { ColumnDef, Density, TablePrefs };
 
@@ -139,7 +140,7 @@ export function snapshotOf(prefs: TablePrefs): TablePrefsSnapshot {
  *  localStorage 不该炸页面（与 mergeTablePrefs 的回落纪律同源）。 */
 function readPresetNames(): string[] {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(presetIndexKey()) ?? '[]');
+    const parsed: unknown = JSON.parse(consolePrefsStorage.getItem(presetIndexKey()) ?? '[]');
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
@@ -148,7 +149,7 @@ function readPresetNames(): string[] {
 
 function writePresetNames(names: string[]): void {
   try {
-    globalThis.localStorage?.setItem(presetIndexKey(), JSON.stringify(names));
+    consolePrefsStorage.setItem(presetIndexKey(), JSON.stringify(names));
   } catch {
     // 存储不可用（隐私模式/SSR）：写失败静默——读侧永远有空名册回落
   }
@@ -158,7 +159,7 @@ function writePresetNames(names: string[]): void {
  *  更深的净化（失效列过滤、宽度边界）由 applyPreset 对着当前列集做。 */
 export function readPreset(name: string): TablePrefsSnapshot | null {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(presetEntryKey(name)) ?? 'null');
+    const parsed: unknown = JSON.parse(consolePrefsStorage.getItem(presetEntryKey(name)) ?? 'null');
     if (parsed === null || typeof parsed !== 'object') {
       return null;
     }
@@ -194,7 +195,7 @@ export function savePreset(name: string, current: TablePrefs): PresetCatalog {
     return loadPresets();
   }
   try {
-    globalThis.localStorage?.setItem(presetEntryKey(trimmed), JSON.stringify(snapshotOf(current)));
+    consolePrefsStorage.setItem(presetEntryKey(trimmed), JSON.stringify(snapshotOf(current)));
   } catch {
     return loadPresets(); // 存储不可用：条目没写上，名册不动
   }
@@ -214,7 +215,7 @@ export function deletePreset(name: string): PresetCatalog {
   }
   writePresetNames(names.filter((n) => n !== name));
   try {
-    globalThis.localStorage?.removeItem(presetEntryKey(name));
+    consolePrefsStorage.removeItem(presetEntryKey(name));
   } catch {
     // 名册已无此名，loadPresets 不会再渲染它；孤儿条目无害
   }

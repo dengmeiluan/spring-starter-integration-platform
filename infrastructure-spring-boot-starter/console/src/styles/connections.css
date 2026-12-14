@@ -1400,6 +1400,19 @@ html[data-theme='dark'] .infra-saved-view-menu {
 .command-palette-drawer .ant-drawer-mask { background: rgba(15, 23, 42, 0.45); }
 .command-palette-hints { display: flex; gap: 12px; align-items: center; margin: 6px 0 10px; }
 .command-palette-hint { font-size: var(--infra-font-size-tag); }
+.command-palette-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--infra-border-secondary);
+  border-radius: var(--infra-radius-lg);
+  background: var(--infra-bg-container);
+  color: var(--infra-text);
+  font: inherit;
+  font-size: var(--infra-font-size-strong);
+}
+.command-palette-input:focus-visible { outline: 3px solid var(--infra-primary); outline-offset: 2px; }
+.command-palette-list { outline: none; }
 .command-palette-section { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-bottom: 6px; }
 .command-palette-item {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
@@ -1411,13 +1424,15 @@ html[data-theme='dark'] .infra-saved-view-menu {
 /* 扁平语言 v2（2026-11-17）：键盘选中态收敛到「导航/目录类」唯一符号——透明底 +
    2×16px 品牌短竖线 + 品牌词面，box-shadow 归零（上一版是品牌软底 + `inset 2px 0 0`
    阴影冒充竖条，与左轨/来源目录的伪元素竖线不是一套几何）。软底只留给同屏并排的选项。 */
-.command-palette-item.is-active {
+.command-palette-item.is-active,
+.command-palette-item[data-selected='true'] {
   position: relative;
   background: transparent;
   box-shadow: none;
   color: var(--qh-primary);
 }
-.command-palette-item.is-active::before {
+.command-palette-item.is-active::before,
+.command-palette-item[data-selected='true']::before {
   content: '';
   position: absolute;
   left: 0;
@@ -1439,6 +1454,22 @@ html[data-theme='dark'] .infra-saved-view-menu {
   font-size: var(--infra-font-size-tag);
   letter-spacing: 0.04em;
   color: var(--qh-text-tertiary);
+}
+.command-palette-section [cmdk-group-heading] {
+  margin: 0 2px 2px;
+  font-size: var(--infra-font-size-tag);
+  letter-spacing: 0.04em;
+  color: var(--qh-text-tertiary);
+}
+.command-palette-match {
+  border-radius: var(--infra-radius-sm);
+  background: var(--infra-mark-bg);
+  color: var(--infra-mark-text);
+}
+.command-palette-empty {
+  padding: 16px 10px;
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-muted);
 }
 .command-palette-footer {
   display: flex; gap: 16px; align-items: center;

@@ -128,12 +128,10 @@ test('formatRelativeTime：阶梯语义（刚刚/分钟/小时/昨天/天）', (
 });
 
 test('formatRelativeTime：超一个月回退短日期，未来值回退绝对时间（不猜）', () => {
-  // 短日期按本地时区出 MM/DD（UTC 下 08-01T00:00+08:00 落在 07/31）；期望值同源推导。
-  const old = new Date('2026-08-01T00:00:00+08:00');
-  const mmdd = `${String(old.getMonth() + 1).padStart(2, '0')}/${String(old.getDate()).padStart(2, '0')}`;
-  assert.equal(formatRelativeTime('2026-08-01T00:00:00+08:00', NOW), mmdd);
+  // Day.js 统一短日期为 MM-DD HH:mm，不与 YYYY-MM-DD 口径混用斜线。
+  assert.match(formatRelativeTime('2026-08-01T00:00:00+08:00', NOW), /^\d{2}-\d{2} \d{2}:\d{2}$/);
   const future = formatRelativeTime('2027-01-01T00:00:00+08:00', NOW);
-  assert.match(future, /^2026|^2027|\/|年/);
+  assert.match(future, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });
 
 test('formatRelativeTime：空值与非法值「-」', () => {

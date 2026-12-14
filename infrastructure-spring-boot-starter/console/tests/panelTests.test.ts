@@ -517,13 +517,13 @@ test('child table wires full-column sorter without touching copy/bar/nav branche
 test('drawer default width is 1080 (bigger canvas, memory still wins)', () => {
   assert.ok(drawerHookSource.includes('export const DRAWER_DEFAULT_WIDTH = 1080;'));
   // 记忆值优先级与视口钳制不变（39 轮防护不得回退）
-  assert.ok(drawerHookSource.includes('value > window.innerWidth'));
+  assert.ok(drawerHookSource.includes('stored > window.innerWidth'));
   const consoleDrawer = readFileSync(
     new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
     'utf8',
   );
   assert.ok(consoleDrawer.includes('const DEFAULT_FALLBACK_WIDTH = `min(${DRAWER_DEFAULT_WIDTH}px, 100vw)`;'));
-  assert.ok(consoleDrawer.includes('const resolvedWidth = canResize && drawerWidth !== undefined ? drawerWidth : defaultWidth;'));
+  assert.ok(consoleDrawer.includes('const resolvedWidth = drawerWidth ?? numericSize(defaultWidth);'));
   const locatorDrawer = readFileSync(
     new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
     'utf8',

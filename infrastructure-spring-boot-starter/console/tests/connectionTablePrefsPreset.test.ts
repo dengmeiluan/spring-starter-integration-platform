@@ -4,6 +4,7 @@
 // 由 Lead 后续裁决，本文件只测纯函数+存储，不引渲染器。
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
+import { useConsolePrefsStore } from '../src/store/consolePrefs.ts';
 import {
   DEFAULT_COLUMNS,
   snapshotOf,
@@ -38,6 +39,16 @@ const storage = new MemoryStorage();
 
 beforeEach(() => {
   storage.clear();
+  useConsolePrefsStore.persist.clearStorage();
+  useConsolePrefsStore.setState({
+    theme: 'light',
+    chromeCollapsed: {},
+    drawerWidths: {},
+    panelSplitWidths: {},
+    tablePrefs: {},
+    expanded: {},
+    values: {},
+  });
 });
 
 /** 测试基准偏好：五件套全非默认（隐列/紧凑/列宽/列序/冻结各有真值），往返才有咬合力。 */

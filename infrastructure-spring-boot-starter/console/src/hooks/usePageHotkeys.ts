@@ -1,4 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
+import { useHotkeys } from 'react-hotkeys-hook';
+import { HOTKEYS } from '../features/hotkeys.ts';
 
 export interface HotkeyRootLike {
   closest: (selector: string) => { hasAttribute: (attr: string) => boolean } | null;
@@ -17,8 +19,8 @@ export function isHotkeyTargetActive(root: HotkeyRootLike | null | undefined): b
 }
 
 export interface PageHotkey {
-  /** 单键（如 'k' / 'f'），大小写不敏感。 */
-  key: string;
+  /** HOTKEYS 单源登记表里的 id。 */
+  id: string;
   onTrigger: () => void;
 }
 
@@ -28,28 +30,36 @@ export function usePageHotkeys(
 ): void {
   const hotkeysRef = useRef(hotkeys);
   hotkeysRef.current = hotkeys;
+  const registeredBindings = hotkeys.flatMap((hotkey) => {
+    const binding = HOTKEYS.find((entry) => entry.id === hotkey.id)?.binding;
+    return binding ? [binding] : [];
+  });
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) {
-        return;
-      }
-      const key = event.key.toLowerCase();
-      const hotkey = hotkeysRef.current.find((item) => item.key.toLowerCase() === key);
-      if (!hotkey) {
-        return;
-      }
-      /* KeepAlive 双开守卫：优先按实例 RefObject 精准定位自身容器，避免共享 selector 误命中首节点 */
-      const root = typeof rootTarget === 'string'
-        ? document.querySelector(rootTarget)
-        : rootTarget.current;
-      if (!isHotkeyTargetActive(root)) {
-        return;
-      }
-      event.preventDefault();
-      hotkey.onTrigger();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rootTarget]);
+  useHotkeys(registeredBindings, (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    const hotkey = hotkeysRef.current.find((item) => {
+      const definition = HOTKEYS.find((entry) => entry.id === item.id);
+      return definition?.binding?.endsWith(`+${key}`);
+    });
+    if (!hotkey) {
+      return;
+    }
+    /* KeepAlive 双开守卫：优先按实例 RefObject 精准定位自身容器，避免共享 selector 误命中首节点 */
+    const root = typeof rootTarget === 'string'
+      ? document.querySelector(rootTarget)
+      : rootTarget.current;
+    if (!isHotkeyTargetActive(root)) {
+      return;
+    }
+    event.preventDefault();
+    hotkey.onTrigger();
+  }, {
+    preventDefault: false,
+    ignoreModifiers: false,
+    enableOnFormTags: true,
+    enableOnContentEditable: true,
+  });
 }

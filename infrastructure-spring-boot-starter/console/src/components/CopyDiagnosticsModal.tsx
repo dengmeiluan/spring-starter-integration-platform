@@ -3,6 +3,7 @@ import { Alert, Button, Modal, Radio, Typography } from 'antd';
 // 2026-11-21 P3 债清偿：三档宽度常量与档位解析抽到纯 .ts（copyDiagSize）——
 // node 原生 runner 也能静态 import 直测，不再依赖 vitest 分支逃生门。
 import { COPY_DIAG_WIDTHS, resolveCopyDiagSize, type CopyDiagSize } from './copyDiagSize';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 
 /**
  * 221 批：复制诊断面板——把「剪贴板为什么写不进去」的取证放进用户的真实环境。
@@ -78,7 +79,7 @@ const COPY_DIAG_SIZE_KEY = 'infra.app.copyDiagModal.size.v1';
 
 function readStoredSize(): CopyDiagSize {
   try {
-    return resolveCopyDiagSize(window.localStorage.getItem(COPY_DIAG_SIZE_KEY));
+    return resolveCopyDiagSize(consolePrefsStorage.getItem(COPY_DIAG_SIZE_KEY));
   } catch {
     /* 非浏览器环境/隐私模式：默认档 */
     return 'S';
@@ -145,7 +146,7 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
   const changeSize = (next: CopyDiagSize) => {
     setSize(next);
     try {
-      window.localStorage.setItem(COPY_DIAG_SIZE_KEY, next);
+      consolePrefsStorage.setItem(COPY_DIAG_SIZE_KEY, next);
     } catch {
       /* 非浏览器环境/隐私模式：仅内存态 */
     }

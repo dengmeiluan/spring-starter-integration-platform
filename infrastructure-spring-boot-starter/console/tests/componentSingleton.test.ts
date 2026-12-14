@@ -50,8 +50,8 @@ test('antd Descriptions 禁止在 src 出现（统一使用 KeyValueList）', ()
   assert.deepEqual(valueImportFiles('Descriptions'), []);
 });
 
-test('Modal.confirm() 调用只允许出现在 components/confirmAction.tsx', () => {
-  const callers = walkSrc().filter((f) => /\bModal\.confirm\s*\(/.test(readCode(f)));
+test('Modal confirmation API 调用只允许出现在 components/confirmAction.tsx', () => {
+  const callers = walkSrc().filter((f) => /(?:Modal\.confirm|modal\.confirm)\s*\(/.test(readCode(f)));
   assert.deepEqual(callers, ['components/confirmAction.tsx']);
 });
 

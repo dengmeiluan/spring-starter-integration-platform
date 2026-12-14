@@ -381,7 +381,7 @@ test('契约⑤：抽屉形态——ConsoleDrawer 拖拽记忆 + ConsoleTable �
   // 2026-12-07：两抽屉统一收编为 ConsoleDrawer（手柄与 useResizableDrawer 在外壳单源）
   assert.equal((drawersTsx.match(/<ConsoleDrawer\b/g) ?? []).length, 2, '两个抽屉都要走 ConsoleDrawer');
   const consoleDrawerSource = read('../src/components/ConsoleDrawer.tsx');
-  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawerSource, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
   // truncated 不得装全量（2026-11-22 翻页补缺随迁：静态标注只在旧后端无 nextOffset 时出）
   assert.match(drawersTsx, /accumulated\.truncatedWithoutPaging \? \(/);
   assert.match(drawersTsx, /结果已截断/);
@@ -417,10 +417,11 @@ test('2026-12-07 布局残余清零：三张分布清单收编为分页 ConsoleT
   assert.match(drawersTsx, /tableId="resources\|logical-groups"[\s\S]{0,520}pagination=\{\{[\s\S]{0,200}pageSize: groupPageSize,[\s\S]{0,120}pageSizeOptions: \[15, 30, 50\],/);
   assert.match(drawersTsx, /tableId="resources\|orphan-sources"[\s\S]{0,240}pagination=\{\{ pageSize: 15, pageSizeOptions: \[15, 30, 50\], showSizeChanger: true, visibility: 'overflow' \}\}/);
   assert.doesNotMatch(drawersTsx, /maxHeight:\s*(460|380|300)/, '不应残留固定高度小窗内滚容器');
-  // 共享展开偏好单源 hook（useExpandedPreference）保持 '1'/'0' 载荷与读写容错
+  // 共享展开偏好 hook 经统一 ConsolePrefs 持久化单源写回
   const expandedHook = read('../src/hooks/useExpandedPreference.ts');
-  assert.match(expandedHook, /localStorage\.getItem\(storageKey\) === '1'/);
-  assert.match(expandedHook, /localStorage\.setItem\(storageKey, next \? '1' : '0'\)/);
+  assert.match(expandedHook, /readExpandedPreference\(storageKey\)/);
+  assert.match(expandedHook, /setExpanded\(storageKey, next\)/);
+  assert.match(read('../src/store/consolePrefs.ts'), /expanded: Record<string, boolean>/);
 });
 
 test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 strong 对齐预览 infra-tag-key 语言', () => {

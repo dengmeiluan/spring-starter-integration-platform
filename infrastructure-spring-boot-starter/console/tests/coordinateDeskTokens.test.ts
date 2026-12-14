@@ -35,10 +35,10 @@ test('亮色板 = 精密控制面 v4 取值（冷灰石板三层表面 + 精密�
   assert.equal(light['warning'], '#9a4e00', '待处理琥珀应为 #9a4e00');
 });
 
-test('暗色板 = 精密控制面 v4 取值（Obsidian Slate 深海石板 + 亮钴蓝）', () => {
-  assert.equal(dark['shell-bg'], '#0b0f19', '暗底盘应为深海石板 #0b0f19');
-  assert.equal(dark['panel-bg'], '#131b2e', '暗纸面应为 #131b2e');
-  assert.equal(dark['sidebar-bg'], '#0f1524', '暗左轨应为 #0f1524');
+test('暗色板 = OLED 深海石板 + 亮钴蓝', () => {
+  assert.equal(dark['shell-bg'], '#0b111c', '暗底盘应为 OLED 深海石板 #0b111c');
+  assert.equal(dark['panel-bg'], '#111827', '暗纸面应为 #111827');
+  assert.equal(dark['sidebar-bg'], '#0b111c', '暗左轨应为 #0b111c');
   assert.equal(dark['muted-bg'], '#1a2438', '暗下沉带应为 #1a2438');
   assert.equal(dark['border'], '#243049', '暗发丝应为 #243049');
   assert.equal(dark['text'], '#f1f5f9', '暗 ink 应为 #f1f5f9');

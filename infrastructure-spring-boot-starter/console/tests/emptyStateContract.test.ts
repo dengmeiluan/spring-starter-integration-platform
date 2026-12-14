@@ -43,7 +43,8 @@ test('三件套结构：柔光圆底类 + 主文案位 + hint 位 + 行动钮位
   const commandPalette = source('components/CommandPalette.tsx');
   const platformLinks = source('pages/PlatformLinksPage.tsx');
   const detailPanels = source('components/ResourceDetailPanels.tsx');
-  assert.match(commandPalette, /<EmptyState description="没有匹配的对象"/);
+  assert.match(commandPalette, /<Command\.Empty className="command-palette-empty">/);
+  assert.match(commandPalette, /没有匹配的对象/);
   assert.match(platformLinks, /<EmptyState description=\{/);
   assert.match(detailPanels, /<EmptyState description=\{null\}>/, '面板空态 children 行动/文案位被改');
 });

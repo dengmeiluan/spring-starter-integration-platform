@@ -163,7 +163,7 @@ for (const [width, height] of VIEWPORTS) {
   const ctx = await browser.newContext({ viewport: { width, height } });
   await ctx.addInitScript(() => {
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'table-scroll-gate' }, version: 0 }));
-    localStorage.removeItem('infra-console-theme');
+    localStorage.removeItem('infra.console.prefs.v1');
   });
   const page = await ctx.newPage();
   const errors = [];

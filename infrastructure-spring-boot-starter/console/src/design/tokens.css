@@ -124,11 +124,11 @@
   --infra-brand: #3b82f6;
   --infra-info: #60a5fa;
   --infra-link: #93c5fd;
-  --infra-sidebar-bg: #0f1524;
-  --infra-header-bg: #131b2e;
-  --infra-shell-bg: #0b0f19;
-  --infra-panel-bg: #131b2e;
-  --infra-table-fixed-bg: #131b2e;
+  --infra-sidebar-bg: #0b111c;
+  --infra-header-bg: #111827;
+  --infra-shell-bg: #0b111c;
+  --infra-panel-bg: #111827;
+  --infra-table-fixed-bg: #111827;
   --infra-border: #243049;
   --infra-control-border: rgba(148, 163, 184, 0.45);
   --infra-text: #f1f5f9;
@@ -144,9 +144,9 @@
   --infra-text-secondary: #cbd5e1;
   --infra-text-tertiary: #94a3b8;
   --infra-border-secondary: #334155;
-  --infra-card-bg: #131b2e;
+  --infra-card-bg: #111827;
   --infra-card-bg-hover: #1a2438;
-  --infra-bg-container: #131b2e;
+  --infra-bg-container: #111827;
   --infra-fill: rgba(241, 245, 249, 0.05);
   --infra-fill-secondary: rgba(241, 245, 249, 0.09);
   --infra-fill-quaternary: rgba(241, 245, 249, 0.03);

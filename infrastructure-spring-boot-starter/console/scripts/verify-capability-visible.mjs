@@ -63,7 +63,7 @@ await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-           localStorage.setItem('infra-console-theme', 'light');
+           localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
            // 连接视图偏好持久化（2026-11-25 实例聚合）：固定列表档。
            localStorage.setItem('infra.connections.viewMode.v1','list');
            // 剪贴板打桩：headless 下 navigator.clipboard 可能不可用，
@@ -137,7 +137,7 @@ await sleep(1500);
 const clickOutcome = await send('Runtime.evaluate', {
   expression: `JSON.stringify({
     copied: window.__copied ? String(window.__copied).length : 0,
-    // 2026-11-24：产品已把全局提示迁到自研 NoticeHost（role="status"）。
+    // 全局提示由 sonner Toaster 提供（role="status"）。
     // 只认 .ant-message 会读不到任何提示，把「有反馈」误判成「无反馈」。
     toast: [...document.querySelectorAll(
       '[role="status"], .ant-message-notice-content, .ant-message-notice, .ant-message')]

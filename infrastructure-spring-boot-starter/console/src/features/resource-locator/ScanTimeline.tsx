@@ -5,7 +5,7 @@ import { ReadoutBand } from '../../components/ReadoutBand';
 import SemanticTag, { ScanStatusBadge } from '../../components/SemanticTag';
 import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { useExpandedPreference } from '../../hooks/useExpandedPreference';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatClock, formatDateTime, formatDuration } from '../../utils/datetime.ts';
 import { StatusDot } from '../../components/StatusDot';

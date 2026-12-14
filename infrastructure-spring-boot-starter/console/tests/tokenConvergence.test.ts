@@ -20,7 +20,7 @@ import test from 'node:test';
  *   <li>图标尺寸（18px）——不是文字，不该走文字字阶；</li>
  *   <li>发丝线圆角（1px）——是激光细线的实现细节；</li>
  *   <li>2px / 6px / 10px 等小间隙——构成 2px 子网格，是有意的密度控制；</li>
- *   <li>antd 变量映射表（antd-dark-vars.css）——必须与 antd 内部值逐字一致。</li>
+ *   <li>Ant Design 主题由 ConfigProvider darkAlgorithm 驱动，并由 tokens.ts 注入语义种子。</li>
  * </ul>
  * 所以本守卫只钉**真正会失控的类别**：字体字号必须走令牌、真实投影必须走令牌、
  * 禁止 7/9/11/13px 这类"凑数"间距。
@@ -52,7 +52,6 @@ test('字号必须全部走字阶令牌（图标尺寸除外）', () => {
 test('真实投影必须走阴影令牌（inset 描边除外）', () => {
   const offenders = [];
   for (const file of FILES) {
-    if (file === 'antd-dark-vars.css') continue; // antd 变量映射表必须逐字一致
     read(file).split('\n').forEach((line, index) => {
       if (/^\s*(\*|\/\/|\/\*)/.test(line)) return;
       const m = /box-shadow:\s*([^;]+);/.exec(line);

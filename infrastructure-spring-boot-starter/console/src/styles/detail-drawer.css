@@ -613,32 +613,6 @@
 .infra-panel-metric-unit { margin-left: 2px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
 .infra-panel-metric-label { font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
 
-/* 第三十六轮（2026-09-06）：抽屉宽度拖拽手柄（记忆性 #12）——左缘全高 6px 热区，
-   拖拽实时跟随意 setState（useResizableDrawer），松手写 localStorage；两页抽屉同款 */
-.infrastructure-drawer .ant-drawer-content,
-.infrastructure-resource-locator .ant-drawer-content {
-  position: relative;
-}
-.infra-drawer-resize-handle {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 100%;
-  width: 6px;
-  cursor: ew-resize;
-  z-index: 10;
-}
-.infra-drawer-resize-handle:hover {
-  background: var(--qh-border);
-}
-html.infra-drawer-resizing .ant-drawer-content-wrapper {
-  transition: none !important;
-  will-change: width;
-}
-html.infra-drawer-resizing * {
-  user-select: none !important;
-}
-
 /* 第三十九轮（2026-09-06）：窄视口溢出防护——storage 记忆宽可能大于当前视口
    （旋转屏/小窗），CSS 兜底钳到视口内（hook 侧读取时同样钳制回默认） */
 .infrastructure-drawer .ant-drawer-content-wrapper,

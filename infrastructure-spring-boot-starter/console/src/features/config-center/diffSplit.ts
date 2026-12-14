@@ -23,7 +23,7 @@ export function clampDiffSplit(value: number): number {
 /** 读持久化分割比（百分比整数）；无存量/非法值回默认 50。 */
 export function readDiffSplitPref(): number {
   try {
-    const raw = window.localStorage.getItem(DIFF_SPLIT_PREF_KEY);
+    const raw = consolePrefsStorage.getItem(DIFF_SPLIT_PREF_KEY);
     if (!raw) {
       return DIFF_SPLIT_DEFAULT;
     }
@@ -41,8 +41,10 @@ export function readDiffSplitPref(): number {
 /** 松手/键盘调宽后才落盘（拖拽中只 setState 不写存储，useResizableDrawer 同纪律）。 */
 export function persistDiffSplit(value: number): void {
   try {
-    window.localStorage.setItem(DIFF_SPLIT_PREF_KEY, String(clampDiffSplit(value)));
+    consolePrefsStorage.setItem(DIFF_SPLIT_PREF_KEY, String(clampDiffSplit(value)));
   } catch {
     /* 非浏览器环境/隐私模式：仅内存态 */
   }
 }
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
+

@@ -3,7 +3,7 @@
  * 暗色面全量扫描（2026-11-25，用户「暗色主题下的问题怎么还没修复完」「全面扫描」）。
  *
  * <p>背景：antd 的**组件级变量**（--ant-collapse-content-bg / --ant-descriptions-* 等）
- * 定义在组件根节点上、按亮色算出，antd-dark-vars.css 的全局表覆盖不到；页面级暗色
+ * 定义在组件根节点上、按亮色算出；页面级暗色
  * 扫面只看外壳，抽屉/弹层/下拉这些 portal 面扫不到——连接抽屉「连接坐标」白底就是
  * 这样漏出去的。本脚本把「页面 + 抽屉 + 弹层 + 下拉 + 确认框」逐一在暗色下打开并扫描：
  *
@@ -80,7 +80,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, dev
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}));
-           localStorage.setItem('infra-console-theme','dark');`,
+           localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'dark' }, version: 1 }));`,
 });
 
 const results = [];

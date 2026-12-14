@@ -6,7 +6,7 @@ import { stripComments } from './helpers/sourceText.ts';
 /**
  * 手动复制兜底契约（2026-08-31 产线事故驱动）：
  * console 以 HTTP 非安全上下文嵌入门户 iframe——navigator.clipboard 不存在，
- * execCommand('copy') 强依赖 document.hasFocus() 且随时可能返回 false。
+ * copy-to-clipboard 会用浏览器原生选择/复制能力，并可能返回 unverified 结果。
  * 契约：任何失败都必须落到 useManualCopyStore.openManualCopy（抽屉全选待 Ctrl+C），
  * 返回 'manual'；成功返回 'copied' 且不动 store。
  */
@@ -69,32 +69,35 @@ test('ManualCopyDrawer 全选必须轮询夺焦而非单次 select（rc-drawer �
   assert.match(source, /onFocus=\{\(event\) => event\.currentTarget\.select\(\)\}/);
 });
 
-// 216 批三用例共用的非安全上下文 mock：body 提供 appendChild/removeChild 桩，
-// createElement 返回带 focus/select 的 textarea 桩（222 起 select 需模拟选区落地），
-// querySelector 返回 null（无抽屉场景回退 body）。
-// landable=true：模拟健康浏览器（select 后选区即文档选区，legacy 返回 'landed'）；
-// landable=false：模拟选区被夺宿主（getSelection 恒空，legacy 走 'forced' 路径）。
-function mockInsecureDocument(execCommand: () => boolean, hasFocus = true, landable = true) {
-  let lastTextarea: { value: string; selectionEnd: number } | null = null;
+// 非安全上下文 mock：模拟 copy-to-clipboard 会读取的文档选区和 execCommand 结果。
+function mockInsecureDocument(execCommand: () => boolean, landable = true) {
+  let selectedText = '';
+  const range = {
+    selectNodeContents(node: { textContent: string }) {
+      selectedText = node.textContent;
+    },
+  };
+  const selection = {
+    rangeCount: 0,
+    removeAllRanges() { this.rangeCount = 0; },
+    addRange() { this.rangeCount = 1; },
+    removeRange() { this.rangeCount = 0; },
+    getRangeAt: () => range,
+  };
   Object.defineProperty(globalThis, 'document', {
     value: {
       body: { appendChild() {}, removeChild() {} },
       hasFocus: () => hasFocus,
       querySelector: () => null,
-      createElement: () => {
-        const ta = {
-          style: {}, readOnly: false, value: '',
-          selectionStart: 0, selectionEnd: 0,
-          focus() {},
-          select() {
-            this.selectionStart = 0;
-            this.selectionEnd = this.value.length;
-          },
-          setSelectionRange() {},
-        };
-        lastTextarea = ta;
-        return ta;
-      },
+      createRange: () => range,
+      getSelection: () => selection,
+      createElement: () => ({
+        tagName: 'SPAN',
+        parentElement: null,
+        style: {},
+        textContent: '',
+        addEventListener() {},
+      }),
       execCommand,
     },
     configurable: true,
@@ -105,28 +108,22 @@ function mockInsecureDocument(execCommand: () => boolean, hasFocus = true, landa
     value: {
       isSecureContext: false,
       focus() {},
-      getSelection: () => ({
-        toString: () => (landable && lastTextarea && lastTextarea.selectionEnd === lastTextarea.value.length
-          ? lastTextarea.value
-          : ''),
-        removeAllRanges() {},
-      }),
+      getSelection: () => ({ toString: () => (landable ? selectedText : '') }),
     },
     configurable: true,
   });
 }
 
-test('216/223 批：非安全上下文乐观 execCommand——选区落地后返回 copied（干净 toast）', async () => {
+test('copy-to-clipboard fallback in insecure context reports unverified confidence', async () => {
   const { copyWithManualFallback, useManualCopyStore } = await import(
     '../src/utils/manualCopy.ts'
   );
-  // 2026-09-09 用户指令「点击复制就该进剪贴板，不要弹窗」推翻 57 轮短路；
-  // 223 批：选区验证落地（222 双验）的复制一律 verified——toast 不再拖
-  // 「再次点击」长尾巴，只有落地不可考（forced）才保留 unverified 自救提示。
+  // copy-to-clipboard only reports the execCommand result, so insecure-context success
+  // remains unverified and preserves the manual retry recovery path.
   defineNavigator({});
-  mockInsecureDocument(() => true, true, true);
+  mockInsecureDocument(() => true, true);
   const outcome = await copyWithManualFallback('hello-216', '探针');
-  assert.equal(outcome, 'copied');
+  assert.equal(outcome, 'copied-unverified');
   assert.equal(useManualCopyStore.getState().open, false);
 });
 
@@ -136,7 +133,7 @@ test('216/223 批：选区被夺（forced）时 unverified，同值重复点击�
   );
   defineNavigator({});
   // landable=false：选区永不落地的宿主（222 产线插桩实锤的假成功形态）
-  mockInsecureDocument(() => true, true, false);
+  mockInsecureDocument(() => true, false);
   // 第一次：forced→copied-unverified（toast 提示「粘贴为空请再次点击」）
   const first = await copyWithManualFallback('escape-value', '逃生探针');
   assert.equal(first, 'copied-unverified');
@@ -157,7 +154,7 @@ test('216 批：非安全上下文 execCommand 真失败（false）仍落抽屉'
     value: { isSecureContext: false, focus() {} },
     configurable: true,
   });
-  mockInsecureDocument(() => false, false);
+  mockInsecureDocument(() => false);
   const outcome = await copyWithManualFallback('denied-value', '拒写探针');
   assert.equal(outcome, 'manual');
   assert.equal(useManualCopyStore.getState().open, true);
@@ -176,20 +173,15 @@ test('216 批：copiedToastText——unverified 追加自救指引，verified �
   assert.match(unverified, /再次点击复制/);
 });
 
-test('216 批源码锚点：57 轮短路已移除，isSecureContext 仅用于 unverified 标记', async () => {
+test('剪贴板实现委托 copy-to-clipboard 并保留可信度语义', async () => {
   const { readFileSync } = await import('node:fs');
   const src = stripComments(readFileSync(
     new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8',
   )).replace(/\s+/g, ' ');
-  // 老短路形态（isSecureContext===false 直接 return false）不得复活——
-  // 它让产线每次复制都弹窗，正是 216 批要消灭的体验
-  assert.ok(!src.includes("isSecureContext === false) { return false; }"));
-  // unverified 标记必须存在（219b 起为 insecure 三元形态）且只在 fallback 成功路径
+  assert.match(src, /import copyToClipboard from 'copy-to-clipboard'/);
+  assert.match(src, /return copyToClipboard\(value\)/);
+  assert.doesNotMatch(src, /document\.createElement\('textarea'\)|document\.execCommand/);
   assert.ok(src.includes("insecure ? 'unverified' : 'verified'"));
-  const unverifiedAt = src.indexOf("insecure ? 'unverified' : 'verified'");
-  const execAt = src.indexOf("document.execCommand('copy')");
-  assert.ok(execAt > 0, 'legacy execCommand 路径必须保留（乐观尝试的主体）');
-  assert.ok(unverifiedAt > execAt, 'unverified 标记在 execCommand 定义之后（writeClipboardText 内）');
 });
 
 test('219b：clipboard API 缺失时同步直走 fallback——primary 一次都不被调用', async () => {
@@ -222,23 +214,15 @@ test('219b 源码锚点：缺失直走分支必须先于 writeWithTimeout', asyn
     'clipboard 缺失直走分支必须先于异步 race——顺序反了假成功回归');
 });
 
-test('222 批源码锚点：抽屉宿主优选+选区落地验证+重试，禁 window.focus 回潮', async () => {
+test('剪贴板失败保留手动复制抽屉兜底，不再维护隐藏 textarea 焦点链', async () => {
   const { readFileSync } = await import('node:fs');
-  // 剥注释再断言——注释里会以「禁用 xxx」形式提到这些字面量，不剥会误伤
   const src = stripComments(readFileSync(
     new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8',
   )).split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ');
-  // 产线插桩实锤（222 前置实验）：真实点击链路 execCommand 瞬间 getSelection()=空、
-  // activeElement=BUTTON——宿主夺选区是假成功真根因。
-  assert.ok(src.includes("querySelector('.ant-drawer-open .ant-drawer-body')"),
-    'textarea 宿主必须优选开着的抽屉 body（焦点陷阱内选区不被夺）');
-  assert.ok(src.includes('selectionEnd === value.length'), 'select 后必须就地验证选区落地');
-  assert.ok(src.includes('ta.focus()'), '第二击允许 ta.focus() 升档（元素级焦点，非文档级）');
-  assert.ok(!src.includes('window.focus()'), 'window.focus() 在跨层 iframe 无效且有害，禁回潮');
-  assert.ok(!src.includes('setSelectionRange'), '冗余调用禁回潮');
-  assert.ok(!src.includes('readOnly'), 'ES 实证形态无 readOnly，禁回潮');
-  assert.ok(!src.includes('2147483647'), '1px 可见 zIndex 形态已退役');
-  assert.ok(src.includes("document.execCommand('copy')"), 'execCommand 乐观路径必须保留');
+  assert.doesNotMatch(src, /document\.createElement|document\.execCommand|setSelectionRange|window\.focus\(\)/);
+  assert.match(src, /return confidenceOfFallback\(await fallback\(value\), insecure\)/);
+  const manualDrawer = readFileSync(new URL('../src/components/ManualCopyDrawer.tsx', import.meta.url), 'utf8');
+  assert.match(manualDrawer, /navigator\.userAgent|全选|textarea/i);
 });
 
 test('antd 自带 Typography copyable 禁入 src——它绕过 manualCopy 兜底链', async () => {

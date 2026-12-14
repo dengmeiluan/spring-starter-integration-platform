@@ -1302,7 +1302,7 @@ test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（�
     path.resolve(here, '../src/components/ConsoleDrawer.tsx'),
     'utf8',
   ));
-  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawerSource, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
 });
 
 test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {

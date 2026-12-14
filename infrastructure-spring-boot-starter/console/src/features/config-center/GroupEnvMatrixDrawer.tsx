@@ -7,7 +7,7 @@ import { ConsoleDrawer } from '../../components/ConsoleDrawer';
 import { ConsoleTable, type ConsoleTableColumn } from '../../components/table/ConsoleTable';
 import { ConfirmButton } from '../../components/confirmAction';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
 import { downloadText } from '../table-align/tableExport';
 import { SoftBreakText } from '../../components/SoftBreakText';
 import { shortMd5 } from './history';

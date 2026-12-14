@@ -7,7 +7,7 @@
  * <ul>
  *   <li><b>冷灰石板 + 钴蓝行动色</b>：画布 `#f8fafc`、侧栏 `#f1f5f9`（双层中性面区分导航与内容）、
  *       纯白工作纸面 `#ffffff` + 1px `#e2e8f0` 精密发丝线；主行动色钴蓝 `#1d4ed8`（对白 6.70:1，
- *       对淡蓝底 6.02:1）；暗色为深海石板 `#0b0f19` / `#131b2e` + 亮钴蓝 `#60a5fa`。</li>
+ *       对淡蓝底 6.02:1）；暗色为 OLED 深海石板 `#0b111c` / `#111827` + 亮钴蓝 `#60a5fa`。</li>
  *   <li><b>紧凑可控的操作密度</b>：桌面控件统一 `34px`（窄屏触屏档再升 `40px`），
  *       表格标准行 `44px`、紧凑行 `36px`，一屏多露有效信息且零拥挤。</li>
  *   <li><b>排印与数据精度</b>：无衬线系统链路 + JetBrains Mono 等宽；全站数值与时间戳 `tabular-nums`；
@@ -99,11 +99,11 @@ const DARK_COLORS: ColorPalette = {
   'brand': '#3b82f6',
   'info': '#60a5fa',
   'link': '#93c5fd',
-  'sidebar-bg': '#0f1524',
-  'header-bg': '#131b2e',
-  'shell-bg': '#0b0f19',
-  'panel-bg': '#131b2e',
-  'table-fixed-bg': '#131b2e',
+  'sidebar-bg': '#0b111c',
+  'header-bg': '#111827',
+  'shell-bg': '#0b111c',
+  'panel-bg': '#111827',
+  'table-fixed-bg': '#111827',
   'border': '#243049',
   'control-border': 'rgba(148, 163, 184, 0.45)',
   'text': '#f1f5f9',
@@ -119,9 +119,9 @@ const DARK_COLORS: ColorPalette = {
   'text-secondary': '#cbd5e1',
   'text-tertiary': '#94a3b8',
   'border-secondary': '#334155',
-  'card-bg': '#131b2e',
+  'card-bg': '#111827',
   'card-bg-hover': '#1a2438',
-  'bg-container': '#131b2e',
+  'bg-container': '#111827',
   'fill': 'rgba(241, 245, 249, 0.05)',
   'fill-secondary': 'rgba(241, 245, 249, 0.09)',
   'fill-quaternary': 'rgba(241, 245, 249, 0.03)',
@@ -331,7 +331,29 @@ export const INFRA_ANTD_TOKEN_TOKEN: Record<string, string | number> = {
   controlHeight: 34,
 };
 export const INFRA_ANTD_COMPONENTS = ANTD_LIGHT.components;
-export const INFRA_ANTD_TOKEN_DARK = buildAntdToken(INFRA_DESIGN_TOKENS.colors.dark, 'dark');
+const ANTD_DARK = buildAntdToken(INFRA_DESIGN_TOKENS.colors.dark, 'dark');
+export const INFRA_ANTD_TOKEN_DARK: Record<string, string | number> = {
+  colorPrimary: ANTD_DARK.colorPrimary,
+  colorLink: ANTD_DARK.colorLink,
+  colorBgContainer: ANTD_DARK.colorBgContainer,
+  colorBgElevated: ANTD_DARK.colorBgElevated,
+  colorSuccess: ANTD_DARK.colorSuccess,
+  colorWarning: ANTD_DARK.colorWarning,
+  colorError: ANTD_DARK.colorError,
+  colorInfo: ANTD_DARK.colorInfo,
+  colorBorder: ANTD_DARK.colorBorder,
+  colorBorderSecondary: ANTD_DARK.colorBorderSecondary,
+  colorTextPlaceholder: ANTD_DARK.colorTextPlaceholder,
+  colorTextDisabled: ANTD_DARK.colorTextDisabled,
+  fontFamily: INFRA_FONT_SANS,
+  fontSize: 14,
+  borderRadius: 8,
+  controlHeight: 34,
+};
+export const INFRA_ANTD_COMPONENTS_DARK = {
+  ...ANTD_DARK.components,
+  Segmented: { ...ANTD_DARK.components.Segmented, itemSelectedBg: '#1f2937' },
+};
 
 const GENERATED_HEADER = `/* 本文件由 src/design/tokens.ts 生成 —— 请勿手工编辑。
    重新生成：npm run tokens

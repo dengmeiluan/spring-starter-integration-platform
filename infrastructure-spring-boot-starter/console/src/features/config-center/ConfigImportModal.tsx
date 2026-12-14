@@ -37,7 +37,8 @@ import {
   publishConfig,
   type ConfigNamespace,
 } from '../../api/configCenter';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 import { copyWithToast } from '../../utils/manualCopy';
 import { isPublicNamespaceShape } from './configPublishFlow';
 import { runConcurrencyPool, GROUP_EXPORT_POOL_CONCURRENCY } from './groupExport';
@@ -120,11 +121,11 @@ export default function ConfigImportModal({
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   /** 清单预览展开态（2026-11-22，见 IMPORT_PREVIEW_EXPANDED_PREF_KEY 注释；惰性读一次，不随 open 重置——偏好跨会话）。 */
   const [previewExpanded, setPreviewExpanded] = useState(
-    () => localStorage.getItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY) === '1',
+    () => consolePrefsStorage.getItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY) === '1',
   );
   const togglePreviewExpanded = useCallback(() => {
     setPreviewExpanded((current) => {
-      localStorage.setItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      consolePrefsStorage.setItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current ? '1' : '0');
       return !current;
     });
   }, []);

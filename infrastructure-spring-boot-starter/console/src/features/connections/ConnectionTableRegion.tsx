@@ -12,6 +12,7 @@ import { TableContextMenu } from '../../components/TableContextMenu';
 import { pageToParams } from '../../hooks/useServerPagination';
 import type { ConnectionEmptyState } from './connectionsView';
 import { buildMcpQueryUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 
 /**
  * 连接表的**区域壳**：后台刷新细条 / 行右键菜单 / 列头右键菜单 / 表格本体 + 回到顶部。
@@ -201,7 +202,7 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
             onChange: (page, nextPageSize) => {
               if (nextPageSize !== table.pageSize) {
                 table.onPageSizeChange(nextPageSize);
-                window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
+                consolePrefsStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
                 const params = new URLSearchParams(window.location.search);
                 pageToParams(params, 1);
                 const search = withPageSizeParam(params.toString(), nextPageSize);

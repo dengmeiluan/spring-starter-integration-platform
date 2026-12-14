@@ -38,7 +38,8 @@ import EditorHighlightOverlay from './EditorHighlightOverlay';
 import { EDITOR_LINE_HEIGHT, EDITOR_OVERLAY_MAX_LINES, editorSharedGeometry } from './editorOverlay';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 import { SearchInput } from '../../components/SearchInput';
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 import { SplitterHandle } from '../../components/SplitterHandle';
 
 /**
@@ -196,7 +197,7 @@ export default function ConfigEditDrawer({
    * 行号无法与视觉行逐行对齐，收起比错位诚实。开关持久化 localStorage（键已登记
    * prefsKeys），对照查看器 wrapLines 开关同款偏好语言。
    */
-  const [wrapDraft, setWrapDraft] = useState(() => localStorage.getItem(EDIT_WRAP_PREF_KEY) === '1');
+  const [wrapDraft, setWrapDraft] = useState(() => consolePrefsStorage.getItem(EDIT_WRAP_PREF_KEY) === '1');
   /**
    * IME 合成中（2026-11-22 overlay 语法高亮）：合成期间 textarea 文字恢复不透明
    * （cc-edit-area.is-composing）+ overlay 垫底层收起——中文是主用户，拼音草稿与
@@ -205,18 +206,18 @@ export default function ConfigEditDrawer({
    */
   const [composing, setComposing] = useState(false);
   /** 对比预览展开态（2026-11-22，见 EDIT_DIFF_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
-  const [diffExpanded, setDiffExpanded] = useState(() => localStorage.getItem(EDIT_DIFF_EXPANDED_PREF_KEY) === '1');
+  const [diffExpanded, setDiffExpanded] = useState(() => consolePrefsStorage.getItem(EDIT_DIFF_EXPANDED_PREF_KEY) === '1');
   const toggleDiffExpanded = useCallback(() => {
     setDiffExpanded((current) => {
-      localStorage.setItem(EDIT_DIFF_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      consolePrefsStorage.setItem(EDIT_DIFF_EXPANDED_PREF_KEY, !current ? '1' : '0');
       return !current;
     });
   }, []);
   /** 校验门问题列表展开态（2026-11-22，见 EDIT_ISSUES_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
-  const [editIssuesExpanded, setEditIssuesExpanded] = useState(() => localStorage.getItem(EDIT_ISSUES_EXPANDED_PREF_KEY) === '1');
+  const [editIssuesExpanded, setEditIssuesExpanded] = useState(() => consolePrefsStorage.getItem(EDIT_ISSUES_EXPANDED_PREF_KEY) === '1');
   const toggleEditIssuesExpanded = useCallback(() => {
     setEditIssuesExpanded((current) => {
-      localStorage.setItem(EDIT_ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      consolePrefsStorage.setItem(EDIT_ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
       return !current;
     });
   }, []);
@@ -553,7 +554,7 @@ export default function ConfigEditDrawer({
   const toggleWrapDraft = useCallback(() => {
     setWrapDraft((current) => {
       const next = !current;
-      localStorage.setItem(EDIT_WRAP_PREF_KEY, next ? '1' : '0');
+      consolePrefsStorage.setItem(EDIT_WRAP_PREF_KEY, next ? '1' : '0');
       return next;
     });
   }, []);

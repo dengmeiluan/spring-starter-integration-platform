@@ -73,10 +73,10 @@ export function useColumnPrefs(
 
   const toggleColumnVisibility = useCallback((visibleKeys: string[]) => {
     applyTablePrefs({
-      density: tablePrefs.density,
+      ...tablePrefs,
       columns: computeVisibilityColumns(defaults, visibleKeys),
     });
-  }, [applyTablePrefs, tablePrefs.density, defaults]);
+  }, [applyTablePrefs, tablePrefs, defaults]);
 
   const setFreezeN = useCallback((n: number) => {
     applyTablePrefs({ ...tablePrefs, freezeN: n });

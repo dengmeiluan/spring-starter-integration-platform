@@ -1,0 +1,69 @@
+@layer theme, base, antd, components, utilities;
+
+@import "tailwindcss";
+@import "antd/dist/reset.css" layer(antd);
+@import "../design/tokens.css" layer(theme);
+@import "../theme.css" layer(components);
+@import "./connections.css" layer(components);
+@import "./detail-drawer.css" layer(components);
+@import "./resource-locator.css" layer(components);
+@import "./shell.css" layer(components);
+@import "./platform-links.css" layer(components);
+@import "./sources.css" layer(components);
+@import "./config-center.css" layer(components);
+@import "./mcp-tools.css" layer(components);
+@import "./polish.css" layer(components);
+@import "./console-table.css" layer(components);
+@import "./control-plane.css" layer(components);
+
+@theme inline {
+  --color-canvas: var(--infra-shell-bg);
+  --color-surface: var(--infra-panel-bg);
+  --color-raised: var(--infra-card-bg);
+  --color-foreground: var(--infra-text);
+  --color-secondary: var(--infra-text-secondary);
+  --color-tertiary: var(--infra-text-tertiary);
+  --color-border: var(--infra-border);
+  --color-accent: var(--infra-primary);
+  --font-sans: var(--infra-font-sans);
+  --font-mono: var(--infra-font-mono);
+}
+
+@layer base {
+  :root {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
+}
+
+@layer components {
+  :where(a, button, input, textarea, select, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
+    outline: 3px solid var(--infra-primary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--infra-primary) 22%, transparent);
+  }
+
+  @media (max-width: 767px) {
+    :where(input:not([type='checkbox']), textarea, select, .ant-input, .ant-select-selector) {
+      font-size: max(1rem, 16px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

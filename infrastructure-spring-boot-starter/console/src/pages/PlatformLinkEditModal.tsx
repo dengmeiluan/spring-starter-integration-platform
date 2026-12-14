@@ -10,7 +10,7 @@ import {
 import { ConsoleDrawer } from '../components/ConsoleDrawer';
 // 2026-11-19 R23b：反馈迁 notify 单源（useMessage→notify，文案不变）；R24（R11 复活）：
 // 保存成功的 toast 附「打开」动作——保存→直接 window.open 新窗口验证，闭环不摆设。
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import { useModalEnter } from '../hooks/useModalEnter';
 import { createPlatformLink, updatePlatformLink } from '../api/infrastructure';
 import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';

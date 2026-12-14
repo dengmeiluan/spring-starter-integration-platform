@@ -123,7 +123,7 @@ test('R41 空态：二级动作被权限裁空时如实显示「当前账号没�
   )).replace(/\r\n/g, '\n');
   assert.match(
     palette,
-    /!secondaryActionsFor\(selected\)\.length\s*\n?\s*\? \(\s*\n?\s*<Typography\.Text type="secondary" className="command-palette-hint">\s*\n?\s*当前账号没有可用动作/,
+    /!secondaryActions\.length \? \(\s*<Command\.Empty className="command-palette-hint">\s*当前账号没有可用动作/,
     '动作裁空必须渲染「当前账号没有可用动作」——裸空列表看起来像面板坏了',
   );
 });

@@ -9,7 +9,7 @@ import { ColumnSettingsPopover } from '../../components/table/ColumnSettingsPopo
 // notify 是模块级函数（window 事件派发），不依赖 React 上下文——哑组件可用且这是
 // 最小接线（CopyViewLinkButton 先例）；「应用」的反馈因走页面 applyColumnPreset
 // 回调，留在页面侧发（两处反馈同一载体，不会劈成两条链路）。
-import { notify } from '../../components/NoticeHost';
+import { notify } from '../../components/notice';
 import { ResetFiltersButton } from '../../components/console/ResetFiltersButton';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

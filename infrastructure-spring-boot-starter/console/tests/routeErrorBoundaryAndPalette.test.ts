@@ -34,8 +34,8 @@ test('KeepAlive 多页共存下 isHotkeyTargetActive 仅激活当前可见页（
   const paletteSrc = stripComments(readFileSync(new URL('../src/components/CommandPalette.tsx', import.meta.url), 'utf8'));
   assert.match(
     paletteSrc,
-    /usePageHotkeys\(hostRef,\s*\[/,
-    'QuickCommandPalette 必须传实例自身的 hostRef，不能传全局共享 selector .infra-quick-palette-host',
+    /usePageHotkeys\(hostRef,\s*\[\{\s*id: 'palette'/,
+    'QuickCommandPalette 必须用自身 hostRef，并注册单源 palette 快捷键',
   );
 });
 

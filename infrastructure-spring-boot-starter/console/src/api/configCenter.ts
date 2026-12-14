@@ -1,6 +1,6 @@
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
 import request, { currentNavigationSignal, LONG_TASK_TIMEOUT_MS } from './request';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 import type { ApiResult } from '../types';
 // 发布回执归一纯函数（K2F 写路径）：该模块是纯函数层（无 React/antd 依赖），
 // 此处反向 import 无环；api 层不复制第二套 null 容忍归一。
@@ -237,7 +237,7 @@ export async function getConfigContent(params: {
     // 与拦截器 success 分支同款：信封错误 → toApiError + 全局提示（未被 suppress）+ reject
     const apiError = toApiError(body, response.status);
     if (shouldPresentRequestError(response.config)) {
-      notify(apiError.message, { tone: 'warning' });
+      notify(apiError.message, { tone: 'error' });
     }
     throw apiError;
   }

@@ -22,12 +22,13 @@ test('配置原文抽屉：工具行换到标题下一行，且不溢出抽屉',
 });
 
 test('暗色令牌覆盖 portal 根：Drawer/Modal/Dropdown 不再落在浅色令牌里', () => {
-  const css = read('src/styles/antd-dark-vars.css');
-  const selector = /html\[data-theme='dark'\] \[class\*='css-var-'\]([\s\S]*?)\{/.exec(css);
-  assert.ok(selector, '找不到暗色变量规则');
-  for (const root of ['.ant-drawer', '.ant-modal-root', '.ant-popover', '.ant-dropdown', '.ant-select-dropdown']) {
-    assert.ok(selector![1].includes(root), `portal 根缺 ${root}`);
-  }
+  const app = read('src/ConsoleApp.tsx');
+  const tokens = read('src/design/tokens.ts');
+  assert.match(app, /cssVar: \{ key: 'infra' \}/);
+  assert.match(app, /algorithm: theme === 'dark' \? antdTheme\.darkAlgorithm : antdTheme\.defaultAlgorithm/);
+  assert.match(app, /<StyleProvider layer>/);
+  assert.match(tokens, /'shell-bg': '#0b111c'/);
+  assert.match(tokens, /'panel-bg': '#111827'/);
 });
 
 test('演示 session 覆盖「编辑内容 / 刷新来源 / 管理全部 key」三枚权限', () => {

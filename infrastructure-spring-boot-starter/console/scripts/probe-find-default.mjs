@@ -27,7 +27,7 @@ const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
   localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'find-default-gate' }, version: 0 }));
-  localStorage.removeItem('infra-console-theme');
+  localStorage.removeItem('infra.console.prefs.v1');
 });
 const page = await context.newPage();
 

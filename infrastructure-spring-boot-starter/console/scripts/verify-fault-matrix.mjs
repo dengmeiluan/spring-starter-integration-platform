@@ -79,7 +79,7 @@ function installFault(mode) {
   return send('Page.addScriptToEvaluateOnNewDocument', {
     source: `
       localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-      localStorage.setItem('infra-console-theme', 'light');
+      localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
       document.addEventListener('DOMContentLoaded', function () {
         setTimeout(function () {
           const MODE = '${mode}';

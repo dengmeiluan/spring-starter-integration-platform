@@ -19,18 +19,11 @@ const hotkeyPanel = stripComments(
   readFileSync(new URL('../src/components/HotkeyPanel.tsx', import.meta.url), 'utf8'),
 );
 
-test('R42: 「?」键全局监听——非输入态按下打开，输入态/组合键让出', () => {
-  // 壳层全局一处绑定（页面各自挂会随 KeepAlive 重复绑定）
-  assert.match(consoleApp, /window\.addEventListener\('keydown', onKey\)/);
-  // 只认裸 ?（Shift+/）：Ctrl/Meta/Alt 组合键让出
+test('R42: 全局问号快捷键由 react-hotkeys-hook 注册并来自登记表', () => {
+  assert.match(consoleApp, /useHotkeys\(helpHotkey/);
+  assert.match(consoleApp, /HOTKEYS\.find\(\(entry\) => entry\.id === 'hotkeys'\)/);
   assert.match(consoleApp, /event\.key !== '\?' \|\| event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey/);
-  // 输入态让出：INPUT / TEXTAREA / contentEditable 里按 ? 是在打字
-  assert.match(
-    consoleApp,
-    /target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable/,
-  );
-  // 吞掉浏览器默认行为并打开面板
-  assert.match(consoleApp, /event\.preventDefault\(\);\s*setHotkeysOpen\(true\)/);
+  assert.match(consoleApp, /setHotkeysOpen\(true\)/);
 });
 
 test('R42: 键位数据单源——面板只消费 hotkeys.ts 登记表，不自造清单', () => {
@@ -71,7 +64,6 @@ test('R42: Esc 可关——ConsoleDrawer 透传受控 open/onClose 到 antd Draw
   assert.equal(consoleApp.match(/<HotkeyPanel /g)?.length ?? 0, 1, 'HotkeyPanel 必须全站唯一挂载');
 });
 
-test('R42: 面板挂在与 NoticeHost 同层的壳层（全局可达，不随页面 KeepAlive 消失）', () => {
-  // 同层相邻挂载：换页（KeepAlive 隐藏而非卸载）不影响 ? 键速查的全局可达性
-  assert.match(consoleApp, /<HotkeyPanel[\s\S]{0,200}?<NoticeHost \/>/);
+test('R42: 面板和 toaster 均挂在全局壳层', () => {
+  assert.match(consoleApp, /<HotkeyPanel[\s\S]{0,200}?<Toaster /);
 });

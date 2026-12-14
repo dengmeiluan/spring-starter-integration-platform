@@ -29,7 +29,6 @@ const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
 const contentCss = read('../src/styles/config-center.css');
 const centerPage = read('../src/pages/ConfigCenterPage.tsx');
 const commandPalette = read('../src/components/CommandPalette.tsx');
-const paletteExpandBtn = read('../src/components/console/PaletteExpandButton.tsx');
 
 test('契约①：diff 单元格走 classifyConfigLine，并保留 cc-key/cc-val 语义类名', () => {
   assert.match(diffDrawer, /classifyConfigLine\(/, 'diff 抽屉必须复用同一分词器，不得另写行判断');
@@ -151,13 +150,13 @@ test('契约⑨：两抽屉 maxHeight 展开切换——maxHeight 双档 + 偏�
   assert.match(editDrawer, /maxHeight: diffExpanded \? EDIT_DIFF_MAX_EXPANDED : EDIT_DIFF_MAX_COLLAPSED/, 'diff-body 展开/收起必须切换 maxHeight（960/320）');
   assert.match(editDrawer, /data-testid="cc-edit-diff-expand"/, 'diff 展开开关缺锚');
   assert.match(editDrawer, /const EDIT_DIFF_EXPANDED_PREF_KEY = 'infra\.config\.editDiffExpanded\.v1';/, '展开键必须用登记键读写');
-  assert.match(editDrawer, /localStorage\.setItem\(EDIT_DIFF_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，editWrap 同款）');
+  assert.match(editDrawer, /consolePrefsStorage\.setItem\(EDIT_DIFF_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回 Zustand 偏好（editWrap 同款）');
   assert.match(editDrawer, /aria-expanded=\{diffExpanded\}/, '开关缺 aria-expanded');
   // 原文抽屉校验问题面板：220 → 70vh（拉满抽屉内可视区）
   assert.match(contentDrawer, /maxHeight: issuesExpanded \? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED/, '问题面板展开/收起必须切换 maxHeight（70vh/220）');
   assert.match(contentDrawer, /data-testid="cc-issues-expand"/, '问题面板展开开关缺锚');
   assert.match(contentDrawer, /const ISSUES_EXPANDED_PREF_KEY = 'infra\.config\.contentIssuesExpanded\.v1';/, '展开键必须用登记键读写');
-  assert.match(contentDrawer, /localStorage\.setItem\(ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，contentValidate 同款）');
+  assert.match(contentDrawer, /consolePrefsStorage\.setItem\(ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回 Zustand 偏好（contentValidate 同款）');
   assert.match(prefsKeys, /'infra\.config\.editDiffExpanded\.v1'/, 'editDiffExpanded 键必须登记 prefsKeys');
   assert.match(prefsKeys, /'infra\.config\.contentIssuesExpanded\.v1'/, 'contentIssuesExpanded 键必须登记 prefsKeys');
 });
@@ -177,14 +176,14 @@ test('契约⑩：校验门问题列表与导入清单预览 maxHeight 展开切
   assert.match(editDrawer, /const EDIT_ISSUES_MAX_COLLAPSED = 180;/, '收起档必须保持 180（既有密度不变）');
   assert.match(editDrawer, /data-testid="cc-edit-issues-expand"/, '校验门展开开关缺锚');
   assert.match(editDrawer, /const EDIT_ISSUES_EXPANDED_PREF_KEY = 'infra\.config\.editIssuesExpanded\.v1';/, '展开键必须用登记键读写');
-  assert.match(editDrawer, /localStorage\.setItem\(EDIT_ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，editDiffExpanded 同款）');
+  assert.match(editDrawer, /consolePrefsStorage\.setItem\(EDIT_ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回 Zustand 偏好（editDiffExpanded 同款）');
   assert.match(editDrawer, /aria-expanded=\{editIssuesExpanded\}/, '开关缺 aria-expanded');
   // 批量导入弹窗清单预览：260 → 70vh
   assert.match(importModal, /maxHeight: previewExpanded \? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED/, '导入清单展开/收起必须切换 maxHeight（70vh/260）');
   assert.match(importModal, /const IMPORT_PREVIEW_MAX_COLLAPSED = 260;/, '收起档必须保持 260（既有密度不变）');
   assert.match(importModal, /data-testid="cc-import-plan-expand"/, '导入清单展开开关缺锚');
   assert.match(importModal, /const IMPORT_PREVIEW_EXPANDED_PREF_KEY = 'infra\.config\.importPreviewExpanded\.v1';/, '展开键必须用登记键读写');
-  assert.match(importModal, /localStorage\.setItem\(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化）');
+  assert.match(importModal, /consolePrefsStorage\.setItem\(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回 Zustand 偏好');
   assert.match(importModal, /aria-expanded=\{previewExpanded\}/, '开关缺 aria-expanded');
   assert.match(prefsKeys, /'infra\.config\.editIssuesExpanded\.v1'/, 'editIssuesExpanded 键必须登记 prefsKeys');
   assert.match(prefsKeys, /'infra\.config\.importPreviewExpanded\.v1'/, 'importPreviewExpanded 键必须登记 prefsKeys');
@@ -211,13 +210,9 @@ test('契约⑪：全视口彻底拆除左侧分组树（顶部命名空间分�
  * 六个展开态变量全量负面断言（不许再挂回 aria-pressed——含既有基准 cc-issues-expand）。
  * 折行开关/树视图/体检开关等真 toggle（wrapDraft/viewMode/validateOpen）不在禁列。
  */
-test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含 QuickCommandPalette 与克隆清单），展开态变量不得回 aria-pressed', () => {
-  // 2026-12-07 收编：配置中心 ⌘K 面板已统一走 QuickCommandPalette（传 expandTestId="cc-palette-expand"），
-  // QuickCommandPalette 内部渲染 PaletteExpandButton（aria-expanded 在组件内单源）。
-  assert.match(centerPage, /<QuickCommandPalette[\s\S]{0,400}?expandTestId="cc-palette-expand"/, '配置中心 QuickCommandPalette 缺 expandTestId="cc-palette-expand" 接线');
-  assert.match(commandPalette, /<PaletteExpandButton[\s\S]{0,220}expanded=\{expanded\}[\s\S]{0,160}testId=\{expandTestId\}/, 'QuickCommandPalette 缺 PaletteExpandButton 接线');
-  assert.match(paletteExpandBtn, /aria-expanded=\{expanded\}/, 'PaletteExpandButton 缺 aria-expanded');
+test('契约⑫：克隆清单展开钮使用 aria-expanded，palette 不再有收起结果条数限制', () => {
   assert.match(centerPage, /data-testid="cc-clone-plan-expand"[\s\S]{0,120}aria-expanded=\{clonePlanExpanded\}/, '克隆清单展开钮缺 aria-expanded');
+  assert.doesNotMatch(commandPalette, /PALETTE_LIST_MAX_|PaletteExpandButton|<PaletteExpandButton/);
   for (const [name, source] of [
     ['编辑抽屉', editDrawer],
     ['原文抽屉', contentDrawer],
@@ -238,24 +233,12 @@ test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含 Quick
  * maxHeight 内滚容器，展开出口必须在容器**外**、列表之下——放进滚动区得先滚到底
  * 才看得见（McpAccessPage 资源清单同判例）。
  */
-test('契约⑬：QuickCommandPalette 与克隆清单展开钮在滚动容器外常驻视野，padding 归一 4px 0', () => {
-  // 1. 克隆清单（ConfigCenterPage）：展开钮在 cc-clone-plan 滚动容器关闭之后
+test('契约⑬：克隆清单展开钮在滚动容器外常驻视野', () => {
   const cloneContainerAt = centerPage.indexOf('data-testid="cc-clone-plan"');
   const cloneButtonAt = centerPage.indexOf('data-testid="cc-clone-plan-expand"');
   assert.ok(cloneContainerAt > 0 && cloneButtonAt > 0, '克隆清单缺容器/展开钮锚');
   assert.match(centerPage.slice(cloneContainerAt, cloneButtonAt), /<\/div>/, '克隆清单展开钮仍在滚动容器内（出口必须常驻视野）');
   assert.doesNotMatch(centerPage, /padding: '4px 6px'/, '展开出口 padding 4px 6px 旧档不得回潮（已归一 4px 0）');
 
-  // 2. QuickCommandPalette（CommandPalette.tsx）：<PaletteExpandButton 必须在带 overflowY:'auto' 的滚动列表容器关闭 </div> 之外
-  const quickAt = commandPalette.indexOf('export function QuickCommandPalette');
-  assert.ok(quickAt > 0, '缺 QuickCommandPalette');
-  const quickBody = commandPalette.slice(quickAt);
-  const scrollListAt = quickBody.indexOf("overflowY: 'auto'");
-  const expandBtnAt = quickBody.indexOf('<PaletteExpandButton');
-  assert.ok(scrollListAt > 0 && expandBtnAt > 0, 'QuickCommandPalette 缺滚动结果区或 PaletteExpandButton');
-  assert.match(
-    quickBody.slice(scrollListAt, expandBtnAt),
-    /<\/div>/,
-    'QuickCommandPalette 的 PaletteExpandButton 仍在 overflowY:auto 滚动容器内——长列表下必须滚到底才看得见（出口应移到列表容器外常驻视野）',
-  );
+  assert.match(commandPalette, /<Command\.List className="command-palette-list"/);
 });

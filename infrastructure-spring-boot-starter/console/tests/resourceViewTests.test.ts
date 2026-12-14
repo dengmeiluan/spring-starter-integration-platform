@@ -1109,8 +1109,8 @@ test('uses the ConsoleDrawer single-source wrapper with 1080 default width and r
     new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
     'utf8',
   ));
-  assert.match(consoleDrawer, /width=\{resolvedWidth\}/);
-  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawer, /size=\{resolvedSize\}/);
+  assert.match(consoleDrawer, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
 });
 
 test('drawer title truncates the logical name and carries type/env/shard badges', () => {

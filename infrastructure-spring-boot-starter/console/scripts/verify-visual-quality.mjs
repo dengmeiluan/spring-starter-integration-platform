@@ -145,7 +145,7 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
   // 之前误用 JSON 格式：亮色段"恰好"能工作（JSON 字符串 !== 'dark' → 回退 light），
   // 深色段则静默失效——这正是"假绿"的来源。
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-           localStorage.setItem('infra-console-theme', 'light');`,
+           localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));`,
 });
 let lightChecked = 0;
 let lightFails = 0;
@@ -168,10 +168,10 @@ console.log('\n=== 2) 深色六页对比度 ===');
 //   但**那是假的**：React 后续渲染把属性改回 light，脚本量到的仍是亮色。
 //   第二版改为注入 localStorage 的 **JSON** 格式 → 属性仍是 light，被新增的
 //   「深色主题确实生效」守卫抓出。
-//   真相在 src/main.tsx：主题存的是**纯字符串** `localStorage.setItem('infra-console-theme', 'dark')`，
+//   真相在 src/main.tsx：主题存的是**纯字符串** `localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'dark' }, version: 1 }))`，
 //   不是 zustand persist 的 JSON。现在按真实格式注入，并要求属性确实是 dark 才采信。
 await send('Page.addScriptToEvaluateOnNewDocument', {
-  source: `localStorage.setItem('infra-console-theme', 'dark');`,
+  source: `localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'dark' }, version: 1 }));`,
 });
 let darkChecked = 0;
 let darkFails = 0;

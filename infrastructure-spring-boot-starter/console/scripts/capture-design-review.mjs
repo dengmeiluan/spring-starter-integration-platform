@@ -123,7 +123,7 @@ async function main() {
           width, height, deviceScaleFactor: 1, mobile: width < 600,
         });
         await send('Page.addScriptToEvaluateOnNewDocument', {
-          source: `try{localStorage.setItem('infra-console-theme','${theme}');}catch(e){}`,
+          source: `try{localStorage.setItem('infra.console.prefs.v1',JSON.stringify({state:{theme:'${theme}'},version:1}));}catch(e){}`,
         });
         await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${route}` });
         await wait(2600);

@@ -80,10 +80,11 @@ import { confirmAction } from '../components/confirmAction';
 // 断点落在自然分隔符后——不再 anywhere 词中撕裂（onsho/re-user，用户实报）。
 import { SoftBreakText } from '../components/SoftBreakText';
 // 列表导出 CSV（2026-11-19，斥候B缺口「导出缺位」第一刀）：CSV 文本组装在纯函数里（有单测），
-// 下载与 BOM 复用 tableExport.downloadText，通知走 NoticeHost 的 notify（单源 toast）。
+// 下载与 BOM 复用 tableExport.downloadText，通知走 sonner notify（单源 toast）。
 import { entriesToCsv, xnsGroupsToCsv } from '../features/config-center/listExport';
 import { downloadText } from '../features/table-align/tableExport';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 // 2026-11-21 K2F：行右键「编辑内容」的权限门（infra:config:write）。菜单项不是
 // Button，没法挂 PermissionButton——用同一判据（permissions.includes）直接判，
 // 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
@@ -1762,7 +1763,7 @@ export default function ConfigCenterPage() {
    */
   const [paletteRecent, setPaletteRecent] = useState<Array<{ namespaceId: string; group: string; dataId?: string }>>(() => {
     try {
-      const raw = window.localStorage.getItem('infra.config.paletteRecent.v1');
+      const raw = consolePrefsStorage.getItem('infra.config.paletteRecent.v1');
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
     } catch {
@@ -1782,7 +1783,7 @@ export default function ConfigCenterPage() {
         ...prev.filter((item) => !(item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId)),
       ].slice(0, 8);
       try {
-        window.localStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
+        consolePrefsStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
       } catch { /* 隐私模式:记忆是增强,不因它报错 */ }
       return next;
     });
@@ -2125,7 +2126,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           && item.group === entry.group && item.dataId === entry.dataId)),
       ].slice(0, 8);
       try {
-        window.localStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
+        consolePrefsStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
       } catch { /* 隐私模式:记忆是增强,不因它报错 */ }
       return next;
     });

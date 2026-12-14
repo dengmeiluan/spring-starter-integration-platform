@@ -46,8 +46,8 @@ test('契约栏拖宽三要素：钳制 260~560 / 双击复位 440 / 记忆键 i
   // 宽度记忆：读与写必须是同一个键（键字面量在钩子调用里，读写逻辑在共享钩子本体）。
   assert.ok(packed.includes("storageKey:'infra.sources.contractWidth.v1'"), '缺宽度记忆键');
   const splitHook = stripComments(readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8'));
-  assert.match(splitHook, /localStorage\.getItem\(storageKey\)/, '共享钩子缺宽度记忆读取');
-  assert.match(splitHook, /localStorage\.setItem\(storageKey, String\(width\)\)/, '共享钩子缺宽度记忆写回');
+  assert.match(splitHook, /readPanelSplitWidth\(storageKey\)/, '共享钩子缺宽度记忆读取');
+  assert.match(splitHook, /setPanelSplitWidth\(storageKey, width\)/, '共享钩子缺 ConsolePrefs 写回');
 });
 
 test('契约栏手柄键盘可调宽（ARIA window-splitter 规范，与 ConfigCenter 分组栏手柄同款）', () => {
@@ -97,7 +97,7 @@ test('折行开关默认不折（yml 层级靠缩进表达），状态记忆', (
   // 默认值唯一来源是「显式记忆 === '1'」：无记忆 / 隐私模式 / 读失败一律回落不折
   assert.match(
     packed,
-    /localStorage\.getItem\('infra\.sources\.wrapLines\.v1'\)==='1'/,
+    /consolePrefsStorage\.getItem\('infra\.sources\.wrapLines\.v1'\)==='1'/,
     '折行默认不是「只有显式记忆才折」——默认必须不折',
   );
   assert.match(packed, /wrap=\{contractWrapped\}/, '折行切换语义丢了（应传给共享 CodeBlock 的 wrap）');
@@ -357,8 +357,8 @@ test('契约代码块展开出口：is-expanded 视口相对上限 + 记忆键 i
     '契约骨架与规则 yml 预览两处 pre 必须同挂 is-expanded 出口',
   );
   // 记忆键读写同键 + '1'/'0' 载荷 + 默认收起（显式 '1' 是唯一展开真相，与 wrapLines 同款）
-  assert.match(packed, /localStorage\.getItem\('infra\.sources\.contractExpanded\.v1'\)==='1'/, '缺展开记忆读取（默认必须收起）');
-  assert.match(packed, /localStorage\.setItem\('infra\.sources\.contractExpanded\.v1',next\?'1':'0'\)/, '缺展开记忆写回（或载荷不是 1/0）');
+  assert.match(packed, /consolePrefsStorage\.getItem\('infra\.sources\.contractExpanded\.v1'\)==='1'/, '缺展开记忆读取（默认必须收起）');
+  assert.match(packed, /consolePrefsStorage\.setItem\('infra\.sources\.contractExpanded\.v1',next\?'1':'0'\)/, '缺展开记忆写回（或载荷不是 1/0）');
   // 2026-11-22 波15 W-B1（断言随迁）：展开钮是 disclosure 不是二态开关——aria-expanded +
   // 「展开全部/收起」对齐 ResourceDistributionDrawers 矩阵展开钮（范式 B）
   assert.match(packed, /aria-expanded=\{contractExpanded\}/, '展开钮缺 aria-expanded（disclosure 语义，读屏才知道控制区开合）');

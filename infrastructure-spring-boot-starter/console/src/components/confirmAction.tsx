@@ -1,8 +1,24 @@
-import { Button, Modal, Popconfirm } from 'antd';
+import { App as AntdApp, Button, Popconfirm } from 'antd';
 import type { ButtonProps } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAuthStore } from '../store/auth';
+
+type ModalApi = ReturnType<typeof AntdApp.useApp>['modal'];
+let contextModal: ModalApi | null = null;
+
+export function ConfirmActionBridge() {
+  const { modal } = AntdApp.useApp();
+  useEffect(() => {
+    contextModal = modal;
+    return () => {
+      if (contextModal === modal) {
+        contextModal = null;
+      }
+    };
+  }, [modal]);
+  return null;
+}
 
 /**
  * 二次确认的唯一实现（2026-12-07 收敛同职责多实现）。
@@ -17,8 +33,7 @@ import { useAuthStore } from '../store/auth';
  * - {@link ConfirmButton}：锚定在触发按钮旁的气泡确认（导出整组、删除平台链接、重扫来源等）。
  *
  * <h3>主题</h3>
- * 沿用既有调用的静态 `Modal.confirm`：控制台暗色走 `[data-theme='dark']` 的 CSS 变量级联
- * （styles/antd-dark-vars.css），静态弹层挂在 body 下同样被级联覆盖，与迁移前渲染一致。
+ * 使用 ConsoleApp 内 `App.useApp()` 提供的 modal 实例，弹层继承 ConfigProvider 的原生主题。
  * 确认层类名（`.ant-modal-confirm` / `.ant-popover-confirm`）也保持不变——
  * hooks/useModalEnter 的「确认层在场让路」探测依赖它们。
  */
@@ -63,8 +78,12 @@ export function confirmAction({
   focusCancel = false,
   onConfirm,
 }: ConfirmActionOptions): Promise<boolean> {
+  if (!contextModal) {
+    return Promise.reject(new Error('confirmAction requires the ConsoleApp Ant Design context'));
+  }
+  const modal = contextModal;
   return new Promise<boolean>((resolve) => {
-    const instance = Modal.confirm({
+    const instance = modal.confirm({
       title,
       content,
       okText,

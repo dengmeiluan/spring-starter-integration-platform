@@ -298,28 +298,13 @@ test('tokens.ts 导出平级的组件令牌', () => {
   );
 });
 
-test('ConfigProvider 的 theme 同时传 token 与 components（平级，不是嵌套）', () => {
-  const themeBlock = /const ANT_THEME = \{[\s\S]*?\} as const;/.exec(app);
-  assert.ok(themeBlock, '找不到 ANT_THEME 定义');
-  // ⚠ 先把注释剥掉再判断（本守卫第一版没剥，把注释里解释这个坑的
-  // 「如何如何塞进 token 里」当成了真代码，误报自己）。
-  // 这类「注释也算实现」的误判在本仓出现过多次。
-  const block = themeBlock[0]
-    .split('\n')
-    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
-    .join('\n');
-  assert.match(block, /token:\s*INFRA_ANTD_TOKEN_TOKEN/, 'theme.token 没有指向具名令牌');
-  assert.match(
-    block,
-    /components:\s*INFRA_ANTD_COMPONENTS/,
-    'theme.components 缺失或层级错误——antd 会静默忽略，控件回到默认形态',
-  );
-  // 反向：不得把 components 塞进 token 里
-  assert.doesNotMatch(
-    block,
-    /token:\s*\{[\s\S]*components:/,
-    'components 被塞进了 token 内部——antd 不读，会静默失效（实测控件尺寸不变）',
-  );
+test('ConfigProvider 按当前 consolePrefs 主题传入算法、token 与组件令牌', () => {
+  assert.match(app, /const themeConfig = useMemo\(\(\) => \(\{/);
+  assert.match(app, /algorithm: theme === 'dark' \? antdTheme\.darkAlgorithm : antdTheme\.defaultAlgorithm/);
+  assert.match(app, /token: theme === 'dark' \? INFRA_ANTD_TOKEN_DARK : INFRA_ANTD_TOKEN_TOKEN/);
+  assert.match(app, /components: theme === 'dark' \? INFRA_ANTD_COMPONENTS_DARK : INFRA_ANTD_COMPONENTS/);
+  assert.match(app, /cssVar: \{ key: 'infra' \}/);
+  assert.match(app, /<ConfigProvider\s+theme=\{themeConfig\}/);
 });
 
 test('关键组件的令牌必须覆盖「默认值难看」的那几项', () => {

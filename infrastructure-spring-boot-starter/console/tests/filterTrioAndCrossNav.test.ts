@@ -144,7 +144,7 @@ test('面板分节折叠：details/summary 头 + 记忆到 infra.locator.section
   assert.match(panels, /<FoldSection[\s\S]{0,200}?summaryClassName="infra-panel-section-head"/);
   assert.match(panels, /onToggle=\{\(\) => onToggleCollapsed\(\)\}/);
   // Set 序列化为 JSON 数组写回；坏存量（非数组/非字符串项）静默丢弃
-  assert.match(panels, /localStorage\.setItem\(PANEL_SECTIONS_COLLAPSED_KEY, JSON\.stringify\(\[\.\.\.next\]\)\)/);
+  assert.match(panels, /consolePrefsStorage\.setItem\(PANEL_SECTIONS_COLLAPSED_KEY, JSON\.stringify\(\[\.\.\.next\]\)\)/);
   assert.match(panels, /Array\.isArray\(parsed\)[\s\S]*?filter\(\(item\): item is string/);
   // 折叠头样式单源（polish.css .infra-fold*）：三角去掉 + › 指示符随开合转向
   assert.match(locatorCss === undefined ? '' : locatorCss, /.*/,'');
@@ -157,14 +157,14 @@ test('ExportDrawer 接 ConsoleDrawer 拖拽记忆（预登记键 + 默认宽回�
   assert.match(exportDrawer, /<ConsoleDrawer[\s\S]{0,160}storageKey="infra\.connections\.exportDrawer\.width\.v1"/);
   assert.match(exportDrawer, /defaultWidth="min\(1040px, 100vw\)"/);
   assert.match(consoleDrawer, /useResizableDrawer\(/);
-  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawer, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
 });
 
 test('RefreshSourceDrawer 接 ConsoleDrawer 拖拽记忆 + 来源结果列表内滚', () => {
   const consoleDrawer = read('../src/components/ConsoleDrawer.tsx');
   assert.match(refreshDrawer, /<ConsoleDrawer[\s\S]{0,160}storageKey="infra\.locator\.refreshDrawer\.width\.v1"/);
   assert.match(refreshDrawer, /defaultWidth="min\(720px, 100vw\)"/);
-  assert.match(consoleDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawer, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
   assert.match(locatorCss, /\.infra-refresh-outcomes \{[^}]*max-height: 240px;[^}]*overflow-y: auto;/);
 });
 

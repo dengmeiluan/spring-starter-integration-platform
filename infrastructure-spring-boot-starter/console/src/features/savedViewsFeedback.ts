@@ -1,4 +1,4 @@
-import type { NotifyOptions } from '../components/NoticeHost';
+import type { NotifyOptions } from '../components/notice';
 
 /**
  * 保存视图的反馈通道（2026-12-02 合并重复实现）。

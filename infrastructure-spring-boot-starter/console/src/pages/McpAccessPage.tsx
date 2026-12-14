@@ -102,11 +102,12 @@ import { McpKeysTab } from './mcp/McpKeysTab';
 import { McpAuditTab } from './mcp/McpAuditTab';
 import { authorizeDbxExport, exchangeDbxExportToken } from '../api/infrastructure';
 import { EmptyState } from '../components/EmptyState';
-// 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 <NoticeHost />）。
-// 为什么迁：message.useMessage() 的 holder 渲染在页面里，与 NoticeHost 并存就是两条
+// 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 sonner Toaster）。
+// 为什么迁：message.useMessage() 的 holder 渲染在页面里，与 sonner 并存就是两条
 // 反馈链路；且 notify 才有「附动作按钮」能力（R11/R24 的载体）。文案逐字不变；
 // messageApi.error 无 error 语气档，统一落最近警示档 warning（R23a 同口径）。
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 import { QuickCommandPalette, type QuickAction } from '../components/CommandPalette';
 import SemanticTag, { DraftBadge } from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
@@ -901,7 +902,7 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
   const token = useAuthStore((state) => state.token);
 
   // 2026-11-19 R33：message.useMessage() 已拆——反馈走模块级 notify（见文件头 import 注释），
-  // 页面不再渲染 messageHolder，toast 通道只剩 NoticeHost 一条。
+  // 页面不再渲染 messageHolder，toast 通道只剩 sonner 一条。
 
   const [activeTab, setActiveTab] = useState<WorkbenchKey>('overview');
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -951,14 +952,14 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
    */
   const [overviewDoctorCollapsed, setOverviewDoctorCollapsed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('infra.mcp.overviewDoctorCollapsed.v1') === '1';
+      return consolePrefsStorage.getItem('infra.mcp.overviewDoctorCollapsed.v1') === '1';
     } catch {
       return false;
     }
   });
   useEffect(() => {
     try {
-      window.localStorage.setItem('infra.mcp.overviewDoctorCollapsed.v1', overviewDoctorCollapsed ? '1' : '0');
+      consolePrefsStorage.setItem('infra.mcp.overviewDoctorCollapsed.v1', overviewDoctorCollapsed ? '1' : '0');
     } catch { /* 隐私模式：忽略 */ }
   }, [overviewDoctorCollapsed]);
 
@@ -1421,7 +1422,7 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
       setCallsByKey(envelope.byKey ?? []);
     } catch (error) {
       // 2026-11-19 R33：迁 notify；error 档落 warning（单源无 error 语气档，R23a 同口径）
-      notify(errorText(error, '更早的留档未加载'), { tone: 'warning' });
+      notify(errorText(error, '更早的留档未加载'), { tone: 'error' });
     } finally {
       setCallsLoadingMore(false);
     }
@@ -1491,7 +1492,7 @@ export default function McpAccessPage({ active = true }: { active?: boolean } = 
         { tone: 'success' },
       );
     } catch (error) {
-      notify(errorText(error, '导出失败'), { tone: 'warning' });
+      notify(errorText(error, '导出失败'), { tone: 'error' });
     } finally {
       setExportingCalls(false);
     }
@@ -2206,7 +2207,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       }
       return true;
     } catch (error) {
-      notify(errorText(error, '签发/保存失败'), { tone: 'warning' });
+      notify(errorText(error, '签发/保存失败'), { tone: 'error' });
       return false;
     } finally {
       setSubmitting(false);
@@ -2228,7 +2229,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           setSecretModal({ key: issued.key, secret: issued.secret, rotated: true });
           await loadKeys();
         } catch (error) {
-          notify(errorText(error, '轮换失败'), { tone: 'warning' });
+          notify(errorText(error, '轮换失败'), { tone: 'error' });
           // 失败后重新同步：最常见的失败是「这把 key 已被别人改过/撤销」（按 409 返回），
           // 此时页面上的还是旧数据——不刷新的话用户会以为是偶发错误，反复点。
           await loadKeys();
@@ -2250,7 +2251,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           notify('已撤销', { tone: 'success' });
           await loadKeys();
         } catch (error) {
-          notify(errorText(error, '撤销失败'), { tone: 'warning' });
+          notify(errorText(error, '撤销失败'), { tone: 'error' });
           // 同「轮换」：失败往往是「已经被别处撤销了」（409 MCP_KEY_REVOKED），
           // 页面必须重新同步，否则看到的还是「启用」，用户会一直点。
           await loadKeys();
@@ -2276,7 +2277,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // 做成 toast 上的动作按钮，点它直接进 runRotate 的确认框（focusCancel 仍在「取消」，
       // 误触不会轮换）。这是本页真有动作价值的一处：提示说的下一步，按钮直接兑现。
       notify(errorText(error, '无法取回明文：该 key 没有可回显的密文，请轮换一次'), {
-        tone: 'warning',
+        tone: 'error',
         action: { label: '轮换', onAction: () => runRotate(key) },
       });
     }
@@ -2298,7 +2299,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       notify(`已签发 MCP 生产导出令牌（${expiresInSeconds}s 内一次性）；`
         + '把它作为 dbx-config 的 exportToken 传入，用掉即失效', { tone: 'success' });
     } catch (error) {
-      notify(errorText(error, '签发生产导出令牌失败（需要超管权限 + 允许网段）'), { tone: 'warning' });
+      notify(errorText(error, '签发生产导出令牌失败（需要超管权限 + 允许网段）'), { tone: 'error' });
     } finally {
       setIssuingExportToken(false);
     }

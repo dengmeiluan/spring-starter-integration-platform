@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PREF_KEYS } from '../features/prefsKeys';
+import { readChromeCollapse, useConsolePrefsStore } from '../store/consolePrefs.ts';
 
 /**
  * 连接页「概览区收起」状态（读数带 + 来源健康条）。
@@ -40,14 +41,6 @@ export const NARROW_VIEWPORT_COLLAPSE_BELOW = 640;
 
 const RESIZE_DEBOUNCE_MS = 150;
 
-const hasStoredPreference = (key: string): boolean => {
-  try {
-    return window.localStorage.getItem(key) !== null;
-  } catch {
-    return false;
-  }
-};
-
 const isCompactViewport = (): boolean => {
   try {
     const height = window.innerHeight;
@@ -60,15 +53,7 @@ const isCompactViewport = (): boolean => {
 };
 
 const readInitial = (key: string): boolean => {
-  try {
-    const stored = window.localStorage.getItem(key);
-    if (stored !== null) {
-      return stored === '1';
-    }
-  } catch {
-    // 读不出来就按「没有偏好」继续走视口判断，不因此白屏
-  }
-  return isCompactViewport();
+  return readChromeCollapse(key) ?? isCompactViewport();
 };
 
 export interface ChromeCollapse {
@@ -86,7 +71,7 @@ export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeColla
   // 双向核对，改名会让那条守卫读空——这里保留名字，语义就是「本页要用的那把键」。
   const KEY = storageKey;
   const [collapsed, setCollapsed] = useState<boolean>(() => readInitial(KEY));
-  const manualRef = useRef<boolean>(hasStoredPreference(KEY));
+  const manualRef = useRef<boolean>(readChromeCollapse(KEY) !== undefined);
 
   // 仅当用户未保存手动偏好时，监听窗口尺寸变化（防抖 150ms）自动适配矮/窄视口
   useEffect(() => {
@@ -95,7 +80,7 @@ export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeColla
     }
     let timer: number | undefined;
     const onResize = () => {
-      if (manualRef.current || hasStoredPreference(KEY)) {
+      if (manualRef.current || readChromeCollapse(KEY) !== undefined) {
         manualRef.current = true;
         return;
       }
@@ -104,7 +89,7 @@ export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeColla
       }
       timer = window.setTimeout(() => {
         timer = undefined;
-        if (manualRef.current || hasStoredPreference(KEY)) {
+        if (manualRef.current || readChromeCollapse(KEY) !== undefined) {
           manualRef.current = true;
           return;
         }
@@ -125,11 +110,7 @@ export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeColla
     manualRef.current = true;
     setCollapsed((current) => {
       const next = !current;
-      try {
-        window.localStorage.setItem(KEY, next ? '1' : '0');
-      } catch {
-        // 偏好写不进去只影响「记忆」，不影响本次切换的正确性
-      }
+      useConsolePrefsStore.getState().setChromeCollapsed(KEY, next);
       return next;
     });
   }, [KEY]);

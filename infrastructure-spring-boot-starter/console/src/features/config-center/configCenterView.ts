@@ -1,3 +1,5 @@
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
+
 /**
  * 服务配置页的「浏览位置」记忆。
  *
@@ -24,7 +26,7 @@ const EMPTY: ConfigCenterView = { namespaceId: null, group: null };
 
 export function readPersistedConfigView(): ConfigCenterView {
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = consolePrefsStorage.getItem(KEY);
     if (!raw) {
       return EMPTY;
     }
@@ -45,7 +47,7 @@ export function readPersistedConfigView(): ConfigCenterView {
 
 export function persistConfigView(view: ConfigCenterView): void {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify({
+    consolePrefsStorage.setItem(KEY, JSON.stringify({
       namespaceId: view.namespaceId,
       group: view.group,
     }));

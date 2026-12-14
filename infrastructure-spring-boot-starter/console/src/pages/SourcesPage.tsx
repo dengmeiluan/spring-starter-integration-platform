@@ -62,9 +62,10 @@ import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 // options 端点 scanCoverage 失败细节），页面只接线——不动本页既有目录行内点。
 import ScanTimeline from '../features/resource-locator/ScanTimeline';
 // 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 迁 notify 单源（ConsoleApp
-// 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
+// 全局挂载的 sonner Toaster 承载）——顶部 message 与左下角通知两条反馈链路并存就是
 // 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
+import { consolePrefsStorage } from '../store/consolePrefs.ts';
 import { CopyButton } from '../components/CopyButton';
 import { LiveTelemetryPill } from '../components/LiveTelemetryPill';
 import PageFamilyTabs from '../components/PageFamilyTabs';
@@ -527,7 +528,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
   // 同一条结论的注释早于本开关存在）；需要逐字读长行时再打开，状态记忆。
   const [contractWrapped, setContractWrapped] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('infra.sources.wrapLines.v1') === '1';
+      return consolePrefsStorage.getItem('infra.sources.wrapLines.v1') === '1';
     } catch {
       return false;
     }
@@ -536,7 +537,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
     setContractWrapped((current) => {
       const next = !current;
       try {
-        window.localStorage.setItem('infra.sources.wrapLines.v1', next ? '1' : '0');
+        consolePrefsStorage.setItem('infra.sources.wrapLines.v1', next ? '1' : '0');
       } catch { /* 隐私模式：只失去记忆 */ }
       return next;
     });
@@ -548,7 +549,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
   // 默认收起，不破坏既有首屏视觉。
   const [contractExpanded, setContractExpanded] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('infra.sources.contractExpanded.v1') === '1';
+      return consolePrefsStorage.getItem('infra.sources.contractExpanded.v1') === '1';
     } catch {
       return false;
     }
@@ -557,7 +558,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
     setContractExpanded((current) => {
       const next = !current;
       try {
-        window.localStorage.setItem('infra.sources.contractExpanded.v1', next ? '1' : '0');
+        consolePrefsStorage.setItem('infra.sources.contractExpanded.v1', next ? '1' : '0');
       } catch { /* 隐私模式：只失去记忆 */ }
       return next;
     });
@@ -851,7 +852,7 @@ export default function SourcesPage({ active = true }: { active?: boolean } = {}
    * 动作直接引用既有处理器（折行开关/重新读取），不造第二套状态。
    * R28（2026-11-19，对标 ES 法则 3）：中文 label 补拼音首字母别名——按核心词
    * 各字首字母取（折行 zhé háng→zh、重读 chóng dú→cd），与既有英文 hint 同串
-   * 并存；paletteScore 已吃 hint 语料，敲 'zh' 即命中折行动作。
+   * 并存；fuzzysort 已吃 hint 语料，敲 'zh' 即命中折行动作。
    * R38（2026-11-19）：补「复制选中来源的契约」——复用契约栏「复制契约」按钮的
    * 同一 copy 处理器与同款参数；「收起/展开接入指引」核实为原生 <details> 折叠
    * （无受控处理器），按「只复用既有处理器」约定不造开关。复制动作挂在

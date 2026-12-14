@@ -354,8 +354,8 @@ try {
 
   /*
    * 来源页「刷新陈旧」真实点击（2026-11-27 补齐 VERIFICATION-GAPS 遗留项）：
-   * 该入口是 Popconfirm 两步（按钮 → 「开始刷新」），点完必须有可见反馈（NoticeHost
-   * 的 [role=status]，不是 antd message 类名）且**生产来源永不被触发**。服务端回执
+   * 该入口是 Popconfirm 两步（按钮 → 「开始刷新」），点完必须有可见反馈（sonner
+   * 的 [role=status]）且**生产来源永不被触发**。服务端回执
    * 的 environments 是本门禁的硬断言；耗时只在 candidates=0（无重扫负担）时按 2s 判。
    */
   {

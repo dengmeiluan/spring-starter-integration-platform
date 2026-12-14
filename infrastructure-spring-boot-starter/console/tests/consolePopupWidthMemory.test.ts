@@ -46,8 +46,8 @@ test('四个弹层：ConsoleDrawer 拖拽记忆三件套接线（键字面量/�
   const consoleDrawer = srcOf('../src/components/ConsoleDrawer.tsx');
   assert.ok(consoleDrawer.includes('useResizableDrawer('), 'ConsoleDrawer 未接 useResizableDrawer');
   assert.ok(
-    consoleDrawer.includes('<DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />'),
-    'ConsoleDrawer 缺统一左缘拖拽手柄与双击复位',
+    consoleDrawer.includes('resizable={canResize ? { onResize, onResizeStart, onResizeEnd } : false}'),
+    'ConsoleDrawer 缺 Ant Design 原生调宽与持久化回调',
   );
   for (const popup of RESIZABLE_POPUPS) {
     const source = srcOf(popup.file);
@@ -72,9 +72,9 @@ test('宽度记忆持久化：五个新键全部登记 prefsKeys，setItem 由 h
     assert.ok(registered.has(popup.key), `${popup.key} 未登记进 prefsKeys`);
   }
   assert.ok(registered.has('infra.app.copyDiagModal.size.v1'), '复制诊断档位键未登记 prefsKeys');
-  // 持久化写入在 hook 内单点完成（松手 setItem(storageKey)）——消费方不自建第二套
+  // 持久化写入由偏好 store 单键适配器承担（松手提交键/宽度），消费方不自建第二套
   const hook = srcOf('../src/hooks/useResizableDrawer.ts');
-  assert.ok(hook.includes('localStorage.setItem(storageKey'), 'hook 应承担宽度写入持久化');
+  assert.ok(hook.includes('setDrawerWidth(storageKey, pendingWidthRef.current)'), '松开原生拖拽时应将最终宽度交给偏好 store');
 });
 
 test('copyDiagSize：三档宽度解析纯函数（默认 S/M、L 记忆/坏存量回 S）', () => {
@@ -92,10 +92,7 @@ test('copyDiagSize：三档宽度解析纯函数（默认 S/M、L 记忆/坏存�
 test('CopyDiagnosticsModal：档位切换写 localStorage、Modal 宽度消费档位值（Modal 形态不接 Drawer 专用 hook）', () => {
   const source = srcOf('../src/components/CopyDiagnosticsModal.tsx');
   assert.ok(!source.includes('useResizableDrawer'), 'Modal 形态不应接 Drawer 右贴几何专用 hook');
-  assert.ok(
-    source.includes('localStorage.setItem(COPY_DIAG_SIZE_KEY'),
-    '档位切换应写 localStorage 持久化',
-  );
+  assert.ok(source.includes('consolePrefsStorage.setItem(COPY_DIAG_SIZE_KEY'), '档位切换应写入统一偏好 store');
   assert.ok(
     source.includes('COPY_DIAG_WIDTHS[size]'),
     'Modal width 应消费当前档位值',
@@ -122,9 +119,9 @@ test('CopyDiagnosticsModal：报告区展开出口（260→780 会话态，钮�
   assert.ok(source.includes('aria-expanded={expanded}'), '展开钮缺 aria-expanded');
   // 关窗收复（克隆清单判例：展开态随弹窗重开复位）
   assert.match(source, /if \(!open\) \{\s*setReportExpanded\(false\);/, '关窗应收复展开态');
-  // 会话态纪律：localStorage 炮位仍只有宽度档位一个（展开态不落盘、无新键）
-  const setItemCalls = source.match(/localStorage\.setItem\(/g) ?? [];
-  assert.equal(setItemCalls.length, 1, '展开态是会话态——localStorage 写入只应有宽度档位一处');
+  // 会话态纪律：只持久化宽度档位，展开态不增加偏好 store 写入或新键。
+  assert.match(source, /consolePrefsStorage\.setItem\(COPY_DIAG_SIZE_KEY/);
+  assert.doesNotMatch(source, /consolePrefsStorage\.setItem\(.*Expanded/);
   assert.ok(!PREF_KEYS.some((entry) => entry.key.startsWith('infra.app.copyDiagModal.expanded')), '展开态不应登记持久键');
   // CSS 侧：展开上限 780（260×3）落在 shell.css 单一规则组
   const shell = srcOf('../src/styles/shell.css');

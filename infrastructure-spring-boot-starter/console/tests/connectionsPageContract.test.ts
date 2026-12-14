@@ -939,13 +939,13 @@ test('connection drawer and vertical stacks use the Ant Design 6 component APIs'
   // Task 6：抽屉宽度由 760 收敛为 720，为底部固定动作区让出纵向空间。
   // 第三十六轮：宽度可拖拽记忆（useResizableDrawer）——width={drawerWidth ?? 默认}
   // 第四十三轮：默认 720→1080（弹窗内表格空间；记忆值优先、窄视口 100vw 兜底不变）
-  // 2026-12-07：抽屉外壳收编为 ConsoleDrawer（useResizableDrawer + width 透传 antd Drawer）
+  // 2026-12-14：抽屉外壳走 Ant Design 原生可调宽 API（size 透传给 antd Drawer）。
   assert.match(detailDrawerSource, /<ConsoleDrawer[\s\S]{0,200}storageKey="infra\.connections\.drawerWidth\.v1"[\s\S]{0,120}defaultWidth="min\(1080px, 100vw\)"/);
   const consoleDrawerSource = stripComments(readFileSync(
     new URL('../src/components/ConsoleDrawer.tsx', import.meta.url),
     'utf8',
   ));
-  assert.match(consoleDrawerSource, /<Drawer[\s\S]{0,120}width=\{resolvedWidth\}/);
+  assert.match(consoleDrawerSource, /<Drawer[\s\S]{0,180}size=\{resolvedSize\}/);
   assert.doesNotMatch(combinedSource, /<Drawer[\s\S]{0,180}\bsize=\{760\}/);
   assert.doesNotMatch(combinedSource, /<Drawer[\s\S]{0,180}\bwidth=\{760\}/);
   // v6 竖排拼写是 orientation（导出确认等抽屉/弹层内容仍在用）；
@@ -1772,12 +1772,13 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
     new URL('../src/components/CommandPalette.tsx', import.meta.url),
     'utf8',
   ));
-  assert.match(paletteSource, /inputRef=\{inputRef\}/);
+  assert.match(paletteSource, /ref=\{inputRef\}/);
   assert.match(paletteSource, /inputRef\.current\?\.focus\(\)/);
   // 搜索失败与真实零结果不可同貌；二级态 Esc 先退回结果列表
   assert.match(paletteSource, /searchFailed/);
   assert.match(paletteSource, /event\.key === 'Escape' && selected/);
-  assert.match(paletteSource, /onFocus: \(\) => \{/);
+  assert.match(paletteSource, /<Command\.Item/);
+  assert.match(paletteSource, /<Command\.Empty className="command-palette-empty">/);
   // ③ KPI 五卡首响前渲染「—」不渲染 0（F1 同款门槛）
   assert.match(kpiRowSource, /loaded\?: boolean/);
   assert.match(kpiRowSource, /paused \|\| !loaded/);
@@ -1919,7 +1920,7 @@ test('KPI cards embed per-card share bars (round 45, overlap-safe)', () => {
   assert.ok(polish.includes('.infra-readout-share-fill'));
 });
 
-test('perf root-cause guards: no content-visibility on rows, no theme transition gate (68 轮)', () => {
+test('perf root-cause guards: no content-visibility on rows and native theme algorithm switching', () => {
   // 无头 6×CPU 节流实测（infra-w3-audit/perf/measure-console.mjs，2026-09-08）：
   // ① 行 content-visibility: auto（66 轮加）= 滚动卡顿真凶——每帧对进入视口的行做
   //    主线程渲染：p95 410ms / longtask 9.7s；移除后 p95 10ms / longtask 0（909 td
@@ -1933,10 +1934,10 @@ test('perf root-cause guards: no content-visibility on rows, no theme transition
   assert.doesNotMatch(connCss, /content-visibility/);
   assert.doesNotMatch(appSource, /theme-transitioning/);
   assert.doesNotMatch(shellCss, /theme-transitioning/);
-  // 主题切换完全退出 React：Switch 非受控 + onChange 只做属性写（零 setState/定时器），
-  // wave 波纹禁用（rAF+getComputedStyle 循环在切换路径上多 ~600ms）
-  assert.match(appSource, /defaultChecked=\{localStorage\.getItem\(THEME_KEY\) === 'dark'\}/);
-  assert.match(appSource, /root\.dataset\.theme = checked \? 'dark' : 'light';/);
+  // Ant Design 主题算法和设计令牌随 consolePrefs 的主题同步，切换时立即写数据属性。
+  assert.match(appSource, /algorithm: theme === 'dark' \? antdTheme\.darkAlgorithm : antdTheme\.defaultAlgorithm/);
+  assert.match(appSource, /root\.dataset\.theme = nextTheme;/);
+  assert.match(appSource, /setTheme\(nextTheme\)/);
   assert.match(appSource, /infra-theme-flipping/);
   assert.doesNotMatch(appSource, /setDark/);
   assert.match(appSource, /wave=\{\{ disabled: true \}\}/);

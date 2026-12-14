@@ -73,28 +73,28 @@ test('四个默认折叠区标题逐字对齐设计文档 7.3', () => {
 test('第三十六轮：抽屉宽度拖拽+记忆——hook 契约（范围钳制/持久化/默认回退）', () => {
   assert.match(hookSource, /DRAWER_MIN_WIDTH = 420/);
   assert.match(hookSource, /DRAWER_WIDTH_RANGE = \[DRAWER_MIN_WIDTH, 1600\]/);
-  assert.match(hookSource, /window\.innerWidth - move\.clientX/);
-  assert.match(hookSource, /window\.localStorage\.setItem\(storageKey, String\(finalWidth\)\)/);
+  assert.match(hookSource, /balanceWidthToViewport/);
+  assert.match(hookSource, /setDrawerWidth\(storageKey, pendingWidthRef\.current\)/);
   // 原判据 /回退默认 size/ 只命中 hook 顶部的文档注释（第 8 行），
   // 真实回退逻辑是「非法载荷返回 undefined + 渲染时回落 DRAWER_DEFAULT_WIDTH」。
   // 剥注释后暴露成假绿，改为断言真实代码。
-  assert.match(hookSource, /if \(!Number\.isFinite\(value\) \|\| value < DRAWER_WIDTH_RANGE\[0\]/);
+  assert.match(hookSource, /stored < DRAWER_WIDTH_RANGE\[0\]/);
   // 2026-12-07：DetailDrawer 走 ConsoleDrawer 唯一外壳（传 storageKey），手柄由 ConsoleDrawer 统一渲染
   assert.match(drawerSource, /<ConsoleDrawer[\s\S]{0,200}storageKey="infra\.connections\.drawerWidth\.v1"/);
-  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawerSource, /resizable=\{canResize \? \{ onResize, onResizeStart, onResizeEnd \} : false\}/);
 });
 
 test('第三十八轮：抽屉宽度恢复默认——双击手柄入口（两页同款）', () => {
   // 与 34 轮「恢复默认列宽」同口径：恢复=回注册表/默认值，不清显隐密度（抽屉无此维度）
-  assert.match(hookSource, /const resetDrawerWidth = useCallback\(\(\) => \{/);
-  assert.match(hookSource, /window\.localStorage\.removeItem\(storageKey\)/);
+  assert.match(hookSource, /onResizeEnd = useCallback/);
+  assert.match(hookSource, /setDrawerWidth\(storageKey, pendingWidthRef\.current\)/);
   assert.match(drawerSource, /storageKey="infra\.connections\.drawerWidth\.v1"/);
-  assert.match(consoleDrawerSource, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
+  assert.match(consoleDrawerSource, /defaultSize=\{canResize \? numericSize\(defaultWidth\) : undefined\}/);
 });
 
 test('第三十九轮：抽屉宽度窄视口溢出防护——hook 视口钳制+CSS max-width 兜底', () => {
   // 存量宽 > 当前视口（旋转屏/小窗）回默认，防 antd 数值像素溢出屏幕
-  assert.match(hookSource, /value > window\.innerWidth/);
+  assert.match(hookSource, /stored > window\.innerWidth/);
 });
 }
 

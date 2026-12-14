@@ -73,7 +73,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, de
 const THEME = process.argv.includes('--dark') ? 'dark' : 'light';
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
-           localStorage.setItem('infra-console-theme', '${THEME}');`,
+           localStorage.setItem('infra.console.prefs.v1', JSON.stringify({state:{theme:'${THEME}'},version:1}));`,
 });
 
 const METRICS = `(() => {

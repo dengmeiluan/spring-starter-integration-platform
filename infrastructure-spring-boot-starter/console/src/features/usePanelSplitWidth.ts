@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { beginDragResize } from '../utils/beginDragResize';
 import { handleResizeKeydown } from '../utils/resizeKeydown';
+import { readPanelSplitWidth, useConsolePrefsStore } from '../store/consolePrefs.ts';
 
 /**
  * 分栏宽度（拖拽 + 键盘 + 本地记忆）单一实现（2026-12-02；2026-12-07 松手提交持久化）。
@@ -24,7 +25,7 @@ export interface PanelSplitOptions {
   maxWidth: number;
   /** 拖动方向：1=向右加宽（左栏）、-1=向右收窄（右面板）。 */
   direction?: 1 | -1;
-  /** 键盘步长（缺省 16/48，检查器类小栏传 8/24）。 */
+  /** 键盘步长（缺省 8/24，与面板分栏快捷键说明一致）。 */
   step?: number;
   shiftStep?: number;
   /** ArrowLeft 方向（右锚定面板传 1）。 */
@@ -41,22 +42,18 @@ export interface PanelSplitApi {
 export function usePanelSplitWidth(options: PanelSplitOptions): PanelSplitApi {
   const {
     storageKey, defaultWidth, minWidth, maxWidth,
-    direction = 1, step = 16, shiftStep = 48, leftDelta,
+    direction = 1, step = 8, shiftStep = 24, leftDelta,
   } = options;
 
   const [width, setWidthState] = useState<number>(() => {
-    try {
-      const raw = Number(window.localStorage.getItem(storageKey));
-      return Number.isFinite(raw) && raw >= minWidth && raw <= maxWidth ? Math.round(raw) : defaultWidth;
-    } catch {
-      return defaultWidth;
-    }
+    const stored = readPanelSplitWidth(storageKey);
+    return stored !== undefined && stored >= minWidth && stored <= maxWidth
+      ? Math.round(stored)
+      : defaultWidth;
   });
 
   const persistWidth = useCallback((width: number) => {
-    try {
-      window.localStorage.setItem(storageKey, String(width));
-    } catch { /* 隐私模式：忽略 */ }
+    useConsolePrefsStore.getState().setPanelSplitWidth(storageKey, width);
   }, [storageKey]);
 
   const setWidth = useCallback((next: number) => {

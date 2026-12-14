@@ -96,7 +96,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, devi
 await send('Page.navigate', { url: `${BASE}?bp=boot` });
 await sleep(400);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'bp-check' }, version: 0 }))`);
-await evalJs(`localStorage.setItem('infra-console-theme', JSON.stringify({ state: { mode: 'light' }, version: 0 }))`);
+await evalJs(`localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }))`);
 await send('Page.reload', { ignoreCache: true });
 await sleep(1500);
 

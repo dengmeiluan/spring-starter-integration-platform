@@ -16,6 +16,7 @@ import type {
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { pageFromParams, pageToParams } from '../../hooks/useServerPagination.ts';
 import { formatClock, formatDateTimeMinute, formatEpochMillis } from '../../utils/datetime.ts';
+import { consolePrefsStorage } from '../../store/consolePrefs.ts';
 import type { SuggestionItem } from '../../pages/searchBoxLogic.ts';
 
 export const MATCH_MODE_OPTIONS: Array<{
@@ -1941,13 +1942,13 @@ function parseListParam(raw: string | null): string[] | undefined {
 const LOCATOR_PAGE_SIZE_STORAGE_KEY = 'infra.locator.pageSize.v1';
 
 export const readPersistedLocatorPageSize = (): number => {
-  const value = Number(window.localStorage.getItem(LOCATOR_PAGE_SIZE_STORAGE_KEY));
+  const value = Number(consolePrefsStorage.getItem(LOCATOR_PAGE_SIZE_STORAGE_KEY));
   return PAGE_SIZE_VALUES.includes(value) ? value : DEFAULT_PAGE_SIZE;
 };
 
 export const persistLocatorPageSize = (value: number) => {
   if (PAGE_SIZE_VALUES.includes(value)) {
-    window.localStorage.setItem(LOCATOR_PAGE_SIZE_STORAGE_KEY, String(value));
+  consolePrefsStorage.setItem(LOCATOR_PAGE_SIZE_STORAGE_KEY, String(value));
   }
 };
 

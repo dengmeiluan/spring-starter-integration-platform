@@ -35,7 +35,7 @@ const harness = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><
 <body><div id="host"><iframe id="frame" title="infra console"></iframe></div>
 <script>
 localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'quotehub-embed' }, version: 0 }));
-localStorage.setItem('infra-console-theme', 'light');
+localStorage.setItem('infra.console.prefs.v1', JSON.stringify({ state: { theme: 'light' }, version: 1 }));
 // 门禁要求可重复跑：连接视图偏好是持久化的（2026-11-25 实例聚合引入），
 // 不重置时上一轮切到 instances 会让本轮「列表首行」断言落空——假红。
 localStorage.setItem('infra.connections.viewMode.v1', 'list');

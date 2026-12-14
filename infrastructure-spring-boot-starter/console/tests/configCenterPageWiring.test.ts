@@ -179,7 +179,7 @@ test('W-F2b-11：palette 最近条目两族分流——配置项直达重开内�
 
 // ── ⑧ ⌘K 面板页面动作化（2026-11-22 波14 W-A6·任务5 → 2026-12-07 收编 QuickCommandPalette） ──
 
-test('W-A6-1：palette 页面动作五件——run 挂既有函数链，关闭收复由 QuickCommandPalette 统一承担', () => {
+test('W-A6-1：palette 页面动作五件——run 挂既有函数链，关闭与查询清理由 QuickCommandPalette 统一承担', () => {
   const at = page.indexOf('const paletteActions = useMemo');
   assert.ok(at > 0, '缺 paletteActions（页面动作段）');
   const slice = page.slice(at, at + 2600);
@@ -188,11 +188,11 @@ test('W-A6-1：palette 页面动作五件——run 挂既有函数链，关闭�
   assert.match(slice, /run: exportListCsv/, '导出动作必须走 exportListCsv（页头按钮同一函数）');
   assert.match(slice, /setSearchMode\('content'\);/, '切内容检索动作必须 setSearchMode');
   assert.match(slice, /setXnsMode\(true\);/, '切 xns 动作必须 setXnsMode');
-  // 执行后关面板收复原（setOpen(false) + setQuery('') + setExpanded(false)）由共享 QuickCommandPalette.close 统一执行
+  // cmdk 重构后结果列表不再折叠截断，动作执行只需关闭面板并清查询。
   assert.match(
     commandPalette,
-    /const close = useCallback\(\(\) => \{\s*setOpen\(false\);\s*setQuery\(''\);\s*setExpanded\(false\);/,
-    'QuickCommandPalette 执行动作后未完整收回复原',
+    /const close = useCallback\(\(\) => \{\s*setOpen\(false\);\s*setQuery\(''\);/,
+    'QuickCommandPalette 执行动作后未关闭并清除查询',
   );
 });
 
@@ -213,14 +213,14 @@ test('W-A6-3：互斥接线原样复刻——切内容检索清 xns、开 xns �
   assert.match(slice, /setXnsMode\(true\);\s*setSearchMode\('coord'\);/, '开 xns 必须同时回坐标检索（互斥的另一侧）');
 });
 
-test('W-A6-4：动作段置顶进 QuickCommandPalette——回车首达选中项、统一 paletteScore、空态与展开基于全量 matches', () => {
+test('W-A6-4：动作段置顶进 QuickCommandPalette——模糊检索、Enter 执行与空态基于全量 matches', () => {
   // 页面动作排在最前（paletteActions → recentActions → groupActions）
   assert.match(page, /return \[\.\.\.paletteActions, \.\.\.recentActions, \.\.\.groupActions\];/, '动作段必须排在 quickPaletteActions 最前');
   assert.match(page, /<QuickCommandPalette[\s\S]{0,200}?actions=\{quickPaletteActions\}/, 'quickPaletteActions 未接入 QuickCommandPalette');
-  // QuickCommandPalette 内部：paletteScore 统一打分、Enter 执行 matches[clampedIndex]（默认 0）、空态基于 matches.length === 0、展开计数基于 matches.length
+  // QuickCommandPalette 内部：fuzzysort 模糊过滤、cmdk 的 Enter 选择、空态基于全量 matches。
   const quickBody = commandPalette.slice(commandPalette.indexOf('export function QuickCommandPalette'));
-  assert.match(quickBody, /paletteScore\(\[action\.label, action\.hint, action\.badge, \.\.\.\(action\.keywords \?\? \[\]\)\], needle\)/, 'QuickCommandPalette 必须复用 paletteScore 统一打分');
-  assert.match(quickBody, /event\.key === 'Enter'[\s\S]{0,160}?const target = matches\[clampedIndex\];\s*if \(target\) runAction\(target\);/, '回车必须执行当前聚焦/首个匹配项');
-  assert.match(quickBody, /matches\.length === 0 \? \(\s*<EmptyState/, '空态条件必须基于全量 matches（含动作段）');
-  assert.match(quickBody, /count=\{matches\.length\}/, '展开按钮计数必须基于全量 matches');
+  assert.match(quickBody, /fuzzysort\.single\(/, 'QuickCommandPalette 必须通过 fuzzysort 模糊匹配');
+  assert.match(quickBody, /<Command\.Input/);
+  assert.match(quickBody, /onSelect=\{\(\) => runAction\(action\)\}/, 'cmdk 选择项应统一执行当前 action');
+  assert.match(quickBody, /<Command\.Empty className="command-palette-empty">\{emptyText\}/, '空态应由 cmdk 按过滤后结果控制');
 });

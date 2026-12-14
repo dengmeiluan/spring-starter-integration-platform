@@ -134,27 +134,24 @@ test('深色审计必须断言主题真的生效（否则量的是亮色）', ()
   );
 });
 
-test('主题注入必须用真实存储格式（纯字符串，不是 JSON）', () => {
-  // ⚠ 先剥注释：脚本注释里**解释了**为什么不用 JSON 格式，
-  // 不剥会把这段解释当成真代码误报（本仓 antdComponentTokens 守卫踩过同样的坑）。
+test('主题审计注入必须用 Zustand consolePrefs 持久化格式', () => {
   const src = readFileSync(SCRIPT, 'utf8')
     .split('\n')
     .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
     .join('\n');
   const mainTsx = readFileSync(join(CONSOLE, 'src', 'main.tsx'), 'utf8');
-  // 从 main.tsx 里取真实读取方式
-  const usesPlainString = /localStorage\.getItem\('infra-console-theme'\)\s*===\s*'dark'/.test(mainTsx);
-  assert.ok(usesPlainString, 'main.tsx 的主题存储格式变了——审计脚本的注入方式需要同步');
+  const usesStoreTheme = /useConsolePrefsStore\.getState\(\)\.theme/.test(mainTsx);
+  assert.ok(usesStoreTheme, 'main.tsx 必须从 consolePrefs 读取主题');
   assert.match(
     src,
-    /localStorage\.setItem\('infra-console-theme',\s*'dark'\)/,
-    '审计脚本注入的主题格式与 main.tsx 不一致——注入会静默失效',
+    /localStorage\.setItem\('infra\.console\.prefs\.v1', JSON\.stringify\(\{ state: \{ theme: 'dark' \}, version: 1 \}\)\)/,
+    '审计脚本注入的主题格式与 Zustand persist 不一致——注入会静默失效',
   );
-  // 反向：不得用 JSON 格式注入
+  // 反向：不得继续注入旧字符串键
   assert.doesNotMatch(
     src,
-    /infra-console-theme',\s*JSON\.stringify\(\{\s*state:\s*\{mode:/,
-    '用了 zustand persist 的 JSON 格式注入——但 main.tsx 读的是纯字符串，注入无效',
+    /localStorage\.setItem\('infra-console-theme'/,
+    '审计仍在写入已迁移的旧主题键',
   );
 });
 

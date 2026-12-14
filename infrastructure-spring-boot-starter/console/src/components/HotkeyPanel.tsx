@@ -1,5 +1,5 @@
 import { Typography } from 'antd';
-import { HOTKEYS, HOTKEY_DOMAINS } from '../features/hotkeys';
+import { displayHotkeyKeys, HOTKEYS, HOTKEY_DOMAINS } from '../features/hotkeys';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { SemanticTag } from './SemanticTag';
 
@@ -28,7 +28,7 @@ export function HotkeyPanel({ open, onClose }: { open: boolean; onClose: () => v
                 style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '3px 0' }}
               >
                 <SemanticTag tone="neutral" className="infra-kbd-hint" style={{ marginInlineEnd: 0, flex: '0 0 auto' }}>
-                  {entry.keys}
+                  {displayHotkeyKeys(entry.keys)}
                 </SemanticTag>
                 <Typography.Text style={{ fontSize: 12 }}>{entry.label}</Typography.Text>
               </div>

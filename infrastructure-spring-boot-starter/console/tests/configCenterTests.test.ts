@@ -165,9 +165,10 @@ test('drawer shows truncation and public-group visibility explicitly', () => {
 });
 
 test('page is routed and reachable from the left spine', () => {
+  const tailwindStyles = readFileSync(new URL('../src/styles/tailwind.css', import.meta.url), 'utf8');
   assert.match(consoleAppSource, /'#\/config-center'/);
   assert.match(consoleAppSource, /服务配置/);
-  assert.match(consoleAppSource, /config-center\.css/);
+  assert.match(tailwindStyles, /config-center\.css/);
 });
 
 test('full-width single-column body eliminates nested dual-sidebar across all viewports', () => {
@@ -305,22 +306,15 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     assert.match(page, /\.filter\(\(row\) => !recentGroupKeys\.has\(`\$\{row\.namespaceId\}\\u0000\$\{row\.group\}`\)\)/, 'groupActions 未排除 recentGroupKeys');
   });
 
-  test('⌘K 结果区展开出口：超阈值给「展开全部 N 条/收起」，选择后自动收复（2026-12-07 收编 QuickCommandPalette）', () => {
-    const paletteExpand = readFileSync(
-      new URL('../src/components/console/PaletteExpandButton.tsx', import.meta.url),
-      'utf8',
-    );
+  test('⌘K 结果列表使用 cmdk 原生滚动与键盘导航，不再折叠截断结果', () => {
     const commandPalette = stripComments(readFileSync(
       new URL('../src/components/CommandPalette.tsx', import.meta.url),
       'utf8',
     ));
-    assert.match(page, /<QuickCommandPalette[\s\S]{0,400}?expandTestId="cc-palette-expand"/, '配置中心 QuickCommandPalette 缺 cc-palette-expand 锚');
-    assert.match(commandPalette, /maxHeight: expanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/, '展开/收起必须切换 maxHeight（960/320）');
-    assert.match(paletteExpand, /展开全部 \$\{count\} 条/, '展开钮必须给真实行数 N');
-    assert.match(commandPalette, /count=\{matches\.length\}/, '展开钮未接真实行数');
-    assert.match(paletteExpand, /count <= PALETTE_EXPAND_THRESHOLD/, '开关必须超阈值才渲染（≤9 行时是噪点）');
-    assert.match(commandPalette, /const close = useCallback\(\(\) => \{\s*setOpen\(false\);\s*setQuery\(''\);\s*setExpanded\(false\);/, '关闭/选择后展开态未收复');
-    assert.match(commandPalette, /const runAction = useCallback\(\(action: QuickAction\) => \{\s*close\(\);\s*action\.run\(\);/, '选择动作后未调用 close() 自动收复');
+    assert.match(page, /<QuickCommandPalette\b/, '配置中心 QuickCommandPalette 未接入');
+    assert.match(commandPalette, /<Command\.List className="command-palette-list"/);
+    assert.match(commandPalette, /<Command\.Item/);
+    assert.doesNotMatch(commandPalette, /maxHeight: expanded|<PaletteExpandButton/);
   });
 
   test('xns/⌘K 行信息分层：ns 名环境语义色 + 条数 tabular-nums（2026-11-22）', () => {

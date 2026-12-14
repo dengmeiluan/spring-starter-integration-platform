@@ -60,6 +60,7 @@ import {
   normalizeDrawerEnvKey,
 } from '../features/resource-locator/kvPresentation';
 import { RESOURCE_DEFAULT_COLUMNS, RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs } from '../features/resource-locator/resourceTablePrefs';
+import { readTablePrefs, useConsolePrefsStore } from '../store/consolePrefs.ts';
 import { buildResourceColumns } from '../features/resource-locator/resourceColumns';
 import { queryFromResourceSavedView } from '../features/resource-locator/savedViewsResourceView';
 import { applyColumnOrder, type TablePrefs } from '../features/tablePrefs';
@@ -112,7 +113,7 @@ import { AdoptionAuditDrawer, InstanceTypeMatrixDrawer, MemberHistogramStrip } f
 import { SourceReconcileDrawer } from '../features/resource-locator/SourceReconcileDrawer';
 import { normalizeMemberHistogram } from '../features/resource-locator/resourceDistributionView';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
-import { notify } from '../components/NoticeHost';
+import { notify } from '../components/notice';
 
 const CONFIG_PERMISSION = 'infra:resource-locator:config';
 /**
@@ -425,7 +426,7 @@ export default function ResourceLocatorPage({ active = true }: { active?: boolea
     postCrossModuleNavToHost(shimUrl);
     navigate(shimUrl);
   }, [navigate]);
-  /* 2026-11-19 R49 终审 P2-1 补迁：本页反馈已全部收口 notify 单源（NoticeHost 承载），
+  /* 2026-11-19 R49 终审 P2-1 补迁：本页反馈已全部收口 notify 单源（sonner 承载），
      antd useMessage 退役。历史包袱注记：messageApi 每次渲染都是新对象（连接中心
      白屏事故的根因），为此曾养过 messageApiRef 镜像让 copySafeIdentifier 保持稳定
      ——notify 是模块级函数、引用恒定，这一整类防御从此不需要。 */
@@ -1049,7 +1050,7 @@ export default function ResourceLocatorPage({ active = true }: { active?: boolea
   // Plan2-C3：命令面板。⌘K/Ctrl+K 原生监听（Ctrl+F 由 ConsoleTable 统一接管）。
   const [paletteOpen, setPaletteOpen] = useState(false);
   usePageHotkeys('.infrastructure-resource-locator', [
-    { key: 'k', onTrigger: () => setPaletteOpen((open) => !open) },
+    { id: 'palette', onTrigger: () => setPaletteOpen((open) => !open) },
   ]);
 
   const applyMatchMode = useCallback((mode: InfrastructureMatchMode) => {
@@ -2120,27 +2121,13 @@ export default function ResourceLocatorPage({ active = true }: { active?: boolea
     };
   }, [records.length]);
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
-    try {
-      return mergeResourceTablePrefs(
-        window.localStorage.getItem(RESOURCE_TABLE_PREFS_STORAGE_KEY));
-    } catch {
-      return mergeResourceTablePrefs(null);
-    }
+    return readTablePrefs(RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs)
+      ?? mergeResourceTablePrefs(null);
   });
 
   const applyTablePrefs = useCallback((next: TablePrefs) => {
     setTablePrefs(next);
-    try {
-      window.localStorage.setItem(RESOURCE_TABLE_PREFS_STORAGE_KEY, JSON.stringify({
-        hidden: next.columns.filter((column) => !column.visible).map((column) => column.key),
-        density: next.density,
-        widths: next.widths,
-        order: next.order,
-        freezeN: next.freezeN,
-      }));
-    } catch {
-      /* 非浏览器环境/隐私模式：仅内存态 */
-    }
+    useConsolePrefsStore.getState().setTablePrefs(RESOURCE_TABLE_PREFS_STORAGE_KEY, next);
   }, []);
 
   const { moveColumnOrder, toggleColumnVisibility, setFreezeN, resetColumnWidths, applyDensity: applyTableDensity, resetAll: resetTablePrefs } = useColumnPrefs(

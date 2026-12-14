@@ -26,20 +26,20 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-test('除 SplitterHandle 外不得手写 role="separator" 块（ColumnResize/DrawerResize 之外的基线为 0）', () => {
+test('除共享拖拽组件外不得手写 role="separator" 块', () => {
   const offenders: string[] = [];
   for (const file of walk(consoleRoot)) {
     const rel = file.replace(/\\/g, '/');
-    if (rel.endsWith('SplitterHandle.tsx') || rel.endsWith('ColumnResizeHandle.tsx') || rel.endsWith('DrawerResizeHandle.tsx')) {
+    if (rel.endsWith('SplitterHandle.tsx') || rel.endsWith('ColumnResizeHandle.tsx')) {
       continue;
     }
     const source = stripComments(readFileSync(file, 'utf8'));
-    // ColumnResizeHandle / DrawerResizeHandle 是另两个已单例化的语义组件，不属本族
+    // ColumnResizeHandle 是表格列宽调整的共享语义组件。
     if (/role="separator"/.test(source)) {
       offenders.push(rel.split('/src/')[1]);
     }
   }
-  assert.deepEqual(offenders, [], `手写 separator 回潮（统一走 SplitterHandle/ColumnResizeHandle/DrawerResizeHandle）：${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `手写 separator 回潮（统一走 SplitterHandle/ColumnResizeHandle）：${offenders.join(', ')}`);
 });
 
 test('SplitterHandle 语义壳：separator + 纵向 + 可聚焦 + 值域 + 事件透传', () => {

@@ -125,7 +125,7 @@ test('W6 批1·拖拽路径：mousedown 起算 + min/max 钳制（01 右栏 dire
   assert.match(panelHook, /beginDragResize\(event, \{/, '共享钩子丢了统一拖拽机制');
 });
 
-test('W6 批1·记忆持久化：01 与 03 宽度记忆 localStorage（键名对齐 infra.mcp.* 命名空间，读回过钳制）', () => {
+test('W6 批1·记忆持久化：01 与 03 宽度记忆通过 ConsolePrefs 并读回钳制', () => {
   for (const key of [
     'infra.mcp.overviewSplitWidth.v1',
     'infra.mcp.clientsSplitWidth.v1',
@@ -135,7 +135,7 @@ test('W6 批1·记忆持久化：01 与 03 宽度记忆 localStorage（键名对
   const panelHook = readFileSync(new URL('../src/features/usePanelSplitWidth.ts', import.meta.url), 'utf8');
   assert.match(
     panelHook,
-    /Number\.isFinite\(raw\) && raw >= minWidth && raw <= maxWidth \? Math\.round\(raw\) : defaultWidth/,
+    /stored !== undefined && stored >= minWidth && stored <= maxWidth\s*\? Math\.round\(stored\)\s*: defaultWidth/,
     '共享钩子的读回没有按钳制界消毒',
   );
   for (const def of ['OVERVIEW_SPLIT_DEFAULT_WIDTH', 'CLIENTS_SPLIT_DEFAULT_WIDTH']) {
