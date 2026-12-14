@@ -68,8 +68,27 @@ import org.slf4j.LoggerFactory;
  */
 public class McpJsonRpcHandler {
 
-    /** 2026-11-23：外部 AI 客户端体验软预算——2s 内必须给出**首个回应**。 */
-    private static final long TOOL_BUDGET_MS = 2_000L;
+    /** 常规工具同步软预算（12s，足以覆盖 95% 查询，减少不必要异步拆分）。 */
+    private static final long STANDARD_BUDGET_MS = 12_000L;
+    /** 重型数据面探针同步软预算（25s，覆盖大库 Schema Diff / Topic 健康探测）。 */
+    private static final long HEAVY_BUDGET_MS = 25_000L;
+    /** 单测专用软预算覆写（0 = 使用分层默认值）。 */
+    private volatile long softBudgetOverrideMs = 0L;
+    /** 轻量控制面/PG 索引工具：直接绕过 16 槽重任务并发信号量。 */
+    private static final Set<String> LIGHTWEIGHT_TOOLS = Collections.unmodifiableSet(
+            new LinkedHashSet<String>(Arrays.asList(
+                    McpToolRegistry.TOOL_SESSION,
+                    McpToolRegistry.TOOL_SEARCH,
+                    McpToolRegistry.TOOL_PLATFORM_LINKS,
+                    McpToolRegistry.TOOL_TOPOLOGY,
+                    McpToolRegistry.TOOL_TASKS,
+                    McpToolRegistry.TOOL_ADMIN_READ)));
+    /** 耗时较长的重型动作清单（授予 25s 软预算）。 */
+    private static final Set<String> HEAVY_ACTIONS = Collections.unmodifiableSet(
+            new LinkedHashSet<String>(Arrays.asList(
+                    "table-inspect", "database-inspect", "database-schema-diff", "table-schema-diff",
+                    "topic-health", "consumer-group-inspect", "index-inspect", "census",
+                    "diff-group", "resource-refresh-stale", "connection-refresh")));
     /** JSON-RPC 批量请求条目上限（防止单次 HTTP 批量请求放大后端并发与连接压力）。 */
     static final int MAX_BATCH_SIZE = 20;
     /** JSON-RPC 批量请求共享截止预算（毫秒）：整批所有请求共享同一截止时间，防止串行拖垮请求线程。 */
@@ -112,6 +131,12 @@ public class McpJsonRpcHandler {
         return tasks.size();
     }
 
+    /** 单测专用：缩短软预算以快速验证异步转交信封；生产路径不调用。 */
+    McpJsonRpcHandler useSoftBudgetForTest(long millis) {
+        this.softBudgetOverrideMs = millis;
+        return this;
+    }
+
     /** 单测专用：缩短硬顶以执行「到点强制取消」分支；生产路径不调用。 */
     McpJsonRpcHandler useHardCeilingForTest(long millis) {
         this.hardCeilingMs = millis;
@@ -148,7 +173,8 @@ public class McpJsonRpcHandler {
      * 超过上限直接回 429（-32029 + Retry-After）+ 可枚举 SERVER_BUSY，
      * 让客户端等 5s 重发，而不是把压力继续灌进连接池。
      */
-    static final int MAX_INFLIGHT_TOOL_TASKS = 8;
+    /** 重型数据面并发上限（16 槽；轻量 PG/控制面工具绕过该信号量，不与重任务互相阻塞）。 */
+    static final int MAX_INFLIGHT_TOOL_TASKS = 16;
     private static final java.util.concurrent.atomic.AtomicInteger INFLIGHT_TOOL_TASKS =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -301,19 +327,27 @@ public class McpJsonRpcHandler {
             JsonNode params = root.get("params");
 
             if (method.startsWith("notifications/")) {
-                // 通知没有 id、没有响应体，但它照样是一次调用：留档（不计费）
                 if ("notifications/cancelled".equals(method)) {
-                    // 2026-11-23 v3.3 + 真取消升级：同时取消 inFlight 与 InfrastructureCancelContext
-                    // （立刻触发 JDBC Statement.cancel() / HttpURLConnection.disconnect() + 中断工作线程）。
+                    // 安全隔离：必须先通过 Key 认证，且仅能取消同一 ownerKeyId 名下的 requestId
+                    McpPrincipal cancelPrincipal = accessService.authenticateQuietly(authorizationHeader);
+                    if (cancelPrincipal == null) {
+                        LOG.warn("[mcp-cancelled-denied] unauthenticated cancel ignored requestId={}",
+                                notificationRequestId(params));
+                        audit(method, null, false, false, startedAt, context, null);
+                        return null;
+                    }
+                    String ownerKeyId = ownerKeyIdOf(cancelPrincipal);
                     String cancelledId = notificationRequestId(params);
+                    String compositeId = McpInFlightRegistry.compositeKey(ownerKeyId, cancelledId);
                     String reason = notificationReason(params);
                     boolean hitCtx = InfrastructureCancelContext.cancelByRequestId(
-                            cancelledId, reason != null && !reason.isEmpty() ? reason : "mcp-notifications-cancelled");
-                    boolean hitInFlight = inFlight.cancel(cancelledId);
+                            compositeId, reason != null && !reason.isEmpty() ? reason : "mcp-notifications-cancelled");
+                    boolean hitInFlight = inFlight.cancel(ownerKeyId, cancelledId);
                     boolean hit = hitCtx || hitInFlight;
-                    LOG.info("[mcp-cancelled] requestId={} hit={} reason={} inFlight={}",
-                            cancelledId, hit, reason, inFlight.inFlightCount());
-                    audit(method, null, true, false, startedAt, context, null);
+                    LOG.info("[mcp-cancelled] owner={} requestId={} hit={} reason={} inFlight={}",
+                            ownerKeyId, cancelledId, Boolean.valueOf(hit), reason,
+                            Integer.valueOf(inFlight.inFlightCount()));
+                    audit(method, null, true, false, startedAt, context, cancelPrincipal);
                     return null;
                 }
                 audit(method, null, true, false, startedAt, context, null);
@@ -738,12 +772,12 @@ public class McpJsonRpcHandler {
     private Map<String, Object> toolCall(Object id, JsonNode params, String authorizationHeader,
                                          McpCallContext context, long startedAt, String requestId)
             throws JsonProcessingException {
-        // authorizeCall 而不是 authenticate：tools/call 是唯一计费口径（§C.4），
-        // 配额在这里预占，超限直接抛 -32029（控制器落成 HTTP 429 + Retry-After）
-        McpPrincipal principal = accessService.authorizeCall(authorizationHeader);
+        // 1. 认证优先（不扣配额）：拼错工具名/动作名/无权调写工具不得消耗用户额度
+        McpPrincipal principal = accessService.authenticate(authorizationHeader);
         populateActorContext(context, principal);
         if (params == null || !params.hasNonNull("name")) {
-            throw McpException.invalidParams("name 缺失");
+            return withProtocolFields(success(id, recoverableErrorResult(null, "INVALID_PARAMS",
+                    "参数 name 缺失", null, null, null)), context);
         }
         String tool = params.get("name").asText();
         Map<String, Object> arguments = params.has("arguments") && params.get("arguments").isObject()
@@ -751,80 +785,106 @@ public class McpJsonRpcHandler {
                         new TypeReference<Map<String, Object>>() { })
                 : new LinkedHashMap<String, Object>();
         Object actionValue = arguments.get("action");
-        String action = actionValue == null ? null : String.valueOf(actionValue);
+        String action = actionValue == null ? null : String.valueOf(actionValue).trim();
 
-        // 2026-11-20：tools/call 的参数留档（argsDigest）。在参数解析后立即生成、
-        // 三条 audit 出口共用同一份——同一调用的事实账本不能因成败不同而不同。
-        // confirm 这类确认位也记：审计要完整，「没确认就尝试写」恰是排障要找的现场。
-        // 参数层校验（工具/白名单/动作）与派发一并罩进 try：拼错 action 的 -32602
-        // 同样要带参数现场（那是排障最常翻的一页），且此时配额已预占、按计费口径
-        // 留档（billable=true）与「预占了却记不计费」的自相矛盾一并对齐。
         String argsDigest = McpCallAuditRecorder.argsDigest(arguments, objectMapper);
         long invokeStartedAt = System.currentTimeMillis();
-        McpToolDefinition definition;
+        McpToolDefinition definition = null;
         Object data;
+        boolean quotaReserved = false;
         try {
             definition = registry.find(tool);
             if (definition == null) {
-                throw McpException.toolNotFound(tool);
+                List<String> availableTools = new ArrayList<String>();
+                for (Map<String, Object> d : visibleTools(principal)) {
+                    if (d.get("name") != null) {
+                        availableTools.add(String.valueOf(d.get("name")));
+                    }
+                }
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "TOOL_NOT_FOUND", "未知工具: " + tool, availableTools, null, null);
+            }
+            if (definition.isAdminOnly() && !McpToolRegistry.visibleTo(definition, principal)) {
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "FORBIDDEN", "当前 Key 无权调用管理面工具 " + tool, null, null, null);
+            }
+            if (definition.isWriteOnly() && !principal.isAllowWrite()) {
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "WRITE_FORBIDDEN", "当前 Key 为只读（allowWrite=false），禁止调用写工具 " + tool,
+                        null, null, null);
             }
             if (!principal.allowsTool(tool)) {
-                throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
-                        + "（allowedTools=" + principal.getAllowedTools()
-                        + "）：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
-                        + " 把 " + tool + " 加进 allowedTools，或换一把具备该工具的 key");
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "FORBIDDEN", "该 key 的工具白名单不包含 " + tool
+                                + "（allowedTools=" + principal.getAllowedTools() + "）",
+                        null, null, null);
             }
-            if (action == null || !definition.getActions().contains(action)) {
-                throw McpException.actionUnsupported(tool, action);
+            if (action == null || action.isEmpty() || !definition.getActions().contains(action)) {
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "ACTION_UNSUPPORTED", "工具 " + tool + " 不支持动作: " + action,
+                        new ArrayList<String>(definition.getActions()), null, null);
             }
-            /*
-             * 2026-11-22 action 级白名单（波11 R192 收口）：allowedTools 条目支持
-             * 「tool:action」形态（仅放行该 action）。放在 action 合法性校验之后——
-             * 动作名本身拼错是 -32602（参数问题），动作合法但不在白名单才是 -32003
-             * （授权问题），两个码两个事实。非命中 action 与工具门同码拒绝，报文带
-             * 工具:动作全集（allowedTools 原值）与合法形态说明，签发人据此加条目。
-             */
             if (!principal.allowsAction(tool, action)) {
-                throw McpException.forbidden("该 key 的工具白名单不包含动作 " + tool + ":" + action
-                        + "（allowedTools=" + principal.getAllowedTools()
-                        + "，条目形态 \"工具名\" = 全部 action、\"工具名:动作名\" = 仅该 action）"
-                        + "：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
-                        + " 把 " + tool + ":" + action + " 加进 allowedTools，或换一把具备该动作的 key");
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        "FORBIDDEN", "该 key 的工具白名单不包含动作 " + tool + ":" + action,
+                        null, null, null);
             }
-            // 2026-11-23：工具执行移入 2s 预算的受管线程。超时立即返回可行动错误
-            // （TOOL_TIMEOUT），客户端不会无限等待；daemon 线程不拖住进程。
-            /*
-             * 2026-11-24 修复：在飞登记的键必须是**JSON-RPC id**——MCP 的
-             * notifications/cancelled.params.requestId 指回的原请求 id 是它，不是
-             * 传输层的 context UUID。此前用 context.ensureRequestId() 登记，客户端按
-             * 协议发取消永远 miss（实测 hit=false, inFlight=1），异步任务照跑——等于
-             * 「转异步」绕过了取消。id 缺席（理论上的通知式调用）才回落 context id。
-             */
-            /*
-             * 2026-11-26：核心数据面关闭（infrastructure.enabled=false）时 dispatcher 缺席——
-             * 这是合法的「MCP 独立开门」形态（密钥面/端点仍可用）。此处 fail-closed 成
-             * 可行动错误，而不是 NPE 或启动失败。
-             */
             if (dispatcher == null) {
                 throw McpException.internal("MCP_TOOL_DISPATCHER_ABSENT: 核心数据面未装配"
-                        + "（infrastructure.enabled=false）：tools/call 暂不可用。"
-                        + "开启 infrastructure.enabled 并重启后可用；tools/list 与密钥面不受影响。");
+                        + "（infrastructure.enabled=false）：tools/call 暂不可用。");
             }
+
+            // 2. 结构/权限校验全部通过后才预占配额（PG 原子 UPDATE ... RETURNING）
+            accessService.reserveQuota(principal);
+            quotaReserved = true;
+
             String cancelRequestId = id == null ? requestId : String.valueOf(id);
-            data = withBudget(tool + ":" + action,
+            data = withBudget(tool, action, tool + ":" + action,
                     () -> dispatcher.invoke(principal, tool, action, arguments),
                     cancelRequestId, principal, context);
+        } catch (McpArgumentValidator.InvalidArgumentException argEx) {
+            return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                    context, argsDigest, quotaReserved,
+                    argEx.getErrorCode(), argEx.getMessage(), argEx.getValidValues(), null, null);
         } catch (McpException ex) {
+            if (ex.getCode() == -32004 && ex.getData() != null && Boolean.TRUE.equals(ex.getData().get("asyncAccepted"))) {
+                // 软预算溢出：按 MCP 2025-06-18 输出合规成功信封（isError: false, async: true）
+                String taskId = String.valueOf(ex.getData().get("taskId"));
+                Map<String, Object> asyncEnvelope = buildAsyncReceiptEnvelope(action, tool + ":" + action, taskId, hardCeilingMs);
+                accessService.audit(principal, tool, action, true, "async:" + taskId);
+                accessService.recordCall(principal, tool, true, System.currentTimeMillis() - invokeStartedAt);
+                audit("tools/call", tool, action, true, true, startedAt, context, principal, argsDigest);
+                return withProtocolFields(success(id, contentResult(action, asyncEnvelope, definition, principal)), context);
+            }
+            if (isRecoverableToolException(ex)) {
+                String errCode = extractErrorCode(ex);
+                List<String> validVals = extractStringList(ex.getData(), "validValues");
+                Object candidates = ex.getData() == null ? null : ex.getData().get("candidates");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> nextCall = ex.getData() != null && ex.getData().get("nextCall") instanceof Map
+                        ? (Map<String, Object>) ex.getData().get("nextCall") : null;
+                return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
+                        context, argsDigest, quotaReserved,
+                        errCode, ex.getMessage(), validVals, candidates, nextCall);
+            }
             accessService.audit(principal, tool, action, false, ex.getMessage());
-            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
-            audit("tools/call", tool, false, true, startedAt, context, principal, argsDigest);
-            // R26：拒绝 warning 收敛在 logDenied（warning 起步——拒绝必须可见）
+            if (quotaReserved) {
+                accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
+            }
+            audit("tools/call", tool, action, false, quotaReserved, startedAt, context, principal, argsDigest);
             logDenied(ex, principal, "tools/call", context);
             return withProtocolFields(failureForMcpException(id, ex), context);
         } catch (RuntimeException ex) {
-            // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
-            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
-            audit("tools/call", tool, false, true, startedAt, context, principal, argsDigest);
+            if (quotaReserved) {
+                accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
+            }
+            audit("tools/call", tool, action, false, quotaReserved, startedAt, context, principal, argsDigest);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(500, -32603, keyPrefix(principal), view(context),
                         "tools/call", context.getHttp());
@@ -833,48 +893,162 @@ public class McpJsonRpcHandler {
         }
         accessService.audit(principal, tool, action, true, "ok");
         accessService.recordCall(principal, tool, true, System.currentTimeMillis() - invokeStartedAt);
-        audit("tools/call", tool, true, true, startedAt, context, principal, argsDigest);
+        audit("tools/call", tool, action, true, true, startedAt, context, principal, argsDigest);
         if (auditRecorder != null) {
             auditRecorder.logCall(principal.getName(), "tools/call", tool, view(context),
                     System.currentTimeMillis() - startedAt);
         }
         if (levelEnabled(sessionLevel(principal), "debug")) {
-            // 2026-11-19 R26：排障主线索——哪个 key、调了什么工具/动作、耗时多少
             LOG.debug("[mcp-call] tools/call key={} tool={} action={} ms={}",
                     keyPrefix(principal), tool, action,
                     Long.valueOf(System.currentTimeMillis() - invokeStartedAt));
         }
-        return withProtocolFields(success(id, contentResult(data, definition)), context);
+        return withProtocolFields(success(id, contentResult(action, data, definition, principal)), context);
     }
 
-    /**
-     * tools/call 成功结果的组装：content（text=序列化 JSON 串）+ structuredContent
-     * （同一 JSON 的结构化本体，2026-11-21 判例）。
-     *
-     * <p>2026-11-21 判例（zcode 真机 E2E 最后一关断连）：官方 SDK 严格校验
-     * 「Tool 声明了 outputSchema，则 tools/call 响应必须带 structuredContent」——
-     * 只回 text content 会被拒（实测报文 "Tool infra_session has an output schema
-     * but did not return structured content"）。本服务 R21 起全员声明 outputSchema，
-     * 因此成功路径一律双发。挂载条件：返回根序列化为 JSON 对象（text 以 {@code "{"}
-     * 开头——零额外序列化的根形态判定；null/字符串/数组根防御性跳过，invoker 侧
-     * 不变式「全分支对象返回」保证正常路径不会走到跳过分支）。isError 路径走
-     * {@link #failure}，天然不带 structuredContent（错误没有 schema 可对）。批量
-     * 路径逐条递归本方法所在的单条链路（handleBatch 判例），同款成立。</p>
-     */
-    private Map<String, Object> contentResult(Object data, McpToolDefinition definition)
+    private Map<String, Object> recordRecoverableToolError(Object id, McpPrincipal principal,
+                                                           String tool, String action,
+                                                           long startedAt, long invokeStartedAt,
+                                                           McpCallContext context, String argsDigest,
+                                                           boolean billable, String errorCode,
+                                                           String message, List<String> validValues,
+                                                           Object candidates, Map<String, Object> nextCall)
             throws JsonProcessingException {
+        accessService.audit(principal, tool, action, false, errorCode + ": " + message);
+        if (billable) {
+            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
+        }
+        audit("tools/call", tool, action, false, billable, startedAt, context, principal, argsDigest);
+        if (levelEnabled(sessionLevel(principal), "warning")) {
+            LOG.warn("[mcp-tool-error] key={} tool={} action={} errorCode={} message={}",
+                    keyPrefix(principal), tool, action, errorCode, message);
+        }
+        return withProtocolFields(success(id, recoverableErrorResult(action, errorCode, message, validValues, candidates, nextCall)), context);
+    }
+
+    private Map<String, Object> recoverableErrorResult(String action, String errorCode, String message,
+                                                       List<String> validValues, Object candidates,
+                                                       Map<String, Object> nextCall)
+            throws JsonProcessingException {
+        List<?> candidateList = candidates instanceof List ? (List<?>) candidates : null;
+        Map<String, Object> payload = McpStructuredContentNormalizer.buildRecoverableError(
+                action, errorCode, message, validValues, candidateList, nextCall);
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
-        String text = objectMapper.writeValueAsString(data);
+        content.put("text", objectMapper.writeValueAsString(payload));
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("content", Collections.singletonList(content));
+        result.put("isError", Boolean.TRUE);
+        return result;
+    }
+
+    private static boolean isRecoverableToolException(McpException ex) {
+        if (ex == null) {
+            return false;
+        }
+        int code = ex.getCode();
+        if (code == -32602 || code == -32002) {
+            return true;
+        }
+        if (code == -32003) {
+            String msg = ex.getMessage() == null ? "" : ex.getMessage();
+            return msg.contains("SCOPE_FORBIDDEN") || msg.contains("WRITE_FORBIDDEN")
+                    || msg.contains("PROD_WRITE_FORBIDDEN") || msg.contains("CONFIRM_REQUIRED")
+                    || (ex.getData() != null && ex.getData().containsKey("errorCode"));
+        }
+        return false;
+    }
+
+    private static String extractErrorCode(McpException ex) {
+        if (ex.getData() != null && ex.getData().get("errorCode") != null) {
+            return String.valueOf(ex.getData().get("errorCode"));
+        }
+        String msg = ex.getMessage() == null ? "" : ex.getMessage();
+        int colon = msg.indexOf(':');
+        if (colon > 0 && colon <= 40) {
+            String prefix = msg.substring(0, colon).trim();
+            if (prefix.matches("[A-Z0-9_]+")) {
+                return prefix;
+            }
+        }
+        if (ex.getCode() == -32002) {
+            return "RESOURCE_NOT_FOUND";
+        }
+        if (ex.getCode() == -32003) {
+            return "FORBIDDEN";
+        }
+        return "INVALID_PARAMS";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> extractStringList(Map<String, Object> data, String key) {
+        if (data == null || !(data.get(key) instanceof List)) {
+            return null;
+        }
+        List<String> out = new ArrayList<String>();
+        for (Object item : (List<?>) data.get(key)) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    private static Map<String, Object> buildAsyncReceiptEnvelope(String action, String label,
+                                                                 String taskId, long ceilingMs) {
+        Map<String, Object> nextCallArgs = new LinkedHashMap<String, Object>();
+        nextCallArgs.put("action", "get");
+        nextCallArgs.put("taskId", taskId);
+        Map<String, Object> nextCall = new LinkedHashMap<String, Object>();
+        nextCall.put("tool", McpToolRegistry.TOOL_TASKS);
+        nextCall.put("arguments", nextCallArgs);
+
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("taskId", taskId);
+        data.put("status", "RUNNING");
+        data.put("label", label);
+        data.put("hardCeilingMs", Long.valueOf(ceilingMs));
+        data.put("retryAfterMs", Long.valueOf(1000L));
+        data.put("nextCall", nextCall);
+
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        meta.put("nextHint", "Task promoted to background. Poll via infra_tasks(action=get, taskId="
+                + taskId + ") or cancel via infra_tasks(action=cancel, taskId=" + taskId + ").");
+        return McpStructuredContentNormalizer.wrapSuccess(action, data, meta, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> contentResult(String action, Object rawData,
+                                              McpToolDefinition definition, McpPrincipal principal)
+            throws JsonProcessingException {
+        Map<String, Object> envelope;
+        if (rawData instanceof Map && isAlreadyEnvelope((Map<String, Object>) rawData)) {
+            envelope = McpStructuredContentNormalizer.stripNullsMap((Map<?, ?>) rawData);
+        } else {
+            Map<String, Object> meta = new LinkedHashMap<String, Object>();
+            if (principal != null) {
+                meta.put("scopeSummary", McpScopeEnforcer.scopeSummary(principal));
+            }
+            envelope = McpStructuredContentNormalizer.wrapSuccess(action, rawData, meta);
+        }
+        Map<String, Object> guarded = McpPayloadGuard.guard(envelope, McpPayloadGuard.DEFAULT_MAX_SYNC_BYTES);
+        String text = objectMapper.writeValueAsString(guarded);
+        Map<String, Object> content = new LinkedHashMap<String, Object>();
+        content.put("type", "text");
         content.put("text", text);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("content", Collections.singletonList(content));
-        result.put("isError", false);
-        if (definition != null && definition.getOutputSchema() != null
-                && text != null && text.startsWith("{")) {
-            result.put("structuredContent", data);
+        result.put("isError", Boolean.FALSE);
+        if (definition != null && definition.getOutputSchema() != null) {
+            result.put("structuredContent", guarded);
         }
         return result;
+    }
+
+    private static boolean isAlreadyEnvelope(Map<String, Object> map) {
+        return map.containsKey("action") && map.containsKey("ok")
+                && map.get("data") instanceof Map
+                && Boolean.TRUE.equals(map.get("ok"));
     }
 
     // ───────────────────────── resources / prompts ─────────────────────────
@@ -1124,6 +1298,26 @@ public class McpJsonRpcHandler {
 
     private <T> T withBudget(String label, java.util.concurrent.Callable<T> task,
                              String requestId, McpPrincipal principal, McpCallContext context) {
+        return withBudget(null, null, label, task, requestId, principal, context);
+    }
+
+    private long resolveSoftBudgetMs(String tool, String action) {
+        long override = softBudgetOverrideMs;
+        if (override > 0L) {
+            return override;
+        }
+        if (action != null && HEAVY_ACTIONS.contains(action)) {
+            return HEAVY_BUDGET_MS;
+        }
+        return STANDARD_BUDGET_MS;
+    }
+
+    private static boolean isLightweightTool(String tool) {
+        return tool != null && LIGHTWEIGHT_TOOLS.contains(tool);
+    }
+
+    private <T> T withBudget(String tool, String action, String label, java.util.concurrent.Callable<T> task,
+                             String requestId, McpPrincipal principal, McpCallContext context) {
         final Long batchDeadline = BATCH_DEADLINE_MS.get();
         if (batchDeadline != null && System.currentTimeMillis() >= batchDeadline.longValue()) {
             Map<String, Object> budgetData = new LinkedHashMap<String, Object>();
@@ -1133,42 +1327,40 @@ public class McpJsonRpcHandler {
                     "BATCH_BUDGET_EXCEEDED: 批量请求共享预算（" + batchBudgetMs
                             + "ms）已耗尽，本项未执行；请拆分批次或稍后重试", budgetData);
         }
-        final McpInFlightRegistry.Entry entry = inFlight.register(requestId);
-        final AsyncTaskSlot slot = new AsyncTaskSlot(tasks);
         final String ownerKeyId = ownerKeyIdOf(principal);
+        final String compositeCancelKey = McpInFlightRegistry.compositeKey(ownerKeyId, requestId);
+        final McpInFlightRegistry.Entry entry = inFlight.register(ownerKeyId, requestId);
+        final AsyncTaskSlot slot = new AsyncTaskSlot(tasks);
         final long effectiveCeilingMs = Math.min(Math.max(hardCeilingMs, 1L),
                 InfrastructureCancelContext.DEFAULT_MAX_DURATION_MS);
         final InfrastructureCancelContext.CancelToken cancelToken =
-                InfrastructureCancelContext.create(requestId, effectiveCeilingMs);
+                InfrastructureCancelContext.create(compositeCancelKey, effectiveCeilingMs);
         final String httpRequestId = context == null ? null : context.getRequestId();
         final AtomicReference<String> promotedTaskId = new AtomicReference<String>();
         final AtomicReference<ScheduledFuture<?>> ceilingRef = new AtomicReference<ScheduledFuture<?>>();
         final AtomicReference<ScheduledFuture<?>> remoteCancelRef = new AtomicReference<ScheduledFuture<?>>();
+        final boolean countsAgainstHeavyLimit = !isLightweightTool(tool);
 
-        // 提前登记 CancelToken（JSON-RPC requestId + HTTP X-Request-Id 双键），确保排队期间取消也命中
         InfrastructureCancelContext.registerToken(cancelToken);
-        if (httpRequestId != null && !httpRequestId.equals(requestId)) {
+        if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
             InfrastructureCancelContext.registerAlias(httpRequestId, cancelToken);
         }
 
-        // 客户端取消不只是断线程：同步取消 CancelToken（触达 JDBC/HTTP）并落终态 CANCELLED
         entry.onCancel(() -> {
             slot.onCancel(tasks, "客户端已取消");
             cancelToken.cancel("mcp-client-cancelled");
         });
 
-        // 2026-11-26：在飞上限——数据面打嗝时宁可快速回 429，也不把请求堆在池外等连接。
-        if (INFLIGHT_TOOL_TASKS.incrementAndGet() > MAX_INFLIGHT_TOOL_TASKS) {
+        if (countsAgainstHeavyLimit && INFLIGHT_TOOL_TASKS.incrementAndGet() > MAX_INFLIGHT_TOOL_TASKS) {
             INFLIGHT_TOOL_TASKS.decrementAndGet();
             inFlight.release(entry);
             InfrastructureCancelContext.unregisterToken(cancelToken);
-            if (httpRequestId != null && !httpRequestId.equals(requestId)) {
+            if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
                 InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
             }
             throw McpException.rateLimited("MCP_SERVER_BUSY",
-                    "SERVER_BUSY: " + label + " 并发读已达上限（" + MAX_INFLIGHT_TOOL_TASKS
-                            + "），本次未执行；这是数据面繁忙，不是参数错误。"
-                            + "请 " + (DATA_STORE_RETRY_AFTER_MS / 1000L) + " 秒后重试同一请求。", 5);
+                    "SERVER_BUSY: " + label + " 重型数据面并发读已达上限（" + MAX_INFLIGHT_TOOL_TASKS
+                            + "），本次未执行；请 " + (DATA_STORE_RETRY_AFTER_MS / 1000L) + " 秒后重试。", 5);
         }
 
         Future<T> future;
@@ -1224,26 +1416,31 @@ public class McpJsonRpcHandler {
                         InfrastructureCancelContext.unregisterAlias(taskId, cancelToken);
                     }
                     InfrastructureCancelContext.unregisterToken(cancelToken);
-                    if (httpRequestId != null && !httpRequestId.equals(requestId)) {
+                    if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
                         InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
                     }
                     inFlight.release(entry);
-                    INFLIGHT_TOOL_TASKS.decrementAndGet();
+                    if (countsAgainstHeavyLimit) {
+                        INFLIGHT_TOOL_TASKS.decrementAndGet();
+                    }
                 }
             });
         } catch (java.util.concurrent.RejectedExecutionException rejected) {
             inFlight.release(entry);
-            INFLIGHT_TOOL_TASKS.decrementAndGet();
+            if (countsAgainstHeavyLimit) {
+                INFLIGHT_TOOL_TASKS.decrementAndGet();
+            }
             InfrastructureCancelContext.unregisterToken(cancelToken);
-            if (httpRequestId != null && !httpRequestId.equals(requestId)) {
+            if (httpRequestId != null && !httpRequestId.equals(compositeCancelKey)) {
                 InfrastructureCancelContext.unregisterAlias(httpRequestId, cancelToken);
             }
             throw McpException.internal("执行器不可用（正在停机）：" + label);
         }
         entry.attach(future);
+        long tierBudgetMs = resolveSoftBudgetMs(tool, action);
         long waitBudgetMs = batchDeadline == null
-                ? TOOL_BUDGET_MS
-                : Math.max(1L, Math.min(TOOL_BUDGET_MS, batchDeadline.longValue() - System.currentTimeMillis()));
+                ? tierBudgetMs
+                : Math.max(1L, Math.min(tierBudgetMs, batchDeadline.longValue() - System.currentTimeMillis()));
         try {
             T value = future.get(waitBudgetMs, TimeUnit.MILLISECONDS);
             slot.clearSyncResult();
@@ -1480,11 +1677,12 @@ public class McpJsonRpcHandler {
     private Map<String, Object> complete(JsonNode params, McpPrincipal principal) {
         JsonNode ref = params == null ? null : params.get("ref");
         String type = ref != null && ref.hasNonNull("type") ? ref.get("type").asText() : null;
+        JsonNode argumentNode = params == null ? null : params.get("argument");
+        String prefix = argumentNode != null && argumentNode.hasNonNull("value")
+                ? argumentNode.get("value").asText().trim() : "";
         List<String> candidates = new ArrayList<String>();
-        List<String> toolCandidates = toolCompletionCandidates(ref,
-                params == null ? null : params.get("argument"), principal);
+        List<String> toolCandidates = toolCompletionCandidates(ref, argumentNode, principal);
         if (toolCandidates != null) {
-            // 工具参数补全（P1）：优先于提示词/资源两支——ref 名命中工具约定就按工具解释
             candidates.addAll(toolCandidates);
         } else if ("ref/prompt".equals(type)) {
             candidates.addAll(McpPromptRegistry.names());
@@ -1492,6 +1690,16 @@ public class McpJsonRpcHandler {
             candidates.add(McpResourceRegistry.CONNECTIONS);
             candidates.add(McpResourceRegistry.RESOURCES);
             candidates.add(McpResourceRegistry.PLATFORM_LINKS);
+        }
+        if (!prefix.isEmpty()) {
+            String lowerPrefix = prefix.toLowerCase(java.util.Locale.ROOT);
+            List<String> filtered = new ArrayList<String>();
+            for (String item : candidates) {
+                if (item != null && item.toLowerCase(java.util.Locale.ROOT).startsWith(lowerPrefix)) {
+                    filtered.add(item);
+                }
+            }
+            candidates = filtered;
         }
         boolean hasMore = candidates.size() > COMPLETION_LIMIT;
         Map<String, Object> completion = new LinkedHashMap<String, Object>();
@@ -1557,13 +1765,14 @@ public class McpJsonRpcHandler {
             return rawName.startsWith("tool/") ? new ArrayList<String>() : null;
         }
         McpToolDefinition definition = registry.find(tool);
+        if (definition == null || !McpToolRegistry.visibleTo(definition, principal)) {
+            return new ArrayList<String>();
+        }
         String action = rest == null || rest.isEmpty() ? null : rest;
         if (action == null) {
-            // 只给到工具名：补该工具的 action 清单（注册表是唯一事实来源）
             return new ArrayList<String>(definition.getActions());
         }
         if (!definition.getActions().contains(action)) {
-            // 未知动作：空候选而非报错（补全是尽力而为；真调用时 actionUnsupported 会拦）
             return new ArrayList<String>();
         }
         String argumentName = argument != null && argument.hasNonNull("name")
@@ -1575,9 +1784,7 @@ public class McpJsonRpcHandler {
         if (!enumValues.isEmpty()) {
             return enumValues;
         }
-        // infra_config_center 的 namespaceId 类参数：配置中心可用时回真实命名空间；
-        // dispatcher 不是 McpToolInvoker（测试替身/宿主自定义派发）时如实为空
-        if ("infra_config_center".equals(tool)
+        if ((McpToolRegistry.TOOL_CONFIGS.equals(tool) || McpToolRegistry.TOOL_CONFIG_WRITE.equals(tool))
                 && Arrays.asList("namespaceId", "leftNamespaceId", "rightNamespaceId")
                         .contains(argumentName)) {
             return dispatcher instanceof McpToolInvoker
@@ -1597,29 +1804,13 @@ public class McpJsonRpcHandler {
      * 「设成 critical 有不同行为」——那是假承诺。客户端设了后三级时按非法值报
      * {@code -32602}（消息里列出合法值），比静默接受一个没有语义的值诚实。
      */
-    private static final Set<String> LOG_LEVELS =
-            new LinkedHashSet<String>(Arrays.asList("debug", "info", "warning", "error"));
+    /** RFC 5424 全 8 级日志枚举（MCP 2025-06-18 规范完整支持）。 */
+    private static final Set<String> LOG_LEVELS = new LinkedHashSet<String>(Arrays.asList(
+            "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"));
 
-    /**
-     * 2026-11-19 R27：yml bootstrap key（无 keyId）共用的级别桶。多个 yml key 共享
-     * 一个桶是有意取舍：yml key 本来就是运维级兜底通道，不存在「两个运维各要各的
-     * 日志级别」的场景；为它们各开桶需要拿 name 当键，反而引入「改 yml name = 丢级别」
-     * 的隐性行为。
-     */
     static final String BOOTSTRAP_LEVEL_BUCKET = "__bootstrap";
-
-    /**
-     * 2026-11-19 R26：未设置级别时的回落值。为什么是 info 而不是 debug：
-     * debug 全开在生产是把每一次 tools/call 都打进日志（刷屏 + 日志体积）；
-     * 是 error 则会吞掉拒绝 warning 这类排障主线索。info 是两者间的诚实默认。
-     */
     static final String DEFAULT_LOG_LEVEL = "info";
 
-    /**
-     * 级别序（debug &lt; info &lt; warning &lt; error）。Java 8 没有 Map.of 也没有
-     * switch 表达式，手写 rank：四处 if 的成本低于一个可变共享 Map 结构。
-     * 返回 -1 = 未识别（null / 未知值），调用方自行决定回落。
-     */
     static int levelRank(String level) {
         if ("debug".equals(level)) {
             return 0;
@@ -1627,11 +1818,23 @@ public class McpJsonRpcHandler {
         if ("info".equals(level)) {
             return 1;
         }
-        if ("warning".equals(level)) {
+        if ("notice".equals(level)) {
             return 2;
         }
-        if ("error".equals(level)) {
+        if ("warning".equals(level)) {
             return 3;
+        }
+        if ("error".equals(level)) {
+            return 4;
+        }
+        if ("critical".equals(level)) {
+            return 5;
+        }
+        if ("alert".equals(level)) {
+            return 6;
+        }
+        if ("emergency".equals(level)) {
+            return 7;
         }
         return -1;
     }
@@ -1743,11 +1946,10 @@ public class McpJsonRpcHandler {
      */
     private void audit(String method, String tool, boolean ok, boolean billable, long startedAt,
                        McpCallContext context, McpPrincipal principal) {
-        audit(method, tool, ok, billable, startedAt, context, principal, null);
+        audit(method, tool, null, ok, billable, startedAt, context, principal, null);
     }
 
-    /** 全参版：{@code tools/call} 走这里，带上已脱敏截断的参数留档（来源 {@code #toolCall}）。 */
-    private void audit(String method, String tool, boolean ok, boolean billable, long startedAt,
+    private void audit(String method, String tool, String action, boolean ok, boolean billable, long startedAt,
                        McpCallContext context, McpPrincipal principal, String argsDigest) {
         if (auditRecorder == null || method == null) {
             return;
@@ -1755,6 +1957,7 @@ public class McpJsonRpcHandler {
         McpCallAudit record = new McpCallAudit();
         record.setMethod(method);
         record.setTool(tool == null || tool.isEmpty() ? method : tool);
+        record.setAction(action);
         record.setAt(System.currentTimeMillis());
         record.setOk(ok);
         record.setMs(Math.max(0L, System.currentTimeMillis() - startedAt));
@@ -1768,12 +1971,63 @@ public class McpJsonRpcHandler {
         record.setTransport(context.getTransport());
         record.setKeyId(principal == null ? null : principal.getKeyId());
         record.setKeyName(principal == null ? null : principal.getName());
-        // 2026-11-20 SCOPE 交接：落实时口径快照（McpCallAudit 的字段/DDL/查询链已就绪，
-        // 这里接通）——受限档事故排查时「这把 key 当时是什么口径」不依赖再去密钥台账对时间线
-        // （key 事后被改口径/轮换，账本里的快照仍是调用当时的真值）。
         record.setCredentialScope(principal == null ? null : principal.getCredentialScope().wireName());
         record.setArgsDigest(argsDigest);
         auditRecorder.record(record);
+    }
+
+    /** 供 infra_tasks 工具复用同一套异步任务表与取消回调。 */
+    public McpTaskStore getTaskStore() {
+        return tasks;
+    }
+
+    public Map<String, Object> getTaskForOwner(McpPrincipal principal, String taskId, boolean consume) {
+        if (taskId == null || taskId.trim().isEmpty()) {
+            throw McpException.invalidParams("taskId 必填");
+        }
+        String ownerKeyId = ownerKeyIdOf(principal);
+        McpTaskStore.Task task = consume
+                ? tasks.takeForOwner(taskId.trim(), ownerKeyId)
+                : tasks.getForOwner(taskId.trim(), ownerKeyId);
+        if (task == null) {
+            throw McpException.resourceNotFound("task:" + taskId);
+        }
+        Map<String, Object> snapshot = task.snapshot();
+        if (task.status == McpTaskStore.Status.RUNNING) {
+            snapshot.put("retryAfterMs", Long.valueOf(500L));
+        } else if (task.status == McpTaskStore.Status.SUCCEEDED && task.result != null) {
+            snapshot.put("result", task.result);
+        }
+        return snapshot;
+    }
+
+    public Map<String, Object> listTasksForOwner(McpPrincipal principal, int limit) {
+        List<Map<String, Object>> ownTasks = tasks.listByOwner(ownerKeyIdOf(principal));
+        int cap = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 100));
+        List<Map<String, Object>> sliced = ownTasks.size() > cap
+                ? new ArrayList<Map<String, Object>>(ownTasks.subList(0, cap)) : ownTasks;
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("tasks", sliced);
+        out.put("total", Integer.valueOf(ownTasks.size()));
+        out.put("returned", Integer.valueOf(sliced.size()));
+        return out;
+    }
+
+    public Map<String, Object> cancelTaskForOwner(McpPrincipal principal, String taskId, String reason) {
+        if (taskId == null || taskId.trim().isEmpty()) {
+            throw McpException.invalidParams("taskId 必填");
+        }
+        String cancelMsg = (reason == null || reason.trim().isEmpty()) ? "客户端已取消" : reason.trim();
+        McpTaskStore.Task task = tasks.cancelForOwner(taskId.trim(), ownerKeyIdOf(principal), cancelMsg);
+        if (task == null) {
+            throw McpException.resourceNotFound("task:" + taskId);
+        }
+        InfrastructureCancelContext.cancelByRequestId(taskId.trim(), "mcp-tasks-cancel");
+        Runnable activeCancel = activeTaskCancels.remove(taskId.trim());
+        if (activeCancel != null) {
+            activeCancel.run();
+        }
+        return task.snapshot();
     }
 
     /**

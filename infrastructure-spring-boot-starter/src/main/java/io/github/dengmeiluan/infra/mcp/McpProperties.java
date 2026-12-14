@@ -208,6 +208,17 @@ public class McpProperties {
         this.trustedProxies = trustedProxies == null ? new ArrayList<String>() : trustedProxies;
     }
 
+    /** MCP Streamable HTTP 允许的浏览器 Origin 白名单（空 = 仅放行同源与无 Origin 的非浏览器客户端）。 */
+    private List<String> allowedOrigins = new ArrayList<String>();
+
+    public List<String> getAllowedOrigins() {
+        return allowedOrigins;
+    }
+
+    public void setAllowedOrigins(List<String> allowedOrigins) {
+        this.allowedOrigins = allowedOrigins == null ? new ArrayList<String>() : allowedOrigins;
+    }
+
     /** 单个 MCP API-key。permissions 为 infra:* 权限串（如 infra:resource-locator:view）。 */
     public static class Key {
 

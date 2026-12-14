@@ -98,8 +98,7 @@ public class McpAccessService {
     }
 
     /**
-     * 认证 + 配额预占（计量口径：tools/call）。超限抛 {@link McpException}（错误码 -32029，
-     * HTTP 429 + Retry-After 由 {@link McpController} 落位）。
+     * 认证 + 配额预占（计量口径：tools/call / resources/read）。
      */
     public McpPrincipal authorizeCall(String authorizationHeader) {
         String token = bearerToken(authorizationHeader);
@@ -113,6 +112,27 @@ public class McpAccessService {
             return storePrincipal(record);
         }
         return principalFromConfig(token);
+    }
+
+    /**
+     * 对已认证的 principal 单独预占配额（校验前置模式：参数/工具/动作/作用域校验全部通过后再扣配额）。
+     */
+    public void reserveQuota(McpPrincipal principal) {
+        if (principal == null || !principal.isStoreKey() || keyService == null) {
+            return;
+        }
+        McpKeyRecord record = keyService.findById(principal.getKeyId());
+        if (record == null) {
+            throw McpException.unauthorized();
+        }
+        try {
+            keyService.reserveQuota(record);
+        } catch (McpKeyException ex) {
+            if ("REVOKED_OR_EXPIRED".equals(ex.getCode())) {
+                throw McpException.unauthorized();
+            }
+            throw McpException.rateLimited(ex.getCode(), ex.getMessage(), ex.getRetryAfterSeconds());
+        }
     }
 
     /** 一次调用的计量落账（成功失败都记；yml key 不计）。异常不得改变业务结果。 */

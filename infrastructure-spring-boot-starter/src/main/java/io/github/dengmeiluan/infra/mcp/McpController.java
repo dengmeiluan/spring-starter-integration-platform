@@ -12,6 +12,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -114,12 +115,21 @@ public class McpController {
      * 一个状态码与一个 Retry-After，用它覆盖整批反而误导客户端把**其它成功项**也重试。
      * HTTP 429 升格仍保留给单条请求（那里一对一，语义精确）。
      */
+    /** 兼容既有 3 参直接调用（从 request 自动回读 X-Mcp-Token / X-Infra-Mcp-Key）。 */
+    public ResponseEntity<Object> handle(String body, String authorization, HttpServletRequest request) {
+        return handle(body, authorization,
+                request == null ? null : request.getHeader("X-Mcp-Token"),
+                request == null ? null : request.getHeader("X-Infra-Mcp-Key"),
+                request);
+    }
+
     @PostMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Object> handle(
             @RequestBody(required = false) String body,
             @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-Mcp-Token", required = false) String xMcpToken,
+            @RequestHeader(value = "X-Infra-Mcp-Key", required = false) String xInfraMcpKey,
             HttpServletRequest request) {
-        // 传输事实在这里抽取一次：requestId 由 ensureRequestId 定案，后续审计/日志/响应头同源
         McpIpAllowlistGuard effectiveGuard = this.ipAllowlistGuard;
         McpCallContext context = effectiveGuard != null
                 ? McpCallContext.of(request, effectiveGuard.getClientIpResolver())
@@ -140,9 +150,17 @@ public class McpController {
                         .body((Object) ipDeniedBody());
             }
         }
+        if (!isOriginAllowed(request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .cacheControl(CacheControl.noStore())
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body((Object) originDeniedBody(request == null ? null : request.getHeader("Origin")));
+        }
+        String effectiveAuth = resolveAuthorization(authorization, xMcpToken, xInfraMcpKey, request);
         Object response;
         try {
-            response = handler.handle(body, authorization, context);
+            response = handler.handle(body, effectiveAuth, context);
         } catch (RuntimeException ex) {
             if (isClientDisconnect(ex) || Thread.currentThread().isInterrupted()) {
                 InfrastructureCancelContext.cancelByRequestId(requestId, "http-client-disconnect");
@@ -152,38 +170,45 @@ public class McpController {
         if (Thread.currentThread().isInterrupted()) {
             InfrastructureCancelContext.cancelByRequestId(requestId, "http-request-interrupted");
         }
+        String protocolVersion = resolveProtocolVersion(request, response);
         if (response == null) {
             return ResponseEntity.status(HttpStatus.ACCEPTED)
+                    .header("MCP-Protocol-Version", protocolVersion)
                     .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                     .build();
         }
         if (response instanceof Map && isRateLimited((Map<String, Object>) response)) {
-            // 配额超限必须落成 HTTP 429 + Retry-After（docs/MCP.md §8.2）：MCP 客户端的
-            // 重试策略读的是 HTTP 状态与 Retry-After，只给 JSON-RPC error 会被当成逻辑错误
-            // 而不重试；反过来，把其它业务错误也变成非 200，则会破坏既有客户端对
-            // 「HTTP 200 + error 体」的解析假设。
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("Retry-After", String.valueOf(retryAfterSeconds((Map<String, Object>) response)))
-                    .header("MCP-Protocol-Version", McpProtocol.BASELINE)
+                    .header("MCP-Protocol-Version", protocolVersion)
                     .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                     .body(response);
         }
         return ResponseEntity.ok()
-                .header("MCP-Protocol-Version", McpProtocol.BASELINE)
+                .header("MCP-Protocol-Version", protocolVersion)
                 .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                 .body(response);
     }
 
+    /** 兼容既有 4 参直接调用。 */
+    public ResponseEntity<Map<String, Object>> discovery(
+            String authorization, String surfaceHeader, String surfaceParam, HttpServletRequest request) {
+        return discovery(authorization,
+                request == null ? null : request.getHeader("X-Mcp-Token"),
+                request == null ? null : request.getHeader("X-Infra-Mcp-Key"),
+                surfaceHeader, surfaceParam, request);
+    }
+
     /**
-     * 服务卡（P3）。不带 {@code Accept: text/event-stream} 时返回 JSON；
-     * 带了也仍返回 JSON（见类注释：本端点无服务端推送）。
-     *
-     * <p>{@code surface=compact} 也可用请求头 {@code X-MCP-Surface: compact} 指定——
-     * GUI 客户端通常只方便改请求头，而 curl/浏览器只方便加参数，两条路都给。
+     * 服务卡（GET /mcp）。
+     * Streamable HTTP 2025-06-18 合规：若客户端仅请求 {@code Accept: text/event-stream}（不含 application/json 或 *&#47;*），
+     * 显式返回 {@code 405 Method Not Allowed}（Allow: POST, DELETE, GET），避免客户端把 JSON 服务卡误作 SSE 流挂死。
      */
-    @GetMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "${infrastructure.mcp.path:/mcp}")
     public ResponseEntity<Map<String, Object>> discovery(
             @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-Mcp-Token", required = false) String xMcpToken,
+            @RequestHeader(value = "X-Infra-Mcp-Key", required = false) String xInfraMcpKey,
             @RequestHeader(value = "X-MCP-Surface", required = false) String surfaceHeader,
             @RequestParam(value = "surface", required = false) String surfaceParam,
             HttpServletRequest request) {
@@ -208,20 +233,173 @@ public class McpController {
                         .body(ipDeniedBody());
             }
         }
+        if (!isOriginAllowed(request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .cacheControl(CacheControl.noStore())
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(originDeniedBody(request == null ? null : request.getHeader("Origin")));
+        }
+        if (isSseOnlyAccept(request)) {
+            return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                    .header("Allow", "POST, DELETE, GET")
+                    .header("MCP-Protocol-Version", resolveProtocolVersion(request, null))
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                    .build();
+        }
 
-        // 匿名可用（客户端先协商再带 key）；带了 key 时工具面按白名单收窄
+        String effectiveAuth = resolveAuthorization(authorization, xMcpToken, xInfraMcpKey, request);
         McpPrincipal principal = null;
         if (properties != null) {
-            principal = handler.authenticateForDiscovery(authorization);
+            principal = handler.authenticateForDiscovery(effectiveAuth);
         }
         Map<String, Object> card = McpServerCard.build(properties, handler.getRegistry(), principal,
                 context.isCompact(), endpointPath);
         return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_JSON)
                 .header(McpCallContext.REQUEST_ID_HEADER, requestId)
-                .header("MCP-Protocol-Version", McpProtocol.BASELINE)
-                // 同一 URL 对不同 key 看到的面不同（工具白名单会收窄）→ private
+                .header("MCP-Protocol-Version", resolveProtocolVersion(request, null))
                 .header("Cache-Control", "private, max-age=" + (McpProtocol.TTL_MS / 1000L))
                 .body(card);
+    }
+
+    /** Streamable HTTP 2025-06-18 会话终止端点（无状态服务幂等返回 204 No Content）。 */
+    @DeleteMapping(value = "${infrastructure.mcp.path:/mcp}")
+    public ResponseEntity<Void> deleteSession(HttpServletRequest request) {
+        McpIpAllowlistGuard effectiveGuard = this.ipAllowlistGuard;
+        McpCallContext context = effectiveGuard != null
+                ? McpCallContext.of(request, effectiveGuard.getClientIpResolver())
+                : McpCallContext.of(request);
+        String requestId = context.ensureRequestId();
+        if (effectiveGuard != null) {
+            McpIpAllowlistGuard.Decision decision = effectiveGuard.evaluate(request);
+            if (!decision.allowed) {
+                recordIpDenial(request, context, requestId, "DELETE", decision);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                        .build();
+            }
+        }
+        if (!isOriginAllowed(request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                    .build();
+        }
+        return ResponseEntity.noContent()
+                .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                .header("MCP-Protocol-Version", resolveProtocolVersion(request, null))
+                .build();
+    }
+
+    private static String resolveAuthorization(String authorization, String xMcpToken,
+                                               String xInfraMcpKey, HttpServletRequest request) {
+        if (authorization != null && !authorization.trim().isEmpty()) {
+            return authorization;
+        }
+        String token = firstNonBlank(xMcpToken,
+                request == null ? null : request.getHeader("X-Mcp-Token"),
+                xInfraMcpKey,
+                request == null ? null : request.getHeader("X-Infra-Mcp-Key"));
+        if (token == null) {
+            return null;
+        }
+        return token.regionMatches(true, 0, "Bearer ", 0, 7) ? token : "Bearer " + token;
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSseOnlyAccept(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
+        String accept = request.getHeader("Accept");
+        if (accept == null || accept.trim().isEmpty()) {
+            return false;
+        }
+        String lower = accept.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("text/event-stream")
+                && !lower.contains("application/json")
+                && !lower.contains("*/*");
+    }
+
+    private boolean isOriginAllowed(HttpServletRequest request) {
+        if (request == null) {
+            return true;
+        }
+        String origin = request.getHeader("Origin");
+        if (origin == null || origin.trim().isEmpty()) {
+            return true;
+        }
+        String trimmed = origin.trim();
+        if (properties != null && properties.getAllowedOrigins() != null) {
+            for (String allowed : properties.getAllowedOrigins()) {
+                if (allowed != null && ("*".equals(allowed.trim())
+                        || trimmed.equalsIgnoreCase(allowed.trim()))) {
+                    return true;
+                }
+            }
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(trimmed);
+            String host = uri.getHost();
+            if (host == null) {
+                return false;
+            }
+            String serverName = request.getServerName();
+            if (serverName != null && host.equalsIgnoreCase(serverName)) {
+                return true;
+            }
+            return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static Map<String, Object> originDeniedBody(String origin) {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("errorCode", "ORIGIN_FORBIDDEN");
+        if (origin != null) {
+            data.put("origin", origin);
+        }
+        Map<String, Object> error = new LinkedHashMap<String, Object>();
+        error.put("code", Integer.valueOf(-32003));
+        error.put("message", "ORIGIN_FORBIDDEN: Origin 不在允许列表内");
+        error.put("data", data);
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("jsonrpc", "2.0");
+        body.put("id", null);
+        body.put("error", error);
+        return body;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String resolveProtocolVersion(HttpServletRequest request, Object response) {
+        if (response instanceof Map) {
+            Object res = ((Map<String, Object>) response).get("result");
+            if (res instanceof Map) {
+                Object pv = ((Map<String, Object>) res).get("protocolVersion");
+                if (pv instanceof String && McpProtocol.isSupported((String) pv)) {
+                    return (String) pv;
+                }
+            }
+        }
+        if (request != null) {
+            String header = request.getHeader("MCP-Protocol-Version");
+            if (header != null && McpProtocol.isSupported(header)) {
+                return header.trim();
+            }
+        }
+        return McpProtocol.BASELINE;
     }
 
     /**

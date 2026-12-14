@@ -78,7 +78,21 @@ final class McpInFlightRegistry {
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<String, Entry>();
 
-    /** 登记一个即将执行的请求；同一 requestId 重复登记时后者覆盖前者（客户端重发）。 */
+    /** 按调用方 Key 隔离生成复合键：{@code ownerKeyId:jsonRpcId}，杜绝跨租户取消抢占。 */
+    static String compositeKey(String ownerKeyId, String requestId) {
+        if (requestId == null || requestId.isEmpty()) {
+            return "";
+        }
+        String owner = (ownerKeyId == null || ownerKeyId.isEmpty()) ? "__anon" : ownerKeyId;
+        return owner + ":" + requestId;
+    }
+
+    /** 登记一个按属主隔离的在飞请求。 */
+    Entry register(String ownerKeyId, String requestId) {
+        return register(compositeKey(ownerKeyId, requestId));
+    }
+
+    /** 登记一个即将执行的请求；同一键重复登记时后者覆盖前者（客户端重发）。 */
     Entry register(String requestId) {
         if (requestId == null || requestId.isEmpty()) {
             return new Entry("");
@@ -93,6 +107,11 @@ final class McpInFlightRegistry {
         if (entry != null && entry.requestId() != null && !entry.requestId().isEmpty()) {
             entries.remove(entry.requestId(), entry);
         }
+    }
+
+    /** 按调用方属主隔离取消在飞请求。 */
+    boolean cancel(String ownerKeyId, String requestId) {
+        return cancel(compositeKey(ownerKeyId, requestId));
     }
 
     /**

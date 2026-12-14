@@ -135,7 +135,7 @@ public class McpResourceReader {
         } else if (McpResourceRegistry.PLATFORM_LINKS.equals(path)) {
             payload = platformLinks(principal);
         } else if (McpResourceRegistry.RESOURCES.equals(path)) {
-            payload = resourceSearch(query(uri));
+            payload = resourceSearch(principal, query(uri));
         } else if (McpResourceRegistry.connectionId(path) != null) {
             payload = connection(principal, McpResourceRegistry.connectionId(path));
         } else if (McpResourceRegistry.resourceKey(path) != null) {
@@ -166,12 +166,25 @@ public class McpResourceReader {
         }
         InfrastructureConnectionQuery request = new InfrastructureConnectionQuery();
         request.setKeyword(query.get("keyword"));
+        List<String> reqEnvs = query.get("environment") != null
+                ? Collections.singletonList(query.get("environment")) : null;
+        List<String> effectiveEnvs = McpScopeEnforcer.intersectEnvironments(principal, reqEnvs);
+        if (effectiveEnvs != null) {
+            request.setEnvironments(effectiveEnvs);
+        }
+        List<String> effectiveNamespaces = McpScopeEnforcer.intersectNamespaces(principal, null);
+        if (effectiveNamespaces != null) {
+            request.setNamespaces(effectiveNamespaces);
+        }
         request.setPageNum(intParam(query, "pageNum", 1));
         request.setPageSize(intParam(query, "pageSize", DEFAULT_PAGE_SIZE));
         InfrastructureConnectionListVO list = connectionService.list(request);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (list != null && list.getRecords() != null) {
             for (InfrastructureConnectionVO record : list.getRecords()) {
+                if (!McpScopeEnforcer.isEnvironmentAllowed(principal, record.getEnvironment())) {
+                    continue;
+                }
                 rows.add(connectionRow(record, credentialPolicy(principal), "infra_connections"));
             }
         }
@@ -217,8 +230,9 @@ public class McpResourceReader {
         // 不泄露「存在但无权」（configContent 模板对不可见 ns 的翻译纪律同源）。
         // namespace 为 null 的行（非 nacos 类连接）对圈了 ns 的 key 同样 not-found：
         // namespaceAllowed 的 fail-closed 语义（不属于任何所列命名空间）。
-        if (!credentialPolicy(principal).namespaceAllowed(matched.getNamespace())) {
-            throw McpException.resourceNotFound(McpResourceRegistry.CONNECTIONS + "/" + connectionId);
+        if (!credentialPolicy(principal).namespaceAllowed(matched.getNamespace())
+                || !McpScopeEnforcer.isEnvironmentAllowed(principal, matched.getEnvironment())) {
+            throw McpScopeEnforcer.scopeForbidden("连接 " + connectionId + " 不在当前 Key 作用域内");
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "connections");
@@ -228,17 +242,23 @@ public class McpResourceReader {
         return payload;
     }
 
-    private Map<String, Object> resourceSearch(Map<String, String> query) {
+    private Map<String, Object> resourceSearch(McpPrincipal principal, Map<String, String> query) {
         if (resourceLocatorService == null) {
             throw McpException.forbidden("资源目录模块未装配：资源 " + McpResourceRegistry.RESOURCES
                     + " 不可用");
         }
+        List<String> reqEnvs = query.get("environment") != null
+                ? Collections.singletonList(query.get("environment")) : null;
+        List<String> effectiveEnvs = McpScopeEnforcer.intersectEnvironments(principal, reqEnvs);
         InfrastructureResourceQuery request = new InfrastructureResourceQuery();
         request.setKeyword(query.get("keyword"));
+        if (effectiveEnvs != null) {
+            request.setEnvironments(effectiveEnvs);
+        }
         request.setPageNum(intParam(query, "pageNum", 1));
         request.setPageSize(intParam(query, "pageSize", DEFAULT_PAGE_SIZE));
         PageResult<InfrastructureResourceGroupVO> page =
-                resourceLocatorService.search(request, scope(null));
+                resourceLocatorService.search(request, scope(principal));
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (page != null && page.getRecords() != null) {
             for (InfrastructureResourceGroupVO group : page.getRecords()) {
@@ -266,10 +286,17 @@ public class McpResourceReader {
         payload.put("center", "resources");
         payload.put("item", resourceRow(detail.getResource()));
         List<Map<String, Object>> locations = new ArrayList<Map<String, Object>>();
+        int rawLocations = detail.getLocations() == null ? 0 : detail.getLocations().size();
         if (detail.getLocations() != null) {
             for (InfrastructureResourceLocationVO location : detail.getLocations()) {
+                if (!McpScopeEnforcer.isEnvironmentAllowed(principal, location.getEnvironment())) {
+                    continue;
+                }
                 locations.add(locationRow(location));
             }
+        }
+        if (rawLocations > 0 && locations.isEmpty()) {
+            throw McpScopeEnforcer.scopeForbidden("资源 " + resourceKey + " 的所有位置均不在当前 Key 允许的环境作用域内");
         }
         payload.put("locations", locations);
         return payload;
@@ -282,11 +309,9 @@ public class McpResourceReader {
         }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         for (InfrastructurePlatformLinkVO link : platformLinkService.list()) {
-            // 2026-11-22 波14 W-J1：account 按调用方凭据口径裁剪——与工具面
-            // infra_platform_links 同一判定（McpToolInvoker.scopedPlatformLink，复用
-            // 同一实现防止两处口径漂移）：meta/endpoint 档 account 置 null，
-            // full/endpoint-account 保留（endpoint-account 正是「最多到账号」的口径
-            // 天花板）。只裁工具面不裁资源面，资源面就成了绕过口径的后门。
+            if (!McpScopeEnforcer.isEnvironmentAllowed(principal, link.getEnvironment())) {
+                continue;
+            }
             InfrastructurePlatformLinkVO scoped = McpToolInvoker.scopedPlatformLink(principal, link);
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("id", scoped.getId());
@@ -338,15 +363,7 @@ public class McpResourceReader {
         String[] ref = McpResourceRegistry.configRef(path);
         String namespaceId = ref[0];
         String dataId = ref[1];
-        // 2026-11-22 波14 W-J1：per-key ns 作用域（判据唯一源 McpCredentialPolicy.namespaceAllowed，
-        // 与工具面 requireConfigNamespaceAllowed 同一条门）——资源面 configs 模板不判就是
-        // 绕过工具面命名空间圈的旁路：圈了 [qa] 的 key 按 infra://configs/prod/x 仍可读原文。
-        if (!credentialPolicy(principal).namespaceAllowed(namespaceId)) {
-            throw McpException.forbidden("key 未授权该命名空间（per-key namespaces 作用域）："
-                    + namespaceId + " 不在本 key 的命名空间清单内——资源面 configs 模板与工具面 "
-                    + "infra_config_center 同一条门；需要访问请让签发人把该命名空间加进 key 的 "
-                    + "namespaces，或换一把具备该作用域的 key");
-        }
+        McpScopeEnforcer.requireNamespaceAllowed(principal, namespaceId, null);
         // {?group} 是 RFC 6570 查询参数形态：实例化后挂在 URI 查询串上（?group=xxx）
         String group = query(uri).get("group");
         InfrastructureConfigContentVO vo;
@@ -587,7 +604,7 @@ public class McpResourceReader {
             return "infra_platform_links";
         }
         if (path.startsWith(McpResourceRegistry.CONFIGS_PREFIX)) {
-            return "infra_config_center";
+            return McpToolRegistry.TOOL_CONFIGS;
         }
         return null;
     }
@@ -610,7 +627,7 @@ public class McpResourceReader {
             // group 是 infra://configs/* 模板的 {?group} 可选参数（刀2）；列表类资源
             // 不读它，出现在那里会被各自分支忽略——白名单收的是「资源面认识的键」
             if ("keyword".equals(key) || "pageNum".equals(key) || "pageSize".equals(key)
-                    || "group".equals(key)) {
+                    || "group".equals(key) || "environment".equals(key)) {
                 query.put(key, value);
             }
         }
