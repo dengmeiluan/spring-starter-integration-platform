@@ -1,10 +1,9 @@
 package io.github.dengmeiluan.infra.parser;
 
+import com.google.common.net.HostAndPort;
+import com.google.common.net.InetAddresses;
 import io.github.dengmeiluan.infra.common.BizException;
 
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.Locale;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
@@ -105,31 +104,26 @@ final class HostPortListParser {
                 || node.indexOf('@') >= 0) {
             throw invalid(errorMessage);
         }
-        String host;
-        String portText;
-        boolean ipv6 = node.charAt(0) == '[';
+        final HostAndPort endpoint;
+        try {
+            endpoint = HostAndPort.fromString(node);
+        } catch (IllegalArgumentException exception) {
+            throw invalid(errorMessage);
+        }
+        if (!endpoint.hasPort()) {
+            throw invalid(errorMessage);
+        }
+        String host = endpoint.getHost();
+        boolean ipv6 = host.indexOf(':') >= 0;
         if (ipv6) {
-            int bracketEnd = node.indexOf(']');
-            if (bracketEnd <= 1
-                    || bracketEnd + 2 > node.length()
-                    || node.charAt(bracketEnd + 1) != ':'
-                    || node.indexOf('[', 1) >= 0
-                    || node.indexOf(']', bracketEnd + 1) >= 0) {
-                throw invalid(errorMessage);
-            }
-            host = node.substring(1, bracketEnd);
-            portText = node.substring(bracketEnd + 2);
             validateIpv6(host, errorMessage);
         } else {
-            int separator = node.indexOf(':');
-            if (separator <= 0 || separator != node.lastIndexOf(':')) {
-                throw invalid(errorMessage);
-            }
-            host = node.substring(0, separator);
-            portText = node.substring(separator + 1);
             validateHostnameOrIpv4(host, errorMessage);
         }
-        int port = parsePort(portText, errorMessage);
+        int port = endpoint.getPort();
+        if (port < 1 || port > 65_535) {
+            throw invalid(errorMessage);
+        }
         String normalizedHost = host.toLowerCase(Locale.ROOT);
         return (ipv6 ? "[" + normalizedHost + "]" : normalizedHost) + ":" + port;
     }
@@ -138,24 +132,27 @@ final class HostPortListParser {
         if (host.indexOf('%') >= 0) {
             throw invalid(errorMessage);
         }
-        try {
-            InetAddress address = InetAddress.getByName(host);
-            if (!(address instanceof Inet6Address)) {
-                throw invalid(errorMessage);
-            }
-        } catch (UnknownHostException exception) {
+        if (!InetAddresses.isInetAddress(host) || host.indexOf(':') < 0) {
             throw invalid(errorMessage);
         }
     }
 
     private static void validateHostnameOrIpv4(String host, String errorMessage) {
+        if (InetAddresses.isInetAddress(host)) {
+            if (host.indexOf(':') >= 0) {
+                throw invalid(errorMessage);
+            }
+            return;
+        }
         if (host.matches("[0-9.]+")) {
             String[] octets = host.split("\\.", -1);
             if (octets.length != 4) {
                 throw invalid(errorMessage);
             }
             for (String octet : octets) {
-                if (!octet.matches("[0-9]{1,3}") || Integer.parseInt(octet) > 255) {
+                if (!octet.matches("[0-9]{1,3}")
+                        || (octet.length() > 1 && octet.charAt(0) == '0')
+                        || Integer.parseInt(octet) > 255) {
                     throw invalid(errorMessage);
                 }
             }
@@ -171,17 +168,6 @@ final class HostPortListParser {
                 throw invalid(errorMessage);
             }
         }
-    }
-
-    private static int parsePort(String portText, String errorMessage) {
-        if (!portText.matches("[0-9]{1,5}")) {
-            throw invalid(errorMessage);
-        }
-        int port = Integer.parseInt(portText);
-        if (port < 1 || port > 65_535) {
-            throw invalid(errorMessage);
-        }
-        return port;
     }
 
     private static BizException invalid(String errorMessage) {

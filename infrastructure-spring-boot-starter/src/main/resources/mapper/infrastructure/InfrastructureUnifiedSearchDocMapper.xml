@@ -54,6 +54,21 @@
             update_time = CURRENT_TIMESTAMP
     </insert>
 
+    <select id="findObjectKeysByType" resultType="string">
+        select object_key
+        from infra_unified_search_doc
+        where object_type = #{objectType}
+    </select>
+
+    <delete id="deleteByObjectKeys">
+        delete from infra_unified_search_doc
+        where object_type = #{objectType}
+          and object_key in
+        <foreach collection="objectKeys" item="objectKey" open="(" separator="," close=")">
+            #{objectKey}
+        </foreach>
+    </delete>
+
     <!-- 2.0.218 增量镜像（资源对账逐批调用）：与 rebuildResourceDocs 同一 SELECT 口径，
          只加 identity 过滤 + ON CONFLICT。此前 RESOURCE 分区只在启动对账时全量重灌，
          扫描持续新增/下线的资源在两次启动之间不会反映到统一检索（克隆库实测

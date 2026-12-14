@@ -1,6 +1,9 @@
 package io.github.dengmeiluan.infra.cloud;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +16,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -59,10 +61,22 @@ public class InfrastructureCloudTopicLocator {
     }
 
     private final ObjectProvider<InfrastructureCloudMetadataService> cloudProvider;
-    private final Map<String, Instances> instanceCache = new ConcurrentHashMap<String, Instances>();
-    private final Map<String, Map<String, String>> instanceNames = new ConcurrentHashMap<String, Map<String, String>>();
-    private final Map<String, Map<String, String>> instanceEnvTags = new ConcurrentHashMap<String, Map<String, String>>();
-    private final Map<String, Hit> hitCache = new ConcurrentHashMap<String, Hit>();
+    private final Cache<String, Instances> instanceCache = Caffeine.newBuilder()
+            .maximumSize(2048)
+            .expireAfterWrite(INSTANCE_TTL_MS, TimeUnit.MILLISECONDS)
+            .build();
+    private final Cache<String, Map<String, String>> instanceNames = Caffeine.newBuilder()
+            .maximumSize(2048)
+            .expireAfterWrite(INSTANCE_TTL_MS, TimeUnit.MILLISECONDS)
+            .build();
+    private final Cache<String, Map<String, String>> instanceEnvTags = Caffeine.newBuilder()
+            .maximumSize(2048)
+            .expireAfterWrite(INSTANCE_TTL_MS, TimeUnit.MILLISECONDS)
+            .build();
+    private final Cache<String, Hit> hitCache = Caffeine.newBuilder()
+            .maximumSize(4096)
+            .expireAfterWrite(HIT_TTL_MS, TimeUnit.MILLISECONDS)
+            .build();
     private final AtomicLong generation = new AtomicLong();
     private final ExecutorService pool = Executors.newFixedThreadPool(PARALLEL, runnable -> {
         Thread thread = new Thread(runnable, "infra-topic-locator");
@@ -128,7 +142,7 @@ public class InfrastructureCloudTopicLocator {
                 + (preferredRegion == null ? "" : preferredRegion.trim().toLowerCase(Locale.ROOT))
                 + "|" + (environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT))
                 + "|" + (productFamily == null ? "" : productFamily.trim().toUpperCase(Locale.ROOT));
-        Hit cached = hitCache.get(cacheKey);
+        Hit cached = hitCache.getIfPresent(cacheKey);
         if (cached != null && !cached.isExpired()) {
             return cached.toMap();
         }
@@ -216,13 +230,19 @@ public class InfrastructureCloudTopicLocator {
 
     /** 清空缓存（连接/凭据变更后由调用方触发；返回被清条目数）。 */
     public int invalidate() {
-        int size = instanceCache.size() + hitCache.size();
-        instanceCache.clear();
-        instanceNames.clear();
-        instanceEnvTags.clear();
-        hitCache.clear();
+        int size = Math.toIntExact(instanceCache.estimatedSize() + hitCache.estimatedSize());
+        instanceCache.invalidateAll();
+        instanceNames.invalidateAll();
+        instanceEnvTags.invalidateAll();
+        hitCache.invalidateAll();
         generation.incrementAndGet();
         return size;
+    }
+
+    @PreDestroy
+    void close() {
+        pool.shutdownNow();
+        invalidate();
     }
 
     /**
@@ -265,8 +285,8 @@ public class InfrastructureCloudTopicLocator {
     private List<String> instances(InfrastructureCloudMetadataService cloud, String provider, String region,
                                    String product, long deadline) {
         String key = provider + "|" + region + "|" + product;
-        Instances cached = instanceCache.get(key);
-        if (cached != null && cached.expiresAt > System.currentTimeMillis()) {
+        Instances cached = instanceCache.getIfPresent(key);
+        if (cached != null) {
             return cached.ids;
         }
         if (deadline - System.currentTimeMillis() <= 0) {
@@ -306,8 +326,8 @@ public class InfrastructureCloudTopicLocator {
             return ids;
         }
         String key = provider + "|" + region + "|" + product;
-        Map<String, String> names = instanceNames.get(key);
-        Map<String, String> envTags = instanceEnvTags.get(key);
+        Map<String, String> names = instanceNames.getIfPresent(key);
+        Map<String, String> envTags = instanceEnvTags.getIfPresent(key);
         boolean hasEvidence = (names != null && !names.isEmpty()) || (envTags != null && !envTags.isEmpty());
         if (!hasEvidence) {
             return ids;
@@ -336,11 +356,11 @@ public class InfrastructureCloudTopicLocator {
     /** 定位证据：参与判定的实例名与环境标签（最多 12 条），供 UI 说清「为何没定位到」。 */
     private Map<String, Object> instanceEvidence(String provider, String region, String product) {
         String key = provider + "|" + region + "|" + product;
-        Map<String, String> names = instanceNames.get(key);
+        Map<String, String> names = instanceNames.getIfPresent(key);
         if (names == null || names.isEmpty()) {
             return null;
         }
-        Map<String, String> envTags = instanceEnvTags.get(key);
+        Map<String, String> envTags = instanceEnvTags.getIfPresent(key);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         for (Map.Entry<String, String> entry : names.entrySet()) {
             if (rows.size() >= 12) {

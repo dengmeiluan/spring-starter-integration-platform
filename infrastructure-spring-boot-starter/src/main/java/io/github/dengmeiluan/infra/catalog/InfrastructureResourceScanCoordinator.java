@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.catalog;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.scanner.InfrastructureScanProgress;
 import io.github.dengmeiluan.infra.scanner.InfrastructureResourceScanner;
@@ -54,8 +56,7 @@ public class InfrastructureResourceScanCoordinator {
      * 2026-12-07：改为「写入时主动清过期 + 条目数/资源总量双预算、按 cachedAt 从旧到新淘汰」，
      * 见 {@link #batchReuseMaxTotalResources}。
      */
-    private final ConcurrentHashMap<String, CachedScanBatch> batchReuseCache =
-            new ConcurrentHashMap<>();
+    private final Cache<String, CachedScanBatch> batchReuseCache;
     private final long batchReuseTtlSeconds;
     /**
      * 2026-12-01：批次复用缓存单条资源数上限（0 = 不限制）。大源整批资源对象
@@ -197,6 +198,17 @@ public class InfrastructureResourceScanCoordinator {
         this.batchReuseTtlSeconds = batchReuseTtlSeconds;
         this.batchReuseMaxResources = Math.max(0, batchReuseMaxResources);
         this.batchReuseMaxTotalResources = Math.max(0, batchReuseMaxTotalResources);
+        // Keep Caffeine's weighted policy as a safety net, while the explicit
+        // oldest-first budget below remains the deterministic admission policy.
+        // A tight Caffeine maximum would apply TinyLFU admission before the
+        // oldest-first pass and make the retained set nondeterministic.
+        long maximumWeight = Integer.MAX_VALUE;
+        this.batchReuseCache = Caffeine.newBuilder()
+                .maximumWeight(maximumWeight)
+                .weigher((String ignored, CachedScanBatch cached) ->
+                        Math.max(1, cached.batch.getResources().size()))
+                .expireAfterWrite(Math.max(1L, batchReuseTtlSeconds), TimeUnit.SECONDS)
+                .build();
         this.reconcilePermits = new java.util.concurrent.Semaphore(
                 Math.max(1, reconcileConcurrency));
     }
@@ -246,6 +258,11 @@ public class InfrastructureResourceScanCoordinator {
         this.batchReuseTtlSeconds = 0;
         this.batchReuseMaxResources = 0;
         this.batchReuseMaxTotalResources = 0;
+        this.batchReuseCache = Caffeine.newBuilder()
+                .maximumWeight(Integer.MAX_VALUE)
+                .weigher((String ignored, CachedScanBatch cached) ->
+                        Math.max(1, cached.batch.getResources().size()))
+                .build();
         this.reconcilePermits = new java.util.concurrent.Semaphore(2);
     }
 
@@ -387,17 +404,22 @@ public class InfrastructureResourceScanCoordinator {
             }
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "RUNNING", 0, resourceCount));
-            boolean interruptedWhileWaiting = acquireReconcilePermit();
+            boolean permitAcquired = acquireReconcilePermit();
+            if (!permitAcquired) {
+                observer.accept(new InfrastructureScanProgress(
+                        "RECONCILE_CATALOG", "INTERRUPTED", resourceCount, resourceCount));
+                InfrastructureScanBatch interrupted = InfrastructureScanBatch.failed(
+                        InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt);
+                // Preserve the historical catalog status transition while keeping the
+                // interrupted scan out of success/digest/cache watermarks.
+                catalogService.reconcile(source, interrupted);
+                return interrupted;
+            }
             try {
                 catalogService.reconcile(source, batch);
                 rememberDigest(source, batch);
             } finally {
                 reconcilePermits.release();
-                if (interruptedWhileWaiting) {
-                    // 闸门等待期间的 interrupt 不吞掉：落库完成后恢复中断标记，
-                    // 调用方（含既有「迟到 worker 复用 token」用例）语义不变。
-                    Thread.currentThread().interrupt();
-                }
             }
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "COMPLETED",
@@ -432,14 +454,14 @@ public class InfrastructureResourceScanCoordinator {
         if (batchReuseTtlSeconds <= 0) {
             return null;
         }
-        CachedScanBatch cached = batchReuseCache.get(reuseKey(source));
+        CachedScanBatch cached = batchReuseCache.getIfPresent(reuseKey(source));
         if (cached == null) {
             return null;
         }
         // 2026-09-18 修正：接入 TTL 判定（原 withinReuseTtl 为死代码，条目一旦入缓存
         // 就永久复用直到重启/256 上限清空，数据停在首轮）。过期条目移除并重扫。
         if (!withinReuseTtl(cached)) {
-            batchReuseCache.remove(reuseKey(source), cached);
+            batchReuseCache.asMap().remove(reuseKey(source), cached);
             return null;
         }
         return cached;
@@ -468,14 +490,14 @@ public class InfrastructureResourceScanCoordinator {
                     source.getSourceKey(), resourceCount, batchReuseMaxResources);
             // 2026-12-07：本轮新批次已取代旧条目（手动刷新穿透时旧条目可能仍在），
             // 不缓存新批次就同时放掉旧的——既释放堆，也避免下一轮复用到更旧的数据。
-            batchReuseCache.remove(key);
+            batchReuseCache.invalidate(key);
             return;
         }
         if (batchReuseMaxTotalResources > 0 && resourceCount > batchReuseMaxTotalResources) {
             log.info("[SCAN-REUSE] skip cache: batch exceeds total budget sourceKey={} "
                             + "resources={} totalBudget={}",
                     source.getSourceKey(), resourceCount, batchReuseMaxTotalResources);
-            batchReuseCache.remove(key);
+            batchReuseCache.invalidate(key);
             return;
         }
         synchronized (batchReuseCacheLock) {
@@ -485,7 +507,7 @@ public class InfrastructureResourceScanCoordinator {
             // 条目数（256）与资源总量双预算：超出按 cachedAt 从旧到新淘汰，
             // 取代原「满 256 整体 clear」（clear 会让所有源同时退回全量扫描，形成扫描波）。
             int evicted = InfrastructureScanCacheBudget.evictOldestOverBudget(
-                    batchReuseCache,
+                    batchReuseCache.asMap(),
                     cached -> cached.cachedAt,
                     cached -> cached.batch.getResources().size(),
                     BATCH_REUSE_CACHE_MAX,
@@ -494,7 +516,7 @@ public class InfrastructureResourceScanCoordinator {
             if (expired > 0 || evicted > 0) {
                 log.info("[SCAN-REUSE] cache trimmed expired={} evicted={} entries={} "
                                 + "cachedResources={} totalBudget={}",
-                        expired, evicted, batchReuseCache.size(),
+                        expired, evicted, batchReuseCache.estimatedSize(),
                         batchReuseCachedResourceCount(), batchReuseMaxTotalResources);
             }
         }
@@ -502,16 +524,16 @@ public class InfrastructureResourceScanCoordinator {
 
     /** 2026-12-07：移除所有已过 TTL 的复用批次，返回移除条数。 */
     private int purgeExpiredBatchReuse() {
-        if (batchReuseTtlSeconds <= 0 || batchReuseCache.isEmpty()) {
+        if (batchReuseTtlSeconds <= 0 || batchReuseCache.estimatedSize() == 0) {
             return 0;
         }
         return InfrastructureScanCacheBudget.purgeExpired(
-                batchReuseCache, cached -> !withinReuseTtl(cached));
+                batchReuseCache.asMap(), cached -> !withinReuseTtl(cached));
     }
 
     /** 2026-12-07：节流版清过期（扫描入口调用，≤1 次/60s，O(条目数≤256)）。 */
     private void sweepExpiredBatchReuseThrottled() {
-        if (batchReuseTtlSeconds <= 0 || batchReuseCache.isEmpty()) {
+        if (batchReuseTtlSeconds <= 0 || batchReuseCache.estimatedSize() == 0) {
             return;
         }
         long now = clock.instant().getEpochSecond();
@@ -523,24 +545,27 @@ public class InfrastructureResourceScanCoordinator {
         int expired = purgeExpiredBatchReuse();
         if (expired > 0) {
             log.info("[SCAN-REUSE] expired entries swept count={} entries={} cachedResources={}",
-                    expired, batchReuseCache.size(), batchReuseCachedResourceCount());
+                    expired, batchReuseCache.estimatedSize(), batchReuseCachedResourceCount());
         }
     }
 
     /** 复用缓存当前条目数（测试/诊断可见）。 */
     int batchReuseCacheSize() {
-        return batchReuseCache.size();
+        batchReuseCache.cleanUp();
+        return (int) batchReuseCache.estimatedSize();
     }
 
     /** 复用缓存当前持有的资源总数（测试/诊断可见）。 */
     long batchReuseCachedResourceCount() {
+        batchReuseCache.cleanUp();
         return InfrastructureScanCacheBudget.totalWeight(
-                batchReuseCache, cached -> cached.batch.getResources().size());
+                batchReuseCache.asMap(), cached -> cached.batch.getResources().size());
     }
 
     /** 该来源当前是否有复用批次（不判 TTL，测试可见）。 */
     boolean hasBatchReuseEntry(InfrastructureSource source) {
-        return batchReuseCache.containsKey(reuseKey(source));
+        batchReuseCache.cleanUp();
+        return batchReuseCache.getIfPresent(reuseKey(source)) != null;
     }
 
     /** 统一批次复用缓存条目：仅最近一次 SUCCESS 批次（全扫描器统一生效）。 */
@@ -738,16 +763,17 @@ public class InfrastructureResourceScanCoordinator {
         }
     }
 
-    /** @return 等待期间是否被中断（调用方在落库后恢复中断标记）。 */
+    /**
+     * 等待对账闸门时严格响应中断。{@link Semaphore#acquire()} 会清除中断标记，
+     * 因此失败路径必须立即恢复标记并让调用方清理 in-flight token，不能继续自旋。
+     */
     private boolean acquireReconcilePermit() {
-        boolean interrupted = false;
-        while (true) {
-            try {
-                reconcilePermits.acquire();
-                return interrupted;
-            } catch (InterruptedException ignored) {
-                interrupted = true;
-            }
+        try {
+            reconcilePermits.acquire();
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

@@ -161,6 +161,16 @@ public final class UnifiedSearchResourceGateTests {
         }
 
         @Override
+        public List<String> findObjectKeysByType(String objectType) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deleteByObjectKeys(String objectType, List<String> objectKeys) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public int deleteByObjectType(String objectType) {
             throw new UnsupportedOperationException();
         }

@@ -10,6 +10,10 @@ import io.github.dengmeiluan.infra.aliyun.AliyunVervericaSdkClient;
 import io.github.dengmeiluan.infra.config.InfrastructureCloudApiProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.tencent.TencentOpenApiClient;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.RemovalCause;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -21,7 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -58,28 +61,19 @@ public class InfrastructureCloudMetadataService {
     static final long QUERY_CACHE_TTL_MS = 20_000L;
     private static final int MAX_QUERY_CACHE_ENTRIES = 512;
     private static final int MAX_CLIENT_CACHE_ENTRIES = 64;
-    private static final ExecutorService TROCKET_FANOUT_POOL = Executors.newFixedThreadPool(4, runnable -> {
-        Thread thread = new Thread(runnable, "infra-trocket-group-topics");
-        thread.setDaemon(true);
-        return thread;
-    });
-
-    private static final class CachedQueryResult {
-        final Map<String, Object> payload;
-        final long expiresAtMillis;
-
-        CachedQueryResult(Map<String, Object> payload, long expiresAtMillis) {
-            this.payload = payload;
-            this.expiresAtMillis = expiresAtMillis;
-        }
-    }
-
     private final InfrastructureCloudApiProperties properties;
     private final ObjectMapper objectMapper;
-    private final ConcurrentHashMap<String, CachedQueryResult> queryCache =
-            new ConcurrentHashMap<String, CachedQueryResult>();
-    private final ConcurrentHashMap<String, Object> sdkClientCache =
-            new ConcurrentHashMap<String, Object>();
+    private final Cache<String, Map<String, Object>> queryCache = Caffeine.newBuilder()
+            .maximumSize(MAX_QUERY_CACHE_ENTRIES)
+            .expireAfterWrite(QUERY_CACHE_TTL_MS, TimeUnit.MILLISECONDS)
+            .build();
+    private final Cache<String, Object> sdkClientCache = Caffeine.newBuilder()
+            .maximumSize(MAX_CLIENT_CACHE_ENTRIES)
+            .expireAfterWrite(30, TimeUnit.MINUTES)
+            .removalListener((String key, Object client, RemovalCause cause) -> closeClientQuietly(client))
+            .build();
+    private final ExecutorService trocketFanoutPool = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("infra-trocket-group-topics-", 0).factory());
 
     public InfrastructureCloudMetadataService(InfrastructureCloudApiProperties properties,
                                               ObjectMapper objectMapper) {
@@ -184,9 +178,9 @@ public class InfrastructureCloudMetadataService {
         String cacheKey = buildQueryCacheKey(p, prod, op, credential, region, instanceId, virtualHost,
                 topic, groupId, workspace, namespace, deploymentId, jobId, nextToken, limit, offset);
         long now = System.currentTimeMillis();
-        CachedQueryResult cached = queryCache.get(cacheKey);
-        if (cached != null && now < cached.expiresAtMillis) {
-            return new LinkedHashMap<String, Object>(cached.payload);
+        Map<String, Object> cached = queryCache.getIfPresent(cacheKey);
+        if (cached != null) {
+            return new LinkedHashMap<String, Object>(cached);
         }
         out.put("available", Boolean.TRUE);
         Object result;
@@ -243,7 +237,7 @@ public class InfrastructureCloudMetadataService {
         }
         List<Future<String>> futures = new ArrayList<Future<String>>(clientIds.size());
         for (final String cid : clientIds) {
-            futures.add(TROCKET_FANOUT_POOL.submit(InfrastructureCancelContext.wrapCallable(
+            futures.add(trocketFanoutPool.submit(InfrastructureCancelContext.wrapCallable(
                     new Callable<String>() {
                         @Override
                         public String call() throws Exception {
@@ -531,7 +525,7 @@ public class InfrastructureCloudMetadataService {
     private AliyunRocketMq5SdkClient rocketMq5Client(String region,
                                                      InfrastructureCloudApiProperties.Credential credential) throws Exception {
         String key = clientCacheKey("ROCKETMQ5", region, credential);
-        Object cached = sdkClientCache.get(key);
+        Object cached = sdkClientCache.getIfPresent(key);
         if (cached instanceof AliyunRocketMq5SdkClient) {
             return (AliyunRocketMq5SdkClient) cached;
         }
@@ -544,7 +538,7 @@ public class InfrastructureCloudMetadataService {
     private AliyunOnsSdkClient onsClient(String region,
                                          InfrastructureCloudApiProperties.Credential credential) throws Exception {
         String key = clientCacheKey("ONS", region, credential);
-        Object cached = sdkClientCache.get(key);
+        Object cached = sdkClientCache.getIfPresent(key);
         if (cached instanceof AliyunOnsSdkClient) {
             return (AliyunOnsSdkClient) cached;
         }
@@ -557,7 +551,7 @@ public class InfrastructureCloudMetadataService {
     private AliyunKafkaSdkClient kafkaClient(String region,
                                              InfrastructureCloudApiProperties.Credential credential) throws Exception {
         String key = clientCacheKey("ALIKAFKA", region, credential);
-        Object cached = sdkClientCache.get(key);
+        Object cached = sdkClientCache.getIfPresent(key);
         if (cached instanceof AliyunKafkaSdkClient) {
             return (AliyunKafkaSdkClient) cached;
         }
@@ -570,7 +564,7 @@ public class InfrastructureCloudMetadataService {
     private AliyunAmqpSdkClient amqpClient(String region,
                                            InfrastructureCloudApiProperties.Credential credential) {
         String key = clientCacheKey("AMQP", region, credential);
-        Object cached = sdkClientCache.get(key);
+        Object cached = sdkClientCache.getIfPresent(key);
         if (cached instanceof AliyunAmqpSdkClient) {
             return (AliyunAmqpSdkClient) cached;
         }
@@ -583,7 +577,7 @@ public class InfrastructureCloudMetadataService {
     private AliyunVervericaSdkClient ververicaClient(String region,
                                                      InfrastructureCloudApiProperties.Credential credential) {
         String key = clientCacheKey("VERVERICA", region, credential);
-        Object cached = sdkClientCache.get(key);
+        Object cached = sdkClientCache.getIfPresent(key);
         if (cached instanceof AliyunVervericaSdkClient) {
             return (AliyunVervericaSdkClient) cached;
         }
@@ -594,25 +588,46 @@ public class InfrastructureCloudMetadataService {
     }
 
     private void putClientCache(String key, Object client) {
-        if (sdkClientCache.size() >= MAX_CLIENT_CACHE_ENTRIES) {
-            sdkClientCache.clear();
+        Object existing = sdkClientCache.asMap().putIfAbsent(key, client);
+        if (existing != null && existing != client) {
+            closeClientQuietly(client);
         }
-        sdkClientCache.putIfAbsent(key, client);
     }
 
     private void cacheQueryResult(String cacheKey, Map<String, Object> result, long nowMillis) {
-        if (queryCache.size() >= MAX_QUERY_CACHE_ENTRIES) {
-            for (Map.Entry<String, CachedQueryResult> entry : queryCache.entrySet()) {
-                if (nowMillis >= entry.getValue().expiresAtMillis) {
-                    queryCache.remove(entry.getKey(), entry.getValue());
-                }
-            }
-            if (queryCache.size() >= MAX_QUERY_CACHE_ENTRIES) {
-                queryCache.clear();
-            }
+        queryCache.put(cacheKey, new LinkedHashMap<String, Object>(result));
+    }
+
+    @PreDestroy
+    void close() {
+        queryCache.invalidateAll();
+        sdkClientCache.invalidateAll();
+        trocketFanoutPool.shutdownNow();
+    }
+
+    private static void closeClientQuietly(Object client) {
+        if (client == null) {
+            return;
         }
-        queryCache.put(cacheKey, new CachedQueryResult(
-                new LinkedHashMap<String, Object>(result), nowMillis + QUERY_CACHE_TTL_MS));
+        try {
+            if (client instanceof AutoCloseable closeable) {
+                closeable.close();
+                return;
+            }
+            java.lang.reflect.Field field = client.getClass().getDeclaredField("client");
+            field.setAccessible(true);
+            Object delegate = field.get(client);
+            if (delegate instanceof AutoCloseable closeable) {
+                closeable.close();
+            } else if (delegate != null) {
+                java.lang.reflect.Method close = delegate.getClass().getMethod("close");
+                close.invoke(delegate);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // SDK close is best effort and must not break Caffeine maintenance threads.
+        } catch (Exception ignored) {
+            // Some SDK close methods declare checked exceptions.
+        }
     }
 
     private static boolean isErrorPayload(Object parsed) {

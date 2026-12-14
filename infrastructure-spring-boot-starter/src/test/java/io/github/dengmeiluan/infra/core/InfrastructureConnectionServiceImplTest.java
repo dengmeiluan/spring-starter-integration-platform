@@ -3481,6 +3481,79 @@ class InfrastructureConnectionServiceImplTest {
                 "未写入过的 key 不得凭空有兜底");
     }
 
+    @Test
+    void discoveryUsesBoundedVirtualThreadsAndPublishesInDeterministicOrder() {
+        List<SourceLocator> sources = java.util.stream.IntStream.range(0, 24)
+                .mapToObj(index -> mysqlSource(String.format("parallel-%02d", 23 - index)))
+                .toList();
+        CountDownLatch concurrentSources = new CountDownLatch(2);
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maximum = new AtomicInteger();
+        InfrastructureConnectionResolver resolver = new InfrastructureConnectionResolver() {
+            @Override
+            public List<SourceLocator> discoverSources(InfrastructureConnectionQuery query) {
+                return sources;
+            }
+
+            @Override
+            public <T> T withResolvedConnection(SourceLocator source,
+                                                Function<ResolvedInfrastructureConnection, T> callback) {
+                assertTrue(Thread.currentThread().isVirtual());
+                maximum.accumulateAndGet(active.incrementAndGet(), Math::max);
+                concurrentSources.countDown();
+                try {
+                    assertTrue(concurrentSources.await(2, TimeUnit.SECONDS),
+                            "at least two source resolutions must overlap");
+                    return callback.apply(new ResolvedInfrastructureConnection(
+                            source, source.getConnectionId(), "db.example.test:3306", "reader",
+                            SecretState.AVAILABLE, "SUCCESS", null, Collections.emptyMap(),
+                            Collections.singletonMap("password", "parallel-private-secret"),
+                            Collections.emptyMap()));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                } finally {
+                    active.decrementAndGet();
+                }
+            }
+        };
+        InfrastructureConnectionServiceImpl service = service(resolver);
+        InfrastructureConnectionQuery parallelQuery = new InfrastructureConnectionQuery();
+        parallelQuery.setPageSize(50);
+        InfrastructureConnectionListVO result = service.refresh(parallelQuery);
+
+        assertEquals(sources.stream().map(SourceLocator::getConnectionId).sorted().toList(),
+                result.getRecords().stream().map(InfrastructureConnectionVO::getConnectionId).toList(),
+                () -> "records=" + result.getRecords() + " warnings=" + result.getWarnings()
+                        + " statuses=" + result.getSourceStatuses());
+        assertTrue(maximum.get() >= 2);
+        assertTrue(maximum.get() <= 8, "discovery must protect downstream services");
+        assertFalse(result.toString().contains("parallel-private-secret"));
+    }
+
+    @Test
+    void duplicateDiscoveryIdsAreRejectedBeforeAnyContentIsResolved() {
+        AtomicInteger resolutions = new AtomicInteger();
+        InfrastructureConnectionResolver resolver = new InfrastructureConnectionResolver() {
+            @Override
+            public List<SourceLocator> discoverSources(InfrastructureConnectionQuery query) {
+                return Arrays.asList(mysqlSource("duplicate"), mysqlSource("duplicate"));
+            }
+
+            @Override
+            public <T> T withResolvedConnection(SourceLocator source,
+                                                Function<ResolvedInfrastructureConnection, T> callback) {
+                resolutions.incrementAndGet();
+                return callback.apply(new ResolvedInfrastructureConnection(source, "same",
+                        "db.example.test:3306", "reader", SecretState.AVAILABLE, "SUCCESS", null,
+                        Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap()));
+            }
+        };
+
+        assertThrows(BizException.class, () -> service(resolver).refresh(new InfrastructureConnectionQuery()));
+        assertEquals(0, resolutions.get());
+    }
+
     private static final class Fixture {
         private final InfrastructureConnectionService service;
         private final InfrastructureConnectionSnapshotCache cache;

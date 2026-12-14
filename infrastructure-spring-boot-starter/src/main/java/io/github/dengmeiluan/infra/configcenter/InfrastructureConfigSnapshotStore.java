@@ -457,6 +457,76 @@ public class InfrastructureConfigSnapshotStore {
     }
 
     /**
+     * Reads only the metadata columns required by topology responses.  In particular this
+     * method deliberately does not select {@code content_masked} or any other TOAST-backed
+     * payload column, so a topology request cannot turn into a large-content read amplification.
+     */
+    public List<SnapshotMetadata> findMetadataByCoordinates(List<String> coordinateKeys) {
+        if (coordinateKeys == null || coordinateKeys.isEmpty()) {
+            return Collections.emptyList();
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT namespace_id, environment, group_name, data_id, nacos_md5, has_secrets, line_count"
+                        + " FROM " + TABLE + " WHERE (namespace_id, group_name, data_id) IN (");
+        List<Object> params = new ArrayList<Object>();
+        for (int i = 0; i < coordinateKeys.size(); i++) {
+            String key = coordinateKeys.get(i);
+            String[] parts = key == null ? new String[0] : key.split("\\|", 3);
+            if (parts.length != 3) {
+                continue;
+            }
+            if (params.size() > 0) {
+                sql.append(',');
+            }
+            sql.append("(?,?,?)");
+            params.add(parts[0]);
+            params.add(parts[1]);
+            params.add(parts[2]);
+        }
+        if (params.isEmpty()) {
+            return Collections.emptyList();
+        }
+        sql.append(") ORDER BY namespace_id ASC, group_name ASC, data_id ASC");
+        return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> new SnapshotMetadata(
+                rs.getString("namespace_id"), rs.getString("environment"),
+                rs.getString("group_name"), rs.getString("data_id"),
+                rs.getString("nacos_md5"), rs.getBoolean("has_secrets"), rs.getInt("line_count")));
+    }
+
+    public static final class SnapshotMetadata {
+        private final String namespaceId;
+        private final String environment;
+        private final String groupName;
+        private final String dataId;
+        private final String nacosMd5;
+        private final boolean hasSecrets;
+        private final int lineCount;
+
+        public SnapshotMetadata(String namespaceId, String environment, String groupName, String dataId,
+                                String nacosMd5, boolean hasSecrets, int lineCount) {
+            this.namespaceId = namespaceId;
+            this.environment = environment;
+            this.groupName = groupName;
+            this.dataId = dataId;
+            this.nacosMd5 = nacosMd5;
+            this.hasSecrets = hasSecrets;
+            this.lineCount = lineCount;
+        }
+
+        public String getNamespaceId() { return namespaceId; }
+        public String getEnvironment() { return environment; }
+        public String getGroupName() { return groupName; }
+        public String getDataId() { return dataId; }
+        public String getNacosMd5() { return nacosMd5; }
+        public boolean isHasSecrets() { return hasSecrets; }
+        public int getLineCount() { return lineCount; }
+
+        public String coordinateKey() {
+            return SnapshotRow.coordinateKey(namespaceId, groupName, dataId);
+        }
+    }
+
+    /**
      * 基于 PG 脱敏配置快照执行全文内容检索（REST 与 MCP 共用）。
      *
      * @param allowHostMatch false（如 META 档）时严禁匹配 {@code referenced_hosts}

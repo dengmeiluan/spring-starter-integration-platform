@@ -191,11 +191,11 @@ public final class SearchIndexingTests {
 
         /** 分区重写必须先清后灌；顺序反了会把刚灌进去的行删掉，表恒为空。 */
         @Test
-        void connectionPartitionIsClearedBeforeItIsRefilled() {
+        void connectionPartitionUsesIdentityDiffBeforeItIsRefilled() {
             assertTrue(maintainer.refreshConnectionDocsQuietly(Arrays.asList(record("c1"))));
 
             InOrder order = inOrder(docMapper);
-            order.verify(docMapper).deleteByObjectType("CONNECTION");
+            order.verify(docMapper).findObjectKeysByType("CONNECTION");
             order.verify(docMapper).upsertBatch(any());
         }
 
@@ -224,7 +224,7 @@ public final class SearchIndexingTests {
         void emptyConnectionSnapshotClearsThePartitionWithoutIssuingAnEmptyInsert() {
             assertTrue(maintainer.refreshConnectionDocsQuietly(new ArrayList<>()));
 
-            verify(docMapper).deleteByObjectType("CONNECTION");
+            verify(docMapper).findObjectKeysByType("CONNECTION");
             verify(docMapper, never()).upsertBatch(any());
         }
 
@@ -292,6 +292,16 @@ public final class SearchIndexingTests {
             verify(docMapper, never()).deleteResourceDocsByIdentities(any());
         }
 
+        @Test
+        void failedConnectionProjectionIsRetriedOnTheNextRefresh() {
+            doThrow(new IllegalStateException("temporary index outage"))
+                    .doReturn(1).when(docMapper).upsertBatch(any());
+
+            assertFalse(maintainer.refreshConnectionDocsQuietly(Arrays.asList(record("c1"))));
+            assertTrue(maintainer.refreshConnectionDocsQuietly(Arrays.asList(record("c1"))));
+            verify(docMapper, times(2)).upsertBatch(any());
+        }
+
         /** 增量镜像与其它入口同一降级方向：失败只返回 false，绝不上抛阻断对账事务。 */
         @Test
         void incrementalResourceMirrorDegradesInsteadOfThrowing() {
@@ -317,6 +327,8 @@ public final class SearchIndexingTests {
         void everyMaintenanceEntryDegradesInsteadOfThrowingAtItsCaller() {
             doThrow(new IllegalStateException("db down"))
                     .when(docMapper).deleteByObjectType(anyString());
+            doThrow(new IllegalStateException("db down"))
+                    .when(docMapper).upsertBatch(any());
 
             assertFalse(maintainer.refreshConnectionDocsQuietly(Arrays.asList(record("c1"))),
                     "连接分区刷新失败必须降级返回 false，不得上抛——否则会回滚整次快照发布");

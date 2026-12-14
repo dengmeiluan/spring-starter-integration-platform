@@ -1,5 +1,10 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,23 +43,21 @@ public final class McpCallCsv {
     public static String render(Map<String, Object> view) {
         StringBuilder out = new StringBuilder();
         out.append('\uFEFF');
-        out.append(String.join(",", COLUMNS)).append("\r\n");
-        Object rows = view == null ? null : view.get("calls");
-        if (!(rows instanceof List)) {
-            return out.toString();
-        }
-        for (Object row : (List<?>) rows) {
-            if (!(row instanceof Map)) {
-                continue;
-            }
-            Map<?, ?> call = (Map<?, ?>) row;
-            for (int i = 0; i < COLUMNS.length; i += 1) {
-                if (i > 0) {
-                    out.append(',');
+        try (CSVPrinter printer = new CSVPrinter(out, CSVFormat.RFC4180)) {
+            printer.printRecord((Object[]) COLUMNS);
+            Object rows = view == null ? null : view.get("calls");
+            if (rows instanceof List<?> calls) {
+                for (Object row : calls) {
+                    if (row instanceof Map<?, ?> call) {
+                        for (String column : COLUMNS) {
+                            printer.print(safeCell(value(call.get(column), column)));
+                        }
+                        printer.println();
+                    }
                 }
-                out.append(escape(value(call.get(COLUMNS[i]), COLUMNS[i])));
             }
-            out.append("\r\n");
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
         }
         return out.toString();
     }
@@ -76,11 +79,14 @@ public final class McpCallCsv {
     public static String renderSummary(Map<String, Object> view) {
         StringBuilder out = new StringBuilder();
         out.append('\uFEFF');
-        out.append("group,name,count,failed,avgMs,maxMs\r\n");
-        appendGroup(out, "byKey", view == null ? null : view.get("byKey"), "keyName", "keyId");
-        appendGroup(out, "byTool", view == null ? null : view.get("byTool"), "tool", "tool");
-        // 小时段的 name 是 epoch 毫秒，直接印出来没人能读——先转成 ISO-8601 UTC 整点
-        appendGroup(out, "byHour", hoursOf(view), "hourText", "hourText");
+        try (CSVPrinter printer = new CSVPrinter(out, CSVFormat.RFC4180)) {
+            printer.printRecord("group", "name", "count", "failed", "avgMs", "maxMs");
+            appendGroup(printer, "byKey", view == null ? null : view.get("byKey"), "keyName", "keyId");
+            appendGroup(printer, "byTool", view == null ? null : view.get("byTool"), "tool", "tool");
+            appendGroup(printer, "byHour", hoursOf(view), "hourText", "hourText");
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
         return out.toString();
     }
 
@@ -136,7 +142,8 @@ public final class McpCallCsv {
         return out;
     }
 
-    private static void appendGroup(StringBuilder out, String group, Object rows, String nameField, String fallbackField) {
+    private static void appendGroup(CSVPrinter printer, String group, Object rows, String nameField,
+                                    String fallbackField) throws IOException {
         if (!(rows instanceof List)) {
             return;
         }
@@ -149,13 +156,9 @@ public final class McpCallCsv {
             if (name == null) {
                 name = entry.get(fallbackField);
             }
-            out.append(group).append(',')
-                    .append(escape(name == null ? "" : String.valueOf(name))).append(',')
-                    .append(escape(String.valueOf(entry.get("count")))).append(',')
-                    .append(escape(String.valueOf(entry.get("failed")))).append(',')
-                    .append(escape(String.valueOf(entry.get("avgMs")))).append(',')
-                    .append(escape(String.valueOf(entry.get("maxMs"))))
-                    .append("\r\n");
+            printer.printRecord(group, safeCell(name == null ? "" : String.valueOf(name)),
+                    safeCell(String.valueOf(entry.get("count"))), safeCell(String.valueOf(entry.get("failed"))),
+                    safeCell(String.valueOf(entry.get("avgMs"))), safeCell(String.valueOf(entry.get("maxMs"))));
         }
     }
 
@@ -170,23 +173,18 @@ public final class McpCallCsv {
         return String.valueOf(raw);
     }
 
-    /**
-     * CSV 字段转义：含逗号 / 引号 / 换行时整体加引号，内部引号翻倍。
-     *
-     * <p>不加这一步，UA 里的逗号会把后面的列整体右移一格——导出的账就错位了，
-     * 而错位的账比没有账更危险。
-     */
-    private static String escape(String value) {
-        if (value == null) {
-            return "";
+    /** Excel 会执行带公式前缀的文本，即使该单元格已按 RFC 4180 加引号。 */
+    private static String safeCell(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char first = value.charAt(i);
+            if (first == '=' || first == '+' || first == '-' || first == '@'
+                    || first == '\t' || first == '\r' || first == '\n') {
+                return "'" + value;
+            }
+            if (!Character.isWhitespace(first)) {
+                break;
+            }
         }
-        boolean needsQuote = value.indexOf(',') >= 0
-                || value.indexOf('"') >= 0
-                || value.indexOf('\n') >= 0
-                || value.indexOf('\r') >= 0;
-        if (!needsQuote) {
-            return value;
-        }
-        return '"' + value.replace("\"", "\"\"") + '"';
+        return value;
     }
 }

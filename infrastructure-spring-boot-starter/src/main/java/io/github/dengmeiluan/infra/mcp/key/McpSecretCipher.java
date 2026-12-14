@@ -6,149 +6,192 @@ import org.springframework.util.StringUtils;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-/**
- * key 明文回显用的对称加密（AES-256-GCM）。
- *
- * <p>格式对齐 {@code .recon/mcp-alignment.md} §C.6：{@code v1:} + base64(iv‖ciphertext)，
- * 12 字节 IV、128 bit tag、AAD = {@code infra-mcp-key}。带 {@code v1:} 前缀不是洁癖：
- * 将来换算法/换 IV 长度时，旧密文能被**识别**出来并给出「该 key 无法回显，请轮换」而不是
- * 解出一串乱码再当成明文回显出去。
- *
- * <h3>主密钥优先级（本仓砍到两级）</h3>
- * <ol>
- *   <li>{@code infrastructure.mcp.key-encryption-key}（推荐：从密管/环境变量注入）；</li>
- *   <li>进程内 {@link SecureRandom} 随机（**必须 WARN**）。</li>
- * </ol>
- * 参考实现还有「宿主 token」「磁盘文件」两级回落；本仓刻意不要：把密钥落到工作目录里的
- * 文件是一种「看起来持久、实际权限靠人记」的方案，而这台机器上往往还有别的凭据文件——
- * 随机 + 显式告警比隐式写盘诚实。代价写在告警文案里：重启后旧密文不可解。
- *
- * <h3>绝不静默落明文</h3>
- * {@link #encrypt} 失败返回 {@code null}（service 会照常存哈希、只是 {@code secretSaved=false}，
- * 回显端点给 409）。绝不允许「加密失败就当明文存」——那等于把一次异常升级成永久泄漏。
- * {@link #decrypt} 同理返回 {@code null}，由控制器映射成 409 而不是 500：密文不可解是
- * **可预期**的运维状态（主密钥换了/没配），不是服务端 bug。
- */
+/** AES-256-GCM MCP key cipher with v2 PBKDF2 keyring and v1 compatibility. */
 public class McpSecretCipher {
-
     private static final Logger log = LoggerFactory.getLogger(McpSecretCipher.class);
-
-    /** 密文版本前缀：换算法时必须换值，旧密文才不会被误读。 */
-    static final String VERSION_PREFIX = "v1:";
-
-    /** AAD 把密文绑到用途上：同一把主密钥派生出的其它用途密文无法互换。 */
+    static final String VERSION_PREFIX = "v2:";
     static final String AAD = "infra-mcp-key";
-
+    private static final String LEGACY_PREFIX = "v1:";
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int SALT_BYTES = 16;
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
+    private static final int PBKDF2_ITERATIONS = 600_000;
+    private static final String DEFAULT_KEY_ID = "default";
 
-    private final SecretKey key;
+    private final Map<String, String> keyring;
+    private final String activeKeyId;
     private final boolean ephemeral;
+    private final boolean v2Enabled;
     private final SecureRandom random = new SecureRandom();
 
-    /**
-     * @param configuredMasterKey {@code infrastructure.mcp.key-encryption-key}；空 = 进程内随机
-     */
     public McpSecretCipher(String configuredMasterKey) {
+        this(configuredMasterKey, DEFAULT_KEY_ID, Map.of(), false);
+    }
+
+    public McpSecretCipher(String configuredMasterKey, String activeKeyId, Map<String, String> configuredKeyring) {
+        this(configuredMasterKey, activeKeyId, configuredKeyring, true);
+    }
+
+    private McpSecretCipher(String configuredMasterKey, String activeKeyId,
+                            Map<String, String> configuredKeyring, boolean v2Enabled) {
+        Map<String, String> keys = new LinkedHashMap<>();
+        if (configuredKeyring != null) {
+            configuredKeyring.forEach((id, master) -> {
+                if (id == null || !id.matches("[A-Za-z0-9._-]{1,64}") || !StringUtils.hasText(master)) {
+                    throw new IllegalArgumentException("[Infrastructure] MCP keyring 的密钥 ID 或主密钥为空/非法");
+                }
+                keys.put(id, master);
+            });
+        }
         if (StringUtils.hasText(configuredMasterKey)) {
-            this.key = deriveKey(configuredMasterKey);
-            this.ephemeral = false;
-        } else {
-            byte[] random = new byte[32];
-            this.random.nextBytes(random);
-            this.key = new SecretKeySpec(random, "AES");
-            this.ephemeral = true;
-            log.warn("[Infrastructure] 未配置 infrastructure.mcp.key-encryption-key，MCP key 回显改用"
-                    + "进程内随机主密钥：**进程重启后已签发的 key 密文将无法解开**（取回明文会返回"
-                    + " MCP_KEY_SECRET_UNREADABLE，需轮换重签）。生产请配置固定密钥（建议从环境变量/密管注入）。");
+            keys.putIfAbsent(DEFAULT_KEY_ID, configuredMasterKey);
         }
+        this.ephemeral = keys.isEmpty();
+        if (ephemeral) {
+            byte[] master = new byte[32];
+            random.nextBytes(master);
+            keys.put(DEFAULT_KEY_ID, Base64.getEncoder().encodeToString(master));
+            Arrays.fill(master, (byte) 0);
+            log.warn("[Infrastructure] 未配置 MCP key-encryption-key/keyring，使用进程内随机密钥，重启后旧密文无法解密");
+        }
+        this.activeKeyId = StringUtils.hasText(activeKeyId) ? activeKeyId : DEFAULT_KEY_ID;
+        if (!keys.containsKey(this.activeKeyId)) {
+            throw new IllegalArgumentException("[Infrastructure] MCP 当前密钥 ID 必须存在于 keyring");
+        }
+        this.keyring = Map.copyOf(keys);
+        this.v2Enabled = v2Enabled;
     }
 
-    /** 主密钥派生：SHA-256 把任意长度口令收敛成 32 字节 AES-256 密钥（不做口令拉伸，见类注释取舍）。 */
-    private static SecretKey deriveKey(String masterKey) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest(masterKey.getBytes("UTF-8"));
-            return new SecretKeySpec(bytes, "AES");
-        } catch (Exception ex) {
-            throw new IllegalStateException("[Infrastructure] MCP key 主密钥派生失败：请检查 "
-                    + "infrastructure.mcp.key-encryption-key 是否为合法字符串", ex);
-        }
-    }
-
-    /** 随机主密钥（重启即失效）——供诊断与测试断言用。 */
     public boolean isEphemeral() {
         return ephemeral;
     }
 
-    /** 加密：失败返回 null（调用方据此把 secretSaved 标 false），**绝不返回明文**。 */
     public String encrypt(String plaintext) {
         if (plaintext == null) {
             return null;
         }
         try {
+            if (!v2Enabled) {
+                return encryptV1(plaintext, keyring.get(DEFAULT_KEY_ID));
+            }
+            byte[] salt = new byte[SALT_BYTES];
             byte[] iv = new byte[IV_BYTES];
+            random.nextBytes(salt);
             random.nextBytes(iv);
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-            cipher.updateAAD(AAD.getBytes("UTF-8"));
-            byte[] ciphertext = cipher.doFinal(plaintext.getBytes("UTF-8"));
-
-            byte[] payload = new byte[iv.length + ciphertext.length];
-            System.arraycopy(iv, 0, payload, 0, iv.length);
-            System.arraycopy(ciphertext, 0, payload, iv.length, ciphertext.length);
-            return VERSION_PREFIX + Base64.getEncoder().encodeToString(payload);
-        } catch (Exception ex) {
-            log.warn("[Infrastructure] MCP key 明文加密失败，本 key 将无法回显（不会落明文）：{}",
-                    ex.getMessage());
+            cipher.init(Cipher.ENCRYPT_MODE, deriveKey(keyring.get(activeKeyId), salt),
+                    new GCMParameterSpec(TAG_BITS, iv));
+            cipher.updateAAD(v2Aad(activeKeyId));
+            byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] payload = new byte[SALT_BYTES + IV_BYTES + ciphertext.length];
+            System.arraycopy(salt, 0, payload, 0, SALT_BYTES);
+            System.arraycopy(iv, 0, payload, SALT_BYTES, IV_BYTES);
+            System.arraycopy(ciphertext, 0, payload, SALT_BYTES + IV_BYTES, ciphertext.length);
+            return VERSION_PREFIX + activeKeyId + ":" + Base64.getEncoder().encodeToString(payload);
+        } catch (GeneralSecurityException ex) {
+            log.warn("[Infrastructure] MCP key 加密失败，本 key 将无法回显，异常类型 {}", ex.getClass().getSimpleName());
             return null;
         }
     }
 
-    /** 解密：不可解返回 null（调用方映射 409），不抛异常、不返回乱码。 */
+    private String encryptV1(String plaintext, String master) throws GeneralSecurityException {
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(master.getBytes(StandardCharsets.UTF_8));
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(digest, "AES"),
+                new GCMParameterSpec(TAG_BITS, iv));
+        cipher.updateAAD(AAD.getBytes(StandardCharsets.UTF_8));
+        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        byte[] payload = new byte[IV_BYTES + ciphertext.length];
+        System.arraycopy(iv, 0, payload, 0, IV_BYTES);
+        System.arraycopy(ciphertext, 0, payload, IV_BYTES, ciphertext.length);
+        return LEGACY_PREFIX + Base64.getEncoder().encodeToString(payload);
+    }
+
     public String decrypt(String stored) {
-        if (stored == null || stored.isEmpty()) {
-            return null;
-        }
-        if (!stored.startsWith(VERSION_PREFIX)) {
-            // 未知版本：宁可报不可解，也不猜格式（猜错就是回显乱码）
-            log.warn("[Infrastructure] MCP key 密文版本未知（期望 {} 前缀），按不可解处理：{}",
-                    VERSION_PREFIX, preview(stored));
+        if (!StringUtils.hasText(stored)) {
             return null;
         }
         try {
-            byte[] payload = Base64.getDecoder().decode(stored.substring(VERSION_PREFIX.length()));
-            if (payload.length <= IV_BYTES) {
+            if (stored.startsWith(LEGACY_PREFIX)) {
+                byte[] payload = Base64.getDecoder().decode(stored.substring(LEGACY_PREFIX.length()));
+                for (String master : keyring.values()) {
+                    SecretKey key = new SecretKeySpec(MessageDigest.getInstance("SHA-256")
+                            .digest(master.getBytes(StandardCharsets.UTF_8)), "AES");
+                    try {
+                        return decryptPayload(payload, 0, key, AAD.getBytes(StandardCharsets.UTF_8));
+                    } catch (GeneralSecurityException ignored) {
+                        // v1 未携带 keyId，保留的旧密钥逐一验证 GCM tag。
+                    }
+                }
                 return null;
             }
-            byte[] iv = new byte[IV_BYTES];
-            System.arraycopy(payload, 0, iv, 0, IV_BYTES);
-            byte[] ciphertext = new byte[payload.length - IV_BYTES];
-            System.arraycopy(payload, IV_BYTES, ciphertext, 0, ciphertext.length);
-
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-            cipher.updateAAD(AAD.getBytes("UTF-8"));
-            return new String(cipher.doFinal(ciphertext), "UTF-8");
-        } catch (UnsupportedEncodingException ex) {
-            return null;
-        } catch (Exception ex) {
-            // GCM tag 不匹配 / base64 损坏 / 主密钥不同：统一归「不可解」
-            log.warn("[Infrastructure] MCP key 密文解密失败（按不可解处理，请核对 "
-                    + "infrastructure.mcp.key-encryption-key 是否与签发时一致）：{}", ex.getMessage());
+            if (!stored.startsWith(VERSION_PREFIX)) {
+                return null;
+            }
+            int separator = stored.indexOf(':', VERSION_PREFIX.length());
+            if (separator < 0) {
+                return null;
+            }
+            String keyId = stored.substring(VERSION_PREFIX.length(), separator);
+            String master = keyring.get(keyId);
+            if (master == null) {
+                return null;
+            }
+            byte[] payload = Base64.getDecoder().decode(stored.substring(separator + 1));
+            if (payload.length < SALT_BYTES + IV_BYTES + TAG_BITS / 8) {
+                return null;
+            }
+            SecretKey key = deriveKey(master, Arrays.copyOf(payload, SALT_BYTES));
+            return decryptPayload(payload, SALT_BYTES, key, v2Aad(keyId));
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
             return null;
         }
     }
 
-    private static String preview(String stored) {
-        return stored.length() <= 8 ? "***" : stored.substring(0, 8) + "...";
+    private static SecretKey deriveKey(String master, byte[] salt) throws GeneralSecurityException {
+        PBEKeySpec spec = new PBEKeySpec(master.toCharArray(), salt, PBKDF2_ITERATIONS, 256);
+        byte[] derived = null;
+        try {
+            derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            return new SecretKeySpec(Arrays.copyOf(derived, derived.length), "AES");
+        } finally {
+            spec.clearPassword();
+            if (derived != null) {
+                Arrays.fill(derived, (byte) 0);
+            }
+        }
+    }
+
+    private static byte[] v2Aad(String keyId) {
+        return (AAD + ":v2:" + keyId).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String decryptPayload(byte[] payload, int offset, SecretKey key, byte[] aad)
+            throws GeneralSecurityException {
+        if (payload.length < offset + IV_BYTES + TAG_BITS / 8) {
+            throw new GeneralSecurityException("invalid payload");
+        }
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        cipher.init(Cipher.DECRYPT_MODE, key,
+                new GCMParameterSpec(TAG_BITS, payload, offset, IV_BYTES));
+        cipher.updateAAD(aad);
+        return new String(cipher.doFinal(payload, offset + IV_BYTES, payload.length - offset - IV_BYTES),
+                StandardCharsets.UTF_8);
     }
 }

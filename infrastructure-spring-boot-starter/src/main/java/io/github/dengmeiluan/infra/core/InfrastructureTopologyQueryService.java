@@ -67,7 +67,7 @@ public class InfrastructureTopologyQueryService {
         }
 
         List<String> configCoordKeys = new ArrayList<String>();
-        List<Map<String, Object>> configs = new ArrayList<Map<String, Object>>();
+        List<DependencyEdge> configEdges = new ArrayList<DependencyEdge>();
         for (DependencyEdge edge : appEdges) {
             String coordKey = edge.getTargetKey();
             String[] parts = coordKey.split("\\|", 3);
@@ -78,6 +78,25 @@ public class InfrastructureTopologyQueryService {
                 continue;
             }
             configCoordKeys.add(coordKey);
+            configEdges.add(edge);
+        }
+
+        Map<String, InfrastructureConfigSnapshotStore.SnapshotMetadata> metadataByCoordinate =
+                new HashMap<String, InfrastructureConfigSnapshotStore.SnapshotMetadata>();
+        if (snapshotStore != null && !configCoordKeys.isEmpty()) {
+            for (InfrastructureConfigSnapshotStore.SnapshotMetadata metadata
+                    : snapshotStore.findMetadataByCoordinates(configCoordKeys)) {
+                metadataByCoordinate.put(metadata.coordinateKey(), metadata);
+            }
+        }
+        List<Map<String, Object>> configs = new ArrayList<Map<String, Object>>();
+        for (int edgeIndex = 0; edgeIndex < configEdges.size(); edgeIndex++) {
+            DependencyEdge edge = configEdges.get(edgeIndex);
+            String coordKey = edge.getTargetKey();
+            String[] parts = coordKey.split("\\|", 3);
+            String nsId = parts.length > 0 ? parts[0] : "";
+            String group = parts.length > 1 ? parts[1] : "";
+            String dataId = parts.length > 2 ? parts[2] : edge.getTargetLabel();
             Map<String, Object> cfg = new LinkedHashMap<String, Object>();
             cfg.put("namespaceId", nsId);
             cfg.put("group", group);
@@ -85,14 +104,11 @@ public class InfrastructureTopologyQueryService {
             if (edge.getEnvironment() != null) {
                 cfg.put("environment", edge.getEnvironment());
             }
-            if (snapshotStore != null) {
-                InfrastructureConfigSnapshotStore.SnapshotRow snap =
-                        snapshotStore.findByCoordinate(nsId, group, dataId);
-                if (snap != null) {
-                    cfg.put("md5", snap.getNacosMd5());
-                    cfg.put("hasSecrets", Boolean.valueOf(snap.isHasSecrets()));
-                    cfg.put("lineCount", Integer.valueOf(snap.getLineCount()));
-                }
+            InfrastructureConfigSnapshotStore.SnapshotMetadata metadata = metadataByCoordinate.get(coordKey);
+            if (metadata != null) {
+                cfg.put("md5", metadata.getNacosMd5());
+                cfg.put("hasSecrets", Boolean.valueOf(metadata.isHasSecrets()));
+                cfg.put("lineCount", Integer.valueOf(metadata.getLineCount()));
             }
             configs.add(cfg);
         }
@@ -184,13 +200,11 @@ public class InfrastructureTopologyQueryService {
         }
 
         Set<String> affectedApps = new LinkedHashSet<String>();
-        for (String cfgKey : configKeys) {
-            List<DependencyEdge> appEdges = edgeStore.findByTarget(
-                    InfrastructureDependencyEdgeStore.TYPE_CONFIG, cfgKey, environments);
-            for (DependencyEdge appEdge : appEdges) {
-                if (InfrastructureDependencyEdgeStore.TYPE_APP.equals(appEdge.getSourceType())) {
-                    affectedApps.add(appEdge.getSourceKey());
-                }
+        List<DependencyEdge> appEdges = edgeStore.findByTargets(
+                InfrastructureDependencyEdgeStore.TYPE_CONFIG, configKeys, environments);
+        for (DependencyEdge appEdge : appEdges) {
+            if (InfrastructureDependencyEdgeStore.TYPE_APP.equals(appEdge.getSourceType())) {
+                affectedApps.add(appEdge.getSourceKey());
             }
         }
 

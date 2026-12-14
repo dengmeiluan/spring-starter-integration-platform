@@ -17,6 +17,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import net.javacrumbs.shedlock.core.LockConfiguration;
+import net.javacrumbs.shedlock.core.LockProvider;
+import net.javacrumbs.shedlock.core.SimpleLock;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import jakarta.annotation.PreDestroy;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +34,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -48,7 +58,7 @@ import java.util.regex.Pattern;
  *   <li><b>双向闭环无递归</b>：UI/WS 的 {@link InfraAuditEvent} 经桥接进入本服务；同时 MCP 侧的高危/严重/
  *       写动作/安全拦截事件经 ThreadLocal 递归守卫镜像回宿主 {@link InfrastructureAuditLogger}
  *       （{@code module="基础设施-MCP"}），确保宿主 {@code sys_audit_log} 同步可见；</li>
- *   <li><b>无后台线程懒清理</b>：保留期下限 7 天，每小时最多顺带 prune 一次，不在 starter 内起 {@code @Scheduled}。</li>
+ *   <li><b>维护与业务解耦</b>：保留期下限 7 天，持久化审计由有界微批通道处理，清理在后台维护路径执行。</li>
  * </ol>
  */
 public class InfraSecurityAuditService {
@@ -95,8 +105,14 @@ public class InfraSecurityAuditService {
     private final LongSupplier clock;
     private final boolean durable;
     private final AtomicLong lastPruneAt = new AtomicLong(0L);
-    private final ConcurrentHashMap<String, Long> serverErrorDedupLastSeen =
-            new ConcurrentHashMap<String, Long>();
+    private final Cache<String, Long> serverErrorDedupLastSeen = Caffeine.newBuilder()
+            .maximumSize(MAX_SERVER_ERROR_DEDUP_KEYS)
+            .expireAfterWrite(java.time.Duration.ofMinutes(1))
+            .build();
+    private final BlockingQueue<InfraSecurityAuditRecord> pendingWrites = new ArrayBlockingQueue<>(2048);
+    private volatile ScheduledExecutorService backgroundExecutor;
+    private volatile LockProvider maintenanceLockProvider;
+    private volatile boolean backgroundProcessing;
     private volatile boolean mcpRecorderAttached;
     /** 可选 MCP 密钥归属人解析器（keyId / keyPrefix / keyName → 签发人用户名）。 */
     private volatile Function<String, String> keyOwnerResolver;
@@ -164,6 +180,88 @@ public class InfraSecurityAuditService {
         this.clock = clock == null ? System::currentTimeMillis : clock;
         this.durable = this.store instanceof JdbcInfraSecurityAuditStore;
         this.keyOwnerResolver = keyOwnerResolver;
+    }
+
+    /** Starts the bounded micro-batch writer used by the auto-configured JDBC store. */
+    public synchronized void startBackgroundProcessing(LockProvider lockProvider) {
+        if (backgroundProcessing) {
+            return;
+        }
+        this.maintenanceLockProvider = lockProvider;
+        this.backgroundProcessing = true;
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "infra-security-audit-writer");
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.backgroundExecutor = executor;
+        executor.scheduleWithFixedDelay(this::flushPendingWrites, 100L, 100L, TimeUnit.MILLISECONDS);
+        executor.scheduleWithFixedDelay(this::runMaintenance, 1L, 1L, TimeUnit.HOURS);
+    }
+
+    public boolean isBackgroundProcessingEnabled() {
+        return backgroundProcessing;
+    }
+
+    @PreDestroy
+    public synchronized void close() {
+        if (!backgroundProcessing) {
+            return;
+        }
+        backgroundProcessing = false;
+        ScheduledExecutorService executor = backgroundExecutor;
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+        flushPendingWrites();
+        backgroundExecutor = null;
+    }
+
+    /** Performs retention maintenance under the optional cross-instance ShedLock. */
+    public void runMaintenance() {
+        SimpleLock lock = null;
+        try {
+            if (maintenanceLockProvider != null) {
+                java.util.Optional<SimpleLock> acquired = maintenanceLockProvider.lock(new LockConfiguration(
+                        java.time.Instant.now(), "infra-security-audit-prune",
+                        java.time.Duration.ofMinutes(30), java.time.Duration.ZERO));
+                if (!acquired.isPresent()) {
+                    return;
+                }
+                lock = acquired.get();
+            }
+            maybePrune();
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 统一安全审计维护失败：{}", ex.getMessage());
+        } finally {
+            if (lock != null) {
+                try {
+                    lock.unlock();
+                } catch (RuntimeException ex) {
+                    log.debug("[Infrastructure] 统一安全审计维护锁释放失败：{}", ex.getMessage());
+                }
+            }
+        }
+    }
+
+    private void flushPendingWrites() {
+        List<InfraSecurityAuditRecord> batch = new ArrayList<>(128);
+        pendingWrites.drainTo(batch, 128);
+        if (batch.isEmpty()) {
+            return;
+        }
+        try {
+            store.appendBatch(batch, true);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 统一安全审计微批写入失败：{}", ex.getMessage());
+            for (InfraSecurityAuditRecord record : batch) {
+                try {
+                    store.append(record);
+                } catch (RuntimeException ignored) {
+                    // Audit persistence remains a non-blocking side channel.
+                }
+            }
+        }
     }
 
     /** 当前线程是否正在执行「MCP 关键事件镜像到宿主审计 SPI」——桥接器据此避免循环回流。 */
@@ -542,15 +640,8 @@ public class InfraSecurityAuditService {
     }
 
     private boolean acquireServerErrorDedupSlot(String key, long now) {
-        if (serverErrorDedupLastSeen.size() >= MAX_SERVER_ERROR_DEDUP_KEYS) {
-            long expiry = now - SERVER_ERROR_DEDUP_WINDOW_MILLIS;
-            serverErrorDedupLastSeen.entrySet().removeIf(entry -> entry.getValue().longValue() < expiry);
-            if (serverErrorDedupLastSeen.size() >= MAX_SERVER_ERROR_DEDUP_KEYS) {
-                serverErrorDedupLastSeen.clear();
-            }
-        }
         final boolean[] acquired = new boolean[] { false };
-        serverErrorDedupLastSeen.compute(key, (k, previous) -> {
+        serverErrorDedupLastSeen.asMap().compute(key, (k, previous) -> {
             if (previous == null || now - previous.longValue() >= SERVER_ERROR_DEDUP_WINDOW_MILLIS) {
                 acquired[0] = true;
                 return Long.valueOf(now);
@@ -840,12 +931,18 @@ public class InfraSecurityAuditService {
                 log.warn("[Infrastructure] 安全审计 HMAC 封签计算失败（保留无签记录）：{}", ex.getMessage());
             }
         }
+        boolean immediate = !backgroundProcessing
+                || InfraSecurityAuditRecord.OUTCOME_DENIED.equals(record.getOutcome())
+                || InfraSecurityAuditRecord.RISK_HIGH.equals(record.getRiskLevel())
+                || InfraSecurityAuditRecord.RISK_CRITICAL.equals(record.getRiskLevel());
+        if (!immediate && pendingWrites.offer(record.copy())) {
+            return;
+        }
         try {
             store.append(record);
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] 统一安全审计写入失败（不影响主控流）：{}", ex.getMessage());
         }
-        maybePrune();
     }
 
     private boolean shouldMirrorMcpToHost(InfraSecurityAuditRecord record, String action) {

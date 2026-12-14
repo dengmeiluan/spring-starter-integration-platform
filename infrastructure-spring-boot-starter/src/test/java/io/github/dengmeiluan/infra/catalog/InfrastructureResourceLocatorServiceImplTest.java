@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.catalog;
 
+import com.github.benmanes.caffeine.cache.Cache;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -93,7 +94,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1105,10 +1105,11 @@ class InfrastructureResourceLocatorServiceImplTest {
         java.lang.reflect.Field field =
                 InfrastructureResourceLocatorServiceImpl.class.getDeclaredField(cacheField);
         field.setAccessible(true);
-        ConcurrentHashMap<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>> cache =
-                (ConcurrentHashMap<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>>)
+        Cache<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>> cache =
+                (Cache<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>>)
                         field.get(service);
-        for (InfrastructureResourceLocatorServiceImpl.AggregateEntry<?> entry : cache.values()) {
+        for (InfrastructureResourceLocatorServiceImpl.AggregateEntry<?> entry
+                : cache.asMap().values()) {
             entry.cachedAt = 0L;
         }
     }

@@ -18,8 +18,8 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -48,7 +48,11 @@ public class InfrastructureConnectionConfiguration {
 
     @Bean(destroyMethod = "shutdown")
     public ExecutorService infrastructureJobExecutor() {
-        return Executors.newFixedThreadPool(2);
+        return new ThreadPoolExecutor(
+                2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(32),
+                namedFactory("infra-job-"),
+                new ThreadPoolExecutor.CallerRunsPolicy());
     }
 
     @Bean(name = "infrastructureVerificationExecutor", destroyMethod = "shutdown")
@@ -61,7 +65,13 @@ public class InfrastructureConnectionConfiguration {
         }
         return new ThreadPoolExecutor(
                 concurrency, concurrency, 0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>());
+                new ArrayBlockingQueue<>(concurrency * 4),
+                namedFactory("infra-verification-"),
+                new ThreadPoolExecutor.CallerRunsPolicy());
+    }
+
+    private static ThreadFactory namedFactory(String prefix) {
+        return Thread.ofVirtual().name(prefix, 0).factory();
     }
 
     @Bean("infrastructureDatabaseConnectionParser")

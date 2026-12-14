@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.core;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.dengmeiluan.infra.audit.InfraSecurityAuditRecord;
 import io.github.dengmeiluan.infra.audit.InfraSecurityAuditService;
 import io.github.dengmeiluan.infra.catalog.SearchQueryRouter;
@@ -35,12 +37,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,6 +59,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -272,7 +281,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                     SnapshotLoad load = loadSnapshot(snapshotQuery, key, cacheSeconds);
                     if (canServeFromMemory(effectiveQuery)
                             && (load.degraded
-                                || System.currentTimeMillis() < storeOutageUntilMillis.get())) {
+                                || storeCircuitOpen())) {
                         return memoryPage(load.view, effectiveQuery);
                     }
                     try {
@@ -400,9 +409,35 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * 不再让每个请求都去撞一次 discovery/投影读（停摆时单次 ≥2s，连续撞=每页都超 2s，
      * 还会把更多扫描压到已经停摆的库上）。窗口过后恢复真实读取，成功即自然退出。
      */
-    private static final long STORE_OUTAGE_COOLDOWN_MILLIS = 10_000L;
+    private static final Duration STORE_OUTAGE_COOLDOWN = Duration.ofSeconds(10);
+    private static final ExecutorService DISCOVERY_EXECUTOR =
+            Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("infra-connection-discovery-", 0).factory());
+    private static final ExecutorService SNAPSHOT_LOADER =
+            Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("infra-snapshot-load-", 0).factory());
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            DISCOVERY_EXECUTOR.shutdown();
+            SNAPSHOT_LOADER.shutdown();
+        }, "infra-connection-executors-shutdown"));
+    }
 
+    private final CircuitBreaker storeCircuitBreaker = CircuitBreaker.of(
+            "infrastructure-connection-store",
+            CircuitBreakerConfig.custom()
+                    .failureRateThreshold(50)
+                    .minimumNumberOfCalls(1)
+                    .slidingWindowSize(10)
+                    .waitDurationInOpenState(STORE_OUTAGE_COOLDOWN)
+                    .build());
     private final AtomicLong storeOutageUntilMillis = new AtomicLong(0L);
+    private final Bulkhead discoveryBulkhead = Bulkhead.of(
+            "infrastructure-connection-discovery",
+            BulkheadConfig.custom()
+                    .maxConcurrentCalls(8)
+                    .maxWaitDuration(Duration.ofSeconds(30))
+                    .build());
 
     /** 快照装载结果：degraded=true 表示本次视图来自「最后成功发布」的兜底副本。 */
     private static final class SnapshotLoad {
@@ -423,13 +458,6 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      */
     private static final long SNAPSHOT_LOAD_WAIT_MILLIS = 1_200L;
 
-    private static final java.util.concurrent.ExecutorService SNAPSHOT_LOADER =
-            java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
-                Thread thread = new Thread(runnable, "infra-snapshot-load");
-                thread.setDaemon(true);
-                return thread;
-            });
-
     private SnapshotLoad loadSnapshot(
             InfrastructureConnectionQuery snapshotQuery, DiscoveryKey key, long cacheSeconds) {
         java.util.Optional<CachedSnapshot> fresh = cache.get(key, clock.instant());
@@ -437,7 +465,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             return new SnapshotLoad(cachedView(fresh.get().getList()), false);
         }
         InfrastructureConnectionListVO stale = staleViewOrNull(key);
-        if (stale != null && System.currentTimeMillis() < storeOutageUntilMillis.get()) {
+        if (stale != null && storeCircuitOpen()) {
             return new SnapshotLoad(stale, true);
         }
         if (stale != null) {
@@ -463,11 +491,12 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         java.util.concurrent.Future<InfrastructureConnectionListVO> future = SNAPSHOT_LOADER.submit(
                 () -> snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds));
         try {
-            return new SnapshotLoad(
-                    future.get(SNAPSHOT_LOAD_WAIT_MILLIS, TimeUnit.MILLISECONDS), false);
+            InfrastructureConnectionListVO loaded =
+                    future.get(SNAPSHOT_LOAD_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+            markStoreSuccess();
+            return new SnapshotLoad(loaded, false);
         } catch (java.util.concurrent.TimeoutException slowStore) {
-            storeOutageUntilMillis.set(
-                    System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+            markStoreFailure(slowStore);
             log.warn("CONN_SNAPSHOT_LOAD_TIMEOUT_FALLBACK version={} waitMillis={}",
                     stale.getSnapshotVersion(), SNAPSHOT_LOAD_WAIT_MILLIS);
             return null;
@@ -477,8 +506,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         } catch (java.util.concurrent.ExecutionException failed) {
             Throwable cause = failed.getCause() == null ? failed : failed.getCause();
             if (isStoreFailure(cause)) {
-                storeOutageUntilMillis.set(
-                        System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+                markStoreFailure(cause);
                 log.warn("CONN_SNAPSHOT_STALE_FALLBACK version={}",
                         stale.getSnapshotVersion());
                 return null;
@@ -531,8 +559,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         if (fullSnapshot == null || !isStoreFailure(failure) || !canServeFromMemory(query)) {
             return null;
         }
-        storeOutageUntilMillis.set(
-                System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+        markStoreFailure(failure);
         return memoryPage(fullSnapshot, query);
     }
 
@@ -639,6 +666,26 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             depth++;
         }
         return false;
+    }
+
+    private boolean storeCircuitOpen() {
+        return storeCircuitBreaker.getState() == CircuitBreaker.State.OPEN
+                || System.currentTimeMillis() < storeOutageUntilMillis.get();
+    }
+
+    private void markStoreFailure(Throwable failure) {
+        storeOutageUntilMillis.set(System.currentTimeMillis()
+                + STORE_OUTAGE_COOLDOWN.toMillis());
+        storeCircuitBreaker.onError(0L, TimeUnit.MILLISECONDS,
+                failure == null ? new IllegalStateException("store failure") : failure);
+    }
+
+    private void markStoreSuccess() {
+        if (storeCircuitBreaker.getState() == CircuitBreaker.State.OPEN) {
+            return;
+        }
+        storeOutageUntilMillis.set(0L);
+        storeCircuitBreaker.onSuccess(0L, TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -783,7 +830,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         }
         String id = connectionId.trim();
         RuntimeException projectionFailure = null;
-        if (System.currentTimeMillis() >= storeOutageUntilMillis.get()) {
+        if (!storeCircuitOpen()) {
             try {
                 InfrastructureConnectionSearchDoc doc = requireConnDocMapper().selectByConnectionId(
                         InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN, id);
@@ -795,8 +842,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             } catch (RuntimeException ex) {
                 projectionFailure = ex;
                 if (isStoreFailure(ex)) {
-                    storeOutageUntilMillis.set(
-                            System.currentTimeMillis() + STORE_OUTAGE_COOLDOWN_MILLIS);
+                    markStoreFailure(ex);
                 }
             }
         }
@@ -813,7 +859,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         if (projectionFailure != null) {
             throw projectionFailure;
         }
-        if (System.currentTimeMillis() < storeOutageUntilMillis.get()) {
+        if (storeCircuitOpen()) {
             // 熔断窗口内点查被跳过、L1 也没有：这是「库打嗝 + 快照里没有」，不是干净的不存在。
             // 返回 null 会让 MCP 报 INVALID_PARAMS「不存在」——把故障伪装成参数错误。
             throw new BizException("连接快照暂不可读（数据存储故障，稍后重试）");
@@ -938,15 +984,11 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * scopeSummary 一级缓存：key=快照版本+where（orderBy 不影响计数）。翻页/重复交互
      * 曾每次全量复算 289 行 VO——列表 API 实测 1.3-2.4s/次(2.0.37 卡顿根因)。
      */
-    private final java.util.Map<String, InfrastructureConnectionScopeSummaryVO> scopeSummaryCache =
-            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String,
-                    InfrastructureConnectionScopeSummaryVO>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(
-                        java.util.Map.Entry<String, InfrastructureConnectionScopeSummaryVO> eldest) {
-                    return size() > 64;
-                }
-            });
+    private final Cache<String, InfrastructureConnectionScopeSummaryVO> scopeSummaryCache =
+            Caffeine.newBuilder()
+                    .maximumSize(64)
+                    .expireAfterWrite(Duration.ofMinutes(5))
+                    .build();
 
     private InfrastructureConnectionScopeSummaryVO scopeSummaryOf(
             InfrastructureConnectionSearchDocMapper docMapper, String snapshotVersion,
@@ -955,15 +997,9 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             return null;
         }
         String cacheKey = snapshotVersion + ' ' + where;
-        InfrastructureConnectionScopeSummaryVO cached = scopeSummaryCache.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        InfrastructureConnectionScopeSummaryVO summary = docMapper.selectScopeSummary(
+        return scopeSummaryCache.get(cacheKey, ignored -> docMapper.selectScopeSummary(
                 InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                snapshotVersion, where);
-        scopeSummaryCache.put(cacheKey, summary);
-        return summary;
+                snapshotVersion, where));
     }
 
     /**
@@ -1100,17 +1136,15 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
 
     /** 2.0.39 丝滑优化：facets 只依赖快照版本（全量口径、与筛选无关）——快照级缓存，
      * 每请求省 5 组 GROUP BY（此前每次翻页/筛选都重算）。 */
-    private final java.util.Map<String, ConnectionFacets> facetsCache =
-            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, ConnectionFacets>() {
-                @Override
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, ConnectionFacets> eldest) {
-                    return size() > 16;
-                }
-            });
+    private final Cache<String, ConnectionFacets> facetsCache =
+            Caffeine.newBuilder()
+                    .maximumSize(16)
+                    .expireAfterWrite(Duration.ofMinutes(5))
+                    .build();
 
     private ConnectionFacets cachedFacetsOf(
             InfrastructureConnectionSearchDocMapper docMapper, String snapshotVersion) {
-        return facetsCache.computeIfAbsent(snapshotVersion, version -> facetsOf(docMapper, version));
+        return facetsCache.get(snapshotVersion, version -> facetsOf(docMapper, version));
     }
 
     /** 五维 facets 聚合（origin+snapshotVersion 锁定与检索同一快照代际）。 */
@@ -1497,7 +1531,9 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
 
     private java.util.Optional<CachedSnapshot> safeLoadPublished(Instant l1ExpiresAt) {
         try {
-            return snapshotStore.loadPublished(l1ExpiresAt);
+            java.util.Optional<CachedSnapshot> loaded = snapshotStore.loadPublished(l1ExpiresAt);
+            markStoreSuccess();
+            return loaded;
         } catch (RuntimeException exception) {
             // SNAP-05: a durable-store outage must not block discovery; log a
             // safe error code only, never the failure payload.
@@ -1525,6 +1561,104 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         } catch (RuntimeException exception) {
             log.error("INFRA_PUBLISHED_LOCATOR_LOOKUP_FAILED");
             return java.util.Optional.empty();
+        }
+    }
+
+    private SourceWork resolveSource(SourceLocator source,
+                                     String snapshotVersion,
+                                     Instant refreshTime) {
+        long started = System.nanoTime();
+        InfrastructureSourceMetadata metadata = sourceMetadataEnricher.enrich(source);
+        try {
+            if ("UNKNOWN".equals(source.getProductType())) {
+                return SourceWork.success(source, metadata,
+                        metadataOnly(source, metadata, "UNKNOWN", UNSUPPORTED_WARNING,
+                                snapshotVersion, refreshTime), elapsedMillis(started));
+            }
+            if (!RESOLVABLE_PRODUCTS.contains(source.getProductType())) {
+                return SourceWork.success(source, metadata,
+                        metadataOnly(source, metadata, "METADATA_ONLY", METADATA_ONLY_WARNING,
+                                snapshotVersion, refreshTime), elapsedMillis(started));
+            }
+            InfrastructureConnectionVO candidate = resolver.withResolvedConnection(source, resolved -> {
+                PermissionProofFact proof = degradeLegacyReadWriteProof(
+                        storedProof(source.getConnectionId(),
+                                credentialDomain(metadata.getEnvironment()),
+                                resolved.getPrincipalSummary(), refreshTime), resolved);
+                InfrastructureSecretCapabilities secretCapabilities = secretAccessPolicy.capabilitiesFor(
+                        resolved, proof, metadata.getEnvironment(), refreshTime);
+                InfrastructureConnectionCapabilities capabilities = capabilityClassifier.classify(
+                        resolved, metadata, secretCapabilities, proof, refreshTime);
+                InfrastructureConnectionVO masked = resolved.toMaskedView(secretCapabilities, metadata,
+                        capabilities, snapshotVersion, refreshTime);
+                return restoreVerification(resolved, masked, refreshTime);
+            });
+            return SourceWork.success(source, metadata, candidate, elapsedMillis(started));
+        } catch (BizException exception) {
+            return SourceWork.failure(source, metadata, exception, elapsedMillis(started));
+        }
+    }
+
+    private SourceWork resolveWithBulkhead(SourceLocator source,
+                                            String snapshotVersion,
+                                            Instant refreshTime) {
+        discoveryBulkhead.acquirePermission();
+        try {
+            return resolveSource(source, snapshotVersion, refreshTime);
+        } finally {
+            discoveryBulkhead.releasePermission();
+        }
+    }
+
+    private InfrastructureConnectionVO staleCarryForward(
+            InfrastructureConnectionVO previous,
+            InfrastructureConnectionParseException parseFailure,
+            BizException exception,
+            String snapshotVersion) {
+        return previous.toBuilder()
+                .snapshotVersion(snapshotVersion)
+                .stale(true)
+                .permissionProofStatus(previous.getPermissionProofStatus() == null
+                        ? "UNPROVEN" : previous.getPermissionProofStatus())
+                .platformActionProfile(InfrastructureConnectionCapabilities
+                        .PLATFORM_ACTION_PROFILE_OBSERVE_ONLY)
+                .credentialHandoffProfile(previous.getCredentialHandoffProfile() == null
+                        ? "NONE" : previous.getCredentialHandoffProfile())
+                .warning(parseFailure == null ? previous.getWarning() : safeParseWarning(exception))
+                .parserType(parseFailure == null ? previous.getParserType()
+                        : parseFailure.getParserType())
+                .observedFieldNames(parseFailure == null ? previous.getObservedFieldNames()
+                        : parseFailure.getObservedFieldNames())
+                .reasonCode(parseFailure == null ? "SOURCE_REFRESH_FAILED"
+                        : parseFailure.getReasonCode())
+                .build();
+    }
+
+    private static long elapsedMillis(long startedNanos) {
+        return Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
+    }
+
+    private record SourceWork(SourceLocator source,
+                              InfrastructureSourceMetadata metadata,
+                              InfrastructureConnectionVO candidate,
+                              BizException failure,
+                              long durationMillis) {
+        private static SourceWork success(SourceLocator source,
+                                          InfrastructureSourceMetadata metadata,
+                                          InfrastructureConnectionVO candidate,
+                                          long durationMillis) {
+            return new SourceWork(source, metadata, candidate, null, durationMillis);
+        }
+
+        private static SourceWork failure(SourceLocator source,
+                                          InfrastructureSourceMetadata metadata,
+                                          BizException failure,
+                                          long durationMillis) {
+            return new SourceWork(source, metadata, null, failure, durationMillis);
+        }
+
+        private boolean failed() {
+            return failure != null;
         }
     }
 
@@ -1556,124 +1690,82 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         List<SourceLocator> matchingSources = discoveredSources.stream()
                 .filter(source -> matches(query, source))
                 .collect(java.util.stream.Collectors.toList());
-        int processedSources = 0;
+        matchingSources = matchingSources.stream()
+                .sorted(java.util.Comparator.comparing(SourceLocator::getConnectionId))
+                .toList();
         for (SourceLocator source : matchingSources) {
-            long sourceStartedNanos = System.nanoTime();
-            InfrastructureSourceMetadata metadata = sourceMetadataEnricher.enrich(source);
-            emitSourceProgress(progressObserver, source, metadata, "RUNNING",
-                    processedSources, matchingSources.size(), null);
             if (candidateLocators.putIfAbsent(source.getConnectionId(), source) != null) {
                 throw new BizException(DISCOVERY_FAILURE);
             }
-            sourceMetadata.put(source.getConnectionId(), metadata);
-            if ("UNKNOWN".equals(source.getProductType())) {
-                candidates.add(metadataOnly(source, metadata, "UNKNOWN", UNSUPPORTED_WARNING,
-                        snapshotVersion, refreshTime));
-                processedSources++;
-                emitSourceProgress(progressObserver, source, metadata, "COMPLETED",
-                        processedSources, matchingSources.size(), null);
-                recordSourceDuration(sourceDurationsMillis, source, sourceStartedNanos);
-                continue;
-            }
-            if (!RESOLVABLE_PRODUCTS.contains(source.getProductType())) {
-                candidates.add(metadataOnly(source, metadata, "METADATA_ONLY",
-                        METADATA_ONLY_WARNING, snapshotVersion, refreshTime));
-                processedSources++;
-                emitSourceProgress(progressObserver, source, metadata, "COMPLETED",
-                        processedSources, matchingSources.size(), null);
-                recordSourceDuration(sourceDurationsMillis, source, sourceStartedNanos);
-                continue;
-            }
+        }
+        List<java.util.concurrent.Future<SourceWork>> works = matchingSources.stream()
+                .map(source -> DISCOVERY_EXECUTOR.submit(() -> resolveWithBulkhead(
+                        source, snapshotVersion, refreshTime)))
+                .toList();
+        int processedSources = 0;
+        for (int index = 0; index < matchingSources.size(); index++) {
+            SourceLocator source = matchingSources.get(index);
+            SourceWork work;
             try {
-                candidates.add(resolver.withResolvedConnection(source, resolved -> {
-                    // 301 批：期望账号 = resolved 的 principalSummary（探针所用账号）；
-                    // 遗留无归属写证明对只读标注连接降级失效（见降级方法注释）
-                    PermissionProofFact proof = degradeLegacyReadWriteProof(
-                            storedProof(source.getConnectionId(),
-                                    credentialDomain(metadata.getEnvironment()),
-                                    resolved.getPrincipalSummary(), refreshTime),
-                            resolved);
-                    InfrastructureSecretCapabilities secretCapabilities =
-                            secretAccessPolicy.capabilitiesFor(
-                                    resolved, proof, metadata.getEnvironment(), refreshTime);
-                    InfrastructureConnectionCapabilities capabilities =
-                            capabilityClassifier.classify(
-                                    resolved, metadata, secretCapabilities, proof, refreshTime);
-                    InfrastructureConnectionVO masked = resolved.toMaskedView(
-                            secretCapabilities, metadata, capabilities,
-                            snapshotVersion, refreshTime);
-                    return restoreVerification(resolved, masked, refreshTime);
-                }));
-                processedSources++;
-                emitSourceProgress(progressObserver, source, metadata, "COMPLETED",
-                        processedSources, matchingSources.size(), null);
-            } catch (BizException exception) {
-                InfrastructureConnectionVO previous =
-                        previousRecords.get(source.getConnectionId());
+                work = works.get(index).get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                works.forEach(future -> future.cancel(true));
+                throw new BizException(DISCOVERY_FAILURE);
+            } catch (java.util.concurrent.ExecutionException failed) {
+                Throwable cause = failed.getCause() == null ? failed : failed.getCause();
+                if (cause instanceof RuntimeException
+                        && !(cause instanceof io.github.resilience4j.bulkhead.BulkheadFullException)) {
+                    throw (RuntimeException) cause;
+                }
+                work = SourceWork.failure(source, sourceMetadataEnricher.enrich(source),
+                        cause instanceof BizException ? (BizException) cause
+                                : new BizException(DISCOVERY_FAILURE, cause), 0L);
+            }
+            InfrastructureSourceMetadata metadata = work.metadata();
+            sourceMetadata.put(source.getConnectionId(), metadata);
+            emitSourceProgress(progressObserver, source, metadata, "RUNNING",
+                    processedSources, matchingSources.size(), null);
+            if (work.candidate() != null) {
+                candidates.add(work.candidate());
+            }
+            if (work.failed()) {
+                InfrastructureConnectionVO previous = previousRecords.get(source.getConnectionId());
+                BizException exception = work.failure();
                 InfrastructureConnectionParseException parseFailure =
                         exception instanceof InfrastructureConnectionParseException
                                 ? (InfrastructureConnectionParseException) exception : null;
-                String failureReasonCode = parseFailure == null
-                        ? "CONFIG_VALUE_INVALID" : parseFailure.getReasonCode();
+                String failureReasonCode = parseFailure == null ? "CONFIG_VALUE_INVALID"
+                        : parseFailure.getReasonCode();
                 if ("ENVIRONMENT_NOT_CONFIGURED".equals(failureReasonCode)) {
-                    candidates.add(metadataOnly(source, metadata, "METADATA_ONLY",
-                            null, snapshotVersion, refreshTime,
-                            parseFailure.getParserType(), parseFailure.getObservedFieldNames(),
-                            failureReasonCode));
-                    processedSources++;
-                    emitSourceProgress(progressObserver, source, metadata, "COMPLETED",
-                            processedSources, matchingSources.size(), failureReasonCode);
-                    recordSourceDuration(sourceDurationsMillis, source, sourceStartedNanos);
-                    continue;
-                }
-                if (previous == null) {
-                    candidates.add(metadataOnly(source, metadata, "ERROR",
-                            safeParseWarning(exception), snapshotVersion, refreshTime,
-                            parseFailure == null ? null : parseFailure.getParserType(),
-                            parseFailure == null ? Collections.emptyList()
-                                    : parseFailure.getObservedFieldNames(),
-                            failureReasonCode));
+                    candidates.add(metadataOnly(source, metadata, "METADATA_ONLY", null,
+                            snapshotVersion, refreshTime, parseFailure.getParserType(),
+                            parseFailure.getObservedFieldNames(), failureReasonCode));
                 } else {
-                    // SAFE-07/SAFE-08: a stale carry-forward must never inherit
-                    // null profiles from an older snapshot that predates the
-                    // dual-profile fields; always re-assert the constant platform
-                    // profile and the fail-closed handoff verdict.
-                    candidates.add(previous.toBuilder()
-                            .snapshotVersion(snapshotVersion)
-                            .stale(true)
-                            .permissionProofStatus(
-                                    previous.getPermissionProofStatus() == null
-                                            ? "UNPROVEN" : previous.getPermissionProofStatus())
-                            .platformActionProfile(
-                                    InfrastructureConnectionCapabilities
-                                            .PLATFORM_ACTION_PROFILE_OBSERVE_ONLY)
-                            .credentialHandoffProfile(
-                                    previous.getCredentialHandoffProfile() == null
-                                            ? "NONE" : previous.getCredentialHandoffProfile())
-                            // 20260923 中间件连接体检：SAFE-07/08 冻结的是安全剖面；
-                            // 诊断三件套（warning/reasonCode/解析器与字段名）随新一轮
-                            // 失败刷新——否则健康叙事永远到不了存量失败行（产线实证：
-                            // uat milvus host 空，存量行一直停留在「暂未适配」）
-                            .warning(parseFailure == null
-                                    ? previous.getWarning() : safeParseWarning(exception))
-                            .parserType(parseFailure == null
-                                    ? previous.getParserType() : parseFailure.getParserType())
-                            .observedFieldNames(parseFailure == null
-                                    ? previous.getObservedFieldNames()
-                                    : parseFailure.getObservedFieldNames())
-                            .reasonCode(parseFailure == null
-                                    ? "SOURCE_REFRESH_FAILED" : parseFailure.getReasonCode())
-                            .build());
-                    staleConnectionIds.add(source.getConnectionId());
+                    if (previous == null) {
+                        candidates.add(metadataOnly(source, metadata, "ERROR",
+                                safeParseWarning(exception), snapshotVersion, refreshTime,
+                                parseFailure == null ? null : parseFailure.getParserType(),
+                                parseFailure == null ? Collections.emptyList()
+                                        : parseFailure.getObservedFieldNames(), failureReasonCode));
+                    } else {
+                        candidates.add(staleCarryForward(previous, parseFailure, exception,
+                                snapshotVersion));
+                        staleConnectionIds.add(source.getConnectionId());
+                    }
+                    failedConnectionIds.add(source.getConnectionId());
+                    warnings.add(PARSE_WARNING);
                 }
-                failedConnectionIds.add(source.getConnectionId());
-                warnings.add(PARSE_WARNING);
-                processedSources++;
-                emitSourceProgress(progressObserver, source, metadata, "FAILED",
-                        processedSources, matchingSources.size(),
-                        previous == null ? failureReasonCode : "SOURCE_REFRESH_FAILED");
             }
-            recordSourceDuration(sourceDurationsMillis, source, sourceStartedNanos);
+            processedSources++;
+            emitSourceProgress(progressObserver, source, metadata,
+                    work.failed() && !"ENVIRONMENT_NOT_CONFIGURED".equals(
+                            work.failure() instanceof InfrastructureConnectionParseException
+                                    ? ((InfrastructureConnectionParseException) work.failure())
+                                    .getReasonCode() : null)
+                            ? "FAILED" : "COMPLETED", processedSources,
+                    matchingSources.size(), work.failed() ? "SOURCE_REFRESH_FAILED" : null);
+            sourceDurationsMillis.put(source.getConnectionId(), work.durationMillis());
         }
         if (!matchingSources.isEmpty()
                 && failedConnectionIds.size() == matchingSources.size()

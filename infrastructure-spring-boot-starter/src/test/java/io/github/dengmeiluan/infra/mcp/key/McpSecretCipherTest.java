@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
+
 /**
  * 加密语义（.recon/mcp-alignment.md §C.6）：{@code v1:} + base64(iv‖ct)、AES-256-GCM、
  * 12B IV、128bit tag、AAD 绑定用途；**加密失败返回 null，绝不静默落明文**。
@@ -73,5 +75,18 @@ class McpSecretCipherTest {
     void blankMasterKeyFallsBackToEphemeral() {
         assertTrue(new McpSecretCipher("   ").isEphemeral(), "空白主密钥等同未配置");
         assertFalse(new McpSecretCipher("real-key").isEphemeral());
+    }
+
+    @Test
+    void v2KeyringSupportsRotationAndRetainsOldDecryptKey() {
+        McpSecretCipher oldCipher = new McpSecretCipher("old-master");
+        String legacy = oldCipher.encrypt(SECRET);
+        McpSecretCipher rotated = new McpSecretCipher("new-master", "new", Map.of(
+                "new", "new-master", "default", "old-master"));
+        String current = rotated.encrypt(SECRET);
+        assertTrue(current.startsWith("v2:new:"));
+        assertEquals(SECRET, rotated.decrypt(current));
+        assertEquals(SECRET, rotated.decrypt(legacy));
+        assertNull(new McpSecretCipher("new-master", "new", Map.of("new", "new-master")).decrypt(legacy));
     }
 }

@@ -81,7 +81,8 @@ public class InfrastructureMcpAutoConfiguration {
     @Bean("infrastructureMcpSecretCipher")
     @ConditionalOnMissingBean
     public McpSecretCipher infrastructureMcpSecretCipher(McpProperties properties) {
-        return new McpSecretCipher(properties.getKeyEncryptionKey());
+        return new McpSecretCipher(properties.getKeyEncryptionKey(), properties.getKeyEncryptionActiveKeyId(),
+                properties.getKeyEncryptionKeyring());
     }
 
     /**

@@ -4,7 +4,9 @@ import io.github.dengmeiluan.infra.security.TrustedClientIpResolver;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * MCP 外部接入配置。默认关闭（fail-closed）：未显式开启且未配置 key 时不会装配任何 MCP 端点。
@@ -55,6 +57,10 @@ public class McpProperties {
      * 认证只认 SHA-256，不受本项影响——配错主密钥不会让人进不来，只会让明文取不回。
      */
     private String keyEncryptionKey;
+
+    private String keyEncryptionActiveKeyId = "default";
+
+    private Map<String, String> keyEncryptionKeyring = new LinkedHashMap<>();
 
     /** 调用审计保留天数：默认 30，最小 7（低于 7 会被夹到 7——事故复盘期不够等于没留）。 */
     private int auditRetentionDays = 30;
@@ -137,6 +143,23 @@ public class McpProperties {
 
     public void setKeyEncryptionKey(String keyEncryptionKey) {
         this.keyEncryptionKey = keyEncryptionKey;
+    }
+
+    public String getKeyEncryptionActiveKeyId() {
+        return keyEncryptionActiveKeyId;
+    }
+
+    public void setKeyEncryptionActiveKeyId(String keyEncryptionActiveKeyId) {
+        this.keyEncryptionActiveKeyId = keyEncryptionActiveKeyId;
+    }
+
+    public Map<String, String> getKeyEncryptionKeyring() {
+        return keyEncryptionKeyring;
+    }
+
+    public void setKeyEncryptionKeyring(Map<String, String> keyEncryptionKeyring) {
+        this.keyEncryptionKeyring = keyEncryptionKeyring == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(keyEncryptionKeyring);
     }
 
     /** 保留期最小 7 天：配置成 1 天时夹到 7，而不是照着错误配置丢审计。 */

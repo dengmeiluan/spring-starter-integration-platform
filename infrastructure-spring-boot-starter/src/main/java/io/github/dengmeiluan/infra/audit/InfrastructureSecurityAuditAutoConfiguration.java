@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import net.javacrumbs.shedlock.core.LockProvider;
 
 /**
  * 统一基础设施安全审计自动配置（由 {@code InfrastructureAutoConfiguration} 经 {@code @Import} 引入）。
@@ -81,6 +82,7 @@ public class InfrastructureSecurityAuditAutoConfiguration {
             ObjectProvider<InfrastructureAuditDigestService> digestServiceProvider,
             ObjectProvider<McpProperties> mcpPropertiesProvider,
             ObjectProvider<InfrastructureAuditProperties> auditPropertiesProvider,
+            ObjectProvider<LockProvider> lockProvider,
             BeanFactory beanFactory) {
         Function<String, String> keyOwnerResolver = buildKeyOwnerResolver(
                 () -> beanFactory.getBeanProvider(McpKeyStore.class).getIfAvailable());
@@ -95,6 +97,9 @@ public class InfrastructureSecurityAuditAutoConfiguration {
         InfrastructureAuditProperties auditProperties = auditPropertiesProvider.getIfAvailable();
         if (auditProperties != null) {
             service.setClientIpResolver(new TrustedClientIpResolver(auditProperties.getTrustedProxies()));
+        }
+        if (service.isDurable()) {
+            service.startBackgroundProcessing(lockProvider.getIfAvailable());
         }
         return service;
     }

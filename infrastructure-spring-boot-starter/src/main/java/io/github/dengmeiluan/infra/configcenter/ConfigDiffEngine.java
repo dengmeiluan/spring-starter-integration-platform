@@ -3,13 +3,17 @@ package io.github.dengmeiluan.infra.configcenter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MappingIterator;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.github.difflib.DiffUtils;
+import com.github.difflib.algorithm.myers.MyersDiffWithLinearSpace;
+import com.github.difflib.patch.AbstractDelta;
+import io.github.dengmeiluan.infra.core.ConfigYamlSupport;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -116,12 +120,10 @@ final class ConfigDiffEngine {
      * right {@code a=1/c=4} 开 ignoreComments，先合并会把 {@code # n} 与 {@code c=4}
      * 配成一行 CHANGED，注释行"吸收"了真实差异）。</p>
      */
-    /** Myers 最大编辑步数上限：典型配置差异在几十行内 O((N+M)D) 瞬时完成，极端大差异有界退化避免 OOM/卡顿。 */
-    private static final int MAX_MYERS_D = 2048;
     private static final int MAX_KV_DEPTH = 64;
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
-    private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper YAML_MAPPER = new ObjectMapper(ConfigYamlSupport.newFactory());
 
     static List<DiffLine> diff(String left, String right,
             boolean ignoreWhitespace, boolean ignoreComments) {
@@ -161,7 +163,7 @@ final class ConfigDiffEngine {
                 raw.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
             }
         } else {
-            appendMyersDiff(raw, leftLines, rightLines, leftKeys, rightKeys, prefix, nMid, mMid);
+            appendLibraryDiff(raw, leftLines, rightLines, leftKeys, rightKeys, prefix, nMid, mMid);
         }
 
         for (int s = suffix - 1; s >= 0; s--) {
@@ -174,11 +176,8 @@ final class ConfigDiffEngine {
                 dissolveIgnorable(raw, ignoreWhitespace, ignoreComments));
     }
 
-    /**
-     * Myers 最短编辑脚本（O((N+M)D)），带 {@link #MAX_MYERS_D} 有界退化护栏：
-     * 避免原 O(N*M) DP 在大配置文件上产生平方级内存/时间开销。
-     */
-    private static void appendMyersDiff(
+    /** 库算法使用线性工作空间，输出仍保留原文、行号及既有相邻替换合并语义。 */
+    private static void appendLibraryDiff(
             List<DiffLine> out,
             String[] leftLines,
             String[] rightLines,
@@ -187,95 +186,35 @@ final class ConfigDiffEngine {
             int prefix,
             int nMid,
             int mMid) {
-        int maxD = Math.min(nMid + mMid, MAX_MYERS_D);
-        int offset = maxD;
-        int[] v = new int[2 * maxD + 1];
-        List<int[]> trace = new ArrayList<int[]>();
-        int foundD = -1;
-
-        for (int d = 0; d <= maxD; d++) {
-            for (int k = -d; k <= d; k += 2) {
-                int x;
-                if (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1])) {
-                    x = v[offset + k + 1];
-                } else {
-                    x = v[offset + k - 1] + 1;
-                }
-                int y = x - k;
-                while (x < nMid && y < mMid
-                        && leftKeys[prefix + x].equals(rightKeys[prefix + y])) {
-                    x++;
-                    y++;
-                }
-                v[offset + k] = x;
-                if (x >= nMid && y >= mMid) {
-                    foundD = d;
-                    break;
-                }
+        List<String> left = Arrays.asList(leftKeys).subList(prefix, prefix + nMid);
+        List<String> right = Arrays.asList(rightKeys).subList(prefix, prefix + mMid);
+        int l = prefix;
+        int r = prefix;
+        for (AbstractDelta<String> delta : DiffUtils.diff(left, right,
+                new MyersDiffWithLinearSpace<String>()).getDeltas()) {
+            int leftStart = prefix + delta.getSource().getPosition();
+            int rightStart = prefix + delta.getTarget().getPosition();
+            while (l < leftStart && r < rightStart) {
+                out.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
+                l++;
+                r++;
             }
-            int sliceLen = 2 * d + 1;
-            int[] snap = new int[sliceLen];
-            System.arraycopy(v, offset - d, snap, 0, sliceLen);
-            trace.add(snap);
-            if (foundD >= 0) {
-                break;
-            }
-        }
-
-        if (foundD < 0) {
-            // 超过编辑距离上限：有界线性退化，杜绝平方级内存膨胀
-            for (int i = 0; i < nMid; i++) {
-                int l = prefix + i;
+            int leftEnd = leftStart + delta.getSource().size();
+            int rightEnd = rightStart + delta.getTarget().size();
+            while (l < leftEnd) {
                 out.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
+                l++;
             }
-            for (int j = 0; j < mMid; j++) {
-                int r = prefix + j;
+            while (r < rightEnd) {
                 out.add(new DiffLine(LineKind.ADDED, 0, null, r + 1, rightLines[r]));
+                r++;
             }
-            return;
         }
-
-        List<DiffLine> reversed = new ArrayList<DiffLine>(nMid + mMid);
-        int x = nMid;
-        int y = mMid;
-        for (int d = foundD; d >= 1; d--) {
-            int[] prev = trace.get(d - 1);
-            int prevOffset = d - 1;
-            int k = x - y;
-            int prevK;
-            if (k == -d || (k != d && prev[k - 1 + prevOffset] < prev[k + 1 + prevOffset])) {
-                prevK = k + 1;
-            } else {
-                prevK = k - 1;
-            }
-            int prevX = prev[prevK + prevOffset];
-            int prevY = prevX - prevK;
-            while (x > prevX && y > prevY) {
-                int l = prefix + x - 1;
-                int r = prefix + y - 1;
-                reversed.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
-                x--;
-                y--;
-            }
-            if (x == prevX) {
-                int r = prefix + prevY;
-                reversed.add(new DiffLine(LineKind.ADDED, 0, null, r + 1, rightLines[r]));
-            } else {
-                int l = prefix + prevX;
-                reversed.add(new DiffLine(LineKind.REMOVED, l + 1, leftLines[l], 0, null));
-            }
-            x = prevX;
-            y = prevY;
+        while (l < prefix + nMid && r < prefix + mMid) {
+            out.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
+            l++;
+            r++;
         }
-        while (x > 0 && y > 0) {
-            int l = prefix + x - 1;
-            int r = prefix + y - 1;
-            reversed.add(new DiffLine(LineKind.SAME, l + 1, leftLines[l], r + 1, rightLines[r]));
-            x--;
-            y--;
-        }
-        Collections.reverse(reversed);
-        out.addAll(reversed);
     }
 
     // ── 结构化 KV 对比（面向控制台与 AI Agent）──────────────────────────────────
@@ -410,6 +349,7 @@ final class ConfigDiffEngine {
                 return flattened;
             }
             if ("yaml".equals(format)) {
+                ConfigYamlSupport.validate(content);
                 MappingIterator<JsonNode> docs = YAML_MAPPER.readerFor(JsonNode.class).readValues(content);
                 List<JsonNode> docList = new ArrayList<JsonNode>();
                 while (docs.hasNext()) {

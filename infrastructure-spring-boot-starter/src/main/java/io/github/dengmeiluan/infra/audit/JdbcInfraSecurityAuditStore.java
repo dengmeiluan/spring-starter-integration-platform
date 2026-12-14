@@ -510,19 +510,36 @@ public class JdbcInfraSecurityAuditStore implements InfraSecurityAuditStore {
         String keyword = filter.normalizedKeyword();
         if (keyword != null) {
             String like = "%" + escapeLike(keyword.toLowerCase(Locale.ROOT)) + "%";
-            appendAnd(sb).append("(LOWER(action) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(resource) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(path) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(actor_name) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(actor_owner) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(request_id) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(client_ip) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(guard_triggered) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(error_code) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(error_summary) LIKE ? ESCAPE '!'"
-                    + " OR LOWER(args_digest) LIKE ? ESCAPE '!')");
-            for (int i = 0; i < 11; i++) {
-                params.add(like);
+            if (postgres) {
+                // V28's pg_search index covers every searchable text field. Query its
+                // indexed fields directly so PostgreSQL can use BM25 access paths rather
+                // than evaluating eleven LOWER/LIKE expressions over the full table.
+                String[] bm25Fields = {"action", "resource", "path", "actor_name", "actor_owner",
+                        "request_id", "client_ip", "guard_triggered", "error_code", "error_summary", "args_digest"};
+                appendAnd(sb).append('(');
+                for (int i = 0; i < bm25Fields.length; i++) {
+                    if (i > 0) {
+                        sb.append(" OR ");
+                    }
+                    sb.append(bm25Fields[i]).append(" @@@ pdb.phrase_prefix(ARRAY[?::text])");
+                    params.add(keyword.toLowerCase(Locale.ROOT));
+                }
+                sb.append(')');
+            } else {
+                appendAnd(sb).append("(LOWER(action) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(resource) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(path) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(actor_name) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(actor_owner) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(request_id) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(client_ip) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(guard_triggered) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(error_code) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(error_summary) LIKE ? ESCAPE '!'"
+                        + " OR LOWER(args_digest) LIKE ? ESCAPE '!')");
+                for (int i = 0; i < 11; i++) {
+                    params.add(like);
+                }
             }
         }
         return new WhereClause(sb.toString(), params);

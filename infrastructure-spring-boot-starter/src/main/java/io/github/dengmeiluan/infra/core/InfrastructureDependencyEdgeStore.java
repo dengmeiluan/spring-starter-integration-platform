@@ -244,6 +244,31 @@ public class InfrastructureDependencyEdgeStore {
         return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> mapEdge(rs));
     }
 
+    /** Batch reverse lookup for topology queries.  Keeps the target predicate set-based. */
+    public List<DependencyEdge> findByTargets(String targetType, List<String> targetKeys,
+                                               List<String> environments) {
+        if (targetType == null || targetKeys == null || targetKeys.isEmpty()) {
+            return Collections.emptyList();
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT source_type, source_key, edge_type, target_type, target_key,"
+                        + " environment, product_type, source_label, target_label, confidence, evidence"
+                        + " FROM " + TABLE + " WHERE target_type = ? AND target_key IN (");
+        List<Object> params = new ArrayList<Object>();
+        params.add(targetType);
+        for (int i = 0; i < targetKeys.size(); i++) {
+            if (i > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+            params.add(targetKeys.get(i));
+        }
+        sql.append(')');
+        appendEnvFilter(sql, params, environments);
+        sql.append(" ORDER BY target_key ASC, source_type ASC, source_key ASC");
+        return jdbc.query(sql.toString(), params.toArray(), (rs, rowNum) -> mapEdge(rs));
+    }
+
     public List<String> findMatchingApps(String appQuery, List<String> environments, int limit) {
         if (appQuery == null || appQuery.trim().isEmpty()) {
             return Collections.emptyList();

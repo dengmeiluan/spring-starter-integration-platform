@@ -10,6 +10,9 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import net.javacrumbs.shedlock.core.LockConfiguration;
+import net.javacrumbs.shedlock.core.LockProvider;
+import net.javacrumbs.shedlock.core.SimpleLock;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,6 +31,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.Semaphore;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -49,6 +56,8 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
 
     private static final int FETCH_CONCURRENCY = 4;
     private static final long MANUAL_COOLDOWN_MS = 10_000L;
+    private static final String DISTRIBUTED_LOCK_NAME = "infra-config-snapshot-sync";
+    private static final SimpleLock NOOP_LOCK = () -> { };
 
     public interface NacosSnapshotSource {
         List<InfrastructureConfigNamespaceVO> listNamespaces();
@@ -97,9 +106,12 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
     private final Consumer<List<InfrastructureConfigSnapshotStore.SnapshotRow>> unifiedSearchSync;
 
     private final ExecutorService fetchPool;
+    private final Semaphore fetchPermits = new Semaphore(FETCH_CONCURRENCY);
     private volatile ScheduledExecutorService scheduler;
+    private volatile LockProvider lockProvider;
     private final AtomicBoolean syncing = new AtomicBoolean(false);
     private final AtomicLong lastSyncedAt = new AtomicLong(0L);
+    private final AtomicLong lastAttemptAt = new AtomicLong(0L);
     private final AtomicLong lastManualTriggerAt = new AtomicLong(0L);
 
     public InfrastructureConfigSnapshotSyncService(
@@ -113,11 +125,13 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
         this.source = source;
         this.connectionSupplier = connectionSupplier;
         this.unifiedSearchSync = unifiedSearchSync;
-        this.fetchPool = Executors.newFixedThreadPool(FETCH_CONCURRENCY, runnable -> {
-            Thread t = new Thread(runnable, "infra-cfg-snapshot-sync");
-            t.setDaemon(true);
-            return t;
-        });
+        this.fetchPool = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("infra-cfg-snapshot-sync-", 0).factory());
+    }
+
+    /** Optional distributed lock. Directly constructed tests and single-node hosts may omit it. */
+    public void setLockProvider(LockProvider lockProvider) {
+        this.lockProvider = lockProvider;
     }
 
     /** 启动后台定时同步（启动延迟 initialDelaySec，默认 15s；周期 intervalSec，默认 300s）。 */
@@ -149,7 +163,15 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             s.shutdownNow();
             this.scheduler = null;
         }
-        fetchPool.shutdownNow();
+        fetchPool.shutdown();
+        try {
+            if (!fetchPool.awaitTermination(10L, TimeUnit.SECONDS)) {
+                fetchPool.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            fetchPool.shutdownNow();
+        }
     }
 
     /** 手动触发同步（带 10 秒防连点冷却）。 */
@@ -176,6 +198,7 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
     public Map<String, Object> getSyncStatus() {
         Map<String, Object> status = new LinkedHashMap<String, Object>();
         status.put("lastSyncedAt", Long.valueOf(lastSyncedAt.get()));
+        status.put("lastAttemptAt", Long.valueOf(lastAttemptAt.get()));
         status.put("syncing", Boolean.valueOf(syncing.get()));
         try {
             status.put("configCount", Long.valueOf(snapshotStore.countAll()));
@@ -190,17 +213,25 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
     /** 执行一次全命名空间增量 MD5 同步。 */
     public SyncReport syncIncremental() {
         long start = System.currentTimeMillis();
+        lastAttemptAt.set(start);
         if (source == null || !syncing.compareAndSet(false, true)) {
             return new SyncReport(0, 0, 0, 0, 0L);
         }
+        SimpleLock distributedLock = null;
         try {
+            Optional<SimpleLock> acquired = acquireDistributedLock();
+            if (!acquired.isPresent()) {
+                return new SyncReport(0, 0, 0, 0, 0L);
+            }
+            distributedLock = acquired.get();
             Map<String, String> existingMd5 = snapshotStore.listMd5Index();
             List<InfrastructureConfigNamespaceVO> namespaces = source.listNamespaces();
             if (namespaces == null || namespaces.isEmpty()) {
-                lastSyncedAt.set(System.currentTimeMillis());
                 return new SyncReport(0, 0, 0, 0, System.currentTimeMillis() - start);
             }
             List<NamespaceConfigItem> allEntries = new ArrayList<NamespaceConfigItem>();
+            Set<String> succeededNamespaces = new HashSet<String>();
+            int namespaceFailures = 0;
             for (InfrastructureConfigNamespaceVO ns : namespaces) {
                 if (ns == null || ns.getNamespaceId() == null || ns.getNamespaceId().trim().isEmpty()) {
                     continue;
@@ -211,14 +242,21 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
                         : inferEnvironment(nsId, ns.getNamespaceName());
                 try {
                     List<InfrastructureConfigEntryVO> entries = source.listAllConfigs(nsId);
-                    if (entries != null) {
-                        for (InfrastructureConfigEntryVO entry : entries) {
-                            if (entry != null && entry.getDataId() != null) {
-                                allEntries.add(new NamespaceConfigItem(nsId, env, entry));
-                            }
+                    if (entries == null) {
+                        succeededNamespaces.remove(nsId);
+                        namespaceFailures++;
+                        log.warn("[Infrastructure] 列举命名空间 {} 返回 null，跳过本空间", nsId);
+                        continue;
+                    }
+                    succeededNamespaces.add(nsId);
+                    for (InfrastructureConfigEntryVO entry : entries) {
+                        if (entry != null && entry.getDataId() != null) {
+                            allEntries.add(new NamespaceConfigItem(nsId, env, entry));
                         }
                     }
                 } catch (RuntimeException ex) {
+                    succeededNamespaces.remove(nsId);
+                    namespaceFailures++;
                     log.warn("[Infrastructure] 列举命名空间 {} 配置失败，跳过本空间：{}", nsId, ex.getMessage());
                 }
             }
@@ -245,7 +283,8 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             List<InfrastructureConfigSnapshotStore.SnapshotRow> rowsToUpsert =
                     new ArrayList<InfrastructureConfigSnapshotStore.SnapshotRow>();
             Map<String, List<DependencyEdge>> edgesByConfig = new LinkedHashMap<String, List<DependencyEdge>>();
-            int failed = 0;
+            int failed = namespaceFailures;
+            boolean fetchInterrupted = false;
 
             if (!changed.isEmpty()) {
                 List<Callable<ProcessedConfig>> tasks = new ArrayList<Callable<ProcessedConfig>>(changed.size());
@@ -254,7 +293,15 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
                     final String group = item.entry.getGroup() == null ? "DEFAULT_GROUP" : item.entry.getGroup().trim();
                     final String dataId = item.entry.getDataId().trim();
                     final String env = item.environment;
-                    tasks.add(() -> processSingle(nsId, env, group, dataId, item.entry.getFormat(), item.entry.getMd5(), connIndex));
+                    tasks.add(() -> {
+                        fetchPermits.acquire();
+                        try {
+                            return processSingle(nsId, env, group, dataId,
+                                    item.entry.getFormat(), item.entry.getMd5(), connIndex);
+                        } finally {
+                            fetchPermits.release();
+                        }
+                    });
                 }
                 try {
                     List<Future<ProcessedConfig>> futures = fetchPool.invokeAll(tasks);
@@ -273,6 +320,8 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
                     }
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
+                    fetchInterrupted = true;
+                    failed++;
                 }
             }
 
@@ -291,20 +340,32 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             }
 
             int deleted = 0;
-            for (String oldKey : existingMd5.keySet()) {
-                if (!seenKeys.contains(oldKey)) {
+            if (!fetchInterrupted) {
+                for (String oldKey : existingMd5.keySet()) {
                     String[] parts = oldKey.split("\\|", 3);
-                    if (parts.length == 3) {
+                    if (parts.length == 3 && succeededNamespaces.contains(parts[0])
+                            && !seenKeys.contains(oldKey)) {
                         deleted += snapshotStore.deleteByCoordinate(parts[0], parts[1], parts[2]);
                         edgeStore.replaceEdgesForConfig(oldKey, Collections.<DependencyEdge>emptyList());
                     }
                 }
             }
 
-            lastSyncedAt.set(System.currentTimeMillis());
+            if (failed == 0 && !fetchInterrupted) {
+                lastSyncedAt.set(System.currentTimeMillis());
+            }
             return new SyncReport(allEntries.size(), rowsToUpsert.size(), deleted, failed,
                     System.currentTimeMillis() - start);
         } finally {
+            // Unlocking is deliberately in the outer finally so source/list/fetch failures
+            // cannot strand the cluster-wide lease.
+            if (distributedLock != null) {
+                try {
+                    distributedLock.unlock();
+                } catch (RuntimeException ex) {
+                    log.warn("[Infrastructure] 释放配置快照同步分布式锁失败：{}", ex.getMessage());
+                }
+            }
             syncing.set(false);
         }
     }
@@ -314,7 +375,13 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
         if (source == null || namespaceId == null || dataId == null) {
             return;
         }
+        SimpleLock distributedLock = null;
         try {
+            Optional<SimpleLock> acquired = acquireDistributedLock();
+            if (!acquired.isPresent()) {
+                return;
+            }
+            distributedLock = acquired.get();
             String nsId = namespaceId.trim();
             String grp = (group == null || group.trim().isEmpty()) ? "DEFAULT_GROUP" : group.trim();
             String id = dataId.trim();
@@ -333,6 +400,8 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] 配置写后单条快照同步失败（下轮定时同步兜底）：{}/{}/{} - {}",
                     namespaceId, group, dataId, ex.getMessage());
+        } finally {
+            unlockDistributedLock(distributedLock);
         }
     }
 
@@ -341,7 +410,13 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
         if (namespaceId == null || dataId == null) {
             return;
         }
+        SimpleLock distributedLock = null;
         try {
+            Optional<SimpleLock> acquired = acquireDistributedLock();
+            if (!acquired.isPresent()) {
+                return;
+            }
+            distributedLock = acquired.get();
             String nsId = namespaceId.trim();
             String grp = (group == null || group.trim().isEmpty()) ? "DEFAULT_GROUP" : group.trim();
             String id = dataId.trim();
@@ -352,6 +427,28 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] 配置删后快照清理失败：{}/{}/{} - {}",
                     namespaceId, group, dataId, ex.getMessage());
+        } finally {
+            unlockDistributedLock(distributedLock);
+        }
+    }
+
+    private Optional<SimpleLock> acquireDistributedLock() {
+        LockProvider provider = lockProvider;
+        if (provider == null) {
+            return Optional.of(NOOP_LOCK);
+        }
+        return provider.lock(new LockConfiguration(
+                Instant.now(), DISTRIBUTED_LOCK_NAME, Duration.ofMinutes(30), Duration.ZERO));
+    }
+
+    private void unlockDistributedLock(SimpleLock lock) {
+        if (lock == null || lock == NOOP_LOCK) {
+            return;
+        }
+        try {
+            lock.unlock();
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 释放配置快照同步分布式锁失败：{}", ex.getMessage());
         }
     }
 

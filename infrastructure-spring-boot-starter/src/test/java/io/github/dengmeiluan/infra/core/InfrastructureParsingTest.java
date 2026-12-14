@@ -125,6 +125,15 @@ class InfrastructureParsingTest {
     }
 
     @Test
+    void decoderRejectsYamlAliasExpansionBeforeFlattening() {
+        StringBuilder yaml = new StringBuilder("anchor: &anchor [safe]\n");
+        for (int i = 0; i < 51; i++) {
+            yaml.append("alias").append(i).append(": *anchor\n");
+        }
+        assertThrows(BizException.class, () -> decoder.decode("yaml", yaml.toString()));
+    }
+
+    @Test
     void detectorUsesOnlyExactPrefixesAndHandlesCaseWithLocaleIndependentLowercasing() {
         InfrastructureTypeDetector detector = new InfrastructureTypeDetector();
         Map<String, String> expected = values(

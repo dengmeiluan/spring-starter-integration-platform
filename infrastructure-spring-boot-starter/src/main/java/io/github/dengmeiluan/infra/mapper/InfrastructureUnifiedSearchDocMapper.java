@@ -9,10 +9,8 @@ import java.util.List;
 /**
  * 统一搜索文档 mapper（V11 infra_unified_search_doc）：三类对象的投影维护 + 命令面板检索。
  *
- * <p>维护语义统一为「按 object_type 分区整段重写」：{@code deleteByObjectType} 后
- * 灌入该类型的当前全量。分区重写而非全表重写，是因为三类对象的刷新节奏互不相干
- * （连接跟快照发布、资源跟 reconcile、平台链接跟 CRUD），全表重写会让任意一类的
- * 刷新把另外两类打空一个窗口。</p>
+ * <p>连接维护按 identity 增量 upsert，并只删除本轮失效 identity。资源和平台链接仍
+ * 使用各自的 set-based 分区重算入口，三类对象互不清空对方分区。</p>
  *
  * <p>uk 是 (object_type, object_key)，故 upsert 走 ON CONFLICT 整行重写。
  * **本表与 infra_facet_value 不同，会真的 UPDATE 单行**，而 PG 无
@@ -31,6 +29,13 @@ public interface InfrastructureUnifiedSearchDocMapper {
      * UPSERT_BATCH 分批，远在其下。</p>
      */
     int upsertBatch(@Param("docs") List<InfrastructureUnifiedSearchDoc> docs);
+
+    /** Existing keys for a single object type, used to compute identity-level diffs. */
+    List<String> findObjectKeysByType(@Param("objectType") String objectType);
+
+    /** Delete only identities that disappeared from the current snapshot. */
+    int deleteByObjectKeys(@Param("objectType") String objectType,
+                           @Param("objectKeys") List<String> objectKeys);
 
     /** 按对象类型清分区（整段重写的前半程；与灌入同事务，消除读侧中间空窗）。 */
     int deleteByObjectType(@Param("objectType") String objectType);

@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.catalog;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.common.PageResult;
@@ -312,8 +314,7 @@ public class InfrastructureResourceLocatorServiceImpl
         this.liveSearchExecutor = createLiveSearchExecutor(
                 this.liveWorkers, this.liveCandidateLimit);
         this.projectionQueryExecutor = createProjectionQueryExecutor();
-        this.statsQueryExecutor = java.util.concurrent.Executors.newFixedThreadPool(
-                STATS_QUERY_POOL_SIZE, new ProjectionQueryThreadFactory());
+        this.statsQueryExecutor = createQueryExecutor(STATS_QUERY_POOL_SIZE);
     }
 
     /** 聚合表 mapper 注入：检索/stats 直查预聚合行。 */
@@ -364,6 +365,7 @@ public class InfrastructureResourceLocatorServiceImpl
         liveSearchExecutor.shutdownNow();
         projectionQueryExecutor.shutdownNow();
         statsQueryExecutor.shutdownNow();
+        aggregateRefresher.shutdownNow();
     }
 
     @Override
@@ -434,10 +436,8 @@ public class InfrastructureResourceLocatorServiceImpl
         String cacheKey = sourcesCacheKey(runtime.origin(), sourceKeys);
         return aggregateWithCache(
                 sourcesCache,
-                sourcesCacheLocks,
                 cacheKey,
                 SOURCES_CACHE_TTL_MILLIS,
-                MAX_SOURCES_CACHE_ENTRIES,
                 true,
                 () -> ComputedAggregate.healthy(loadSourcesUncached(runtime.origin(), sourceKeys)),
                 null);
@@ -509,7 +509,7 @@ public class InfrastructureResourceLocatorServiceImpl
         List<String> missing = new ArrayList<>();
         String originPrefix = origin.name() + ':';
         for (String sourceKey : sourceKeys) {
-            AggregateEntry<List<String>> cached = sourceInstanceNamesCache.get(originPrefix + sourceKey);
+            AggregateEntry<List<String>> cached = sourceInstanceNamesCache.getIfPresent(originPrefix + sourceKey);
             if (cached != null && now - cached.cachedAt < SOURCE_INSTANCE_NAMES_TTL_MILLIS) {
                 if (!cached.value.isEmpty()) {
                     result.put(sourceKey, cached.value);
@@ -525,7 +525,7 @@ public class InfrastructureResourceLocatorServiceImpl
             long lockedNow = System.currentTimeMillis();
             List<String> stillMissing = new ArrayList<>();
             for (String sourceKey : missing) {
-                AggregateEntry<List<String>> cached = sourceInstanceNamesCache.get(originPrefix + sourceKey);
+                AggregateEntry<List<String>> cached = sourceInstanceNamesCache.getIfPresent(originPrefix + sourceKey);
                 if (cached != null && lockedNow - cached.cachedAt < SOURCE_INSTANCE_NAMES_TTL_MILLIS) {
                     if (!cached.value.isEmpty()) {
                         result.put(sourceKey, cached.value);
@@ -552,9 +552,6 @@ public class InfrastructureResourceLocatorServiceImpl
                             fetched.computeIfAbsent(String.valueOf(key), k -> new ArrayList<String>())
                                     .add(String.valueOf(name));
                         }
-                    }
-                    if (sourceInstanceNamesCache.size() + stillMissing.size() > MAX_SOURCE_INSTANCE_NAMES_ENTRIES) {
-                        sourceInstanceNamesCache.clear();
                     }
                     long cachedAt = System.currentTimeMillis();
                     for (String sourceKey : stillMissing) {
@@ -626,7 +623,7 @@ public class InfrastructureResourceLocatorServiceImpl
         updated.put(key, next);
         this.sourceMatchRules = Collections.unmodifiableMap(updated);
         sourceMatchRulesVersion.incrementAndGet();
-        sourcesCache.clear();
+        markStale(sourcesCache);
         invalidateAggregateCaches(false);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("sourceKey", key);
@@ -881,8 +878,8 @@ public class InfrastructureResourceLocatorServiceImpl
      * 命中时 0 查询（miss 分支才触投影 GROUP BY + EXISTS 半连接）。
      */
     private static final long OPTION_FACETS_TTL_MILLIS = 60_000L;
-    private final ConcurrentHashMap<String, AggregateEntry<OptionFacets>> optionFacetsCache =
-            new ConcurrentHashMap<>();
+    private final Cache<String, AggregateEntry<OptionFacets>> optionFacetsCache =
+            aggregateCache(4096, OPTION_FACETS_TTL_MILLIS);
 
     /** 无权组时的空 facets（fail-closed：等价旧 TrustedLocationFilter 1=0，不触投影查询）。 */
     private static final OptionFacets EMPTY_FACETS = new OptionFacets(0L,
@@ -911,13 +908,11 @@ public class InfrastructureResourceLocatorServiceImpl
         }
         // 先 get 缓存、miss 才发 GROUP BY（含 EXISTS 半连接）——命中时 0 查询；
         // 过期或扫描标记陈旧时走 stale-while-revalidate，绝不因后台扫描打回冷扫。
-        String cacheKey = runtime.origin().name() + ':' + allowed.hashCode();
+        String cacheKey = authorizationScopeKey(runtime.origin(), allowed);
         return aggregateWithCache(
                 optionFacetsCache,
-                aggregateLockGuards,
                 cacheKey,
                 OPTION_FACETS_TTL_MILLIS,
-                0,
                 true,
                 () -> computeOptionFacets(allowed),
                 null);
@@ -1575,12 +1570,7 @@ public class InfrastructureResourceLocatorServiceImpl
      */
     private static final long AGGREGATE_HARD_TTL_MILLIS = 30 * 60_000L;
     private static final long DEGRADED_RETRY_BACKOFF_MILLIS = 15_000L;
-    private static final java.util.concurrent.ExecutorService AGGREGATE_REFRESHER =
-            java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
-                Thread thread = new Thread(runnable, "infra-aggregate-refresh");
-                thread.setDaemon(true);
-                return thread;
-            });
+    private final ExecutorService aggregateRefresher = Executors.newVirtualThreadPerTaskExecutor();
     private final java.util.concurrent.Semaphore aggregateRefreshLimiter =
             new java.util.concurrent.Semaphore(2);
     /** 后台 SWR 单飞去重集：同一缓存键同一时刻仅提交一个后台刷新任务，避免并发请求占满刷新信号量。 */
@@ -1599,32 +1589,24 @@ public class InfrastructureResourceLocatorServiceImpl
 
     private final java.util.concurrent.atomic.AtomicLong sourceMatchRulesVersion =
             new java.util.concurrent.atomic.AtomicLong(0L);
-    private final ConcurrentHashMap<String, AggregateEntry<List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>> sourcesCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> sourcesCacheLocks =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AggregateEntry<List<String>>> sourceInstanceNamesCache =
-            new ConcurrentHashMap<>();
+    private final Cache<String, AggregateEntry<List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>> sourcesCache =
+            aggregateCache(MAX_SOURCES_CACHE_ENTRIES, SOURCES_CACHE_TTL_MILLIS);
+    private final Cache<String, AggregateEntry<List<String>>> sourceInstanceNamesCache =
+            aggregateCache(MAX_SOURCE_INSTANCE_NAMES_ENTRIES, SOURCE_INSTANCE_NAMES_TTL_MILLIS);
     private final Object sourceInstanceNamesLock = new Object();
-    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureTableMetadataVO>> tableMetadataCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> tableMetadataLocks =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanelsCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> detailPanelsLocks =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> definitionCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> definitionLocks =
-            new ConcurrentHashMap<>();
+    private final Cache<String, AggregateEntry<InfrastructureTableMetadataVO>> tableMetadataCache =
+            aggregateCache(MAX_TABLE_METADATA_CACHE_ENTRIES, TABLE_METADATA_CACHE_TTL_MILLIS);
+    private final Cache<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanelsCache =
+            aggregateCache(MAX_DETAIL_PANELS_CACHE_ENTRIES, DETAIL_PANELS_CACHE_TTL_MILLIS);
+    private final Cache<String, AggregateEntry<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> definitionCache =
+            aggregateCache(MAX_DEFINITION_CACHE_ENTRIES, DEFINITION_CACHE_TTL_MILLIS);
 
-    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureAdoptionAuditVO>> adoptionAuditCache =
-            new ConcurrentHashMap<>();
+    private final Cache<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
+            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
+    private final Cache<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
+            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
+    private final Cache<String, AggregateEntry<InfrastructureAdoptionAuditVO>> adoptionAuditCache =
+            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
 
     /**
      * 扫描或刷新完成后标记派生聚合为陈旧（SWR 零抖动）：
@@ -1644,71 +1626,40 @@ public class InfrastructureResourceLocatorServiceImpl
         markStale(instanceTypeMatrixCache);
         markStale(adoptionAuditCache);
         markStale(sourcesCache);
-        tableMetadataCache.clear();
-        detailPanelsCache.clear();
-        definitionCache.clear();
+        markStale(tableMetadataCache);
+        markStale(detailPanelsCache);
+        markStale(definitionCache);
         if (clearInstanceNames) {
-            sourceInstanceNamesCache.clear();
+            markStale(sourceInstanceNamesCache);
         }
     }
 
     /** 将缓存中所有条目置为软陈旧（cachedAt=0L），保留上次有效值与 refreshedAt 供 SWR 立即返回。 */
-    static <T> void markStale(ConcurrentHashMap<String, AggregateEntry<T>> cache) {
-        if (cache == null || cache.isEmpty()) {
+    static <T> void markStale(Cache<String, AggregateEntry<T>> cache) {
+        if (cache == null || cache.estimatedSize() == 0) {
             return;
         }
-        cache.replaceAll((key, entry) -> entry == null
-                ? null
+        cache.asMap().replaceAll((key, entry) -> entry == null ? null
                 : new AggregateEntry<>(0L, entry.refreshedAt, entry.value, entry.degraded, true));
     }
 
-    /** 通用有界单飞短 TTL 缓存（失败异常不落缓存；支持 forceRefresh 强制回源覆盖）。 */
-    private <T> T singleFlightTtl(
-            ConcurrentHashMap<String, AggregateEntry<T>> cache,
-            ConcurrentHashMap<String, Object> locks,
-            String cacheKey,
-            long ttlMillis,
-            int maxEntries,
-            boolean forceRefresh,
-            java.util.function.Supplier<T> loader) {
-        long now = System.currentTimeMillis();
-        if (!forceRefresh) {
-            AggregateEntry<T> hit = cache.get(cacheKey);
-            if (hit != null && now - hit.cachedAt < ttlMillis) {
-                return hit.value;
-            }
-        }
-        if (locks.size() > maxEntries * 2) {
-            locks.clear();
-        }
-        Object guard = locks.computeIfAbsent(cacheKey, k -> new Object());
-        synchronized (guard) {
-            long lockedNow = System.currentTimeMillis();
-            if (!forceRefresh) {
-                AggregateEntry<T> hit = cache.get(cacheKey);
-                if (hit != null && lockedNow - hit.cachedAt < ttlMillis) {
-                    return hit.value;
-                }
-            }
-            T computed = loader.get();
-            if (cache.size() >= maxEntries) {
-                cache.clear();
-            }
-            cache.put(cacheKey, new AggregateEntry<>(System.currentTimeMillis(), computed));
-            return computed;
-        }
+    private static <T> Cache<String, AggregateEntry<T>> aggregateCache(long maximumSize, long ttlMillis) {
+        return Caffeine.newBuilder().maximumSize(maximumSize)
+                .expireAfterWrite(ttlMillis, TimeUnit.MILLISECONDS).build();
     }
 
-    /** 调度器路径（/refresh-all）的显式失效入口：见接口说明。 */
+    private <T> T singleFlightTtl(Cache<String, AggregateEntry<T>> cache, String cacheKey,
+            long ttlMillis, boolean forceRefresh, java.util.function.Supplier<T> loader) {
+        return cache.asMap().compute(cacheKey, (key, current) ->
+                !forceRefresh && aggregateEntryFresh(current, ttlMillis)
+                        ? current : new AggregateEntry<>(System.currentTimeMillis(), loader.get())).value;
+    }
+
+    /** Explicit aggregate invalidation used by the refresh-all scheduler. */
     @Override
     public void invalidateAggregates() {
         invalidateAggregateCaches();
     }
-    /** 单飞锁 guard（键与缓存键同串；条目数 = 权限档组合数，随 allowed 组合有界）。 */
-    private final ConcurrentHashMap<String, Object> aggregateLockGuards =
-            new ConcurrentHashMap<>();
-    /** 波16 W-C2：stats 子查询并发闸（permits = STATS_QUERY_PARALLELISM，池线程内
-     *  query 前 acquire）——封顶聚合面的瞬时连接占用，余量留给主链与宿主常规查询。 */
     private final Semaphore statsQueryLimiter = new Semaphore(STATS_QUERY_PARALLELISM);
     /** 波16 W-C2：并行预算毫秒数（生产恒默认值；非 final 是为同包测试注资缩短
      *  预算避免单测实跑 6s——沿 AggregateEntry.cachedAt 非 final 测试注资判例）。 */
@@ -1782,98 +1733,47 @@ public class InfrastructureResourceLocatorServiceImpl
      * 仅冷启动或超过硬上限（30min）才同步计算。若刷新发生降级且硬 TTL 内已有上一份健康值，
      * 保留健康值并记录 WARN，绝不拿降级态覆写健康缓存。
      */
-    private <T> T aggregateWithCache(
-            ConcurrentHashMap<String, AggregateEntry<T>> cache,
-            String cacheKey,
-            java.util.function.Supplier<T> loader) {
-        return aggregateWithCache(
-                cache,
-                aggregateLockGuards,
-                cacheKey,
-                AGGREGATE_CACHE_TTL_MILLIS,
-                0,
-                false,
-                () -> ComputedAggregate.healthy(loader.get()),
-                null);
+    private <T> T aggregateWithCache(Cache<String, AggregateEntry<T>> cache,
+            String cacheKey, java.util.function.Supplier<T> loader) {
+        return aggregateWithCache(cache, cacheKey, AGGREGATE_CACHE_TTL_MILLIS, false,
+                () -> ComputedAggregate.healthy(loader.get()), null);
     }
 
-    private <T> T aggregateWithCache(
-            ConcurrentHashMap<String, AggregateEntry<T>> cache,
-            ConcurrentHashMap<String, Object> locks,
-            String cacheKey,
-            long ttlMillis,
-            int maxEntries,
-            boolean allowZeroCachedAtSwr,
-            java.util.function.Supplier<ComputedAggregate<T>> loader,
+    private <T> T aggregateWithCache(Cache<String, AggregateEntry<T>> cache,
+            String cacheKey, long ttlMillis, boolean allowZeroCachedAtSwr,
+            java.util.function.Supplier<ComputedAggregate<T>> loader, Consumer<T> onUpdated) {
+        AggregateEntry<T> hit = cache.getIfPresent(cacheKey);
+        if (aggregateEntryFresh(hit, ttlMillis)) return hit.value;
+        if (aggregateEntrySwrEligible(hit, System.currentTimeMillis(), allowZeroCachedAtSwr)) {
+            refreshAggregateAsync(cache, cacheKey, ttlMillis, loader, onUpdated);
+            return hit.value;
+        }
+        return computeAggregate(cache, cacheKey, ttlMillis, loader, onUpdated);
+    }
+
+    private <T> T computeAggregate(Cache<String, AggregateEntry<T>> cache, String cacheKey,
+            long ttlMillis, java.util.function.Supplier<ComputedAggregate<T>> loader,
             Consumer<T> onUpdated) {
-        AggregateEntry<T> hit = cache.get(cacheKey);
-        if (aggregateEntryFresh(hit, ttlMillis)) {
-            return hit.value;
-        }
-        if (maxEntries > 0 && locks.size() > maxEntries * 2) {
-            locks.clear();
-        }
-        Object guard = locks.computeIfAbsent(cacheKey, key -> new Object());
-        long now = System.currentTimeMillis();
-        if (aggregateEntrySwrEligible(hit, now, allowZeroCachedAtSwr)) {
-            // 软过期或后台扫描标记陈旧：先立即返回旧值（<5ms），后台单飞刷新
-            refreshAggregateAsync(cache, cacheKey, guard, ttlMillis, maxEntries, loader, onUpdated);
-            return hit.value;
-        }
-        synchronized (guard) {
-            hit = cache.get(cacheKey);
-            if (aggregateEntryFresh(hit, ttlMillis)) {
-                return hit.value;
-            }
-            if (aggregateEntrySwrEligible(hit, System.currentTimeMillis(), allowZeroCachedAtSwr)) {
-                refreshAggregateAsync(cache, cacheKey, guard, ttlMillis, maxEntries, loader, onUpdated);
-                return hit.value;
-            }
+        return cache.asMap().compute(cacheKey, (key, previous) -> {
+            if (aggregateEntryFresh(previous, ttlMillis)) return previous;
             ComputedAggregate<T> computed = loader.get();
-            return storeComputedAggregate(cache, cacheKey, maxEntries, computed, onUpdated);
-        }
-    }
-
-    private <T> T storeComputedAggregate(
-            ConcurrentHashMap<String, AggregateEntry<T>> cache,
-            String cacheKey,
-            int maxEntries,
-            ComputedAggregate<T> computed,
-            Consumer<T> onUpdated) {
-        long now = System.currentTimeMillis();
-        AggregateEntry<T> previous = cache.get(cacheKey);
-        if (computed.degraded && previous != null && !previous.degraded && previous.value != null) {
-            long previousAgeBase = previous.refreshedAt > 0L ? previous.refreshedAt : previous.cachedAt;
-            if (previousAgeBase > 0L && now - previousAgeBase < AGGREGATE_HARD_TTL_MILLIS) {
-                log.warn("[Infrastructure] 聚合刷新发生降级，保留硬 TTL 内上一份健康缓存 key={}", cacheKey);
+            long now = System.currentTimeMillis();
+            if (computed.degraded && previous != null && !previous.degraded && previous.value != null
+                    && now - previous.refreshedAt < AGGREGATE_HARD_TTL_MILLIS) {
                 long backoffCachedAt = Math.max(1L,
                         now - AGGREGATE_CACHE_TTL_MILLIS + DEGRADED_RETRY_BACKOFF_MILLIS);
-                cache.put(cacheKey, new AggregateEntry<>(
-                        backoffCachedAt, previousAgeBase, previous.value, false, true));
-                return previous.value;
+                return new AggregateEntry<>(backoffCachedAt, previous.refreshedAt,
+                        previous.value, false, true);
             }
-        }
-        if (maxEntries > 0 && cache.size() >= maxEntries && !cache.containsKey(cacheKey)) {
-            cache.clear();
-        }
-        cache.put(cacheKey, new AggregateEntry<>(now, now, computed.value, computed.degraded, false));
-        if (!computed.degraded && onUpdated != null) {
-            try {
-                onUpdated.accept(computed.value);
-            } catch (RuntimeException ignored) {
+            if (!computed.degraded && onUpdated != null) {
+                try { onUpdated.accept(computed.value); } catch (RuntimeException ignored) { }
             }
-        }
-        return computed.value;
+            return new AggregateEntry<>(now, now, computed.value, computed.degraded, false);
+        }).value;
     }
 
-    /** 后台刷新（按 key 单飞 + 信号量上限）：失败或降级保留旧健康值。 */
-    private <T> void refreshAggregateAsync(
-            ConcurrentHashMap<String, AggregateEntry<T>> cache,
-            String cacheKey,
-            Object guard,
-            long ttlMillis,
-            int maxEntries,
-            java.util.function.Supplier<ComputedAggregate<T>> loader,
+    private <T> void refreshAggregateAsync(Cache<String, AggregateEntry<T>> cache,
+            String cacheKey, long ttlMillis, java.util.function.Supplier<ComputedAggregate<T>> loader,
             Consumer<T> onUpdated) {
         if (!aggregateRefreshInFlight.add(cacheKey)) {
             return;
@@ -1883,23 +1783,13 @@ public class InfrastructureResourceLocatorServiceImpl
             return;
         }
         try {
-            AGGREGATE_REFRESHER.submit(() -> {
-                try {
-                    synchronized (guard) {
-                        AggregateEntry<T> current = cache.get(cacheKey);
-                        if (aggregateEntryFresh(current, ttlMillis)) {
-                            return;
-                        }
-                        ComputedAggregate<T> computed = loader.get();
-                        storeComputedAggregate(cache, cacheKey, maxEntries, computed, onUpdated);
-                    }
-                } catch (RuntimeException ex) {
-                    log.warn("[Infrastructure] 聚合后台刷新失败，保留上一份缓存 key={} reason={}",
+            aggregateRefresher.submit(() -> {
+                try { computeAggregate(cache, cacheKey, ttlMillis, loader, onUpdated); }
+                catch (RuntimeException ex) {
+                    log.warn("[Infrastructure] aggregate refresh failed key={} reason={}",
                             cacheKey, ex.toString());
-                } finally {
-                    aggregateRefreshLimiter.release();
-                    aggregateRefreshInFlight.remove(cacheKey);
                 }
+                finally { aggregateRefreshLimiter.release(); aggregateRefreshInFlight.remove(cacheKey); }
             });
         } catch (RuntimeException rejected) {
             aggregateRefreshLimiter.release();
@@ -1923,16 +1813,13 @@ public class InfrastructureResourceLocatorServiceImpl
             }
             InfrastructureCatalogOrigin origin = runtime.origin();
             String cacheKey = catalogStatsCacheKey(origin, allowed);
-            Object guard = aggregateLockGuards.computeIfAbsent(cacheKey, key -> new Object());
-            catalogStatsCache.computeIfPresent(cacheKey, (key, entry) -> entry == null
+            catalogStatsCache.asMap().computeIfPresent(cacheKey, (key, entry) -> entry == null
                     ? null
                     : new AggregateEntry<>(0L, entry.refreshedAt, entry.value, entry.degraded, true));
             refreshAggregateAsync(
                     catalogStatsCache,
                     cacheKey,
-                    guard,
                     AGGREGATE_CACHE_TTL_MILLIS,
-                    0,
                     () -> computeCatalogStatsWithHealth(origin, allowed),
                     this::publishCatalogStatsUpdated);
         } catch (RuntimeException ex) {
@@ -1944,7 +1831,7 @@ public class InfrastructureResourceLocatorServiceImpl
     public Map<String, Object> cachedCatalogStatsSummary() {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         AggregateEntry<InfrastructureCatalogStatsVO> best = null;
-        for (AggregateEntry<InfrastructureCatalogStatsVO> entry : catalogStatsCache.values()) {
+        for (AggregateEntry<InfrastructureCatalogStatsVO> entry : catalogStatsCache.asMap().values()) {
             if (entry == null || entry.value == null) {
                 continue;
             }
@@ -1982,7 +1869,7 @@ public class InfrastructureResourceLocatorServiceImpl
 
     private static String catalogStatsCacheKey(
             InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
-        return origin.name() + ":stats:" + allowed.hashCode();
+        return "stats:" + authorizationScopeKey(origin, allowed);
     }
 
     /**
@@ -2008,10 +1895,8 @@ public class InfrastructureResourceLocatorServiceImpl
         InfrastructureCatalogOrigin origin = runtime.origin();
         return aggregateWithCache(
                 catalogStatsCache,
-                aggregateLockGuards,
                 catalogStatsCacheKey(origin, allowed),
                 AGGREGATE_CACHE_TTL_MILLIS,
-                0,
                 true,
                 () -> computeCatalogStatsWithHealth(origin, allowed),
                 this::publishCatalogStatsUpdated);
@@ -2484,7 +2369,7 @@ public class InfrastructureResourceLocatorServiceImpl
         // 波16 W-C1：60s 缓存 + 单飞（键含权限档，沿 optionFacets 判例）；产线实测
         // 2.4s 卡顿同源（共享库 IO 窒息撞 statement timeout）。
         return aggregateWithCache(instanceTypeMatrixCache,
-                runtime.origin().name() + ":matrix:" + allowed.hashCode(),
+                "matrix:" + authorizationScopeKey(runtime.origin(), allowed),
                 () -> computeInstanceTypeMatrix(runtime.origin(), allowed));
     }
 
@@ -2571,7 +2456,7 @@ public class InfrastructureResourceLocatorServiceImpl
         // 波16 W-C1：60s 缓存 + 单飞。键含 offset（翻页形态：不同页不同结果，
         // 前端「加载更多」按 nextOffset 回传取页——同页窗内命中缓存，数据稳定）。
         return aggregateWithCache(adoptionAuditCache,
-                runtime.origin().name() + ":audit:" + allowed.hashCode()
+                "audit:" + authorizationScopeKey(runtime.origin(), allowed)
                         + ':' + offset,
                 () -> computeAdoptionAudit(offset, runtime.origin(), allowed));
     }
@@ -3142,10 +3027,8 @@ public class InfrastructureResourceLocatorServiceImpl
         // 多源容错（产线实锤 2026-08-14）+ 60s 短 TTL 单飞缓存：重复请求 <20ms，失败不入缓存。
         return singleFlightTtl(
                 tableMetadataCache,
-                tableMetadataLocks,
                 cacheKey,
                 TABLE_METADATA_CACHE_TTL_MILLIS,
-                MAX_TABLE_METADATA_CACHE_ENTRIES,
                 false,
                 () -> withLocationFailover(candidates, candidate -> scannerRegistry
                         .require(candidate.getProductType())
@@ -3489,10 +3372,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 "topic-config", runtime.origin(), resourceKey, null, null, candidates);
         return singleFlightTtl(
                 definitionCache,
-                definitionLocks,
                 cacheKey,
                 DEFINITION_CACHE_TTL_MILLIS,
-                MAX_DEFINITION_CACHE_ENTRIES,
                 false,
                 () -> {
                     try {
@@ -3524,10 +3405,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 "consumer-group-detail", runtime.origin(), resourceKey, null, null, candidates);
         return singleFlightTtl(
                 definitionCache,
-                definitionLocks,
                 cacheKey,
                 DEFINITION_CACHE_TTL_MILLIS,
-                MAX_DEFINITION_CACHE_ENTRIES,
                 false,
                 () -> {
                     try {
@@ -3566,10 +3445,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 "index-mapping", runtime.origin(), resourceKey, null, environment, candidates);
         return singleFlightTtl(
                 definitionCache,
-                definitionLocks,
                 cacheKey,
                 DEFINITION_CACHE_TTL_MILLIS,
-                MAX_DEFINITION_CACHE_ENTRIES,
                 false,
                 () -> {
                     try {
@@ -3695,10 +3572,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 "detail-panels", runtime.origin(), resourceKey, null, environment, finalLocations);
         return singleFlightTtl(
                 detailPanelsCache,
-                detailPanelsLocks,
                 cacheKey,
                 DETAIL_PANELS_CACHE_TTL_MILLIS,
-                MAX_DETAIL_PANELS_CACHE_ENTRIES,
                 refresh,
                 () -> {
                     try {
@@ -4902,7 +4777,7 @@ public class InfrastructureResourceLocatorServiceImpl
             return null;
         }
         AggregateEntry<InfrastructureCatalogStatsVO> entry =
-                catalogStatsCache.get(catalogStatsCacheKey(origin, allowed));
+                catalogStatsCache.getIfPresent(catalogStatsCacheKey(origin, allowed));
         if (entry == null || entry.value == null || entry.degraded) {
             return null;
         }
@@ -6134,16 +6009,56 @@ public class InfrastructureResourceLocatorServiceImpl
      * <p>防御：脏 key（非 64 位 hex，含 bpchar 尾随填充等）剔除而非熔断。
      */
     private static final long AUTHZ_KEYS_TTL_MILLIS = 30_000L;
-    private final ConcurrentHashMap<String, CachedAuthzKeys> authzKeysCache =
-            new ConcurrentHashMap<>();
+    private final Cache<AuthzCacheKey, Set<String>> authzKeysCache = Caffeine.newBuilder()
+            .maximumSize(4096)
+            .expireAfterWrite(AUTHZ_KEYS_TTL_MILLIS, TimeUnit.MILLISECONDS)
+            .build();
 
-    private static final class CachedAuthzKeys {
-        final List<String> keys;
-        final long cachedAt;
-        CachedAuthzKeys(List<String> keys, long cachedAt) {
-            this.keys = keys;
-            this.cachedAt = cachedAt;
+    record AuthzCacheKey(String origin, Set<String> allowed) {
+        AuthzCacheKey {
+            allowed = Set.copyOf(allowed);
         }
+    }
+
+    private static AuthzCacheKey authzCacheKey(
+            InfrastructureCatalogOrigin origin,
+            List<InfrastructureAllowedLocation> allowed) {
+        Set<String> coordinates = new LinkedHashSet<>();
+        for (InfrastructureAllowedLocation location : allowed) {
+            StringBuilder encoded = new StringBuilder();
+            appendAuthzPart(encoded, location.getProviderType());
+            appendAuthzPart(encoded, location.getEnvironment());
+            appendAuthzPart(encoded, location.getRegionId());
+            appendAuthzPart(encoded, location.getProductType());
+            appendAuthzPart(encoded, location.getRegistrationAlias());
+            appendAuthzPart(encoded, location.getInstanceId());
+            appendAuthzPart(encoded, location.getNamespaceId());
+            appendAuthzPart(encoded, location.getNamespaceName());
+            appendAuthzPart(encoded, location.getGroup());
+            appendAuthzPart(encoded, location.getDataId());
+            appendAuthzPart(encoded, location.isConnectionDataIds());
+            location.getAllowedResourceTypes().stream().map(Enum::name).sorted()
+                    .forEach(type -> appendAuthzPart(encoded, type));
+            coordinates.add(encoded.toString());
+        }
+        return new AuthzCacheKey(origin.name(), coordinates);
+    }
+
+    private static void appendAuthzPart(StringBuilder encoded, Object value) {
+        String text = value == null ? null : String.valueOf(value);
+        encoded.append(text == null ? -1 : text.length()).append(':');
+        if (text != null) {
+            encoded.append(text);
+        }
+    }
+
+    private static String authorizationScopeKey(
+            InfrastructureCatalogOrigin origin,
+            List<InfrastructureAllowedLocation> allowed) {
+        AuthzCacheKey key = authzCacheKey(origin, allowed);
+        StringBuilder encoded = new StringBuilder(key.origin());
+        key.allowed().stream().sorted().forEach(part -> appendAuthzPart(encoded, part));
+        return encoded.toString();
     }
 
     private List<String> resolveAuthorizedSourceKeys(
@@ -6155,11 +6070,10 @@ public class InfrastructureResourceLocatorServiceImpl
         if (allowed.isEmpty()) {
             return Collections.emptyList();
         }
-        String cacheKey = origin.name() + ':' + allowed.hashCode();
-        CachedAuthzKeys cached = authzKeysCache.get(cacheKey);
-        if (cached != null
-                && System.currentTimeMillis() - cached.cachedAt < AUTHZ_KEYS_TTL_MILLIS) {
-            return cached.keys;
+        AuthzCacheKey cacheKey = authzCacheKey(origin, allowed);
+        Set<String> cached = authzKeysCache.getIfPresent(cacheKey);
+        if (cached != null) {
+            return List.copyOf(cached);
         }
         // 2026-11-29 2.0.374：ALIYUN「纳管全部实例」通配坐标（instanceId=null）单独走
         // 不限定 instance_id 的查询；混进 TrustedLocationMatch 会让 PG 无法推断参数类型
@@ -6206,9 +6120,9 @@ public class InfrastructureResourceLocatorServiceImpl
                 safe.add(trimmed);
             }
         }
-        List<String> result = Collections.unmodifiableList(safe);
-        authzKeysCache.put(cacheKey, new CachedAuthzKeys(result, System.currentTimeMillis()));
-        return result;
+        Set<String> result = Collections.unmodifiableSet(new LinkedHashSet<>(safe));
+        authzKeysCache.put(cacheKey, result);
+        return List.copyOf(result);
     }
 
     /**
@@ -6318,8 +6232,13 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 投影查询并行池：fixed 8（stats 5 聚合 + search 2 查询的峰值并发；懒创建，
      * 无任务时零线程；daemon 对齐 live 池，不阻 JVM 退出）。 */
     private static ExecutorService createProjectionQueryExecutor() {
-        return Executors.newFixedThreadPool(
-                PROJECTION_QUERY_POOL_SIZE, new ProjectionQueryThreadFactory());
+        return createQueryExecutor(PROJECTION_QUERY_POOL_SIZE);
+    }
+
+    private static ExecutorService createQueryExecutor(int workers) {
+        return new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(64), new ProjectionQueryThreadFactory(),
+                new ThreadPoolExecutor.AbortPolicy());
     }
 
     /** join 并行查询并解包 CompletionException（保持串行版「mapper 异常直接冒泡」语义）。 */

@@ -12,6 +12,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 统一搜索文档（V11 infra_unified_search_doc）的维护链——命令面板「一次输入搜三类对象」
@@ -58,6 +61,9 @@ public class InfraUnifiedSearchDocMaintainer {
 
     private final InfrastructureUnifiedSearchDocMapper docMapper;
     private final TransactionTemplate transactionTemplate;
+    /** Identities whose previous projection attempt failed and must be retried next refresh. */
+    private final Set<String> dirtyConnectionIdentities =
+            ConcurrentHashMap.newKeySet();
 
     public InfraUnifiedSearchDocMaintainer(
             InfrastructureUnifiedSearchDocMapper docMapper,
@@ -76,8 +82,8 @@ public class InfraUnifiedSearchDocMaintainer {
     }
 
     /**
-     * 重写 CONNECTION 分区。入参是快照发布路径**已经读进内存**的那批记录
-     * （StoreImpl.rewriteConnectionSearchDocs 的返回值），不再查库。
+     * 增量维护 CONNECTION 分区。入参是快照发布路径**已经读进内存**的那批记录
+     * （StoreImpl.rewriteConnectionSearchDocs 的返回值），不再读连接事实表。
      *
      * <p>只读 record 的**强类型列**，从不碰 record_json——所以「一条坏 record_json」
      * 这个 Task 6 踩过的失效模式在本路径上根本不存在，而不只是被 catch 兜住。</p>
@@ -97,15 +103,38 @@ public class InfraUnifiedSearchDocMaintainer {
         return runQuietly(CONNECTION, new Runnable() {
             @Override
             public void run() {
-                docMapper.deleteByObjectType(CONNECTION);
+                Set<String> currentKeys = new LinkedHashSet<String>();
+                for (InfrastructureUnifiedSearchDoc doc : docs) {
+                    currentKeys.add(doc.getObjectKey());
+                }
+                List<String> existing = docMapper.findObjectKeysByType(CONNECTION);
                 for (int from = 0; from < docs.size(); from += UPSERT_BATCH) {
                     int to = Math.min(from + UPSERT_BATCH, docs.size());
                     // 非空契约：空集合会生成 VALUES 后悬空的非法 SQL。
                     docMapper.upsertBatch(new ArrayList<InfrastructureUnifiedSearchDoc>(
                             docs.subList(from, to)));
                 }
+                if (!dirtyConnectionIdentities.isEmpty()) {
+                    // A failed batch is retried from the next full snapshot. The current
+                    // input is authoritative, so identities no longer present are cleaned
+                    // by the same diff below rather than retained forever.
+                    dirtyConnectionIdentities.clear();
+                }
+                if (existing != null && !existing.isEmpty()) {
+                    List<String> stale = new ArrayList<String>();
+                    for (String existingKey : existing) {
+                        if (!currentKeys.contains(existingKey)) {
+                            stale.add(existingKey);
+                        }
+                    }
+                    for (int from = 0; from < stale.size(); from += UPSERT_BATCH) {
+                        int to = Math.min(from + UPSERT_BATCH, stale.size());
+                        docMapper.deleteByObjectKeys(CONNECTION,
+                                new ArrayList<String>(stale.subList(from, to)));
+                    }
+                }
             }
-        });
+        }, docs);
     }
 
     /**
@@ -185,6 +214,11 @@ public class InfraUnifiedSearchDocMaintainer {
      * （PG 语句失败后事务已 aborted，提交照样炸）。
      */
     private boolean runQuietly(String objectType, final Runnable body) {
+        return runQuietly(objectType, body, null);
+    }
+
+    private boolean runQuietly(String objectType, final Runnable body,
+                               List<InfrastructureUnifiedSearchDoc> retryDocs) {
         try {
             transactionTemplate.execute(status -> {
                 body.run();
@@ -197,6 +231,13 @@ public class InfraUnifiedSearchDocMaintainer {
             // 放大成「主功能不可用」——失效放大方向反了（Task 6 同款判断）。
             log.warn("统一搜索文档 {} 分区刷新失败，已降级跳过；命令面板该分区暂看旧数据",
                     objectType, failure);
+            if (CONNECTION.equals(objectType) && retryDocs != null) {
+                for (InfrastructureUnifiedSearchDoc doc : retryDocs) {
+                    if (doc != null && doc.getObjectKey() != null) {
+                        dirtyConnectionIdentities.add(doc.getObjectKey());
+                    }
+                }
+            }
             return false;
         }
     }

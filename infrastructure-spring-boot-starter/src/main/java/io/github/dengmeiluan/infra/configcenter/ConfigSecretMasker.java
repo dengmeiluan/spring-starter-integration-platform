@@ -3,8 +3,8 @@ package io.github.dengmeiluan.infra.configcenter;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import com.google.re2j.Matcher;
+import com.google.re2j.Pattern;
 
 /**
  * 配置原文脱敏：**生产命名空间**下把「账号/密钥类键」的值打码，键名与结构保持原样。
@@ -34,7 +34,7 @@ public final class ConfigSecretMasker {
 
     /** 行级 `key = value` / `key: value` / `"key": "value"`，容忍 YAML 列表前缀、数组下标、引号与结尾逗号（排除 `scheme://` 误拆）。 */
     private static final Pattern LINE = Pattern.compile(
-            "^(\\s*(?:-\\s+)?)(['\"]?)([A-Za-z0-9_.\\-\\[\\]]+)\\2(\\s*(?:=|:(?!//))\\s*)(.*?)(\\s*,?\\s*)$");
+            "^(\\s*(?:-\\s+)?)(['\"]?)([A-Za-z0-9_.\\-\\[\\]]+)['\"]?(\\s*(?:=|:)\\s*)(.*?)(\\s*,?\\s*)$");
 
     /** 同一行里出现多组 `"key": "value"` 的 JSON（行级匹配覆盖不到，单独再过一遍；值支持 `\"` 等转义）。 */
     private static final Pattern JSON_PAIR = Pattern.compile(
@@ -91,7 +91,7 @@ public final class ConfigSecretMasker {
 
     /** YAML 列表项中的独立 URL（无 key 前缀），允许尾部逗号或行内 `# 注释`，命中内嵌凭据时整值打码。 */
     private static final Pattern YAML_LIST_URL = Pattern.compile(
-            "^(\\s*-\\s+)(['\"]?)([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s'\"]+?)\\2(\\s*(?:,\\s*(?:#.*)?|\\s+#.*)?)$");
+            "^(\\s*-\\s+)(['\"]?)([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s'\"]+?)['\"]?(\\s*(?:,\\s*(?:#.*)?|\\s+#.*)?)$");
 
     /** JSON 数组 / 独立双引号字符串值（顺序逐串消费，排除带后置 `:` 的对象键名，支持 `\"` 转义）。 */
     private static final Pattern JSON_STANDALONE_STRING = Pattern.compile(
@@ -109,6 +109,7 @@ public final class ConfigSecretMasker {
             "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----");
     private static final Pattern PEM_PRIVATE_KEY_END = Pattern.compile(
             "-----END [A-Z0-9 ]*(?:PRIVATE )?KEY(?: BLOCK)?-----");
+    private static final Pattern SCHEME_LINE = Pattern.compile("^\\s*[A-Za-z][A-Za-z0-9+.-]*://");
 
     private ConfigSecretMasker() {
     }
@@ -375,8 +376,8 @@ public final class ConfigSecretMasker {
         if (!hasUnescapedTrailingBackslash(line)) {
             return false;
         }
-        Matcher m = LINE.matcher(line);
-        if (!m.matches() || !m.group(4).contains("=")) {
+        Matcher m = SCHEME_LINE.matcher(line).find() ? null : LINE.matcher(line);
+        if (m == null || !m.matches() || !m.group(4).contains("=")) {
             return false;
         }
         return maskedValue(m.group(3), m.group(5), scope, fieldAllowlist) && !isAlreadyMasked(m.group(5));
@@ -472,8 +473,10 @@ public final class ConfigSecretMasker {
             }
             return line;
         }
-        Matcher m = LINE.matcher(line);
-        if (!m.matches() || !maskedValue(m.group(3), m.group(5), scope, fieldAllowlist)) {
+        // RE2J intentionally has no look-around. Keep the old `:(?!//)` boundary
+        // by excluding URI scheme lines before applying the linear-time key matcher.
+        Matcher m = SCHEME_LINE.matcher(line).find() ? null : LINE.matcher(line);
+        if (m == null || !m.matches() || !maskedValue(m.group(3), m.group(5), scope, fieldAllowlist)) {
             return line;
         }
         String quote = m.group(2);

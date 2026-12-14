@@ -6,7 +6,7 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import org.yaml.snakeyaml.error.YAMLException;
 import io.github.dengmeiluan.infra.common.BizException;
 
 import java.io.IOException;
@@ -31,7 +31,7 @@ public class ConfigDocumentDecoder {
     private static final String DEPTH_LIMIT_MESSAGE = "配置结构层级过深";
 
     private final ObjectMapper jsonMapper = mapper(new ObjectMapper());
-    private final ObjectMapper yamlMapper = mapper(new ObjectMapper(new YAMLFactory()));
+    private final ObjectMapper yamlMapper = mapper(new ObjectMapper(ConfigYamlSupport.newFactory()));
 
     public Map<String, String> decode(String format, String content) {
         if (content == null) {
@@ -51,6 +51,9 @@ public class ConfigDocumentDecoder {
             if ("properties".equals(normalizedFormat)) {
                 return decodeProperties(content);
             }
+            if ("yaml".equals(normalizedFormat) || "yml".equals(normalizedFormat)) {
+                ConfigYamlSupport.validate(content);
+            }
             return decodeTree("json".equals(normalizedFormat) ? jsonMapper : yamlMapper, content);
         } catch (DuplicateKeyException exception) {
             throw new BizException(DUPLICATE_KEY_MESSAGE);
@@ -61,6 +64,11 @@ public class ConfigDocumentDecoder {
         } catch (JsonProcessingException exception) {
             if (isDuplicateFieldFailure(exception)) {
                 throw new BizException(DUPLICATE_KEY_MESSAGE);
+            }
+            throw new BizException(PARSE_FAILURE_MESSAGE);
+        } catch (YAMLException exception) {
+            if (exception.getMessage() != null && exception.getMessage().startsWith("Nesting Depth exceeded")) {
+                throw new BizException(DEPTH_LIMIT_MESSAGE);
             }
             throw new BizException(PARSE_FAILURE_MESSAGE);
         } catch (Exception exception) {

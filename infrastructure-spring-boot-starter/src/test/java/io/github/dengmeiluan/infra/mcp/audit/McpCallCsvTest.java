@@ -148,4 +148,18 @@ class McpCallCsvTest {
         String csv = McpCallCsv.render(view);
         assertEquals(1, csv.substring(1).split("\r\n").length, "非法行被跳过，只剩表头");
     }
+
+    @Test
+    void neutralizesExcelFormulaCells() {
+        Map<String, Object> row = call("requestId", "=CMD|' /C calc'!A1",
+                "keyName", "+1+1", "keyId", "-2+3", "method", "@SUM(1,2)",
+                "tool", "\tTEXT", "ok", "\rFORMULA");
+        String csv = McpCallCsv.render(view(row));
+        assertTrue(csv.contains("'=CMD|"));
+        assertTrue(csv.contains("'+1+1"));
+        assertTrue(csv.contains("'-2+3"));
+        assertTrue(csv.contains("'@SUM"));
+        assertTrue(csv.contains("'\tTEXT"));
+        assertTrue(csv.contains("'\rFORMULA"));
+    }
 }

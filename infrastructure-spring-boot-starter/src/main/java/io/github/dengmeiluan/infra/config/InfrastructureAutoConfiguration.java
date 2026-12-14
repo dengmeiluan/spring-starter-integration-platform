@@ -59,7 +59,8 @@ import org.springframework.data.redis.core.RedisTemplate;
 @Import({
         InfrastructureMyBatisConfig.class,
         InfrastructureSchemaConfig.class,
-        io.github.dengmeiluan.infra.audit.InfrastructureSecurityAuditAutoConfiguration.class
+        io.github.dengmeiluan.infra.audit.InfrastructureSecurityAuditAutoConfiguration.class,
+        io.github.dengmeiluan.infra.audit.InfrastructureMaintenanceLockConfiguration.class
 })
 public class InfrastructureAutoConfiguration {
 
@@ -242,7 +243,9 @@ public class InfrastructureAutoConfiguration {
             org.springframework.beans.factory.ObjectProvider<
                     io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService> configCenterProvider,
             org.springframework.beans.factory.ObjectProvider<
-                    io.github.dengmeiluan.infra.core.InfrastructureConnectionService> connectionServiceProvider) {
+                    io.github.dengmeiluan.infra.core.InfrastructureConnectionService> connectionServiceProvider,
+            org.springframework.beans.factory.ObjectProvider<net.javacrumbs.shedlock.core.LockProvider>
+                    lockProvider) {
         io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapStore =
                 snapshotStoreProvider == null ? null : snapshotStoreProvider.getIfAvailable();
         io.github.dengmeiluan.infra.core.InfrastructureDependencyEdgeStore edgeStore =
@@ -308,6 +311,9 @@ public class InfrastructureAutoConfiguration {
         io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService syncService =
                 new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService(
                         snapStore, edgeStore, source, connSupplier, null);
+        if (lockProvider != null) {
+            syncService.setLockProvider(lockProvider.getIfAvailable());
+        }
         syncService.startScheduler(15L, 300L);
         return syncService;
     }
