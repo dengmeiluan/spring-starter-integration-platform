@@ -215,7 +215,7 @@
         <dependency>
             <groupId>com.aliyun</groupId>
             <artifactId>rds20140815</artifactId>
-            <version>10.3.2</version>
+            <version>15.4.0</version>
             <scope>provided</scope>
         </dependency>
         <!-- 对齐宿主 provided，dependency:list 实证 5.8.0 -->
