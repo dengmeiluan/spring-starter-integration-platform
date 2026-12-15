@@ -48,6 +48,9 @@ public interface InfrastructureResourceLogicalGroupMapper {
     int deleteByIdentity(@Param("origin") InfrastructureCatalogOrigin origin,
                          @Param("logicalIdentity") String logicalIdentity);
 
+    int deleteByIdentities(@Param("origin") InfrastructureCatalogOrigin origin,
+                           @Param("logicalIdentities") List<String> logicalIdentities);
+
     long countByOrigin(@Param("origin") InfrastructureCatalogOrigin origin);
 
     /** 孤儿清理用：汇总表现有 identity 全量清单。 */

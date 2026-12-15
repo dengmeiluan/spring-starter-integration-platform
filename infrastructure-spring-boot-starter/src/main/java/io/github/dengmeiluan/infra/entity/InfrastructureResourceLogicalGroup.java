@@ -28,6 +28,8 @@ public class InfrastructureResourceLogicalGroup {
     /** 组内环境集合（dev/qa/uat/prod 固定序去重 CSV）。 */
     private String environments;
     private Integer memberCount;
+    /** Distinct active source keys, carried to the search projection during incremental refresh. */
+    private Integer sourceCount;
     private Integer instanceCount;
     private Integer databaseCount;
     private InfrastructureStructureStatus structureStatus;

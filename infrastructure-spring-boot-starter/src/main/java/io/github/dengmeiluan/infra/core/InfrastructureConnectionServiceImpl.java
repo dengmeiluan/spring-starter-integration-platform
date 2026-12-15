@@ -59,8 +59,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -416,11 +422,79 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
     private static final ExecutorService SNAPSHOT_LOADER =
             Executors.newThreadPerTaskExecutor(
                     Thread.ofVirtual().name("infra-snapshot-load-", 0).factory());
+    private static final ExecutorService PROJECTION_READ_EXECUTOR =
+            new ThreadPoolExecutor(7, 7, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(32),
+                    Thread.ofVirtual().name("infra-connection-projection-", 0).factory(),
+                    new ThreadPoolExecutor.AbortPolicy());
     static {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             DISCOVERY_EXECUTOR.shutdown();
             SNAPSHOT_LOADER.shutdown();
+            PROJECTION_READ_EXECUTOR.shutdown();
         }, "infra-connection-executors-shutdown"));
+    }
+
+    private static final class ProjectionPage {
+        private final long total;
+        private final List<InfrastructureConnectionSearchDoc> rows;
+
+        private ProjectionPage(long total, List<InfrastructureConnectionSearchDoc> rows) {
+            this.total = total;
+            this.rows = rows;
+        }
+    }
+
+    private static ProjectionPage projectionPage(
+            InfrastructureConnectionSearchDocMapper docMapper,
+            String snapshotVersion,
+            String where,
+            String orderBy,
+            int offset,
+            int pageSize) {
+        String origin = InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN;
+        Future<Long> total = submitProjectionRead(
+                () -> docMapper.count(origin, snapshotVersion, where));
+        Future<List<InfrastructureConnectionSearchDoc>> page = submitProjectionRead(
+                () -> docMapper.selectPage(origin, snapshotVersion, where, orderBy, offset, pageSize));
+        try {
+            return new ProjectionPage(awaitProjectionRead(total), awaitProjectionRead(page));
+        } catch (RuntimeException | Error failure) {
+            total.cancel(true);
+            page.cancel(true);
+            throw failure;
+        }
+    }
+
+    private static <T> Future<T> submitProjectionRead(Supplier<T> query) {
+        Supplier<T> routed = InfrastructureCancelContext.wrapSupplier(
+                io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(query));
+        FutureTask<T> task = new FutureTask<>(routed::get);
+        try {
+            PROJECTION_READ_EXECUTOR.execute(task);
+        } catch (RejectedExecutionException poolUnavailable) {
+            task.run();
+        }
+        return task;
+    }
+
+    private static <T> T awaitProjectionRead(Future<T> read) {
+        try {
+            return read.get();
+        } catch (InterruptedException interrupted) {
+            read.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("projection read interrupted");
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            throw new IllegalStateException("projection read failed", cause);
+        }
     }
 
     private final CircuitBreaker storeCircuitBreaker = CircuitBreaker.of(
@@ -556,7 +630,10 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             InfrastructureConnectionListVO fullSnapshot,
             InfrastructureConnectionQuery query,
             RuntimeException failure) {
-        if (fullSnapshot == null || !isStoreFailure(failure) || !canServeFromMemory(query)) {
+        if (fullSnapshot == null
+                || failure instanceof java.util.concurrent.CancellationException
+                || !isStoreFailure(failure)
+                || !canServeFromMemory(query)) {
             return null;
         }
         markStoreFailure(failure);
@@ -882,13 +959,11 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         String where = connectionWhere(query);
         String orderBy = orderByOf(query.getSortBy(), query.getSortOrder());
         String snapshotVersion = fullSnapshot.getSnapshotVersion();
-        long total = docMapper.count(
-                InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                snapshotVersion, where);
         int offset = (query.getPageNum() - 1) * query.getPageSize();
-        List<InfrastructureConnectionSearchDoc> page = docMapper.selectPage(
-                InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                snapshotVersion, where, orderBy, offset, query.getPageSize());
+        ProjectionPage projectionPage = projectionPage(
+                docMapper, snapshotVersion, where, orderBy, offset, query.getPageSize());
+        long total = projectionPage.total;
+        List<InfrastructureConnectionSearchDoc> page = projectionPage.rows;
         /*
          * 2026-11-24 多实例实测：投影行按 snapshot_version 过滤，而 L1 快照可能落后于
          * **另一个实例**刚发布的版本（共享库/并行宿主）——旧版本号查投影恒 0 行，
@@ -905,30 +980,38 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                 cache.put(key, published.get());
                 fullSnapshot = cachedView(published.get().getList());
                 snapshotVersion = fullSnapshot.getSnapshotVersion();
-                total = docMapper.count(
-                        InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                        snapshotVersion, where);
-                page = docMapper.selectPage(
-                        InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
-                        snapshotVersion, where, orderBy, offset, query.getPageSize());
+                projectionPage = projectionPage(
+                        docMapper, snapshotVersion, where, orderBy, offset, query.getPageSize());
+                total = projectionPage.total;
+                page = projectionPage.rows;
                 log.info("CONN_PROJECTION_VERSION_RELOADED version={}", snapshotVersion);
             }
         }
-        List<InfrastructureConnectionVO> records = page.stream()
-                .map(this::toConnectionVO)
-                .collect(java.util.stream.Collectors.toList());
-        records = withResourceCounts(records, snapshotVersion);
-        List<String> warnings = new ArrayList<>(fullSnapshot.getWarnings());
-        String unsupported = unsupportedFilterDimensionsWarning(query);
-        if (unsupported != null) {
-            warnings.add(unsupported);
+        final String projectionSnapshotVersion = snapshotVersion;
+        final long projectionTotal = total;
+        Future<InfrastructureConnectionScopeSummaryVO> scopeSummary = submitProjectionRead(
+                () -> scopeSummaryOf(docMapper, projectionSnapshotVersion, where, projectionTotal));
+        try {
+            ConnectionFacets connectionFacets = cachedFacetsOf(docMapper, projectionSnapshotVersion);
+            List<InfrastructureConnectionVO> records = page.stream()
+                    .map(this::toConnectionVO)
+                    .collect(java.util.stream.Collectors.toList());
+            records = withResourceCounts(records, snapshotVersion);
+            List<String> warnings = new ArrayList<>(fullSnapshot.getWarnings());
+            String unsupported = unsupportedFilterDimensionsWarning(query);
+            if (unsupported != null) {
+                warnings.add(unsupported);
+            }
+            return new InfrastructureConnectionListVO(
+                    records, fullSnapshot.getOptions(), warnings,
+                    fullSnapshot.getCacheExpiresAt(), fullSnapshot.isFromCache(),
+                    snapshotVersion, fullSnapshot.getLastAttemptAt(),
+                    fullSnapshot.getLastSuccessfulRefreshAt(), fullSnapshot.getSourceStatuses(),
+                    total, connectionFacets, awaitProjectionRead(scopeSummary));
+        } catch (RuntimeException | Error failure) {
+            scopeSummary.cancel(true);
+            throw failure;
         }
-        return new InfrastructureConnectionListVO(
-                records, fullSnapshot.getOptions(), warnings,
-                fullSnapshot.getCacheExpiresAt(), fullSnapshot.isFromCache(),
-                snapshotVersion, fullSnapshot.getLastAttemptAt(),
-                fullSnapshot.getLastSuccessfulRefreshAt(), fullSnapshot.getSourceStatuses(),
-                total, cachedFacetsOf(docMapper, snapshotVersion), scopeSummaryOf(docMapper, snapshotVersion, where, total));
     }
 
     /**
@@ -1151,12 +1234,31 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
     private ConnectionFacets facetsOf(
             InfrastructureConnectionSearchDocMapper docMapper, String snapshotVersion) {
         String origin = InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN;
-        return new ConnectionFacets(
-                facetMap(docMapper.environmentFacets(origin, snapshotVersion)),
-                facetMap(docMapper.productTypeFacets(origin, snapshotVersion)),
-                facetMap(docMapper.parseStatusFacets(origin, snapshotVersion)),
-                facetMap(docMapper.credentialStatusFacets(origin, snapshotVersion)),
-                facetMap(docMapper.architectureFacets(origin, snapshotVersion)));
+        Future<List<InfrastructureFacetCountVO>> environments = submitProjectionRead(
+                () -> docMapper.environmentFacets(origin, snapshotVersion));
+        Future<List<InfrastructureFacetCountVO>> productTypes = submitProjectionRead(
+                () -> docMapper.productTypeFacets(origin, snapshotVersion));
+        Future<List<InfrastructureFacetCountVO>> parseStatuses = submitProjectionRead(
+                () -> docMapper.parseStatusFacets(origin, snapshotVersion));
+        Future<List<InfrastructureFacetCountVO>> credentialStatuses = submitProjectionRead(
+                () -> docMapper.credentialStatusFacets(origin, snapshotVersion));
+        Future<List<InfrastructureFacetCountVO>> architectures = submitProjectionRead(
+                () -> docMapper.architectureFacets(origin, snapshotVersion));
+        try {
+            return new ConnectionFacets(
+                    facetMap(awaitProjectionRead(environments)),
+                    facetMap(awaitProjectionRead(productTypes)),
+                    facetMap(awaitProjectionRead(parseStatuses)),
+                    facetMap(awaitProjectionRead(credentialStatuses)),
+                    facetMap(awaitProjectionRead(architectures)));
+        } catch (RuntimeException | Error failure) {
+            environments.cancel(true);
+            productTypes.cancel(true);
+            parseStatuses.cancel(true);
+            credentialStatuses.cancel(true);
+            architectures.cancel(true);
+            throw failure;
+        }
     }
 
     private static Map<String, Long> facetMap(List<InfrastructureFacetCountVO> facets) {

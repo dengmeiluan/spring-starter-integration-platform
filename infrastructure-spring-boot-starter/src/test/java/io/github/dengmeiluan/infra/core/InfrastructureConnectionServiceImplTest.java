@@ -78,6 +78,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -752,6 +753,145 @@ class InfrastructureConnectionServiceImplTest {
         overflow.setPageNum(10_001);
         assertEquals("分页页码超出上限", assertThrows(BizException.class,
                 () -> fixture.service.list(overflow)).getMessage());
+    }
+
+    @Test
+    void coldFacetReadsRunConcurrentlyOnVirtualThreads() throws Exception {
+        Fixture fixture = fixture(false);
+        CountDownLatch started = new CountDownLatch(5);
+        CountDownLatch release = new CountDownLatch(1);
+        fixture.docMapper.beforeFacetRead = () -> {
+            assertTrue(Thread.currentThread().isVirtual(), "facet reads use virtual threads");
+            started.countDown();
+            awaitReadRelease(release);
+        };
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<InfrastructureConnectionListVO> result = caller.submit(
+                    () -> fixture.service.list(new InfrastructureConnectionQuery()));
+
+            assertTrue(started.await(2, TimeUnit.SECONDS),
+                    "all five cold facet GROUP BY reads should overlap");
+            release.countDown();
+            assertNotNull(result.get(2, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            caller.shutdownNow();
+        }
+    }
+
+    @Test
+    void projectionCountAndPageReadsRunConcurrently() throws Exception {
+        Fixture fixture = fixture(false);
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        Runnable beforeRead = () -> {
+            started.countDown();
+            awaitReadRelease(release);
+        };
+        fixture.docMapper.beforeCountRead = beforeRead;
+        fixture.docMapper.beforePageRead = beforeRead;
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<InfrastructureConnectionListVO> result = caller.submit(
+                    () -> fixture.service.list(new InfrastructureConnectionQuery()));
+
+            assertTrue(started.await(2, TimeUnit.SECONDS),
+                    "count and page reads should overlap");
+            release.countDown();
+            assertNotNull(result.get(2, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            caller.shutdownNow();
+        }
+    }
+
+    @Test
+    void parallelReadsRetainCancellationAndInteractiveReadContexts() {
+        Fixture fixture = fixture(false);
+        InfrastructureCancelContext.CancelToken token = InfrastructureCancelContext.create();
+        Runnable assertContext = () -> {
+            assertSame(token, InfrastructureCancelContext.current());
+            assertTrue(io.github.dengmeiluan.infra.config.InfrastructureReadRoute.interactive());
+        };
+        fixture.docMapper.beforeCountRead = assertContext;
+        fixture.docMapper.beforePageRead = assertContext;
+        fixture.docMapper.beforeFacetRead = assertContext;
+        io.github.dengmeiluan.infra.config.InfrastructureReadRoute.enter();
+        try (InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.enter(token)) {
+            assertNotNull(fixture.service.list(new InfrastructureConnectionQuery()));
+        } finally {
+            io.github.dengmeiluan.infra.config.InfrastructureReadRoute.exit();
+        }
+    }
+
+    @Test
+    void cancelledProjectionReadPropagatesWithoutStoreFailureFallback() {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+        var cancelled = new java.util.concurrent.CancellationException("canceling statement on request cancellation");
+        fixture.docMapper.beforeCountRead = () -> { throw cancelled; };
+
+        assertSame(cancelled, assertThrows(java.util.concurrent.CancellationException.class,
+                () -> fixture.service.list(new InfrastructureConnectionQuery())));
+    }
+
+    @Test
+    void cancelledFacetReadPropagatesWithoutStoreFailureFallback() {
+        Fixture fixture = fixture(false);
+        var cancelled = new java.util.concurrent.CancellationException("canceling statement on request cancellation");
+        fixture.docMapper.beforeFacetRead = () -> { throw cancelled; };
+
+        assertSame(cancelled, assertThrows(java.util.concurrent.CancellationException.class,
+                () -> fixture.service.list(new InfrastructureConnectionQuery())));
+    }
+
+    @Test
+    void cancellingProjectionRequestInterruptsOutstandingReads() throws Exception {
+        Fixture fixture = fixture(false);
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch finished = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        Runnable beforeRead = () -> {
+            started.countDown();
+            try {
+                awaitReadRelease(release);
+            } finally {
+                finished.countDown();
+            }
+        };
+        fixture.docMapper.beforeCountRead = beforeRead;
+        fixture.docMapper.beforePageRead = beforeRead;
+        InfrastructureCancelContext.CancelToken token = InfrastructureCancelContext.create();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> result = caller.submit(() -> {
+                try (InfrastructureCancelContext.Scope ignored = InfrastructureCancelContext.enter(token)) {
+                    assertThrows(java.util.concurrent.CancellationException.class,
+                            () -> fixture.service.list(new InfrastructureConnectionQuery()));
+                }
+            });
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+
+            token.cancel("request cancelled");
+
+            result.get(2, TimeUnit.SECONDS);
+            assertTrue(finished.await(2, TimeUnit.SECONDS), "both reads should be interrupted");
+        } finally {
+            release.countDown();
+            caller.shutdownNow();
+        }
+    }
+
+    private static void awaitReadRelease(CountDownLatch release) {
+        try {
+            if (!release.await(3, TimeUnit.SECONDS)) {
+                throw new AssertionError("projection read was not released");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("projection read interrupted");
+        }
     }
 
     /**
@@ -2554,6 +2694,9 @@ class InfrastructureConnectionServiceImplTest {
          * 复现「库在、投影表停摆」时的读路径（count/select 全 statement timeout）。
          */
         volatile boolean failProjectionRead;
+        volatile Runnable beforeCountRead;
+        volatile Runnable beforePageRead;
+        volatile Runnable beforeFacetRead;
 
         private void maybeFailProjection() {
             if (failProjectionRead) {
@@ -2595,6 +2738,7 @@ class InfrastructureConnectionServiceImplTest {
         @Override
         public long count(String origin, String snapshotVersion, String whereSql) {
             maybeFailProjection();
+            runHook(beforeCountRead);
             return filtered(snapshotVersion, whereSql).size();
         }
 
@@ -2615,6 +2759,7 @@ class InfrastructureConnectionServiceImplTest {
                 String origin, String snapshotVersion, String whereSql,
                 String orderBySql, int offset, int pageSize) {
             maybeFailProjection();
+            runHook(beforePageRead);
             observedOffsets.add(offset);
             List<InfrastructureConnectionSearchDoc> docs = filtered(snapshotVersion, whereSql);
             int from = Math.min(Math.max(offset, 0), docs.size());
@@ -2879,6 +3024,7 @@ class InfrastructureConnectionServiceImplTest {
         private List<InfrastructureFacetCountVO> facets(
                 String snapshotVersion,
                 java.util.function.Function<InfrastructureConnectionSearchDoc, String> column) {
+            runHook(beforeFacetRead);
             Map<String, InfrastructureFacetCountVO> counts = new TreeMap<>();
             for (InfrastructureConnectionSearchDoc doc : mirror(snapshotVersion)) {
                 String value = column.apply(doc);
@@ -2895,6 +3041,12 @@ class InfrastructureConnectionServiceImplTest {
                 vo.setFacetCount(vo.getFacetCount() + 1L);
             }
             return new ArrayList<>(counts.values());
+        }
+
+        private static void runHook(Runnable hook) {
+            if (hook != null) {
+                hook.run();
+            }
         }
     }
 

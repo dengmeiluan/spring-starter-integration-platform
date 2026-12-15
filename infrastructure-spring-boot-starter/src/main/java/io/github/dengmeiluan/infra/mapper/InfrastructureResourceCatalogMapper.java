@@ -56,6 +56,10 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("sourceKeys") List<String> sourceKeys);
 
+    /** Registry coordinates whose source currently has at least one active catalog row. */
+    List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow>
+            selectActiveSourceRegistryRows(@Param("origin") InfrastructureCatalogOrigin origin);
+
     /**
      * 登记对账（2026-11-26，2.0.229）：退役某作用域内**本轮未发现**的孤儿注册行。
      *

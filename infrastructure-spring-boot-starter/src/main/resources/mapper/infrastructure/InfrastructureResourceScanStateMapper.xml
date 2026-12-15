@@ -222,16 +222,9 @@
         order by t.source_key asc
     </select>
 
-    <!-- 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 对账查询侧——
-         scannedCount=scan_state.resource_count（最近一轮扫描上报数），
-         catalogActiveCount=同 source_key 目录活跃行数（相关子查询计数，走
-         idx_infra_resource_catalog_origin_source 前缀），
-         graceRetainedCount=同 source_key 目录活跃且 consecutive_missing_count > 0 的宽限期待下线观察行数。
-         同时取 s.status/s.error_code 与源注册表 min(product_type)/min(registration_alias)，
-         供服务层归因四态（MATCHED/PARTIAL_CAPPED/GRACE_RETAINED/DRIFT）并拼出可读 sourceLabel。
-         授权下推：authzSourceKeys（调用侧保证非空）。
-         2026-11-21 R168 判例：相关子查询 origin 条件走绑定常量 #{origin}，不得引用
-         非分组列 s.catalog_origin（GROUP BY 只有 source_key/resource_count/status/error_code，PG 42803）。 -->
+    <!-- 2026-11-21 波8 B3（扫描计数一致性对账）：每个来源的扫描计数与活跃目录计数。
+         catalog 先按 source_key 聚合一次，再与扫描态连接，避免每个来源执行两次相关计数。
+         授权下推：authzSourceKeys（调用侧保证非空）。 -->
     <select id="selectCountReconciliation"
             resultType="io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow">
         select s.source_key as sourceKey,
@@ -242,26 +235,35 @@
                s.status as scanStatus,
                s.error_code as errorCode,
                coalesce(s.resource_count, 0) as scannedCount,
-               (select count(1)
-                from infra_resource_catalog c
-                where c.catalog_origin = #{origin}
-                  and c.source_key = s.source_key
-                  and c.active = true) as catalogActiveCount,
-               (select count(1)
-                from infra_resource_catalog c
-                where c.catalog_origin = #{origin}
-                  and c.source_key = s.source_key
-                  and c.active = true
-                  and c.consecutive_missing_count &gt; 0) as graceRetainedCount
+               coalesce(agg.catalog_active_count, 0) as catalogActiveCount,
+               coalesce(agg.grace_retained_count, 0) as graceRetainedCount
         from infra_resource_scan_state s
         left join infra_resource_source_registry r
           on r.catalog_origin = s.catalog_origin and r.source_key = s.source_key
+        left join (
+            select catalog_origin,
+                   source_key,
+                   count(1) as catalog_active_count,
+                   sum(case when consecutive_missing_count &gt; 0 then 1 else 0 end)
+                       as grace_retained_count
+            from infra_resource_catalog
+            where catalog_origin = #{origin}
+              and active = true
+              and source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+            group by catalog_origin, source_key
+        ) agg
+          on agg.catalog_origin = s.catalog_origin
+         and agg.source_key = s.source_key
         where s.catalog_origin = #{origin}
           and s.source_key in
         <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
             #{authzSourceKey}
         </foreach>
-        group by s.source_key, s.resource_count, s.status, s.error_code
+        group by s.source_key, s.resource_count, s.status, s.error_code,
+                 agg.catalog_active_count, agg.grace_retained_count
         order by s.source_key asc
     </select>
 

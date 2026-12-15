@@ -108,6 +108,7 @@ public class InfrastructureLogicalGroupMaintenanceService {
         group.setProviderType(minEnum(members, InfrastructureResourceCatalog::getProviderType));
         group.setEnvironments(rollupEnvironments(members));
         group.setMemberCount(members.size());
+        group.setSourceCount(distinctCount(members, InfrastructureResourceCatalog::getSourceKey));
         group.setInstanceCount(distinctCount(members, InfrastructureResourceCatalog::getInstanceId));
         group.setDatabaseCount(distinctCount(members, InfrastructureResourceCatalog::getParentPath));
         group.setStructureStatus(deriveStructureStatus(members));
@@ -150,6 +151,7 @@ public class InfrastructureLogicalGroupMaintenanceService {
         groupMapper.setMaintenanceStatementTimeout();
         int groups = groupMapper.rebuildAllBySql(origin);
         int orphans = groupMapper.deleteOrphanGroupsBySql(origin);
+        searchDocMaintainer.refreshSourceCounts(origin);
         log.info("[LOGICAL-GROUP] rebuildAll origin={} groups={} orphans={} elapsedMs={}",
                 origin, groups, orphans, System.currentTimeMillis() - startedAt);
         invalidateSnapshot();
@@ -199,8 +201,9 @@ public class InfrastructureLogicalGroupMaintenanceService {
         if (!toUpsert.isEmpty()) {
             groupMapper.upsertBatch(toUpsert);
         }
-        for (String identity : toDelete) {
-            groupMapper.deleteByIdentity(origin, identity);
+        for (int from = 0; from < toDelete.size(); from += IDENTITY_BATCH) {
+            groupMapper.deleteByIdentities(origin,
+                    toDelete.subList(from, Math.min(from + IDENTITY_BATCH, toDelete.size())));
         }
         // 2.0.0 检索投影双写（规格 D2）：事实行落库后同事务整行重写投影——
         // 脱离事实事务写投影正是漂移根源；空组删除分支同步清投影（防孤儿 doc）

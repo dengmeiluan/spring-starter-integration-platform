@@ -310,6 +310,8 @@ public class InfrastructureAutoConfiguration {
                 return page == null || page.getRecords() == null
                         ? java.util.Collections.<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO>emptyList()
                         : page.getRecords();
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
             } catch (RuntimeException ex) {
                 return java.util.Collections.emptyList();
             }
@@ -364,7 +366,8 @@ public class InfrastructureAutoConfiguration {
             }
         };
         return new io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService(
-                edgeStore, snapStore, connSupplier);
+                edgeStore, snapStore, connSupplier,
+                connService == null ? null : connService::findById);
     }
 
     /**

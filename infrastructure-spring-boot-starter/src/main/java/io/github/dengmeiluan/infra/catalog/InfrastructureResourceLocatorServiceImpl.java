@@ -395,16 +395,23 @@ public class InfrastructureResourceLocatorServiceImpl
         // Task 7：environments/products/resourceTypes 改投影表 GROUP BY 一次产出
         // （数据驱动 facets；权限经 EXISTS 半连接服务端下推），60s 缓存。
         // refreshSources（配置授权语义）与 updatedAt 保留现有计算。
+        List<String> sourceKeys = sourceKeys(allowed);
+        List<String> authorizedSourceKeys = resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        CompletableFuture<Instant> latestCatalogTimeFuture = submitStatsQuery(
+                () -> latestCatalogTime(sourceKeys));
+        CompletableFuture<Instant> latestCatalogSeenAtFuture = submitStatsQuery(
+                () -> latestCatalogSeenAt(allowed));
+        CompletableFuture<InfrastructureResourceScanCoverageVO> scanCoverageFuture = submitStatsQuery(
+                () -> scanCoverage(authorizedSourceKeys));
         OptionFacets facets = optionFacets(allowed);
         List<InfrastructureResourceRefreshSourceVO> refreshSources =
                 refreshSources(refreshAllowed);
-        List<String> sourceKeys = sourceKeys(allowed);
         Instant updatedAt = latest(
-                latestCatalogTime(sourceKeys), latestCatalogSeenAt(allowed));
+                joinQuery(latestCatalogTimeFuture), joinQuery(latestCatalogSeenAtFuture));
         return new InfrastructureResourceOptionsVO(
                 facets.environments, facets.products, facets.resourceTypes, refreshSources,
                 facets.environments.contains("prod"), updatedAt, runtime.origin(),
-                scanCoverage(resolveAuthorizedSourceKeys(runtime.origin(), allowed)));
+                joinQuery(scanCoverageFuture));
     }
 
     /**
@@ -880,7 +887,7 @@ public class InfrastructureResourceLocatorServiceImpl
      */
     private static final long OPTION_FACETS_TTL_MILLIS = 60_000L;
     private final Cache<String, AggregateEntry<OptionFacets>> optionFacetsCache =
-            aggregateCache(4096, OPTION_FACETS_TTL_MILLIS);
+            aggregateCache(4096, AGGREGATE_HARD_TTL_MILLIS);
 
     /** 无权组时的空 facets（fail-closed：等价旧 TrustedLocationFilter 1=0，不触投影查询）。 */
     private static final OptionFacets EMPTY_FACETS = new OptionFacets(0L,
@@ -934,14 +941,22 @@ public class InfrastructureResourceLocatorServiceImpl
            statement timeout，整条 /options 以 code=500 返回 —— 前端 optionsLoaded 永远 false，
            读数带四格全「—」、所有筛选下拉为空。改为按维度降级：失败维度退化为空列表并记 WARN。 */
         boolean[] degraded = {false};
+        List<String> facetSourceKeys = allSourcesAuthorized(origin, authzSourceKeys)
+                ? null : authzSourceKeys;
+        CompletableFuture<List<InfrastructureFacetCountVO>> environmentsFuture =
+                submitStatsQuery(() -> docMapper.selectEnvironmentFacet(origin, facetSourceKeys));
+        CompletableFuture<List<InfrastructureFacetCountVO>> productsFuture =
+                submitStatsQuery(() -> docMapper.selectProductFacet(origin, facetSourceKeys));
+        CompletableFuture<List<InfrastructureFacetCountVO>> resourceTypesFuture =
+                submitStatsQuery(() -> docMapper.selectResourceTypeFacet(origin, facetSourceKeys));
         OptionFacets computed = new OptionFacets(System.currentTimeMillis(),
                 facetEnvironments(safeFacets(facetOrDegrade("environments", degraded,
-                        () -> docMapper.selectEnvironmentFacet(origin, authzSourceKeys)))),
+                        () -> joinQuery(environmentsFuture)))),
                 facetEnums(safeFacets(facetOrDegrade("products", degraded,
-                        () -> docMapper.selectProductFacet(origin, authzSourceKeys))),
+                        () -> joinQuery(productsFuture))),
                         InfrastructureProductType.class),
                 facetEnums(safeFacets(facetOrDegrade("resourceTypes", degraded,
-                        () -> docMapper.selectResourceTypeFacet(origin, authzSourceKeys))),
+                        () -> joinQuery(resourceTypesFuture))),
                         InfrastructureResourceType.class));
         return new ComputedAggregate<>(computed, degraded[0]);
     }
@@ -958,6 +973,8 @@ public class InfrastructureResourceLocatorServiceImpl
             java.util.function.Supplier<List<InfrastructureFacetCountVO>> query) {
         try {
             return query.get();
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             if (degradedFlag != null && degradedFlag.length > 0) {
                 degradedFlag[0] = true;
@@ -1591,7 +1608,7 @@ public class InfrastructureResourceLocatorServiceImpl
     private final java.util.concurrent.atomic.AtomicLong sourceMatchRulesVersion =
             new java.util.concurrent.atomic.AtomicLong(0L);
     private final Cache<String, AggregateEntry<List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>> sourcesCache =
-            aggregateCache(MAX_SOURCES_CACHE_ENTRIES, SOURCES_CACHE_TTL_MILLIS);
+            aggregateCache(MAX_SOURCES_CACHE_ENTRIES, AGGREGATE_HARD_TTL_MILLIS);
     private final Cache<String, AggregateEntry<List<String>>> sourceInstanceNamesCache =
             aggregateCache(MAX_SOURCE_INSTANCE_NAMES_ENTRIES, SOURCE_INSTANCE_NAMES_TTL_MILLIS);
     private final Object sourceInstanceNamesLock = new Object();
@@ -1603,11 +1620,11 @@ public class InfrastructureResourceLocatorServiceImpl
             aggregateCache(MAX_DEFINITION_CACHE_ENTRIES, DEFINITION_CACHE_TTL_MILLIS);
 
     private final Cache<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
-            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
+            aggregateCache(4096, AGGREGATE_HARD_TTL_MILLIS);
     private final Cache<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
-            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
+            aggregateCache(4096, AGGREGATE_HARD_TTL_MILLIS);
     private final Cache<String, AggregateEntry<InfrastructureAdoptionAuditVO>> adoptionAuditCache =
-            aggregateCache(4096, AGGREGATE_CACHE_TTL_MILLIS);
+            aggregateCache(4096, AGGREGATE_HARD_TTL_MILLIS);
 
     /**
      * 扫描或刷新完成后标记派生聚合为陈旧（SWR 零抖动）：
@@ -1928,6 +1945,8 @@ public class InfrastructureResourceLocatorServiceImpl
             // V7 解析空集 = 无授权源（fail-closed）：零计数，不触投影查询
             return ComputedAggregate.healthy(zeroStats());
         }
+        List<String> statsSourceKeys = allSourcesAuthorized(origin, authzSourceKeys)
+                ? null : authzSourceKeys;
         InfrastructureCatalogStatsVO result = new InfrastructureCatalogStatsVO();
         /* 波16 W-C1（兑现波7 挂账「stats 聚合超时降级 null 而非 500」）：主 GROUPING
            SETS 聚合独立降级——产线实测 8.4s 撞 5s statement timeout 把整条
@@ -1950,15 +1969,16 @@ public class InfrastructureResourceLocatorServiceImpl
         long statsDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
                 statsQueryBudgetMillis);
         CompletableFuture<List<InfrastructureCatalogStatsAggregateVO>> mainFuture =
-                submitStatsQuery(() -> docMapper.statsAggregate(origin, authzSourceKeys));
+                submitStatsQuery(() -> docMapper.statsAggregate(origin, statsSourceKeys));
         CompletableFuture<List<InfrastructureCatalogStatsVO.EnvironmentCount>> environmentFuture =
-                submitStatsQuery(() -> environmentCountsOrDegrade(origin, authzSourceKeys));
+                submitStatsQuery(() -> environmentCountsOrDegrade(origin, statsSourceKeys));
         CompletableFuture<List<InfrastructureCatalogStatsVO.MemberBucket>> memberFuture =
-                submitStatsQuery(() -> memberHistogramOrDegrade(origin, authzSourceKeys));
+                submitStatsQuery(() -> memberHistogramOrDegrade(origin, statsSourceKeys));
         CompletableFuture<List<InfrastructureCatalogStatsVO.ProviderCount>> providerFuture =
-                submitStatsQuery(() -> providerCountsOrDegrade(origin, authzSourceKeys));
+                submitStatsQuery(() -> providerCountsOrDegrade(origin, statsSourceKeys));
         CompletableFuture<Long> adoptedFuture =
-                submitStatsQuery(() -> adoptedGroupTotalOrDegrade(origin, authzSourceKeys));
+                submitStatsQuery(() -> adoptedGroupTotalOrDegrade(
+                        origin, authzSourceKeys, statsSourceKeys == null));
         CompletableFuture<List<InfrastructureCatalogStatsVO.SourceReconcile>> reconcileFuture =
                 submitStatsQuery(() -> sourceReconcileOrDegrade(origin, authzSourceKeys));
         List<InfrastructureCatalogStatsAggregateVO> rows;
@@ -1973,6 +1993,8 @@ public class InfrastructureResourceLocatorServiceImpl
                     + "零值形态（五扩维独立降级不受影响）");
             rows = Collections.emptyList();
             mainDegraded = true;
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 主聚合失败，本次主五维降级零值形态"
                             + "（五扩维独立降级不受影响）：{}", ex.toString());
@@ -2135,6 +2157,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 counts.add(count);
             }
             return Collections.unmodifiableList(counts);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 环境维聚合失败，本次该维降级 null"
                             + "（其余维度不受影响）：{}", ex.toString());
@@ -2178,6 +2202,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 buckets.add(bucket);
             }
             return Collections.unmodifiableList(buckets);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 成员直方图聚合失败，本次该维降级 null"
                             + "（其余维度不受影响）：{}", ex.toString());
@@ -2213,6 +2239,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 counts.add(count);
             }
             return Collections.unmodifiableList(counts);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats provider 维聚合失败，本次该维降级 null"
                             + "（其余维度不受影响）：{}", ex.toString());
@@ -2226,10 +2254,20 @@ public class InfrastructureResourceLocatorServiceImpl
      * 全量）。失败 → null（Long，与「拿到过 0」语义分开：0 是结论，null 是没算出）。
      */
     private Long adoptedGroupTotalOrDegrade(
-            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+            InfrastructureCatalogOrigin origin,
+            List<String> authzSourceKeys,
+            boolean allSourcesAuthorized) {
         try {
+            if (allSourcesAuthorized) {
+                Long projectedTotal = readRetry(() -> docMapper.selectAdoptedGroupTotal(origin));
+                if (projectedTotal != null) {
+                    return projectedTotal;
+                }
+            }
             return Long.valueOf(readRetry(() ->
                     catalogMapper.selectAdoptedGroupTotal(origin, authzSourceKeys)));
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 多源组全量计数失败，本次该读数降级 null"
                             + "（其余维度不受影响）：{}", ex.toString());
@@ -2279,6 +2317,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 reconciles.add(reconcile);
             }
             return Collections.unmodifiableList(reconciles);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 扫描计数对账失败，本次该维降级 null"
                             + "（其余维度不受影响）：{}", ex.toString());
@@ -2493,11 +2533,34 @@ public class InfrastructureResourceLocatorServiceImpl
            置 false / nextOffset 置 null（无「截断」可言，不误导「已加载全量」）。
            行形状违约维持 internalError 防御路径（不降级不缓存）。两观测读数沿
            波8 B3 既有独立 null 降级。 */
+        CompletableFuture<List<InfrastructureAdoptionGroupRow>> groupRowsFuture =
+                submitStatsQuery(() -> readRetry(() -> catalogMapper.selectAdoptionGroups(
+                        origin, authzSourceKeys, ADOPTION_GROUP_LIMIT + 1, offset)));
+        CompletableFuture<List<InfrastructureAdoptionAuditVO.OrphanSuspect>> orphansFuture =
+                submitStatsQuery(() -> {
+                    try {
+                        return orphanSuspectsOf(origin, authzSourceKeys);
+                    } catch (InfrastructureCatalogException defensive) {
+                        throw defensive;
+                    } catch (CancellationException cancelled) {
+                        throw cancelled;
+                    } catch (RuntimeException ex) {
+                        log.warn("[Infrastructure] adoption-audit 孤儿嫌疑查询失败，本次该清单"
+                                + "降级空列表（组清单不受影响）：{}", ex.toString());
+                        return Collections.emptyList();
+                    }
+                });
+        CompletableFuture<Long> candidatesFuture = submitStatsQuery(
+                () -> candidatesUnconfirmedOrDegrade(origin, authzSourceKeys));
+        CompletableFuture<List<InfrastructureAdoptionAuditVO.ShardPatternCount>> shardPatternsFuture = submitStatsQuery(
+                () -> shardPatternCountsOrDegrade(origin, authzSourceKeys));
+
         // 第一步：组清单取 上限+1——多出一行即 truncated（不装全量，前端按契约标注）
         List<InfrastructureAdoptionGroupRow> groupRows;
         try {
-            groupRows = readRetry(() -> catalogMapper.selectAdoptionGroups(
-                    origin, authzSourceKeys, ADOPTION_GROUP_LIMIT + 1, offset));
+            groupRows = joinQuery(groupRowsFuture);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] adoption-audit 组清单查询失败，本次该清单降级"
                     + "空列表（孤儿/观测不受影响）：{}", ex.toString());
@@ -2523,9 +2586,10 @@ public class InfrastructureResourceLocatorServiceImpl
             Map<String, List<InfrastructureAdoptionSourceRow>> sourcesByIdentity =
                     new LinkedHashMap<>();
             try {
-                for (InfrastructureAdoptionSourceRow row : readRetry(() ->
-                        catalogMapper.selectAdoptionSources(
-                                origin, authzSourceKeys, identities))) {
+                List<InfrastructureAdoptionSourceRow> sourceRows = joinQuery(submitStatsQuery(
+                        () -> readRetry(() -> catalogMapper.selectAdoptionSources(
+                                origin, authzSourceKeys, identities))));
+                for (InfrastructureAdoptionSourceRow row : sourceRows) {
                     if (row == null || row.getLogicalIdentity() == null) {
                         throw internalError();
                     }
@@ -2535,6 +2599,8 @@ public class InfrastructureResourceLocatorServiceImpl
             } catch (InfrastructureCatalogException defensive) {
                 // 行形状违约 → internalError：维持 500 且不落缓存，不参与降级
                 throw defensive;
+            } catch (CancellationException cancelled) {
+                throw cancelled;
             } catch (RuntimeException ex) {
                 // 组键保留、明细缺席：组骨架仍在（sources 空列表），不冒充成员数
                 log.warn("[Infrastructure] adoption-audit 组内按源聚合失败，本次各组"
@@ -2567,18 +2633,7 @@ public class InfrastructureResourceLocatorServiceImpl
             }
         }
         result.setAdoptedGroups(Collections.unmodifiableList(adoptedGroups));
-        List<InfrastructureAdoptionAuditVO.OrphanSuspect> orphans;
-        try {
-            orphans = orphanSuspectsOf(origin, authzSourceKeys);
-        } catch (InfrastructureCatalogException defensive) {
-            // 行形状违约 → internalError：维持 500 且不落缓存，不参与降级
-            throw defensive;
-        } catch (RuntimeException ex) {
-            log.warn("[Infrastructure] adoption-audit 孤儿嫌疑查询失败，本次该清单"
-                    + "降级空列表（组清单不受影响）：{}", ex.toString());
-            orphans = Collections.emptyList();
-        }
-        result.setOrphanSuspects(orphans);
+        result.setOrphanSuspects(joinQuery(orphansFuture));
         result.setTruncated(truncated);
         // 翻页补缺：截断时给下一页起点（=本页 offset+上限）；翻完=null（旧后端
         // 契约兼容：truncated 仍独立存在，无 nextOffset 时前端走静态「已截断」标注）。
@@ -2587,10 +2642,8 @@ public class InfrastructureResourceLocatorServiceImpl
         // 2026-11-21 波8 B3（聚合准确度观测）：未确认候选数 + 分片模式分布。
         // 两读数失败各自降级（null=观测缺席）——观测挂了不该让整条审计 500
         // （沿 catalog-stats 各维独立降级判例）。
-        result.setCandidatesUnconfirmed(candidatesUnconfirmedOrDegrade(
-                origin, authzSourceKeys));
-        result.setShardPatternCounts(shardPatternCountsOrDegrade(
-                origin, authzSourceKeys));
+        result.setCandidatesUnconfirmed(joinQuery(candidatesFuture));
+        result.setShardPatternCounts(joinQuery(shardPatternsFuture));
         return result;
     }
 
@@ -2604,6 +2657,8 @@ public class InfrastructureResourceLocatorServiceImpl
             return Long.valueOf(readRetry(() ->
                     catalogMapper.selectUnconfirmedShardCandidates(
                             origin, authzSourceKeys)));
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] adoption-audit 未确认候选统计失败，本次该读数降级 null"
                             + "（审计主体不受影响）：{}", ex.toString());
@@ -2639,6 +2694,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 counts.add(count);
             }
             return Collections.unmodifiableList(counts);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] adoption-audit 分片模式分布聚合失败，本次该维降级 null"
                             + "（审计主体不受影响）：{}", ex.toString());
@@ -6140,6 +6197,35 @@ public class InfrastructureResourceLocatorServiceImpl
         });
     }
 
+    /** The source filter may be removed only after a non-empty active registry proves full coverage. */
+    private boolean allSourcesAuthorized(
+            InfrastructureCatalogOrigin origin, List<String> authorizedSourceKeys) {
+        if (origin == null || authorizedSourceKeys == null || authorizedSourceKeys.isEmpty()) {
+            return false;
+        }
+        List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow> rows;
+        try {
+            rows = resourceReadCache.activeSourceRegistryRows(origin,
+                    () -> catalogMapper.selectActiveSourceRegistryRows(origin));
+        } catch (RuntimeException registryFailure) {
+            log.warn("[Infrastructure] active source registry lookup failed; retaining source filter: {}",
+                    registryFailure.toString());
+            return false;
+        }
+        if (rows == null || rows.isEmpty()) {
+            return false;
+        }
+        Set<String> registeredSourceKeys = new LinkedHashSet<>();
+        for (io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow row : rows) {
+            if (row == null || row.getSourceKey() == null || row.getSourceKey().isEmpty()) {
+                return false;
+            }
+            registeredSourceKeys.add(row.getSourceKey());
+        }
+        return !registeredSourceKeys.isEmpty()
+                && authorizedSourceKeys.containsAll(registeredSourceKeys);
+    }
+
     /**
      * suggest 前缀分词（2.0.3 缺陷修复）：pdb.phrase_prefix 的数组元素是**单个
      * token**——整串关键词（含下划线/连字符的多词前缀，如
@@ -6298,7 +6384,7 @@ public class InfrastructureResourceLocatorServiceImpl
     private <T> CompletableFuture<T> submitStatsQuery(
             java.util.function.Supplier<T> query) {
         // 2.0.187：stats 走独立执行器——控制台轮询的聚合查询不再挤占检索页查询的线程
-        java.util.function.Supplier<T> routed =
+        java.util.function.Supplier<T> routed = InfrastructureCancelContext.wrapSupplier(
                 io.github.dengmeiluan.infra.config.InfrastructureReadRoute.wrap(() -> {
                     try {
                         statsQueryLimiter.acquire();
@@ -6311,7 +6397,7 @@ public class InfrastructureResourceLocatorServiceImpl
                     } finally {
                         statsQueryLimiter.release();
                     }
-                });
+                }));
         try {
             return CompletableFuture.supplyAsync(routed, statsQueryExecutor);
         } catch (RejectedExecutionException poolUnavailable) {

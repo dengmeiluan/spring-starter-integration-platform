@@ -117,6 +117,7 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -1124,6 +1125,12 @@ class InfrastructureResourceLocatorServiceImplTest {
         return Collections.singletonList(total);
     }
 
+    private static InfrastructureSourceRegistryRow registryRow(String sourceKey) {
+        InfrastructureSourceRegistryRow row = new InfrastructureSourceRegistryRow();
+        row.setSourceKey(sourceKey);
+        return row;
+    }
+
     @Test
     void catalogStatsCachesWithinTtlAndIsolatesPermissionScopes() {
         stubAuditScope();
@@ -1164,6 +1171,77 @@ class InfrastructureResourceLocatorServiceImplTest {
     }
 
     @Test
+    void catalogStatsSkipsSourceExistsOnlyWhenEveryActiveSourceIsAuthorized() {
+        stubAuditScope();
+        String authorized = AUTHORIZED_SOURCE_KEYS.get(0);
+        InfrastructureSourceRegistryRow firstResourceType = registryRow(authorized);
+        InfrastructureSourceRegistryRow secondResourceType = registryRow(authorized);
+        when(catalogMapper.selectActiveSourceRegistryRows(InfrastructureCatalogOrigin.REAL))
+                .thenReturn(Arrays.asList(firstResourceType, secondResourceType));
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), isNull()))
+                .thenReturn(statsTotalRow(42L, 100L));
+        when(docMapper.selectAdoptedGroupTotal(InfrastructureCatalogOrigin.REAL))
+                .thenReturn(Long.valueOf(12L));
+
+        InfrastructureCatalogStatsVO result = service.catalogStats(BOTH);
+
+        assertEquals(42L, result.getLogicalCount());
+        assertEquals(Long.valueOf(12L), result.getAdoptedGroupTotal());
+        verify(docMapper).selectAdoptedGroupTotal(InfrastructureCatalogOrigin.REAL);
+        verify(catalogMapper, never()).selectAdoptedGroupTotal(any(), anyList());
+        verify(docMapper).statsAggregate(eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(groupMapper).selectEnvironmentGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(groupMapper).selectMemberHistogram(
+                eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(groupMapper).selectProviderGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), isNull());
+    }
+
+    @Test
+    void catalogStatsKeepsSourceAuthorizationFilterWhenAnActiveSourceIsRestricted() {
+        stubAuditScope();
+        String authorized = AUTHORIZED_SOURCE_KEYS.get(0);
+        when(catalogMapper.selectActiveSourceRegistryRows(InfrastructureCatalogOrigin.REAL))
+                .thenReturn(Arrays.asList(registryRow(authorized), registryRow(repeat('b', 64))));
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(7L, 9L));
+
+        InfrastructureCatalogStatsVO result = service.catalogStats(BOTH);
+
+        assertEquals(7L, result.getLogicalCount());
+        verify(docMapper).statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(docMapper, never()).statsAggregate(eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(groupMapper).selectEnvironmentGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(groupMapper, never()).selectEnvironmentGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(catalogMapper).selectAdoptedGroupTotal(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(docMapper, never()).selectAdoptedGroupTotal(InfrastructureCatalogOrigin.REAL);
+    }
+
+    @Test
+    void catalogStatsKeepsSourceAuthorizationFilterWhenActiveRegistryLookupFails() {
+        stubAuditScope();
+        when(catalogMapper.selectActiveSourceRegistryRows(InfrastructureCatalogOrigin.REAL))
+                .thenThrow(new IllegalStateException("registry unavailable"));
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(7L, 9L));
+
+        InfrastructureCatalogStatsVO result = service.catalogStats(BOTH);
+
+        assertEquals(7L, result.getLogicalCount());
+        verify(docMapper).statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(docMapper, never()).statsAggregate(eq(InfrastructureCatalogOrigin.REAL), isNull());
+    }
+
+    @Test
     void aggregateCacheExpiresAfterTtlAndRequeries() throws Exception {
         stubAuditScope();
         when(docMapper.statsAggregate(
@@ -1184,6 +1262,61 @@ class InfrastructureResourceLocatorServiceImplTest {
             }
         }
         verify(docMapper, times(2)).statsAggregate(any(), anyList());
+    }
+
+    @Test
+    void catalogStatsKeepsSoftExpiredValueUntilHardExpiryAndRefreshesAsynchronously()
+            throws Exception {
+        stubAuditScope();
+        java.util.concurrent.CountDownLatch refreshStarted =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseRefresh =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger queryCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    if (queryCount.incrementAndGet() == 1) {
+                        return statsTotalRow(42L, 100L);
+                    }
+                    refreshStarted.countDown();
+                    if (!releaseRefresh.await(2, TimeUnit.SECONDS)) {
+                        throw new AssertionError("background stats refresh was not released");
+                    }
+                    return statsTotalRow(43L, 101L);
+                });
+
+        InfrastructureCatalogStatsVO initial = service.catalogStats(BOTH);
+        assertEquals(42L, initial.getLogicalCount());
+
+        java.lang.reflect.Field cacheField =
+                InfrastructureResourceLocatorServiceImpl.class.getDeclaredField("catalogStatsCache");
+        cacheField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Cache<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<InfrastructureCatalogStatsVO>>
+                cache = (Cache<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<InfrastructureCatalogStatsVO>>)
+                        cacheField.get(service);
+        InfrastructureResourceLocatorServiceImpl.AggregateEntry<InfrastructureCatalogStatsVO> entry =
+                cache.asMap().values().iterator().next();
+        entry.cachedAt = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(1) - 1L;
+
+        long expiresAfterMillis = cache.policy().expireAfterWrite().orElseThrow()
+                .getExpiresAfter(TimeUnit.MILLISECONDS);
+        assertTrue(expiresAfterMillis >= TimeUnit.MINUTES.toMillis(30),
+                "SWR cache must retain entries through its hard TTL");
+
+        try {
+            long startedAt = System.nanoTime();
+            InfrastructureCatalogStatsVO stale = service.catalogStats(BOTH);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+            assertEquals(42L, stale.getLogicalCount());
+            assertTrue(elapsedMillis < 500L, "soft-stale cache hit must return without waiting for refresh");
+            assertTrue(refreshStarted.await(2, TimeUnit.SECONDS), "soft-stale hit must trigger refresh");
+        } finally {
+            releaseRefresh.countDown();
+        }
     }
 
     /**
@@ -2568,6 +2701,31 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogOrigin.REAL), any());
         verify(docMapper, times(1)).selectResourceTypeFacet(
                 eq(InfrastructureCatalogOrigin.REAL), any());
+    }
+
+    @Test
+    void optionsSkipsFacetSourceExistsOnlyWhenEveryActiveSourceIsAuthorized() {
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS, "rds-test", "instance-test");
+        when(policy.allowedCatalogScope(eq(VIEW),
+                eq(InfrastructureCatalogAction.OPTIONS), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectAuthorizedSourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL), anyList()))
+                .thenReturn(AUTHORIZED_SOURCE_KEYS);
+        when(catalogMapper.selectActiveSourceRegistryRows(InfrastructureCatalogOrigin.REAL))
+                .thenReturn(Collections.singletonList(registryRow(AUTHORIZED_SOURCE_KEYS.get(0))));
+        when(docMapper.selectEnvironmentFacet(
+                eq(InfrastructureCatalogOrigin.REAL), isNull()))
+                .thenReturn(Collections.singletonList(facet("uat")));
+
+        InfrastructureResourceOptionsVO result = service.options(VIEW);
+
+        assertEquals(Collections.singletonList("uat"), result.getEnvironments());
+        verify(docMapper).selectEnvironmentFacet(eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(docMapper).selectProductFacet(eq(InfrastructureCatalogOrigin.REAL), isNull());
+        verify(docMapper).selectResourceTypeFacet(eq(InfrastructureCatalogOrigin.REAL), isNull());
     }
 
     @Test

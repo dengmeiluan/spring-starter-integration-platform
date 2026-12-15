@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -23,17 +25,29 @@ import java.util.function.Supplier;
  */
 public class InfrastructureTopologyQueryService {
 
+    private static final int CONNECTION_POINT_LOOKUP_LIMIT = 32;
+
     private final InfrastructureDependencyEdgeStore edgeStore;
     private final InfrastructureConfigSnapshotStore snapshotStore;
     private final Supplier<List<InfrastructureConnectionVO>> connectionSupplier;
+    private final Function<String, InfrastructureConnectionVO> connectionLookup;
 
     public InfrastructureTopologyQueryService(
             InfrastructureDependencyEdgeStore edgeStore,
             InfrastructureConfigSnapshotStore snapshotStore,
             Supplier<List<InfrastructureConnectionVO>> connectionSupplier) {
+        this(edgeStore, snapshotStore, connectionSupplier, null);
+    }
+
+    public InfrastructureTopologyQueryService(
+            InfrastructureDependencyEdgeStore edgeStore,
+            InfrastructureConfigSnapshotStore snapshotStore,
+            Supplier<List<InfrastructureConnectionVO>> connectionSupplier,
+            Function<String, InfrastructureConnectionVO> connectionLookup) {
         this.edgeStore = edgeStore;
         this.snapshotStore = snapshotStore;
         this.connectionSupplier = connectionSupplier;
+        this.connectionLookup = connectionLookup;
     }
 
     /**
@@ -118,7 +132,12 @@ public class InfrastructureTopologyQueryService {
 
         List<DependencyEdge> connEdges = edgeStore.findBySources(
                 InfrastructureDependencyEdgeStore.TYPE_CONFIG, configCoordKeys, environments);
-        Map<String, InfrastructureConnectionVO> connById = indexConnections();
+        Map<String, InfrastructureConnectionVO> connById =
+                new HashMap<String, InfrastructureConnectionVO>();
+        for (InfrastructureConnectionVO connection : connectionDefinitions(
+                connEdges.stream().map(DependencyEdge::getTargetKey).toList())) {
+            connById.put(connection.getConnectionId(), connection);
+        }
 
         Map<String, Map<String, Object>> connMap = new LinkedHashMap<String, Map<String, Object>>();
         Map<String, Integer> byProduct = new LinkedHashMap<String, Integer>();
@@ -243,19 +262,39 @@ public class InfrastructureTopologyQueryService {
         return map;
     }
 
-    /** One snapshot read for a set of connection definitions. Callers still apply their own scope. */
+    /** Small ID sets use point reads. Callers still apply their own scope. */
     public List<InfrastructureConnectionVO> connectionDefinitions(List<String> connectionIds) {
         if (connectionIds == null || connectionIds.isEmpty()) {
             return Collections.emptyList();
         }
         Set<String> requested = new LinkedHashSet<String>(connectionIds);
+        requested.remove(null);
         List<InfrastructureConnectionVO> rows = new ArrayList<InfrastructureConnectionVO>();
-        for (InfrastructureConnectionVO connection : indexConnections().values()) {
-            if (requested.contains(connection.getConnectionId())) {
+        if (connectionLookup != null && requested.size() <= CONNECTION_POINT_LOOKUP_LIMIT) {
+            try {
+                for (String id : requested) {
+                    InfrastructureConnectionVO connection = connectionLookup.apply(id);
+                    if (connection != null) {
+                        rows.add(connection);
+                    }
+                }
+                return rows;
+            } catch (CancellationException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException lookupFailure) {
+                rows.clear();
+            }
+        }
+        Map<String, InfrastructureConnectionVO> byId = indexConnections();
+        for (String id : requested) {
+            InfrastructureConnectionVO connection = byId.get(id);
+            if (connection != null) {
                 rows.add(connection);
             }
         }
-        rows.sort(java.util.Comparator.comparing(InfrastructureConnectionVO::getConnectionId));
+        if (connectionLookup == null) {
+            rows.sort(java.util.Comparator.comparing(InfrastructureConnectionVO::getConnectionId));
+        }
         return rows;
     }
 

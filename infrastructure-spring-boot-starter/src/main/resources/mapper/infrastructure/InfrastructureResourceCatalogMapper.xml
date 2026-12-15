@@ -318,6 +318,22 @@
         order by source_key asc, resource_type asc
     </select>
 
+    <select id="selectActiveSourceRegistryRows" resultMap="InfrastructureSourceRegistryRowMap">
+        select distinct r.catalog_origin, r.source_key, r.provider_type, r.environment, r.region_id,
+               r.registration_alias, r.product_type, r.instance_id, r.namespace_id, r.namespace_name,
+               r.config_group, r.data_id, r.resource_type
+        from infra_resource_source_registry r
+        where r.catalog_origin = #{origin}
+          and exists (
+              select 1
+              from infra_resource_catalog c
+              where c.catalog_origin = r.catalog_origin
+                and c.source_key = r.source_key
+                and c.active = true
+          )
+        order by r.source_key asc, r.resource_type asc
+    </select>
+
     <!-- 2.0.229 登记对账：退役作用域内本轮未发现的孤儿注册行。
          四重闸门：作用域精确匹配、update_time < staleBefore（年龄阈值）、
          source_key NOT IN 本轮发现集（调用侧保证非空）、只删本库登记行。

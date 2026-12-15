@@ -112,6 +112,14 @@ public class InfraSearchDocMaintainer {
         docMapper.rebuildFromGroups(origin);
     }
 
+    @Transactional(transactionManager = InfrastructureDataSourceConfig.TRANSACTION_MANAGER_BEAN,
+            propagation = Propagation.REQUIRED)
+    public void refreshSourceCounts(InfrastructureCatalogOrigin origin) {
+        if (origin != null) {
+            docMapper.refreshSourceCountsFromGroups(origin);
+        }
+    }
+
     static InfrastructureResourceSearchDoc toDoc(InfrastructureCatalogOrigin origin,
             InfrastructureResourceLogicalGroup g) {
         InfrastructureResourceSearchDoc doc = new InfrastructureResourceSearchDoc();
@@ -127,6 +135,9 @@ public class InfraSearchDocMaintainer {
         doc.setActive(Boolean.TRUE);
         doc.setDisplayName(displayOf(g));
         doc.setMemberCount(g.getMemberCount());
+        if (g.getSourceCount() != null) {
+            doc.setSourceCount(g.getSourceCount());
+        }
         doc.setInstanceCount(g.getInstanceCount());
         doc.setPhysicalShardCount(g.getPhysicalShardCount());
         doc.setShardPattern(g.getShardPattern());

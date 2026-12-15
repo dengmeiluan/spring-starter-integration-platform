@@ -35,6 +35,11 @@ public class InfrastructureResourceReadCache {
                     .maximumSize(1024)
                     .expireAfterWrite(TTL_MILLIS, TimeUnit.MILLISECONDS)
                     .build();
+    private final Cache<InfrastructureCatalogOrigin, List<InfrastructureSourceRegistryRow>> activeSourceRegistryRows =
+            Caffeine.newBuilder()
+                    .maximumSize(16)
+                    .expireAfterWrite(TTL_MILLIS, TimeUnit.MILLISECONDS)
+                    .build();
 
     public List<String> authorizedSourceKeys(
             InfrastructureCatalogOrigin origin,
@@ -116,10 +121,21 @@ public class InfrastructureResourceReadCache {
         return sourceRegistryRows.get(key, ignored -> immutableRows(loader.get()));
     }
 
+    /** Active registry rows used only to verify whether a caller covers every active source. */
+    public List<InfrastructureSourceRegistryRow> activeSourceRegistryRows(
+            InfrastructureCatalogOrigin origin,
+            Supplier<List<InfrastructureSourceRegistryRow>> loader) {
+        if (origin == null) {
+            return Collections.emptyList();
+        }
+        return activeSourceRegistryRows.get(origin, ignored -> immutableRows(loader.get()));
+    }
+
     /** Called after catalog source-registration writes commit and after orphan pruning. */
     public void invalidateAll() {
         authorizedSourceKeys.invalidateAll();
         sourceRegistryRows.invalidateAll();
+        activeSourceRegistryRows.invalidateAll();
     }
 
     private static AuthorizationKey authorizationKey(

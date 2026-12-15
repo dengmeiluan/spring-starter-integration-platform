@@ -34,6 +34,7 @@ public class InfrastructureResourceSearchDoc {
     private Boolean active;
     private String displayName;
     private Integer memberCount;
+    private Integer sourceCount = Integer.valueOf(1);
     private Integer instanceCount;
     private Integer physicalShardCount;
     private InfrastructureShardPattern shardPattern;

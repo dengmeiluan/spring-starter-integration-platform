@@ -23,6 +23,7 @@
         <result column="active" property="active"/>
         <result column="display_name" property="displayName"/>
         <result column="member_count" property="memberCount"/>
+        <result column="source_count" property="sourceCount"/>
         <result column="instance_count" property="instanceCount"/>
         <result column="physical_shard_count" property="physicalShardCount"/>
         <result column="shard_pattern" property="shardPattern"/>
@@ -33,7 +34,7 @@
     <sql id="BaseColumns">
         id, catalog_origin, logical_identity, search_text, name_exact, alias_text,
         product_type, resource_type, environments, structure_status, parent_path, active,
-        display_name, member_count, instance_count, physical_shard_count, shard_pattern,
+        display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern,
         last_seen_at, update_time
     </sql>
 
@@ -41,14 +42,14 @@
         INSERT INTO infra_resource_search_doc
             (catalog_origin, logical_identity, search_text, name_exact, alias_text,
              product_type, resource_type, environments, structure_status, parent_path, active,
-             display_name, member_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
+             display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
         VALUES
         <foreach collection="docs" item="d" separator=",">
             (#{d.catalogOrigin}, #{d.logicalIdentity}, #{d.searchText}, #{d.nameExact}, #{d.aliasText},
              #{d.productType}, #{d.resourceType},
              #{d.environments, typeHandler=io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler},
              #{d.structureStatus}, #{d.parentPath},
-             #{d.active}, #{d.displayName}, #{d.memberCount}, #{d.instanceCount},
+             #{d.active}, #{d.displayName}, #{d.memberCount}, #{d.sourceCount}, #{d.instanceCount},
              #{d.physicalShardCount}, #{d.shardPattern}, #{d.lastSeenAt})
         </foreach>
         ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
@@ -58,6 +59,7 @@
             structure_status = EXCLUDED.structure_status, parent_path = EXCLUDED.parent_path,
             active = EXCLUDED.active, display_name = EXCLUDED.display_name,
             member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
             instance_count = EXCLUDED.instance_count,
             physical_shard_count = EXCLUDED.physical_shard_count,
             shard_pattern = EXCLUDED.shard_pattern, last_seen_at = EXCLUDED.last_seen_at,
@@ -72,7 +74,7 @@
         INSERT INTO infra_resource_search_doc
             (catalog_origin, logical_identity, search_text, name_exact, alias_text,
              product_type, resource_type, environments, structure_status, parent_path, active,
-             display_name, member_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
+             display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
         SELECT g.catalog_origin, g.logical_identity,
                concat_ws(' ', g.resource_name, g.logical_resource_name, g.parent_path_sample),
                coalesce(g.logical_resource_name, g.resource_name),
@@ -81,7 +83,8 @@
                string_to_array(replace(g.environments, ' ', ''), ','),
                g.structure_status, g.parent_path_sample, TRUE,
                coalesce(g.logical_resource_name, g.resource_name),
-               g.member_count, g.instance_count, g.physical_shard_count, g.shard_pattern, g.last_seen_at
+               g.member_count, g.source_count, g.instance_count, g.physical_shard_count,
+               g.shard_pattern, g.last_seen_at
         FROM infra_resource_logical_group g
         WHERE g.catalog_origin = #{origin}
         ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
@@ -91,11 +94,22 @@
             structure_status = EXCLUDED.structure_status, parent_path = EXCLUDED.parent_path,
             active = EXCLUDED.active, display_name = EXCLUDED.display_name,
             member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
             instance_count = EXCLUDED.instance_count,
             physical_shard_count = EXCLUDED.physical_shard_count,
             shard_pattern = EXCLUDED.shard_pattern, last_seen_at = EXCLUDED.last_seen_at,
             update_time = CURRENT_TIMESTAMP
     </insert>
+
+    <update id="refreshSourceCountsFromGroups">
+        update infra_resource_search_doc d
+        set source_count = g.source_count
+        from infra_resource_logical_group g
+        where d.catalog_origin = #{origin}
+          and g.catalog_origin = d.catalog_origin
+          and g.logical_identity = d.logical_identity
+          and d.source_count is distinct from g.source_count
+    </update>
 
     <!-- 维护路径超时豁免（2.0.0 修正）：SET LOCAL 仅当前事务生效（事务结束自动还原），
          检索语句仍受连接级 5s 保护——最小特权。必须在 infrastructureTransactionManager
@@ -320,6 +334,14 @@
         from infra_resource_search_doc
         where <include refid="DocActiveWhere"/>
         group by grouping sets ((product_type, structure_status), (resource_type), (structure_status), (product_type), ())
+    </select>
+
+    <select id="selectAdoptedGroupTotal" resultType="java.lang.Long">
+        select case when count(1) = 0 then cast(null as bigint)
+                    else count(1) filter (where source_count &gt; 1)
+               end
+        from infra_resource_search_doc
+        where catalog_origin = #{origin}
     </select>
 
     <!-- environments TEXT[]：unnest 展开为单环境维度（GROUP BY 数组值本身不是环境粒度）。

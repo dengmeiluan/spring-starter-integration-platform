@@ -14,6 +14,7 @@
         <result column="provider_type" property="providerType"/>
         <result column="environments" property="environments"/>
         <result column="member_count" property="memberCount"/>
+        <result column="source_count" property="sourceCount"/>
         <result column="instance_count" property="instanceCount"/>
         <result column="database_count" property="databaseCount"/>
         <result column="structure_status" property="structureStatus"/>
@@ -29,7 +30,7 @@
     <sql id="BaseColumns">
         id, catalog_origin, logical_identity, resource_name, logical_resource_name,
         product_type, resource_type, provider_type, environments,
-        member_count, instance_count, database_count, structure_status,
+        member_count, source_count, instance_count, database_count, structure_status,
         shard_pattern, physical_shard_count, parent_path_sample,
         first_seen_at, last_seen_at, create_time, update_time
     </sql>
@@ -60,12 +61,12 @@
         INSERT INTO infra_resource_logical_group
             (catalog_origin, logical_identity, resource_name, logical_resource_name,
              product_type, resource_type, provider_type, environments,
-             member_count, instance_count, database_count, structure_status,
+             member_count, source_count, instance_count, database_count, structure_status,
              shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
         VALUES
             (#{catalogOrigin}, #{logicalIdentity}, #{resourceName}, #{logicalResourceName},
              #{productType}, #{resourceType}, #{providerType}, #{environments},
-             #{memberCount}, #{instanceCount}, #{databaseCount}, #{structureStatus},
+             #{memberCount}, #{sourceCount}, #{instanceCount}, #{databaseCount}, #{structureStatus},
              #{shardPattern}, #{physicalShardCount}, #{parentPathSample},
              #{firstSeenAt}, #{lastSeenAt})
         ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
@@ -76,6 +77,7 @@
             provider_type = EXCLUDED.provider_type,
             environments = EXCLUDED.environments,
             member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
             instance_count = EXCLUDED.instance_count,
             database_count = EXCLUDED.database_count,
             structure_status = EXCLUDED.structure_status,
@@ -90,13 +92,13 @@
         INSERT INTO infra_resource_logical_group
             (catalog_origin, logical_identity, resource_name, logical_resource_name,
              product_type, resource_type, provider_type, environments,
-             member_count, instance_count, database_count, structure_status,
+             member_count, source_count, instance_count, database_count, structure_status,
              shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
         VALUES
         <foreach collection="groups" item="g" separator=",">
             (#{g.catalogOrigin}, #{g.logicalIdentity}, #{g.resourceName}, #{g.logicalResourceName},
              #{g.productType}, #{g.resourceType}, #{g.providerType}, #{g.environments},
-             #{g.memberCount}, #{g.instanceCount}, #{g.databaseCount}, #{g.structureStatus},
+             #{g.memberCount}, #{g.sourceCount}, #{g.instanceCount}, #{g.databaseCount}, #{g.structureStatus},
              #{g.shardPattern}, #{g.physicalShardCount}, #{g.parentPathSample},
              #{g.firstSeenAt}, #{g.lastSeenAt})
         </foreach>
@@ -108,6 +110,7 @@
             provider_type = EXCLUDED.provider_type,
             environments = EXCLUDED.environments,
             member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
             instance_count = EXCLUDED.instance_count,
             database_count = EXCLUDED.database_count,
             structure_status = EXCLUDED.structure_status,
@@ -130,7 +133,7 @@
         INSERT INTO infra_resource_logical_group
             (catalog_origin, logical_identity, resource_name, logical_resource_name,
              product_type, resource_type, provider_type, environments,
-             member_count, instance_count, database_count, structure_status,
+             member_count, source_count, instance_count, database_count, structure_status,
              shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
         SELECT
             #{origin},
@@ -142,6 +145,7 @@
             min(provider_type),
             string_agg(distinct environment, ',' order by environment),
             count(1),
+            count(distinct source_key),
             count(distinct instance_id),
             count(distinct parent_path),
             CASE
@@ -167,6 +171,7 @@
             provider_type = EXCLUDED.provider_type,
             environments = EXCLUDED.environments,
             member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
             instance_count = EXCLUDED.instance_count,
             database_count = EXCLUDED.database_count,
             structure_status = EXCLUDED.structure_status,
@@ -193,6 +198,15 @@
         where catalog_origin = #{origin} and logical_identity = #{logicalIdentity}
     </delete>
 
+    <delete id="deleteByIdentities">
+        delete from infra_resource_logical_group
+        where catalog_origin = #{origin}
+          and logical_identity in
+        <foreach collection="logicalIdentities" item="logicalIdentity" open="(" separator="," close=")">
+            #{logicalIdentity}
+        </foreach>
+    </delete>
+
     <select id="countByOrigin" resultType="long">
         select count(1) from infra_resource_logical_group where catalog_origin = #{origin}
     </select>
@@ -217,6 +231,9 @@
         from infra_resource_logical_group g, unnest(string_to_array(g.environments, ',')) as e
         where g.catalog_origin = #{origin}
           and e &lt;&gt; ''
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
           and exists (
               select 1
               from infra_resource_catalog authz_c
@@ -228,6 +245,12 @@
                   #{authzSourceKey}
               </foreach>
           )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
         group by e
         order by e asc
     </select>
@@ -247,6 +270,9 @@
                sum(g.member_count) as memberSum
         from infra_resource_logical_group g
         where g.catalog_origin = #{origin}
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
           and exists (
               select 1
               from infra_resource_catalog authz_c
@@ -258,6 +284,12 @@
                   #{authzSourceKey}
               </foreach>
           )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
         group by 1
         order by 1
     </select>
@@ -272,6 +304,9 @@
         select g.provider_type as facetValue, count(1) as facetCount
         from infra_resource_logical_group g
         where g.catalog_origin = #{origin}
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
           and exists (
               select 1
               from infra_resource_catalog authz_c
@@ -283,6 +318,12 @@
                   #{authzSourceKey}
               </foreach>
           )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
         group by g.provider_type
         order by g.provider_type asc
     </select>

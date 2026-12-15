@@ -58,6 +58,7 @@ class InfrastructureResourceMapperContractTest {
                 "selectByResourceKey",
                 "selectLogicalFamilyLocations", "selectLogicalFamilyLocationsByEnvironments",
                 "markOneInactive", "touchVerified",
+                "selectActiveSourceRegistryRows",
                 // 2026-11-21 波7 K4：矩阵/审计只读聚合
                 "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
                 // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维（只读聚合）
@@ -142,12 +143,75 @@ class InfrastructureResourceMapperContractTest {
                 "markInactive", "selectByResourceKey", "selectLogicalFamilyLocations",
                 "markOneInactive", "touchVerified",
                 "selectActiveCloudSourcesForEnvHeal", "updateCloudSourceEnvironment",
-                "updateSourceRegistryEnvironment", "selectActiveIdentitiesBySourceKey")) {
+                "updateSourceRegistryEnvironment", "selectActiveIdentitiesBySourceKey",
+                "selectActiveSourceRegistryRows")) {
             assertTrue(statement(catalogXml, statementId)
                     .contains("catalog_origin = #{origin}"), statementId);
         }
         assertTrue(statement(scanStateXml, "selectBySourceKeys")
                 .contains("catalog_origin = #{origin}"));
+    }
+
+    @Test
+    void sourceCountRollupsAndAuthorizationBranchesStayConsistent() throws Exception {
+        String groupXml = readResource(
+                "mapper/infrastructure/InfrastructureResourceLogicalGroupMapper.xml");
+        String searchDocXml = readResource(
+                "mapper/infrastructure/InfrastructureResourceSearchDocMapper.xml");
+        Configuration groupConfiguration = parse(
+                "mapper/infrastructure/InfrastructureResourceLogicalGroupMapper.xml");
+        Configuration searchDocConfiguration = parse(
+                "mapper/infrastructure/InfrastructureResourceSearchDocMapper.xml");
+        assertTrue(searchDocConfiguration.hasStatement(
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper.selectAdoptedGroupTotal"));
+
+        String rebuildGroups = statement(groupXml, "rebuildAllBySql");
+        assertTrue(rebuildGroups.contains("count(distinct source_key)"));
+        assertTrue(rebuildGroups.contains("source_count = EXCLUDED.source_count"));
+        String upsertGroups = statement(groupXml, "upsertBatch");
+        assertTrue(upsertGroups.contains("#{g.sourceCount}"));
+        assertTrue(upsertGroups.contains("source_count = EXCLUDED.source_count"));
+        String batchDelete = statement(groupXml, "deleteByIdentities");
+        assertTrue(batchDelete.contains("logical_identity in"));
+
+        String upsertDocs = statement(searchDocXml, "upsertBatch");
+        assertTrue(upsertDocs.contains("#{d.sourceCount}"));
+        assertTrue(upsertDocs.contains("source_count = EXCLUDED.source_count"));
+        String rebuildDocs = statement(searchDocXml, "rebuildFromGroups");
+        assertTrue(rebuildDocs.contains("g.source_count"));
+        String refreshSourceCounts = statement(searchDocXml, "refreshSourceCountsFromGroups");
+        assertTrue(refreshSourceCounts.contains("set source_count = g.source_count"));
+        assertTrue(refreshSourceCounts.contains("d.source_count is distinct from g.source_count"));
+        String adoptedTotal = statement(searchDocXml, "selectAdoptedGroupTotal")
+                .replaceAll("\\s+", " ");
+        assertTrue(adoptedTotal.contains("count(1) filter (where source_count &gt; 1)"));
+        assertFalse(adoptedTotal.contains("infra_resource_catalog"));
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("origin", InfrastructureCatalogOrigin.REAL);
+        params.put("authzSourceKeys", Collections.emptyList());
+        String logicalGroupNamespace =
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper";
+        for (String statementName : Arrays.asList(
+                "selectEnvironmentGroupCounts", "selectMemberHistogram", "selectProviderGroupCounts")) {
+            String sql = render(groupConfiguration,
+                    logicalGroupNamespace + "." + statementName, params);
+            assertTrue(sql.contains("1 = 0"), statementName + " must reject an empty authorization set");
+            assertFalse(sql.contains("source_key in"), statementName + " must not emit an empty IN clause");
+        }
+        params.put("authzSourceKeys", null);
+        String allSourcesSql = render(groupConfiguration,
+                logicalGroupNamespace + ".selectEnvironmentGroupCounts", params);
+        assertFalse(allSourcesSql.contains("exists"),
+                "null is reserved for the caller-verified all-sources-authorized path");
+
+        String sourceCountResultMap = groupXml.substring(
+                groupXml.indexOf("<resultMap id=\"LogicalGroupMap\""),
+                groupXml.indexOf("</resultMap>"));
+        assertTrue(sourceCountResultMap.contains(
+                "column=\"source_count\" property=\"sourceCount\""));
+        assertTrue(searchDocXml.contains(
+                "column=\"source_count\" property=\"sourceCount\""));
     }
 
     @Test
@@ -689,15 +753,21 @@ class InfrastructureResourceMapperContractTest {
         assertTrue(reconcile.contains("s.status as scanStatus"));
         assertTrue(reconcile.contains("s.error_code as errorCode"));
         assertTrue(reconcile.contains("min(r.product_type) as productType"));
-        assertTrue(reconcile.contains("and c.active = true"));
-        assertTrue(reconcile.contains("and c.consecutive_missing_count > 0) as graceRetainedCount"));
-        assertTrue(reconcile.contains("group by s.source_key, s.resource_count, s.status, s.error_code"));
+        assertTrue(reconcile.contains("coalesce(agg.catalog_active_count, 0) as catalogActiveCount"));
+        assertTrue(reconcile.contains("coalesce(agg.grace_retained_count, 0) as graceRetainedCount"));
+        assertTrue(reconcile.contains("sum(case when consecutive_missing_count > 0 then 1 else 0 end)"));
+        assertTrue(reconcile.contains("left join ( select catalog_origin, source_key"));
+        assertTrue(reconcile.contains("group by s.source_key, s.resource_count, s.status, s.error_code, agg.catalog_active_count, agg.grace_retained_count"));
+        assertFalse(reconcile.contains("(select count(1)"),
+                "catalog counts must be aggregated once rather than correlated twice per source");
         assertTrue(reconcile.contains("s.source_key in ( ? , ? )"));
-        // R168 同款 42803 回归锁：对账查询两条相关子查询 origin 都必须绑定常量
-        assertTrue(reconcile.contains("c.catalog_origin = ?"),
-                "对账查询子查询 origin 必须绑定常量——实际: " + reconcile);
-        assertFalse(reconcile.contains("c.catalog_origin = s.catalog_origin"),
-                "对账查询子查询不得引用非分组列 s.catalog_origin（PG 42803）");
+        assertTrue(reconcile.contains("source_key in ( ? , ? )"),
+                "the catalog aggregate should stay restricted to authorized source keys");
+        int catalogAggregateStart =
+                reconcile.indexOf("left join ( select catalog_origin, source_key");
+        int catalogAggregateEnd = reconcile.indexOf(") agg", catalogAggregateStart);
+        String catalogAggregate = reconcile.substring(catalogAggregateStart, catalogAggregateEnd);
+        assertTrue(catalogAggregate.contains("where catalog_origin = ?"));
 
         String providerCounts = render(catalogAndState,
                 "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
@@ -764,7 +834,7 @@ class InfrastructureResourceMapperContractTest {
                 // V7 源注册表新增批准项
                 "upsertSourceRegistry", "selectAuthorizedSourceKeys", "selectAuthorizedSourceKeysForWildcard",
                 // 2026-11-13 /sources：来源声明端点读源注册表（来源 × 资源类型）
-                "selectSourceRegistryRows",
+                "selectSourceRegistryRows", "selectActiveSourceRegistryRows",
                 // 2026-11-28 /sources：来源的真实实例名（由已入库资源 instance_name 反推，
                 // 供控制台把连接与来源对上；注册表只有 instance_id 与别名，对不上连接实例名）
                 "selectInstanceNamesBySourceKeys",
@@ -820,6 +890,7 @@ class InfrastructureResourceMapperContractTest {
         expectedParamNames.put("selectAuthorizedSourceKeysForWildcard",
                 Arrays.asList("origin", "authzLocations"));
         expectedParamNames.put("selectSourceRegistryRows", Arrays.asList("origin", "sourceKeys"));
+        expectedParamNames.put("selectActiveSourceRegistryRows", Collections.singletonList("origin"));
         // 2026-11-28：来源→真实实例名（批量），参数与上面同构
         expectedParamNames.put("selectInstanceNamesBySourceKeys", Arrays.asList("origin", "sourceKeys"));
         // 2.0.22 reconcile 性能优化:超时控制
@@ -1004,7 +1075,7 @@ class InfrastructureResourceMapperContractTest {
     }
 
     private static String statement(String xml, String statementId) {
-        for (String tag : Arrays.asList("select", "update", "insert")) {
+        for (String tag : Arrays.asList("select", "update", "insert", "delete")) {
             String start = "<" + tag + " id=\"" + statementId + "\"";
             if (xml.contains(start)) {
                 return between(xml, start, "</" + tag + ">");

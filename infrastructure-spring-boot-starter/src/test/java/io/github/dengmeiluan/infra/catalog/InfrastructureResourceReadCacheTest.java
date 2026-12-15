@@ -42,6 +42,34 @@ class InfrastructureResourceReadCacheTest {
     }
 
     @Test
+    void cachesAllActiveSourceRegistryRowsByOriginAndInvalidatesThemAfterWrites() {
+        InfrastructureResourceReadCache cache = new InfrastructureResourceReadCache();
+        AtomicInteger loads = new AtomicInteger();
+        InfrastructureSourceRegistryRow row = new InfrastructureSourceRegistryRow();
+
+        List<InfrastructureSourceRegistryRow> first = cache.activeSourceRegistryRows(
+                InfrastructureCatalogOrigin.REAL, () -> {
+                    loads.incrementAndGet();
+                    return Collections.singletonList(row);
+                });
+        List<InfrastructureSourceRegistryRow> cached = cache.activeSourceRegistryRows(
+                InfrastructureCatalogOrigin.REAL, () -> {
+                    loads.incrementAndGet();
+                    return Collections.emptyList();
+                });
+
+        assertEquals(1, loads.get());
+        assertEquals(first, cached);
+
+        cache.invalidateAll();
+        cache.activeSourceRegistryRows(InfrastructureCatalogOrigin.REAL, () -> {
+            loads.incrementAndGet();
+            return Collections.emptyList();
+        });
+        assertEquals(2, loads.get());
+    }
+
+    @Test
     void authorizationKeysUseImmutableCompositeCoordinatesAndInvalidateTogether() {
         InfrastructureResourceReadCache cache = new InfrastructureResourceReadCache();
         AtomicInteger loads = new AtomicInteger();

@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Optional;
 import static org.mockito.Mockito.times;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import static org.mockito.ArgumentMatchers.eq;
@@ -477,14 +478,42 @@ public final class LogicalGroupTests {
 
             service.refreshIdentities(InfrastructureCatalogOrigin.REAL, identities);
 
-            verify(groupMapper).upsertBatch(any());
-            verify(groupMapper).deleteByIdentity(InfrastructureCatalogOrigin.REAL, "id-empty");
+            org.mockito.ArgumentCaptor<List<InfrastructureResourceLogicalGroup>> groupCaptor =
+                    org.mockito.ArgumentCaptor.forClass(List.class);
+            verify(groupMapper).upsertBatch(groupCaptor.capture());
+            assertEquals(Integer.valueOf(1), groupCaptor.getValue().get(0).getSourceCount());
+            verify(groupMapper).deleteByIdentities(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(Collections.singletonList("id-empty")));
             // 同事务双写检索投影：有成员的组重写 doc，空组同步清 doc（防孤儿投影漂移计数）
-            verify(docMapper).upsertBatch(any());
+            org.mockito.ArgumentCaptor<List<InfrastructureResourceSearchDoc>> docCaptor =
+                    org.mockito.ArgumentCaptor.forClass(List.class);
+            verify(docMapper).upsertBatch(docCaptor.capture());
+            assertEquals(Integer.valueOf(1), docCaptor.getValue().get(0).getSourceCount());
             verify(docMapper).deleteByIdentities(
                     eq(InfrastructureCatalogOrigin.REAL), eq(Collections.singletonList("id-empty")));
             // 双写完成必须失效快照（无事务的测试环境=立即失效路径）
             verify(snapshotStore).invalidate();
+        }
+
+        @Test
+        void refreshIdentitiesDeletesEmptyGroupsInBatchesOfFiveHundred() {
+            Set<String> identities = new LinkedHashSet<>();
+            for (int i = 0; i < 1001; i++) {
+                identities.add("id-empty-" + i);
+            }
+            when(catalogMapper.selectActiveByLogicalIdentities(
+                    eq(InfrastructureCatalogOrigin.REAL), any()))
+                    .thenReturn(Collections.emptyList());
+
+            service.refreshIdentities(InfrastructureCatalogOrigin.REAL, identities);
+
+            org.mockito.ArgumentCaptor<List<String>> deletes =
+                    org.mockito.ArgumentCaptor.forClass(List.class);
+            verify(groupMapper, times(3)).deleteByIdentities(
+                    eq(InfrastructureCatalogOrigin.REAL), deletes.capture());
+            assertEquals(Arrays.asList(500, 500, 1), deletes.getAllValues().stream()
+                    .map(List::size).collect(java.util.stream.Collectors.toList()));
+            verify(groupMapper, never()).deleteByIdentity(any(), any());
         }
 
         @Test
@@ -512,6 +541,7 @@ public final class LogicalGroupTests {
             inOrder.verify(groupMapper).setMaintenanceStatementTimeout();
             inOrder.verify(groupMapper).rebuildAllBySql(InfrastructureCatalogOrigin.REAL);
             inOrder.verify(groupMapper).deleteOrphanGroupsBySql(InfrastructureCatalogOrigin.REAL);
+            verify(docMapper).refreshSourceCountsFromGroups(InfrastructureCatalogOrigin.REAL);
             verify(groupMapper, never()).deleteAllByOrigin(any());
             verify(snapshotStore).invalidate();
         }
@@ -535,6 +565,7 @@ public final class LogicalGroupTests {
             InfrastructureResourceCatalog row = new InfrastructureResourceCatalog();
             row.setCatalogOrigin(InfrastructureCatalogOrigin.REAL);
             row.setResourceKey(identity);
+            row.setSourceKey("source-" + identity);
             row.setResourceName("name-" + identity);
             row.setEnvironment("qa");
             row.setProductType(InfrastructureProductType.MYSQL);

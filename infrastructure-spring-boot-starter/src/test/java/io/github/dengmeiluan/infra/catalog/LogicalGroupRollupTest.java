@@ -104,6 +104,24 @@ public class LogicalGroupRollupTest {
     }
 
     @Test
+    public void sourceCountCountsDistinctSourceKeysRatherThanMembers() {
+        InfrastructureResourceCatalog first = member(
+                "orders_1", "qa", "fp", InfrastructureResourceType.TABLE);
+        first.setSourceKey("source-a");
+        InfrastructureResourceCatalog second = member(
+                "orders_2", "qa", "fp", InfrastructureResourceType.TABLE);
+        second.setSourceKey("source-a");
+        InfrastructureResourceCatalog third = member(
+                "orders_3", "uat", "fp", InfrastructureResourceType.TABLE);
+        third.setSourceKey("source-b");
+
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
+                ORIGIN, IDENTITY, Arrays.asList(first, second, third));
+
+        assertEquals(Integer.valueOf(2), group.getSourceCount());
+    }
+
+    @Test
     public void logicalNameStaysNullWhenAllMembersLackIt() {
         InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Collections.singletonList(

@@ -70,6 +70,9 @@ public interface InfrastructureResourceSearchDocMapper {
      */
     int rebuildFromGroups(@Param("origin") InfrastructureCatalogOrigin origin);
 
+    /** Refresh the source-count rollup after the logical-group table is fully rebuilt. */
+    int refreshSourceCountsFromGroups(@Param("origin") InfrastructureCatalogOrigin origin);
+
     /**
      * 维护路径超时豁免（2.0.0 修正）：SET LOCAL statement_timeout=120s，仅当前事务
      * 生效（事务结束自动还原，检索语句仍受连接级 5s 保护——最小特权）。必须在
@@ -154,4 +157,7 @@ public interface InfrastructureResourceSearchDocMapper {
     List<InfrastructureFacetCountVO> selectResourceTypeFacet(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /** Fast all-source adopted-group total; returns null while the projection is empty. */
+    Long selectAdoptedGroupTotal(@Param("origin") InfrastructureCatalogOrigin origin);
 }
