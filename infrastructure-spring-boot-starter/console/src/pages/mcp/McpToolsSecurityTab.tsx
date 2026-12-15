@@ -5,6 +5,7 @@ Input,
 Segmented,
 Select
 } from 'antd';
+import { useState } from 'react';
 import {
 type McpActionPolicy
 } from '../../api/mcp';
@@ -19,6 +20,107 @@ import { ConsoleTable } from '../../components/table/ConsoleTable';
 import { typeTagProps } from '../../features/shared/typeTone';
 import { InputSchemaPropRow,PRODUCTION_WRITE_LABEL,REPLAY_ARGS_URL_LIMIT,RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD,ToolCatalogRow } from './mcpAccessModel';
 import type { McpWorkbenchModel } from './useMcpWorkbench';
+
+const V35_DIAGNOSE_ACTIONS = [
+  { action: 'triage', label: '故障分诊', token: '< 6 KB' },
+  { action: 'env-diff', label: '环境漂移', token: '< 8 KB' },
+  { action: 'blast-radius', label: '爆炸半径', token: '< 5 KB' },
+] as const;
+
+const V35_PROMPT_NAMES = [
+  'sre-incident-triage',
+  'env-drift-audit',
+  'change-blast-radius',
+  'connection-health-check',
+] as const;
+
+const V35_COMMAND_PRESETS = [
+  { action: 'triage', label: 'triage', hint: '告警线索', token: '< 6 KB' },
+  { action: 'env-diff', label: 'env-diff', hint: '跨环境', token: '< 8 KB' },
+  { action: 'blast-radius', label: 'blast-radius', hint: '影响面', token: '< 5 KB' },
+  { action: 'census', label: 'census · summary', hint: '连接清册', token: '< 15 KB' },
+] as const;
+
+function V35WorkbenchSection() {
+  const [selectedAction, setSelectedAction] = useState<(typeof V35_COMMAND_PRESETS)[number]['action']>('triage');
+  const selected = V35_COMMAND_PRESETS.find((preset) => preset.action === selectedAction) ?? V35_COMMAND_PRESETS[0];
+  const presetArgs = selectedAction === 'census'
+    ? { action: 'census', detail: 'summary' }
+    : selectedAction === 'triage'
+      ? { action: 'triage', query: '<clue>' }
+      : { action: selectedAction, target: '<name>' };
+  const rpc = JSON.stringify({
+    name: selectedAction === 'census' ? 'infra_connections' : 'infra_diagnose',
+    arguments: presetArgs,
+  }, null, 2);
+  const cli = selectedAction === 'census'
+    ? 'node mcp/infra-mcp-cli.mjs call <url> infra_connections census --arg detail=summary'
+    : selectedAction === 'triage'
+      ? 'node mcp/infra-mcp-cli.mjs call <url> infra_diagnose triage --arg query=<clue>'
+      : `node mcp/infra-mcp-cli.mjs call <url> infra_diagnose ${selectedAction} --arg target=<name>`;
+
+  return (
+    <section className="mcp-card mcp-v35-section" aria-label="MCP v3.5 快捷诊断">
+      <div className="mcp-card-head">
+        <span className="mcp-card-title">v3.5 快捷诊断</span>
+        <span className="mcp-card-note">13 工具 · 76 动作 · 预估 {selected.token}</span>
+      </div>
+      <p className="mcp-note mcp-v35-notice">
+        服务端升级工具面后，请在 DSH / Cursor 点击「重新探测 / 刷新工具列表」并新开对话，以同步最新无 <code>oneOf</code> Draft 2020-12 契约。
+      </p>
+      <div className="mcp-v35-grid">
+        <div>
+          <div className="mcp-v35-label">AI 一跳排障中枢 · infra_diagnose</div>
+          <div className="mcp-v35-actions" role="list" aria-label="infra_diagnose 六个动作">
+            {['service', 'resource', 'connection', ...V35_DIAGNOSE_ACTIONS.map((item) => item.action)].map((action) => (
+              <span className="mcp-v35-action" key={action} role="listitem">
+                <code>infra_diagnose.{action}</code>
+                {V35_DIAGNOSE_ACTIONS.some((item) => item.action === action) ? <span className="mcp-muted">一跳</span> : null}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div>
+          <div className="mcp-v35-label">SRE 提示词 · 一键复制</div>
+          <div className="mcp-v35-prompts">
+            {V35_PROMPT_NAMES.map((name) => (
+              <CopyButton
+                key={name}
+                type="link"
+                size="small"
+                label={`复制 ${name}`}
+                subject={name}
+                text={name}
+                value={name}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mcp-v35-presets" role="group" aria-label="诊断命令预设">
+        {V35_COMMAND_PRESETS.map((preset) => (
+          <button
+            className={`mcp-v35-preset${selectedAction === preset.action ? ' is-active' : ''}`}
+            key={preset.action}
+            type="button"
+            aria-pressed={selectedAction === preset.action}
+            onClick={() => setSelectedAction(preset.action)}
+          >
+            <code>{preset.label}</code>
+            <span>{preset.hint}</span>
+            <strong>{preset.token}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="mcp-v35-command-row">
+        <code className="mcp-command-code" data-testid="mcp-v35-rpc">{rpc}</code>
+        <code className="mcp-command-code" data-testid="mcp-v35-cli">{cli}</code>
+        <CopyButton type="link" size="small" label="复制 JSON-RPC" subject="JSON-RPC 诊断命令" text="复制 JSON-RPC" value={rpc} />
+        <CopyButton type="link" size="small" label="复制 CLI" subject="CLI 诊断命令" text="复制 CLI" value={cli} />
+      </div>
+    </section>
+  );
+}
 
 export function McpToolsSecurityTab({ model }: { model: McpWorkbenchModel }) {
   const { resourceTemplates, endpointUrl, toolView, filteredTools, toolActionRows, activeTool, selectedAction, toolCatalogTab, setToolCatalogTab, tools, resources, prompts, toolFilterActive, filteredActionCount, actionCount, setToolView, toolKeyword, setToolKeyword, toolFilter, setToolFilter, setSelectedTool, setSelectedAction, setSelectedKeyId, jumpToAudit, canIssue, openIssueFormForTool, replayArgs, replayArgsTruncated, setReplayArgs, replayCommand, setReplayArgsTruncated, inputSchemaProps, sampleCall, overview } = model;
@@ -92,6 +194,7 @@ export function McpToolsSecurityTab({ model }: { model: McpWorkbenchModel }) {
 
         {toolCatalogTab === 'tools' ? (
           <>
+            <V35WorkbenchSection />
             <section className="mcp-card" aria-label="工具清单">
               <div className="mcp-filter-row mcp-filter-row-wide">
                 <div className="mcp-filter-cluster" role="group" aria-label="工具视图与筛选">

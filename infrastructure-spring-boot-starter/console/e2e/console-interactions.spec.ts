@@ -72,10 +72,30 @@ test('配置中心挂载 CodeMirror 并切换树视图与历史', async ({ page 
     .or(page.getByText(/该数据面不支持历史查询|暂无历史记录|历史列表未加载/)).first()).toBeVisible();
 });
 
+test('资源中心首跳等待会话水合，不发送 401 初始请求', async ({ page }) => {
+  const statuses: number[] = [];
+  page.on('response', (response) => {
+    if (response.url().includes('/api/infrastructure/')) statuses.push(response.status());
+  });
+  await page.goto('/index.html#/resource-locator');
+  await expect(page.getByRole('heading', { name: '资源中心', exact: true })).toBeVisible();
+  await expect.poll(() => statuses.some((status) => status > 0)).toBe(true);
+  expect(statuses).not.toContain(401);
+});
+
 test('MCP 工作台页签、趋势图与诊断工具目录', async ({ page }) => {
   await page.goto('/index.html#/mcp');
   await page.getByRole('tab', { name: /工具目录/ }).click();
   await expect(page.getByText('infra_diagnose', { exact: true })).toBeVisible();
+  for (const action of ['service', 'resource', 'connection', 'triage', 'env-diff', 'blast-radius']) {
+    await expect(page.getByText(`infra_diagnose.${action}`, { exact: true })).toBeVisible();
+  }
+  for (const prompt of ['sre-incident-triage', 'env-drift-audit', 'change-blast-radius', 'connection-health-check']) {
+    await expect(page.getByRole('button', { name: new RegExp(`复制 ${prompt}`) })).toBeVisible();
+  }
+  await expect(page.getByText('刷新工具列表', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: /env-diff/ }).click();
+  await expect(page.getByTestId('mcp-v35-cli')).toContainText('env-diff');
   const retiredToolName = ['infra', 'config', 'center'].join('_');
   await expect(page.getByText(retiredToolName, { exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: /密钥/ }).click();

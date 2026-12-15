@@ -1225,6 +1225,75 @@ export const MCP_OVERVIEW_MOCK = {
   },
 };
 
+// v3.5 discovery surface mirrors McpToolRegistry: 13 tools / 76 actions.  The
+// preview keeps the rows deliberately compact so the workbench exercises the
+// same low-token list that production clients receive.
+const MCP_V35_ACTIONS = {
+  infra_session: ['session', 'security-audit'],
+  infra_search: ['search'],
+  infra_diagnose: ['service', 'resource', 'connection', 'triage', 'env-diff', 'blast-radius'],
+  infra_connections: ['list', 'instances', 'get', 'related', 'verify', 'census', 'verification-history', 'redis-key-probe', 'cloud-api', 'dbx-config'],
+  infra_resources: ['search', 'get', 'hosting', 'sources', 'refresh-policy', 'table-metadata', 'table-inspect', 'database-inspect', 'database-schema-diff', 'table-schema-diff', 'topic-health', 'topic-config', 'consumer-group-inspect', 'consumer-group-detail', 'index-inspect', 'index-mapping', 'detail-panels', 'cloud-detail', 'verify', 'live-search', 'console-link'],
+  infra_configs: ['list-namespaces', 'list-groups', 'list-configs', 'get-config', 'get-configs', 'diff', 'diff-group', 'search-content', 'namespace-drift', 'list-history', 'get-history', 'list-listeners', 'publish-audit', 'referencing-resources'],
+  infra_topology: ['app-dependencies', 'connection-impact'],
+  infra_platform_links: ['list', 'get'],
+  infra_tasks: ['get', 'list', 'cancel'],
+  infra_config_write: ['publish-config', 'delete-config', 'rollback-config'],
+  infra_ops_write: ['connection-refresh', 'resource-refresh-single', 'resource-refresh-stale', 'platform-link-create', 'platform-link-update', 'platform-link-delete'],
+  infra_admin_read: ['calls', 'call-stats', 'keys-list', 'keys-get'],
+  infra_admin_write: ['keys-rotate', 'keys-revoke'],
+};
+
+const MCP_V35_READ_ONLY = new Set([
+  'infra_session', 'infra_search', 'infra_diagnose', 'infra_connections', 'infra_resources',
+  'infra_configs', 'infra_topology', 'infra_platform_links', 'infra_admin_read',
+]);
+
+MCP_OVERVIEW_MOCK.tools = Object.entries(MCP_V35_ACTIONS).map(([name, actions]) => ({
+  name,
+  inputSchema: {
+    type: 'object',
+    required: ['action'],
+    properties: {
+      action: { type: 'string', description: `动作：${actions.join(' / ')}` },
+      compact: { type: 'boolean', description: '精简投影，减少 Token' },
+      fields: { type: 'array', description: '字段投影白名单' },
+      detail: { type: 'string', description: 'census 明细：summary / full' },
+      onlyStale: { type: 'boolean', description: '只看陈旧连接' },
+      limit: { type: 'integer', description: '结果上限' },
+    },
+  },
+  readOnly: MCP_V35_READ_ONLY.has(name),
+  actions,
+  actionPolicy: actions.map((action) => ({
+    action,
+    write: !MCP_V35_READ_ONLY.has(name),
+    productionWrite: MCP_V35_READ_ONLY.has(name) ? 'NOT_APPLICABLE' : 'BLOCKED_BY_POLICY',
+  })),
+}));
+
+MCP_OVERVIEW_MOCK.prompts = [
+  { name: 'infra_app_dependencies', description: '查询业务应用依赖的配置、连接和资源摘要。只读。', arguments: [{ name: 'appName', required: true }] },
+  { name: 'sre-incident-triage', description: '用 infra_diagnose.triage 将告警线索归因并生成下一跳只读调用。', arguments: [{ name: 'clue', required: true }] },
+  { name: 'env-drift-audit', description: '用 infra_diagnose.env-diff 审计两个授权环境的配置与资源漂移。', arguments: [{ name: 'target', required: true }] },
+  { name: 'change-blast-radius', description: '用 infra_diagnose.blast-radius 评估连接、资源和应用影响面。', arguments: [{ name: 'target', required: true }] },
+  { name: 'connection-health-check', description: '用 infra_connections.census summary 汇总连接健康态与陈旧探活。', arguments: [{ name: 'environment', required: false }] },
+  { name: 'infra_where_service_available', description: '定位服务或资源在哪些环境可用。只读。', arguments: [{ name: 'service', required: true }] },
+  { name: 'infra_compare_config_environments', description: '按 Data ID 对比两套环境配置差异。只读。', arguments: [{ name: 'dataId', required: true }] },
+  { name: 'infra_production_change_risk', description: '判断一次变更是否触及生产，生产写在代码层硬禁。', arguments: [{ name: 'target', required: true }] },
+  { name: 'infra_troubleshoot_connection', description: '按健康态和探活时间排查连接故障。只读。', arguments: [{ name: 'connection', required: true }] },
+  { name: 'infra_locate_resource', description: '跨环境定位资源并交叉确认纳管状态。只读。', arguments: [{ name: 'resource', required: true }] },
+  { name: 'infra_inspect_data_metadata', description: '查看表、Topic、Redis 的数据面元信息，不返回值内容。', arguments: [{ name: 'target', required: true }] },
+  { name: 'infra_connection_inventory', description: '生成连接与资源纳管清册。只读。', arguments: [] },
+  { name: 'infra_export_dbx_config', description: '生成脱敏 DBX 导出配置。只读。', arguments: [{ name: 'connectionId', required: true }] },
+  { name: 'infra_metadata_freshness', description: '诊断元数据新鲜度并仅刷新非生产陈旧源。只读计划。', arguments: [{ name: 'environment', required: false }] },
+];
+MCP_OVERVIEW_MOCK.summary = {
+  ...MCP_OVERVIEW_MOCK.summary,
+  tools: 13,
+  prompts: 14,
+};
+
 /**
  * MCP 密钥台账（`GET /infrastructure/mcp/keys` 的合成形状）。
  *

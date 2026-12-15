@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook } from '@testing-library/react';
 import { useAuthStore } from '../store/auth';
 
 const api = vi.hoisted(() => ({ getLocatorSourcesWithPolicy: vi.fn() }));
@@ -12,6 +14,7 @@ import {
   getSourcesSessionScope,
   sourcesCatalogQueryOptions,
   sourcesKeys,
+  useSourcesCatalog,
 } from '../features/sources/sourcesQueries';
 import { infraStreamHeaders, infraStreamRetryDelay, validateInfraStreamResponse } from '../utils/infraStatusStream';
 
@@ -63,6 +66,18 @@ describe('SSE resumption and shared query cache', () => {
     expect(api.getLocatorSourcesWithPolicy).toHaveBeenCalledTimes(1);
     expect(sourcesKeys.catalog(scope)).toEqual(options.queryKey);
     expect(sourcesKeys.catalog(scope + 1)).not.toEqual(options.queryKey);
+    client.clear();
+  });
+
+  it('does not start the resource source catalog while auth hydration is incomplete', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      children,
+    );
+    renderHook(() => useSourcesCatalog(false), { wrapper });
+    expect(api.getLocatorSourcesWithPolicy).not.toHaveBeenCalled();
     client.clear();
   });
 });

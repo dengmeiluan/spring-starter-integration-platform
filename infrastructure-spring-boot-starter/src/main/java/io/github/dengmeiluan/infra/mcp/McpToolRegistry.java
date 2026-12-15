@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI-Native MCP v2 工具注册表：13 个严格读写分离工具（共 73 动作）。
+ * AI-Native MCP v3.5 工具注册表：13 个严格读写分离工具（共 76 动作）。
  *
  * <p>核心设计原则：
  * <ul>

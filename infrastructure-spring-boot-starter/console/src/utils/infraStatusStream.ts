@@ -102,9 +102,11 @@ class InfraStatusStreamManager {
   private subscriberCount = 0;
   private abortController: AbortController | null = null;
   private reconnectTimer: number | null = null;
+  private stopTimer: number | null = null;
   private reconnectAttempt = 0;
   private running = false;
   private currentToken: string | null = null;
+  private sessionExpired = false;
   private lastEventId: string | undefined;
   private unsubAuth: (() => void) | null = null;
   private visibilityBound = false;
@@ -115,6 +117,7 @@ class InfraStatusStreamManager {
   }
 
   subscribe(onState: StateListener, onEvent?: EventListener): () => void {
+    this.clearStopTimer();
     this.stateListeners.add(onState);
     if (onEvent) {
       this.eventListeners.add(onEvent);
@@ -133,7 +136,10 @@ class InfraStatusStreamManager {
       }
       this.subscriberCount = Math.max(0, this.subscriberCount - 1);
       if (this.subscriberCount === 0) {
-        this.stopWatching();
+        this.stopTimer = window.setTimeout(() => {
+          this.stopTimer = null;
+          this.stopWatching();
+        }, 400);
       }
     };
   }
@@ -202,23 +208,38 @@ class InfraStatusStreamManager {
     if (this.subscriberCount > 0) this.emitState({ status: 'offline' });
   };
 
+  private handlePageHide = () => {
+    this.clearStopTimer();
+    this.clearReconnectTimer();
+    this.abortActive();
+    this.emitState({ status: 'idle', activeJob: null });
+    if (this.subscriberCount === 0) this.stopWatching();
+  };
+
+  private handlePageShow = () => {
+    this.connectIfEligible();
+  };
+
   private startWatching() {
     if (typeof window === 'undefined') {
       return;
     }
-    this.currentToken = useAuthStore.getState().token;
+    const auth = useAuthStore.getState();
+    this.currentToken = auth.token.trim();
+    this.sessionExpired = auth.sessionExpired;
     if (!this.unsubAuth) {
       this.unsubAuth = useAuthStore.subscribe((state) => {
-        const nextToken = state.token;
-        if (nextToken === this.currentToken) {
+        const nextToken = state.token.trim();
+        if (nextToken === this.currentToken && state.sessionExpired === this.sessionExpired) {
           return;
         }
         this.currentToken = nextToken;
+        this.sessionExpired = state.sessionExpired;
         this.lastEventId = undefined;
         this.clearReconnectTimer();
         this.abortActive();
         this.reconnectAttempt = 0;
-        if (!nextToken) {
+        if (!nextToken || state.sessionExpired) {
           this.emitState({
             status: 'idle',
             demoMode: false,
@@ -226,6 +247,7 @@ class InfraStatusStreamManager {
             telemetry: EMPTY_TELEMETRY_SUMMARY,
             liveEventCount: 0,
           });
+          if (this.subscriberCount === 0) this.stopWatching();
         } else {
           this.emitState({ demoMode: false });
           this.connectIfEligible();
@@ -239,12 +261,15 @@ class InfraStatusStreamManager {
     if (!this.networkBound) {
       window.addEventListener('online', this.handleOnline);
       window.addEventListener('offline', this.handleOffline);
+      window.addEventListener('pagehide', this.handlePageHide);
+      window.addEventListener('pageshow', this.handlePageShow);
       this.networkBound = true;
     }
     this.connectIfEligible();
   }
 
   private stopWatching() {
+    this.clearStopTimer();
     this.clearReconnectTimer();
     this.abortActive();
     if (this.unsubAuth) {
@@ -258,10 +283,19 @@ class InfraStatusStreamManager {
     if (this.networkBound && typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleOnline);
       window.removeEventListener('offline', this.handleOffline);
+      window.removeEventListener('pagehide', this.handlePageHide);
+      window.removeEventListener('pageshow', this.handlePageShow);
       this.networkBound = false;
     }
     this.reconnectAttempt = 0;
     this.emitState({ status: 'idle', activeJob: null, telemetry: EMPTY_TELEMETRY_SUMMARY, liveEventCount: 0 });
+  }
+
+  private clearStopTimer() {
+    if (this.stopTimer !== null) {
+      window.clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
   }
 
   private clearReconnectTimer() {
@@ -285,6 +319,7 @@ class InfraStatusStreamManager {
       || this.subscriberCount === 0
       || this.snapshot.demoMode
       || !this.currentToken
+      || this.sessionExpired
       || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
     ) {
       return;
@@ -306,9 +341,11 @@ class InfraStatusStreamManager {
     if (this.subscriberCount === 0 || this.running || this.snapshot.demoMode) {
       return;
     }
-    const token = useAuthStore.getState().token;
+    const auth = useAuthStore.getState();
+    const token = auth.token.trim();
     this.currentToken = token;
-    if (!token) {
+    this.sessionExpired = auth.sessionExpired;
+    if (!token || auth.sessionExpired) {
       this.emitState({ status: 'idle', activeJob: null });
       return;
     }

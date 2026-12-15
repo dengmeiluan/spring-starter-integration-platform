@@ -60,6 +60,12 @@ import { RESOURCE_DEFAULT_COLUMNS,RESOURCE_TABLE_PREFS_STORAGE_KEY,mergeResource
 import { queryFromResourceSavedView } from './savedViewsResourceView';
 import { credentialFailureRows,scanCoverageBadge } from './scanCoverageView';
 import { SOURCE_REVEAL_STEP,sourcePickerView } from './sourcePicker';
+
+function resourceSessionReady(): boolean {
+  const { token, sessionExpired, permissionsLoaded, permissionsFailed } = useAuthStore.getState();
+  return Boolean(token.trim()) && !sessionExpired && permissionsLoaded && !permissionsFailed;
+}
+
 export function useResourceLocatorPage(active: boolean) {
   const navigate = useNavigate();
   // 220 批：跨模块跳连接中心统一出口——postMessage 请门户切 tab 并透传筛选
@@ -85,6 +91,10 @@ export function useResourceLocatorPage(active: boolean) {
   const hasRefreshPermission = useAuthStore((state) => state.hasPermission(REFRESH_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const sessionToken = useAuthStore((state) => state.token);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
+  const authReady = active && Boolean(sessionToken.trim()) && !sessionExpired
+    && permissionsLoaded && !permissionsFailed;
   const [options, setOptions] = useState<InfrastructureResourceOptionsVO>(EMPTY_OPTIONS);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
   // 目录全局统计：挂载时拉一次驱动 Hero 实时数字；失败保持 null，Hero 回退静态文案
@@ -128,6 +138,7 @@ export function useResourceLocatorPage(active: boolean) {
     keyword: string,
     signal: AbortSignal,
   ): Promise<SuggestionItem[]> => {
+    if (!resourceSessionReady()) return [];
     try {
       return resourceSuggestionItems(await fetchResourceSuggestions(keyword, signal, {
         environments: query.environments?.length ? query.environments : undefined,
@@ -270,9 +281,10 @@ export function useResourceLocatorPage(active: boolean) {
   // 不提示——结果马上要被替换，闪现一瞬只是噪音；失败落定后提示条才真正有话要说。
   const resultStale = !loading && isResultStale(lastExecutedQuery, query, records.length > 0);
 
-  const resourceOptionsQuery = useResourceOptions(active && Boolean(sessionToken) && !sessionExpired);
+  const resourceOptionsQuery = useResourceOptions(authReady);
   const { refetch: refetchResourceOptions } = resourceOptionsQuery;
   const loadOptions = useCallback(async () => {
+    if (!resourceSessionReady()) return;
     await refetchResourceOptions();
   }, [refetchResourceOptions]);
 
@@ -293,6 +305,7 @@ export function useResourceLocatorPage(active: boolean) {
   }, [resourceOptionsQuery.data, resourceOptionsQuery.error, resourceOptionsQuery.isError]);
 
   const loadResources = useCallback(async (nextQuery: InfrastructureResourceQuery) => {
+    if (!resourceSessionReady()) return;
     const requestId = ++listRequestRef.current;
     setLoading(true);
     setListErrorCode(undefined);
@@ -323,6 +336,7 @@ export function useResourceLocatorPage(active: boolean) {
         result = await searchInfrastructureResources(requestQuery);
       } catch {
         await new Promise((resolve) => window.setTimeout(resolve, 400));
+        if (!resourceSessionReady()) return;
         result = await searchInfrastructureResources(requestQuery);
       }
       if (requestId === listRequestRef.current) {
@@ -382,6 +396,7 @@ export function useResourceLocatorPage(active: boolean) {
   }, []);
 
   const loadDetail = useCallback(async (resourceKey: string) => {
+    if (!resourceSessionReady()) return;
     const requestId = ++detailRequestRef.current;
     setDetailLoading(true);
     setDetailErrorCode(undefined);
@@ -413,6 +428,7 @@ export function useResourceLocatorPage(active: boolean) {
   // （MCP console-link、连接详情抽屉「承载资源」直跳与外部分享共用）。只读坐标，不带凭据；
   // 键形白名单只挡路径分隔/尖括号等 URL 噪音，非法时忽略。
   const openFromUrlParams = useCallback(() => {
+    if (!authReady) return;
     const resourceKeyParam = new URLSearchParams(window.location.search).get('resourceKey');
     const searchParams = new URLSearchParams(window.location.search);
     const key = resourceKeyParam || searchParams.get('openKey');
@@ -427,7 +443,7 @@ export function useResourceLocatorPage(active: boolean) {
     setSelectedResourceKey(key);
     setDrawerOpen(true);
     void loadDetail(key);
-  }, [loadDetail]);
+  }, [authReady, loadDetail]);
 
   useEffect(() => {
     openFromUrlParams();
@@ -454,6 +470,7 @@ export function useResourceLocatorPage(active: boolean) {
   const statsRetryTimerRef = useRef<number | null>(null);
   const statsRetryAttemptedRef = useRef(false);
   const loadCatalogStats = useCallback((opts?: { isRetry?: boolean; silent?: boolean }) => {
+    if (!resourceSessionReady()) return;
     getCatalogStats()
       .then((stats) => {
         if (statsRetryTimerRef.current !== null) {
@@ -488,6 +505,7 @@ export function useResourceLocatorPage(active: boolean) {
       });
   }, []);
   useEffect(() => {
+    if (!authReady) return;
     loadCatalogStats();
     return () => {
       if (statsRetryTimerRef.current !== null) {
@@ -495,7 +513,7 @@ export function useResourceLocatorPage(active: boolean) {
         statsRetryTimerRef.current = null;
       }
     };
-  }, [loadCatalogStats]);
+  }, [authReady, loadCatalogStats]);
 
   const sseCatalogRefreshRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -505,7 +523,7 @@ export function useResourceLocatorPage(active: boolean) {
     }
   }, []);
   const sseStream = useInfraStatusStream({
-    enabled: !sessionExpired,
+    enabled: authReady,
     onEvent: (event) => {
       if (!isCatalogRefreshSignal(event)) {
         return;
@@ -529,6 +547,7 @@ export function useResourceLocatorPage(active: boolean) {
   const [matrixLoading, setMatrixLoading] = useState(false);
   useEffect(() => {
     if (!matrixOpen) return;
+    if (!authReady) return;
     let cancelled = false;
     setMatrixLoading(true);
     getInstanceTypeMatrix()
@@ -536,13 +555,14 @@ export function useResourceLocatorPage(active: boolean) {
       .catch(() => { if (!cancelled) setMatrix(null); })
       .finally(() => { if (!cancelled) setMatrixLoading(false); });
     return () => { cancelled = true; };
-  }, [matrixOpen]);
+  }, [authReady, matrixOpen]);
 
   const [auditOpen, setAuditOpen] = useState(false);
   const [adoptionAudit, setAdoptionAudit] = useState<AdoptionAuditVO | null>(null);
   const [adoptionAuditLoading, setAdoptionAuditLoading] = useState(false);
   useEffect(() => {
     if (!auditOpen) return;
+    if (!authReady) return;
     let cancelled = false;
     setAdoptionAuditLoading(true);
     getAdoptionAudit()
@@ -550,7 +570,7 @@ export function useResourceLocatorPage(active: boolean) {
       .catch(() => { if (!cancelled) setAdoptionAudit(null); })
       .finally(() => { if (!cancelled) setAdoptionAuditLoading(false); });
     return () => { cancelled = true; };
-  }, [auditOpen]);
+  }, [authReady, auditOpen]);
 
   // 来源目录与来源页/接入链路共用查询缓存。
   const sourcesCatalogQuery = useSourcesCatalog(active && Boolean(sessionToken) && !sessionExpired);
@@ -559,8 +579,9 @@ export function useResourceLocatorPage(active: boolean) {
   }, [sourcesCatalogQuery.data]);
 
   useEffect(() => {
+    if (!authReady) return;
     void loadResources(query);
-  }, [loadResources, query]);
+  }, [authReady, loadResources, query]);
 
   /* 二百四十四批（G 批）：自动刷新——tick 保当前 query 静默重拉（保页码）；
      在途/loading 时 guard 跳过本轮（core tick 再验） */
@@ -568,7 +589,7 @@ export function useResourceLocatorPage(active: boolean) {
   useAutoRefreshX({
     intervalSec: autoRefreshSec,
     tick: () => void loadResources(query),
-    guard: () => !loading,
+    guard: () => authReady && !loading,
     active,
   });
 
@@ -947,6 +968,7 @@ export function useResourceLocatorPage(active: boolean) {
   }, [parentDbResolving, openDetail, query.pageSize, sourceEnvironment]);
 
   const loadTableMetadata = useCallback(async (resourceKey: string, variantId: string, environment?: string) => {
+    if (!resourceSessionReady()) return;
     const requestId = ++tableMetadataRequestRef.current;
     tableMetadataAbortRef.current?.abort();
     const controller = new AbortController();
@@ -1268,6 +1290,7 @@ export function useResourceLocatorPage(active: boolean) {
   /** 2026-11-27：定义区读的是中间件（Kafka describe / ES mapping）——关抽屉/换资源即 abort。 */
   const definitionAbortRef = useRef<AbortController | null>(null);
   const loadDefinition = useCallback(async (resourceKey: string, definitionKind: string) => {
+    if (!resourceSessionReady()) return;
     // 全页最后一个没有竞态守卫的加载器补齐 requestRef：A 资源定义在途时经「包含表」
     // 链切到 B，A 晚到的响应会把 A 的 DDL 写进 B 的抽屉
     const requestId = ++definitionRequestRef.current;
@@ -1339,6 +1362,7 @@ export function useResourceLocatorPage(active: boolean) {
   // 「重试」与换资源竞态共用同一套作废逻辑。
   const databaseTablesRequestRef = useRef(0);
   const loadDatabaseTables = useCallback(async (resourceName: string) => {
+    if (!resourceSessionReady()) return;
     const requestId = ++databaseTablesRequestRef.current;
     setDatabaseTablesLoading(true);
     setDatabaseTablesError(false);

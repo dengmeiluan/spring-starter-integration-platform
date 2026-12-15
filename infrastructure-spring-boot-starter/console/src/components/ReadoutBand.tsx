@@ -41,7 +41,7 @@ export function ReadoutBand({
   ].filter(Boolean).join(' ');
 
   return (
-    <div className={classes} role="region" aria-label={ariaLabel}>
+    <div className={classes} role="region" aria-label={ariaLabel} tabIndex={0}>
       {items?.map(({ key, ...cellProps }) => (
         <ReadoutCell key={key} {...cellProps} />
       ))}

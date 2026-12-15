@@ -52,14 +52,26 @@ test('每个声明的工具都在 docs/MCP.md 登记', () => {
   }
 });
 
-test('诊断工具动作与文档一致，配置工具使用 infra_configs 唯一名称', () => {
+test('诊断工具六动作与文档一致，配置工具使用 infra_configs 唯一名称', () => {
   assert.ok(declared.includes('infra_diagnose'), 'registry 未声明 infra_diagnose');
-  for (const action of ['service', 'resource', 'connection']) {
+  for (const action of ['service', 'resource', 'connection', 'triage', 'env-diff', 'blast-radius']) {
     assert.match(docs, new RegExp(`infra_diagnose\\.${action}`), `MCP.md 未记录 infra_diagnose.${action}`);
+    assert.match(registry, new RegExp(`"${action}"`), `registry 未记录 infra_diagnose.${action}`);
   }
   assert.ok(declared.includes('infra_configs'), 'registry 未声明 infra_configs');
   assert.doesNotMatch(registry, /"infra_config_center"/, 'Java registry 不得包含废弃配置工具名');
   assert.doesNotMatch(docs, /infra_config_center/, 'MCP.md 不得包含废弃配置工具名');
+});
+
+test('v3.5 契约登记 census 精简投影与四套 SRE 提示词', () => {
+  for (const token of ['detail', 'summary', 'full', 'onlyStale', 'compact', 'fields']) {
+    assert.match(registry, new RegExp(`"${token}"`), `registry 缺少 ${token} 参数`);
+  }
+  for (const prompt of ['sre-incident-triage', 'env-drift-audit', 'change-blast-radius', 'connection-health-check']) {
+    assert.match(docs, new RegExp(prompt), `MCP.md 未登记 ${prompt}`);
+    assert.match(read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpPromptRegistry.java'), new RegExp(prompt.toUpperCase().replaceAll('-', '_')), `${prompt} 未登记 Java Prompt Registry`);
+  }
+  assert.match(docs, /重新探测|刷新工具列表/, 'MCP.md 缺少客户端刷新工具列表建议');
 });
 
 test('MCP.md 记录端点、协议与安全姿态', () => {

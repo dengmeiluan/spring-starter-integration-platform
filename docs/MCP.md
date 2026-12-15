@@ -166,7 +166,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > `maskProductionSecrets=true`）：密钥/账号/URL 值一律 `******`，键名与结构保留，
 > 正对「生产 vs 测试看哪些键值没对齐」；生产可写凭证明文永不出现在任何回包。
 
-### MCP v2 读写分离 13 工具面（2026-12-14 升级，共 73 动作）
+### MCP v3.5 读写分离 13 工具面（2026-12-15 升级，共 76 动作）
 
 - 只读与任务工具：`infra_session`、`infra_search`、`infra_diagnose`、`infra_connections`、`infra_resources`、`infra_configs`、`infra_topology`、`infra_platform_links`、`infra_tasks`
 - 受控写工具（需 `allowWrite=true` + `confirm=true`，严禁生产/public 写）：`infra_config_write`、`infra_ops_write`
@@ -176,8 +176,8 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 |---|---|---|---|
 | `infra_session` | `session` / `security-audit` | session：认证即得；security-audit：`infra:mcp:overview` | 当前 Key 身份、权限、作用域、配额余量与统一安全审计流水（含 UI / WS / MCP 通道） |
 | `infra_search` | `search` | 具备 connection / config / resource-locator 读权限之一 | PG BM25 统一全文搜索（连接、资源、配置、平台链接、MCP Key），按主体权限与环境作用域自动裁剪 |
-| `infra_diagnose` | `service` / `resource` / `connection` | 具备 `infra:connection:view`、`infra:config:view` 或 `infra:resource-locator:view` 之一；每个对象仍按其所属权限与 scope 独立过滤 | 一跳聚合服务、逻辑资源或连接的配置/依赖/健康证据、发现、建议与当前权限可见的只读 `nextCall`；Draft 2020-12 严格结构，不含明文凭据或配置正文 |
-| `infra_connections` | `list` / `instances` / `get` / `related` / `verify` / `census` / `verification-history` / `redis-key-probe` / `cloud-api` / `dbx-config` | `infra:connection:view`（生产 `dbx-config` 另需导出授权与一次性 `exportToken`） | 连接目录分页（支持 `compact`/`fields` 投影与游标）、实例聚合、连接清册、连通校验、校验历史、Redis 元信息只读探针、云 OpenAPI 与脱敏 DBX 导出 |
+| `infra_diagnose` | `service` / `resource` / `connection` / `triage` / `env-diff` / `blast-radius` | 具备 `infra:connection:view`、`infra:config:view` 或 `infra:resource-locator:view` 之一；自然名解析可能返回 `AMBIGUOUS` 候选与 `nextCall`，每个对象仍按其所属权限与 scope 独立过滤 | 一跳排障中枢，聚合服务、逻辑资源、连接、故障线索分诊、跨环境漂移和故障爆炸半径的配置/依赖/健康证据、发现、建议与当前权限可见的只读 `nextCall`；Draft 2020-12 严格结构，不含明文凭据或配置正文 |
+| `infra_connections` | `list` / `instances` / `get` / `related` / `verify` / `census` / `verification-history` / `redis-key-probe` / `cloud-api` / `dbx-config` | `infra:connection:view`（生产 `dbx-config` 另需导出授权与一次性 `exportToken`） | 连接目录分页（支持 `compact`/`fields` 投影与游标）；`census` 默认 `detail=summary`，可选 `detail=full`、`onlyStale`、`limit`；连接清册、连通校验、校验历史、Redis 元信息只读探针、云 OpenAPI 与脱敏 DBX 导出 |
 | `infra_resources` | `search` / `get` / `hosting` / `sources` / `refresh-policy` / `table-metadata` / `table-inspect` / `database-inspect` / `database-schema-diff` / `table-schema-diff` / `topic-health` / `topic-config` / `consumer-group-inspect` / `consumer-group-detail` / `index-inspect` / `index-mapping` / `detail-panels` / `cloud-detail` / `verify` / `live-search` / `console-link` | `infra:resource-locator:view`（`verify`/`live-search` 另需 `config` 权限） | 资源目录检索与一站式数据面只读侦察（默认 `includeDdl=false`、支持跨环境库结构 Diff `database-schema-diff` 与 Topic 实时客户端 IP/堆积 `topic-health(includeClients=true)`） |
 | `infra_configs` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `namespace-drift` / `list-history` / `get-history` / `list-listeners` / `publish-audit` / `referencing-resources` | `infra:config:view`（支持传 `environment`/`leftEnvironment`/`rightEnvironment` 自动解析 `namespaceId`） | Nacos 配置只读检索、脱敏正文、批量获取、跨环境 Diff、基于 PG 覆盖索引毫秒级 `namespace-drift` 与 BM25 `search-content`、变更历史、监听者与发布审计 |
 | `infra_topology` | `app-dependencies` / `connection-impact` | 具备 `infra:connection:view` 或 `infra:config:view` | 基于 PG 依赖边表 `infra_dependency_edge` 一跳查应用全栈依赖（App → Config → Connection → Resource）与单连接逆向影响面分析 |
@@ -187,6 +187,10 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | `infra_ops_write` | `connection-refresh` / `resource-refresh-single` / `resource-refresh-stale` / `platform-link-create` / `platform-link-update` / `platform-link-delete` | `allowWrite=true` + 对应写权限 + `confirm=true`（严禁生产环境） | 非生产连接刷新、资源定向/陈旧源刷新（支持 `dryRun`）与平台链接增删改 |
 | `infra_admin_read` | `calls` / `call-stats` / `keys-list` / `keys-get` | 仅 `ADMIN`（含 `infra:mcp:key:manage-all`） | MCP 调用审计分页、聚合统计与 redacted 密钥台账查询 |
 | `infra_admin_write` | `keys-rotate` / `keys-revoke` | 仅 `ADMIN` + `allowWrite=true` + `confirm=true` | MCP 密钥轮换（新明文仅本次返回）与不可逆撤销 |
+
+`infra_diagnose` 的动作调用名也可按点号书写，便于 CLI 与客户端生成器直接复制：
+`infra_diagnose.service`、`infra_diagnose.resource`、`infra_diagnose.connection`、
+`infra_diagnose.triage`、`infra_diagnose.env-diff`、`infra_diagnose.blast-radius`。
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`、
 > 资源 `refresh-single` `refresh-stale`（2.0.161，`dryRun` 只读计划）、密钥 `keys-rotate`/`keys-revoke`、配置发布 `publish-config`、
 > 配置删除 `delete-config`（2026-11-21 波10 起接入），
@@ -513,6 +517,21 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 `infra_troubleshoot_connection`（连接排障：目录检索定位 → 读 `healthState` 四态与 `verifiedAt`
 → 区分「没纳管 / 配置坏了 / 连通性问题」）、
 `infra_locate_resource`（跨环境定位资源：BM25 检索 → 按环境汇总 `locations` → 与连接目录交叉确认纳管状态）。
+
+#### v3.5 SRE 提示词与客户端刷新
+
+v3.5 额外提供四套可直接复制的 SRE 提示词模板：
+
+- `sre-incident-triage`：把告警线索交给 `infra_diagnose.triage`，按证据分诊并生成下一跳调用。
+- `env-drift-audit`：调用 `infra_diagnose.env-diff` 对比环境漂移，列出可复核的配置和资源差异。
+- `change-blast-radius`：调用 `infra_diagnose.blast-radius` 评估连接、资源和应用的影响范围。
+- `connection-health-check`：调用 `infra_connections.census` 的 `summary` 视图检查连接新鲜度和孤儿资源。
+
+`infra_connections.census` 默认返回精简 `summary`（通常小于 15 KB），需要逐连接明细时显式传
+`detail=full`。`infra_connections.list` 与 `infra_resources.search` 支持 `compact=true` 和
+`fields=[...]` 投影。服务端升级工具面后，DSH、Cursor 等客户端应重新探测或刷新工具列表，
+并新开对话以清理旧 Schema 缓存。当前契约不使用 `oneOf`，客户端仍应以新返回的
+Draft 2020-12 `inputSchema` 为准。
 
 2026-11-23 v3.4–v3.5 **取消 / 硬超时 / 异步续传**（服务卡 `capabilities.cancellation` 如实声明）：
 
@@ -920,7 +939,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 | probe 命令 | 人 / CLI | 真实验证入口（面板不持有明文，只能由外部执行） |
 
 **JSON 形状**（脚本按 `checks[].key` 断言，不要匹配中文标签——标签会改，key 不会。
-`snapshot` 里的计数——`toolGroups: 5, actions: 13` 等——是 2026-11-18 的历史值，**形状示例**：
+`snapshot` 里的计数使用服务端当前注册表——v3.5 为 `toolGroups: 13, actions: 76`，**形状示例**：
 工具/动作数随能力面增长（2026-11-22 已 7 组 40+ 动作），脚本不得按示例数字断言，以实际读数为准）：
 
 ```json
@@ -932,7 +951,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
   "snapshot": {
     "endpoint": "/infra-mcp", "transport": "streamable-http",
     "protocolVersion": "2024-11-05", "serverName": "…", "serverVersion": "…",
-    "toolGroups": 5, "actions": 13, "resources": 3, "prompts": 3,
+    "toolGroups": 13, "actions": 76, "resources": 3, "prompts": 14,
     "keys": 3, "usableKeys": 2,
     "productionWrite": "BLOCKED_BY_POLICY", "auditRetentionDays": 30
   },

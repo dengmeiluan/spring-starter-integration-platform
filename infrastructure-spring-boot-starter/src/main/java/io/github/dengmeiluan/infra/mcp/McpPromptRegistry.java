@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * MCP v2 提示词面（{@code prompts/list} + {@code prompts/get}）。
+ * MCP v3.5 提示词面（{@code prompts/list} + {@code prompts/get}）。
  *
  * <p>全面升级为 v2 一站式工具入口（置顶 {@code infra_topology.app-dependencies}、
  * {@code infra_resources.table-inspect/database-schema-diff}、{@code infra_configs.diff}），
