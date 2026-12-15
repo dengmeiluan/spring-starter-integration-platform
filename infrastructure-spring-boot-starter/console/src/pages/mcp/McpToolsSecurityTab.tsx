@@ -67,6 +67,7 @@ function V35WorkbenchSection() {
       </div>
       <p className="mcp-note mcp-v35-notice">
         服务端升级工具面后，请在 DSH / Cursor 点击「重新探测 / 刷新工具列表」并新开对话，以同步最新无 <code>oneOf</code> Draft 2020-12 契约。
+        支持 <code>query</code> 别名与 <code>X-MCP-Compact-Text</code> 响应头。
       </p>
       <div className="mcp-v35-grid">
         <div>
@@ -113,10 +114,16 @@ function V35WorkbenchSection() {
         ))}
       </div>
       <div className="mcp-v35-command-row">
-        <code className="mcp-command-code" data-testid="mcp-v35-rpc">{rpc}</code>
-        <code className="mcp-command-code" data-testid="mcp-v35-cli">{cli}</code>
-        <CopyButton type="link" size="small" label="复制 JSON-RPC" subject="JSON-RPC 诊断命令" text="复制 JSON-RPC" value={rpc} />
-        <CopyButton type="link" size="small" label="复制 CLI" subject="CLI 诊断命令" text="复制 CLI" value={cli} />
+        <div className="mcp-v35-code-row">
+          <div className="mcp-v35-label">JSON-RPC</div>
+          <pre className="mcp-v35-code-pre" data-testid="mcp-v35-rpc">{rpc}</pre>
+          <CopyButton type="link" size="small" label="复制 JSON-RPC" subject="JSON-RPC 诊断命令" text="复制 JSON-RPC" value={rpc} />
+        </div>
+        <div className="mcp-v35-code-row">
+          <div className="mcp-v35-label">CLI</div>
+          <code className="mcp-v35-code-cli" data-testid="mcp-v35-cli" title={cli}>{cli}</code>
+          <CopyButton type="link" size="small" label="复制 CLI" subject="CLI 诊断命令" text="复制 CLI" value={cli} />
+        </div>
       </div>
     </section>
   );

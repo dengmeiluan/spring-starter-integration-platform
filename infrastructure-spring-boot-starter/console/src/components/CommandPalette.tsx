@@ -8,6 +8,7 @@ import {
   recordRecentObject,
   type InfrastructureSuggestVO,
 } from '../api/infrastructure';
+import { isHotkeyTargetActive } from '../hooks/usePageHotkeys';
 import { usePageHotkeys } from '../hooks/usePageHotkeys';
 import {
   EMPTY_STATE_COMMANDS,
@@ -30,6 +31,7 @@ import type { FilterField } from '../search/filterState.ts';
 import type { SuggestMenuItem } from '../features/connections/filterChipsView';
 import { suggestMenuItems } from '../features/connections/filterChipsView';
 import { ConsoleDrawer } from './ConsoleDrawer';
+import { consumePendingPaletteOpen, INFRA_OPEN_PALETTE_EVENT, navigateToConsoleRoute } from './commandPaletteEvents';
 import SemanticTag from './SemanticTag';
 import HighlightText from './HighlightText';
 
@@ -57,6 +59,8 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
 export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  onOpen?: () => void;
+  active?: boolean;
   /** 筛选流落定：面板 token → 列表筛选（复用 chips 行同一入口）。 */
   onToggleFilter: (field: FilterField, value: string) => void;
   currentQuery?: InfrastructureConnectionQuery;
@@ -73,6 +77,7 @@ export interface CommandPaletteProps {
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
+  const { active = true, onOpen } = props;
   const [keyword, setKeyword] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
@@ -82,12 +87,24 @@ export function CommandPalette(props: CommandPaletteProps) {
   const [recents, setRecents] = useState<PaletteResultItem[]>([]);
   const [selected, setSelected] = useState<PaletteResultItem | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const hostRef = useRef<HTMLSpanElement | null>(null);
   const onClose = props.onClose;
   const searchFnRef = useRef(props.searchFn);
   const suggestFnRef = useRef(props.suggestFn);
   searchFnRef.current = props.searchFn;
   suggestFnRef.current = props.suggestFn;
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const handleOpen = () => {
+      if (consumePendingPaletteOpen(active && isHotkeyTargetActive(hostRef.current))) {
+        onOpen?.();
+      }
+    };
+    window.addEventListener(INFRA_OPEN_PALETTE_EVENT, handleOpen);
+    handleOpen();
+    return () => window.removeEventListener(INFRA_OPEN_PALETTE_EVENT, handleOpen);
+  }, [active, onOpen]);
 
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
 
@@ -215,19 +232,21 @@ export function CommandPalette(props: CommandPaletteProps) {
         : '没有匹配的对象';
 
   return (
-    <ConsoleDrawer
-      rootClassName="infra-console-layer"
-      placement="top"
-      resizable={false}
-      height="min(70vh, 560px)"
-      open={props.open}
-      onClose={close}
-      afterOpenChange={(open) => { if (open) focusInput(); }}
-      className="command-palette-drawer"
-      title={null}
-      styles={{ wrapper: { maxHeight: 'min(70vh, 560px, calc(100vh - 128px))' } }}
-    >
-      <Command
+    <>
+      <span ref={hostRef} className="infra-quick-palette-host" aria-hidden="true" style={{ display: 'none' }} />
+      <ConsoleDrawer
+        rootClassName="infra-console-layer"
+        placement="top"
+        resizable={false}
+        height="min(70vh, 560px)"
+        open={props.open}
+        onClose={close}
+        afterOpenChange={(open) => { if (open) focusInput(); }}
+        className="command-palette-drawer"
+        title={null}
+        styles={{ wrapper: { maxHeight: 'min(70vh, 560px, calc(100vh - 128px))' } }}
+      >
+        <Command
         className="command-palette-panel-body"
         label="命令面板搜索"
         filter={fuzzyFilter}
@@ -424,8 +443,9 @@ export function CommandPalette(props: CommandPaletteProps) {
           <span><kbd>Enter</kbd> 打开</span>
           <span><kbd>Esc</kbd> {state === 'secondary' ? '返回结果' : '关闭'}</span>
         </div>
-      </Command>
-    </ConsoleDrawer>
+        </Command>
+      </ConsoleDrawer>
+    </>
   );
 }
 
@@ -439,12 +459,13 @@ export type QuickAction = {
 };
 
 const QUICK_NAV_ACTIONS: QuickAction[] = [
-  { id: 'nav/connections', label: '打开 连接中心', hint: 'lj zx', run: () => { window.location.hash = '#/connections'; } },
-  { id: 'nav/resource-locator', label: '打开 资源中心', hint: 'zy', run: () => { window.location.hash = '#/resource-locator'; } },
-  { id: 'nav/platform-links', label: '打开 平台链接', hint: 'pt', run: () => { window.location.hash = '#/platform-links'; } },
-  { id: 'nav/sources', label: '打开 接入与规则', hint: 'jr', run: () => { window.location.hash = '#/sources'; } },
-  { id: 'nav/config-center', label: '打开 服务配置', hint: 'fw', run: () => { window.location.hash = '#/config-center'; } },
-  { id: 'nav/mcp', label: '打开 MCP 接入', hint: 'mcp', run: () => { window.location.hash = '#/mcp'; } },
+  { id: 'nav/connections', label: '打开 连接中心', hint: 'lj zx', run: () => navigateToConsoleRoute('#/connections') },
+  { id: 'nav/resource-locator', label: '打开 资源中心', hint: 'zy', run: () => navigateToConsoleRoute('#/resource-locator') },
+  { id: 'nav/platform-links', label: '打开 平台链接', hint: 'pt', run: () => navigateToConsoleRoute('#/platform-links') },
+  { id: 'nav/sources', label: '打开 接入与规则', hint: 'jr', run: () => navigateToConsoleRoute('#/sources') },
+  { id: 'nav/pipeline', label: '打开 接入链路', hint: 'll jr', run: () => navigateToConsoleRoute('#/pipeline') },
+  { id: 'nav/config-center', label: '打开 服务配置', hint: 'fw', run: () => navigateToConsoleRoute('#/config-center') },
+  { id: 'nav/mcp', label: '打开 MCP 接入', hint: 'mcp', run: () => navigateToConsoleRoute('#/mcp') },
 ];
 
 export interface QuickCommandPaletteProps {
@@ -452,6 +473,7 @@ export interface QuickCommandPaletteProps {
   navActions?: QuickAction[];
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  active?: boolean;
   placeholder?: string;
   ariaLabel?: string;
   emptyText?: string;
@@ -466,6 +488,7 @@ export function QuickCommandPalette({
   navActions = QUICK_NAV_ACTIONS,
   open: openProp,
   onOpenChange,
+  active = true,
   placeholder = '输入动作名，回车执行选中项',
   ariaLabel = '快速动作搜索',
   emptyText = '没有匹配的动作——换个更短的关键词试试',
@@ -489,6 +512,18 @@ export function QuickCommandPalette({
       setQuery('');
     },
   }]);
+
+  useEffect(() => {
+    const handleOpen = () => {
+      if (consumePendingPaletteOpen(active && isHotkeyTargetActive(hostRef.current))) {
+        setOpen(true);
+        setQuery('');
+      }
+    };
+    window.addEventListener(INFRA_OPEN_PALETTE_EVENT, handleOpen);
+    handleOpen();
+    return () => window.removeEventListener(INFRA_OPEN_PALETTE_EVENT, handleOpen);
+  }, [active, setOpen]);
 
   const all = useMemo(() => [...actions, ...navActions], [actions, navActions]);
   const matches = useMemo(() => {

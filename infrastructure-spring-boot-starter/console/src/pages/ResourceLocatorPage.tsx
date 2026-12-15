@@ -166,6 +166,8 @@ export default function ResourceLocatorPage({ active = true }: { active?: boolea
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        onOpen={() => setPaletteOpen(true)}
+        active={active}
         searchFn={async (keyword) => {
           // 授权硬约束：资源结果只能来自带 infra:resource-locator:view 的 resource-locator
           // 端点，绝不下推统一搜索（那边刻意不含 RESOURCE，放行等于开授权后门）

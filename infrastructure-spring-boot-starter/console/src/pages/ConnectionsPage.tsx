@@ -194,6 +194,8 @@ export default function ConnectionsPage({ active = true }: { active?: boolean } 
       <ConnectionCommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        onOpen={() => setPaletteOpen(true)}
+        active={active}
         currentQuery={query}
         onToggleFilter={(field: FilterField, value: string) => replaceQuery(toggleFilterChip(query, field, value))}
         onRunCommand={runPaletteCommand}

@@ -189,6 +189,9 @@ export function useConnectionsPage(active: boolean) {
   const jobStatusSyncRef = useRef('');
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const sessionToken = useAuthStore((state) => state.token);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
+  const authReady = active && Boolean(sessionToken.trim()) && !sessionExpired && permissionsLoaded && !permissionsFailed;
   const [dbxExportIpAllowed, setDbxExportIpAllowed] = useState(true);
   useEffect(() => {
     if (!sessionToken || sessionExpired) {
@@ -844,10 +847,13 @@ export function useConnectionsPage(active: boolean) {
   }, [loadConnections, progress, secretActions]);
 
   useEffect(() => {
+    if (!authReady) {
+      return;
+    }
     // 2.0.39 的 300ms 防抖税已由 SearchBox 内建防抖接管（组件合并连续击键后才回调
     // onDebouncedChange）——effect 再叠 300ms 变成 600ms 双税（资源页只吃一层），删除
     void loadConnections();
-  }, [loadConnections, query]);
+  }, [authReady, loadConnections, query]);
 
   const sseRefreshTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -857,7 +863,7 @@ export function useConnectionsPage(active: boolean) {
     }
   }, []);
   const sseStream = useInfraStatusStream({
-    enabled: !sessionExpired,
+    enabled: active && !sessionExpired,
     onEvent: (event) => {
       if (!isConnectionRefreshSignal(event)) {
         return;

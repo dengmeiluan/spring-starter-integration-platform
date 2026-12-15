@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { HotkeysProvider } from 'react-hotkeys-hook';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandPalette, QuickCommandPalette } from '../components/CommandPalette';
+import { requestCommandPaletteOpen } from '../components/commandPaletteEvents';
 import type { PaletteCommand } from '../pages/commandPaletteView';
 
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
@@ -73,5 +74,34 @@ describe('command palettes', () => {
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
 
     expect(onRunCommand).toHaveBeenCalledWith(emptyCommands[4]);
+  });
+
+  it('opens from the left-rail event and ignores it while inactive', async () => {
+    const user = userEvent.setup();
+    renderInAntd(<QuickCommandPalette actions={[]} />);
+
+    requestCommandPaletteOpen();
+    expect(await screen.findByRole('combobox', { name: '快速动作搜索' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    const { unmount } = renderInAntd(<QuickCommandPalette actions={[]} active={false} />);
+    requestCommandPaletteOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getAllByRole('combobox', { name: '快速动作搜索' })).toHaveLength(1);
+    unmount();
+  });
+
+  it('routes the pipeline navigation action after clearing search parameters', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/index.html?env=prod#/connections');
+    renderInAntd(<QuickCommandPalette actions={[]} />);
+
+    requestCommandPaletteOpen();
+    const input = await screen.findByRole('combobox', { name: '快速动作搜索' });
+    await user.type(input, '接入链路');
+    await user.keyboard('{Enter}');
+
+    expect(window.location.hash).toBe('#/pipeline');
+    expect(window.location.search).toBe('');
   });
 });

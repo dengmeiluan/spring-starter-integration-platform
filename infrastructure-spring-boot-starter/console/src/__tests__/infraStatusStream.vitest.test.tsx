@@ -35,6 +35,16 @@ describe('shared infrastructure SSE lifecycle', () => {
     expect(transport.open.mock.calls[0][1].headers.Authorization).toBe('Bearer session-token');
   });
 
+  it('does not open the stream while the page is inactive', () => {
+    useAuthStore.setState({ token: 'session-token' });
+    const hook = renderHook(({ enabled }) => useInfraStatusStream({ enabled }), {
+      initialProps: { enabled: false },
+    });
+    expect(transport.open).not.toHaveBeenCalled();
+    hook.rerender({ enabled: true });
+    expect(transport.open).toHaveBeenCalledOnce();
+  });
+
   it('reuses the active connection when a route subscribes within 400ms', () => {
     useAuthStore.setState({ token: 'session-token' });
     const first = renderHook(() => useInfraStatusStream());

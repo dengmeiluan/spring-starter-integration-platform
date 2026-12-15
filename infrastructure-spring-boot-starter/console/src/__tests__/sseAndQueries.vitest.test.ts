@@ -16,6 +16,7 @@ import {
   sourcesKeys,
   useSourcesCatalog,
 } from '../features/sources/sourcesQueries';
+import { useResourceOptions } from '../features/resource-locator/resourceQueries';
 import { infraStreamHeaders, infraStreamRetryDelay, validateInfraStreamResponse } from '../utils/infraStatusStream';
 
 afterEach(() => {
@@ -79,5 +80,51 @@ describe('SSE resumption and shared query cache', () => {
     renderHook(() => useSourcesCatalog(false), { wrapper });
     expect(api.getLocatorSourcesWithPolicy).not.toHaveBeenCalled();
     client.clear();
+  });
+
+  it('waits for auth hydration before starting the enabled source catalog', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      children,
+    );
+    const hook = renderHook(() => useSourcesCatalog(
+      useAuthStore.getState().permissionsLoaded && !useAuthStore.getState().permissionsFailed,
+    ), { wrapper });
+    expect(api.getLocatorSourcesWithPolicy).not.toHaveBeenCalled();
+    await hook.rerender();
+    useAuthStore.getState().applySessionPermissions(['infra:resource-locator:view']);
+    hook.rerender();
+    await vi.waitFor(() => expect(api.getLocatorSourcesWithPolicy).toHaveBeenCalledOnce());
+    hook.unmount();
+    client.clear();
+  });
+
+  it('updates resource option scope when auth permissions change', async () => {
+    const resourceApi = await import('../api/infrastructure');
+    const optionsSpy = vi.spyOn(resourceApi, 'getInfrastructureResourceOptions').mockResolvedValue({} as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      children,
+    );
+    useAuthStore.setState({ token: 'session-token', permissionsLoaded: true, permissionsFailed: false });
+    const hook = renderHook(() => useResourceOptions(true), { wrapper });
+    await vi.waitFor(() => expect(optionsSpy).toHaveBeenCalledOnce());
+    useAuthStore.setState({ permissions: ['infra:resource-locator:view'] });
+    hook.rerender();
+    await vi.waitFor(() => expect(optionsSpy).toHaveBeenCalledTimes(2));
+    hook.unmount();
+    optionsSpy.mockRestore();
+    client.clear();
+  });
+
+  it('does not retry a cancelled resource search request', async () => {
+    const { shouldRetryResourceSearch } = await import('../features/resource-locator/resourceQueries');
+    const controller = new AbortController();
+    controller.abort();
+    expect(shouldRetryResourceSearch({ name: 'CanceledError', code: 'ERR_CANCELED' }, 2, 2, true, controller.signal)).toBe(false);
   });
 });

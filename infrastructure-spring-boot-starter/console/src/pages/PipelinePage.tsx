@@ -569,6 +569,7 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
         连通失败（网络层连不上）、认证/权限受限（可达但拿不到数据）、仅元数据。五段圆点：●正常 ◐告警 ✕失败 ○未知 —不适用。
       </Typography.Paragraph>
       <QuickCommandPalette
+        active={active}
         actions={[
           {
             id: 'pipeline-refresh',

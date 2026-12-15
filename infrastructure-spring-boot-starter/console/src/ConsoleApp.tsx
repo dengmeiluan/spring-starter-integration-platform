@@ -26,6 +26,7 @@ import { queryClient } from './api/queryClient';
 import { useChromeCollapse } from './hooks/useChromeCollapse';
 import { useConsolePrefsStore, type ConsoleTheme } from './store/consolePrefs.ts';
 import { ConfirmActionBridge } from './components/confirmAction';
+import { requestCommandPaletteOpen } from './components/commandPaletteEvents';
 import { displayHotkeyKeys, HOTKEYS } from './features/hotkeys';
 // A1：antd token 与 CSS 变量同源。此前这里写死 colorPrimary: '#3574f0'，
 // 与 theme.css 的 --qh-primary 是同一个值写了两遍——改一处、另一处不动，
@@ -67,11 +68,11 @@ const renderRouteElement = (routeHash: string, active: boolean): React.ReactNode
     case '#/resource-locator':
       return <ResourceLocatorPage active={active} />;
     case '#/platform-links':
-      return <PlatformLinksPage />;
+      return <PlatformLinksPage active={active} />;
     case '#/sources':
       return <SourcesPage active={active} />;
     case '#/config-center':
-      return <ConfigCenterPage />;
+      return <ConfigCenterPage active={active} />;
     case '#/mcp':
       return <McpAccessPage active={active} />;
     case '#/pipeline':
@@ -233,7 +234,7 @@ function ConsoleShell({ theme }: { theme: ConsoleTheme }) {
             className="infra-spine-cmd"
             title="全局命令面板（Ctrl/⌘+K）"
             onClick={() => {
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true }));
+              requestCommandPaletteOpen();
             }}
           >
             <SearchOutlined className="infra-spine-cmd-icon" aria-hidden="true" />

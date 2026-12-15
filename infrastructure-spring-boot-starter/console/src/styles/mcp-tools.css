@@ -177,10 +177,19 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 .mcp-v35-preset:active { transform: scale(0.98); }
 .mcp-v35-preset.is-active { border-color: var(--qh-primary); background: var(--qh-primary-bg); color: var(--qh-primary); }
 .mcp-v35-preset span, .mcp-v35-preset strong { font-size: var(--infra-font-size-tag); font-weight: 400; color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
-.mcp-v35-command-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
-.mcp-v35-command-row .mcp-command-code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mcp-v35-command-row { display: grid; gap: 8px; min-width: 0; padding: 8px; border: 1px solid var(--qh-border-secondary); border-radius: var(--infra-radius-md); background: var(--qh-card-bg); }
+.mcp-v35-code-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: start; gap: 8px; min-width: 0; }
+.mcp-v35-code-row .mcp-v35-label { margin: 4px 0 0; }
+.mcp-v35-code-pre, .mcp-v35-code-cli { min-width: 0; margin: 0; padding: 8px; border-radius: var(--infra-radius-md); background: var(--qh-bg-code); color: var(--qh-text); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.5; }
+.mcp-v35-code-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-v35-code-cli { display: block; overflow-x: auto; white-space: nowrap; }
+.mcp-v35-code-row .ant-btn { justify-self: end; transition: color var(--infra-duration-feedback) var(--infra-ease-feedback), background-color var(--infra-duration-feedback) var(--infra-ease-feedback), transform var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-v35-code-row .ant-btn:active { transform: scale(0.98); }
 @media (max-width: 760px) {
-  .mcp-v35-grid, .mcp-v35-command-row { grid-template-columns: 1fr; }
+  .mcp-v35-grid { grid-template-columns: 1fr; }
+  .mcp-v35-code-row { grid-template-columns: 1fr; }
+  .mcp-v35-code-row .mcp-v35-label { margin-top: 0; }
+  .mcp-v35-code-row .ant-btn { justify-self: end; }
   .mcp-v35-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* 小签族：柔底 + md 圆角，零描边零环（F5）。上一版是「透明底 + 1px 描边、只换

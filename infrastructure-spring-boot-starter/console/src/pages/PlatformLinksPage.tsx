@@ -73,7 +73,7 @@ function errorTextOf(error: unknown): string {
  * 平台链接页：全宽横向列头 ConsoleTable + 顶部分组胶囊筛选条；
  * 单元格（环境 / 地址 / 账号凭据与倒计时 / 更新信息 / 操作）下沉在 features/platform-links/PlatformLinkCard。
  */
-export default function PlatformLinksPage() {
+export default function PlatformLinksPage({ active = true }: { active?: boolean } = {}) {
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   const canConfig = useAuthStore((state) => state.hasPermission(CONFIG_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
@@ -81,7 +81,8 @@ export default function PlatformLinksPage() {
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   const token = useAuthStore((state) => state.token);
 
-  const linksQuery = useQuery({ ...platformLinksQueryOptions(), enabled: Boolean(token) });
+  const authReady = active && Boolean(token.trim()) && !sessionExpired && permissionsLoaded && !permissionsFailed;
+  const linksQuery = useQuery({ ...platformLinksQueryOptions(), enabled: authReady });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [links, setLinks] = useState<InfrastructurePlatformLinkVO[]>([]);

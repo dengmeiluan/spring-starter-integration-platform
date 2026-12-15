@@ -232,7 +232,7 @@ const GROUP_HEAD_TOGGLE_STYLE: React.CSSProperties = {
  * 背景：真实环境 uat 406 文件/227 组，长组名在 160px 分组轨内被按字符撕裂折行。
  */
 
-export default function ConfigCenterPage() {
+export default function ConfigCenterPage({ active = true }: { active?: boolean } = {}) {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.config.overviewCollapsed.v1');
@@ -260,6 +260,10 @@ export default function ConfigCenterPage() {
   const narrowConfigList = useMediaQuery('(max-width: 1024px)');
   const listColSpan = narrowConfigList ? 3 : 5;
   const sessionToken = useAuthStore((state) => state.token);
+  const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
+  const authReady = active && Boolean(sessionToken.trim()) && !sessionExpired && permissionsLoaded && !permissionsFailed;
   /*
    * 2026-11-21 K2F：编辑抽屉态。target 每次打开都是新对象（编辑抽屉的 open effect
    * 以引用变化触发重置+拉原文/ETag，见 ConfigEditDrawer 头注释）；发布成功由
@@ -306,6 +310,7 @@ export default function ConfigCenterPage() {
     keyword: debouncedKeyword,
     groupFilter,
     groupsEnabled: xnsMode,
+    enabled: authReady,
   });
   const namespaces = catalog.namespaces;
   const namespacesLoading = catalog.namespacesQuery.isLoading;
@@ -2080,11 +2085,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
   }, []);
 
   useEffect(() => {
-    if (!sessionToken) {
+    if (!authReady) {
       return;
     }
     void loadSnapshotStatus();
-  }, [sessionToken, loadSnapshotStatus]);
+  }, [authReady, loadSnapshotStatus]);
 
   const handleSyncSnapshot = useCallback(async () => {
     setSnapshotSyncing(true);
@@ -2648,6 +2653,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
 
         {/* 2026-12-07 收编：⌘K 快速跳转与动作面板统一走 QuickCommandPalette（顶部 ConsoleDrawer 浮卡）。 */}
         <QuickCommandPalette
+          active={active}
           open={paletteOpen}
           onOpenChange={setPaletteOpen}
           actions={quickPaletteActions}

@@ -7,8 +7,8 @@ let previousIdentity = '';
 let sessionScope = 0;
 
 export function getSourcesSessionScope(): number {
-  const { token, permissions, permissionsLoaded, sessionExpired } = useAuthStore.getState();
-  const identity = `${token}\u0001${[...permissions].sort().join('\u0000')}\u0001${permissionsLoaded}\u0001${sessionExpired}`;
+  const { token, permissions, permissionsLoaded, permissionsFailed, sessionExpired } = useAuthStore.getState();
+  const identity = `${token}\u0001${[...permissions].sort().join('\u0000')}\u0001${permissionsLoaded}\u0001${permissionsFailed}\u0001${sessionExpired}`;
   if (identity !== previousIdentity) {
     previousIdentity = identity;
     sessionScope += 1;
@@ -37,6 +37,7 @@ export function useSourcesCatalog(enabled: boolean) {
   useAuthStore((state) => state.token);
   useAuthStore((state) => state.permissions);
   useAuthStore((state) => state.permissionsLoaded);
+  useAuthStore((state) => state.permissionsFailed);
   useAuthStore((state) => state.sessionExpired);
   return useQuery({ ...sourcesCatalogQueryOptions(), enabled });
 }

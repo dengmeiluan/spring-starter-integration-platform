@@ -1303,7 +1303,7 @@ test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（�
 
 test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
   // 多源声明与 SourcesPage/Pipeline 共用 Query，失败时 sourceDescriptors 留空，单源自然降级。
-  assert.match(source, /useSourcesCatalog\(active && Boolean\(sessionToken\) && !sessionExpired\)/);
+  assert.match(source, /useSourcesCatalog\(authReady\)/);
   assert.match(source, /sourcesCatalogQuery\.data\.sources/);
   assert.match(source, /sourceDescriptorById/);
   // 摘要行：优先级/条目数/关键字模式与规则数；契约复制不带数据

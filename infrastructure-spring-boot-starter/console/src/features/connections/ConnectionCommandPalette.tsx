@@ -28,6 +28,8 @@ import { buildConnectionToResourceUrl } from '../../pages/crossModuleNav';
 export interface ConnectionCommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  onOpen?: () => void;
+  active?: boolean;
   /** 当前筛选（面板展示已在用的条件）。 */
   currentQuery: InfrastructureConnectionQuery;
   /** 面板内快捷筛选：切换一个 chip。 */
@@ -52,6 +54,8 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
   const {
     open,
     onClose,
+    onOpen,
+    active = true,
     currentQuery,
     onToggleFilter,
     onRunCommand,
@@ -74,6 +78,8 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
     <CommandPalette
       open={open}
       onClose={onClose}
+      onOpen={onOpen}
+      active={active}
       currentQuery={currentQuery}
       onToggleFilter={onToggleFilter}
       onRunCommand={onRunCommand}

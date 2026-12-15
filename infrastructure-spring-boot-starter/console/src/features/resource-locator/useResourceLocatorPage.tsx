@@ -55,7 +55,7 @@ import { normalizeMemberHistogram,normalizeShardPatternCounts,normalizeSourceRec
 import { DEFAULT_PAGE_SIZE,KeysetCursorState,activeMatchDisplay,activeResourceFilterChips,advanceKeysetAnchor,calculateLocatorTableScrollHeight,catalogRefreshAffordance,catalogRequeryAffordance,consoleLinkErrorPresentation,detectSearchIntent,driftCountFromStats,emptyCatalogGuidance,errorPresentation,familyFilterChips,familyFilterChipsFromStats,hasExplicitPageSize,jsonHighlightTokens,keysetCursorFor,locationHealthLabel,openSafeConsoleLink,parseLocatorQuery,providerTypeLabel,readPersistedLocatorPageSize,resourceDisplayName,resourceOverview,resourceSuggestionItems,resourceTypeBreakdown,resourceTypeOptions,resourceVerifyOutcome,searchPlaceholder,serializeLocatorQuery,structureDriftPresentation,verifyErrorPresentation } from './resourceLocatorView';
 import { CONFIG_PERMISSION,DrawerNavEntry,EMPTY_OPTIONS,InlineRedisProbeTarget,LOCATOR_URL_KEYS,RefreshSourceCoordinate,ResourceDetailTabKey,envPriority,isResultStale } from './resourcePageModel';
 import { RESOURCE_COLUMN_SEARCH_TEXT,consolePageType } from './resourcePagePresentation';
-import { useResourceOptions } from './resourceQueries';
+import { shouldRetryResourceSearch, useResourceOptions } from './resourceQueries';
 import { RESOURCE_DEFAULT_COLUMNS,RESOURCE_TABLE_PREFS_STORAGE_KEY,mergeResourceTablePrefs } from './resourceTablePrefs';
 import { queryFromResourceSavedView } from './savedViewsResourceView';
 import { credentialFailureRows,scanCoverageBadge } from './scanCoverageView';
@@ -260,6 +260,8 @@ export function useResourceLocatorPage(active: boolean) {
     return calculateLocatorTableScrollHeight(window.innerHeight, 290, 64);
   });
   const listRequestRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const catalogStatsAbortRef = useRef<AbortController | null>(null);
   const detailRequestRef = useRef(0);
   const tableMetadataRequestRef = useRef(0);
   /** 2026-11-27：table-metadata 真实读中间件——换资源/关抽屉即 abort（序号守卫只防串号，不省源压力）。 */
@@ -306,6 +308,9 @@ export function useResourceLocatorPage(active: boolean) {
 
   const loadResources = useCallback(async (nextQuery: InfrastructureResourceQuery) => {
     if (!resourceSessionReady()) return;
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
     const requestId = ++listRequestRef.current;
     setLoading(true);
     setListErrorCode(undefined);
@@ -333,11 +338,17 @@ export function useResourceLocatorPage(active: boolean) {
         ? { ...nextQuery, cursor: keysetCursor }
         : nextQuery;
       try {
-        result = await searchInfrastructureResources(requestQuery);
-      } catch {
+        result = await searchInfrastructureResources(requestQuery, controller.signal);
+      } catch (firstError) {
+        if (!shouldRetryResourceSearch(firstError, requestId, listRequestRef.current, active, controller.signal)) {
+          throw firstError;
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 400));
-        if (!resourceSessionReady()) return;
-        result = await searchInfrastructureResources(requestQuery);
+        if (!shouldRetryResourceSearch(firstError, requestId, listRequestRef.current, active, controller.signal)
+          || !resourceSessionReady()) {
+          return;
+        }
+        result = await searchInfrastructureResources(requestQuery, controller.signal);
       }
       if (requestId === listRequestRef.current) {
         // 2.0.21：分片表并入合并组后，单张分片表名（如 xxx_sharding_2017_06）在
@@ -380,6 +391,9 @@ export function useResourceLocatorPage(active: boolean) {
         setLastExecutedQuery(nextQuery);
       }
     } catch (error) {
+      if (isRequestCancelled(error) || requestId !== listRequestRef.current || !active) {
+        return;
+      }
       if (requestId === listRequestRef.current) {
         // 刷新失败不清场：保留已呈现数据与总数（对齐连接中心 loadConnections），
         // 错误由横幅单点表达——"有数据→整页清空只剩表头"的跳变让用户误以为数据没了；
@@ -393,7 +407,15 @@ export function useResourceLocatorPage(active: boolean) {
         setListLoadedOnce(true);
       }
     }
-  }, []);
+  }, [active]);
+
+  useEffect(() => () => {
+    listRequestRef.current += 1;
+    listAbortRef.current?.abort();
+    listAbortRef.current = null;
+    catalogStatsAbortRef.current?.abort();
+    catalogStatsAbortRef.current = null;
+  }, [active]);
 
   const loadDetail = useCallback(async (resourceKey: string) => {
     if (!resourceSessionReady()) return;
@@ -471,7 +493,10 @@ export function useResourceLocatorPage(active: boolean) {
   const statsRetryAttemptedRef = useRef(false);
   const loadCatalogStats = useCallback((opts?: { isRetry?: boolean; silent?: boolean }) => {
     if (!resourceSessionReady()) return;
-    getCatalogStats()
+    catalogStatsAbortRef.current?.abort();
+    const controller = new AbortController();
+    catalogStatsAbortRef.current = controller;
+    getCatalogStats(controller.signal)
       .then((stats) => {
         if (statsRetryTimerRef.current !== null) {
           window.clearTimeout(statsRetryTimerRef.current);
@@ -483,7 +508,7 @@ export function useResourceLocatorPage(active: boolean) {
         setCatalogStatsErrorDetail(null);
       })
       .catch((error: unknown) => {
-        if (isRequestCancelled(error)) {
+        if (isRequestCancelled(error) || controller.signal.aborted || !active) {
           return;
         }
         if (catalogStatsRef.current !== null || opts?.silent) {
@@ -496,14 +521,14 @@ export function useResourceLocatorPage(active: boolean) {
           }
           statsRetryTimerRef.current = window.setTimeout(() => {
             statsRetryTimerRef.current = null;
-            loadCatalogStats({ isRetry: true });
+            if (active) loadCatalogStats({ isRetry: true });
           }, 1500);
           return;
         }
         setCatalogStatsFailed(true);
         setCatalogStatsErrorDetail(requestFailureReason(error));
       });
-  }, []);
+  }, [active]);
   useEffect(() => {
     if (!authReady) return;
     loadCatalogStats();
@@ -573,7 +598,7 @@ export function useResourceLocatorPage(active: boolean) {
   }, [authReady, auditOpen]);
 
   // 来源目录与来源页/接入链路共用查询缓存。
-  const sourcesCatalogQuery = useSourcesCatalog(active && Boolean(sessionToken) && !sessionExpired);
+  const sourcesCatalogQuery = useSourcesCatalog(authReady);
   useEffect(() => {
     if (sourcesCatalogQuery.data) setSourceDescriptors(sourcesCatalogQuery.data.sources);
   }, [sourcesCatalogQuery.data]);

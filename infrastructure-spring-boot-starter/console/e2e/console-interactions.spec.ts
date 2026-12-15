@@ -30,6 +30,13 @@ test('命令面板按关键词筛选并跳转', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'MCP 接入', exact: true }).first()).toBeVisible();
 });
 
+test('左轨快速跳转按钮打开命令面板', async ({ page }) => {
+  await page.goto('/index.html#/connections');
+  await expect(page.getByRole('button', { name: '快速跳转 / 搜索' })).toBeVisible();
+  await page.getByRole('button', { name: '快速跳转 / 搜索' }).click();
+  await expect(page.getByRole('combobox', { name: '命令面板搜索' })).toBeVisible();
+});
+
 test('主题切换写入偏好并在刷新后保持', async ({ page }) => {
   await page.goto('/index.html#/connections');
   const themeSwitch = page.getByRole('switch', { name: '切换深色主题' });
