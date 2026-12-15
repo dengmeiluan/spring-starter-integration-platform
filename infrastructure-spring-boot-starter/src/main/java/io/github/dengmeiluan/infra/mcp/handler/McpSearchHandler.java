@@ -5,6 +5,8 @@ import io.github.dengmeiluan.infra.mcp.McpException;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
 import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
+import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,6 +54,9 @@ public class McpSearchHandler {
         if (effectiveNs != null && !effectiveNs.isEmpty()) {
             legacyArgs.put("namespaces", effectiveNs);
         }
+        if (reqTypes != null && !reqTypes.isEmpty()) {
+            legacyArgs.put("types", reqTypes);
+        }
         Object raw = invoker.invokeDomainAction("infra_unified_search", "search", principal, legacyArgs);
         if (!(raw instanceof Map)) {
             return raw;
@@ -79,10 +84,10 @@ public class McpSearchHandler {
         List<Map<String, Object>> filteredGroups = new ArrayList<Map<String, Object>>();
         int totalReturned = 0;
         for (Object gObj : (List<?>) groupsObj) {
-            if (!(gObj instanceof Map)) {
+            Map<String, Object> group = toGroupMap(gObj);
+            if (group == null) {
                 continue;
             }
-            Map<String, Object> group = new LinkedHashMap<String, Object>((Map<String, Object>) gObj);
             String type = group.get("objectType") != null ? String.valueOf(group.get("objectType"))
                     : (group.get("type") != null ? String.valueOf(group.get("type")) : null);
             if (!upperTypes.isEmpty() && type != null && !upperTypes.contains(type.toUpperCase(Locale.ROOT))) {
@@ -91,7 +96,8 @@ public class McpSearchHandler {
             Object itemsObj = group.get("items");
             if (itemsObj instanceof List) {
                 List<Object> kept = new ArrayList<Object>();
-                for (Object item : (List<?>) itemsObj) {
+                for (Object itemObj : (List<?>) itemsObj) {
+                    Object item = toItemView(itemObj);
                     if (matchesScope(item, principal, effectiveEnvs, effectiveNs)) {
                         kept.add(item);
                     }
@@ -107,8 +113,59 @@ public class McpSearchHandler {
             }
         }
         out.put("groups", filteredGroups);
+        out.put("count", Integer.valueOf(totalReturned));
         out.put("returned", Integer.valueOf(totalReturned));
         return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> toGroupMap(Object gObj) {
+        if (gObj instanceof Map) {
+            return new LinkedHashMap<String, Object>((Map<String, Object>) gObj);
+        }
+        if (gObj instanceof InfrastructureUnifiedSearchGroupVO) {
+            InfrastructureUnifiedSearchGroupVO vo = (InfrastructureUnifiedSearchGroupVO) gObj;
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            if (vo.getObjectType() != null) {
+                map.put("objectType", vo.getObjectType());
+            }
+            if (vo.getLabel() != null) {
+                map.put("label", vo.getLabel());
+            }
+            map.put("items", vo.getItems() == null ? new ArrayList<Object>() : new ArrayList<Object>(vo.getItems()));
+            return map;
+        }
+        return null;
+    }
+
+    private static Object toItemView(Object itemObj) {
+        if (itemObj instanceof InfrastructureUnifiedSearchVO) {
+            InfrastructureUnifiedSearchVO vo = (InfrastructureUnifiedSearchVO) itemObj;
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            if (vo.getObjectType() != null) {
+                map.put("objectType", vo.getObjectType());
+            }
+            if (vo.getObjectKey() != null) {
+                map.put("objectKey", vo.getObjectKey());
+            }
+            if (vo.getTitle() != null) {
+                map.put("title", vo.getTitle());
+            }
+            if (vo.getSubtitle() != null) {
+                map.put("subtitle", vo.getSubtitle());
+            }
+            if (vo.getEnvironment() != null) {
+                map.put("environment", vo.getEnvironment());
+            }
+            if (vo.getProductType() != null) {
+                map.put("productType", vo.getProductType());
+            }
+            if (vo.getHealthState() != null) {
+                map.put("healthState", vo.getHealthState());
+            }
+            return map;
+        }
+        return itemObj;
     }
 
     private static boolean matchesScope(Object item, McpPrincipal principal,

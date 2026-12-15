@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
@@ -14,6 +15,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.mcp.handler.McpConfigHandler;
+import io.github.dengmeiluan.infra.mcp.handler.McpPlatformLinkHandler;
 import io.github.dengmeiluan.infra.mcp.handler.McpResourceHandler;
 import io.github.dengmeiluan.infra.mcp.handler.McpSearchHandler;
 import io.github.dengmeiluan.infra.mcp.handler.McpTopologyHandler;
@@ -27,8 +29,10 @@ import io.github.dengmeiluan.infra.mcp.key.McpSecretCipher;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -342,5 +346,91 @@ class McpFinalReviewHardeningTest {
                 "无 infra:config:view 权限时 connection-impact 不得裸露配置坐标");
         assertTrue(((List<?>) impactOut.get("definingConfigs")).isEmpty());
         assertTrue(((List<?>) impactOut.get("referencingConfigs")).isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pojoUnifiedSearchGroupsPreservedAndTypesPushedDown() {
+        McpToolInvoker invoker = mock(McpToolInvoker.class);
+        InfrastructureUnifiedSearchVO cfgQa = new InfrastructureUnifiedSearchVO();
+        cfgQa.setObjectType("CONFIG");
+        cfgQa.setObjectKey("ns-qa|DEFAULT_GROUP|redis.yaml");
+        cfgQa.setTitle("redis.yaml");
+        cfgQa.setEnvironment("qa");
+        InfrastructureUnifiedSearchVO cfgProd = new InfrastructureUnifiedSearchVO();
+        cfgProd.setObjectType("CONFIG");
+        cfgProd.setObjectKey("ns-prod|DEFAULT_GROUP|redis.yaml");
+        cfgProd.setTitle("redis.yaml");
+        cfgProd.setEnvironment("prod");
+        InfrastructureUnifiedSearchGroupVO cfgGroup = new InfrastructureUnifiedSearchGroupVO();
+        cfgGroup.setObjectType("CONFIG");
+        cfgGroup.setLabel("配置");
+        cfgGroup.setItems(Arrays.asList(cfgQa, cfgProd));
+
+        Map<String, Object> rawResp = new LinkedHashMap<String, Object>();
+        rawResp.put("groups", Collections.singletonList(cfgGroup));
+        rawResp.put("count", Integer.valueOf(2));
+        org.mockito.ArgumentCaptor<Map<String, Object>> argsCaptor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        when(invoker.invokeDomainAction(eq("infra_unified_search"), eq("search"), any(), argsCaptor.capture()))
+                .thenReturn(rawResp);
+
+        Set<String> perms = new HashSet<String>(Arrays.asList("infra:config:view", "infra:connection:view"));
+        McpPrincipal fullPrincipal = new McpPrincipal(
+                "full-agent", perms, false, "key",
+                Collections.singletonList("infra_search"), "k-full",
+                new McpCredentialPolicy(McpCredentialScope.ENDPOINT, null, null, null, null, System.currentTimeMillis()));
+        McpSearchHandler handler = new McpSearchHandler(invoker);
+
+        Map<String, Object> req = new LinkedHashMap<String, Object>();
+        req.put("keyword", "redis");
+        req.put("types", Collections.singletonList("CONFIG"));
+        Map<String, Object> out = (Map<String, Object>) handler.handle(fullPrincipal, "search", req);
+        assertEquals(Integer.valueOf(2), out.get("returned"), "真实 InfrastructureUnifiedSearchGroupVO POJO 不得被静默丢弃");
+        assertEquals(Integer.valueOf(2), out.get("count"));
+        assertEquals(Collections.singletonList("CONFIG"), argsCaptor.getValue().get("types"),
+                "types 过滤必须下推到 infra_unified_search.search 以便 SQL 在 LIMIT 前按对象类型过滤");
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) out.get("groups");
+        assertEquals(1, groups.size());
+        assertEquals("CONFIG", groups.get(0).get("objectType"));
+
+        // 环境受限 Key 同样在 POJO 分组上生效
+        McpPrincipal qaPrincipal = new McpPrincipal(
+                "qa-agent", perms, false, "key",
+                Collections.singletonList("infra_search"), "k-qa",
+                new McpCredentialPolicy(McpCredentialScope.ENDPOINT, null, null, Collections.singleton("qa"), null, System.currentTimeMillis()));
+        Map<String, Object> qaOut = (Map<String, Object>) handler.handle(qaPrincipal, "search", req);
+        assertEquals(Integer.valueOf(1), qaOut.get("returned"));
+        assertEquals(Integer.valueOf(1), qaOut.get("count"));
+    }
+
+    @Test
+    void pojoPlatformLinksEnforceEnvironmentScope() {
+        McpToolInvoker invoker = mock(McpToolInvoker.class);
+        InfrastructurePlatformLinkVO qaLink = new InfrastructurePlatformLinkVO(
+                1L, "监控", "QA Grafana", "qa", "https://grafana-qa.internal",
+                "ops", false, "", 1, "tester", java.time.Instant.now());
+        InfrastructurePlatformLinkVO prodLink = new InfrastructurePlatformLinkVO(
+                2L, "监控", "Prod Grafana", "prod", "https://grafana-prod.internal",
+                "ops", false, "", 2, "tester", java.time.Instant.now());
+
+        when(invoker.invokeDomainAction(eq("infra_platform_links"), eq("list"), any(), any()))
+                .thenReturn(new PageResult<InfrastructurePlatformLinkVO>(2L, Arrays.asList(qaLink, prodLink)));
+        when(invoker.invokeDomainAction(eq("infra_platform_links"), eq("get"), any(), any()))
+                .thenReturn(prodLink);
+
+        McpPrincipal qaPrincipal = new McpPrincipal(
+                "qa-agent", Collections.singleton("infra:resource-locator:view"), false, "key",
+                Collections.singletonList("infra_platform_links"), "k-qa-pl",
+                new McpCredentialPolicy(McpCredentialScope.ENDPOINT, null, null, Collections.singleton("qa"), null, System.currentTimeMillis()));
+        McpPlatformLinkHandler handler = new McpPlatformLinkHandler(invoker);
+
+        PageResult<?> filteredPage = (PageResult<?>) handler.handleRead(
+                qaPrincipal, "list", Collections.<String, Object>emptyMap());
+        assertEquals(1, filteredPage.getRecords().size(), "环境受限 Key 查询 PageResult<InfrastructurePlatformLinkVO> 时必须过滤掉 prod 链接");
+        assertEquals(1L, filteredPage.getTotal());
+
+        McpException ex = assertThrows(McpException.class, () ->
+                handler.handleRead(qaPrincipal, "get", Collections.<String, Object>singletonMap("id", Long.valueOf(2L))));
+        assertEquals(-32003, ex.getCode());
     }
 }

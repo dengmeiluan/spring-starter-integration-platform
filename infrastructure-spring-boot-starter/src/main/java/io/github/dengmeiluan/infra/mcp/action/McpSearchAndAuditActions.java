@@ -82,6 +82,20 @@ public final class McpSearchAndAuditActions {
                 String normalized = InfrastructureUnifiedSearchService.normalizeKeyword(keyword);
                 List<String> objectTypes = InfrastructureUnifiedSearchService.searchableObjectTypes(
                         principal.getPermissions());
+                List<String> requestedTypes = McpArgumentValidator.strings(args, "types");
+                if (!requestedTypes.isEmpty() && !objectTypes.isEmpty()) {
+                    Set<String> wanted = new LinkedHashSet<String>();
+                    for (String reqType : requestedTypes) {
+                        wanted.add(reqType.trim().toUpperCase(Locale.ROOT));
+                    }
+                    List<String> narrowed = new ArrayList<String>();
+                    for (String allowedType : objectTypes) {
+                        if (wanted.contains(allowedType.toUpperCase(Locale.ROOT))) {
+                            narrowed.add(allowedType);
+                        }
+                    }
+                    objectTypes = narrowed;
+                }
                 // 与 QueryService 同款短路：无关键词（空白/超长/控制字符按命令面板语义
                 // 降级为空而非报错）或无可检索类型都不触 SQL——空 objectTypes 会拼出
                 // in () 的非法 SQL，且「无权 → 空结果」本就是 fail-closed 的正确语义。

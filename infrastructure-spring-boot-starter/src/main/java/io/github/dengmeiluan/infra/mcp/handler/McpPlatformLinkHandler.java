@@ -1,10 +1,12 @@
 package io.github.dengmeiluan.infra.mcp.handler;
 
+import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.mcp.McpArgumentValidator;
 import io.github.dengmeiluan.infra.mcp.McpException;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
 import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
+import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,13 +41,21 @@ public class McpPlatformLinkHandler {
             if (raw instanceof Map) {
                 return filterPlatformLinksPage((Map<String, Object>) raw, principal);
             }
+            if (raw instanceof PageResult) {
+                return filterPlatformLinksPageResult((PageResult<?>) raw, principal);
+            }
             return raw;
         }
         if ("get".equals(action)) {
             Object raw = invoker.invokeDomainAction("infra_platform_links", "get", principal, args);
             if (raw instanceof Map) {
                 Object env = ((Map<?, ?>) raw).get("environment");
-                if (env != null && !McpScopeEnforcer.isEnvironmentAllowed(principal, String.valueOf(env))) {
+                if (!McpScopeEnforcer.isEnvironmentAllowed(principal, env == null ? null : String.valueOf(env))) {
+                    throw McpScopeEnforcer.scopeForbidden("该平台链接所属环境不在当前 Key 作用域内");
+                }
+            } else if (raw instanceof InfrastructurePlatformLinkVO) {
+                String env = ((InfrastructurePlatformLinkVO) raw).getEnvironment();
+                if (!McpScopeEnforcer.isEnvironmentAllowed(principal, env)) {
                     throw McpScopeEnforcer.scopeForbidden("该平台链接所属环境不在当前 Key 作用域内");
                 }
             }
@@ -79,11 +89,8 @@ public class McpPlatformLinkHandler {
         }
         List<Object> kept = new ArrayList<Object>();
         for (Object item : (List<?>) recordsObj) {
-            if (item instanceof Map) {
-                Object env = ((Map<?, ?>) item).get("environment");
-                if (!McpScopeEnforcer.isEnvironmentAllowed(principal, env == null ? null : String.valueOf(env))) {
-                    continue;
-                }
+            if (!platformLinkEnvironmentAllowed(item, principal)) {
+                continue;
             }
             kept.add(item);
         }
@@ -95,5 +102,34 @@ public class McpPlatformLinkHandler {
         }
         out.put("returned", Integer.valueOf(kept.size()));
         return out;
+    }
+
+    private static PageResult<Object> filterPlatformLinksPageResult(PageResult<?> raw, McpPrincipal principal) {
+        List<?> source = raw.getRecords();
+        List<Object> kept = new ArrayList<Object>();
+        int originalSize = source == null ? 0 : source.size();
+        if (source != null) {
+            for (Object item : source) {
+                if (platformLinkEnvironmentAllowed(item, principal)) {
+                    kept.add(item);
+                }
+            }
+        }
+        boolean filtered = kept.size() != originalSize;
+        long total = filtered ? kept.size() : raw.getTotal();
+        PageResult<Object> out = new PageResult<Object>(total, kept);
+        out.setTotalReliable(!filtered && raw.isTotalReliable());
+        return out;
+    }
+
+    private static boolean platformLinkEnvironmentAllowed(Object item, McpPrincipal principal) {
+        if (item instanceof InfrastructurePlatformLinkVO) {
+            return McpScopeEnforcer.isEnvironmentAllowed(principal, ((InfrastructurePlatformLinkVO) item).getEnvironment());
+        }
+        if (item instanceof Map) {
+            Object env = ((Map<?, ?>) item).get("environment");
+            return McpScopeEnforcer.isEnvironmentAllowed(principal, env == null ? null : String.valueOf(env));
+        }
+        return true;
     }
 }

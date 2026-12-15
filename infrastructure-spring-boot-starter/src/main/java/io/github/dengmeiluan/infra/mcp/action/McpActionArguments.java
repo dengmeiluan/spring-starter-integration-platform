@@ -565,7 +565,7 @@ public final class McpActionArguments {
                 "keyword", "guardOnly", "limit", "pageNum", "pageSize");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
-                "q", "limit", "offset");
+                "q", "limit", "offset", "environments", "namespaces", "types");
         // 2026-11-19 刀3：审计查询（与 REST /keys/calls 的查询参数同名同义，四同步之一）。
         registerKnownArguments(known, "infra_mcp_admin.calls",
                 "keyId", "window", "status", "minMs", "keyword", "limit", "offset");
