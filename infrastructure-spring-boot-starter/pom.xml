@@ -265,7 +265,7 @@
         <dependency>
             <groupId>com.aliyun</groupId>
             <artifactId>elasticsearch20170613</artifactId>
-            <version>3.0.3</version>
+            <version>5.4.3</version>
             <scope>provided</scope>
         </dependency>
         <!-- 对齐宿主 provided，dependency:list 实证 5.0.0 -->
