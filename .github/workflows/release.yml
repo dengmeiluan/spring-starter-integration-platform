@@ -45,7 +45,7 @@ jobs:
           unzip -l "$JAR" | grep -q 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports'
           unzip -l "$JAR" | grep -q 'static/infrastructure-console/index.html'
       - name: Upload starter JAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: infrastructure-spring-boot-starter-jar
           path: infrastructure-spring-boot-starter/target/infrastructure-spring-boot-starter-*.jar
@@ -82,7 +82,7 @@ jobs:
             macos-latest)   cp build/infra-mcp build/release/infra-mcp-darwin-arm64 ;;
           esac
       - name: Upload executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: infra-mcp-${{ matrix.os }}
           path: infrastructure-spring-boot-starter/mcp/build/release/infra-mcp-*

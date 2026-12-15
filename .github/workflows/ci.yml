@@ -93,7 +93,7 @@ jobs:
       # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，
       # 不再各自 npm ci + vite build（每个省 20-25s）。
       - name: Share console assets with downstream jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: console-dist
           path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
@@ -133,7 +133,7 @@ jobs:
         # SSE 抽取/慢请求不堵 ping —— 用户真正要做的「双击 exe 就能连上」才被覆盖。
         run: node --test tests/exeEndToEnd.test.mjs
       - name: Upload EXE artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: infra-mcp-exe-${{ matrix.os }}
           path: infrastructure-spring-boot-starter/mcp/build/infra-mcp*
