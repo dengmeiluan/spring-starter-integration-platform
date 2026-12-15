@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.catalog;
 
 import io.github.dengmeiluan.infra.config.InfrastructureDataSourceConfig;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
@@ -55,6 +56,7 @@ public class InfraUnifiedSearchDocMaintainer {
     public static final String CONNECTION = "CONNECTION";
     public static final String RESOURCE = "RESOURCE";
     public static final String PLATFORM_LINK = "PLATFORM_LINK";
+    public static final String CONFIG = "CONFIG";
 
     /** 单批 upsert 行数，对齐 InfraSearchDocMaintainer.UPSERT_BATCH。 */
     static final int UPSERT_BATCH = 500;
@@ -209,6 +211,67 @@ public class InfraUnifiedSearchDocMaintainer {
         });
     }
 
+    /** Incremental projection from already masked config snapshots. */
+    public boolean refreshConfigDocsQuietly(
+            List<InfrastructureConfigSnapshotStore.SnapshotRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return true;
+        }
+        final List<InfrastructureUnifiedSearchDoc> docs = new ArrayList<>(rows.size());
+        for (InfrastructureConfigSnapshotStore.SnapshotRow row : rows) {
+            if (row != null) {
+                docs.add(toConfigDoc(row));
+            }
+        }
+        return runQuietly(CONFIG, new Runnable() {
+            @Override
+            public void run() {
+                for (int from = 0; from < docs.size(); from += UPSERT_BATCH) {
+                    int to = Math.min(from + UPSERT_BATCH, docs.size());
+                    docMapper.upsertBatch(new ArrayList<>(docs.subList(from, to)));
+                }
+            }
+        });
+    }
+
+    /** Remove configuration documents whose snapshot coordinates were deleted. */
+    public boolean deleteConfigDocsQuietly(List<String> objectKeys) {
+        if (objectKeys == null || objectKeys.isEmpty()) {
+            return true;
+        }
+        final List<String> keys = new ArrayList<>(objectKeys);
+        return runQuietly(CONFIG, new Runnable() {
+            @Override
+            public void run() {
+                for (int from = 0; from < keys.size(); from += UPSERT_BATCH) {
+                    int to = Math.min(from + UPSERT_BATCH, keys.size());
+                    docMapper.deleteByObjectKeys(CONFIG,
+                            new ArrayList<>(keys.subList(from, to)));
+                }
+            }
+        });
+    }
+
+    /**
+     * Repair a missing CONFIG partition without loading masked content into Java. The
+     * INSERT...SELECT uses ON CONFLICT so simultaneous application instances converge.
+     */
+    public boolean backfillConfigDocsIfEmptyQuietly() {
+        try {
+            Boolean rebuilt = transactionTemplate.execute(status -> {
+                if (docMapper.countByObjectType(CONFIG) > 0L) {
+                    return Boolean.FALSE;
+                }
+                docMapper.rebuildConfigDocsFromSnapshots();
+                return Boolean.TRUE;
+            });
+            return Boolean.TRUE.equals(rebuilt);
+        } catch (RuntimeException failure) {
+            log.warn("统一搜索文档 CONFIG 分区启动补齐失败，已降级跳过", failure);
+            return false;
+        }
+    }
+
     /**
      * 事务边界 + 降级边界。catch 在 execute **之外**——写在里面等于没写
      * （PG 语句失败后事务已 aborted，提交照样炸）。
@@ -281,6 +344,22 @@ public class InfraUnifiedSearchDocMaintainer {
         doc.setProductType(row.getProductType());
         // 仅连接有值（V11 定义）——「待处理」分组据此筛异常。
         doc.setHealthState(row.getHealthState());
+        return doc;
+    }
+
+    static InfrastructureUnifiedSearchDoc toConfigDoc(
+            InfrastructureConfigSnapshotStore.SnapshotRow row) {
+        InfrastructureUnifiedSearchDoc doc = new InfrastructureUnifiedSearchDoc();
+        doc.setObjectType(CONFIG);
+        doc.setObjectKey(row.getNamespaceId() + "|" + row.getGroupName()
+                + "|" + row.getDataId());
+        doc.setTitle(row.getDataId());
+        doc.setSubtitle(row.getNamespaceId() + " / " + row.getGroupName());
+        doc.setSearchText(joinNonBlank(" ", row.getDataId(), row.getGroupName(),
+                row.getNamespaceId(), row.getEnvironment(), row.getReferencedHosts(),
+                row.getSearchText()));
+        doc.setEnvironment(row.getEnvironment());
+        doc.setNamespaceId(row.getNamespaceId());
         return doc;
     }
 

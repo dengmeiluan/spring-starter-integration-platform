@@ -45,6 +45,8 @@ public class InfrastructureUnifiedSearchDoc {
     private String productType;
     /** 仅连接有值；供命令面板「待处理」分组直接筛异常。 */
     private String healthState;
+    /** CONFIG row namespace used by the MCP namespace scope predicate. */
+    private String namespaceId;
     /**
      * RESOURCE 行的行级授权判据（V19，2026-11-21 波8 R166 B4）：该逻辑组全部
      * 活跃位置的 source_key 集。仅 RESOURCE 分区物化时写值，其余分区恒 null。

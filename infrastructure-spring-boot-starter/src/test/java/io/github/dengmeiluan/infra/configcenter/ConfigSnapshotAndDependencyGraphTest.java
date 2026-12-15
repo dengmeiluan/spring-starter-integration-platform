@@ -180,6 +180,60 @@ class ConfigSnapshotAndDependencyGraphTest {
     }
 
     @Test
+    void incrementalSyncPublishesOnlyMaskedConfigRowsAndDeletedCoordinates() {
+        DataSource ds = freshH2();
+        InfrastructureConfigSnapshotStore snapshotStore =
+                new InfrastructureConfigSnapshotStore(ds, new ObjectMapper());
+        InfrastructureDependencyEdgeStore edgeStore = new InfrastructureDependencyEdgeStore(ds);
+        long now = System.currentTimeMillis();
+        snapshotStore.upsertBatch(Collections.singletonList(
+                InfrastructureConfigSnapshotStore.SnapshotRow.of(
+                        "qa", "qa", "DEFAULT_GROUP", "removed.yml", "yaml", "old-md5",
+                        "safe: true", Collections.emptyList(), "", now)));
+        String raw = "database.password=visible-secret\ndatabase.host=db.qa.internal";
+        InfrastructureConfigSnapshotSyncService.NacosSnapshotSource source =
+                new InfrastructureConfigSnapshotSyncService.NacosSnapshotSource() {
+                    @Override
+                    public List<InfrastructureConfigNamespaceVO> listNamespaces() {
+                        return Collections.singletonList(InfrastructureConfigNamespaceVO.builder()
+                                .namespaceId("qa").namespaceName("qa").environment("qa")
+                                .build());
+                    }
+
+                    @Override
+                    public List<InfrastructureConfigEntryVO> listAllConfigs(String namespaceId) {
+                        return Collections.singletonList(InfrastructureConfigEntryVO.builder()
+                                .group("DEFAULT_GROUP").dataId("current.yml").format("yaml")
+                                .md5("current-md5").build());
+                    }
+
+                    @Override
+                    public InfrastructureConfigContentVO fetchRawConfig(
+                            String namespaceId, String group, String dataId) {
+                        return InfrastructureConfigContentVO.builder()
+                                .namespaceId(namespaceId).group(group).dataId(dataId)
+                                .format("yaml").md5("current-md5").content(raw).build();
+                    }
+                };
+        java.util.List<InfrastructureConfigSnapshotStore.SnapshotRow> changed =
+                new java.util.ArrayList<>();
+        java.util.List<String> deleted = new java.util.ArrayList<>();
+        InfrastructureConfigSnapshotSyncService syncService =
+                new InfrastructureConfigSnapshotSyncService(snapshotStore, edgeStore, source,
+                        Collections::emptyList, changed::addAll, deleted::addAll);
+
+        InfrastructureConfigSnapshotSyncService.SyncReport report = syncService.syncIncremental();
+
+        assertEquals(1, report.getUpserted());
+        assertEquals(1, report.getDeleted());
+        assertEquals(1, changed.size());
+        assertEquals("current.yml", changed.get(0).getDataId());
+        assertFalse(changed.get(0).getContentMasked().contains("visible-secret"));
+        assertTrue(changed.get(0).getContentMasked().contains("******"));
+        assertEquals(Collections.singletonList("qa|DEFAULT_GROUP|removed.yml"), deleted);
+    }
+
+    @Test
     void namespaceDriftComputesDiffPurelyFromSnapshotIndex() {
         DataSource ds = freshH2();
         InfrastructureConfigSnapshotStore store = new InfrastructureConfigSnapshotStore(ds, new ObjectMapper());

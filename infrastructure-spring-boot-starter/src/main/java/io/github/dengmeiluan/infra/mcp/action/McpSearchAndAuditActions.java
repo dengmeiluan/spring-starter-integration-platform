@@ -126,6 +126,22 @@ public final class McpSearchAndAuditActions {
                         principal, McpArgumentValidator.strings(args, "environments"));
                 List<String> searchNamespaces = McpScopeEnforcer.intersectNamespaces(
                         principal, McpArgumentValidator.strings(args, "namespaces"));
+                InfrastructureUnifiedSearchQueryService.ConfigSearchScope configScope = null;
+                if (pushdownTypes.contains("CONFIG")
+                        && services.unifiedSearchQueryService != null
+                        && services.unifiedSearchQueryService.hasConfigSnapshotData()) {
+                    configScope = services.unifiedSearchQueryService == null ? null
+                            : services.unifiedSearchQueryService.resolveConfigSearchScope(
+                                    searchEnvironments, searchNamespaces);
+                    if (configScope == null || configScope.namespaceIds().isEmpty()
+                            || (configScope.environments() != null
+                            && configScope.environments().isEmpty())) {
+                        pushdownTypes.remove("CONFIG");
+                    }
+                }
+                if (pushdownTypes.isEmpty()) {
+                    return unifiedSearchEnvelope(Collections.<InfrastructureUnifiedSearchGroupVO>emptyList());
+                }
                 List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
                         services.unifiedSearchMapper,
                         normalized,
@@ -134,7 +150,8 @@ public final class McpSearchAndAuditActions {
                         window,
                         authzSourceKeys,
                         searchEnvironments,
-                        searchNamespaces);
+                        configScope == null ? searchNamespaces : configScope.namespaceIds(),
+                        configScope == null ? null : configScope.environments());
                 // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
@@ -154,7 +171,8 @@ public final class McpSearchAndAuditActions {
                  * [1,20]），前几页 CONFIG 组与 doc 侧一致连续翻页；超出桥上限即空组
                  * ——「配置坐标命中已翻尽」，工具描述同步声明该上限（兵蚁 P3-1 修）。
                  */
-                if (objectTypes.contains("CONFIG") && services.unifiedSearchQueryService != null) {
+                if (pushdownTypes.contains("CONFIG") && services.unifiedSearchQueryService != null
+                        && !services.unifiedSearchQueryService.hasConfigSnapshotData()) {
                     List<String> cfgEnvs = searchEnvironments;
                     List<String> cfgNs = searchNamespaces;
                     List<InfrastructureUnifiedSearchVO> cfgHits = (cfgEnvs == null && cfgNs == null)

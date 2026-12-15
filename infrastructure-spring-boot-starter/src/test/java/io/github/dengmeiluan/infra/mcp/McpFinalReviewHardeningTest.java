@@ -135,6 +135,13 @@ class McpFinalReviewHardeningTest {
                 mock(InfrastructureUnifiedSearchDocMapper.class),
                 mock(InfrastructureSecurityContext.class));
         queryService.setConfigSnapshotStore(store);
+        InfrastructureConfigCenterService configCenter = mock(InfrastructureConfigCenterService.class);
+        when(configCenter.listNamespaces()).thenReturn(Arrays.asList(
+                InfrastructureConfigNamespaceVO.builder()
+                        .namespaceId("ns-qa").namespaceName("ns-qa").environment("qa").build(),
+                InfrastructureConfigNamespaceVO.builder()
+                        .namespaceId("ns-prod").namespaceName("ns-prod").environment("prod").build()));
+        queryService.setConfigCenterService(configCenter);
 
         Set<String> perms = Collections.singleton("infra:config:view");
         List<InfrastructureUnifiedSearchVO> qaOnly = queryService.searchConfigObjects(

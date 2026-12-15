@@ -76,6 +76,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -143,7 +144,7 @@ public final class SearchFacetTests {
             @Override
             public List<InfrastructureUnifiedSearchDoc> search(String keyword,
                     List<String> prefixTokens, List<String> objectTypes, int limit,
-                    List<String> authzSourceKeys) {
+                    List<String> authzSourceKeys, List<String> configEnvironments) {
                 this.searchCalls++;
                 this.keyword = keyword;
                 this.prefixTokens = prefixTokens;
@@ -156,14 +157,16 @@ public final class SearchFacetTests {
             @Override
             public List<InfrastructureUnifiedSearchDoc> searchExact(String keyword,
                     List<String> objectTypes, int limit, List<String> authzSourceKeys,
-                    List<String> environments, List<String> namespaceIds) {
+                    List<String> environments, List<String> namespaceIds,
+                    List<String> configEnvironments) {
                 return Collections.emptyList();
             }
 
             @Override
             public List<InfrastructureUnifiedSearchDoc> searchPrefix(String keywordPrefix,
                     List<String> objectTypes, int limit, List<String> authzSourceKeys,
-                    List<String> environments, List<String> namespaceIds) {
+                    List<String> environments, List<String> namespaceIds,
+                    List<String> configEnvironments) {
                 return Collections.emptyList();
             }
 
@@ -171,8 +174,9 @@ public final class SearchFacetTests {
             public List<InfrastructureUnifiedSearchDoc> searchScoped(String keyword,
                     List<String> prefixTokens, List<String> objectTypes, int limit,
                     List<String> authzSourceKeys, List<String> environments,
-                    List<String> namespaceIds) {
-                return search(keyword, prefixTokens, objectTypes, limit, authzSourceKeys);
+                    List<String> namespaceIds, List<String> configEnvironments) {
+                return search(keyword, prefixTokens, objectTypes, limit, authzSourceKeys,
+                        configEnvironments);
             }
 
             @Override
@@ -197,6 +201,11 @@ public final class SearchFacetTests {
 
             @Override
             public long countByObjectType(String objectType) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public int rebuildConfigDocsFromSnapshots() {
                 throw new UnsupportedOperationException();
             }
 
@@ -731,6 +740,12 @@ public final class SearchFacetTests {
         @Mock
         private InfrastructureConfigCenterService configCenterService;
 
+        @BeforeEach
+        void defaultVisibleNamespace() {
+            lenient().when(configCenterService.listNamespaces())
+                    .thenReturn(Collections.singletonList(ns("ns-qa")));
+        }
+
         private static InfraUser userWith(String... permissions) {
             return new InfraUser(1L, "tester", new HashSet<String>(Arrays.asList(permissions)));
         }
@@ -787,12 +802,12 @@ public final class SearchFacetTests {
          */
         @Test
         void configViewGrantsConfigInPushdownWhitelistRightAfterConnections() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, CONFIG_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any(), any());
             assertEquals(Arrays.asList("CONNECTION", "CONFIG"), types.getValue(),
                     "CONFIG 必须放行且序=CONNECTION,CONFIG");
         }
@@ -800,12 +815,12 @@ public final class SearchFacetTests {
         /** 只有 infra:config:view → 只下推 CONFIG，连接/平台链接两域不得因它可见。 */
         @Test
         void configViewOnlyCallerPushesConfigOnlyWithoutLeakingOtherDomains() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONFIG_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any(), any());
             assertEquals(Collections.singletonList("CONFIG"), types.getValue());
             assertFalse(types.getValue().contains("CONNECTION"),
                     "连接属于另一权限域，不得因 config:view 可见");
@@ -822,12 +837,12 @@ public final class SearchFacetTests {
          */
         @Test
         void threeDomainsProduceTheFullWhitelistInGroupOrder() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, CONFIG_VIEW, LOCATOR_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any(), any());
             assertEquals(Arrays.asList("CONNECTION", "CONFIG", "PLATFORM_LINK"), types.getValue());
             assertFalse(types.getValue().contains("RESOURCE"),
                     "判据链缺席（替身未装 setResourceAuthzDeps）→ RESOURCE 按降级移除，"
@@ -837,13 +852,13 @@ public final class SearchFacetTests {
         /** 无 config:view → 白名单维持两域，且活桥连可见命名空间都不解析。 */
         @Test
         void withoutConfigViewTheBridgeIsNeverInvoked() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, LOCATOR_VIEW)).search("quote", 8);
 
             verify(configCenterService, never()).listNamespaces();
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any(), any());
             assertEquals(Arrays.asList("CONNECTION", "PLATFORM_LINK"), types.getValue(),
                     "无 config:view 时白名单不得多出 CONFIG");
         }
@@ -853,7 +868,7 @@ public final class SearchFacetTests {
         /** 跨命名空间聚合：登记序保留，CONFIG 分组带中文标签并落在 CONNECTION 之后。 */
         @Test
         void bridgeAggregatesCoordinateVosAcrossVisibleNamespacesInOrder() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenReturn(Arrays.asList(ns("ns-qa"), ns("ns-prd")));
@@ -888,7 +903,7 @@ public final class SearchFacetTests {
         /** limit 截断：聚合上限=收敛后的 limit，数据面页大小也用同一值（成本模型）。 */
         @Test
         void bridgeTruncatesAggregatedHitsToTheClampedLimit() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));
@@ -916,7 +931,7 @@ public final class SearchFacetTests {
         /** 零命中 → CONFIG 分组整体省略（命令面板不渲染空分组）。 */
         @Test
         void zeroHitsOmitTheConfigGroupEntirely() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));
@@ -932,7 +947,7 @@ public final class SearchFacetTests {
         /** 单命名空间失败（数据面超时）跳过不连坐：doc 侧分组与存活 ns 的命中照常返回。 */
         @Test
         void singleNamespaceFailureIsSkippedWithoutFailingTheWholeSearch() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenReturn(Arrays.asList(ns("ns-down"), ns("ns-up")));
@@ -958,7 +973,7 @@ public final class SearchFacetTests {
         /** 可见集解析整体失败 → CONFIG 组缺席，doc 侧照常（活桥是加分项，缺席不炸主体）。 */
         @Test
         void namespaceResolutionFailureDegradesToNoConfigGroup() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenThrow(new RuntimeException("config plane down"));
@@ -973,7 +988,7 @@ public final class SearchFacetTests {
         /** 桥未装配（config-center 关门，合法形态）→ CONFIG 组静默缺席，doc 侧无感。 */
         @Test
         void absentBridgeLeavesDocSideResultsUntouched() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             InfrastructureUnifiedSearchQueryService bare =
                     new InfrastructureUnifiedSearchQueryService(docMapper, sessionOf(userWith(CONNECTION_VIEW, CONFIG_VIEW)));
@@ -1019,7 +1034,7 @@ public final class SearchFacetTests {
          */
         @Test
         void configHitsCarryOnlyCoordinateFieldsAndNeverTouchConfigContent() throws Exception {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));

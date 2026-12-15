@@ -326,7 +326,7 @@ class McpCredentialScopeTest {
         doc.setEnvironment("qa");
         doc.setProductType("MYSQL");
         doc.setHealthState("HEALTHY");
-        when(mapper.search(any(), any(), any(), anyInt(), any()))
+        when(mapper.search(any(), any(), any(), anyInt(), any(), any()))
                 .thenReturn(Collections.singletonList(doc));
         McpToolInvoker unified = new McpToolInvoker(platform, connections, resources,
                 mock(InfrastructureConfigCenterService.class), mapper, null);

@@ -104,6 +104,7 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
     private final NacosSnapshotSource source;
     private final Supplier<List<InfrastructureConnectionVO>> connectionSupplier;
     private final Consumer<List<InfrastructureConfigSnapshotStore.SnapshotRow>> unifiedSearchSync;
+    private final Consumer<List<String>> unifiedSearchDelete;
 
     private final ExecutorService fetchPool;
     private final Semaphore fetchPermits = new Semaphore(FETCH_CONCURRENCY);
@@ -120,11 +121,22 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             NacosSnapshotSource source,
             Supplier<List<InfrastructureConnectionVO>> connectionSupplier,
             Consumer<List<InfrastructureConfigSnapshotStore.SnapshotRow>> unifiedSearchSync) {
+        this(snapshotStore, edgeStore, source, connectionSupplier, unifiedSearchSync, null);
+    }
+
+    public InfrastructureConfigSnapshotSyncService(
+            InfrastructureConfigSnapshotStore snapshotStore,
+            InfrastructureDependencyEdgeStore edgeStore,
+            NacosSnapshotSource source,
+            Supplier<List<InfrastructureConnectionVO>> connectionSupplier,
+            Consumer<List<InfrastructureConfigSnapshotStore.SnapshotRow>> unifiedSearchSync,
+            Consumer<List<String>> unifiedSearchDelete) {
         this.snapshotStore = snapshotStore;
         this.edgeStore = edgeStore;
         this.source = source;
         this.connectionSupplier = connectionSupplier;
         this.unifiedSearchSync = unifiedSearchSync;
+        this.unifiedSearchDelete = unifiedSearchDelete;
         this.fetchPool = Executors.newThreadPerTaskExecutor(
                 Thread.ofVirtual().name("infra-cfg-snapshot-sync-", 0).factory());
     }
@@ -340,16 +352,23 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             }
 
             int deleted = 0;
+            List<String> deletedCoordinates = new ArrayList<String>();
             if (!fetchInterrupted) {
                 for (String oldKey : existingMd5.keySet()) {
                     String[] parts = oldKey.split("\\|", 3);
                     if (parts.length == 3 && succeededNamespaces.contains(parts[0])
                             && !seenKeys.contains(oldKey)) {
-                        deleted += snapshotStore.deleteByCoordinate(parts[0], parts[1], parts[2]);
+                        int removed = snapshotStore.deleteByCoordinate(parts[0], parts[1], parts[2]);
+                        deleted += removed;
+                        if (removed > 0) {
+                            deletedCoordinates.add(InfrastructureConfigSnapshotStore.SnapshotRow
+                                    .coordinateKey(parts[0], parts[1], parts[2]));
+                        }
                         edgeStore.replaceEdgesForConfig(oldKey, Collections.<DependencyEdge>emptyList());
                     }
                 }
             }
+            syncDeletedConfigDocsQuietly(deletedCoordinates);
 
             if (failed == 0 && !fetchInterrupted) {
                 lastSyncedAt.set(System.currentTimeMillis());
@@ -421,6 +440,8 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
             String grp = (group == null || group.trim().isEmpty()) ? "DEFAULT_GROUP" : group.trim();
             String id = dataId.trim();
             snapshotStore.deleteByCoordinate(nsId, grp, id);
+            syncDeletedConfigDocsQuietly(Collections.singletonList(
+                    InfrastructureConfigSnapshotStore.SnapshotRow.coordinateKey(nsId, grp, id)));
             edgeStore.replaceEdgesForConfig(
                     InfrastructureConfigSnapshotStore.SnapshotRow.coordinateKey(nsId, grp, id),
                     Collections.<DependencyEdge>emptyList());
@@ -429,6 +450,18 @@ public class InfrastructureConfigSnapshotSyncService implements DisposableBean {
                     namespaceId, group, dataId, ex.getMessage());
         } finally {
             unlockDistributedLock(distributedLock);
+        }
+    }
+
+    private void syncDeletedConfigDocsQuietly(List<String> coordinates) {
+        if (unifiedSearchDelete == null || coordinates == null || coordinates.isEmpty()) {
+            return;
+        }
+        try {
+            unifiedSearchDelete.accept(coordinates);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 删除 CONFIG 统一搜索文档失败（不影响快照）：{}",
+                    ex.getMessage());
         }
     }
 

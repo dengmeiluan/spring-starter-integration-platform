@@ -27,6 +27,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -46,6 +51,13 @@ public class DefaultInfrastructureConnectionResolver implements InfrastructureCo
     private static final int MAX_PAGES = 100;
     // Bounds third-party discovery while allowing up to 10,000 test-environment rows.
     private static final int MAX_ITEMS = 10_000;
+    /** Bound metadata calls across all concurrent discovery requests. */
+    private static final int NAMESPACE_DISCOVERY_CONCURRENCY = 4;
+    private static final ExecutorService NAMESPACE_DISCOVERY_EXECUTOR =
+            Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("infra-nacos-namespace-discovery-", 0).factory());
+    private static final Semaphore NAMESPACE_DISCOVERY_PERMITS =
+            new Semaphore(NAMESPACE_DISCOVERY_CONCURRENCY);
     private static final Pattern MSE_SERVER_ADDRESS = Pattern.compile(
             "^(mse-[a-z0-9]{8,64})-nacos-ans\\.mse\\.aliyuncs\\.com(?::8848)?$");
 
@@ -55,6 +67,12 @@ public class DefaultInfrastructureConnectionResolver implements InfrastructureCo
     private final ConfigDocumentDecoder decoder;
     private final InfrastructureTypeDetector typeDetector;
     private final InfrastructureConnectionParserRegistry parserRegistry;
+
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(
+                NAMESPACE_DISCOVERY_EXECUTOR::shutdown,
+                "infra-nacos-namespace-discovery-shutdown"));
+    }
 
     public DefaultInfrastructureConnectionResolver(MseNacosGateway gateway,
                                                    InfrastructureConnectionPolicy policy,
@@ -134,28 +152,74 @@ public class DefaultInfrastructureConnectionResolver implements InfrastructureCo
                                     List<String> namespaces,
                                     List<String> groups,
                                     List<SourceLocator> sources) {
+        List<MseNamespace> visibleNamespaces = new ArrayList<>();
         for (MseNamespace namespace : listNamespaces(domain, region, cluster.getInstanceId())) {
-            if (!namespaces.contains(namespace.getShowName())) {
-                continue;
+            if (namespaces.contains(namespace.getShowName())) {
+                visibleNamespaces.add(namespace);
             }
-            for (String group : groups) {
-                policy.requireAllowed(region, cluster.getName(), namespace.getShowName(), group);
-                for (NacosConfigMetadata metadata : listAllConfigs(
-                        domain, region, cluster.getInstanceId(),
-                        namespace.getNamespaceId(), group)) {
-                    if (!isAllowedDataId(metadata.getDataId())) {
-                        continue;
+        }
+        for (int from = 0; from < visibleNamespaces.size();
+             from += NAMESPACE_DISCOVERY_CONCURRENCY) {
+            int to = Math.min(from + NAMESPACE_DISCOVERY_CONCURRENCY, visibleNamespaces.size());
+            List<Future<List<SourceLocator>>> futures = new ArrayList<>(to - from);
+            for (MseNamespace namespace : visibleNamespaces.subList(from, to)) {
+                futures.add(NAMESPACE_DISCOVERY_EXECUTOR.submit(() -> {
+                    NAMESPACE_DISCOVERY_PERMITS.acquire();
+                    try {
+                        return discoverNamespace(domain, query, region, cluster, namespace, groups);
+                    } finally {
+                        NAMESPACE_DISCOVERY_PERMITS.release();
                     }
-                    policy.requireAllowed(region, cluster.getName(),
-                            namespace.getShowName(), metadata.getGroup());
-                    SourceLocator source = source(
-                            region, cluster, namespace, metadata.getGroup(), metadata);
-                    if (matches(query, source)) {
-                        sources.add(source);
+                }));
+            }
+            for (Future<List<SourceLocator>> future : futures) {
+                try {
+                    sources.addAll(future.get());
+                } catch (InterruptedException interrupted) {
+                    for (Future<List<SourceLocator>> pending : futures) {
+                        pending.cancel(true);
                     }
+                    Thread.currentThread().interrupt();
+                    throw new BizException(DISCOVERY_FAILURE);
+                } catch (ExecutionException failure) {
+                    for (Future<List<SourceLocator>> pending : futures) {
+                        pending.cancel(true);
+                    }
+                    Throwable cause = failure.getCause();
+                    if (cause instanceof RuntimeException) {
+                        throw (RuntimeException) cause;
+                    }
+                    throw new BizException(DISCOVERY_FAILURE, failure);
                 }
             }
         }
+    }
+
+    private List<SourceLocator> discoverNamespace(
+            AliyunCredentialDomain domain,
+            InfrastructureConnectionQuery query,
+            String region,
+            MseCluster cluster,
+            MseNamespace namespace,
+            List<String> groups) {
+        List<SourceLocator> sources = new ArrayList<>();
+        for (String group : groups) {
+            policy.requireAllowed(region, cluster.getName(), namespace.getShowName(), group);
+            for (NacosConfigMetadata metadata : listAllConfigs(
+                    domain, region, cluster.getInstanceId(), namespace.getNamespaceId(), group)) {
+                if (!isAllowedDataId(metadata.getDataId())) {
+                    continue;
+                }
+                policy.requireAllowed(region, cluster.getName(),
+                        namespace.getShowName(), metadata.getGroup());
+                SourceLocator source = source(
+                        region, cluster, namespace, metadata.getGroup(), metadata);
+                if (matches(query, source)) {
+                    sources.add(source);
+                }
+            }
+        }
+        return sources;
     }
 
     private List<MseCluster> listAllClusters(

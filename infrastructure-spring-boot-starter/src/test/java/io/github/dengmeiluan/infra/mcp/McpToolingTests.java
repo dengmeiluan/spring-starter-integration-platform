@@ -2496,7 +2496,7 @@ public final class McpToolingTests {
             doc.setObjectKey("c1");
             doc.setTitle("行情主库");
             doc.setSubtitle("MySQL 8.0");
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Arrays.asList(doc));
 
             Object result = invoker.invoke(principal("infra:connection:view"),
@@ -2516,7 +2516,7 @@ public final class McpToolingTests {
             @SuppressWarnings("rawtypes")
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
             assertEquals(Collections.singletonList("CONNECTION"), types.getValue());
         }
 
@@ -2531,22 +2531,30 @@ public final class McpToolingTests {
             assertTrue(String.valueOf(ex.getMessage()).contains("infra:config:view"),
                     "报错要列出三权全集（含新补的 config:view），实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
         }
 
         @Test
         void unifiedSearchAdmitsConfigOnlyCallerWithConfigTypesPushedDown() {
             // config-only：进门放行（此前被拒），objectTypes 下推只含 CONFIG——
             // doc 表没有 CONFIG 分区（投影零命中），空分组是正确结果而非越权
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
+            invoker.setUnifiedSearchQueryService(bridge);
+            when(bridge.resolveConfigSearchScope(any(), any())).thenReturn(
+                    new io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService
+                            .ConfigSearchScope(Collections.singletonList("ns-qa"), null));
+            when(bridge.searchConfigObjects(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO>emptyList());
             Object result = invoker.invoke(principal("infra:config:view"),
                     "infra_unified_search", "search", args("q", "quote"));
             assertTrue(result instanceof Map, "config-only 也要拿到 {groups,count} 信封，实际=" + result);
             @SuppressWarnings("rawtypes")
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
             assertEquals(Collections.singletonList("CONFIG"), types.getValue(),
                     "object_type 白名单按 key 权限下推：config-only 只出 CONFIG");
         }
@@ -2559,7 +2567,10 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
             invoker.setUnifiedSearchQueryService(bridge);
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(bridge.resolveConfigSearchScope(any(), any())).thenReturn(
+                    new io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService
+                            .ConfigSearchScope(Collections.singletonList("ns-qa"), null));
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO hit =
                     new io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO();
@@ -2593,7 +2604,7 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
             invoker.setUnifiedSearchQueryService(bridge);
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "quote"));
@@ -2606,7 +2617,7 @@ public final class McpToolingTests {
         void unifiedSearchConfigBridgeAbsentsSilentlyWhenNotAssembled() {
             // 活桥未装配（核心开门但 QueryService 缺席的防御路径）：CONFIG 组静默空，
             // doc 侧结果照常——与 K9 的「桥缺席=合法部署形态」同一语义
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
                     principal("infra:config:view"),
@@ -2636,7 +2647,7 @@ public final class McpToolingTests {
                     && ((Number) ((Map<?, ?>) result).get("count")).intValue() == 0,
                     "空白 q 必须返回 {groups:[],count:0}（与命令面板一致），实际=" + result);
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
         }
 
         // ── 2026-11-19（三刀之三）：infra_unified_search.search 补 offset ──
@@ -2660,7 +2671,7 @@ public final class McpToolingTests {
         void unifiedSearchOffsetSlicesInsideTheFetchedWindow() {
             // 5 条命中、limit=2、offset=2：应取回第 3、4 条；mapper 的 LIMIT 收
             // 窗口 4（=offset+limit），不是裸 limit——窗口取不满时切片起点就错了
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
@@ -2676,13 +2687,13 @@ public final class McpToolingTests {
             }
             assertEquals(Arrays.asList("k3", "k4"), keys);
             verify(unifiedSearch).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.eq(4), any());
+                    org.mockito.ArgumentMatchers.eq(4), any(), any());
         }
 
         @Test
         void unifiedSearchOffsetBeyondHitsReturnsEmptyGroupsNotError() {
             // 3 条命中、offset=10：翻过了头是「翻完了」（空分组数组），不是「出错了」
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3")));
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "行情", "offset", "10"));
@@ -2694,7 +2705,7 @@ public final class McpToolingTests {
         void unifiedSearchLimitAndOffsetComposeAcrossPages() {
             // 翻页连续性：limit=3 的第 0 页 [k1..k3] 与第 1 页(offset=3) [k4..k5]
             // 拼起来正好是全序命中——切片错了必然拼不齐
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> firstPage =
@@ -2728,7 +2739,7 @@ public final class McpToolingTests {
                             "search", args("q", "行情", "offset", "abc")));
             assertEquals(-32602, nonInteger.getCode());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
         }
 
         @Test
@@ -2742,7 +2753,7 @@ public final class McpToolingTests {
             assertTrue(String.valueOf(ex.getMessage()).contains("200"),
                     "报错要带窗口上限，实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
         }
 
         // ── 2026-11-22 RESOURCE/SOURCE 行级授权接线（补波8 R166 B4 在 MCP 面的独立接线）──
@@ -2810,7 +2821,7 @@ public final class McpToolingTests {
             resource.setObjectType("RESOURCE");
             resource.setObjectKey("identity-1");
             resource.setTitle("订单库");
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(resource));
 
             Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
@@ -2820,7 +2831,7 @@ public final class McpToolingTests {
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture(), any());
             assertEquals(Arrays.asList("RESOURCE", "PLATFORM_LINK", "SOURCE"), types.getValue(),
                     "判据在场时资源域三组保留下推（类型门 + 行级判据双层都在）");
             assertEquals(Arrays.asList(keyA, keyB), authz.getValue(),
@@ -2835,7 +2846,7 @@ public final class McpToolingTests {
         void unifiedSearchDropsResourceAndSourceWhenAuthzChainNotAssembled() {
             // 判据链缺席（三件套未软注入）：fail-closed——RESOURCE/SOURCE 从下推白名单
             // 移除（PLATFORM_LINK 留下：连接域语义不该被资源域判据链连坐），判据传 null
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
@@ -2847,7 +2858,7 @@ public final class McpToolingTests {
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture(), any());
             assertEquals(Collections.singletonList("PLATFORM_LINK"), types.getValue(),
                     "判据链缺席时 RESOURCE/SOURCE 移除、PLATFORM_LINK 照常（fail-closed 单组降级）");
             assertEquals(null, authz.getValue(), "判据缺席时传 null——mapper 侧两类行整段丢弃，不许当全开放行");
@@ -2869,7 +2880,7 @@ public final class McpToolingTests {
                     .thenThrow(new RuntimeException("catalog disabled"));
             invoker.setResourceAuthzDeps(broken,
                     mapperOfKeys(hex64('a')), realOriginRuntime());
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
 
             Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
@@ -2879,7 +2890,7 @@ public final class McpToolingTests {
             assertTrue(envelope.containsKey("groups"), "判据链故障不炸整次搜索（诚实降级）");
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
             assertEquals(Arrays.asList("CONNECTION", "PLATFORM_LINK"), types.getValue(),
                     "解析失败只废 RESOURCE/SOURCE，连接组不得被资源域判据连坐");
         }
@@ -2892,7 +2903,7 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy policy = policyOfLocations();
             invoker.setResourceAuthzDeps(policy,
                     mapperOfKeys(hex64('a')), realOriginRuntime());
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
 
             invoker.invoke(principal("infra:connection:view"),
@@ -2900,7 +2911,7 @@ public final class McpToolingTests {
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt(), any());
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any());
             assertEquals(Collections.singletonList("CONNECTION"), types.getValue(),
                     "无资源定位权时 RESOURCE/SOURCE 不出现在下推白名单（分组仍丢弃）");
             verify(policy, never()).allowedCatalogScope(
@@ -2921,7 +2932,7 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
             invoker.setUnifiedSearchQueryService(bridge);
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO hit =
                     new io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO();
@@ -2937,7 +2948,7 @@ public final class McpToolingTests {
 
             ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture(), any());
             verify(bridge).searchSourceObjects(org.mockito.ArgumentMatchers.eq("quote"),
                     org.mockito.ArgumentMatchers.eq(Arrays.asList(keyA, keyB)),
                     org.mockito.ArgumentMatchers.anyInt());
@@ -2966,7 +2977,7 @@ public final class McpToolingTests {
             link.setObjectType("PLATFORM_LINK");
             link.setObjectKey("p1");
             link.setTitle("行情面板");
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Arrays.asList(doc("c1"), link, doc("c2")));
             Object result = invoker.invoke(
                     principal("infra:connection:view", "infra:resource-locator:view"),
@@ -3135,7 +3146,7 @@ public final class McpToolingTests {
             doc.setObjectType("CONNECTION");
             doc.setObjectKey("c1");
             doc.setTitle("orders-db");
-            when(mapper.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            when(mapper.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any()))
                     .thenReturn(Collections.singletonList(doc));
             McpToolInvoker invoker = new McpToolInvoker(null, null, null, null, mapper, null);
 

@@ -42,6 +42,9 @@ public interface InfrastructureUnifiedSearchDocMapper {
 
     long countByObjectType(@Param("objectType") String objectType);
 
+    /** Idempotent set-based CONFIG backfill from masked infra_config_snapshot rows. */
+    int rebuildConfigDocsFromSnapshots();
+
     /**
      * set-based 资源投影重算：从 infra_resource_search_doc 整表推导 RESOURCE 分区。
      * 83 万行量级不进 Java（无界载入），与 V5 维护链 rebuildFromGroups 同一取舍。
@@ -85,7 +88,8 @@ public interface InfrastructureUnifiedSearchDocMapper {
             @Param("prefixTokens") List<String> prefixTokens,
             @Param("objectTypes") List<String> objectTypes,
             @Param("limit") int limit,
-            @Param("authzSourceKeys") List<String> authzSourceKeys);
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("configEnvironments") List<String> configEnvironments);
 
     /** Bounded exact-tier query, guarded by the same object and row-level authorization filters. */
     List<InfrastructureUnifiedSearchDoc> searchExact(@Param("keyword") String keyword,
@@ -93,7 +97,8 @@ public interface InfrastructureUnifiedSearchDocMapper {
             @Param("limit") int limit,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
             @Param("environments") List<String> environments,
-            @Param("namespaceIds") List<String> namespaceIds);
+            @Param("namespaceIds") List<String> namespaceIds,
+            @Param("configEnvironments") List<String> configEnvironments);
 
     /** Bounded literal-prefix query. keywordPrefix is escaped and includes its trailing percent. */
     List<InfrastructureUnifiedSearchDoc> searchPrefix(@Param("keywordPrefix") String keywordPrefix,
@@ -101,7 +106,8 @@ public interface InfrastructureUnifiedSearchDocMapper {
             @Param("limit") int limit,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
             @Param("environments") List<String> environments,
-            @Param("namespaceIds") List<String> namespaceIds);
+            @Param("namespaceIds") List<String> namespaceIds,
+            @Param("configEnvironments") List<String> configEnvironments);
 
     /** Scoped BM25 tier used by MCP when environment or namespace restrictions are present. */
     List<InfrastructureUnifiedSearchDoc> searchScoped(@Param("keyword") String keyword,
@@ -110,5 +116,6 @@ public interface InfrastructureUnifiedSearchDocMapper {
             @Param("limit") int limit,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
             @Param("environments") List<String> environments,
-            @Param("namespaceIds") List<String> namespaceIds);
+            @Param("namespaceIds") List<String> namespaceIds,
+            @Param("configEnvironments") List<String> configEnvironments);
 }

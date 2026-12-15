@@ -26,25 +26,53 @@ public final class UnifiedSearchQueryPlanner {
             List<String> authzSourceKeys,
             List<String> environments,
             List<String> namespaceIds) {
+        return search(mapper, keyword, prefixTokens, objectTypes, limit, authzSourceKeys,
+                environments, namespaceIds, null);
+    }
+
+    public static List<InfrastructureUnifiedSearchDoc> search(
+            InfrastructureUnifiedSearchDocMapper mapper,
+            String keyword,
+            List<String> prefixTokens,
+            List<String> objectTypes,
+            int limit,
+            List<String> authzSourceKeys,
+            List<String> environments,
+            List<String> namespaceIds,
+            List<String> configEnvironments) {
         if (mapper == null || keyword == null || keyword.trim().isEmpty()
                 || objectTypes == null || objectTypes.isEmpty() || limit < 1
-                || isEmptyScope(environments) || isEmptyScope(namespaceIds)) {
+                || isEmptyScope(environments) || isEmptyScope(namespaceIds)
+                || isEmptyScope(configEnvironments)) {
             return Collections.emptyList();
         }
 
         String normalizedKeyword = keyword.trim();
         List<InfrastructureUnifiedSearchDoc> exact = mapper.searchExact(
-                normalizedKeyword, objectTypes, limit, authzSourceKeys, environments, namespaceIds);
+                normalizedKeyword, objectTypes, limit, authzSourceKeys, environments,
+                namespaceIds, configEnvironments);
+        if (exact != null && exact.size() >= limit) {
+            return merge(normalizedKeyword, exact,
+                    Collections.<InfrastructureUnifiedSearchDoc>emptyList(),
+                    Collections.<InfrastructureUnifiedSearchDoc>emptyList(), limit);
+        }
         List<InfrastructureUnifiedSearchDoc> prefix = mapper.searchPrefix(
                 prefixPattern(normalizedKeyword), objectTypes, limit, authzSourceKeys,
-                environments, namespaceIds);
+                environments, namespaceIds, configEnvironments);
+        List<InfrastructureUnifiedSearchDoc> exactAndPrefix = merge(
+                normalizedKeyword, exact, prefix,
+                Collections.<InfrastructureUnifiedSearchDoc>emptyList(), limit);
+        if (exactAndPrefix.size() >= limit) {
+            return exactAndPrefix;
+        }
         List<InfrastructureUnifiedSearchDoc> bm25;
         if ((environments == null || environments.isEmpty())
                 && (namespaceIds == null || namespaceIds.isEmpty())) {
-            bm25 = mapper.search(normalizedKeyword, prefixTokens, objectTypes, limit, authzSourceKeys);
+            bm25 = mapper.search(normalizedKeyword, prefixTokens, objectTypes, limit,
+                    authzSourceKeys, configEnvironments);
         } else {
             bm25 = mapper.searchScoped(normalizedKeyword, prefixTokens, objectTypes,
-                    limit, authzSourceKeys, environments, namespaceIds);
+                    limit, authzSourceKeys, environments, namespaceIds, configEnvironments);
         }
         return merge(normalizedKeyword, exact, prefix, bm25, limit);
     }

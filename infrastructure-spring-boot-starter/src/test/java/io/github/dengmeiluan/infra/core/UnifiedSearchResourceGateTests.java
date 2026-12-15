@@ -126,7 +126,7 @@ public final class UnifiedSearchResourceGateTests {
         @Override
         public List<InfrastructureUnifiedSearchDoc> search(String keyword,
                 List<String> prefixTokens, List<String> objectTypes, int limit,
-                List<String> authzSourceKeys) {
+                List<String> authzSourceKeys, List<String> configEnvironments) {
             this.searchCalls++;
             this.objectTypes = objectTypes;
             this.authzSourceKeys = authzSourceKeys;
@@ -136,14 +136,16 @@ public final class UnifiedSearchResourceGateTests {
         @Override
         public List<InfrastructureUnifiedSearchDoc> searchExact(String keyword,
                 List<String> objectTypes, int limit, List<String> authzSourceKeys,
-                List<String> environments, List<String> namespaceIds) {
+                List<String> environments, List<String> namespaceIds,
+                List<String> configEnvironments) {
             return Collections.emptyList();
         }
 
         @Override
         public List<InfrastructureUnifiedSearchDoc> searchPrefix(String keywordPrefix,
                 List<String> objectTypes, int limit, List<String> authzSourceKeys,
-                List<String> environments, List<String> namespaceIds) {
+                List<String> environments, List<String> namespaceIds,
+                List<String> configEnvironments) {
             return Collections.emptyList();
         }
 
@@ -151,8 +153,9 @@ public final class UnifiedSearchResourceGateTests {
         public List<InfrastructureUnifiedSearchDoc> searchScoped(String keyword,
                 List<String> prefixTokens, List<String> objectTypes, int limit,
                 List<String> authzSourceKeys, List<String> environments,
-                List<String> namespaceIds) {
-            return search(keyword, prefixTokens, objectTypes, limit, authzSourceKeys);
+                List<String> namespaceIds, List<String> configEnvironments) {
+            return search(keyword, prefixTokens, objectTypes, limit, authzSourceKeys,
+                    configEnvironments);
         }
 
         @Override
@@ -177,6 +180,11 @@ public final class UnifiedSearchResourceGateTests {
 
         @Override
         public long countByObjectType(String objectType) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int rebuildConfigDocsFromSnapshots() {
             throw new UnsupportedOperationException();
         }
 

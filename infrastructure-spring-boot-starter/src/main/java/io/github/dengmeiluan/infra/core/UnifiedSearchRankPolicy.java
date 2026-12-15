@@ -8,7 +8,8 @@ import java.util.Locale;
 public final class UnifiedSearchRankPolicy {
 
     public enum Rank {
-        EXACT,
+        EXACT_KEY,
+        EXACT_TITLE,
         PREFIX,
         BM25
     }
@@ -23,8 +24,11 @@ public final class UnifiedSearchRankPolicy {
         String needle = normalize(keyword);
         String key = normalize(doc.getObjectKey());
         String title = normalize(doc.getTitle());
-        if (!needle.isEmpty() && (needle.equals(key) || needle.equals(title))) {
-            return Rank.EXACT;
+        if (!needle.isEmpty() && needle.equals(key)) {
+            return Rank.EXACT_KEY;
+        }
+        if (!needle.isEmpty() && needle.equals(title)) {
+            return Rank.EXACT_TITLE;
         }
         if (!needle.isEmpty() && (key.startsWith(needle) || title.startsWith(needle))) {
             return Rank.PREFIX;

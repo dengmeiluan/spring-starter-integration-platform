@@ -23,7 +23,8 @@ class UnifiedSearchRankPolicyTest {
                 Collections.singletonList(prefix), Collections.singletonList(bm25), 10);
 
         assertEquals(Arrays.asList("exact-key", "prefix-key", "bm25-key"), keys(ranked));
-        assertEquals(UnifiedSearchRankPolicy.Rank.EXACT, UnifiedSearchRankPolicy.rankOf("orders", exact));
+        assertEquals(UnifiedSearchRankPolicy.Rank.EXACT_TITLE,
+                UnifiedSearchRankPolicy.rankOf("orders", exact));
     }
 
     @Test
@@ -39,6 +40,49 @@ class UnifiedSearchRankPolicyTest {
 
         assertEquals(Arrays.asList("same", "second", "prefix"), keys(ranked));
         assertEquals(3, ranked.size());
+    }
+
+    @Test
+    void ranksExactKeyBeforeExactTitleThenPrefixAndBm25AcrossAllSearchTypes() {
+        List<InfrastructureUnifiedSearchDoc> ranked = UnifiedSearchQueryPlanner.merge(
+                "orders",
+                Arrays.asList(
+                        doc("PLATFORM_LINK", "orders", "other", "orders"),
+                        doc("CONFIG", "orders", "other", "orders"),
+                        doc("RESOURCE", "other-resource", "ORDERS", "orders"),
+                        doc("CONNECTION", "other-connection", "orders", "orders")),
+                Arrays.asList(
+                        doc("PLATFORM_LINK", "orders-console", "other", "orders"),
+                        doc("CONFIG", "orders-config", "other", "orders"),
+                        doc("RESOURCE", "orders-table", "other", "orders"),
+                        doc("CONNECTION", "orders-connection", "other", "orders")),
+                Arrays.asList(
+                        doc("PLATFORM_LINK", "link-bm25", "console", "orders"),
+                        doc("CONFIG", "config-bm25", "other", "orders"),
+                        doc("RESOURCE", "resource-bm25", "table", "orders"),
+                        doc("CONNECTION", "connection-bm25", "other", "orders")),
+                20);
+
+        assertEquals(Arrays.asList(
+                "orders", "orders",
+                "other-resource", "other-connection",
+                "orders-console", "orders-config", "orders-table", "orders-connection",
+                "link-bm25", "config-bm25", "resource-bm25", "connection-bm25"),
+                keys(ranked));
+    }
+
+    @Test
+    void exactKeyRanksBeforeExactTitleWithinTheSameObjectType() {
+        InfrastructureUnifiedSearchDoc exactTitle =
+                doc("CONFIG", "namespace|group|other", "orders", "orders");
+        InfrastructureUnifiedSearchDoc exactKey =
+                doc("CONFIG", "orders", "other", "orders");
+
+        List<InfrastructureUnifiedSearchDoc> ranked = UnifiedSearchQueryPlanner.merge(
+                "orders", Arrays.asList(exactTitle, exactKey),
+                Collections.emptyList(), Collections.emptyList(), 10);
+
+        assertEquals(Arrays.asList("orders", "namespace|group|other"), keys(ranked));
     }
 
     private static InfrastructureUnifiedSearchDoc doc(String type, String key, String title, String text) {

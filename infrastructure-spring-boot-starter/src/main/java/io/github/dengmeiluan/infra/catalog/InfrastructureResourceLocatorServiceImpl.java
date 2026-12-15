@@ -458,7 +458,8 @@ public class InfrastructureResourceLocatorServiceImpl
             InfrastructureCatalogOrigin origin, List<String> sourceKeys) {
         CompletableFuture<List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow>> registryFuture =
                 submitProjectionQuery(() -> safeRegistryRows(
-                        catalogMapper.selectSourceRegistryRows(origin, sourceKeys)));
+                        resourceReadCache.sourceRegistryRows(origin, sourceKeys,
+                                () -> catalogMapper.selectSourceRegistryRows(origin, sourceKeys))));
         CompletableFuture<List<InfrastructureResourceScanState>> statesFuture =
                 submitProjectionQuery(() -> safeStates(
                         scanStateMapper.selectBySourceKeys(origin, sourceKeys)));
@@ -1621,6 +1622,7 @@ public class InfrastructureResourceLocatorServiceImpl
     }
 
     private void invalidateAggregateCaches(boolean clearInstanceNames) {
+        resourceReadCache.invalidateAll();
         markStale(optionFacetsCache);
         markStale(catalogStatsCache);
         markStale(instanceTypeMatrixCache);
@@ -6021,22 +6023,16 @@ public class InfrastructureResourceLocatorServiceImpl
         return access != null && access.isViewAllowed() && access.isConfigAllowed();
     }
 
-    /**
-     * V7 授权 source_key 预解析（2.0.0 性能终局）+ 2.0.13 缓存：对源注册表（数百行，
-     * 源×resource_type 粒度）评估 TrustedLocation 坐标谓词——毫秒级返回授权 source_key
-     * 集合，供检索侧 EXISTS 以单列 IN 数组下推（替代旧「O(location 分支) × 95 万行
-     * catalog 行级坐标谓词评估」，实测 600-900ms → 143ms）。
-     * <p>2.0.13 缓存：search/suggest/stats/options 四路径共用，每次请求重查注册表
-     * 占 search 总耗时 ~30ms（应用层 230ms 中 DB 22ms、其余为应用开销）。
-     * 30s TTL 与 reconcile 周期（5min）和 options 缓存同族——权限变化最多延迟
-     * 一窗。键 = origin + allowed 内容标识（与 options 同款 @Value 逐字段 hashCode）。
-     * <p>防御：脏 key（非 64 位 hex，含 bpchar 尾随填充等）剔除而非熔断。
-     */
-    private static final long AUTHZ_KEYS_TTL_MILLIS = 30_000L;
-    private final Cache<AuthzCacheKey, Set<String>> authzKeysCache = Caffeine.newBuilder()
-            .maximumSize(4096)
-            .expireAfterWrite(AUTHZ_KEYS_TTL_MILLIS, TimeUnit.MILLISECONDS)
-            .build();
+    /** Shared three-second, write-invalidated source and authorization read cache. */
+    private InfrastructureResourceReadCache resourceReadCache =
+            new InfrastructureResourceReadCache();
+
+    @Autowired(required = false)
+    public void setResourceReadCache(InfrastructureResourceReadCache resourceReadCache) {
+        if (resourceReadCache != null) {
+            this.resourceReadCache = resourceReadCache;
+        }
+    }
 
     record AuthzCacheKey(String origin, Set<String> allowed) {
         AuthzCacheKey {
@@ -6094,11 +6090,7 @@ public class InfrastructureResourceLocatorServiceImpl
         if (allowed.isEmpty()) {
             return Collections.emptyList();
         }
-        AuthzCacheKey cacheKey = authzCacheKey(origin, allowed);
-        Set<String> cached = authzKeysCache.getIfPresent(cacheKey);
-        if (cached != null) {
-            return List.copyOf(cached);
-        }
+        return resourceReadCache.authorizedSourceKeys(origin, allowed, () -> {
         // 2026-11-29 2.0.374：ALIYUN「纳管全部实例」通配坐标（instanceId=null）单独走
         // 不限定 instance_id 的查询；混进 TrustedLocationMatch 会让 PG 无法推断参数类型
         // （产线实测 BadSqlGrammar: could not determine data type of parameter $10）。
@@ -6144,9 +6136,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 safe.add(trimmed);
             }
         }
-        Set<String> result = Collections.unmodifiableSet(new LinkedHashSet<>(safe));
-        authzKeysCache.put(cacheKey, result);
-        return List.copyOf(result);
+            return Collections.unmodifiableList(safe);
+        });
     }
 
     /**

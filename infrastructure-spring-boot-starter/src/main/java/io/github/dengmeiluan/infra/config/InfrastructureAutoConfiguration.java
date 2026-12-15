@@ -244,6 +244,9 @@ public class InfrastructureAutoConfiguration {
                     io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService> configCenterProvider,
             org.springframework.beans.factory.ObjectProvider<
                     io.github.dengmeiluan.infra.core.InfrastructureConnectionService> connectionServiceProvider,
+            org.springframework.beans.factory.ObjectProvider<
+                    io.github.dengmeiluan.infra.catalog.InfraUnifiedSearchDocMaintainer>
+                    unifiedSearchDocMaintainerProvider,
             org.springframework.beans.factory.ObjectProvider<net.javacrumbs.shedlock.core.LockProvider>
                     lockProvider) {
         io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore snapStore =
@@ -257,6 +260,9 @@ public class InfrastructureAutoConfiguration {
         }
         io.github.dengmeiluan.infra.core.InfrastructureConnectionService connService =
                 connectionServiceProvider == null ? null : connectionServiceProvider.getIfAvailable();
+        io.github.dengmeiluan.infra.catalog.InfraUnifiedSearchDocMaintainer unifiedDocs =
+                unifiedSearchDocMaintainerProvider == null
+                        ? null : unifiedSearchDocMaintainerProvider.getIfAvailable();
         io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService.NacosSnapshotSource source =
                 new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService.NacosSnapshotSource() {
                     @Override
@@ -310,7 +316,9 @@ public class InfrastructureAutoConfiguration {
         };
         io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService syncService =
                 new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotSyncService(
-                        snapStore, edgeStore, source, connSupplier, null);
+                        snapStore, edgeStore, source, connSupplier,
+                        unifiedDocs == null ? null : unifiedDocs::refreshConfigDocsQuietly,
+                        unifiedDocs == null ? null : unifiedDocs::deleteConfigDocsQuietly);
         if (lockProvider != null) {
             syncService.setLockProvider(lockProvider.getIfAvailable());
         }

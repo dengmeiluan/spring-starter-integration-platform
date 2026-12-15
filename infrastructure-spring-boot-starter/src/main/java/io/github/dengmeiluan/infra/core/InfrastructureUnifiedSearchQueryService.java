@@ -5,6 +5,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceReadCache;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow;
@@ -88,6 +89,15 @@ import java.util.regex.Pattern;
 @Service
 public class InfrastructureUnifiedSearchQueryService {
 
+    public record ConfigSearchScope(List<String> namespaceIds, List<String> environments) {
+        public ConfigSearchScope {
+            namespaceIds = namespaceIds == null ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(namespaceIds));
+            environments = environments == null ? null
+                    : Collections.unmodifiableList(new ArrayList<>(environments));
+        }
+    }
+
     private final InfrastructureUnifiedSearchDocMapper docMapper;
     private final InfrastructureSecurityContext securityContext;
     /**
@@ -123,6 +133,8 @@ public class InfrastructureUnifiedSearchQueryService {
     private InfrastructureResourcePolicy resourcePolicy;
     private InfrastructureResourceCatalogMapper catalogMapper;
     private InfrastructureCatalogRuntime catalogRuntime;
+    private InfrastructureResourceReadCache resourceReadCache =
+            new InfrastructureResourceReadCache();
 
     /**
      * MCP_TOOL 活桥（可缺）：MCP 未启用的部署是合法形态，缺席即 MCP_TOOL 组静默空。
@@ -180,6 +192,13 @@ public class InfrastructureUnifiedSearchQueryService {
         this.catalogRuntime = catalogRuntime;
     }
 
+    @Autowired(required = false)
+    public void setResourceReadCache(InfrastructureResourceReadCache resourceReadCache) {
+        if (resourceReadCache != null) {
+            this.resourceReadCache = resourceReadCache;
+        }
+    }
+
     /** MCP 活桥注入（可缺，理由见字段注释）。 */
     @Autowired(required = false)
     public void setMcpBridges(McpToolRegistry mcpToolRegistry, McpKeyService mcpKeyService) {
@@ -226,6 +245,16 @@ public class InfrastructureUnifiedSearchQueryService {
         if (pushdownTypes.isEmpty()) {
             return Collections.emptyList();
         }
+        ConfigSearchScope configScope = null;
+        if (pushdownTypes.contains("CONFIG") && hasConfigSnapshotData()) {
+            configScope = resolveConfigSearchScope(null, null);
+            if (configScope == null || configScope.namespaceIds().isEmpty()) {
+                pushdownTypes.remove("CONFIG");
+            }
+        }
+        if (pushdownTypes.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
                 docMapper,
                 normalized,
@@ -234,13 +263,19 @@ public class InfrastructureUnifiedSearchQueryService {
                 clamped,
                 authzSourceKeys,
                 null,
-                null);
+                configScope == null ? null : configScope.namespaceIds(),
+                configScope == null ? null : configScope.environments());
         List<InfrastructureUnifiedSearchVO> vos = toVos(docs);
-        if (pushdownTypes.contains("CONFIG")) {
+        if (pushdownTypes.contains("CONFIG") && !hasConfigSnapshotData()) {
             // 活桥结果并入后统一分组：GROUP_ORDER 里 CONFIG 紧跟 CONNECTION，
             // groupByObjectType 自会把它放进正确的桶。doc 侧与活桥侧各自持 limit 预算
             // （doc 侧是 SQL LIMIT 的全局预算，活桥侧独立），两组分开渲染，互不挤占。
-            vos.addAll(searchConfigObjects(normalized, permissions, clamped));
+            if (configScope == null) {
+                vos.addAll(searchConfigObjects(normalized, permissions, clamped));
+            } else {
+                vos.addAll(searchConfigObjects(normalized, permissions,
+                        configScope.environments(), configScope.namespaceIds(), clamped));
+            }
         }
         if (pushdownTypes.contains("SOURCE")) {
             vos.addAll(searchSourceObjects(normalized, authzSourceKeys, clamped));
@@ -249,6 +284,77 @@ public class InfrastructureUnifiedSearchQueryService {
             vos.addAll(searchMcpObjects(normalized, user, clamped));
         }
         return toGroups(InfrastructureUnifiedSearchService.groupByObjectType(vos));
+    }
+
+    /** True when CONFIG search can be served entirely by the masked PG projection. */
+    public boolean hasConfigSnapshotData() {
+        return configSnapshotStore != null && configSnapshotStore.hasAnySnapshot();
+    }
+
+    /**
+     * Intersects requested CONFIG scopes with the configuration center's current visible
+     * namespace registry. A missing or unavailable registry fails closed.
+     */
+    public ConfigSearchScope resolveConfigSearchScope(
+            List<String> requestedEnvironments, List<String> requestedNamespaces) {
+        if (configCenterService == null) {
+            return null;
+        }
+        List<InfrastructureConfigNamespaceVO> visible = visibleNamespaces();
+        if (visible == null) {
+            return null;
+        }
+        Set<String> environmentFilter = normalizedScope(requestedEnvironments);
+        Set<String> namespaceFilter = exactScope(requestedNamespaces);
+        List<String> namespaceIds = new ArrayList<String>();
+        Set<String> environments = new java.util.LinkedHashSet<String>();
+        for (InfrastructureConfigNamespaceVO namespace : visible) {
+            if (namespace == null || namespace.getNamespaceId() == null
+                    || namespace.getNamespaceId().trim().isEmpty()) {
+                continue;
+            }
+            String namespaceId = namespace.getNamespaceId().trim();
+            String environment = namespace.getEnvironment() == null
+                    ? null : namespace.getEnvironment().trim().toLowerCase(Locale.ROOT);
+            if (requestedNamespaces != null && !namespaceFilter.contains(namespaceId)) {
+                continue;
+            }
+            if (requestedEnvironments != null
+                    && (environment == null || !environmentFilter.contains(environment))) {
+                continue;
+            }
+            namespaceIds.add(namespaceId);
+            if (environment != null && !environment.isEmpty()) {
+                environments.add(environment);
+            }
+        }
+        List<String> effectiveEnvironments = requestedEnvironments == null
+                ? null : new ArrayList<String>(environments);
+        return new ConfigSearchScope(namespaceIds, effectiveEnvironments);
+    }
+
+    private static Set<String> normalizedScope(List<String> values) {
+        Set<String> normalized = new java.util.LinkedHashSet<String>();
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.trim().isEmpty()) {
+                    normalized.add(value.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return normalized;
+    }
+
+    private static Set<String> exactScope(List<String> values) {
+        Set<String> normalized = new java.util.LinkedHashSet<String>();
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.trim().isEmpty()) {
+                    normalized.add(value.trim());
+                }
+            }
+        }
+        return normalized;
     }
 
     /**
@@ -317,9 +423,16 @@ public class InfrastructureUnifiedSearchQueryService {
             return Collections.emptyList();
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
+        ConfigSearchScope configScope = resolveConfigSearchScope(environments, allowedNamespaces);
+        if (configScope == null || configScope.namespaceIds().isEmpty()
+                || (configScope.environments() != null
+                && configScope.environments().isEmpty())) {
+            return Collections.emptyList();
+        }
         if (configSnapshotStore != null && configSnapshotStore.hasAnySnapshot()) {
             List<io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore.SnapshotHit> hits =
-                    configSnapshotStore.searchConfigCoordinates(normalized, environments, allowedNamespaces, clamped);
+                    configSnapshotStore.searchConfigCoordinates(normalized,
+                            configScope.environments(), configScope.namespaceIds(), clamped);
             List<InfrastructureUnifiedSearchVO> pgHits = new ArrayList<InfrastructureUnifiedSearchVO>(hits.size());
             for (io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore.SnapshotHit hit : hits) {
                 InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
@@ -341,9 +454,11 @@ public class InfrastructureUnifiedSearchQueryService {
             return Collections.emptyList();
         }
         List<InfrastructureConfigNamespaceVO> valid = new ArrayList<InfrastructureConfigNamespaceVO>();
+        Set<String> allowedNamespaceIds = new java.util.HashSet<String>(configScope.namespaceIds());
         for (InfrastructureConfigNamespaceVO namespace : namespaces) {
             if (namespace != null && namespace.getNamespaceId() != null
-                    && !namespace.getNamespaceId().trim().isEmpty()) {
+                    && !namespace.getNamespaceId().trim().isEmpty()
+                    && allowedNamespaceIds.contains(namespace.getNamespaceId().trim())) {
                 valid.add(namespace);
             }
         }
@@ -463,7 +578,7 @@ public class InfrastructureUnifiedSearchQueryService {
      * **降级只影响 RESOURCE/SOURCE 两组**，doc 侧 CONNECTION/PLATFORM_LINK 照常
      * ——那是连接域的既有语义，不该被资源域判据链的故障连坐。</p>
      */
-    private List<String> resolveResourceAuthz(
+    public List<String> resolveResourceAuthz(
             Set<String> permissions, List<String> objectTypes) {
         if (!objectTypes.contains("RESOURCE") && !objectTypes.contains("SOURCE")) {
             return null;
@@ -486,8 +601,10 @@ public class InfrastructureUnifiedSearchQueryService {
                 return null;
             }
             InfrastructureCatalogOrigin origin = catalogRuntime.origin();
-            List<String> keys = catalogMapper.selectAuthorizedSourceKeys(origin, allowed);
-            if (keys == null || keys.isEmpty()) {
+            List<String> keys = resourceReadCache.authorizedSourceKeys(
+                    origin, allowed,
+                    () -> catalogMapper.selectAuthorizedSourceKeys(origin, allowed));
+            if (keys.isEmpty()) {
                 return null;
             }
             List<String> safe = new ArrayList<String>(keys.size());
@@ -538,8 +655,9 @@ public class InfrastructureUnifiedSearchQueryService {
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
         List<InfrastructureSourceRegistryRow> rows;
         try {
-            rows = catalogMapper.selectSourceRegistryRows(
-                    catalogRuntime.origin(), authzSourceKeys);
+            InfrastructureCatalogOrigin origin = catalogRuntime.origin();
+            rows = resourceReadCache.sourceRegistryRows(origin, authzSourceKeys,
+                    () -> catalogMapper.selectSourceRegistryRows(origin, authzSourceKeys));
         } catch (RuntimeException ex) {
             // 活桥是加分项：注册表读失败只让 SOURCE 组本次缺席，不炸 doc 侧其它分组
             log.warn("[UnifiedSearch] 来源活桥读注册表失败 ex={}: {}",

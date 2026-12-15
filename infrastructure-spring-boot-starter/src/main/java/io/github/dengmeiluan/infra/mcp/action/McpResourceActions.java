@@ -572,8 +572,11 @@ public final class McpResourceActions {
             if (allowed == null || allowed.isEmpty()) {
                 return null;
             }
-            List<String> keys = services.resourceCatalogMapper.selectAuthorizedSourceKeys(
-                    services.catalogRuntime.origin(), allowed);
+            io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin origin =
+                    services.catalogRuntime.origin();
+            List<String> keys = services.resourceReadCache.authorizedSourceKeys(
+                    origin, allowed,
+                    () -> services.resourceCatalogMapper.selectAuthorizedSourceKeys(origin, allowed));
             if (keys == null || keys.isEmpty()) {
                 return null;
             }

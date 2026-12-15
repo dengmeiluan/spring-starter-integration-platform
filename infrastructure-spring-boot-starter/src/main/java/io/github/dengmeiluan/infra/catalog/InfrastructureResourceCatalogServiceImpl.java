@@ -62,6 +62,8 @@ public class InfrastructureResourceCatalogServiceImpl
     /** 跨源收养（2026-09-23）：孤行表名形态判定的纯内存实例。 */
     private final LogicalTableNameClassifier tableClassifier =
             new LogicalTableNameClassifier();
+    private InfrastructureResourceReadCache resourceReadCache =
+            new InfrastructureResourceReadCache();
 
     /**
      * Spring wiring uses the existing application ObjectMapper and the closed validators/factory.
@@ -136,6 +138,13 @@ public class InfrastructureResourceCatalogServiceImpl
                 ? Math.max(0, properties.getResourceCatalog().getAdoptionMaxBatch()) : 5_000;
     }
 
+    @Autowired(required = false)
+    public void setResourceReadCache(InfrastructureResourceReadCache resourceReadCache) {
+        if (resourceReadCache != null) {
+            this.resourceReadCache = resourceReadCache;
+        }
+    }
+
     @Override
     // 2.0.0 修正：事务显式指定 infrastructureTransactionManager（历史注解静默落宿主
     // @Primary 的 MySQL 管理器，PG mapper 实际 autocommit，catalog/registry/逻辑组/
@@ -178,6 +187,7 @@ public class InfrastructureResourceCatalogServiceImpl
             // (source_key, resource_type) 去重：同一条 multi-row INSERT 的 ON CONFLICT
             // 不能二次命中同一行；脏行（key/type 缺失）跳过——超集语义允许漏写。
             catalogMapper.upsertSourceRegistry(distinctSourceRegistryRows(incoming));
+            invalidateResourceReadCacheAfterCommit();
         }
         if (batch.getStatus() == InfrastructureScanStatus.PARTIAL) {
             // V4 双写（PARTIAL）：只刷 incoming 涉及的 identity——不做 missing 标记，存量组不动
@@ -406,6 +416,21 @@ public class InfrastructureResourceCatalogServiceImpl
             distinct.putIfAbsent(row.getSourceKey() + '\n' + row.getResourceType().name(), row);
         }
         return new ArrayList<>(distinct.values());
+    }
+
+    private void invalidateResourceReadCacheAfterCommit() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            resourceReadCache.invalidateAll();
+                        }
+                    });
+        } else {
+            resourceReadCache.invalidateAll();
+        }
     }
 
     private List<InfrastructureResourceCatalog> toEntities(

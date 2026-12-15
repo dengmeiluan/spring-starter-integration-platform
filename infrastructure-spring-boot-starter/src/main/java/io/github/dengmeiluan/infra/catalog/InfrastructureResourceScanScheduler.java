@@ -69,6 +69,8 @@ public class InfrastructureResourceScanScheduler {
      * 未注入（单测只覆盖派发路径）时退役整体跳过，不影响扫描主链路。
      */
     private io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper;
+    private InfrastructureResourceReadCache resourceReadCache =
+            new InfrastructureResourceReadCache();
     private InfrastructureResourceLocatorServiceImpl locatorService;
     private InfrastructureStatusSseHub statusSseHub;
 
@@ -113,6 +115,13 @@ public class InfrastructureResourceScanScheduler {
     public void setCatalogMapper(
             io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper) {
         this.catalogMapper = catalogMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceReadCache(InfrastructureResourceReadCache resourceReadCache) {
+        if (resourceReadCache != null) {
+            this.resourceReadCache = resourceReadCache;
+        }
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -654,6 +663,9 @@ public class InfrastructureResourceScanScheduler {
             }
         }
         if (registryRows > 0 || stateRows > 0) {
+            if (registryRows > 0) {
+                resourceReadCache.invalidateAll();
+            }
             log.info("[REGISTRY-RETIRE] registryRows={} scanStates={} scopes={} staleBefore={}",
                     registryRows, stateRows, round.completeScopes.size(), staleBefore);
         }

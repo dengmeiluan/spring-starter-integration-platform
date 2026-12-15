@@ -17,12 +17,20 @@
         <result column="environment" property="environment"/>
         <result column="product_type" property="productType"/>
         <result column="health_state" property="healthState"/>
+        <result column="namespace_id" property="namespaceId"/>
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
     <sql id="BaseColumns">
         id, object_type, object_key, title, subtitle, search_text,
-        environment, product_type, health_state, update_time
+        environment, product_type, health_state, namespace_id, update_time
+    </sql>
+
+    <!-- Search rows deliberately omit search_text and source_keys. They can be large and
+         are only needed by the index predicate, never by REST/MCP response assembly. -->
+    <sql id="SearchResultColumns">
+        id, object_type, object_key, title, subtitle,
+        environment, product_type, health_state, namespace_id, update_time
     </sql>
 
     <!-- 整行重写 upsert。update_time 显式推进：V11 文件头写明 PG 无
@@ -35,12 +43,13 @@
     <insert id="upsertBatch">
         INSERT INTO infra_unified_search_doc
             (object_type, object_key, title, subtitle, search_text,
-             environment, product_type, health_state, source_keys, update_time)
+             environment, product_type, health_state, source_keys, namespace_id, update_time)
         VALUES
         <foreach collection="docs" item="d" separator=",">
             (#{d.objectType}, #{d.objectKey}, #{d.title}, #{d.subtitle}, #{d.searchText},
              #{d.environment}, #{d.productType}, #{d.healthState},
              #{d.sourceKeys, typeHandler=io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler},
+             #{d.namespaceId},
              CURRENT_TIMESTAMP)
         </foreach>
         ON CONFLICT (object_type, object_key) DO UPDATE SET
@@ -51,6 +60,7 @@
             product_type = EXCLUDED.product_type,
             health_state = EXCLUDED.health_state,
             source_keys = EXCLUDED.source_keys,
+            namespace_id = EXCLUDED.namespace_id,
             update_time = CURRENT_TIMESTAMP
     </insert>
 
@@ -126,6 +136,35 @@
     <select id="countByObjectType" resultType="long">
         select count(1) from infra_unified_search_doc where object_type = #{objectType}
     </select>
+
+    <!-- Startup repair for a missing CONFIG partition. The source table stores only masked
+         config content and credential-free host coordinates. ON CONFLICT makes concurrent
+         multi-instance warmup idempotent. -->
+    <insert id="rebuildConfigDocsFromSnapshots">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text, environment,
+             product_type, health_state, source_keys, namespace_id, update_time)
+        SELECT 'CONFIG',
+               namespace_id || '|' || group_name || '|' || data_id,
+               data_id,
+               namespace_id || ' / ' || group_name,
+               concat_ws(' ', data_id, group_name, namespace_id, environment,
+                         referenced_hosts, search_text),
+               environment,
+               NULL,
+               NULL,
+               NULL,
+               namespace_id,
+               CURRENT_TIMESTAMP
+        FROM infra_config_snapshot
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            namespace_id = EXCLUDED.namespace_id,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
 
     <!-- set-based 资源分区重算：从 V5 资源检索投影整表推导，83 万行不进 Java。
          environment 的取值是有意的降级而非截断：资源逻辑组的 environments 是
@@ -248,9 +287,19 @@
         </if>
     </sql>
 
+    <sql id="SearchConfigEnvironmentScope">
+        <if test="configEnvironments != null and configEnvironments.size() > 0">
+            and (object_type != 'CONFIG' or lower(environment) in
+            <foreach collection="configEnvironments" item="configEnvironment"
+                     open="(" separator="," close=")">
+                lower(#{configEnvironment})
+            </foreach>)
+        </if>
+    </sql>
+
     <!-- Exact tier uses the V31 lower(object_key/title) expression indexes. -->
     <select id="searchExact" resultMap="UnifiedSearchDocMap">
-        select <include refid="BaseColumns"/>
+        select <include refid="SearchResultColumns"/>
         from infra_unified_search_doc
         where object_type in
         <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
@@ -258,14 +307,16 @@
         </foreach>
         and (lower(object_key) = lower(#{keyword}) or lower(title) = lower(#{keyword}))
         <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
         <include refid="SearchAuthorizationFilter"/>
-        order by lower(title) asc, object_type asc, object_key asc
+        order by case when lower(object_key) = lower(#{keyword}) then 0 else 1 end asc,
+                 lower(title) asc, object_type asc, object_key asc
         limit #{limit}
     </select>
 
     <!-- Prefix tier binds a literal escaped prefix, so user '%' and '_' stay data. -->
     <select id="searchPrefix" resultMap="UnifiedSearchDocMap">
-        select <include refid="BaseColumns"/>
+        select <include refid="SearchResultColumns"/>
         from infra_unified_search_doc
         where object_type in
         <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
@@ -274,6 +325,7 @@
         and (lower(object_key) like #{keywordPrefix} escape '!'
              or lower(title) like #{keywordPrefix} escape '!')
         <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
         <include refid="SearchAuthorizationFilter"/>
         order by lower(title) asc, object_type asc, object_key asc
         limit #{limit}
@@ -281,7 +333,7 @@
 
     <!-- BM25 recall remains bounded and score-ordered as the third tier. -->
     <select id="search" resultMap="UnifiedSearchDocMap">
-        select <include refid="BaseColumns"/>
+        select <include refid="SearchResultColumns"/>
         from infra_unified_search_doc
         where object_type in
         <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
@@ -290,13 +342,14 @@
         <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
             search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
         </foreach>
+        <include refid="SearchConfigEnvironmentScope"/>
         <include refid="SearchAuthorizationFilter"/>
         order by pdb.score(id) desc, title asc, object_type asc, object_key asc
         limit #{limit}
     </select>
 
     <select id="searchScoped" resultMap="UnifiedSearchDocMap">
-        select <include refid="BaseColumns"/>
+        select <include refid="SearchResultColumns"/>
         from infra_unified_search_doc
         where object_type in
         <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
@@ -306,6 +359,7 @@
             search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
         </foreach>
         <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
         <include refid="SearchAuthorizationFilter"/>
         order by pdb.score(id) desc, title asc, object_type asc, object_key asc
         limit #{limit}

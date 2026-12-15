@@ -216,6 +216,14 @@ public class McpToolInvoker implements McpToolDispatcher {
     }
 
     @Autowired(required = false)
+    public void setResourceReadCache(
+            io.github.dengmeiluan.infra.catalog.InfrastructureResourceReadCache resourceReadCache) {
+        if (resourceReadCache != null) {
+            services.resourceReadCache = resourceReadCache;
+        }
+    }
+
+    @Autowired(required = false)
     public void setProductionExportGateway(ConnectionExportAuthorizationService exportAuthorizationService,
                                            ProductionExportProperties productionExportProperties) {
         services.exportAuthorizationService = exportAuthorizationService;

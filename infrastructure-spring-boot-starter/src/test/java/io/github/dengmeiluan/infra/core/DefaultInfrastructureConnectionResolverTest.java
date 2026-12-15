@@ -41,6 +41,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -81,6 +84,57 @@ class DefaultInfrastructureConnectionResolverTest {
         assertTrue(sources.stream().allMatch(source -> source.getConnectionSourceKey().matches("[0-9a-f]{64}")));
         assertTrue(sources.stream().allMatch(source -> source.getConnectionId().matches("infra-[0-9a-f]{64}")));
         assertFalse(sources.toString().contains("fake-secret"));
+    }
+
+    @Test
+    void discoversIndependentNamespacesConcurrentlyWithinTheConfiguredBound() {
+        InfrastructureModuleProperties properties = properties();
+        CountDownLatch allNamespacesStarted = new CountDownLatch(4);
+        AtomicInteger activeNamespaces = new AtomicInteger();
+        AtomicInteger maximumConcurrency = new AtomicInteger();
+        FakeGateway gateway = new FakeGateway() {
+            @Override
+            public List<MseNamespace> listNamespaces(
+                    AliyunCredentialDomain domain, String regionId, String instanceId) {
+                return Arrays.asList(
+                        new MseNamespace("ns-1", "uat"),
+                        new MseNamespace("ns-2", "uat"),
+                        new MseNamespace("ns-3", "uat"),
+                        new MseNamespace("ns-4", "uat"));
+            }
+
+            @Override
+            public List<NacosConfigMetadata> listConfigs(
+                    AliyunCredentialDomain domain, String regionId, String instanceId,
+                    String namespaceId, String group, int pageNum, int pageSize) {
+                if (pageNum != 1) {
+                    return Collections.emptyList();
+                }
+                int active = activeNamespaces.incrementAndGet();
+                maximumConcurrency.accumulateAndGet(active, Math::max);
+                allNamespacesStarted.countDown();
+                try {
+                    if (!allNamespacesStarted.await(2, TimeUnit.SECONDS)) {
+                        throw new AssertionError("namespace requests were not dispatched concurrently");
+                    }
+                    return Collections.singletonList(new NacosConfigMetadata(
+                            namespaceId + "_mysql_conn.properties", group, "properties"));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("namespace discovery was interrupted", interrupted);
+                } finally {
+                    activeNamespaces.decrementAndGet();
+                }
+            }
+        };
+
+        List<SourceLocator> sources = resolver(gateway, properties)
+                .discoverSources(new InfrastructureConnectionQuery());
+
+        assertEquals(4, sources.size());
+        assertEquals(4, maximumConcurrency.get());
+        assertEquals(Arrays.asList("ns-1", "ns-2", "ns-3", "ns-4"),
+                sources.stream().map(SourceLocator::getNamespaceId).collect(Collectors.toList()));
     }
 
     @Test

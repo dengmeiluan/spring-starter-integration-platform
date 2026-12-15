@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureRefreshPolicyView;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceReadCache;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
@@ -50,6 +51,8 @@ public final class McpActionServices {
     public InfrastructureResourcePolicy resourcePolicy;
     public InfrastructureResourceCatalogMapper resourceCatalogMapper;
     public InfrastructureCatalogRuntime catalogRuntime;
+    public InfrastructureResourceReadCache resourceReadCache =
+            new InfrastructureResourceReadCache();
     public ConnectionExportAuthorizationService exportAuthorizationService;
     public ProductionExportProperties productionExportProperties;
     public InfrastructureRefreshPolicyView refreshPolicyView;
