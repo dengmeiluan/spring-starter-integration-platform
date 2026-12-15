@@ -129,7 +129,7 @@
         <dependency>
             <groupId>com.aliyun</groupId>
             <artifactId>elasticsearch20170613</artifactId>
-            <version>3.0.3</version>
+            <version>5.4.3</version>
         </dependency>
         <dependency>
             <groupId>com.aliyun</groupId>
