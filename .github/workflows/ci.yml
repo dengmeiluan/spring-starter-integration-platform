@@ -175,7 +175,7 @@ jobs:
           cache: npm
           cache-dependency-path: infrastructure-spring-boot-starter/console/package-lock.json
       - name: Console assets from the console job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: console-dist
           path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
@@ -207,7 +207,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Console assets from the console job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: console-dist
           path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
@@ -278,7 +278,7 @@ jobs:
       # demo host 依赖 starter 的产物；starter 打包需要 console 静态资源，
       # 直接复用 console 作业的产物（省掉 npm ci + vite build ≈ 25s）。
       - name: Console assets from the console job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: console-dist
           path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
