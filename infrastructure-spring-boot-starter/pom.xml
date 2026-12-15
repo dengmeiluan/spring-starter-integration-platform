@@ -243,7 +243,7 @@
         <dependency>
             <groupId>com.aliyun</groupId>
             <artifactId>ons20190214</artifactId>
-            <version>2.0.2</version>
+            <version>3.0.1</version>
         </dependency>
         <dependency>
             <groupId>com.aliyun</groupId>
