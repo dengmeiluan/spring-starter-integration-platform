@@ -318,8 +318,8 @@ class McpProtocolSurfaceTest {
         assertEquals(3, ((List<?>) card.get("resources")).size());
         // 刀2（2026-11-19）：配置原文模板入模板面后 2 → 3
         assertEquals(3, ((List<?>) card.get("resourceTemplates")).size());
-        // v2：10 条提示词（置顶新增 infra_app_dependencies）
-        assertEquals(10, ((List<?>) card.get("prompts")).size());
+        // v3.5：10 条既有提示词 + 4 个生产级 SRE 模板
+        assertEquals(14, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
     }
 
@@ -778,8 +778,8 @@ class McpProtocolSurfaceTest {
                 "Bearer " + TOKEN);
         Map<String, Object> result = (Map<String, Object>) rawPrompts.get("result");
         List<?> prompts = (List<?>) result.get("prompts");
-        // v2：10 条提示词（置顶新增 infra_app_dependencies 一跳应用全栈依赖）
-        assertEquals(10, prompts.size());
+        // v3.5：新增四个生产级 SRE 模板
+        assertEquals(14, prompts.size());
         for (Object prompt : prompts) {
             assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
                     "提示词必须参数化，否则它只是一个固定文案");

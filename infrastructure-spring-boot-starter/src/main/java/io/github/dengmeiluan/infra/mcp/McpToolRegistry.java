@@ -68,7 +68,7 @@ public class McpToolRegistry {
         Map<String, Object> diagnoseProperties = diagnoseInputProperties();
         registerReadOnlyWithSchema(TOOL_DIAGNOSE,
                 "One-call, permission-filtered, read-only diagnosis for a service, logical resource, or connection.",
-                Arrays.asList("service", "resource", "connection"),
+                Arrays.asList("service", "resource", "connection", "triage", "env-diff", "blast-radius"),
                 diagnoseProperties,
                 McpSchemaContracts.diagnoseOutputSchema(McpDiagnoseResponse.Data.class));
 
@@ -303,23 +303,35 @@ public class McpToolRegistry {
         Map<String, Object> generated = McpSchemaContracts.diagnoseInputSchema(McpDiagnoseRequest.class);
         @SuppressWarnings("unchecked")
         Map<String, Object> properties = (Map<String, Object>) generated.get("properties");
-        properties.put("action", enumProp("Diagnosis target", Arrays.asList("service", "resource", "connection")));
+        properties.put("action", enumProp("Diagnosis target", Arrays.asList(
+                "service", "resource", "connection", "triage", "env-diff", "blast-radius")));
         generated.put("required", Collections.singletonList("action"));
         List<Map<String, Object>> requirements = new ArrayList<Map<String, Object>>();
-        requirements.add(actionRequirement("service", "serviceId"));
-        requirements.add(actionRequirement("resource", "resourceKey"));
-        requirements.add(actionRequirement("connection", "connectionId"));
+        requirements.add(actionRequirementAnyOf("service", "serviceId", "target", "name"));
+        requirements.add(actionRequirementAnyOf("resource", "resourceKey", "target", "name"));
+        requirements.add(actionRequirementAnyOf("connection", "connectionId", "target", "host"));
+        requirements.add(actionRequirementAnyOf("triage", "query", "clue", "target"));
+        requirements.add(actionRequirementAnyOf("env-diff", "target", "serviceId", "resourceKey", "connectionId"));
+        requirements.add(actionRequirementAnyOf("blast-radius", "target", "connectionId", "resourceKey", "serviceId"));
         generated.put("allOf", requirements);
         return generated;
     }
 
-    private static Map<String, Object> actionRequirement(String action, String argument) {
+    private static Map<String, Object> actionRequirementAnyOf(String action, String... arguments) {
         Map<String, Object> condition = new LinkedHashMap<String, Object>();
         condition.put("properties", Collections.<String, Object>singletonMap(
                 "action", Collections.<String, Object>singletonMap("const", action)));
         condition.put("required", Collections.singletonList("action"));
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("required", Collections.singletonList(argument));
+        if (arguments.length == 1) {
+            result.put("required", Collections.singletonList(arguments[0]));
+        } else {
+            List<Map<String, Object>> anyOf = new ArrayList<Map<String, Object>>(arguments.length);
+            for (String argument : arguments) {
+                anyOf.add(Collections.<String, Object>singletonMap("required", Collections.singletonList(argument)));
+            }
+            result.put("anyOf", anyOf);
+        }
         Map<String, Object> branch = new LinkedHashMap<String, Object>();
         branch.put("if", condition);
         branch.put("then", result);
@@ -365,7 +377,7 @@ public class McpToolRegistry {
         p.put("categories", enumArrayProp("Categories", CATEGORIES));
         p.put("healthStates", enumArrayProp("Health", HEALTH_STATES));
         p.put("healthState", typeOnly("string"));
-        p.put("compact", boolProp("Compact projection (def true)"));
+        p.put("compact", boolProp("Compact projection (def false; set true to keep key troubleshooting fields)"));
         p.put("fields", strArrayProp("Field projection whitelist"));
         p.put("cursor", typeOnly("string"));
         p.put("sortBy", typeOnly("string"));
@@ -374,7 +386,9 @@ public class McpToolRegistry {
         p.put("pageSize", typeOnly("integer"));
         p.put("limit", typeOnly("integer"));
         p.put("offset", typeOnly("integer"));
-        p.put("maxConnections", intProp("Census max (def 500)"));
+        p.put("maxConnections", intProp("Full census max (def 500)"));
+        p.put("detail", enumProp("Census detail", Arrays.asList("summary", "full")));
+        p.put("onlyStale", typeOnly("boolean"));
         p.put("freshnessWindowSeconds", typeOnly("integer"));
         p.put("key", strProp("Redis key"));
         p.put("db", typeOnly("integer"));
@@ -435,7 +449,8 @@ public class McpToolRegistry {
         p.put("product", strProp("Cloud product (AMQP/TRABBIT/KAFKA/ROCKETMQ)"));
         p.put("includeDdl", boolProp("Include DDL (def false)"));
         p.put("includeClients", boolProp("Include client IPs (def true)"));
-        p.put("compact", boolProp("Compact (def true)"));
+        p.put("compact", boolProp("Compact projection (def false; set true to keep key troubleshooting fields)"));
+        p.put("fields", strArrayProp("Field projection whitelist"));
         p.put("refresh", typeOnly("boolean"));
         p.put("cursor", typeOnly("string"));
         p.put("sortBy", typeOnly("string"));

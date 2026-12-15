@@ -1,7 +1,12 @@
 package io.github.dengmeiluan.infra.mcp.action;
 
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigSnapshotStore;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService;
 import io.github.dengmeiluan.infra.core.InfrastructureTopologyQueryService;
+import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.mcp.McpArgumentValidator;
 import io.github.dengmeiluan.infra.mcp.McpException;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
@@ -10,6 +15,7 @@ import io.github.dengmeiluan.infra.mcp.McpScopeEnforcer;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
@@ -42,7 +48,8 @@ public final class McpDiagnoseActions {
 
     private static final Set<String> ALLOWED_ARGS = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Arrays.asList(
-                    "action", "serviceId", "resourceKey", "connectionId", "environment", "depth")));
+                    "action", "serviceId", "resourceKey", "connectionId", "target", "name", "host",
+                    "query", "clue", "leftEnvironment", "rightEnvironment", "environment", "depth")));
     private static final Set<String> ALLOWED_DEPTHS = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Arrays.asList("summary", "standard", "deep")));
     private static final long STALE_VERIFY_SECONDS = 24L * 3600L;
@@ -74,25 +81,63 @@ public final class McpDiagnoseActions {
         }
 
         if ("service".equals(action)) {
-            String serviceId = McpArgumentValidator.string(args, "serviceId");
+            String serviceId = first(args, "serviceId", "target", "name");
             if (serviceId == null) {
                 throw McpException.invalidParams("action=service 时参数 serviceId 必填");
             }
             return diagnoseService(principal, serviceId, environment, effectiveDepth);
         }
         if ("resource".equals(action)) {
-            String resourceKey = McpArgumentValidator.string(args, "resourceKey");
+            if (!principal.hasPermission(RESOURCE_VIEW)) {
+                throw McpException.forbidden("infra_diagnose.resource 需要 infra:resource-locator:view 权限");
+            }
+            String resourceKey = first(args, "resourceKey", "target", "name");
             if (resourceKey == null) {
                 throw McpException.invalidParams("action=resource 时参数 resourceKey 必填");
             }
-            return diagnoseResource(principal, resourceKey, environment, effectiveDepth);
+            Resolution resolution = resolveResource(principal, resourceKey, environment);
+            if (resolution.ambiguous) {
+                return resolutionData("resource", resourceKey, environment, resolution.candidates,
+                        "AMBIGUOUS", "resourceKey 有多个授权候选，请选择一个 resourceKey");
+            }
+            if (resolution.target == null) {
+                return resolutionData("resource", resourceKey, environment, resolution.candidates,
+                        "NOT_FOUND", "未找到授权资源，请放宽 environment 或调用 infra_search");
+            }
+            return withResolution(diagnoseResource(principal, resolution.target, environment, effectiveDepth),
+                    resourceKey, resolution.target);
         }
         if ("connection".equals(action)) {
-            String connectionId = McpArgumentValidator.string(args, "connectionId");
+            if (!principal.hasPermission(CONNECTION_VIEW)) {
+                throw McpException.forbidden("infra_diagnose.connection 需要 infra:connection:view 权限");
+            }
+            String connectionId = first(args, "connectionId", "target", "host");
             if (connectionId == null) {
                 throw McpException.invalidParams("action=connection 时参数 connectionId 必填");
             }
-            return diagnoseConnection(principal, connectionId, environment, effectiveDepth);
+            Resolution resolution = resolveConnection(principal, connectionId, environment);
+            if (resolution.ambiguous) {
+                return resolutionData("connection", connectionId, environment, resolution.candidates,
+                        "AMBIGUOUS", "connectionId 有多个授权候选，请选择一个 connectionId");
+            }
+            if (resolution.target == null) {
+                return resolutionData("connection", connectionId, environment, resolution.candidates,
+                        "NOT_FOUND", "未找到授权连接，请放宽 environment 或调用 infra_search");
+            }
+            return withResolution(diagnoseConnection(principal, resolution.target, environment, effectiveDepth),
+                    connectionId, resolution.target);
+        }
+        if ("triage".equals(action)) {
+            return triage(principal, first(args, "query", "clue", "target"), environment, effectiveDepth);
+        }
+        if ("env-diff".equals(action)) {
+            return envDiff(principal, first(args, "target", "serviceId", "resourceKey", "connectionId"),
+                    McpArgumentValidator.string(args, "leftEnvironment"),
+                    McpArgumentValidator.string(args, "rightEnvironment"), effectiveDepth);
+        }
+        if ("blast-radius".equals(action)) {
+            return blastRadius(principal, first(args, "target", "connectionId", "resourceKey", "serviceId"),
+                    environment, effectiveDepth);
         }
         throw McpException.actionUnsupported(McpToolRegistry.TOOL_DIAGNOSE, action);
     }
@@ -100,10 +145,1039 @@ public final class McpDiagnoseActions {
     private static void validateArguments(String action, Map<String, Object> args) {
         for (String key : args.keySet()) {
             if (!ALLOWED_ARGS.contains(key)) {
+                String suggestion = McpActionArguments.didYouMean(key, ALLOWED_ARGS);
                 throw McpException.invalidParams(
-                        "infra_diagnose." + action + " 不支持参数 \"" + key + "\"");
+                        "infra_diagnose." + action + " 不支持参数 \"" + key + "\""
+                                + (suggestion == null ? "" : "；didYouMean=" + suggestion));
             }
         }
+    }
+
+    private static String first(Map<String, Object> args, String... keys) {
+        for (String key : keys) {
+            String value = McpArgumentValidator.string(args, key);
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private static boolean isEnvironmentWithinScope(McpPrincipal principal, String env) {
+        if (env == null || env.trim().isEmpty()) {
+            return true;
+        }
+        List<String> allowed = McpScopeEnforcer.intersectEnvironments(principal, null);
+        if (allowed == null) {
+            return true;
+        }
+        for (String item : allowed) {
+            if (item != null && item.equalsIgnoreCase(env.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Resolution resolveResource(McpPrincipal principal, String value, String environment) {
+        if (!principal.hasPermission(RESOURCE_VIEW)) {
+            return Resolution.none();
+        }
+        try {
+            InfrastructureResourceDetailVO detail = resourceActions.resourceDetail(principal, value, environment);
+            if (detail != null && detail.getResource() != null) {
+                return Resolution.one(value);
+            }
+        } catch (RuntimeException ignored) {
+            // Natural names fall through to the bounded catalog search below.
+        }
+        if (services.resourceLocatorService == null) {
+            return Resolution.none();
+        }
+        List<String> effectiveEnvs = McpScopeEnforcer.intersectEnvironments(
+                principal, environment == null ? null : Collections.singletonList(environment));
+        if (effectiveEnvs != null && effectiveEnvs.isEmpty()) {
+            return Resolution.none();
+        }
+        InfrastructureResourceQuery query = new InfrastructureResourceQuery();
+        query.setKeyword(value);
+        query.setPageNum(1);
+        query.setPageSize(10);
+        if (effectiveEnvs != null) {
+            query.setEnvironments(effectiveEnvs);
+        }
+        PageResult<InfrastructureResourceGroupVO> page = services.resourceLocatorService.search(
+                query, resourceActions.resourceScope(principal));
+        List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
+        if (page != null && page.getRecords() != null) {
+            for (InfrastructureResourceGroupVO row : page.getRecords()) {
+                if (row == null || row.getResourceKey() == null) {
+                    continue;
+                }
+                List<String> filteredEnvs = new ArrayList<String>();
+                if (row.getEnvironments() != null) {
+                    for (String env : row.getEnvironments()) {
+                        if (isEnvironmentWithinScope(principal, env)
+                                && (environment == null || environment.equalsIgnoreCase(env))) {
+                            filteredEnvs.add(env);
+                        }
+                    }
+                }
+                if (effectiveEnvs != null && filteredEnvs.isEmpty()) {
+                    continue;
+                }
+                String display = row.getLogicalResourceName() == null
+                        ? row.getResourceName() : row.getLogicalResourceName();
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("resourceKey", row.getResourceKey());
+                item.put("displayName", display == null ? row.getResourceKey() : display);
+                item.put("productType", row.getProductType() == null ? "UNKNOWN" : row.getProductType().name());
+                item.put("resourceType", row.getResourceType() == null ? "UNKNOWN" : row.getResourceType().name());
+                item.put("environments", filteredEnvs.isEmpty() && row.getEnvironments() != null
+                        ? row.getEnvironments() : filteredEnvs);
+                Map<String, Object> nextArgs = new LinkedHashMap<String, Object>();
+                nextArgs.put("action", "resource");
+                nextArgs.put("resourceKey", row.getResourceKey());
+                if (environment != null) {
+                    nextArgs.put("environment", environment);
+                }
+                item.put("nextCall", nextCall(McpToolRegistry.TOOL_DIAGNOSE, nextArgs, "精确诊断候选资源"));
+                candidates.add(item);
+            }
+        }
+        if (candidates.size() == 1) {
+            return Resolution.one(String.valueOf(candidates.get(0).get("resourceKey")));
+        }
+        return candidates.isEmpty() ? Resolution.none() : Resolution.many(candidates);
+    }
+
+    private Resolution resolveConnection(McpPrincipal principal, String value, String environment) {
+        if (!principal.hasPermission(CONNECTION_VIEW) || services.connectionService == null) {
+            return Resolution.none();
+        }
+        McpCredentialPolicy policy = McpScopeEnforcer.policyOf(principal);
+        InfrastructureConnectionVO exact = services.connectionService.findById(value);
+        if (exact != null
+                && policy.connectionVisible(exact)
+                && isEnvironmentWithinScope(principal, exact.getEnvironment())
+                && (environment == null || environment.equalsIgnoreCase(exact.getEnvironment()))) {
+            return Resolution.one(exact.getConnectionId());
+        }
+        List<String> effectiveEnvs = McpScopeEnforcer.intersectEnvironments(
+                principal, environment == null ? null : Collections.singletonList(environment));
+        if (effectiveEnvs != null && effectiveEnvs.isEmpty()) {
+            return Resolution.none();
+        }
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        query.setKeyword(value);
+        query.setPageNum(1);
+        query.setPageSize(10);
+        if (effectiveEnvs != null) {
+            query.setEnvironments(effectiveEnvs);
+        }
+        InfrastructureConnectionListVO page = services.connectionService.list(query);
+        List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
+        if (page != null && page.getRecords() != null) {
+            for (InfrastructureConnectionVO row : page.getRecords()) {
+                if (row == null || row.getConnectionId() == null
+                        || !policy.connectionVisible(row)
+                        || !isEnvironmentWithinScope(principal, row.getEnvironment())) {
+                    continue;
+                }
+                InfrastructureConnectionVO redacted = policy.applyTo(
+                        row, McpToolRegistry.TOOL_DIAGNOSE, "connection");
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("connectionId", redacted.getConnectionId());
+                item.put("displayName", redacted.getDisplayName() == null
+                        ? redacted.getConnectionId() : redacted.getDisplayName());
+                if (redacted.getProductType() != null) {
+                    item.put("productType", redacted.getProductType());
+                }
+                if (redacted.getEnvironment() != null) {
+                    item.put("environment", redacted.getEnvironment());
+                }
+                if (redacted.getHealthState() != null) {
+                    item.put("healthState", redacted.getHealthState());
+                }
+                if (redacted.getEndpointSummary() != null) {
+                    item.put("endpointSummary", redacted.getEndpointSummary());
+                }
+                Map<String, Object> nextArgs = new LinkedHashMap<String, Object>();
+                nextArgs.put("action", "connection");
+                nextArgs.put("connectionId", redacted.getConnectionId());
+                if (environment != null) {
+                    nextArgs.put("environment", environment);
+                }
+                item.put("nextCall", nextCall(McpToolRegistry.TOOL_DIAGNOSE, nextArgs, "精确诊断候选连接"));
+                candidates.add(item);
+            }
+        }
+        if (candidates.size() == 1) {
+            return Resolution.one(String.valueOf(candidates.get(0).get("connectionId")));
+        }
+        return candidates.isEmpty() ? Resolution.none() : Resolution.many(candidates);
+    }
+
+    private McpDiagnoseResponse.Data triage(McpPrincipal principal, String query, String environment, String depth) {
+        requireAnyView(principal, "infra_diagnose.triage");
+        if (query == null) {
+            throw McpException.invalidParams("action=triage 时参数 query/clue/target 必填");
+        }
+        boolean canViewConn = principal.hasPermission(CONNECTION_VIEW);
+        boolean canViewRes = principal.hasPermission(RESOURCE_VIEW);
+        boolean canViewCfg = principal.hasPermission(CONFIG_CENTER_VIEW);
+        int limit = "summary".equals(depth) ? 8 : ("deep".equals(depth) ? 30 : 15);
+        List<String> envs = McpScopeEnforcer.intersectEnvironments(
+                principal, environment == null ? null : Collections.singletonList(environment));
+        List<String> namespaces = McpScopeEnforcer.intersectNamespaces(principal, null);
+
+        Resolution connRes = canViewConn ? resolveConnection(principal, query, environment) : Resolution.none();
+        Resolution resRes = canViewRes ? resolveResource(principal, query, environment) : Resolution.none();
+
+        List<McpDiagnoseResponse.Finding> findings = new ArrayList<McpDiagnoseResponse.Finding>();
+        List<McpDiagnoseResponse.Configuration> configs = new ArrayList<McpDiagnoseResponse.Configuration>();
+        List<McpDiagnoseResponse.Connection> connections = new ArrayList<McpDiagnoseResponse.Connection>();
+        List<McpDiagnoseResponse.Resource> resources = new ArrayList<McpDiagnoseResponse.Resource>();
+        List<String> impactedServices = new ArrayList<String>();
+        List<McpDiagnoseResponse.ScanState> scans = new ArrayList<McpDiagnoseResponse.ScanState>();
+        List<String> recommendations = new ArrayList<String>();
+        List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> hypotheses = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> nextCalls = new ArrayList<Map<String, Object>>();
+
+        candidates.addAll(connRes.candidates);
+        candidates.addAll(resRes.candidates);
+
+        String resolvedType = "MIXED";
+        String resolvedTarget = null;
+        boolean hydratedPrimary = false;
+        if (connRes.target != null && resRes.target == null) {
+            try {
+                McpDiagnoseResponse.Data d = diagnoseConnection(principal, connRes.target, environment, depth);
+                findings.addAll(d.findings());
+                configs.addAll(d.dependencies().configurations());
+                connections.addAll(d.dependencies().connections());
+                resources.addAll(d.dependencies().resources());
+                impactedServices.addAll(d.dependencies().services());
+                scans.addAll(d.dependencies().scans());
+                recommendations.addAll(d.recommendations());
+                resolvedType = "CONNECTION";
+                resolvedTarget = connRes.target;
+                hydratedPrimary = true;
+                if (d.nextCall() != null) {
+                    nextCalls.add(nextCall(d.nextCall().tool(), d.nextCall().arguments(), d.nextCall().reason()));
+                }
+            } catch (RuntimeException ignored) {
+                // Best-effort primary hydration in triage
+            }
+        } else if (resRes.target != null && connRes.target == null) {
+            try {
+                McpDiagnoseResponse.Data d = diagnoseResource(principal, resRes.target, environment, depth);
+                findings.addAll(d.findings());
+                configs.addAll(d.dependencies().configurations());
+                connections.addAll(d.dependencies().connections());
+                resources.addAll(d.dependencies().resources());
+                impactedServices.addAll(d.dependencies().services());
+                scans.addAll(d.dependencies().scans());
+                recommendations.addAll(d.recommendations());
+                resolvedType = "RESOURCE";
+                resolvedTarget = resRes.target;
+                hydratedPrimary = true;
+                if (d.nextCall() != null) {
+                    nextCalls.add(nextCall(d.nextCall().tool(), d.nextCall().arguments(), d.nextCall().reason()));
+                }
+            } catch (RuntimeException ignored) {
+                // Best-effort primary hydration in triage
+            }
+        } else if (connRes.target != null && resRes.target != null) {
+            try {
+                McpDiagnoseResponse.Data cd = diagnoseConnection(principal, connRes.target, environment, "summary");
+                findings.addAll(cd.findings());
+                connections.addAll(cd.dependencies().connections());
+                configs.addAll(cd.dependencies().configurations());
+                impactedServices.addAll(cd.dependencies().services());
+                scans.addAll(cd.dependencies().scans());
+                resolvedType = "CONNECTION";
+                resolvedTarget = connRes.target;
+                hydratedPrimary = true;
+            } catch (RuntimeException ignored) {
+                // Best-effort connection hydration
+            }
+            try {
+                McpDiagnoseResponse.Data rd = diagnoseResource(principal, resRes.target, environment, "summary");
+                findings.addAll(rd.findings());
+                resources.addAll(rd.dependencies().resources());
+                scans.addAll(rd.dependencies().scans());
+                resolvedType = hydratedPrimary ? "CONNECTION_AND_RESOURCE" : "RESOURCE";
+                if (resolvedTarget == null) {
+                    resolvedTarget = resRes.target;
+                }
+                hydratedPrimary = true;
+            } catch (RuntimeException ignored) {
+                // Best-effort resource hydration
+            }
+        }
+
+        // Hydrate matching masked config snapshots (zero plaintext secrets)
+        if (canViewCfg && services.configSnapshotStore != null && configs.size() < limit) {
+            List<McpDiagnoseResponse.Configuration> cfgHits = findConfigSnapshots(query, envs, namespaces, limit - configs.size());
+            addUniqueConfigs(configs, cfgHits, limit);
+            if (!cfgHits.isEmpty() && !hydratedPrimary) {
+                resolvedType = "CONFIG";
+                resolvedTarget = cfgHits.get(0).dataId();
+            }
+        }
+
+        // Hydrate service dependency topology when clue matches an application name
+        if (services.topologyQueryService != null && (canViewConn || canViewCfg) && !hydratedPrimary) {
+            try {
+                Map<String, Object> appTopo = services.topologyQueryService.appDependencies(query, envs, namespaces);
+                if (appTopo != null) {
+                    int before = configs.size() + connections.size();
+                    if (canViewCfg) {
+                        addConfigsFromImpact(appTopo.get("configs"), configs, limit);
+                    }
+                    if (canViewConn && appTopo.get("connections") instanceof List) {
+                        for (Object item : (List<?>) appTopo.get("connections")) {
+                            if (connections.size() >= limit) {
+                                break;
+                            }
+                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item);
+                            if (c != null) {
+                                connections.add(c);
+                            }
+                        }
+                    }
+                    if (configs.size() + connections.size() > before) {
+                        resolvedType = "SERVICE";
+                        resolvedTarget = query;
+                        impactedServices.add(query);
+                        Map<String, Object> svcArgs = new LinkedHashMap<String, Object>();
+                        svcArgs.put("action", "service");
+                        svcArgs.put("serviceId", query);
+                        if (environment != null) {
+                            svcArgs.put("environment", environment);
+                        }
+                        nextCalls.add(nextCall(McpToolRegistry.TOOL_DIAGNOSE, svcArgs, "深入检查服务全栈依赖与健康态"));
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Best-effort service match in triage
+            }
+        }
+
+        String state = evaluateConnectionsAndFindings(connections, findings, recommendations);
+        // Build ranked diagnostic hypotheses with explicit evidence
+        for (McpDiagnoseResponse.Finding f : findings) {
+            if ("CRITICAL".equals(f.severity()) || "WARNING".equals(f.severity())) {
+                Map<String, Object> h = new LinkedHashMap<String, Object>();
+                h.put("type", f.code());
+                h.put("confidence", "CRITICAL".equals(f.severity()) ? 0.92 : 0.72);
+                h.put("evidence", f.summary());
+                hypotheses.add(h);
+                if (hypotheses.size() >= 5) {
+                    break;
+                }
+            }
+        }
+        if (hypotheses.isEmpty()) {
+            Map<String, Object> h = new LinkedHashMap<String, Object>();
+            h.put("type", resolvedType);
+            h.put("confidence", hydratedPrimary || !configs.isEmpty() ? 0.85 : (!candidates.isEmpty() ? 0.65 : 0.30));
+            h.put("evidence", "clue=" + query + ", matchedConnections=" + connections.size()
+                    + ", matchedResources=" + resources.size() + ", matchedConfigs=" + configs.size()
+                    + ", candidates=" + candidates.size());
+            hypotheses.add(h);
+        }
+
+        if (findings.isEmpty()) {
+            findings.add(new McpDiagnoseResponse.Finding(
+                    hydratedPrimary || !configs.isEmpty() || !candidates.isEmpty() ? "TRIAGE_MATCHED" : "TRIAGE_NO_MATCH",
+                    "INFO",
+                    "线索 \"" + query + "\" 归类为 " + resolvedType
+                            + "（连接=" + connections.size() + "，资源=" + resources.size()
+                            + "，配置=" + configs.size() + "，候选=" + candidates.size() + "）"));
+        }
+        if (!configs.isEmpty() && canViewCfg) {
+            McpDiagnoseResponse.Configuration firstCfg = configs.get(0);
+            Map<String, Object> cfgArgs = new LinkedHashMap<String, Object>();
+            cfgArgs.put("action", "get-config");
+            cfgArgs.put("namespaceId", firstCfg.namespaceId());
+            cfgArgs.put("group", firstCfg.group());
+            cfgArgs.put("dataId", firstCfg.dataId());
+            nextCalls.add(nextCall(McpToolRegistry.TOOL_CONFIGS, cfgArgs, "查看命中的脱敏配置详情"));
+        }
+        if (!candidates.isEmpty()) {
+            recommendations.add("命中多个候选对象，请从 candidates 中挑选精确目标执行单实体诊断");
+        }
+        Map<String, Object> searchArgs = new LinkedHashMap<String, Object>();
+        searchArgs.put("action", "search");
+        searchArgs.put("keyword", query);
+        if (environment != null) {
+            searchArgs.put("environments", Collections.singletonList(environment));
+        }
+        nextCalls.add(nextCall(McpToolRegistry.TOOL_SEARCH, searchArgs, "扩大授权范围内的跨对象统一检索"));
+
+        McpDiagnoseResponse.NextCall primaryNext = null;
+        if (!nextCalls.isEmpty()) {
+            Map<String, Object> firstNext = nextCalls.get(0);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> firstArgs = (Map<String, Object>) firstNext.get("arguments");
+            primaryNext = new McpDiagnoseResponse.NextCall(
+                    String.valueOf(firstNext.get("tool")), firstArgs, String.valueOf(firstNext.get("reason")));
+        }
+
+        McpDiagnoseResponse.Health health = new McpDiagnoseResponse.Health(
+                state, true, false, depth,
+                configs.size(), connections.size(),
+                canViewRes ? Integer.valueOf(resources.size()) : null);
+        McpDiagnoseResponse.Dependencies deps = new McpDiagnoseResponse.Dependencies(
+                configs, connections, resources, new ArrayList<String>(new LinkedHashSet<String>(impactedServices)), scans);
+        String status = hydratedPrimary ? "RESOLVED" : (!candidates.isEmpty() ? "AMBIGUOUS" : (!configs.isEmpty() ? "RESOLVED" : "NOT_FOUND"));
+        String summary = "type=" + resolvedType + ", state=" + state
+                + ", connections=" + connections.size() + ", resources=" + resources.size()
+                + ", configs=" + configs.size() + ", candidates=" + candidates.size();
+        return new McpDiagnoseResponse.Data(
+                new McpDiagnoseResponse.Subject("triage", query, environment),
+                health, findings, deps, recommendations, primaryNext,
+                status, query, resolvedTarget, candidates, hypotheses, nextCalls, null, summary);
+    }
+
+    private McpDiagnoseResponse.Data envDiff(McpPrincipal principal, String target,
+                                              String left, String right, String depth) {
+        requireAnyView(principal, "infra_diagnose.env-diff");
+        if (target == null) {
+            throw McpException.invalidParams("action=env-diff 时参数 target 必填");
+        }
+        List<String> allowed = McpScopeEnforcer.intersectEnvironments(principal, null);
+        String l = left;
+        String r = right;
+        if (l == null || r == null) {
+            if (allowed != null && allowed.size() >= 2) {
+                if (l == null) {
+                    l = allowed.get(0);
+                }
+                if (r == null) {
+                    r = l.equalsIgnoreCase(allowed.get(0)) ? allowed.get(1) : allowed.get(0);
+                }
+            } else if (allowed == null) {
+                if (l == null) {
+                    l = "qa";
+                }
+                if (r == null) {
+                    r = "qa".equalsIgnoreCase(l) ? "uat" : "qa";
+                }
+            }
+        }
+        if (l == null || r == null) {
+            throw McpException.invalidParams("env-diff 需要两个可用的授权环境（leftEnvironment / rightEnvironment）");
+        }
+        McpScopeEnforcer.requireEnvironmentAllowed(principal, l);
+        McpScopeEnforcer.requireEnvironmentAllowed(principal, r);
+        if (l.equalsIgnoreCase(r)) {
+            throw McpException.invalidParams("leftEnvironment 与 rightEnvironment 不能相同");
+        }
+
+        boolean canViewConn = principal.hasPermission(CONNECTION_VIEW);
+        boolean canViewRes = principal.hasPermission(RESOURCE_VIEW);
+        boolean canViewCfg = principal.hasPermission(CONFIG_CENTER_VIEW);
+        int limit = "summary".equals(depth) ? 10 : ("deep".equals(depth) ? 40 : 20);
+        List<String> namespaces = McpScopeEnforcer.intersectNamespaces(principal, null);
+
+        List<McpDiagnoseResponse.Finding> findings = new ArrayList<McpDiagnoseResponse.Finding>();
+        List<McpDiagnoseResponse.Configuration> configs = new ArrayList<McpDiagnoseResponse.Configuration>();
+        List<McpDiagnoseResponse.Connection> connections = new ArrayList<McpDiagnoseResponse.Connection>();
+        List<McpDiagnoseResponse.Resource> resources = new ArrayList<McpDiagnoseResponse.Resource>();
+        List<String> recommendations = new ArrayList<String>();
+        List<Map<String, Object>> nextCalls = new ArrayList<Map<String, Object>>();
+        int driftCount = 0;
+
+        // 1. Cross-environment Connection drift
+        if (canViewConn && services.connectionService != null) {
+            Map<String, InfrastructureConnectionVO> leftConns = listVisibleConnectionsByKey(principal, target, l, limit);
+            Map<String, InfrastructureConnectionVO> rightConns = listVisibleConnectionsByKey(principal, target, r, limit);
+            for (InfrastructureConnectionVO vo : leftConns.values()) {
+                connections.add(toConnection(vo));
+            }
+            for (InfrastructureConnectionVO vo : rightConns.values()) {
+                connections.add(toConnection(vo));
+            }
+            Set<String> allConnKeys = new LinkedHashSet<String>();
+            allConnKeys.addAll(leftConns.keySet());
+            allConnKeys.addAll(rightConns.keySet());
+            for (String key : allConnKeys) {
+                InfrastructureConnectionVO lc = leftConns.get(key);
+                InfrastructureConnectionVO rc = rightConns.get(key);
+                if (lc != null && rc == null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("CONNECTION_ONLY_IN_LEFT", "WARNING",
+                            "连接 " + key + " 仅存在于 " + l + "，在 " + r + " 缺失"));
+                } else if (lc == null && rc != null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("CONNECTION_ONLY_IN_RIGHT", "WARNING",
+                            "连接 " + key + " 仅存在于 " + r + "，在 " + l + " 缺失"));
+                } else if (lc != null && rc != null) {
+                    if (!equalsIgnoreCaseSafe(lc.getHealthState(), rc.getHealthState())) {
+                        driftCount++;
+                        findings.add(new McpDiagnoseResponse.Finding("CONNECTION_HEALTH_DRIFT", "WARNING",
+                                "连接 " + key + " 健康态漂移：" + l + "=" + lc.getHealthState()
+                                        + " vs " + r + "=" + rc.getHealthState()));
+                    }
+                    if (!equalsIgnoreCaseSafe(lc.getProductType(), rc.getProductType())) {
+                        driftCount++;
+                        findings.add(new McpDiagnoseResponse.Finding("CONNECTION_PRODUCT_DRIFT", "WARNING",
+                                "连接 " + key + " 产品类型漂移：" + l + "=" + lc.getProductType()
+                                        + " vs " + r + "=" + rc.getProductType()));
+                    }
+                }
+            }
+        }
+
+        // 2. Cross-environment Config snapshot MD5 & presence drift (zero plaintext secrets)
+        if (canViewCfg && services.configSnapshotStore != null) {
+            List<McpDiagnoseResponse.Configuration> leftCfgs = findConfigSnapshots(
+                    target, Collections.singletonList(l), namespaces, limit);
+            List<McpDiagnoseResponse.Configuration> rightCfgs = findConfigSnapshots(
+                    target, Collections.singletonList(r), namespaces, limit);
+            addUniqueConfigs(configs, leftCfgs, limit * 2);
+            addUniqueConfigs(configs, rightCfgs, limit * 2);
+            Map<String, McpDiagnoseResponse.Configuration> leftByDataId = indexConfigsByGroupDataId(leftCfgs);
+            Map<String, McpDiagnoseResponse.Configuration> rightByDataId = indexConfigsByGroupDataId(rightCfgs);
+            Set<String> allCfgKeys = new LinkedHashSet<String>();
+            allCfgKeys.addAll(leftByDataId.keySet());
+            allCfgKeys.addAll(rightByDataId.keySet());
+            for (String key : allCfgKeys) {
+                McpDiagnoseResponse.Configuration lc = leftByDataId.get(key);
+                McpDiagnoseResponse.Configuration rc = rightByDataId.get(key);
+                if (lc != null && rc == null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("CONFIG_ONLY_IN_LEFT", "WARNING",
+                            "配置 " + key + " 仅存在于 " + l + "，在 " + r + " 缺失"));
+                } else if (lc == null && rc != null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("CONFIG_ONLY_IN_RIGHT", "WARNING",
+                            "配置 " + key + " 仅存在于 " + r + "，在 " + l + " 缺失"));
+                } else if (lc != null && rc != null
+                        && lc.md5() != null && rc.md5() != null && !lc.md5().equals(rc.md5())) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("CONFIG_MD5_DRIFT", "WARNING",
+                            "配置 " + key + " 内容 MD5 在 " + l + " 与 " + r + " 不一致（已脱敏比对）"));
+                    Map<String, Object> diffArgs = new LinkedHashMap<String, Object>();
+                    diffArgs.put("action", "diff");
+                    diffArgs.put("leftNamespaceId", lc.namespaceId());
+                    diffArgs.put("leftGroup", lc.group());
+                    diffArgs.put("leftDataId", lc.dataId());
+                    diffArgs.put("rightNamespaceId", rc.namespaceId());
+                    diffArgs.put("rightGroup", rc.group());
+                    diffArgs.put("rightDataId", rc.dataId());
+                    if (nextCalls.size() < 3) {
+                        nextCalls.add(nextCall(McpToolRegistry.TOOL_CONFIGS, diffArgs,
+                                "查看 " + key + " 在 " + l + " vs " + r + " 的脱敏行级 Diff"));
+                    }
+                }
+            }
+        } else if (!canViewCfg) {
+            findings.add(new McpDiagnoseResponse.Finding("CONFIG_PERMISSION_OMITTED", "INFO",
+                    "缺少 infra:config:view 权限，已省略配置漂移比对"));
+        }
+
+        // 3. Cross-environment Resource existence & structure drift
+        if (canViewRes && services.resourceLocatorService != null) {
+            Map<String, InfrastructureResourceGroupVO> leftRes = listAuthorizedResourcesByKey(principal, target, l, limit);
+            Map<String, InfrastructureResourceGroupVO> rightRes = listAuthorizedResourcesByKey(principal, target, r, limit);
+            Set<String> allResKeys = new LinkedHashSet<String>();
+            allResKeys.addAll(leftRes.keySet());
+            allResKeys.addAll(rightRes.keySet());
+            for (String key : allResKeys) {
+                InfrastructureResourceGroupVO lr = leftRes.get(key);
+                InfrastructureResourceGroupVO rr = rightRes.get(key);
+                InfrastructureResourceGroupVO sample = lr != null ? lr : rr;
+                if (sample != null && resources.size() < limit * 2) {
+                    resources.add(new McpDiagnoseResponse.Resource(
+                            sample.getResourceKey() == null ? key : sample.getResourceKey(),
+                            sample.getLogicalResourceName() != null ? sample.getLogicalResourceName() : sample.getResourceName(),
+                            lr != null && rr != null ? l + "/" + r : (lr != null ? l : r),
+                            sample.getCatalogStatus(),
+                            sample.getStructureStatus() == null ? null : sample.getStructureStatus().name(),
+                            Integer.valueOf(sample.getPhysicalResourceCount()),
+                            Collections.<McpDiagnoseResponse.Location>emptyList(),
+                            Collections.<String>emptyList()));
+                }
+                if (lr != null && rr == null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("RESOURCE_ONLY_IN_LEFT", "WARNING",
+                            "资源 " + key + " 仅存在于 " + l + "，在 " + r + " 缺失"));
+                } else if (lr == null && rr != null) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("RESOURCE_ONLY_IN_RIGHT", "WARNING",
+                            "资源 " + key + " 仅存在于 " + r + "，在 " + l + " 缺失"));
+                } else if (lr != null && rr != null
+                        && lr.getStructureStatus() != null && rr.getStructureStatus() != null
+                        && lr.getStructureStatus() != rr.getStructureStatus()) {
+                    driftCount++;
+                    findings.add(new McpDiagnoseResponse.Finding("RESOURCE_STRUCTURE_DRIFT", "WARNING",
+                            "资源 " + key + " 结构一致性漂移：" + l + "=" + lr.getStructureStatus()
+                                    + " vs " + r + "=" + rr.getStructureStatus()));
+                }
+            }
+        }
+
+        if (findings.isEmpty()) {
+            findings.add(new McpDiagnoseResponse.Finding("ENV_ALIGNED", "INFO",
+                    "目标 \"" + target + "\" 在 " + l + " 与 " + r + " 间未发现已授权域内的配置、连接或资源漂移"));
+        }
+        if (nextCalls.isEmpty() && canViewCfg) {
+            Map<String, Object> driftArgs = new LinkedHashMap<String, Object>();
+            driftArgs.put("action", "namespace-drift");
+            driftArgs.put("leftEnvironment", l);
+            driftArgs.put("rightEnvironment", r);
+            driftArgs.put("keyword", target);
+            nextCalls.add(nextCall(McpToolRegistry.TOOL_CONFIGS, driftArgs,
+                    "执行跨命名空间配置漂移全量比对（零明文凭据）"));
+        }
+        recommendations.add(driftCount > 0
+                ? "发现 " + driftCount + " 项跨环境漂移，优先按 nextCalls 查看脱敏配置 Diff 或表结构 Diff"
+                : "两侧已授权实体对齐，如需进一步核对可扩大关键词或查看整命名空间漂移");
+
+        String state = driftCount > 0 ? "DEGRADED"
+                : (connections.isEmpty() && configs.isEmpty() && resources.isEmpty() ? "UNKNOWN" : "HEALTHY");
+        McpDiagnoseResponse.Health health = new McpDiagnoseResponse.Health(
+                state, canViewConn && canViewCfg && canViewRes, false, depth,
+                configs.size(), connections.size(),
+                canViewRes ? Integer.valueOf(resources.size()) : null);
+        McpDiagnoseResponse.Dependencies deps = new McpDiagnoseResponse.Dependencies(
+                configs, connections, resources, Collections.<String>emptyList(), Collections.<McpDiagnoseResponse.ScanState>emptyList());
+        McpDiagnoseResponse.NextCall primaryNext = null;
+        if (!nextCalls.isEmpty()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> firstArgs = (Map<String, Object>) nextCalls.get(0).get("arguments");
+            primaryNext = new McpDiagnoseResponse.NextCall(
+                    String.valueOf(nextCalls.get(0).get("tool")), firstArgs, String.valueOf(nextCalls.get(0).get("reason")));
+        }
+        String summary = "left=" + l + ", right=" + r + ", drifts=" + driftCount
+                + ", connections=" + connections.size() + ", configs=" + configs.size()
+                + ", resources=" + resources.size();
+        return new McpDiagnoseResponse.Data(
+                new McpDiagnoseResponse.Subject("env-diff", target, l + "/" + r),
+                health, findings, deps, recommendations, primaryNext,
+                driftCount > 0 ? "DRIFT_DETECTED" : "ALIGNED", target, null,
+                Collections.<Map<String, Object>>emptyList(), Collections.<Map<String, Object>>emptyList(),
+                nextCalls, driftCount >= 5 ? "HIGH" : (driftCount > 0 ? "MEDIUM" : "LOW"), summary);
+    }
+
+    private McpDiagnoseResponse.Data blastRadius(McpPrincipal principal, String target, String environment, String depth) {
+        requireAnyView(principal, "infra_diagnose.blast-radius");
+        if (target == null) {
+            throw McpException.invalidParams("action=blast-radius 时参数 target 必填");
+        }
+        boolean canViewConn = principal.hasPermission(CONNECTION_VIEW);
+        boolean canViewRes = principal.hasPermission(RESOURCE_VIEW);
+        boolean canViewCfg = principal.hasPermission(CONFIG_CENTER_VIEW);
+        int limit = "summary".equals(depth) ? 10 : ("deep".equals(depth) ? 50 : 25);
+        List<String> envs = McpScopeEnforcer.intersectEnvironments(
+                principal, environment == null ? null : Collections.singletonList(environment));
+        List<String> namespaces = McpScopeEnforcer.intersectNamespaces(principal, null);
+
+        List<McpDiagnoseResponse.Finding> findings = new ArrayList<McpDiagnoseResponse.Finding>();
+        List<McpDiagnoseResponse.Configuration> configs = new ArrayList<McpDiagnoseResponse.Configuration>();
+        List<McpDiagnoseResponse.Connection> connections = new ArrayList<McpDiagnoseResponse.Connection>();
+        List<McpDiagnoseResponse.Resource> resources = new ArrayList<McpDiagnoseResponse.Resource>();
+        Set<String> impactedServices = new LinkedHashSet<String>();
+        Set<String> impactedEnvs = new LinkedHashSet<String>();
+        List<McpDiagnoseResponse.ScanState> scans = new ArrayList<McpDiagnoseResponse.ScanState>();
+        List<String> recommendations = new ArrayList<String>();
+        List<Map<String, Object>> nextCalls = new ArrayList<Map<String, Object>>();
+
+        // Auto-resolve target across connection -> resource -> service
+        Resolution connRes = canViewConn ? resolveConnection(principal, target, environment) : Resolution.none();
+        Resolution resRes = connRes.target == null && canViewRes ? resolveResource(principal, target, environment) : Resolution.none();
+        String resolvedTarget = connRes.target != null ? connRes.target : (resRes.target != null ? resRes.target : target);
+        Set<String> upstreamConnIds = new LinkedHashSet<String>();
+
+        if (connRes.target != null) {
+            upstreamConnIds.add(connRes.target);
+            McpDiagnoseResponse.Data connDiag = diagnoseConnection(principal, connRes.target, environment, depth);
+            connections.addAll(connDiag.dependencies().connections());
+            configs.addAll(connDiag.dependencies().configurations());
+            resources.addAll(connDiag.dependencies().resources());
+            impactedServices.addAll(connDiag.dependencies().services());
+            scans.addAll(connDiag.dependencies().scans());
+            for (McpDiagnoseResponse.Connection c : connections) {
+                if (c.environment() != null) {
+                    impactedEnvs.add(c.environment());
+                }
+            }
+        } else if (resRes.target != null) {
+            McpDiagnoseResponse.Data resDiag = diagnoseResource(principal, resRes.target, environment, depth);
+            resources.addAll(resDiag.dependencies().resources());
+            connections.addAll(resDiag.dependencies().connections());
+            scans.addAll(resDiag.dependencies().scans());
+            for (McpDiagnoseResponse.Resource r : resources) {
+                if (r.environment() != null) {
+                    impactedEnvs.add(r.environment());
+                }
+                for (String cid : r.upstreamConnections()) {
+                    if (upstreamConnIds.size() < 5) {
+                        upstreamConnIds.add(cid);
+                    }
+                }
+                for (McpDiagnoseResponse.Location loc : r.locations()) {
+                    if (loc.environment() != null) {
+                        impactedEnvs.add(loc.environment());
+                    }
+                    if (loc.connectionId() != null && upstreamConnIds.size() < 5) {
+                        upstreamConnIds.add(loc.connectionId());
+                    }
+                }
+            }
+        } else if (canViewConn) {
+            upstreamConnIds.add(target);
+        }
+
+        // Fan out reverse topology impact across upstream connections
+        if (services.topologyQueryService != null && !upstreamConnIds.isEmpty()) {
+            for (String connId : upstreamConnIds) {
+                try {
+                    Map<String, Object> impact = services.topologyQueryService.connectionReverseImpact(connId, envs, namespaces);
+                    if (impact == null) {
+                        continue;
+                    }
+                    Object apps = impact.get("impactedApps");
+                    if (apps instanceof List) {
+                        for (Object app : (List<?>) apps) {
+                            if (app != null && impactedServices.size() < limit) {
+                                impactedServices.add(String.valueOf(app));
+                            }
+                        }
+                    }
+                    if (canViewCfg) {
+                        addConfigsFromImpact(impact.get("definingConfigs"), configs, limit);
+                        addConfigsFromImpact(impact.get("referencingConfigs"), configs, limit);
+                    }
+                } catch (RuntimeException ignored) {
+                    // Best-effort reverse topology fan-out
+                }
+            }
+        }
+
+        // Also inspect service-level downstream footprint if target appears to be a service
+        if (services.topologyQueryService != null && impactedServices.isEmpty() && connections.isEmpty() && resources.isEmpty()) {
+            try {
+                Map<String, Object> appTopo = services.topologyQueryService.appDependencies(target, envs, namespaces);
+                if (appTopo != null) {
+                    if (canViewCfg) {
+                        addConfigsFromImpact(appTopo.get("configs"), configs, limit);
+                    }
+                    if (canViewConn && appTopo.get("connections") instanceof List) {
+                        for (Object item : (List<?>) appTopo.get("connections")) {
+                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item);
+                            if (c != null) {
+                                connections.add(c);
+                                if (c.environment() != null) {
+                                    impactedEnvs.add(c.environment());
+                                }
+                            }
+                        }
+                    }
+                    if (!configs.isEmpty() || !connections.isEmpty()) {
+                        impactedServices.add(target);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // ignore
+            }
+        }
+
+        for (McpDiagnoseResponse.Configuration cfg : configs) {
+            if (cfg.environment() != null) {
+                impactedEnvs.add(cfg.environment());
+            }
+        }
+        if (environment != null) {
+            impactedEnvs.add(environment);
+        }
+
+        boolean touchesProd = false;
+        for (String env : impactedEnvs) {
+            String lower = env == null ? "" : env.toLowerCase(Locale.ROOT);
+            if ("prod".equals(lower) || "production".equals(lower) || "prd".equals(lower)) {
+                touchesProd = true;
+                break;
+            }
+        }
+        String riskLevel;
+        if ((touchesProd && (!impactedServices.isEmpty() || !configs.isEmpty()))
+                || impactedServices.size() >= 10 || configs.size() >= 20) {
+            riskLevel = "CRITICAL";
+        } else if (touchesProd || impactedServices.size() >= 4 || configs.size() >= 10) {
+            riskLevel = "HIGH";
+        } else if (!impactedServices.isEmpty() || configs.size() >= 2 || resources.size() >= 2) {
+            riskLevel = "MEDIUM";
+        } else {
+            riskLevel = "LOW";
+        }
+
+        if ("CRITICAL".equals(riskLevel) || "HIGH".equals(riskLevel)) {
+            findings.add(new McpDiagnoseResponse.Finding("HIGH_BLAST_RADIUS",
+                    "CRITICAL".equals(riskLevel) ? "CRITICAL" : "WARNING",
+                    "变更目标 \"" + resolvedTarget + "\" 爆炸半径评级 " + riskLevel
+                            + "（受影响服务=" + impactedServices.size() + "，配置=" + configs.size()
+                            + "，资源=" + resources.size() + "，环境=" + impactedEnvs + "）"));
+            recommendations.add("高影响面目标：变更前必须在测试环境充分演练并通知全部受影响服务负责人");
+        } else {
+            findings.add(new McpDiagnoseResponse.Finding("BLAST_RADIUS_ASSESSED", "INFO",
+                    "已完成只读影响面评估（risk=" + riskLevel + "，受影响服务=" + impactedServices.size()
+                            + "，配置=" + configs.size() + "，资源=" + resources.size() + "）"));
+            recommendations.add("变更前可按需通过 infra_topology.connection-impact 复核最新引用");
+        }
+
+        if (!upstreamConnIds.isEmpty()) {
+            String firstConn = upstreamConnIds.iterator().next();
+            Map<String, Object> topoArgs = new LinkedHashMap<String, Object>();
+            topoArgs.put("action", "connection-impact");
+            topoArgs.put("connectionId", firstConn);
+            nextCalls.add(nextCall(McpToolRegistry.TOOL_TOPOLOGY, topoArgs, "复核连接完整逆向拓扑影响面"));
+        }
+        if (!impactedServices.isEmpty()) {
+            String firstSvc = impactedServices.iterator().next();
+            Map<String, Object> svcArgs = new LinkedHashMap<String, Object>();
+            svcArgs.put("action", "service");
+            svcArgs.put("serviceId", firstSvc);
+            nextCalls.add(nextCall(McpToolRegistry.TOOL_DIAGNOSE, svcArgs, "检查受影响核心服务的当前健康态"));
+        }
+
+        McpDiagnoseResponse.NextCall primaryNext = null;
+        if (!nextCalls.isEmpty()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> firstArgs = (Map<String, Object>) nextCalls.get(0).get("arguments");
+            primaryNext = new McpDiagnoseResponse.NextCall(
+                    String.valueOf(nextCalls.get(0).get("tool")), firstArgs, String.valueOf(nextCalls.get(0).get("reason")));
+        }
+        String healthState = "CRITICAL".equals(riskLevel) ? "UNHEALTHY"
+                : ("HIGH".equals(riskLevel) ? "DEGRADED" : "HEALTHY");
+        McpDiagnoseResponse.Health health = new McpDiagnoseResponse.Health(
+                healthState, true, false, depth,
+                configs.size(), connections.size(),
+                canViewRes ? Integer.valueOf(resources.size()) : null);
+        McpDiagnoseResponse.Dependencies deps = new McpDiagnoseResponse.Dependencies(
+                configs, connections, resources, new ArrayList<String>(impactedServices), scans);
+        String summary = "risk=" + riskLevel + ", services=" + impactedServices.size()
+                + ", configs=" + configs.size() + ", resources=" + resources.size()
+                + ", envs=" + impactedEnvs;
+        return new McpDiagnoseResponse.Data(
+                new McpDiagnoseResponse.Subject("blast-radius", resolvedTarget, environment),
+                health, findings, deps, recommendations, primaryNext,
+                "ASSESSED", target, resolvedTarget,
+                Collections.<Map<String, Object>>emptyList(), Collections.<Map<String, Object>>emptyList(),
+                nextCalls, riskLevel, summary);
+    }
+
+    private List<McpDiagnoseResponse.Configuration> findConfigSnapshots(String keyword,
+                                                                        List<String> envs,
+                                                                        List<String> namespaces,
+                                                                        int limit) {
+        if (services.configSnapshotStore == null || limit <= 0) {
+            return Collections.emptyList();
+        }
+        try {
+            List<InfrastructureConfigSnapshotStore.SnapshotHit> hits =
+                    services.configSnapshotStore.searchConfigCoordinates(keyword, envs, namespaces, limit);
+            if (hits == null || hits.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<String> coordKeys = new ArrayList<String>(hits.size());
+            for (InfrastructureConfigSnapshotStore.SnapshotHit hit : hits) {
+                coordKeys.add(hit.getNamespaceId() + "|" + hit.getGroupName() + "|" + hit.getDataId());
+            }
+            Map<String, InfrastructureConfigSnapshotStore.SnapshotMetadata> metaByKey =
+                    new LinkedHashMap<String, InfrastructureConfigSnapshotStore.SnapshotMetadata>();
+            List<InfrastructureConfigSnapshotStore.SnapshotMetadata> metas =
+                    services.configSnapshotStore.findMetadataByCoordinates(coordKeys);
+            if (metas != null) {
+                for (InfrastructureConfigSnapshotStore.SnapshotMetadata meta : metas) {
+                    metaByKey.put(meta.coordinateKey(), meta);
+                }
+            }
+            List<McpDiagnoseResponse.Configuration> out = new ArrayList<McpDiagnoseResponse.Configuration>(hits.size());
+            for (InfrastructureConfigSnapshotStore.SnapshotHit hit : hits) {
+                String coordKey = hit.getNamespaceId() + "|" + hit.getGroupName() + "|" + hit.getDataId();
+                InfrastructureConfigSnapshotStore.SnapshotMetadata meta = metaByKey.get(coordKey);
+                Instant syncedAt = meta == null ? null : meta.getLastSyncedAt();
+                Long ageSec = syncedAt == null ? null
+                        : Long.valueOf(Math.max(0L, Instant.now().getEpochSecond() - syncedAt.getEpochSecond()));
+                out.add(new McpDiagnoseResponse.Configuration(
+                        hit.getNamespaceId(),
+                        hit.getGroupName(),
+                        hit.getDataId(),
+                        hit.getEnvironment(),
+                        meta == null ? null : Boolean.valueOf(meta.isHasSecrets()),
+                        meta == null ? null : meta.getNacosMd5(),
+                        syncedAt,
+                        ageSec));
+            }
+            return out;
+        } catch (RuntimeException ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static void addUniqueConfigs(List<McpDiagnoseResponse.Configuration> target,
+                                         List<McpDiagnoseResponse.Configuration> additions,
+                                         int limit) {
+        Set<String> seen = new LinkedHashSet<String>();
+        for (McpDiagnoseResponse.Configuration existing : target) {
+            seen.add(existing.namespaceId() + "|" + existing.group() + "|" + existing.dataId());
+        }
+        for (McpDiagnoseResponse.Configuration item : additions) {
+            if (target.size() >= limit) {
+                return;
+            }
+            String key = item.namespaceId() + "|" + item.group() + "|" + item.dataId();
+            if (seen.add(key)) {
+                target.add(item);
+            }
+        }
+    }
+
+    private static Map<String, McpDiagnoseResponse.Configuration> indexConfigsByGroupDataId(
+            List<McpDiagnoseResponse.Configuration> list) {
+        Map<String, McpDiagnoseResponse.Configuration> map = new LinkedHashMap<String, McpDiagnoseResponse.Configuration>();
+        for (McpDiagnoseResponse.Configuration item : list) {
+            map.putIfAbsent(item.group() + "/" + item.dataId(), item);
+        }
+        return map;
+    }
+
+    private Map<String, InfrastructureConnectionVO> listVisibleConnectionsByKey(
+            McpPrincipal principal, String keyword, String environment, int limit) {
+        Map<String, InfrastructureConnectionVO> out = new LinkedHashMap<String, InfrastructureConnectionVO>();
+        McpCredentialPolicy policy = McpScopeEnforcer.policyOf(principal);
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        query.setKeyword(keyword);
+        query.setEnvironments(Collections.singletonList(environment));
+        query.setPageNum(1);
+        query.setPageSize(limit);
+        InfrastructureConnectionListVO list = services.connectionService.list(query);
+        if (list != null && list.getRecords() != null) {
+            for (InfrastructureConnectionVO row : list.getRecords()) {
+                if (row == null || row.getConnectionId() == null || !policy.connectionVisible(row)) {
+                    continue;
+                }
+                InfrastructureConnectionVO redacted = policy.applyTo(
+                        row, McpToolRegistry.TOOL_DIAGNOSE, "env-diff");
+                String key = redacted.getDisplayName() != null && !redacted.getDisplayName().isEmpty()
+                        ? redacted.getDisplayName() : redacted.getConnectionId();
+                out.putIfAbsent(key, redacted);
+            }
+        }
+        return out;
+    }
+
+    private Map<String, InfrastructureResourceGroupVO> listAuthorizedResourcesByKey(
+            McpPrincipal principal, String keyword, String environment, int limit) {
+        Map<String, InfrastructureResourceGroupVO> out = new LinkedHashMap<String, InfrastructureResourceGroupVO>();
+        InfrastructureResourceQuery query = new InfrastructureResourceQuery();
+        query.setKeyword(keyword);
+        query.setEnvironments(Collections.singletonList(environment));
+        query.setPageNum(1);
+        query.setPageSize(limit);
+        PageResult<InfrastructureResourceGroupVO> page = services.resourceLocatorService.search(
+                query, resourceActions.resourceScope(principal));
+        if (page != null && page.getRecords() != null) {
+            for (InfrastructureResourceGroupVO row : page.getRecords()) {
+                if (row == null) {
+                    continue;
+                }
+                String name = row.getLogicalResourceName() != null
+                        ? row.getLogicalResourceName() : row.getResourceName();
+                String key = (row.getProductType() == null ? "UNKNOWN" : row.getProductType().name())
+                        + ":" + (name == null ? row.getResourceKey() : name);
+                out.putIfAbsent(key, row);
+            }
+        }
+        return out;
+    }
+
+    private static boolean equalsIgnoreCaseSafe(String a, String b) {
+        if (a == null && b == null) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.equalsIgnoreCase(b);
+    }
+
+    private void requireAnyView(McpPrincipal principal, String action) {
+        if (!principal.hasPermission(CONNECTION_VIEW) && !principal.hasPermission(RESOURCE_VIEW)
+                && !principal.hasPermission(CONFIG_CENTER_VIEW)) {
+            throw McpException.forbidden(action + " 需要至少一个连接、资源或配置只读权限");
+        }
+    }
+
+    private static McpDiagnoseResponse.Data resolutionData(String type, String id, String environment,
+                                                            List<Map<String, Object>> candidates, String status,
+                                                            String recommendation) {
+        Map<String, Object> nextArgs;
+        String nextTool;
+        if ("NOT_FOUND".equals(status)) {
+            nextTool = McpToolRegistry.TOOL_SEARCH;
+            nextArgs = Map.of("action", "search", "keyword", id);
+        } else {
+            nextTool = McpToolRegistry.TOOL_DIAGNOSE;
+            String targetKey = "resource".equals(type) ? "resourceKey"
+                    : ("connection".equals(type) ? "connectionId" : "serviceId");
+            nextArgs = new LinkedHashMap<String, Object>();
+            nextArgs.put("action", type);
+            nextArgs.put(targetKey, id);
+        }
+        McpDiagnoseResponse.NextCall nextCall = new McpDiagnoseResponse.NextCall(
+                nextTool, nextArgs, recommendation);
+        McpDiagnoseResponse.Data base = genericData(type, id, environment, "UNKNOWN", false,
+                List.of(new McpDiagnoseResponse.Finding(status, "INFO", recommendation)), List.of(recommendation),
+                candidates, List.of(), List.of(), null, null);
+        return new McpDiagnoseResponse.Data(base.subject(), base.health(), base.findings(), base.dependencies(),
+                base.recommendations(), nextCall, status, null, null, base.candidates(), base.hypotheses(),
+                base.nextCalls(), base.riskLevel(), base.impactSummary());
+    }
+
+    private static McpDiagnoseResponse.Data genericData(String type, String id, String environment,
+                                                         String state, boolean incomplete,
+                                                         List<McpDiagnoseResponse.Finding> findings,
+                                                         List<String> recommendations,
+                                                         List<Map<String, Object>> candidates,
+                                                         List<Map<String, Object>> hypotheses,
+                                                         List<Map<String, Object>> nextCalls,
+                                                         String riskLevel, String impactSummary) {
+        McpDiagnoseResponse.Health health = new McpDiagnoseResponse.Health(state, !incomplete, false,
+                "standard", 0, 0, 0);
+        return new McpDiagnoseResponse.Data(new McpDiagnoseResponse.Subject(type, id, environment), health,
+                findings, new McpDiagnoseResponse.Dependencies(List.of(), List.of(), List.of(), List.of(), List.of()),
+                recommendations, null, null, null, null, candidates, hypotheses, nextCalls, riskLevel, impactSummary);
+    }
+
+    private static McpDiagnoseResponse.Data withResolution(McpDiagnoseResponse.Data data, String from, String target) {
+        return new McpDiagnoseResponse.Data(data.subject(), data.health(), data.findings(), data.dependencies(),
+                data.recommendations(), data.nextCall(), "RESOLVED", from, target, data.candidates(), data.hypotheses(),
+                data.nextCalls(), data.riskLevel(), data.impactSummary());
+    }
+
+    private static Map<String, Object> nextCall(String tool, Map<String, Object> args, String reason) {
+        Map<String, Object> call = new LinkedHashMap<String, Object>();
+        call.put("tool", tool); call.put("arguments", args); call.put("reason", reason);
+        return call;
+    }
+
+    private static final class Resolution {
+        private final String target;
+        private final List<Map<String, Object>> candidates;
+        private final boolean ambiguous;
+        private Resolution(String target, List<Map<String, Object>> candidates, boolean ambiguous) {
+            this.target = target; this.candidates = candidates; this.ambiguous = ambiguous;
+        }
+        private static Resolution one(String target) { return new Resolution(target, List.of(), false); }
+        private static Resolution none() { return new Resolution(null, List.of(), false); }
+        private static Resolution many(List<Map<String, Object>> candidates) { return new Resolution(null, candidates, true); }
     }
 
     private McpDiagnoseResponse.Data diagnoseService(McpPrincipal principal,
@@ -142,6 +1216,21 @@ public final class McpDiagnoseActions {
             recommendations.add("确认 Infra PG 数据源与拓扑索引已启用，或改用 infra_search 按服务名检索");
         } else {
             Map<String, Object> raw = topo.appDependencies(serviceId, envs, namespaces);
+            Object rawCandidates = raw == null ? null : raw.get("appCandidates");
+            if (rawCandidates instanceof List && !((List<?>) rawCandidates).isEmpty()
+                    && ((raw.get("configs") instanceof List) && ((List<?>) raw.get("configs")).isEmpty())) {
+                List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
+                for (Object candidate : (List<?>) rawCandidates) {
+                    if (candidate == null) continue;
+                    candidates.add(Map.of("serviceId", String.valueOf(candidate),
+                            "nextCall", nextCall(McpToolRegistry.TOOL_DIAGNOSE,
+                                    Map.of("action", "service", "serviceId", String.valueOf(candidate)),
+                                    "精确诊断候选服务")));
+                }
+                return resolutionData("service", serviceId, environment, candidates,
+                        candidates.size() > 1 ? "AMBIGUOUS" : "RESOLVED",
+                        "服务名未精确命中，请从候选中选择 serviceId");
+            }
             if (canViewCfg) {
                 Object rawCfgs = raw == null ? null : raw.get("configs");
                 if (rawCfgs instanceof List) {

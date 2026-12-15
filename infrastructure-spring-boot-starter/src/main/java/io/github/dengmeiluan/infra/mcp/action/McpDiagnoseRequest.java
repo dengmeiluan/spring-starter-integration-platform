@@ -11,6 +11,13 @@ public record McpDiagnoseRequest(
         String serviceId,
         String resourceKey,
         String connectionId,
+        String target,
+        String name,
+        String host,
+        String query,
+        String clue,
+        String leftEnvironment,
+        String rightEnvironment,
         String environment,
         String depth) {
 }

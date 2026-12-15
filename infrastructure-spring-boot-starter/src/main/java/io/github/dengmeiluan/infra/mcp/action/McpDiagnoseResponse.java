@@ -22,10 +22,26 @@ public record McpDiagnoseResponse(
             @NotNull List<Finding> findings,
             @NotNull Dependencies dependencies,
             @NotNull List<String> recommendations,
-            NextCall nextCall) {
+            NextCall nextCall,
+            String status,
+            String resolvedFrom,
+            String resolvedTarget,
+            List<Map<String, Object>> candidates,
+            List<Map<String, Object>> hypotheses,
+            List<Map<String, Object>> nextCalls,
+            String riskLevel,
+            String impactSummary) {
+        public Data(Subject subject, Health health, List<Finding> findings,
+                    Dependencies dependencies, List<String> recommendations, NextCall nextCall) {
+            this(subject, health, findings, dependencies, recommendations, nextCall,
+                    null, null, null, List.of(), List.of(), List.of(), null, null);
+        }
         public Data {
             findings = findings == null ? List.of() : List.copyOf(findings);
             recommendations = recommendations == null ? List.of() : List.copyOf(recommendations);
+            candidates = candidates == null ? List.of() : List.copyOf(candidates);
+            hypotheses = hypotheses == null ? List.of() : List.copyOf(hypotheses);
+            nextCalls = nextCalls == null ? List.of() : List.copyOf(nextCalls);
         }
     }
 

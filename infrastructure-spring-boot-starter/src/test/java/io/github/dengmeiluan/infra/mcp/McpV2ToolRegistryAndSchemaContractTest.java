@@ -70,8 +70,8 @@ class McpV2ToolRegistryAndSchemaContractTest {
             descriptors.add(def.toDescriptor());
             totalActions += def.getActions().size();
         }
-        // 2(session)+1(search)+3(diagnose)+10(connections)+21(resources)+14(configs)+2(topology)+2(platform_links)+3(tasks)+3(config_write)+6(ops_write)+4(admin_read)+2(admin_write) = 73
-        assertEquals(73, totalActions, "Must cover all 65 existing capabilities + 5 AI/task actions + 3 diagnosis targets");
+        // 2(session)+1(search)+6(diagnose)+10(connections)+21(resources)+14(configs)+2(topology)+2(platform_links)+3(tasks)+3(config_write)+6(ops_write)+4(admin_read)+2(admin_write) = 76
+        assertEquals(76, totalActions, "Must cover all registered capabilities including six diagnosis actions");
 
         String json = MAPPER.writeValueAsString(Collections.singletonMap("tools", descriptors));
         int bytes = json.getBytes(StandardCharsets.UTF_8).length;

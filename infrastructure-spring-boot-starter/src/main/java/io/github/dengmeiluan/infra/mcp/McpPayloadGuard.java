@@ -22,7 +22,9 @@ public final class McpPayloadGuard {
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
     private static final List<String> TRUNCATABLE_LIST_KEYS = Arrays.asList(
             "records", "items", "matches", "connections", "configs", "locations",
-            "rows", "groups", "calls", "tables", "columns", "topics", "consumers");
+            "rows", "groups", "calls", "tables", "columns", "topics", "consumers",
+            "entries", "sources", "findings", "candidates", "configurations", "resources",
+            "scans", "edges", "topStale", "drifts", "impactedServices", "topIssues", "hypotheses", "nextCalls");
     private static final List<String> TRUNCATABLE_TEXT_KEYS = Arrays.asList(
             "content", "ddl", "ddlDiff", "mapping", "raw", "configText");
     private static final String LIST_HINT_SUFFIX = " KB 上限已自动截断；请缩小 keyword/environments"
@@ -69,6 +71,17 @@ public final class McpPayloadGuard {
             meta.put("total", Integer.valueOf(total));
             meta.put("returned", Integer.valueOf(original.size()));
             meta.put("nextHint", "响应超过 " + (limit / 1024) + LIST_HINT_SUFFIX);
+            Map<String, Object> nextArgs = new LinkedHashMap<String, Object>();
+            Object actionName = envelope.get("action");
+            if (actionName instanceof String && !((String) actionName).trim().isEmpty()) {
+                nextArgs.put("action", actionName);
+            }
+            nextArgs.put("compact", Boolean.TRUE);
+            nextArgs.put("pageSize", Integer.valueOf(20));
+            Map<String, Object> nextCall = new LinkedHashMap<String, Object>();
+            nextCall.put("arguments", nextArgs);
+            nextCall.put("reason", "响应触发 128KB 预算护栏，请传 compact=true / pageSize=20 或缩小 keyword/environments 后重试");
+            meta.put("nextCall", nextCall);
             data.put(listKey, new ArrayList<Object>());
             long available = Math.max(0L, limit - estimateJsonBytes(copy));
             List<Object> retained = new ArrayList<Object>();

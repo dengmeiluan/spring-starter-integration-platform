@@ -109,8 +109,8 @@ class McpOutputSchemaValidationTest {
                 assertValid(schema, def.getName(), action, "async", env4);
             }
         }
-        assertEquals(73, validatedActions,
-                "All 73 registered actions are accounted for, with infra_diagnose typed fixtures in McpDiagnoseToolTest");
+        assertEquals(76, validatedActions,
+                "All registered actions are accounted for, with infra_diagnose typed fixtures in McpDiagnoseToolTest");
 
         // Sample 5: >128 KB payload truncated by McpPayloadGuard still passes Draft 2020-12
         McpToolDefinition connDef = registry.find(McpToolRegistry.TOOL_CONNECTIONS);

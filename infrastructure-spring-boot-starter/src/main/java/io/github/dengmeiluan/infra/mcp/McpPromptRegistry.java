@@ -25,6 +25,10 @@ public final class McpPromptRegistry {
     public static final String CONNECTION_INVENTORY = "infra_connection_resource_inventory";
     public static final String METADATA_FRESHNESS = "infra_metadata_freshness";
     public static final String APP_DEPENDENCIES = "infra_app_dependencies";
+    public static final String SRE_INCIDENT_TRIAGE = "sre-incident-triage";
+    public static final String ENV_DRIFT_AUDIT = "env-drift-audit";
+    public static final String CHANGE_BLAST_RADIUS = "change-blast-radius";
+    public static final String CONNECTION_HEALTH_CHECK = "connection-health-check";
 
     private McpPromptRegistry() {
     }
@@ -35,6 +39,15 @@ public final class McpPromptRegistry {
                 "一跳查询某业务应用依赖的全部配置、DB/Redis/MQ 连接与托管资源摘要（只读）。",
                 argument("appName", "应用名（如 quotehub-backend）", true),
                 argument("environment", "限定环境（dev/qa/uat/prod），可缺省", false)));
+        rows.add(prompt(SRE_INCIDENT_TRIAGE, "用 infra_diagnose 一跳分诊报警、表名、Topic、地址或服务线索（只读）。",
+                argument("clue", "故障线索或自然名", true), argument("environment", "可选环境", false)));
+        rows.add(prompt(ENV_DRIFT_AUDIT, "用 infra_diagnose 一跳审计两个授权环境的配置与资源漂移（只读）。",
+                argument("target", "服务、资源或连接自然名", true), argument("leftEnvironment", "左环境", true),
+                argument("rightEnvironment", "右环境", true)));
+        rows.add(prompt(CHANGE_BLAST_RADIUS, "评估重启连接、修改配置或变更资源前的服务影响面（只读）。",
+                argument("target", "服务、资源或连接标识", true), argument("environment", "可选环境", false)));
+        rows.add(prompt(CONNECTION_HEALTH_CHECK, "汇总授权环境内连接健康态与陈旧探活线索（只读）。",
+                argument("environment", "可选环境", false)));
         rows.add(prompt(WHERE_AVAILABLE,
                 "定位某个服务/资源在哪些环境可用（优先用 infra_search + infra_connections + infra_resources 只读交叉检索）。",
                 argument("service", "服务名 / 资源名 / 关键词", true),
@@ -101,6 +114,28 @@ public final class McpPromptRegistry {
             text = "请调用 infra_topology（action=app-dependencies，appName=\"" + app + "\""
                     + (env == null ? "" : "，environments=[\"" + env + "\"]")
                     + "）一次获取该应用关联的全部 Nacos 配置与托管 DB/Redis/MQ 连接；如需进一步查看某表或 Topic 详情，再按需调用 infra_resources。全程只读。";
+        } else if (SRE_INCIDENT_TRIAGE.equals(name)) {
+            String clue = value(args, "clue", "{{clue}}");
+            String env = value(args, "environment", null);
+            description = "SRE 一跳故障分诊";
+            text = "调用 infra_diagnose(action=triage, query=\"" + clue + "\""
+                    + (env == null ? "" : "，environment=\"" + env + "\"")
+                    + "），根据 hypotheses/candidates 选择精确目标后继续只读诊断。";
+        } else if (ENV_DRIFT_AUDIT.equals(name)) {
+            description = "跨环境漂移审计";
+            text = "调用 infra_diagnose(action=env-diff, target=\"" + value(args, "target", "{{target}}")
+                    + "\"，leftEnvironment=\"" + value(args, "leftEnvironment", "{{leftEnvironment}}")
+                    + "\"，rightEnvironment=\"" + value(args, "rightEnvironment", "{{rightEnvironment}}")
+                    + "\")，仅返回授权范围内的存在性、MD5 与健康差异，凭据保持脱敏。";
+        } else if (CHANGE_BLAST_RADIUS.equals(name)) {
+            description = "变更爆炸半径评估";
+            text = "调用 infra_diagnose(action=blast-radius, target=\"" + value(args, "target", "{{target}}")
+                    + "\") 汇总受影响服务、配置引用与环境分布，再决定是否需要人工变更评审。";
+        } else if (CONNECTION_HEALTH_CHECK.equals(name)) {
+            description = "连接健康检查";
+            text = "调用 infra_connections(action=census, detail=\"summary\", onlyStale=true, limit=15"
+                    + (args.get("environment") == null ? "" : "，environments=[\"" + value(args, "environment", "") + "\"]")
+                    + "），优先处理 topIssues/topStale。";
         } else if (WHERE_AVAILABLE.equals(name)) {
             String service = value(args, "service", "{{service}}");
             String productType = value(args, "productType", null);

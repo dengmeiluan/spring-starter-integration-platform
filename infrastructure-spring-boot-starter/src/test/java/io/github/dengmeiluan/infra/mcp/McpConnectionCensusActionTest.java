@@ -496,6 +496,7 @@ class McpConnectionCensusActionTest {
 
     private static Map<String, Object> args(Object... keyValues) {
         Map<String, Object> map = new HashMap<String, Object>();
+        map.put("detail", "full");
         for (int i = 0; i + 1 < keyValues.length; i += 2) {
             map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
         }

@@ -181,7 +181,7 @@ public final class McpConnectionSupportActions {
         StringBuilder builder = new StringBuilder(192);
         builder.append(scopeFingerprint(principal));
         String[] keys = {"keyword", "environments", "productTypes", "healthState",
-                "maxConnections", "freshnessWindowSeconds"};
+                "maxConnections", "freshnessWindowSeconds", "detail", "onlyStale", "limit"};
         for (String argKey : keys) {
             Object value = args.get(argKey);
             builder.append('|').append(argKey).append('=')
@@ -269,7 +269,16 @@ public final class McpConnectionSupportActions {
      * 行只含元数据，不含任何凭据字段——census 不需要过 applyTo。</p>
      */
     private Object connectionCensus(McpPrincipal principal, Map<String, Object> args) {
+        String detail = str(args, "detail");
+        if (detail == null) {
+            detail = "summary";
+        }
+        if (!"summary".equalsIgnoreCase(detail) && !"full".equalsIgnoreCase(detail)) {
+            throw McpException.invalidParams("detail 仅支持 summary | full");
+        }
+        int requestedLimit = Math.min(Math.max(integer(args, "limit", 15), 1), 100);
         int max = Math.min(Math.max(integer(args, "maxConnections", 500), 1), 2000);
+        boolean onlyStale = bool(args, "onlyStale", false);
         int freshnessWindowSeconds = Math.min(
                 Math.max(integer(args, "freshnessWindowSeconds", 1800), 60), 86_400);
         boolean maySeeResources = principal.hasPermission(RESOURCE_VIEW) && services.resourceCountService != null;
@@ -515,6 +524,18 @@ public final class McpConnectionSupportActions {
         summary.put("byEnvironment", byEnvironment);
         summary.put("byProductType", byProductType);
         summary.put("unknownByProduct", unknownByProduct);
+        Map<String, Integer> byHealthState = new LinkedHashMap<String, Integer>();
+        Map<String, Integer> byFreshness = new LinkedHashMap<String, Integer>();
+        for (Map<String, Object> row : rows) {
+            bump(byHealthState, String.valueOf(row.get("healthState")));
+            Object scan = row.get("scan");
+            String freshness = scan instanceof Map && Boolean.TRUE.equals(((Map<?, ?>) scan).get("fresh"))
+                    ? "FRESH" : "STALE";
+            bump(byFreshness, freshness);
+        }
+        summary.put("byHealthState", byHealthState);
+        summary.put("byFreshness", byFreshness);
+        summary.put("summary", "连接清册摘要，topIssues/topStale 提供有限下钻入口");
         Map<String, Object> composition = new LinkedHashMap<String, Object>();
         composition.put("full7", Integer.valueOf(compositionFull));
         composition.put("partial", Integer.valueOf(compositionPartial));
@@ -547,7 +568,37 @@ public final class McpConnectionSupportActions {
 
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("summary", summary);
-        payload.put("rows", rows);
+        List<Map<String, Object>> staleRows = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> staleFullRows = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> issueRows = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            if (isCensusStale(row)) {
+                staleRows.add(summaryRow(row));
+                staleFullRows.add(row);
+            }
+            if (isCensusIssue(row)) {
+                issueRows.add(summaryRow(row));
+            }
+        }
+        java.util.Comparator<Map<String, Object>> issueOrder = java.util.Comparator.comparing(
+                row -> String.valueOf(row.get("healthState")) + String.valueOf(row.get("resourceStatus")));
+        staleRows.sort(issueOrder);
+        issueRows.sort(issueOrder);
+        if ("full".equalsIgnoreCase(detail)) {
+            List<Map<String, Object>> outputRows = onlyStale ? staleFullRows : rows;
+            payload.put("rows", outputRows.size() > max ? new ArrayList<Map<String, Object>>(outputRows.subList(0, max)) : outputRows);
+        } else {
+            payload.put("topIssues", issueRows.subList(0, Math.min(requestedLimit, issueRows.size())));
+            payload.put("topStale", staleRows.subList(0, Math.min(requestedLimit, staleRows.size())));
+            Map<String, Object> nextArgs = new LinkedHashMap<String, Object>();
+            nextArgs.put("detail", "full");
+            nextArgs.put("limit", Integer.valueOf(Math.min(100, requestedLimit)));
+            payload.put("nextCall", new LinkedHashMap<String, Object>() {{
+                put("tool", McpToolRegistry.TOOL_CONNECTIONS);
+                put("arguments", nextArgs);
+                put("reason", "摘要已限制为异常与陈旧连接，按需下钻完整清册");
+            }});
+        }
         payload.put("zeroResourceConnectionIds", zeroResourceIds);
         payload.put("unknownResourceConnectionIds", unknownResourceIds);
         payload.put("snapshotVersion", snapshotVersion);
@@ -563,6 +614,32 @@ public final class McpConnectionSupportActions {
                 : "本 key 无 infra:resource-locator:view：resourceCount 全为 null（看不见 ≠ 没有）；"
                         + "连接与目录状态照常返回。reachable 语义同上；metadataGroups.resource 亦为 false");
         return payload;
+    }
+
+    private static boolean isCensusStale(Map<String, Object> row) {
+        Object scan = row.get("scan");
+        return row.get("lastVerifiedAt") == null
+                || "UNREACHABLE".equals(String.valueOf(row.get("connectivityStatus")))
+                || (scan instanceof Map && Boolean.FALSE.equals(((Map<?, ?>) scan).get("fresh")));
+    }
+
+    private static boolean isCensusIssue(Map<String, Object> row) {
+        String health = String.valueOf(row.get("healthState"));
+        String status = String.valueOf(row.get("resourceStatus"));
+        return !"HEALTHY".equalsIgnoreCase(health) || "ZERO".equals(status) || "UNKNOWN".equals(status)
+                || isCensusStale(row);
+    }
+
+    private static Map<String, Object> summaryRow(Map<String, Object> row) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        for (String key : Arrays.asList("connectionId", "name", "productType", "environment",
+                "healthState", "connectivityStatus", "resourceCount", "resourceStatus", "lastVerifiedAt")) {
+            Object value = row.get(key);
+            if (value != null) {
+                out.put(key, value);
+            }
+        }
+        return out;
     }
 
     /** 计数累加（census 的 byEnvironment/分档汇总用；键必须已初始化）。 */

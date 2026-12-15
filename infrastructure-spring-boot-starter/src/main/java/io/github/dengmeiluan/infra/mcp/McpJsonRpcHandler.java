@@ -995,6 +995,13 @@ public class McpJsonRpcHandler {
             if ("connection".equals(action) && !principal.hasPermission("infra:connection:view")) {
                 throw McpException.forbidden("infra_diagnose.connection 需要 infra:connection:view");
             }
+            if (("triage".equals(action) || "env-diff".equals(action) || "blast-radius".equals(action))
+                    && !principal.hasPermission("infra:connection:view")
+                    && !principal.hasPermission("infra:resource-locator:view")
+                    && !principal.hasPermission("infra:config:view")) {
+                throw McpException.forbidden("infra_diagnose." + action
+                        + " 需要至少一个 infra:connection:view、infra:resource-locator:view 或 infra:config:view 权限");
+            }
         }
 
         // 显式环境/命名空间作用域前置校验

@@ -405,7 +405,8 @@ public final class McpActionArguments {
         // 2026-11-19 刀1：list/search 补 cursor（游标续页，与 pageNum 互斥）。
         registerKnownArguments(known, "infra_connections.list",
                 "keyword", "pageNum", "pageSize", "sortBy", "sortOrder", "healthState",
-                "environments", "productTypes", "categories", "cursor");
+                "healthStates", "environments", "productTypes", "categories", "cursor",
+                "compact", "fields");
         // 2026-11-25：实例聚合（只读）。参数只有五个；分页用 pageNum/pageSize（无游标）。
         registerKnownArguments(known, "infra_connections.instances",
                 "keyword", "pageNum", "pageSize", "environments", "productTypes");
@@ -413,7 +414,7 @@ public final class McpActionArguments {
         // （一次要把全量扫完才有汇总，调用方传 pageNum 会与「截断」语义打架）。
         registerKnownArguments(known, "infra_connections.census",
                 "keyword", "environments", "productTypes", "healthState", "maxConnections",
-                "freshnessWindowSeconds");
+                "freshnessWindowSeconds", "detail", "onlyStale", "limit");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
@@ -449,7 +450,7 @@ public final class McpActionArguments {
         registerKnownArguments(known, "infra_resources.search",
                 "keyword", "matchMode", "parentPath", "environments", "productTypes",
                 "resourceTypes", "structureStatuses", "pageNum", "pageSize",
-                "sortBy", "sortOrder", "cursor", "locationHealth");
+                "sortBy", "sortOrder", "cursor", "locationHealth", "compact", "fields");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
         // 2.0.159：陈旧来源定向刷新（测试域限定；dryRun 只给计划不扫）。
@@ -584,9 +585,9 @@ public final class McpActionArguments {
                 "keyId", "confirm");
         registerKnownArguments(known, "infra_mcp_admin.keys-revoke",
                 "keyId", "confirm");
-        registerKnownArguments(known, "infra_diagnose.diagnose", "action", "serviceId", "resourceKey", "connectionId", "environment", "depth");
-        registerKnownArguments(known, "infra_diagnose.diagnose",
-                "serviceId", "resourceKey", "connectionId", "environment", "depth");
+        registerKnownArguments(known, "infra_diagnose.diagnose", "action", "serviceId", "resourceKey", "connectionId",
+                "target", "name", "host", "query", "clue", "leftEnvironment", "rightEnvironment",
+                "serviceId", "environment", "depth");
         KNOWN_ARGUMENTS = Collections.unmodifiableMap(known);
     }
 
@@ -617,10 +618,12 @@ public final class McpActionArguments {
                 continue;
             }
             if (!known.contains(key)) {
+                String suggestion = didYouMean(key, known);
                 throw McpException.invalidParams(
                         "参数 \"" + key + "\" 不是 " + tool + "." + action
-                                + " 认识的参数（可能是参数名拼错，它会被静默忽略）：该动作的合法参数是 "
-                                + (known.isEmpty() ? "（无——不接受任何参数）" : sortedJoin(known)));
+                                + " 认识的参数：该动作的合法参数是 "
+                                + (known.isEmpty() ? "（无——不接受任何参数）" : sortedJoin(known))
+                                + (suggestion == null ? "" : "；didYouMean=" + suggestion));
             }
         }
     }
@@ -630,6 +633,38 @@ public final class McpActionArguments {
         List<String> sorted = new ArrayList<String>(values);
         java.util.Collections.sort(sorted);
         return sorted.toString();
+    }
+
+    public static String didYouMean(String value, Set<String> candidates) {
+        if (value == null || candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        String best = null;
+        int distance = Integer.MAX_VALUE;
+        for (String candidate : candidates) {
+            int d = editDistance(value.toLowerCase(java.util.Locale.ROOT), candidate.toLowerCase(java.util.Locale.ROOT));
+            if (d < distance) {
+                distance = d;
+                best = candidate;
+            }
+        }
+        return distance <= Math.max(2, value.length() / 2) ? best : null;
+    }
+
+    private static int editDistance(String left, String right) {
+        int[] row = new int[right.length() + 1];
+        for (int i = 0; i <= right.length(); i++) row[i] = i;
+        for (int i = 1; i <= left.length(); i++) {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= right.length(); j++) {
+                int prior = row[j];
+                row[j] = Math.min(Math.min(row[j] + 1, row[j - 1] + 1),
+                        diagonal + (left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1));
+                diagonal = prior;
+            }
+        }
+        return row[right.length()];
     }
 
 

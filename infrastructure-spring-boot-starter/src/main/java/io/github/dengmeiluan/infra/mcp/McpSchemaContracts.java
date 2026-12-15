@@ -63,13 +63,23 @@ public final class McpSchemaContracts {
         dataSchema.remove("$schema");
         Object dataPropsObj = dataSchema.get("properties");
         if (dataPropsObj instanceof Map) {
-            Object nextCallObj = ((Map<String, Object>) dataPropsObj).get("nextCall");
+            Map<String, Object> dataProps = (Map<String, Object>) dataPropsObj;
+            Object nextCallObj = dataProps.get("nextCall");
             if (nextCallObj instanceof Map) {
                 Object nextCallPropsObj = ((Map<String, Object>) nextCallObj).get("properties");
                 if (nextCallPropsObj instanceof Map) {
                     Object argsObj = ((Map<String, Object>) nextCallPropsObj).get("arguments");
                     if (argsObj instanceof Map) {
                         ((Map<String, Object>) argsObj).put("additionalProperties", Boolean.TRUE);
+                    }
+                }
+            }
+            for (String openListField : Arrays.asList("candidates", "hypotheses", "nextCalls")) {
+                Object listSchemaObj = dataProps.get(openListField);
+                if (listSchemaObj instanceof Map) {
+                    Object itemsObj = ((Map<String, Object>) listSchemaObj).get("items");
+                    if (itemsObj instanceof Map) {
+                        ((Map<String, Object>) itemsObj).put("additionalProperties", Boolean.TRUE);
                     }
                 }
             }

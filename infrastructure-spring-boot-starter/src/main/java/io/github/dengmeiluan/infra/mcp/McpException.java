@@ -107,7 +107,37 @@ public class McpException extends RuntimeException {
     }
 
     public static McpException actionUnsupported(String tool, String action) {
-        return new McpException(-32602, "ACTION_UNSUPPORTED: " + tool + "." + action);
+        String suggestion = closestAction(tool, action);
+        return new McpException(-32602, "ACTION_UNSUPPORTED: " + tool + "." + action
+                + (suggestion == null ? "" : "; didYouMean=" + suggestion));
+    }
+
+    private static String closestAction(String tool, String action) {
+        if (action == null) return null;
+        McpToolDefinition definition = new McpToolRegistry().find(tool);
+        if (definition == null) return null;
+        String best = null;
+        int distance = Integer.MAX_VALUE;
+        for (String candidate : definition.getActions()) {
+            int d = editDistance(action.toLowerCase(java.util.Locale.ROOT), candidate.toLowerCase(java.util.Locale.ROOT));
+            if (d < distance) { distance = d; best = candidate; }
+        }
+        return distance <= Math.max(2, action.length() / 2) ? best : null;
+    }
+
+    private static int editDistance(String left, String right) {
+        int[] row = new int[right.length() + 1];
+        for (int i = 0; i <= right.length(); i++) row[i] = i;
+        for (int i = 1; i <= left.length(); i++) {
+            int diagonal = row[0]; row[0] = i;
+            for (int j = 1; j <= right.length(); j++) {
+                int prior = row[j];
+                row[j] = Math.min(Math.min(row[j] + 1, row[j - 1] + 1),
+                        diagonal + (left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1));
+                diagonal = prior;
+            }
+        }
+        return row[right.length()];
     }
 
     public static McpException invalidParams(String message) {

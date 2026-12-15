@@ -89,6 +89,8 @@ public class McpResourceHandler {
 
         boolean includeDdl = Boolean.TRUE.equals(args.get("includeDdl"));
         boolean includeClients = !Boolean.FALSE.equals(args.get("includeClients"));
+        List<String> fields = McpArgumentValidator.strings(args, "fields");
+        boolean compact = Boolean.TRUE.equals(args.get("compact"));
         norm.remove("includeDdl");
         norm.remove("includeClients");
         norm.remove("compact");
@@ -105,6 +107,9 @@ public class McpResourceHandler {
 
         Object raw = invoker.invokeDomainAction("infra_resources", action, principal, norm);
         raw = filterUnauthorizedLocations(principal, raw, singleEnv);
+        if ("search".equals(action) && raw instanceof Map && (!fields.isEmpty() || compact)) {
+            raw = projectSearchFields((Map<String, Object>) raw, fields, compact, invoker.getObjectMapper());
+        }
         if ("table-metadata".equals(action) || "table-inspect".equals(action)) {
             return applyIncludeDdlProjection(raw, includeDdl);
         }
@@ -112,6 +117,41 @@ public class McpResourceHandler {
             return enrichTopicHealth(principal, (Map<String, Object>) raw, singleEnv, includeClients);
         }
         return raw;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> projectSearchFields(Map<String, Object> raw,
+                                                            List<String> requested,
+                                                            boolean compact,
+                                                            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        Object recordsObj = raw.get("records");
+        if (!(recordsObj instanceof List)) {
+            return raw;
+        }
+        List<String> defaults = Arrays.asList("resourceKey", "resourceName", "logicalResourceName",
+                "productType", "resourceType", "environments", "instanceCount", "catalogStatus", "lastSeenAt");
+        Set<String> keep = new LinkedHashSet<String>(requested.isEmpty() ? defaults : requested);
+        keep.add("resourceKey");
+        List<Map<String, Object>> projected = new ArrayList<Map<String, Object>>();
+        for (Object record : (List<?>) recordsObj) {
+            if (record == null) {
+                continue;
+            }
+            Map<String, Object> source = record instanceof Map
+                    ? new LinkedHashMap<String, Object>((Map<String, Object>) record)
+                    : objectMapper.convertValue(
+                            record, new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() { });
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            for (Map.Entry<String, Object> entry : source.entrySet()) {
+                if (keep.contains(entry.getKey()) && entry.getValue() != null) {
+                    row.put(entry.getKey(), entry.getValue());
+                }
+            }
+            projected.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>(raw);
+        out.put("records", projected);
+        return out;
     }
 
     public Object handleRefreshWrite(McpPrincipal principal, String action, Map<String, Object> args) {
