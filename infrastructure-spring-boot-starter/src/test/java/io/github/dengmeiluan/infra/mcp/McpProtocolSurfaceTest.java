@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.mcp.audit.InMemoryMcpCallAuditStore;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -516,6 +518,122 @@ class McpProtocolSurfaceTest {
         assertEquals(JSON.readTree(text),
                 JSON.readTree(JSON.writeValueAsString(result.get("structuredContent"))),
                 "text content 与 structuredContent 必须是同一 JSON（两条解析路径同一事实）");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void compactTextHeaderKeepsValidatedStructuredContentAndSummarizesText() throws Exception {
+        McpProperties properties = properties();
+        MvcResult response = mvc(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .header(McpCallContext.COMPACT_TEXT_HEADER, "true")
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> rpc = JSON.readValue(response.getResponse().getContentAsString(), Map.class);
+        Map<String, Object> result = (Map<String, Object>) rpc.get("result");
+        Map<String, Object> structured = (Map<String, Object>) result.get("structuredContent");
+
+        assertNotNull(structured);
+        assertEquals("[ok] infra_connections.list (summary in structuredContent)",
+                ((Map<?, ?>) ((List<?>) result.get("content")).get(0)).get("text"));
+        assertDoesNotThrow(() -> new McpToolRegistry().validateOutput("infra_connections", structured));
+        assertFalse(JSON.readTree(JSON.writeValueAsString(structured)).toString().contains(":null"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryAliasPassesPreQuotaValidationForUnifiedSearch() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        String body = JSON.writeValueAsString(Map.of(
+                "jsonrpc", "2.0", "id", 1, "method", "tools/call",
+                "params", Map.of("name", "infra_search",
+                        "arguments", Map.of("action", "search", "query", "redis"))));
+
+        Map<String, Object> rpc = (Map<String, Object>) handler.handle(body, "Bearer " + TOKEN);
+
+        assertNull(rpc.get("error"), "query alias must pass required-keyword quota validation: " + rpc);
+        Map<String, Object> result = (Map<String, Object>) rpc.get("result");
+        assertFalse(Boolean.TRUE.equals(result.get("isError")), String.valueOf(result));
+        new McpToolRegistry().validateOutput("infra_search",
+                (Map<String, Object>) result.get("structuredContent"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recoverableActionForbiddenAndNotFoundErrorsCarryHintsAndExecutableNextCalls() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        Map<String, Object> actionError = result(handler, "infra_connections", "lis");
+        Map<String, Object> actionData = assertRecoverablePayload(actionError);
+        assertEquals("ACTION_UNSUPPORTED", actionData.get("errorCode"));
+        assertTrue(String.valueOf(actionData.get("hint")).contains("nextCall"));
+        assertEquals("list", ((Map<?, ?>) actionData.get("nextCall")).get("arguments") instanceof Map
+                ? ((Map<?, ?>) ((Map<?, ?>) actionData.get("nextCall")).get("arguments")).get("action") : null);
+
+        // FORBIDDEN (-32003) stays on JSON-RPC error channel with hint + nextCall in error.data
+        Map<String, Object> forbiddenRpc = (Map<String, Object>) handler.handle(
+                callBody("infra_configs", "list-namespaces"), "Bearer " + TOKEN);
+        Map<String, Object> forbiddenErr = (Map<String, Object>) forbiddenRpc.get("error");
+        assertNotNull(forbiddenErr, "FORBIDDEN must stay on JSON-RPC error channel");
+        assertEquals(Integer.valueOf(-32003), forbiddenErr.get("code"));
+        Map<String, Object> forbiddenData = (Map<String, Object>) forbiddenErr.get("data");
+        assertNotNull(forbiddenData);
+        assertEquals("FORBIDDEN", forbiddenData.get("errorCode"));
+        assertTrue(forbiddenData.get("hint") instanceof String);
+        assertEquals("infra_session", ((Map<?, ?>) forbiddenData.get("nextCall")).get("tool"));
+
+        McpToolDispatcher notFoundDispatcher = (principal, tool, action, arguments) -> {
+            throw McpException.resourceNotFound("infra://connections/conn-missing");
+        };
+        McpJsonRpcHandler notFoundHandler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), notFoundDispatcher);
+        Map<String, Object> notFound = result(notFoundHandler, "infra_connections", "list");
+        Map<String, Object> notFoundData = assertRecoverablePayload(notFound);
+        assertEquals("NOT_FOUND", notFoundData.get("errorCode"));
+        assertEquals("infra_search", ((Map<?, ?>) notFoundData.get("nextCall")).get("tool"));
+        assertEquals("conn-missing", ((Map<?, ?>) ((Map<?, ?>) notFoundData.get("nextCall")).get("arguments")).get("keyword"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> result(McpJsonRpcHandler handler, String tool, String action) throws Exception {
+        Map<String, Object> rpc = (Map<String, Object>) handler.handle(
+                callBody(tool, action), "Bearer " + TOKEN);
+        assertNull(rpc.get("error"), "Recoverable validation failures use the tool error channel: " + rpc);
+        return (Map<String, Object>) rpc.get("result");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> assertRecoverablePayload(Map<String, Object> result) throws Exception {
+        assertEquals(Boolean.TRUE, result.get("isError"));
+        assertNull(result.get("structuredContent"), "isError=true must omit structuredContent per MCP 2025-06-18");
+        List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
+        assertNotNull(content);
+        assertFalse(content.isEmpty());
+        String text = String.valueOf(content.get(0).get("text"));
+        JsonNode node = JSON.readTree(text);
+        assertNoNulls(node, "$");
+        Map<String, Object> payload = JSON.readValue(text, Map.class);
+        assertTrue(payload.get("hint") instanceof String);
+        return payload;
+    }
+
+    private static void assertNoNulls(JsonNode node, String path) {
+        assertFalse(node == null || node.isNull(), "Unexpected null JSON value at " + path);
+        if (node.isObject()) {
+            node.fields().forEachRemaining(entry -> assertNoNulls(entry.getValue(), path + "." + entry.getKey()));
+        } else if (node.isArray()) {
+            for (int i = 0; i < node.size(); i++) {
+                assertNoNulls(node.get(i), path + "[" + i + "]");
+            }
+        }
     }
 
     // ───────────────── 2026-11-19 R20：logging/setLevel（会话日志级别） ─────────────────

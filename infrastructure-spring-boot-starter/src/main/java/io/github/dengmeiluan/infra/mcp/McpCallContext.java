@@ -32,6 +32,7 @@ public class McpCallContext {
 
     /** 精简面开关：{@code ?surface=compact} 或请求头 {@code X-MCP-Surface: compact}。 */
     public static final String SURFACE_HEADER = "X-MCP-Surface";
+    public static final String COMPACT_TEXT_HEADER = "X-MCP-Compact-Text";
 
     private static final ThreadLocal<McpCallContext> CURRENT = new ThreadLocal<McpCallContext>();
 
@@ -44,6 +45,8 @@ public class McpCallContext {
     private String transport = "streamable-http";
     /** discovery 的精简面：只保留工具面（GUI 客户端的人不想要一屏资源/提示词）。 */
     private boolean compact;
+    /** Tool-result content text may summarize validated structuredContent when explicitly requested. */
+    private boolean compactText;
     /** 当前请求是否经由可信反代接入（用于决定是否可采信 XFF 首跳）。 */
     private boolean viaTrustedProxy;
     /** 认证通过后的 MCP Key ID（bootstrap yml key 时可为 null）。 */
@@ -114,6 +117,7 @@ public class McpCallContext {
         context.http = request.getMethod() + " " + request.getRequestURI();
         context.compact = isCompact(request.getParameter("surface"),
                 request.getHeader(SURFACE_HEADER));
+        context.compactText = isCompactText(request.getHeader(COMPACT_TEXT_HEADER));
         return context;
     }
 
@@ -133,6 +137,10 @@ public class McpCallContext {
     static boolean isCompact(String surfaceParam, String surfaceHeader) {
         return "compact".equalsIgnoreCase(trimToNull(surfaceParam))
                 || "compact".equalsIgnoreCase(trimToNull(surfaceHeader));
+    }
+
+    static boolean isCompactText(String header) {
+        return "true".equalsIgnoreCase(trimToNull(header));
     }
 
     static String trimToNull(String value) {
@@ -208,6 +216,14 @@ public class McpCallContext {
 
     public void setCompact(boolean compact) {
         this.compact = compact;
+    }
+
+    public boolean isCompactText() {
+        return compactText;
+    }
+
+    public void setCompactText(boolean compactText) {
+        this.compactText = compactText;
     }
 
     public boolean isViaTrustedProxy() {

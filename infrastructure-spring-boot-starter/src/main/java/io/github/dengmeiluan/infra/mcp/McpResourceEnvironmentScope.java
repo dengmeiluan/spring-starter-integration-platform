@@ -31,6 +31,15 @@ public final class McpResourceEnvironmentScope {
             InfrastructureResourceDetailVO detail,
             InfrastructureConnectionService connections,
             String requestedEnvironment) {
+        return filter(principal, detail, connections, requestedEnvironment, null);
+    }
+
+    public static InfrastructureResourceDetailVO filter(
+            McpPrincipal principal,
+            InfrastructureResourceDetailVO detail,
+            InfrastructureConnectionService connections,
+            String requestedEnvironment,
+            Map<String, InfrastructureConnectionVO> resolvedConnections) {
         if (detail == null || detail.getResource() == null || !isScoped(principal, requestedEnvironment)) {
             return detail;
         }
@@ -40,7 +49,8 @@ public final class McpResourceEnvironmentScope {
         Set<String> sourceKeys = new LinkedHashSet<String>();
         for (InfrastructureResourceLocationVO location : detail.getLocations()) {
             InfrastructureResourceLocationVO projected = filterLocation(
-                    principal, location, connections, requestedEnvironment, connectionEnvironmentAllowed);
+                    principal, location, connections, requestedEnvironment, connectionEnvironmentAllowed,
+                    resolvedConnections);
             if (projected == null) {
                 continue;
             }
@@ -56,7 +66,7 @@ public final class McpResourceEnvironmentScope {
             for (InfrastructureRelatedConnectionVO connection : detail.getRelatedConnections()) {
                 if (connection != null && connection.getId() != null
                         && connectionAllowed(principal, requestedEnvironment, connections,
-                                connectionEnvironmentAllowed, connection.getId())) {
+                                connectionEnvironmentAllowed, connection.getId(), resolvedConnections)) {
                     related.add(connection);
                 }
             }
@@ -89,7 +99,7 @@ public final class McpResourceEnvironmentScope {
             InfrastructureConnectionService connections,
             String requestedEnvironment) {
         return filterLocation(principal, location, connections, requestedEnvironment,
-                new HashMap<String, Boolean>());
+                new HashMap<String, Boolean>(), null);
     }
 
     private static InfrastructureResourceLocationVO filterLocation(
@@ -97,7 +107,8 @@ public final class McpResourceEnvironmentScope {
             InfrastructureResourceLocationVO location,
             InfrastructureConnectionService connections,
             String requestedEnvironment,
-            Map<String, Boolean> connectionEnvironmentAllowed) {
+            Map<String, Boolean> connectionEnvironmentAllowed,
+            Map<String, InfrastructureConnectionVO> resolvedConnections) {
         if (location == null || !locationAllowed(principal, location, requestedEnvironment)) {
             return null;
         }
@@ -107,7 +118,7 @@ public final class McpResourceEnvironmentScope {
         Map<String, String> attributes = new LinkedHashMap<String, String>(location.getSafeAttributes());
         String connectionId = attributes.get("connectionId");
         if (connectionId != null && !connectionAllowed(principal, requestedEnvironment,
-                connections, connectionEnvironmentAllowed, connectionId)) {
+                connections, connectionEnvironmentAllowed, connectionId, resolvedConnections)) {
             attributes.remove("connectionId");
         }
         return new InfrastructureResourceLocationVO(
@@ -126,7 +137,7 @@ public final class McpResourceEnvironmentScope {
             String connectionId,
             String requestedEnvironment) {
         return connectionAllowed(principal, requestedEnvironment, connections,
-                new HashMap<String, Boolean>(), connectionId);
+                new HashMap<String, Boolean>(), connectionId, null);
     }
 
     private static boolean isScoped(McpPrincipal principal, String requestedEnvironment) {
@@ -150,7 +161,8 @@ public final class McpResourceEnvironmentScope {
             String requestedEnvironment,
             InfrastructureConnectionService connections,
             Map<String, Boolean> cache,
-            String connectionId) {
+            String connectionId,
+            Map<String, InfrastructureConnectionVO> resolvedConnections) {
         if (!isScoped(principal, requestedEnvironment)) {
             return true;
         }
@@ -159,7 +171,14 @@ public final class McpResourceEnvironmentScope {
             return allowed.booleanValue();
         }
         boolean visible = false;
-        if (connections != null) {
+        if (resolvedConnections != null) {
+            InfrastructureConnectionVO resolved = resolvedConnections.get(connectionId);
+            visible = resolved != null
+                    && McpScopeEnforcer.isEnvironmentAllowed(principal, resolved.getEnvironment())
+                    && (requestedEnvironment == null || requestedEnvironment.trim().isEmpty()
+                            || Objects.equals(McpScopeEnforcer.normalizeEnv(resolved.getEnvironment()),
+                                    McpScopeEnforcer.normalizeEnv(requestedEnvironment)));
+        } else if (connections != null) {
             try {
                 InfrastructureConnectionVO connection = connections.findById(connectionId);
                 visible = connection != null

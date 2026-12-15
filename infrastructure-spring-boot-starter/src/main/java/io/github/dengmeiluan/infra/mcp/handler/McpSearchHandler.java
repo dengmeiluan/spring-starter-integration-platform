@@ -15,7 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 领域 Handler 2：{@code infra_search}（全 PG BM25 跨对象统一检索，支持 keyword/q 别名与作用域裁剪）。
+ * 领域 Handler 2：{@code infra_search}（全 PG BM25 跨对象统一检索，支持 keyword/q/query 别名与作用域裁剪）。
  */
 public class McpSearchHandler {
 

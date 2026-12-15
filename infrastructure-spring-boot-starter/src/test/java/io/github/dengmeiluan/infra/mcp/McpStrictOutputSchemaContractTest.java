@@ -72,6 +72,36 @@ class McpStrictOutputSchemaContractTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void queryAliasIsAcceptedByEveryKeywordSearchSurface() {
+        assertEquals("redis", McpArgumentValidator.keyword(Map.of("query", "redis")));
+        assertEquals("redis", McpArgumentValidator.keyword(Map.of("q", "redis")));
+        assertEquals("redis", McpArgumentValidator.keyword(Map.of("keyword", "redis")));
+        assertEquals("keyword", McpArgumentValidator.keyword(Map.of("q", "fallback", "keyword", "keyword")));
+
+        McpToolRegistry registry = new McpToolRegistry();
+        for (String tool : List.of("infra_search", "infra_connections", "infra_resources",
+                "infra_configs", "infra_platform_links")) {
+            Map<String, Object> properties = (Map<String, Object>) registry.find(tool)
+                    .getInputSchema().get("properties");
+            assertTrue(properties.containsKey("query"), tool + " inputSchema must declare query");
+        }
+
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_search", "search", Map.of("query", "redis")));
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_unified_search", "search", Map.of("query", "redis")));
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_connections", "list", Map.of("query", "redis")));
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_resources", "search", Map.of("query", "redis")));
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_config_center", "search-content", Map.of("query", "redis")));
+        assertDoesNotThrow(() -> McpActionArguments.requireKnownArguments(
+                "infra_platform_links", "list", Map.of("query", "redis")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void defaultCensusIsBoundedForTwoHundredConnectionsAndStrictValid() throws Exception {
         InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
         List<InfrastructureConnectionVO> rows = new ArrayList<>();

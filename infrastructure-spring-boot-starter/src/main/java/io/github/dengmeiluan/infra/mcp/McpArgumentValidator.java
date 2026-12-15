@@ -17,7 +17,7 @@ import java.util.Set;
  *   <li>{@link #strings} 兼容单字符串（{@code "qa"}）、逗号分隔（{@code "qa,uat"}）与数组，绝不静默吞参；</li>
  *   <li>{@link #enumValue} 大小写不敏感自动归一（{@code "mysql" -> "MYSQL"}），非法时抛出带完整
  *       {@code validValues} 清单的 {@link InvalidArgumentException}；</li>
- *   <li>{@link #keyword} 跨工具互认 {@code keyword} 与 {@code q} 别名；</li>
+ *   <li>{@link #keyword} 跨工具互认 {@code keyword}、{@code q} 与 {@code query} 别名；</li>
  *   <li>{@link #pageSize} 统一默认 {@value #DEFAULT_PAGE_SIZE}、硬顶 {@value #MAX_PAGE_SIZE}。</li>
  * </ul>
  */
@@ -89,7 +89,11 @@ public final class McpArgumentValidator {
     /** 跨工具互认搜索词别名：优先 {@code keyword}，缺省回落 {@code q}。 */
     public static String keyword(Map<String, Object> args) {
         String kw = string(args, "keyword");
-        return kw != null ? kw : string(args, "q");
+        if (kw != null) {
+            return kw;
+        }
+        String q = string(args, "q");
+        return q != null ? q : string(args, "query");
     }
 
     /** 大小写不敏感枚举解析；非法时返回完整 {@code validValues} 列表供 AI 一次纠偏。 */

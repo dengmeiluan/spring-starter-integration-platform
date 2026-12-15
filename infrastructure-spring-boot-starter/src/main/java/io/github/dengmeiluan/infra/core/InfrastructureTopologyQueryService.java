@@ -306,7 +306,8 @@ public class InfrastructureTopologyQueryService {
                 InfrastructureDependencyEdgeStore.TYPE_CONNECTION, connectionIds, environments);
         Set<String> allowedNamespaces = namespaces == null || namespaces.isEmpty()
                 ? null : new LinkedHashSet<String>(namespaces);
-        Map<String, Map<String, Object>> configs = new LinkedHashMap<String, Map<String, Object>>();
+        Map<String, Map<String, Object>> definingConfigs = new LinkedHashMap<String, Map<String, Object>>();
+        Map<String, Map<String, Object>> referencingConfigs = new LinkedHashMap<String, Map<String, Object>>();
         for (DependencyEdge edge : incoming) {
             String[] coordinate = edge.getSourceKey().split("\\|", 3);
             if (coordinate.length != 3
@@ -320,11 +321,21 @@ public class InfrastructureTopologyQueryService {
             if (edge.getEnvironment() != null) {
                 row.put("environment", edge.getEnvironment());
             }
-            configs.putIfAbsent(edge.getSourceKey(), row);
+            row.put("confidence", Integer.valueOf(edge.getConfidence()));
+            if (edge.getEvidence() != null) {
+                row.put("evidence", edge.getEvidence());
+            }
+            if (InfrastructureDependencyEdgeStore.EDGE_CONFIG_DEFINES_CONN.equals(edge.getEdgeType())) {
+                definingConfigs.putIfAbsent(edge.getSourceKey(), row);
+            } else {
+                referencingConfigs.putIfAbsent(edge.getSourceKey(), row);
+            }
         }
+        Set<String> configKeys = new LinkedHashSet<String>(definingConfigs.keySet());
+        configKeys.addAll(referencingConfigs.keySet());
         List<DependencyEdge> appEdges = edgeStore.findByTargets(
                 InfrastructureDependencyEdgeStore.TYPE_CONFIG,
-                new ArrayList<String>(configs.keySet()), environments);
+                new ArrayList<String>(configKeys), environments);
         Set<String> apps = new LinkedHashSet<String>();
         for (DependencyEdge edge : appEdges) {
             if (InfrastructureDependencyEdgeStore.TYPE_APP.equals(edge.getSourceType())) {
@@ -332,7 +343,8 @@ public class InfrastructureTopologyQueryService {
             }
         }
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("referencingConfigs", new ArrayList<Map<String, Object>>(configs.values()));
+        result.put("definingConfigs", new ArrayList<Map<String, Object>>(definingConfigs.values()));
+        result.put("referencingConfigs", new ArrayList<Map<String, Object>>(referencingConfigs.values()));
         result.put("affectedApps", new ArrayList<String>(apps));
         return result;
     }

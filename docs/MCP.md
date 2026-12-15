@@ -133,6 +133,9 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 ## 4. 工具面（读为主 + 白名单写动作）
 
+支持关键词检索的动作统一接受 `keyword`、`q` 与 `query` 三种参数名。`keyword` 优先，其次读取 `q`，最后读取 `query`。
+这适用于统一搜索、连接与资源目录检索、配置检索及平台链接列表。
+
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
 > **2026-11-24 提示词 `infra_export_connections_to_dbx`**（第 7 条）：把「导出不是写、

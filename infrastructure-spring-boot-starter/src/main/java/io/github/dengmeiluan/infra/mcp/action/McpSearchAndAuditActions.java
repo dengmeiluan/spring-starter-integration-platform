@@ -55,7 +55,7 @@ public final class McpSearchAndAuditActions {
             }
             if ("search".equals(action)) {
                 requireAnyViewPermission(principal);
-                String keyword = str(args, "q");
+                String keyword = McpArgumentValidator.keyword(args);
                 int limit = integer(args, "limit", 8);
                 /*
                  * 2026-11-19：补 offset 翻页（此前只有 limit≤20，命中多于 20 条时模型
@@ -269,7 +269,7 @@ public final class McpSearchAndAuditActions {
                 filter.setRiskLevel(str(args, "riskLevel"));
                 filter.setEnvironment(str(args, "environment"));
                 filter.setActor(str(args, "actor"));
-                filter.setKeyword(str(args, "keyword"));
+                filter.setKeyword(McpArgumentValidator.keyword(args));
                 filter.setGuardOnly(bool(args, "guardOnly", false));
                 int pageNum = integer(args, "pageNum", 1);
                 if (pageNum < 1) {
@@ -330,7 +330,7 @@ public final class McpSearchAndAuditActions {
                 String keyId = str(args, "keyId");
                 String window = requireChoiceOrNull(args, "window", ADMIN_WINDOW_VALUES);
                 String status = requireChoiceOrNull(args, "status", ADMIN_STATUS_VALUES);
-                String keyword = str(args, "keyword");
+                String keyword = McpArgumentValidator.keyword(args);
                 Integer minMs = optionalInteger(args, "minMs");
                 if (minMs != null && minMs.intValue() < 0) {
                     throw McpException.invalidParams(
@@ -397,7 +397,7 @@ public final class McpSearchAndAuditActions {
                 String keyId = str(args, "keyId");
                 String window = requireChoiceOrNull(args, "window", ADMIN_WINDOW_VALUES);
                 String status = requireChoiceOrNull(args, "status", ADMIN_STATUS_VALUES);
-                String keyword = str(args, "keyword");
+                String keyword = McpArgumentValidator.keyword(args);
                 Integer minMs = optionalInteger(args, "minMs");
                 if (minMs != null && minMs.intValue() < 0) {
                     throw McpException.invalidParams(
@@ -558,7 +558,7 @@ public final class McpSearchAndAuditActions {
      * （与平台链接 list 同判例：翻过头是正常结果）。页大小沿用 calls 的默认 20 / 上限 200。
      */
     private Object adminKeysList(McpPrincipal principal, Map<String, Object> args) {
-        String keyword = str(args, "keyword");
+        String keyword = McpArgumentValidator.keyword(args);
         int pageNum = integer(args, "pageNum", 1);
         if (pageNum < 1) {
             throw McpException.invalidParams("参数 \"pageNum\" 必须 ≥ 1，实际收到:" + pageNum);

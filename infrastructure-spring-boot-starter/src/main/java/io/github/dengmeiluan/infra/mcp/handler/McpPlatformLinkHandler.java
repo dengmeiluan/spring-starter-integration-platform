@@ -37,6 +37,7 @@ public class McpPlatformLinkHandler {
                 legacyArgs.put("keyword", kw);
             }
             legacyArgs.remove("q");
+            legacyArgs.remove("query");
             Object raw = invoker.invokeDomainAction("infra_platform_links", "list", principal, legacyArgs);
             if (raw instanceof Map) {
                 return filterPlatformLinksPage((Map<String, Object>) raw, principal);

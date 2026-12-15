@@ -62,6 +62,7 @@ public class McpResourceHandler {
             norm.put("keyword", kw);
         }
         norm.remove("q");
+        norm.remove("query");
 
         List<String> reqEnvs = McpArgumentValidator.strings(args, "environments");
         if (!reqEnvs.isEmpty() || "search".equals(action)) {

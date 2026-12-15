@@ -253,6 +253,7 @@ public final class McpConfigActions {
         clean.remove("leftEnvironment");
         clean.remove("rightEnvironment");
         clean.remove("q");
+        clean.remove("query");
         return clean;
     }
 

@@ -115,9 +115,21 @@ public final class McpSchemaContracts {
         schema.put("properties", properties);
         schema.put("required", Arrays.asList("action", "ok", "data"));
         schema.put("additionalProperties", Boolean.FALSE);
-        schema.put("if", asyncCondition);
-        schema.put("then", asyncThen);
-        schema.put("else", syncElse);
+        Map<String, Object> successSchema = new LinkedHashMap<String, Object>();
+        successSchema.put("if", asyncCondition);
+        successSchema.put("then", asyncThen);
+        successSchema.put("else", syncElse);
+
+        Map<String, Object> errorCondition = new LinkedHashMap<String, Object>();
+        errorCondition.put("properties", java.util.Collections.<String, Object>singletonMap(
+                "ok", java.util.Collections.<String, Object>singletonMap("const", Boolean.FALSE)));
+        errorCondition.put("required", java.util.Collections.singletonList("ok"));
+        Map<String, Object> errorThen = new LinkedHashMap<String, Object>();
+        errorThen.put("properties", java.util.Collections.<String, Object>singletonMap("data", openDataSchema));
+
+        schema.put("if", errorCondition);
+        schema.put("then", errorThen);
+        schema.put("else", successSchema);
         return schema;
     }
 

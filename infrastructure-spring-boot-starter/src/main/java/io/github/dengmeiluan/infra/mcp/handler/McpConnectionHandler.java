@@ -44,6 +44,7 @@ public class McpConnectionHandler {
             norm.put("keyword", kw);
         }
         norm.remove("q");
+        norm.remove("query");
 
         List<String> reqEnvs = McpArgumentValidator.strings(args, "environments");
         if (!reqEnvs.isEmpty() || "list".equals(action) || "instances".equals(action) || "census".equals(action)) {
@@ -113,6 +114,11 @@ public class McpConnectionHandler {
             McpScopeEnforcer.requireNonProdWrite(principal, env, null, confirm, "infra_ops_write.connection-refresh");
         }
         Map<String, Object> legacyArgs = new LinkedHashMap<String, Object>(args);
+        String keyword = McpArgumentValidator.keyword(args);
+        if (keyword != null) {
+            legacyArgs.put("keyword", keyword);
+        }
+        legacyArgs.remove("query");
         legacyArgs.put("environments", envs);
         return invoker.invokeDomainAction("infra_connections", "refresh", principal, legacyArgs);
     }

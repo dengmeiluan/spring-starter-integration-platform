@@ -11,6 +11,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureCancelContext;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder.McpCallContextView;
+import io.github.dengmeiluan.infra.mcp.action.McpActionArguments;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -826,8 +827,8 @@ public class McpJsonRpcHandler {
         McpPrincipal principal = accessService.authenticate(authorizationHeader);
         populateActorContext(context, principal);
         if (params == null || !params.hasNonNull("name")) {
-            return withProtocolFields(success(id, recoverableErrorResult(null, "INVALID_PARAMS",
-                    "参数 name 缺失", null, null, null)), context);
+            return withProtocolFields(success(id, recoverableErrorResult(null, null, "INVALID_PARAMS",
+                    "参数 name 缺失", Collections.<String, Object>emptyMap(), null, null, null)), context);
         }
         String tool = params.get("name").asText();
         Map<String, Object> arguments = params.has("arguments") && params.get("arguments").isObject()
@@ -852,7 +853,7 @@ public class McpJsonRpcHandler {
                     }
                 }
                 return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
+                        context, argsDigest, quotaReserved, arguments,
                         "TOOL_NOT_FOUND", "未知工具: " + tool, availableTools, null, null);
             }
             if (definition.isAdminOnly() && !McpToolRegistry.visibleTo(definition, principal)) {
@@ -867,7 +868,7 @@ public class McpJsonRpcHandler {
             }
             if (action == null || action.isEmpty() || !definition.getActions().contains(action)) {
                 return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
+                        context, argsDigest, quotaReserved, arguments,
                         "ACTION_UNSUPPORTED", "工具 " + tool + " 不支持动作: " + action,
                         new ArrayList<String>(definition.getActions()), null, null);
             }
@@ -893,7 +894,7 @@ public class McpJsonRpcHandler {
                     cancelRequestId, principal, context);
         } catch (McpArgumentValidator.InvalidArgumentException argEx) {
             return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                    context, argsDigest, quotaReserved,
+                    context, argsDigest, quotaReserved, arguments,
                     argEx.getErrorCode(), argEx.getMessage(), argEx.getValidValues(), null, null);
         } catch (McpException ex) {
             if (ex.getCode() == -32004 && ex.getData() != null && Boolean.TRUE.equals(ex.getData().get("asyncAccepted"))) {
@@ -903,7 +904,7 @@ public class McpJsonRpcHandler {
                 accessService.audit(principal, tool, action, true, "async:" + taskId);
                 accessService.recordCall(principal, tool, true, System.currentTimeMillis() - invokeStartedAt);
                 audit("tools/call", tool, action, true, true, startedAt, context, principal, argsDigest);
-                return withProtocolFields(success(id, contentResult(action, asyncEnvelope, definition, principal)), context);
+                return withProtocolFields(success(id, contentResult(action, asyncEnvelope, definition, principal, context)), context);
             }
             if (isRecoverableToolException(ex)) {
                 String errCode = extractErrorCode(ex);
@@ -913,7 +914,7 @@ public class McpJsonRpcHandler {
                 Map<String, Object> nextCall = ex.getData() != null && ex.getData().get("nextCall") instanceof Map
                         ? (Map<String, Object>) ex.getData().get("nextCall") : null;
                 return recordRecoverableToolError(id, principal, tool, action, startedAt, invokeStartedAt,
-                        context, argsDigest, quotaReserved,
+                        context, argsDigest, quotaReserved, arguments,
                         errCode, ex.getMessage(), validVals, candidates, nextCall);
             }
             accessService.audit(principal, tool, action, false, ex.getMessage());
@@ -946,7 +947,7 @@ public class McpJsonRpcHandler {
                     keyPrefix(principal), tool, action,
                     Long.valueOf(System.currentTimeMillis() - invokeStartedAt));
         }
-        return withProtocolFields(success(id, contentResult(action, data, definition, principal)), context);
+        return withProtocolFields(success(id, contentResult(action, data, definition, principal, context)), context);
     }
 
     /**
@@ -1052,7 +1053,7 @@ public class McpJsonRpcHandler {
         }
         if (McpToolRegistry.TOOL_SEARCH.equals(tool) && "search".equals(action)) {
             if (McpArgumentValidator.keyword(safeArgs) == null) {
-                throw McpException.invalidParams("参数 keyword（或别名 q）必填");
+                throw McpException.invalidParams("参数 keyword、q 或 query 必填");
             }
         }
     }
@@ -1061,7 +1062,8 @@ public class McpJsonRpcHandler {
                                                            String tool, String action,
                                                            long startedAt, long invokeStartedAt,
                                                            McpCallContext context, String argsDigest,
-                                                           boolean billable, String errorCode,
+                                                           boolean billable, Map<String, Object> arguments,
+                                                           String errorCode,
                                                            String message, List<String> validValues,
                                                            Object candidates, Map<String, Object> nextCall)
             throws JsonProcessingException {
@@ -1074,23 +1076,161 @@ public class McpJsonRpcHandler {
             LOG.warn("[mcp-tool-error] key={} tool={} action={} errorCode={} message={}",
                     keyPrefix(principal), tool, action, errorCode, message);
         }
-        return withProtocolFields(success(id, recoverableErrorResult(action, errorCode, message, validValues, candidates, nextCall)), context);
+        return withProtocolFields(success(id, recoverableErrorResult(tool, action, errorCode, message,
+                arguments, validValues, candidates, nextCall)), context);
     }
 
-    private Map<String, Object> recoverableErrorResult(String action, String errorCode, String message,
+    private Map<String, Object> recoverableErrorResult(String tool, String action, String errorCode, String message,
+                                                       Map<String, Object> arguments,
                                                        List<String> validValues, Object candidates,
                                                        Map<String, Object> nextCall)
             throws JsonProcessingException {
+        Map<String, Object> suggestedCall = nextCall == null
+                ? recoverableNextCall(tool, action, errorCode, message, arguments, validValues) : nextCall;
+        String hint = recoverableHint(errorCode, message, validValues, suggestedCall);
         List<?> candidateList = candidates instanceof List ? (List<?>) candidates : null;
         Map<String, Object> payload = McpStructuredContentNormalizer.buildRecoverableError(
-                action, errorCode, message, validValues, candidateList, nextCall);
+                action, errorCode, message, hint, validValues, candidateList, suggestedCall);
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
         content.put("text", objectMapper.writeValueAsString(payload));
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("content", Collections.singletonList(content));
         result.put("isError", Boolean.TRUE);
+        // MCP 2025-06-18 contract: isError=true omits structuredContent so strict clients
+        // never validate error envelopes against success outputSchema; structured error JSON
+        // (including errorCode, hint, validValues, nextCall) is carried cleanly in content[0].text.
         return result;
+    }
+
+    private static Map<String, Object> recoverableNextCall(String tool, String action, String errorCode,
+                                                          String message, Map<String, Object> arguments,
+                                                          List<String> validValues) {
+        String code = errorCode == null ? "INVALID_PARAMS" : errorCode;
+        Map<String, Object> args = arguments == null ? Collections.<String, Object>emptyMap() : arguments;
+        if ("FORBIDDEN".equals(code)) {
+            return nextCall(McpToolRegistry.TOOL_SESSION, Map.of("action", "session"),
+                    "查看当前 Key 的权限与作用域");
+        }
+        if ("TOOL_NOT_FOUND".equals(code)) {
+            String unknownTool = tool == null ? "" : tool;
+            return nextCall(McpToolRegistry.TOOL_SEARCH,
+                    Map.of("action", "search", "keyword", unknownTool), "搜索授权目录中的相关对象");
+        }
+        if ("NOT_FOUND".equals(code) || "RESOURCE_NOT_FOUND".equals(code)) {
+            String keyword = McpArgumentValidator.keyword(args);
+            if (keyword == null) {
+                for (String key : Arrays.asList("connectionId", "resourceKey", "serviceId", "target", "dataId", "id")) {
+                    keyword = McpArgumentValidator.string(args, key);
+                    if (keyword != null) {
+                        break;
+                    }
+                }
+            }
+            if (keyword == null && message != null) {
+                java.util.regex.Matcher uriMatcher = java.util.regex.Pattern
+                        .compile("infra://[a-zA-Z0-9_-]+/([^\\s\"'：:（）()]+)")
+                        .matcher(message);
+                if (uriMatcher.find()) {
+                    keyword = uriMatcher.group(1);
+                }
+            }
+            String effectiveKeyword = (keyword == null || keyword.trim().isEmpty())
+                    ? (tool == null ? "infra" : tool) : keyword.trim();
+            return nextCall(McpToolRegistry.TOOL_SEARCH,
+                    Map.of("action", "search", "keyword", effectiveKeyword), "先搜索当前授权范围内的精确对象");
+        }
+        if ("ACTION_UNSUPPORTED".equals(code)) {
+            McpToolDefinition definition = tool == null ? null : new McpToolRegistry().find(tool);
+            String suggestion = extractSuggestion(message);
+            if (suggestion == null && definition != null) {
+                suggestion = McpActionArguments.didYouMean(action,
+                        new java.util.LinkedHashSet<String>(definition.getActions()));
+            }
+            if (suggestion == null) {
+                return null;
+            }
+            Map<String, Object> suggestedArgs = new LinkedHashMap<String, Object>();
+            suggestedArgs.put("action", suggestion);
+            java.util.Set<String> allowed = McpActionArguments.KNOWN_ARGUMENTS.get(tool + "." + suggestion);
+            if (allowed != null) {
+                for (Map.Entry<String, Object> entry : args.entrySet()) {
+                    if (allowed.contains(entry.getKey())) {
+                        suggestedArgs.put(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            return nextCall(tool, suggestedArgs, "重试相近的已支持动作");
+        }
+        if ("INVALID_PARAMS".equals(code) || "INVALID_ARGUMENT".equals(code)) {
+            String suggestion = extractSuggestion(message);
+            String invalidKey = extractQuotedValue(message);
+            if (suggestion == null || invalidKey == null || !args.containsKey(invalidKey)
+                    || tool == null || action == null) {
+                return null;
+            }
+            Map<String, Object> corrected = new LinkedHashMap<String, Object>(args);
+            Object invalidValue = corrected.remove(invalidKey);
+            corrected.put(suggestion, invalidValue);
+            return nextCall(tool, corrected, "按参数名建议修正后重试");
+        }
+        return null;
+    }
+
+    private static Map<String, Object> nextCall(String tool, Map<String, Object> arguments, String reason) {
+        Map<String, Object> call = new LinkedHashMap<String, Object>();
+        call.put("tool", tool);
+        call.put("arguments", arguments);
+        call.put("reason", reason);
+        return call;
+    }
+
+    private static String extractSuggestion(String message) {
+        if (message == null) {
+            return null;
+        }
+        String marker = "didYouMean=";
+        int start = message.indexOf(marker);
+        if (start < 0) {
+            return null;
+        }
+        start += marker.length();
+        int end = start;
+        while (end < message.length() && Character.isLetterOrDigit(message.charAt(end))
+                || end < message.length() && (message.charAt(end) == '-' || message.charAt(end) == '_')) {
+            end++;
+        }
+        return end == start ? null : message.substring(start, end);
+    }
+
+    private static String extractQuotedValue(String message) {
+        if (message == null) {
+            return null;
+        }
+        int start = message.indexOf('"');
+        int end = start < 0 ? -1 : message.indexOf('"', start + 1);
+        return end <= start + 1 ? null : message.substring(start + 1, end);
+    }
+
+    private static String recoverableHint(String errorCode, String message, List<String> validValues,
+                                          Map<String, Object> nextCall) {
+        if ("FORBIDDEN".equals(errorCode)) {
+            return "调用 infra_session.session 查看 Key 权限与作用域，再使用具备对应权限的 Key 或收窄筛选范围";
+        }
+        if ("NOT_FOUND".equals(errorCode) || "RESOURCE_NOT_FOUND".equals(errorCode)) {
+            return "先在当前授权范围内搜索可见对象，并使用返回的精确 ID 重试";
+        }
+        if ("TOOL_NOT_FOUND".equals(errorCode)) {
+            return "核对工具名称，或先搜索当前授权范围内的相关对象";
+        }
+        if ("ACTION_UNSUPPORTED".equals(errorCode)) {
+            return nextCall == null
+                    ? "从 validValues 选择支持的动作后重试"
+                    : "按 nextCall 中建议的动作重试";
+        }
+        return validValues == null || validValues.isEmpty()
+                ? "根据 message 检查参数名称、类型与必填项后重试"
+                : "从 validValues 选择合法值并修正参数后重试";
     }
 
     private static boolean isRecoverableToolException(McpException ex) {
@@ -1098,6 +1238,8 @@ public class McpJsonRpcHandler {
             return false;
         }
         int code = ex.getCode();
+        // -32003 (FORBIDDEN) stays on JSON-RPC error channel for fail-closed authz/whitelist contract,
+        // enriched with error.data.{errorCode, hint, nextCall} in failure(id, ex).
         return code == -32602 || code == -32002;
     }
 
@@ -1110,11 +1252,11 @@ public class McpJsonRpcHandler {
         if (colon > 0 && colon <= 40) {
             String prefix = msg.substring(0, colon).trim();
             if (prefix.matches("[A-Z0-9_]+")) {
-                return prefix;
+                return "RESOURCE_NOT_FOUND".equals(prefix) ? "NOT_FOUND" : prefix;
             }
         }
         if (ex.getCode() == -32002) {
-            return "RESOURCE_NOT_FOUND";
+            return "NOT_FOUND";
         }
         if (ex.getCode() == -32003) {
             return "FORBIDDEN";
@@ -1161,7 +1303,8 @@ public class McpJsonRpcHandler {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> contentResult(String action, Object rawData,
-                                              McpToolDefinition definition, McpPrincipal principal)
+                                              McpToolDefinition definition, McpPrincipal principal,
+                                              McpCallContext context)
             throws JsonProcessingException {
         Map<String, Object> envelope;
         if (rawData instanceof Map && isAlreadyEnvelope((Map<String, Object>) rawData)) {
@@ -1177,14 +1320,18 @@ public class McpJsonRpcHandler {
         if (definition != null && definition.getOutputSchema() != null) {
             registry.validateOutput(definition.getName(), guarded);
         }
-        String text = objectMapper.writeValueAsString(guarded);
+        boolean hasStructuredContent = definition != null && definition.getOutputSchema() != null;
+        String text = context != null && context.isCompactText() && hasStructuredContent
+                ? "[ok] " + definition.getName() + "." + (action == null ? "" : action)
+                        + " (summary in structuredContent)"
+                : objectMapper.writeValueAsString(guarded);
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
         content.put("text", text);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("content", Collections.singletonList(content));
         result.put("isError", Boolean.FALSE);
-        if (definition != null && definition.getOutputSchema() != null) {
+        if (hasStructuredContent) {
             result.put("structuredContent", guarded);
         }
         return result;
@@ -2356,6 +2503,14 @@ public class McpJsonRpcHandler {
             }
             data.put("quotaCode", ex.getQuotaCode());
             data.put("retryAfter", ex.getRetryAfterSeconds());
+        } else if (ex.getCode() == -32003) {
+            if (data == null) {
+                data = new LinkedHashMap<String, Object>();
+            }
+            data.putIfAbsent("errorCode", "FORBIDDEN");
+            data.putIfAbsent("hint", "当前 Key 缺少权限或超出工具/环境/命名空间作用域，请先调用 infra_session.session 检查身份与允许范围");
+            data.putIfAbsent("nextCall", nextCall(McpToolRegistry.TOOL_SESSION,
+                    Map.of("action", "session"), "查看当前 Key 的权限与作用域"));
         }
         if (data != null && !data.isEmpty()) {
             error.put("data", data);

@@ -206,17 +206,19 @@ public class McpResourceReader {
             throw McpException.forbidden("连接中心模块未装配：资源 " + McpResourceRegistry.CONNECTIONS
                     + "/{connectionId} 不可用");
         }
-        InfrastructureConnectionQuery request = new InfrastructureConnectionQuery();
-        request.setKeyword(connectionId);
-        request.setPageNum(1);
-        request.setPageSize(LOOKUP_PAGE_SIZE);
-        InfrastructureConnectionListVO list = connectionService.list(request);
-        InfrastructureConnectionVO matched = null;
-        if (list != null && list.getRecords() != null) {
-            for (InfrastructureConnectionVO record : list.getRecords()) {
-                if (connectionId.equals(record.getConnectionId())) {
-                    matched = record;
-                    break;
+        InfrastructureConnectionVO matched = connectionService.findById(connectionId);
+        if (matched == null) {
+            InfrastructureConnectionQuery request = new InfrastructureConnectionQuery();
+            request.setKeyword(connectionId);
+            request.setPageNum(1);
+            request.setPageSize(LOOKUP_PAGE_SIZE);
+            InfrastructureConnectionListVO list = connectionService.list(request);
+            if (list != null && list.getRecords() != null) {
+                for (InfrastructureConnectionVO record : list.getRecords()) {
+                    if (connectionId.equals(record.getConnectionId())) {
+                        matched = record;
+                        break;
+                    }
                 }
             }
         }

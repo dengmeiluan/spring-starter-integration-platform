@@ -348,6 +348,7 @@ public class McpToolRegistry {
         p.put("actor", typeOnly("string"));
         p.put("guardOnly", typeOnly("boolean"));
         p.put("keyword", typeOnly("string"));
+        p.put("query", typeOnly("string"));
         p.put("limit", typeOnly("integer"));
         p.put("pageNum", typeOnly("integer"));
         p.put("pageSize", typeOnly("integer"));
@@ -358,6 +359,7 @@ public class McpToolRegistry {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
         p.put("keyword", strProp("Keyword (alias: q)"));
         p.put("q", typeOnly("string"));
+        p.put("query", strProp("Search query (aliases: keyword, q)"));
         p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
         p.put("namespaces", strArrayProp("Namespaces"));
         p.put("types", enumArrayProp("Types",
@@ -372,6 +374,7 @@ public class McpToolRegistry {
         p.put("connectionId", typeOnly("string"));
         p.put("keyword", strProp("Keyword (alias: q)"));
         p.put("q", typeOnly("string"));
+        p.put("query", strProp("Search query (aliases: keyword, q)"));
         p.put("environments", enumArrayProp("Envs", ENVIRONMENTS));
         p.put("productTypes", enumArrayProp("Products", PRODUCT_TYPES));
         p.put("categories", enumArrayProp("Categories", CATEGORIES));
@@ -416,6 +419,7 @@ public class McpToolRegistry {
         p.put("resourceKey", typeOnly("string"));
         p.put("keyword", strProp("Keyword (alias: q)"));
         p.put("q", typeOnly("string"));
+        p.put("query", strProp("Search query (aliases: keyword, q)"));
         p.put("matchMode", typeOnly("string"));
         p.put("parentPath", typeOnly("string"));
         p.put("tableName", typeOnly("string"));
@@ -469,6 +473,7 @@ public class McpToolRegistry {
         p.put("dataIds", strArrayProp("Batch Data IDs (1..10)"));
         p.put("keyword", strProp("Keyword (alias: q)"));
         p.put("q", typeOnly("string"));
+        p.put("query", strProp("Search query (aliases: keyword, q)"));
         p.put("nid", typeOnly("integer"));
         p.put("leftNamespaceId", typeOnly("string"));
         p.put("rightNamespaceId", typeOnly("string"));
@@ -501,6 +506,7 @@ public class McpToolRegistry {
         p.put("id", typeOnly("integer"));
         p.put("keyword", strProp("Keyword (alias: q)"));
         p.put("q", typeOnly("string"));
+        p.put("query", strProp("Search query (aliases: keyword, q)"));
         p.put("environment", enumProp("Env", ENVIRONMENTS));
         p.put("platformGroup", typeOnly("string"));
         p.put("sortBy", enumProp("Sort", Arrays.asList("linkName", "platformGroup", "environment", "sortNo")));
@@ -537,6 +543,7 @@ public class McpToolRegistry {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
         p.put("environments", enumArrayProp("Non-prod envs", Arrays.asList("dev", "qa", "uat")));
         p.put("keyword", typeOnly("string"));
+        p.put("query", typeOnly("string"));
         p.put("productTypes", enumArrayProp("Products", PRODUCT_TYPES));
         p.put("pageNum", typeOnly("integer"));
         p.put("pageSize", typeOnly("integer"));
@@ -567,6 +574,7 @@ public class McpToolRegistry {
         p.put("status", enumProp("Status", Arrays.asList("all", "ok", "fail")));
         p.put("minMs", typeOnly("integer"));
         p.put("keyword", typeOnly("string"));
+        p.put("query", typeOnly("string"));
         p.put("limit", typeOnly("integer"));
         p.put("offset", typeOnly("integer"));
         p.put("pageNum", typeOnly("integer"));

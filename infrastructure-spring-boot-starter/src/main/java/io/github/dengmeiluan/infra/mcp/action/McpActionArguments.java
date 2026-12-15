@@ -566,6 +566,8 @@ public final class McpActionArguments {
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
                 "q", "limit", "offset", "environments", "namespaces", "types");
+        registerKnownArguments(known, "infra_search.search",
+                "keyword", "q", "query", "limit", "offset", "environments", "namespaces", "types");
         // 2026-11-19 刀3：审计查询（与 REST /keys/calls 的查询参数同名同义，四同步之一）。
         registerKnownArguments(known, "infra_mcp_admin.calls",
                 "keyId", "window", "status", "minMs", "keyword", "limit", "offset");
@@ -594,7 +596,11 @@ public final class McpActionArguments {
 
     public static void registerKnownArguments(Map<String, Set<String>> known,
                                                String toolAction, String... params) {
-        known.put(toolAction, Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(params))));
+        Set<String> allowed = new HashSet<String>(Arrays.asList(params));
+        if (allowed.contains("keyword") || allowed.contains("q")) {
+            allowed.add("query");
+        }
+        known.put(toolAction, Collections.unmodifiableSet(allowed));
     }
 
 /**

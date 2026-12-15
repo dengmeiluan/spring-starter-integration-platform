@@ -18,6 +18,8 @@ const registry = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpTo
 const invoker = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolInvoker.java');
 const dispatcher = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolDispatcher.java');
 const docs = read('../../../docs/MCP.md');
+const actionArguments = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/action/McpActionArguments.java');
+const argumentValidator = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpArgumentValidator.java');
 
 const declared = [...registry.matchAll(/public static final String TOOL_[A-Z_]+ = "(infra_[a-z_]+)";/g)].map((m) => m[1]);
 const toolConstMap = new Map(
@@ -34,6 +36,13 @@ test('声明的工具面与派发实现一一对应（declared == dispatchable�
     [...new Set(declared)].sort(),
     'McpToolRegistry 声明的工具与 McpToolInvoker 实际派发的工具不一致',
   );
+});
+
+test('keyword、q、query 检索别名在输入 schema、动作白名单、解析器与文档中一致', () => {
+  assert.match(registry, /p\.put\(\"query\", strProp\(\"Search query/);
+  assert.match(actionArguments, /allowed\.contains\(\"keyword\"\) \|\| allowed\.contains\(\"q\"\)/);
+  assert.match(argumentValidator, /string\(args, \"query\"\)/);
+  assert.match(docs, /keyword.*q.*query/s);
 });
 
 test('McpToolInvoker 是实现稳定 dispatcher 契约的路由门面', () => {

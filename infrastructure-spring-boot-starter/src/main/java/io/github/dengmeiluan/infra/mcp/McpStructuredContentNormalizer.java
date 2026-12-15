@@ -59,16 +59,16 @@ public final class McpStructuredContentNormalizer {
     public static Map<String, Object> buildRecoverableError(String action,
                                                             String errorCode,
                                                             String message,
+                                                            String hint,
                                                             List<String> validValues,
                                                             List<?> candidates,
                                                             Map<String, Object> nextCall) {
         Map<String, Object> err = new LinkedHashMap<String, Object>();
-        if (action != null && !action.isEmpty()) {
-            err.put("action", action);
-        }
+        err.put("action", action == null ? "" : action);
         err.put("ok", Boolean.FALSE);
         err.put("errorCode", errorCode == null ? "INVALID_ARGUMENT" : errorCode);
         err.put("message", message == null ? "Request failed" : message);
+        err.put("hint", hint == null ? "检查参数与当前 Key 的授权范围后重试" : hint);
         if (validValues != null && !validValues.isEmpty()) {
             err.put("validValues", validValues);
         }

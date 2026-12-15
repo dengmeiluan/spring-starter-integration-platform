@@ -37,6 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -128,6 +130,21 @@ class McpResourceReaderTest {
         } catch (McpException ex) {
             assertEquals(-32002, ex.getCode());
         }
+    }
+
+    @Test
+    void singleConnectionUsesPointLookupBeforeTheCompatibleListFallback() {
+        InfrastructureConnectionService service = mock(InfrastructureConnectionService.class);
+        when(service.findById("infra-fast")).thenReturn(connection("infra-fast", "qa"));
+        McpResourceReader reader = new McpResourceReader(service,
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), JSON);
+
+        Map<String, Object> result = reader.read(fullAccess(), McpResourceRegistry.CONNECTIONS + "/infra-fast");
+
+        assertEquals("infra-fast", ((Map<?, ?>) payload(result).get("item")).get("connectionId"));
+        verify(service).findById("infra-fast");
+        verify(service, never()).list(any());
     }
 
     @Test
