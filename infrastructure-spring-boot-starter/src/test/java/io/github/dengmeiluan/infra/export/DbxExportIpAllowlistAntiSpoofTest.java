@@ -50,7 +50,7 @@ class DbxExportIpAllowlistAntiSpoofTest {
     private static final Set<String> SUPER_ADMIN = new HashSet<String>(Arrays.asList(
             "infra:connection:view", ProductionExportProperties.PERMISSION));
     private static final List<String> PROD_FIVE_IPS = Arrays.asList(
-            "127.0.0.1", "::1", "172.16.100.248", "139.196.51.46", "172.16.21.230");
+            "127.0.0.1", "::1", "172.16.100.248", "203.0.113.10", "172.16.21.230");
 
     private static InfraSecurityAuditService auditService() {
         InfrastructureAuditProperties props = new InfrastructureAuditProperties();

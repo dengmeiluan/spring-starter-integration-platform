@@ -6,12 +6,11 @@
 
     <!-- 约定 3/4：继承 Spring Boot 官方父 POM，版本由它统一管理。relativePath 留空 = 从
          Maven Central 解析，不依赖本仓目录结构（这是「并列目录互不引用」的基础）。
-         2026-11-13 开源化：此前继承内部 `com.innodealing:dm-boot-parent`，那使本仓在公共
-         网络里无法构建。Boot 2.7.18 是 Java 8 可用的最后一个 Boot 线，宿主升级面最小。 -->
+         Java 21 与 Spring Boot 3.4.13 对齐平台 v3.0.0.RELEASE 基线。 -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>2.7.18</version>
+        <version>3.4.13</version>
         <relativePath/>
     </parent>
 
@@ -24,15 +23,15 @@
     <description>模板 starter：拷本目录改名后替换坐标、name、description 与包名。</description>
 
     <properties>
-        <java.version>1.8</java.version>
+        <java.version>21</java.version>
         <!-- 约定 5：javac 默认平台编码（Windows 为 GBK），中文注释会乱码编译失败。 -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <!-- 部署目标：默认内部 nexus thirdparty（既有发布通道保留）。
-             要发布到 GitHub Packages 时用 -D 覆盖三项，无需改 pom。 -->
+        <!-- 部署目标默认 GitHub Packages；deploy.repository.* 可用 -D 覆盖。
+             保留 nexus server id，兼容已有 Maven settings.xml 凭据配置。 -->
         <deploy.repository.id>nexus</deploy.repository.id>
-        <deploy.repository.name>Team Nexus Repository</deploy.repository.name>
-        <deploy.repository.url>http://nexus.innodealing.com/nexus/content/repositories/thirdparty/</deploy.repository.url>
+        <deploy.repository.name>GitHub Packages</deploy.repository.name>
+        <deploy.repository.url>https://maven.pkg.github.com/dengmeiluan/spring-starter-integration-platform</deploy.repository.url>
     </properties>
 
     <dependencies>
@@ -44,29 +43,23 @@
         <!-- 约定 6：凡宿主几乎必然自带的栈（ES/Kafka 等）在此以 provided 声明，
              把版本决定权交回宿主。模板不预设任何这类栈，按需添加。 -->
 
-        <!-- 约定 4：只有 junit 写 version，其余由 BOM 仲裁。 -->
-        <dependency>
-            <groupId>junit</groupId>
-            <artifactId>junit</artifactId>
-            <version>4.13.2</version>
-            <scope>test</scope>
-        </dependency>
+        <!-- JUnit Jupiter 与 AssertJ 统一由 Spring Boot 测试 starter 和 BOM 提供。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <!-- ApplicationContextRunner 的 ContextConsumer 泛型上界引用 AssertJ 的 AssertProvider，
-             spring-boot-test 把 assertj 声明为 optional 不会传递进来，编译期必须显式补上。 -->
-        <dependency>
-            <groupId>org.assertj</groupId>
-            <artifactId>assertj-core</artifactId>
+            <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <parameters>true</parameters>
+                </configuration>
+            </plugin>
             <!-- 约定 2：库 jar 绝不能是被 repackage 过的 fat jar（类会被塞进 BOOT-INF/classes/，
                  宿主 `<dependency>` 引入后一个类都找不到）。spring-boot-starter-parent **不会**
                  自动绑 repackage，所以这里不是「关掉它」，而是把 skip=true 写死当防呆：
@@ -81,8 +74,8 @@
         </plugins>
     </build>
 
-    <!-- 部署目标：默认内部 nexus thirdparty（既有发布通道保留，依赖解析不经过它）。
-         release-only 仓库拒收 SNAPSHOT，故两个 repository 同 url。 -->
+    <!-- 发布目标可配置；依赖解析经 Maven Central，与 distributionManagement 独立。
+         版本沿用 x.y.z.RELEASE，两种发布类型共用可覆盖的目标。 -->
     <distributionManagement>
         <repository>
             <id>${deploy.repository.id}</id>

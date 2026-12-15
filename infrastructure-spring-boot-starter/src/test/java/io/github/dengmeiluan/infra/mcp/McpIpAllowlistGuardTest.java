@@ -64,7 +64,7 @@ class McpIpAllowlistGuardTest {
             "127.0.0.1",
             "::1",
             "172.16.100.248",
-            "139.196.51.46",
+            "203.0.113.10",
             "172.16.21.230"
     );
 
@@ -454,7 +454,7 @@ class McpIpAllowlistGuardTest {
         // 1) 办公网 192.168.10.175 经 Nginx 访问 /mcp 返回 200，但调 dbx-config 试图导出生产连接被拒并降级仅测试域；
         // 2) 外部陌生公网 IP 203.0.113.9 与伪造 XFF 127.0.0.1, 203.0.113.9 仍返回 403 MCP_IP_DENIED + CRITICAL 审计。
         List<String> mcpWithOffice = Arrays.asList(
-                "127.0.0.1", "::1", "172.16.100.248", "139.196.51.46", "172.16.21.230", "192.168.0.0/16");
+                "127.0.0.1", "::1", "172.16.100.248", "203.0.113.10", "172.16.21.230", "192.168.0.0/16");
         McpProperties mcpProps = properties(true, mcpWithOffice);
         InfraSecurityAuditService audit = auditService();
         AtomicInteger toolCalls = new AtomicInteger();

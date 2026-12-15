@@ -245,7 +245,7 @@ jobs:
             exit 1
           fi
           FORBIDDEN_IP="139.196.51.46"
-          if git grep -n -F "$FORBIDDEN_IP" -- .; then
+          if git grep -n -F "$FORBIDDEN_IP" -- . ':!.github/workflows/ci.yml'; then
             echo "::error::跟踪文件包含内部生产 IP"
             exit 1
           fi

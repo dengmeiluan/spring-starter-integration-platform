@@ -44,11 +44,11 @@
              故钉回 1.4.200，**test scope 专用**，不进运行时、不影响宿主。
              债务：若将来要升 H2 2.x，需要把这批探针改为用 Testcontainers 起真 MySQL/PG。 -->
         <h2.version>1.4.200</h2.version>
-        <!-- 部署目标：默认**内部 nexus thirdparty**（用户明确要求保留既有发布通道）。
-             要发布到 GitHub Packages 时用 -D 覆盖三项即可，无需改 pom。 -->
+        <!-- 部署目标默认 GitHub Packages；deploy.repository.* 可用 -D 覆盖。
+             保留 nexus server id，兼容已有 Maven settings.xml 凭据配置。 -->
         <deploy.repository.id>nexus</deploy.repository.id>
-        <deploy.repository.name>Team Nexus Repository</deploy.repository.name>
-        <deploy.repository.url>http://nexus.innodealing.com/nexus/content/repositories/thirdparty/</deploy.repository.url>
+        <deploy.repository.name>GitHub Packages</deploy.repository.name>
+        <deploy.repository.url>https://maven.pkg.github.com/dengmeiluan/spring-starter-integration-platform</deploy.repository.url>
         <!-- npm 可执行名：默认 Linux/macOS 的 `npm`，Windows profile 覆盖为 `npm.cmd`。
              硬编码任一个都会在另一个平台失败（GitHub ubuntu runner 实测：
              `Cannot run program "npm.cmd": error=2`）。 -->

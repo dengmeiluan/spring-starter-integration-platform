@@ -1,16 +1,16 @@
 package io.github.dengmeiluan.example;
 
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 
 /**
- * 模板自动配置。拷本目录后：改包名、改类名、同步改 META-INF/spring.factories 的全限定名。
+ * 模板自动配置。拷本目录后改包名、类名，并同步 AutoConfiguration.imports 的全限定名。
  *
  * <p>{@code @ConditionalOnMissingBean} 让宿主注册同类型 Bean 即可完整接管 ——
  * starter 的每个对外 Bean 都应带它，否则宿主无法替换实现。
  */
-@Configuration
+@AutoConfiguration
 public class ExampleAutoConfiguration {
 
     /** 占位 Bean：替换成本 starter 真正要暴露的组件。 */

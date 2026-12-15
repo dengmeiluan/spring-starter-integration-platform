@@ -46,7 +46,7 @@ import static org.mockito.Mockito.when;
 class InfrastructureSyncControllerTest {
 
     private static final String SYNC_TOKEN = "super-secret-sync-token-2026";
-    private static final String FIVE_PROD_IPS = "127.0.0.1,::1,172.16.100.248,139.196.51.46,172.16.21.230";
+    private static final String FIVE_PROD_IPS = "127.0.0.1,::1,172.16.100.248,203.0.113.10,172.16.21.230";
 
     @SuppressWarnings("unchecked")
     private static <T> ObjectProvider<T> providerOf(T instance) {
