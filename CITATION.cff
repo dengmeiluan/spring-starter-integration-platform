@@ -5,8 +5,10 @@ message: >-
 type: software
 authors:
   - name: dengmeiluan
-version: 2.0.100
-date-released: 2026-11-13
+version: 3.0.0.RELEASE
+date-released: 2026-12-15
+license: Apache-2.0
+repository-code: https://github.com/dengmeiluan/spring-starter-integration-platform
 abstract: >-
   Pluggable Spring Boot starters that embed a connection center, resource catalog and
   service config center into a host service. Sources are declared through SPI plus yml

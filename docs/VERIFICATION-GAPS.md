@@ -90,7 +90,7 @@
 
 ## 2026-11-26 生产会话闭环与剩余缺口（本轮增删）
 
-已关闭（生产实测，见 FULL-STACK-AUDIT §6）：
+已关闭（生产环境端到端实测）：
 - ~~MCP `prompts/get` 正文未读回~~ → 9 份 prompt 全部在 114–147ms 读回，字符数入表；
 - ~~异步任务无续传/不可取消~~ → `-32004 + taskId + tasks/get`，`notifications/cancelled`
   后 1s 内 `CANCELLED`（生产 census 实测）；
@@ -100,7 +100,7 @@
 
 仍缺（不装已验）：
 - **生产控制台「刷新陈旧」真实点击**：~~已用管理员 JWT 打开生产页面并记录降级错误条，但点击
-  发生在宿主 PG 楔死窗口（见 FULL-STACK-AUDIT §6 事故段），必然失败，**未执行**；恢复后补验。~~
+  发生在宿主 PostgreSQL 长事务锁定期间，必然失败，**未执行**；恢复后补验。~~
   → **已关闭（2026-11-27，线上 `20261127.112301-2d41f5b`）**：真浏览器两步点击
   （按钮 → Popconfirm「开始刷新」）：确认层 **27ms**、POST refresh-stale **613ms HTTP 200**、
   回执 `environments=["dev","qa","uat"]`（**生产来源未触发**，服务端环境门）、NoticeHost
@@ -127,14 +127,14 @@
   该串，配置三写动作对 store key 永远不可达。修法=白名单补入 `infra:config:write`；
   生产实测（签发 key 2 把、零写入）：修前 `publish(confirm)` 回 allow-write=false，
   修后回 `-32602 baseMd5 缺失`（已越过写总闸与域权限，且不产生任何写入）。
-  详见 FULL-STACK-AUDIT「2.0.266」段。
+  该检查项已通过对应版本的部署验收。
 - **表结构/索引/分区/消费者/Redis-key/Nacos 对比等按题面抽样**：受同一窗口阻塞，仅
   `census`/`verification-history`/`dbx-config` 跑通；`resources.get/related/search` 全部
   转异步后无结果可读。恢复后按「每类中间件一条测试连接」补验（用户口径：只用测试域连接）。
 
 2026-11-26 追加：
 - 已关闭：`infra_config_center` 的 `list-namespaces / list-configs / get-config / diff` 生产实测
-  （132–150ms），prod 命名空间读被 `-32003` 拒绝且报错给出授权路径（见 FULL-STACK-AUDIT §6.1）。
+  （132–150ms），prod 命名空间读被 `-32003` 拒绝且报错给出授权路径。
 - ~~仍缺：**表行数预估 / Kafka 分区数与消费者在线 / Redis key EXISTS** 的载荷级样本~~ →
   **已关闭（§6.18/§6.25）**：`table-metadata` 258ms（columns=15 / indexes=3 / estimatedRows=1556）、
   `topic-config` 190ms + `detail-panels` 1.28s（分区 3）、`consumer-group-detail` 218–296ms
@@ -142,7 +142,7 @@
 
 2026-11-26 22:53 追加（2.0.229 登记对账上线）：
 - 已关闭：孤儿登记行无 prune 路径（§6.22 待做项）→ 2.0.229 对账上线，谓词级场景验证通过
-  （H2 PG 模式 `6 6 0 1 6`），生产未误删任何行（见 FULL-STACK-AUDIT §6.23）。
+  （H2 PG 模式 `6 6 0 1 6`），生产未误删任何行。
 - 口径修正：当前 6 条 FAILED 均为**在册且被尝试**的真实失败源（4 条死链 ES + qa ES +
   prod ROCKETMQ + uat MYSQL 单次超时），不是孤儿行。
 - 仍缺（外部/宿主侧，不在本仓权限内）：
@@ -152,7 +152,7 @@
     链路变更、console 产物未变，最近一次全绿为 2.0.227（124/33/38/…），下轮前端变更时复跑。
 
 2026-11-27 终审追加（2.0.234 线上 `20261127.000254-8287b7e`）：- 已关闭：DBX 导出的**结构化环境标识**（`environment` 数组；生产实测 QA 21/UAT 20/QA,UAT 1、
-  0 行缺字段、0 密码）→ FULL-STACK-AUDIT §6.25；DBX 上游 `parseConnectionConfigObject`
+  0 行缺字段、0 密码）；DBX 上游 `parseConnectionConfigObject`
   对未知键不拒绝（源码级核对）。
 - 已关闭：取消/硬顶守卫的**时序假红**（瞬时断言->≤2s 有界等待，连跑 11/0 稳定）。
 - 仍缺（均为外部/红线内，非产品缺陷）：
@@ -166,7 +166,7 @@
   - ROCKETMQ 的 `topic-config`（broker 级配置文本）回 `SOURCE_PARTIAL`；队列数/消费者
     走 `detail-panels`（520ms，队列数 1024）。
   - 生产命名空间**配置内容**读取：**默认拒绝，授权后只读放行且脱敏**（2026-11-27 实测，
-    见 FULL-STACK-AUDIT §6.28）——key 显式圈 prod + 持 `infra:connection:export-production`
+    ——key 显式圈 prod + 持 `infra:connection:export-production`
     → `intl-prd` 列表 141ms / 原文 98ms（密码 `******`）/ prod↔qa diff 127ms（4 CHANGED +
     4 ADDED，值脱敏）；无该权限 → -32003 并给授权路径。此处原写「按红线 fail-closed」
     过窄，已修正：红线是**可写凭证永不暴露**，只读读取在超管授权下是产品能力。

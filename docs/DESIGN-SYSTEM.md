@@ -6,7 +6,9 @@
 
 ## 1. 这个界面是什么
 
-基础设施连接 / 资源定位 / 服务配置 / MCP 接入 / 接入治理控制面。使用者是**排障与运维中的工程师**：
+基础设施连接 / 资源定位 / 服务配置 / MCP 接入 / 接入治理控制面。控制台基于 React 19、Ant Design 6、
+TanStack Query v5、CodeMirror 6 与 ECharts，提供 Light / Dark 语义令牌主题。
+使用者是**排障与运维中的工程师**：
 他要在上百条连接、上万张表、多套环境配置和实时调用审计中，**几秒内**筛出目标、对比差异、安全复制与诊断。
 
 视觉的第一职责是**让判断变快、零歧义、跨页面零认知切换**：所有数据表同一套交互与排印，
@@ -109,7 +111,8 @@
 
 ## 7. 验证覆盖情况
 
-已实测覆盖：对比度遍历 **960 个文本节点**（亮暗双主题全通过 WCAG AA）、错误态双主题、四类故障形态矩阵与视觉密度检查：
+Playwright **42/42** 通过 WCAG 2.1 AA。已实测覆盖对比度遍历 **960 个文本节点**（亮暗双主题）、错误态双主题、
+四类故障形态矩阵与视觉密度检查：
 
 ```bash
 node scripts/verify-visual-quality.mjs    # 对比度 + 三档视口 + 幽灵溢出
@@ -134,7 +137,7 @@ npm run typecheck:guard                # TypeScript 严格检查
 npm run lint:guard                     # ESLint 守卫
 npm run build                          # 生产构建
 npm run build:demo                     # 无后端演示站构建
-node scripts/verify-pages-render.mjs   # 六页真实渲染
+node scripts/verify-pages-render.mjs   # 七页真实渲染（含 #/pipeline）
 ```
 
 ## 9. 变更记录

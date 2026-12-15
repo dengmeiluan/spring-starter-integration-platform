@@ -26,7 +26,7 @@ infrastructure:
   mcp:
     enabled: true
     server-name: infrastructure-console
-    server-version: 2.0.5
+    server-version: 3.0.0.RELEASE
     path: /mcp                               # 端点路径，默认 /mcp；见下方「与其它 MCP 共存」
     keys:
       - name: cursor-readonly
@@ -72,8 +72,8 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 - 宿主要做的是两件事：给本 starter 分配一个独立路径，并在宿主 Security 里放行该路径
   （MCP 的鉴权由 starter 自己的 API-key 完成，宿主的 JWT 过滤器不能先拦掉外部客户端）。
 
-实测（quotehub 同时引入 esquerystudio console starter，其 MCP 已占 `/mcp`）：
-本 starter 配 `path: /infra-mcp` 后两者共存，`tools/list`、`tools/call` 均正常。
+在同一宿主配置多个 MCP 提供方时，为本服务设置独立的 `infrastructure.mcp.path`，
+即可避免 `/mcp` 路由冲突；例如将端点配置为 `/infra-mcp`。
 
 ### 宿主 bean 名不会污染你的容器
 
@@ -114,7 +114,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
   合成一个码会让客户端把可重试的限流当成永久拒绝。
 - 所有成功 `result` 统一带 **`resultType: "complete"`**（明确承诺「已完整，不必等更多块」）；
   响应对对象另带顶层 `requestId`。
-- 响应头另带 `MCP-Protocol-Version: 2024-11-05`（实现基线，见 §3.1）。
+- 响应头另带 `MCP-Protocol-Version: 2025-06-18`（实现基线，见 §3.1）。
 - **`logging/setLevel`**（2026-11-19 R20）：`{level}` 只认 `debug` / `info` / `warning` / `error`
   四级（缺失/非法报 `-32602`，消息里带合法值全集），需认证；成功返回空 `{}`。
   `capabilities` 已声明 `logging`。级别随 handler 实例存储（`getLogLevel()` 可观测）；
@@ -124,9 +124,9 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 项 | 值 | 理由 |
 |---|---|---|
-| 实现基线 `protocolVersion` | `2024-11-05` | 报「这个服务真的按哪版写的」，不是报最新版；报最新会诱导客户端调用未实现的特性 |
-| `supportedVersions` | `2025-06-18` / `2025-03-26` / `2024-11-05` | 三者在工具面 inputSchema、错误码区间、initialize 结果形状上同形，故受支持版本**原样回显** |
-| 未知/过旧版本的回落目标 | `2024-11-05` | 未知版本无法判断它期待什么形状，回落到**自己真的实现的那版**是唯一能确定行为的选择。参考实现回落最新版（2025-06-18）；本仓刻意不同：没有 tasks / elicitation / sampling，报新版本等于承诺不存在的特性 |
+| 实现基线 `protocolVersion` | `2025-06-18` | 与工具 `outputSchema` 和 JSON-RPC 实现基线一致 |
+| `supportedVersions` | `2025-06-18` / `2025-03-26` / `2024-11-05` | 三种受支持版本在工具 inputSchema、错误码区间和 initialize 结果形状上保持兼容，协商成功后原样回显 |
+| 未知/过旧版本的回落目标 | `2025-06-18` | 回落至实现基线，避免承诺未实现的特性 |
 
 回落时 `result` 会带 `requestedProtocolVersion` 与 `fallbackReason`——如实告知，不静默改写。
 
@@ -134,10 +134,8 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 ## 4. 工具面（读为主 + 白名单写动作）
 
 支持关键词检索的动作统一接受 `keyword`、`q` 与 `query` 三种参数名。`keyword` 优先，其次读取 `q`，最后读取 `query`。
-这适用于统一搜索、连接与资源目录检索、配置检索及平台链接列表。
-
-| 工具 | 动作 | 所需权限 | 返回 |
-|---|---|---|---|
+这适用于统一搜索、连接与资源目录检索、配置检索及平台链接列表。客户端可发送
+`X-MCP-Compact-Text: true`，让响应的 `content[0].text` 返回短摘要，同时保留完整 `structuredContent`。
 > **2026-11-24 提示词 `infra_export_connections_to_dbx`**（第 7 条）：把「导出不是写、
 > 文件不含密码、生产行只读、三层授权（超管/网段/RSA）、MCP 默认只出测试域 + exportToken」
 > 写成可执行导引。`infra_production_change_risk` 会把它与写动作分流——避免模型把
@@ -169,11 +167,13 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > `maskProductionSecrets=true`）：密钥/账号/URL 值一律 `******`，键名与结构保留，
 > 正对「生产 vs 测试看哪些键值没对齐」；生产可写凭证明文永不出现在任何回包。
 
-### MCP v3.5 读写分离 13 工具面（2026-12-15 升级，共 76 动作）
+### MCP v3.5 读写分离 13 工具面（2026-12-15 升级，共 76 动作、14 提示词）
 
 - 只读与任务工具：`infra_session`、`infra_search`、`infra_diagnose`、`infra_connections`、`infra_resources`、`infra_configs`、`infra_topology`、`infra_platform_links`、`infra_tasks`
 - 受控写工具（需 `allowWrite=true` + `confirm=true`，严禁生产/public 写）：`infra_config_write`、`infra_ops_write`
 - 管理面工具（仅 `ADMIN` 角色）：`infra_admin_read`、`infra_admin_write`（需 `allowWrite=true` + `confirm=true`）
+
+当前服务卡登记 13 组工具、76 个动作与 14 个 prompts；协商协议实现基线为 MCP `2025-06-18`。
 
 | 工具 | 动作（v2 严格读写分离） | 权限 / 约束 | 返回摘要 |
 |---|---|---|---|
@@ -870,7 +870,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 与之配套的机械守卫（都在 `console/tests/` 与 `console/scripts/`）：
 
 - 窗口口径与截断诚实性、裸 `loadCalls()` 计数为 0、导出跟随筛选、`loadCalls` 作用域；
-- **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台
+- **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 七页（含 MCP 五个工作台
   + 两个交互态：跑完协议自检 / 签发表单打开）× **五项**，共 240 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
 - **跨处一致性**（`npm run probe:mcp-consistency -- --start-preview --fail-on-mismatch`，已进 CI）：
@@ -886,7 +886,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
   轮询等就绪 → 五道校验 → **停宿主**。实测 1.2 分钟（手工约 4 分钟，且两次因漏步重来）。
   可选：`--skip-rebuild`（明知变了仍用旧 jar，结论只对旧产物成立）、`--keep-host`、
   `--host-dir`、`--port`、`--context`。
-- **分步命令（要单独跑某一道时用）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
+- **分步命令（要单独跑某一道时用）**：`npm run verify:host -- --base http://127.0.0.1:7788/app`
   —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
   - 也能验**预览站**：`--base http://127.0.0.1:8899`——产物在根目录（不拼 `/infrastructure-console`），
     会话闸门自动跳过（预览站没有鉴权，那一道只对宿主有意义），结尾写「产物指纹 通过」而不是「均通过」。
@@ -910,7 +910,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 #### 响应式：三档断点各做什么（写「行为」，不写「条数」）
 
 几何是否成立不靠人眼：`npm run verify:reachability` 用**四档视口**（1440×606 / 1280×720 /
-768×1024 / 390×844）× 十个路由（六个页面，MCP 面拆到五个工作台）× 五项断言逐档检查，
+768×1024 / 390×844）× 十二条路由（七个页面，MCP 面含五个工作台及交互态）× 五项断言逐档检查，
 任一处「内容比容器宽且没人负责滚」即红。下面的表说明**每一档发生什么**，不重复条数。
 
 窄档的**实拍证据可随时重新生成**：`npm run capture:mcp-viewport`（默认 390×844；
@@ -953,7 +953,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
   "checkedAt": "2026-11-18T13:16:14.188Z",
   "snapshot": {
     "endpoint": "/infra-mcp", "transport": "streamable-http",
-    "protocolVersion": "2024-11-05", "serverName": "…", "serverVersion": "…",
+    "protocolVersion": "2025-06-18", "serverName": "…", "serverVersion": "3.0.0.RELEASE",
     "toolGroups": 13, "actions": 76, "resources": 3, "prompts": 14,
     "keys": 3, "usableKeys": 2,
     "productionWrite": "BLOCKED_BY_POLICY", "auditRetentionDays": 30
@@ -994,7 +994,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 |---|---|
 | **生产写禁令不变**（§4.1） | 参考实现用「连接级 read/write + 角色门」表达边界；本仓多一条**代码里的硬不变量**：生产写永不出 MCP。签发面板要如实展示这条，不能因为「可写」就暗示生产可写 |
 | key 存宿主数据库（JDBC），不存 ES 索引 | 本仓是连接/资源目录控制台，ES 不是它的控制点 |
-| 工具面 7 个工具 / 43+ 个动作（2026-11-22 实数下限；动作数随能力面增长，以 `tools/list` 为准、不写死——同 §8.1 ③「家数不写死」纪律），不是 130 个 | 能力面跟着本 starter 的三个中心走（+ 会话/统一搜索/ADMIN 审计查询），不继承 ES 的工具宇宙 |
+| 工具面 13 个工具 / 76 个动作 / 14 个 prompts（当前服务卡实数） | 能力面围绕连接、资源、配置、平台链接、拓扑、任务与管理审计；工具和动作目录以 `tools/list` 为准 |
 | 无「浏览器直连 ES」演示分支 | 本仓 console 的写能力一律经服务端，页面内不存在裸凭据 |
 
 ### 8.4 分期（每一期都要能独立验收）
@@ -1004,7 +1004,7 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 | P1 | `McpKeyStore` SPI + 记录模型 + 诊断/存储实现；`/keys` 六个端点；认证从「yml key 列表」迁到 store（yml 保留为 bootstrap key） | 后端测试：签发→调用→轮换→撤销全链路；明文只出现一次；哈希不落响应 |
 | P2 | 配额/限流 + 调用审计存储（保留期、prune）+ `[mcp-call]` / `[mcp-denied]` 日志 + `X-Request-Id` | 429 三档、审计一条调用一条、失败不影响执行 |
 | P3 | 协议面补齐：`GET /mcp` 服务卡、`server/discover`、版本矩阵、`resources/*`、`prompts/*`、`?surface=compact` | 与参考实现同形的发现文档；精简面只影响 discovery |
-| P4 | 页面五工作台（新扁平语言 F1–F8）+ 客户端接入矩阵 + 一次性明文弹窗三铁律 | `npm test` + 六页渲染 + 截图；quotehub 实机验收 |
+| P4 | 页面五工作台（精密控制面）+ 客户端接入矩阵 + 一次性明文弹窗三铁律 | `npm test` + 七页渲染 + 截图；宿主环境验收 |
 | P5 | 文档与 CLI：`mcp/infra-mcp-cli.mjs` 补 `list / detect --json / probe / install / config` | `probe` 打印协议/工具数/key 角色；`installed` 可为 `null` 的诚实语义 |
 
 ### 8.7 P5 CLI 落地说明（2026-11-18）
@@ -1021,16 +1021,16 @@ node mcp/infra-mcp-cli.mjs list --json
 node mcp/infra-mcp-cli.mjs detect --json
 
 # 真实跑服务卡 + initialize + tools/list；HTTP/JSON-RPC 失败返回非零
-node mcp/infra-mcp-cli.mjs probe --url http://127.0.0.1:7788/quotehub/infra-mcp --token "$INFRA_MCP_TOKEN" --json
+node mcp/infra-mcp-cli.mjs probe --url http://127.0.0.1:7788/app/infra-mcp --token "$INFRA_MCP_TOKEN" --json
 
 # 试跑单个工具（tools/call，2026-11-19 R22）：JSON-RPC 错误（code/message）如实透传且退出码非零；
 # --arg k=v 可重复，true/false 转真布尔（写动作 confirm 依赖）、纯整数转数值、前导零串保持字符串。
 # 注意 --surface 是 install/config 的选项，call 独立解析、不收该选项（报未知选项）
-node mcp/infra-mcp-cli.mjs call http://127.0.0.1:7788/quotehub/infra-mcp infra_session session --token "$INFRA_MCP_TOKEN"
+node mcp/infra-mcp-cli.mjs call http://127.0.0.1:7788/app/infra-mcp infra_session session --token "$INFRA_MCP_TOKEN"
 
 # 输出指定客户端配置；compact 只给 endpoint 加 surface=compact，不改权限
-node mcp/infra-mcp-cli.mjs install --client cursor --url http://127.0.0.1:7788/quotehub/infra-mcp --surface compact
-node mcp/infra-mcp-cli.mjs config --client codex --url http://127.0.0.1:7788/quotehub/infra-mcp --token "$INFRA_MCP_TOKEN"
+node mcp/infra-mcp-cli.mjs install --client cursor --url http://127.0.0.1:7788/app/infra-mcp --surface compact
+node mcp/infra-mcp-cli.mjs config --client codex --url http://127.0.0.1:7788/app/infra-mcp --token "$INFRA_MCP_TOKEN"
 ```
 
 - `--url` / `--token` 优先于 `INFRA_MCP_URL` / `INFRA_MCP_TOKEN`。
@@ -1068,7 +1068,7 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 | 审计粒度 | **每条 JSON-RPC 调用一条**（含 `initialize`/列表类），`billable` 单独一位 | §C.5 要求「每次 JSON-RPC 调用都写一条」；计费位落库而不是让面板按 method 硬编码推断 |
 | `source` 取值 | `persistent`（落库）/ `memory`（进程内），另带 `durable` / `store` | 参考实现只有 persistent 一档；本仓内存兜底确实不持久，标成 persistent 是撒谎 |
 | prune 时机 | 每次写的最后顺带判定，**每小时最多一次**，无后台线程 | starter 里藏调度器会跟宿主调度器抢配置、多实例时重复 DELETE；「有请求才维护」在无流量时也无成本 |
-| 版本回落 | 未知版本回落**实现基线** `2024-11-05` | 参考实现回落最新版；本仓没有 tasks/elicitation/sampling，报新版本等于承诺不存在的特性 |
+| 版本回落 | 未知版本回落**实现基线** `2025-06-18` | 回落到本服务实际声明并实现的基线，响应通过 `requestedProtocolVersion` 与 `fallbackReason` 解释原因 |
 | `resources.subscribe` | **false** | 本端点无服务端推送；声明 true 会让客户端开一条永远不来的订阅 |
 | `server/discover` | 与 `GET /mcp` **同一份构造逻辑** | 不同形会让「老客户端看到的工具面 ≠ 新客户端」只在特定客户端复现 |
 | `Accept: text/event-stream` | 仍返回 JSON | 无状态端点没有事件可推；切 SSE 会让客户端挂着等（参考实现有 http+sse 兼容面，本仓未做） |
@@ -1116,10 +1116,10 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 cd infrastructure-spring-boot-starter/console
 # 能力闭环：服务卡/工具册/connections.list/资源检索/配置读取 2s 作答/DBX 载荷/资源定位与分类计数/-32602/写动作被拒
 node scripts/verify-host-mcp-closure.mjs \
-  --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+  --base https://infra.example.com/mcp --token <只读key>
 # 取消契约：服务卡声明 notifications/cancelled + 180000ms + tasks/get；未知 taskId -32602；空取消 202
 node scripts/verify-host-mcp-cancel.mjs \
-  --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+  --base https://infra.example.com/mcp --token <只读key>
 ```
 
 两条脚本自身的慢探针依赖「不可达数据面 / 未启用来」，宿主侧如实 SKIP 环境边界项，不当失败。
@@ -1129,7 +1129,7 @@ node scripts/verify-host-mcp-cancel.mjs \
 它强制只挑 `environments ⊆ dev/qa/uat` 的资源，数据面不可达/无测试样本时如实 SKIP：
 
 ```bash
-node scripts/verify-host-testdata.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+node scripts/verify-host-testdata.mjs   --base https://infra.example.com/mcp --token <只读key>
 ```
 
 **全动作巡检（2026-11-27，46 个 action 逐个真实调用）**——读动作允许可行动域错误、
@@ -1138,7 +1138,7 @@ node scripts/verify-host-testdata.mjs   --base https://quotehub.innodealing.com/
 （120/min）**；VIEWER 档 30/min 会被限流（-32029）导致结果不可读：
 
 ```bash
-HOST_MCP_TOKEN=<operator-key> node scripts/verify-host-mcp-actions.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp
+HOST_MCP_TOKEN=<operator-key> node scripts/verify-host-mcp-actions.mjs   --base https://infra.example.com/mcp
 ```
 
 ## 10. 用户问题 → 动作速查（AI 排障口径，2026-11-25）

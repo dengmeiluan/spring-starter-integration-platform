@@ -2,6 +2,7 @@
 
 > 面向：要给基础设施控制台接入**一个新来源**的后端工程师，以及实现控制台页面的前端工程师。
 > 本文是「约定优先」的原文：先有契约，再有实现；配置与代码是唯一事实源，控制台只读。
+> 运行基线：Java 21 / Spring Boot 3.4.13。自动配置由 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 注册。
 
 ## 1. 一句话模型
 

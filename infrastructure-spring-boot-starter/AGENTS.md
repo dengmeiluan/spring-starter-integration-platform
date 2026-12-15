@@ -4,6 +4,7 @@
 > 资源目录」「实现 InfrastructureSecurityContext」「接入 infrastructure starter」时，
 > 按本文流程执行。人读概览、配置项全表与端点清单见 [README.md](./README.md)；
 > 产品化规约已并入仓根 [CONTRIBUTING.md](../CONTRIBUTING.md) 的「产品化纪律」一节。
+> 接入基线：Java 21 / Spring Boot 3.4.13 / Spring Security 6。
 
 ## ⚠ 开工前必须知道的三件事
 
@@ -150,7 +151,7 @@ public class HostInfrastructureCache implements InfrastructureCache {
 
 ## 自检与验证（写完必做，5 步）
 
-1. **starter 构建绿**：`cd infrastructure-spring-boot-starter; mvn -o clean test`
+1. **starter 构建绿**：`cd infrastructure-spring-boot-starter; mvn clean test`
    （改了 starter 代码时）；console 契约测试 `cd console; npm test`
    （Node ≥ 22.6）。
 2. **核字节：打出的 jar 无 `BOOT-INF/`**：
@@ -158,7 +159,8 @@ public class HostInfrastructureCache implements InfrastructureCache {
    必须 0 命中（pom 已 `repackage skip=true`；出现 BOOT-INF 说明有人打开了 repackage，
    宿主会解析不到类）。
 3. **类与资源在 jar**：`jar tf` 至少命中
-   `META-INF/spring.factories`、`io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class`、
+   `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`、
+   `io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class`、
    `mapper/infrastructure/`、`infra-schema/`、`infra-schema-pg/`（2.0.0：V5/V6 迁移与
    `infra-rebuild/infra_search_rebuild.sql` 重建脚本）、检索核心类
    （`SearchQueryRouter` / `InfraSearchDocMaintainer` / `InfrastructurePgSearchGuard` /
@@ -196,11 +198,11 @@ public class HostInfrastructureCache implements InfrastructureCache {
 
 ```powershell
 cd infrastructure-spring-boot-starter
-mvn -o clean test                                  # 后端测试（离线）
+mvn clean test                                     # 后端测试（Java 21 / Spring Boot 3.4.13）
 mvn clean package                                  # 完整构建（exec 代跑 console build + antrun 校验）
 mvn clean package "-Dconsole.build.skip=true"      # 产物已预构建时免双重构建（PS5.1 加引号）
 cd console; npm test            # console 契约测试（Node ≥ 22.6）
-mvn clean deploy                                   # 发布到 nexus thirdparty（仓根约定）
+mvn clean deploy                                   # 发布到 pom 配置的 Maven 仓库（默认 GitHub Packages）
 ```
 
 仓根**不能**跑 `mvn`（无聚合 pom，有意设计）；改动只影响本 starter 目录。

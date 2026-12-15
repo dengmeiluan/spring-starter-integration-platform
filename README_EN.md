@@ -8,13 +8,13 @@
 
 [![Release](https://img.shields.io/github/v/release/dengmeiluan/spring-starter-integration-platform?display_name=release)](https://github.com/dengmeiluan/spring-starter-integration-platform/releases)
 [![CI](https://github.com/dengmeiluan/spring-starter-integration-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/dengmeiluan/spring-starter-integration-platform/actions/workflows/ci.yml)
-[![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![PolarDB](https://img.shields.io/badge/PolarDB-pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](docs/MCP.md)
+[![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![PolarDB PG](https://img.shields.io/badge/PolarDB%20PG-16%20%7C%20pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![MCP](https://img.shields.io/badge/MCP-2025--06--18-6E56CF)](docs/MCP.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-\n**[🎪 Live demo (synthetic data, click and play)](https://dengmeiluan.github.io/spring-starter-integration-platform/)** —
-the same build output plus an in-browser synthetic data layer; **no backend**, all six pages are clickable.
+**[🎪 Live demo (synthetic data, click and play)](https://dengmeiluan.github.io/spring-starter-integration-platform/)** —
+the same build output plus an in-browser synthetic data layer; **no backend**, all seven pages are clickable.
 
 **Shortcuts**: [5-minute setup](#-5-minute-setup) · [Integration guide](docs/QUICKSTART.md) · [Custom sources & match rules](docs/SPI-CONTRACT.md) · [MCP](docs/MCP.md) · [中文](README.md)
 
@@ -28,29 +28,28 @@ the same build output plus an in-browser synthetic data layer; **no backend**, a
 | **Resource center** | Nine resource types: catalog addressing, structure snapshots, cross-source unified search (one PolarDB `pg_search` BM25 query returns hits + filters + sort + paging + facets) | 870k rows, arbitrary substring, all shapes under 200 ms; on priority merge **duplicates keep only the higher-priority copy** |
 | **Config center** | Multi-namespace Nacos config source viewing plus cross-environment diff (read-only) | An unregistered namespace and a nonexistent one return **the same error code** — no leaking of "exists but you lack permission" |
 | **Custom sources** | One declarative match rule per source (fields / keyword mode / conditions), **convention over configuration** | A new source needs one Provider and one Scanner; a bad rule **fails fast at startup** and lists the valid values instead of silently doing nothing |
-| **MCP surface** | `POST /mcp` (streamable-HTTP JSON-RPC) + `GET /mcp` discovery; Bearer API-key (fail-closed) + per-tool/action permissions + audit | **The production-write ban is a hard invariant**: environment classification uses a fail-closed allow-list (unknown counts as production), with real-HTTP end-to-end evidence |
+| **MCP surface** | MCP 2025-06-18; 13 tools / 76 actions / 14 prompts; six-action `infra_diagnose` one-hop troubleshooting hub; Draft 2020-12 schemas with zero `oneOf`; Bearer API keys and per-tool/action authorization | **Production writes are a hard invariant**: unknown environments count as production and all six diagnosis actions offer only authorized read-only next calls |
 | **Host-first** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` SPIs with `@ConditionalOnMissingBean`; missing SPI without explicit opt-out fails fast | Not a logo swap: the console shares the host's login, routing, and permissions |
-| **Verifiable delivery** | 3600+ backend tests / 2600+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
+| **Verifiable delivery** | 5,550+ backend tests / 2,630+ console contract tests; seven real-rendered pages; Playwright + WCAG 2.1 AA 42/42; reachability 240/240; guards proven to bite | Automated checks cover implementation, interactions, and reachability |
 
-## 🧭 Console design: WeChat-grade flat v3
+The seven pages are `#/connections`, `#/resource-locator`, `#/platform-links`, `#/sources`, `#/config-center`, `#/mcp`, and `#/pipeline` (integration pipeline).
+
+## 🧭 Console design: Precision Control Plane v4
 
 The product's material is **coordinates and provenance**: a Nacos Data ID, an instance address, a table name —
 which source it came from, which snapshot saw it, whether it has been verified.
-Since 2026-11-23 the UI follows a **WeChat-grade flat** language: white surface + light-grey canvas + action green +
-rounded cards + list cells, not a dashboard template.
+The console uses React 19, Ant Design 6, TanStack Query v5, CodeMirror 6, and ECharts for a dense operational
+workspace with consistent source attribution and interactions. Light and dark themes share semantic design tokens.
 
 | Layer | Rule |
 |---|---|
-| Shell | A 208px light-grey sidebar (72px icon rail at ≤1100; bottom tab bar at ≤640) carries identity and navigation |
-| Masthead | Sticky white header: 20px title + 13px subtitle; actions on the right; metrics never live here |
-| Metrics | White bordered pills: 16px/600 value + 11px label; horizontal scroll on phones, no two-column grid |
-| Toolbar | Filled search, borderless selects, WeChat segmented control (grey track + white thumb + green text) |
-| Lists | White surface + hairline row separators + 40px header + 52/40px rows; at ≤640 each row becomes a card list (name as header, label/value rows) |
-| Dark mode | Same tokens flipped (`data-theme`); overlays, forms, and headers all use semantic tokens, zero hard-coded colours |
+| Shell | Cool-grey semantic surfaces clearly distinguish navigation, page identity, and workspace |
+| Stack | React 19 + Ant Design 6 + TanStack Query v5 + CodeMirror 6 + ECharts |
+| Themes | Light and dark share semantic tokens for surfaces, borders, status, text, and focus |
+| Components | One implementation each for data tables, drawers, search, readouts, semantic tags, and command palette |
 
-Design is **verified, not eyeballed**: 7 surfaces × 3 viewports × light/dark = 42 shots; any horizontal
-overflow exits non-zero. Contrast 15/15, reachability 240/240, alignment 0 outliers, interactions 18/18,
-and resize jitter is stable.
+Playwright covers **WCAG 2.1 AA 42/42**; reachability checks cover **240/240** (12 routes × 4 viewport profiles × 5 assertions).
+Visual capture covers seven pages, three viewport sizes, and both themes for **42 screenshots**.
 
 ```bash
 cd infrastructure-spring-boot-starter/console
@@ -86,8 +85,17 @@ infrastructure:
       environment: qa
 ```
 
-Permit `/infrastructure-console/**` and `/ws/infrastructure`, and grant all 11 `infra:*` permission strings (the minimum visible set is four; the full set is 11 — under-granting does not error, it silently turns the corresponding page into an "access denied" dead page)
-strings to your roles.
+Permit `/infrastructure-console/**` and `/ws/infrastructure`, and grant all 13 `infra:*` permission strings. Under-granting does not error and silently turns the corresponding page into an access-denied state.
+
+```text
+`infra:connection:view`                 `infra:connection:config`
+`infra:connection:refresh`              `infra:connection:export-production`
+`infra:resource-locator:view`           `infra:resource-locator:config`
+`infra:resource-locator:refresh`        `infra:config:view`
+`infra:config:write`                    `infra:mcp:overview`
+`infra:mcp:key:issue`                   `infra:mcp:key:revoke`
+`infra:mcp:key:manage-all`
+```
 
 > Full steps (three preconditions and six common failures) are in **[docs/QUICKSTART.md](docs/QUICKSTART.md)**.
 
@@ -99,8 +107,8 @@ strings to your roles.
 
 **Layout convention: sibling directories, no cross-references.** There is no aggregating Maven pom at the
 repository root; each starter is a top-level directory whose pom inherits `spring-boot-starter-parent`
-straight **from Maven Central**. Changing one starter cannot affect another. Deployment defaults to the
-team nexus and can be redirected anywhere with `-Ddeploy.repository.*`.
+straight **from Maven Central**. Changing one starter cannot affect another. Deployment uses the configurable
+`deploy.repository.id`, `deploy.repository.name`, and `deploy.repository.url` properties, currently defaulting to GitHub Packages.
 
 <details>
 <summary><b>Release history</b> (what each version actually fixed)</summary>
@@ -119,7 +127,8 @@ team nexus and can be redirected anywhere with `-Ddeploy.repository.*`.
 | 2.0.4 | Connection resilience (shared PG killing long connections: `maxLifetime` 30 → 10 min) + suggest tokenisation fix + MyBatis `BoundSql` rendering-level contract test |
 | 2.0.5 | Snapshot publish transaction fix (publish path bound to the host `@Primary` manager, so projection rewrites could not roll back) |
 | 2.0.99 | Open-source coordinates + public parent POM + config center + MCP production-write ban |
-| **2.0.100** | **Current**: no more stale console bundles in the jar (the published 2.0.99 jar carried 0.75MB of dead files) + host-mode collision fixes (namespaced beans, configurable MCP endpoint path) + faster tests and CI |
+| 2.0.100 | No stale console bundles in the jar + host-mode collision fixes (namespaced beans, configurable MCP endpoint path) + faster tests and CI |
+| **3.0.0.RELEASE** | **Current**: Java 21 + Spring Boot 3.4.13 + Jakarta EE 10 + Flyway 10; MCP 2025-06-18 (13 tools / 76 actions / 14 prompts); React 19 / Ant Design 6 Precision Control Plane v4 + seven console pages; bilingual open-source community docs |
 
 </details>
 
@@ -175,10 +184,10 @@ about the backend. Call the API directly or use MCP, per [SPI-CONTRACT](docs/SPI
 
 ```bash
 cd infrastructure-spring-boot-starter
-mvn -o clean test                            # backend (3600+ tests, parallel surefire)
+mvn clean test                               # backend (5,550+ tests, parallel surefire)
 mvn clean package                            # full build (includes console assets)
-cd console && npm test    # console contracts (1200, Node >= 22.6)
-cd ../mcp && node --test tests/toolContract.test.mjs   # MCP tool parity
+cd console && npm test                      # console contracts (2,630+, Node >= 22.6)
+cd ../mcp && npm test                       # MCP contracts and client tests
 ```
 
 **Run the CI preflight before pushing** — it executes all eight `ci.yml` jobs locally.
@@ -187,8 +196,8 @@ CI runs on Ubuntu while development here happens on Windows, so "passes locally"
 
 ```bash
 cd infrastructure-spring-boot-starter/console
-npm run preflight:ci          # all six checks, including backend (slow)
-npm run preflight:ci:fast     # skip backend: console / MCP / jar / artifact hygiene
+npm run preflight:ci          # all eight jobs, including backend (slow)
+npm run preflight:ci:fast     # skip backend and run the other seven jobs
 ```
 
 > **`mvn` at the repository root always fails** — there is no aggregating pom there, by design

@@ -4,12 +4,13 @@
 
 | Version | Supported |
 |---------|-----------|
-| 2.0.x   | ✅ |
+| 3.0.x   | ✅ |
 
 ## Reporting a Vulnerability
 
-**请勿在公开 issue 披露安全漏洞。** 请私下发送至维护者（security@innodealing.com 或仓库维护者私信），
-我们会在 5 个工作日内确认与响应。
+**请勿在公开 issue 披露安全漏洞。** 请使用 GitHub Private Vulnerability Reporting 提交私密报告：
+https://github.com/dengmeiluan/spring-starter-integration-platform/security/advisories/new
+维护者会在 5 个工作日内确认与响应。
 
 报告中请包含：受影响版本、复现步骤、影响面评估、PoC（如有）。
 

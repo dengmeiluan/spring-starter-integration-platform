@@ -30,7 +30,7 @@
 以及基础设施资源的登记 / 扫描 / 目录定位。内嵌独立构建的 React console，构建产物随 jar 分发。
 
 - 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:3.0.0.RELEASE`
-- 编译基线：Java 8，parent `org.springframework.boot:spring-boot-starter-parent:2.7.18`（Maven Central，公共可构建）
+- 编译基线：Java 21，parent `org.springframework.boot:spring-boot-starter-parent:3.4.13`（Maven Central，公共可构建）
 - AI 接入指南：[AGENTS.md](AGENTS.md)
 
 ## 功能简介
@@ -102,9 +102,10 @@
 
 | 依赖 | 编译期钉定版本 | 用途 |
 |---|---|---|
-| `org.mybatis.spring.boot:mybatis-spring-boot-starter` | 2.3.2 | 目录 / 快照 / 审计表的 MyBatis 持久层 |
+| `org.mybatis.spring.boot:mybatis-spring-boot-starter` | 3.0.5 | 目录 / 快照 / 审计表的 MyBatis 持久层 |
 | `org.springframework.boot:spring-boot-starter-websocket` | BOM 仲裁 | WS 进度推送通道（宿主另需 `@EnableWebSocket`） |
 | `org.flywaydb:flyway-core` | BOM 仲裁 | starter 表结构迁移；缺席不炸启动，仅 WARN 降级（不建表） |
+| `org.flywaydb:flyway-database-postgresql` | BOM 仲裁 | Flyway 10 的 PostgreSQL 数据库插件，Boot 3.4 / Java 21 必须与 `flyway-core` 同版本 |
 | `com.mysql:mysql-connector-j` | 8.0.33 | 数据库扫描器（经 java.sql 标准 API 使用） |
 | `org.apache.kafka:kafka-clients` | 3.1.2 | Kafka 只读探活与目录扫描 |
 
@@ -112,15 +113,15 @@
 
 | 依赖 | 编译期钉定版本 | 何时需要 |
 |---|---|---|
-| `io.lettuce:lettuce-core` | 6.1.10.RELEASE | Redis 探活 / Redis Key 探活 |
+| `io.lettuce:lettuce-core` | BOM 仲裁 | Redis 探活 / Redis Key 探活；宿主提供 Redis 时由 Boot BOM 决定版本 |
 | `org.apache.rocketmq:rocketmq-tools` | 4.9.8 | RocketMQ 只读探针 |
 | `com.alibaba.nacos:nacos-client` | 2.1.0 | Nacos 目录源 / 数据面 |
 | `com.aliyun:mse20190531` | 7.24.0 | 阿里云 MSE Nacos 网关、云资源盘点 |
 | `com.aliyun:rds20140815` / `polardb20170801` / `alikafka20190916` / `ons20190214` / `elasticsearch20170613` / `r_kvstore20150101` | 10.3.2 / 5.8.0 / 1.11.0 / 2.0.2 / 3.0.3 / 5.0.0 | 阿里云各产品盘点网关 |
 | `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | BOM 仲裁 | Nacos 配置文档解析 |
 
-`jakarta.validation-api` 2.0.2 与 `spring-security-core` 5.7.11 亦为 provided，
-由宿主 web / 安全栈自然带入即可。
+`jakarta.validation-api` 与 `spring-security-core` 亦为 provided，版本由 Spring Boot 3.4 BOM 仲裁，
+宿主 web / 安全栈自然带入即可。Lettuce 与 Jakarta Validation 也交由 BOM 管理，宿主只需提供对应能力。
 
 > `spring-boot-starter-web` 是 **compile**（有意的例外）：starter 自带 controller，若 provided
 > 而宿主漏配 web 栈，端点会**静默缺失**；compile 保证引入即暴露端点。
@@ -192,12 +193,12 @@ starter 一共消费 **13 个**权限串，宿主需将它们全部纳入角色�
   不重复标注
 
 ```java
-// Spring Security 5.x 写法（与 starter 编译基线一致；quotehub SecurityConfig 同款）
-http.authorizeRequests()
-        .antMatchers("/ws/infrastructure", "/infrastructure-console/**").permitAll();
+// Spring Security 6.x / Boot 3.4 写法
+http.authorizeHttpRequests(auth -> auth
+        .requestMatchers("/ws/infrastructure", "/infrastructure-console/**").permitAll());
 ```
 
-> Spring Security 6.x（Spring Boot 3.x）把 `antMatchers` 换成 `requestMatchers`，语义相同。
+
 
 ### 第 4 步：console 会话约定（token 从哪来）
 
@@ -339,7 +340,7 @@ MCP 默认关闭（fail-closed）。P1 起 key 可以在面板里按登录人实
 | `infrastructure.mcp.enabled` | `false` | 总开关；关闭时端点、密钥面板、存储组件全部不装配 |
 | `infrastructure.mcp.path` | `/mcp` | JSON-RPC 端点路径（宿主同时引入别的 MCP starter 时必须改，否则 Spring MVC 报 Ambiguous mapping） |
 | `infrastructure.mcp.server-name` | `infrastructure-console` | 发现信息里的服务名 |
-| `infrastructure.mcp.server-version` | `2.0.5` | 发现信息里的版本 |
+| `infrastructure.mcp.server-version` | `3.0.0.RELEASE`（未配置时读取 jar `Implementation-Version`） | 发现信息里的版本 |
 | `infrastructure.mcp.keys[]` | `[]` | bootstrap key（`name` / `token` / `permissions[]` / `allow-write` + 凭据口径三件套 `credential-scope` / `field-allowlist[]` / `namespaces[]`，2026-11-22 起）。**不受配额约束**，用于「升级那一刻还没有 store key」的过渡与应急；三件套任一非法 → WARN 后整把回落 `meta` 最严档（不炸启动，裁决理由见 docs/MCP.md §2） |
 | `infrastructure.mcp.key-encryption-key` | 空 | key 明文回显用的主密钥（AES-256-GCM 派生源）。**留空 = 进程内随机 + WARN：重启后旧密文不可解**（取回返回 409 `MCP_KEY_SECRET_UNREADABLE`，只能轮换重签）。建议 `${INFRA_MCP_KEY_ENCRYPTION_KEY}` 注入 |
 | `infrastructure.mcp.audit-retention-days` | `30` | 调用审计保留天数，**最小 7**（低于 7 夹到 7 **并 WARN**——事故复盘期不够等于没留）。prune 每小时最多一次，由下一次请求顺带判定（**不起后台线程**，避免与宿主调度器抢配置） |
@@ -513,13 +514,17 @@ JSON-RPC 返回 `-32029` 且 HTTP 落 **429 + `Retry-After`**（`MCP_RATE_LIMITE
 | `/infrastructure-console/index.html#/connections` | 连接中心 |
 | `/infrastructure-console/index.html#/resource-locator` | 资源中心 |
 | `/infrastructure-console/index.html#/platform-links` | 平台链接 |
+| `/infrastructure-console/index.html#/sources` | 接入与规则 |
+| `/infrastructure-console/index.html#/config-center` | 服务配置中心 |
+| `/infrastructure-console/index.html#/mcp` | MCP 工具面 |
+| `/infrastructure-console/index.html#/pipeline` | 接入链路 |
 
 console 以 `base: './'` 构建，任意 context-path 下可服务
 （如宿主 `/quotehub/infrastructure-console/index.html#/connections`）。
 
 ## SPI 语义
 
-`spi/` 包含 5 个接口 + 3 个默认实现 + 2 个值对象（`InfraUser` / `InfraAuditEvent`）。
+`spi/` 包含宿主契约接口与默认实现，自动配置通过 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 注册。
 
 | SPI | 默认行为 | 语义 |
 |---|---|---|
@@ -554,7 +559,7 @@ SAFE-12 合规风险，不允许静默。
 
 ```bash
 cd infrastructure-spring-boot-starter
-mvn -o clean test      # 后端测试
+mvn clean test         # 后端测试（Java 21 / Spring Boot 3.4.13）
 mvn clean package      # 完整构建：exec 插件先跑 console vite build，antrun 校验产物存在
 ```
 

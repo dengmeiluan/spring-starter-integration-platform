@@ -11,6 +11,7 @@
 
 ## Before you ask
 
-- Run the starter's tests (`mvn -o clean test`) and console contract tests
-  (`cd console && node --test tests/*.test.ts`) — include the failing output.
+- Check the supported baseline (Java 21 / Spring Boot 3.4.13) and run the starter tests (`mvn clean test`) plus
+  console contracts (`cd console && npm test`) — include the failing output.
+- For auto-configuration issues, confirm the starter jar contains `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
 - Confirm `infrastructure.enabled` and, for MCP, `infrastructure.mcp.enabled` + keys as documented.

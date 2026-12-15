@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 /*
  * 2026-11-26 首屏读预算契约：控制台 6 个「首屏/下一步」读调用必须带 2.6s 上限。
  * 依据：健康态实测 133–300ms（最坏 2.13s）；共享 PG 被挤住时服务端 5s 才失败，
- * 页面 7.3s 才出错误条（审计 FULL-STACK-AUDIT §6）。上限只加在读路径——
+ * 页面 7.3s 才出错误条（现场数据库锁定时的观测）。上限只加在读路径——
  * 写/长任务仍是 15s / 180s 两档，不能被顺手套上。
  */
 const HERE = dirname(fileURLToPath(import.meta.url));

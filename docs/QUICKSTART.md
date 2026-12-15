@@ -15,11 +15,14 @@
 | 1 | 宿主的 infra 库是 **PostgreSQL**（PolarDB PG），且已装 `pg_search` 扩展 | `SELECT * FROM pg_extension WHERE extname='pg_search';` | 启动即失败：`InfrastructurePgSearchGuard` 会明确报「扩展缺失」 |
 | 2 | 宿主主 `DataSource` 是 `@Primary`（多数据源时） | grep 宿主的 `@Primary` | 注入歧义，启动失败 |
 | 3 | 宿主 Security 知道 `infra:*` 权限串 | 读宿主角色授权配置 | 登录用户全部 403 |
+| 4 | 宿主使用 Java 21 与 Spring Boot 3.4.13 | `java -version` / 检查 parent POM | API 与 Jakarta 命名空间不匹配，启动或编译失败 |
 
 第 1 条是硬门槛：检索底座强制 pg_search BM25，没有它起不来。
 由 DBA 执行一次即可：`CREATE EXTENSION pg_search;`
 Flyway V31 还会为配置内容索引尝试创建 `pg_trgm`；若部署账号无创建扩展权限，需 DBA 执行
 `CREATE EXTENSION pg_trgm;` 后重跑迁移。
+Spring Boot 3.4 使用 Flyway 10 时，宿主还需提供 `org.flywaydb:flyway-database-postgresql`，
+与 `org.flywaydb:flyway-core` 保持同一 BOM 版本。
 
 ---
 
@@ -27,7 +30,7 @@ Flyway V31 还会为配置内容索引尝试创建 `pg_trgm`；若部署账号�
 
 ```xml
 <dependency>
-    <groupId>io.github.dengmeiluan</groupId>
+    <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
     <version>3.0.0.RELEASE</version>
 </dependency>
@@ -99,8 +102,8 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
 放行两个路径（starter 只注册 handler，不重复标 `@EnableWebSocket`）：
 
 ```java
-http.authorizeRequests()
-    .antMatchers("/infrastructure-console/**", "/ws/infrastructure").permitAll();
+http.authorizeHttpRequests(auth -> auth
+    .requestMatchers("/infrastructure-console/**", "/ws/infrastructure").permitAll());
 // 主配置类加 @EnableWebSocket
 ```
 
@@ -108,9 +111,12 @@ http.authorizeRequests()
 完整清单见 `infrastructure-spring-boot-starter/README.md` 的权限串表）：
 
 ```
-infra:connection:view          infra:connection:config         infra:connection:refresh
-infra:resource-locator:view    infra:resource-locator:config   infra:resource-locator:refresh
-infra:config:view              infra:mcp:overview
+infra:connection:view          infra:connection:config          infra:connection:refresh
+infra:connection:export-production
+infra:resource-locator:view    infra:resource-locator:config    infra:resource-locator:refresh
+infra:config:view              infra:config:write
+infra:mcp:overview             infra:mcp:key:issue
+infra:mcp:key:revoke           infra:mcp:key:manage-all
 ```
 
 最容易漏的是后两个：漏 `infra:mcp:overview` → MCP 工具面只剩一行「需要权限」；

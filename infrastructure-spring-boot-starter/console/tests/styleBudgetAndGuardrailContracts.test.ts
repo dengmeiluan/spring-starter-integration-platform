@@ -536,9 +536,9 @@ test('每一项失败时都要给出实测值（否则红了你也不知道差�
 });
 
 test('关键判据落在结构化锚点上（属性标签 / 方法签名 / 错误码）', () => {
-  // nexus：必须落在 deploy.repository.id/url 标签，而不是文件里出现过 nexus
-  assert.match(source, /<deploy\\\.repository\\\.id>/, 'nexus 判据应锚定 deploy.repository.id 标签');
-  assert.match(source, /<deploy\\\.repository\\\.url>/, 'nexus 判据应锚定 deploy.repository.url 标签');
+  // 发布目标：必须锚定 Maven 属性标签，而不是根据注释猜测。
+  assert.match(source, /<deploy\\\.repository\\\.id>/, '发布目标判据应锚定 deploy.repository.id 标签');
+  assert.match(source, /<deploy\\\.repository\\\.url>/, '发布目标判据应锚定 deploy.repository.url 标签');
   // 多命名空间：必须锚定专用方法与错误码
   assert.match(source, /requireVisibleNamespace/, '多命名空间判据应锚定 requireVisibleNamespace 方法');
   assert.match(source, /NAMESPACE_NOT_VISIBLE/, '多命名空间判据应锚定错误码');
@@ -569,14 +569,14 @@ test('自检当前必须是零失败（承诺仍然成立）', () => {
 });
 }
 
-// ── 原 nexusPublishChannel.test.ts ───────────────────────
+// ── 原 mavenPublishTarget.test.ts ───────────────────────
 {
 /**
- * **nexus 发布通道守卫**（2026-11-14）。
+ * **Maven 发布目标守卫**（2026-11-14）。
  *
  * <h3>为什么需要端到端验证而不是读 pom</h3>
- * 「nexus 还是要保存的」是用户明确要求保留的能力。但 pom 里写了
- * `<deploy.repository.url>` 不等于它真的可用：
+ * Maven 发布目标必须可配置且默认指向公开的 GitHub Packages。pom 里写了
+ * `<deploy.repository.url>` 不等于属性真的生效：
  *   - 属性可能没被 `distributionManagement` 正确引用（拼错、作用域错）；
  *   - `${deploy.repository.url}` 可能被解析成字面量而不是值；
  *   - `-D` 覆盖可能失效，外人就改不到自己的私服。
@@ -586,8 +586,8 @@ test('自检当前必须是零失败（承诺仍然成立）', () => {
  *
  * <h3>钉什么</h3>
  * <ol>
- *   <li>默认部署坐标（id/url）由 Maven 求出后指向 nexus thirdparty；</li>
- *   <li>`-Ddeploy.repository.url=...` 覆盖**真的生效**（外人改到 GitHub Packages 的路径）；</li>
+ *   <li>默认部署坐标（name/url）由 Maven 求出后指向 GitHub Packages；</li>
+ *   <li>`-Ddeploy.repository.url=...` 覆盖**真的生效**（使用者改到自己的 Maven 仓库）；</li>
  *   <li>pom 不得声明 `<repositories>`（依赖解析不走私服，开源化的硬要求）。</li>
  * </ol>
  */
@@ -615,7 +615,7 @@ const MAVEN_PROBE = (() => {
   } catch (error) {
     return {
       ok: false,
-      reason: `help:evaluate 不可用（${String(error.message).split('\n')[0].slice(0, 80)}）——本机无法验证 nexus 坐标`,
+      reason: `help:evaluate 不可用（${String(error.message).split('\n')[0].slice(0, 80)}）——本机无法验证 Maven 部署目标`,
     };
   }
 })();
@@ -647,16 +647,15 @@ test('pom 不得声明 <repositories>（依赖必须走 Maven Central）', () =>
   );
 });
 
-test('Maven 求出的默认部署坐标指向 nexus thirdparty', needsMaven, () => {
+test('Maven 求出的默认部署坐标指向 GitHub Packages', needsMaven, () => {
   const url = mvnEvaluate('project.distributionManagement.repository.url');
   const id = mvnEvaluate('project.distributionManagement.repository.id');
   assert.equal(id, 'nexus', `部署 id 应为 nexus，实际求值为「${id}」`);
   assert.match(
     url,
-    /nexus/,
-    `部署 url 应指向 nexus，实际求值为「${url}」——若为字面量 \${deploy.repository.url} 说明属性没被替换`,
+    /maven\.pkg\.github\.com/,
+    `部署 url 应指向 GitHub Packages，实际求值为「${url}」——若为字面量 \${deploy.repository.url} 说明属性没被替换`,
   );
-  assert.match(url, /thirdparty/, `部署 url 应指向 thirdparty 仓库，实际「${url}」`);
 });
 
 test('-D 覆盖部署地址真的生效（外人改到自己私服的唯一路径）', needsMaven, () => {

@@ -12,6 +12,8 @@ body:
           很可能**不需要改核心**，写一个 Provider 加一个 Scanner 即可
         - [`CONTRIBUTING.md`](../blob/master/CONTRIBUTING.md)：本仓的约定与踩坑记录
 
+        当前发布基线为 Java 21 / Spring Boot 3.4.x / `infrastructure-spring-boot-starter` 3.0.0.RELEASE。
+
   - type: dropdown
     id: kind
     attributes:

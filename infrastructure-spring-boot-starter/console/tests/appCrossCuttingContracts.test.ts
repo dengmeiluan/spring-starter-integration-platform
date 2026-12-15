@@ -725,13 +725,18 @@ function testCounts(text) {
   // 2026-11-18：两份 README 改用**下限写法**（`后端 3600+` / `1200+ console contract tests`），
   // 目的是「加测试不必改文档」。这里比较的仍是数字基数（3600 / 1200），
   // 所以 `\+?` 只是允许后缀，不放宽「中英必须一致」这条要求。
-  const backend = /后端\s*(\d{3,5})\+?/.exec(text)?.[1]
-    ?? /(\d{3,5})\+?\s*backend tests/i.exec(text)?.[1];
-  const consoleCount = /console\s*(\d{3,5})\+?/.exec(text)?.[1]
-    ?? /(\d{3,5})\+?\s*console contract tests/i.exec(text)?.[1];
+  const number = '(\\d{1,3}(?:,\\d{3})+|\\d{3,5})';
+  const backend = new RegExp(`后端\\s*${number}\\+?`).exec(text)?.[1]
+    ?? new RegExp(`${number}\\+?\\s*backend tests`, 'i').exec(text)?.[1];
+  const consoleCount = new RegExp(`console\\s*${number}\\+?`).exec(text)?.[1]
+    ?? new RegExp(`${number}\\+?\\s*console contract tests`, 'i').exec(text)?.[1];
   const shots = /(\d{1,2})\s*张实拍/.exec(text)?.[1]
-    ?? /(\d{1,2})\s*shots/i.exec(text)?.[1];
-  return { backend, console: consoleCount, shots };
+    ?? /(\d{1,2})\s*(?:screenshots?|shots)/i.exec(text)?.[1];
+  return {
+    backend: backend?.replaceAll(',', ''),
+    console: consoleCount?.replaceAll(',', ''),
+    shots,
+  };
 }
 
 test('中英 README 的可核验数字必须一致（后端 / console / 设计实拍）', () => {
@@ -791,7 +796,7 @@ test('许可协议声明一致', () => {
   assert.ok(zhLicense, 'README 必须声明 Apache-2.0');
 });
 
-test('两边的设计实拍张数与真实路线数一致（6 面 × 3 视口 × 亮暗 = 36）', () => {
+test('两边的设计实拍张数与真实路线数一致（7 面 × 3 视口 × 亮暗 = 42）', () => {
   // 抓取路由清单的长度作为「面数」的唯一事实来源
   const script = stripComments(readFileSync(
     join(REPO_ROOT, 'infrastructure-spring-boot-starter', 'console', 'scripts', 'capture-design-review.mjs'),

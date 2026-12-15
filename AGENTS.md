@@ -42,7 +42,7 @@ cd <starter-目录> && mvn -o clean test
 | # | 要查明的事实 | 怎么查 | 决定什么 |
 |---|---|---|---|
 | 1 | 目标仓库上是否已有同名构件 | 问用户，或查本地仓 `io/github/dengmeiluan/` 下有无同名目录 | 是否撞名、起始版本号该是多少 |
-| 2 | 父 POM 当前版本 | 看任一已存在 starter 的 pom `<parent>` 段（当前 `spring-boot-starter-parent:2.7.18`） | 新 starter 的 `<parent>` 版本 |
+| 2 | 平台构建基线 | 看任一已存在 starter 的 pom `<parent>` 段（Java 21 / `spring-boot-starter-parent:3.4.13`） | 新 starter 的 JDK 与 parent 版本 |
 | 3 | **宿主可能自带哪些技术栈** | 问用户这个 starter 要接入什么样的项目 | 哪些依赖必须用 `provided`（见 CONTRIBUTING 约定 6） |
 | 4 | 本地 Maven 仓的真实位置 | `mvn -o help:evaluate -Dexpression=settings.localRepository -DforceStdout` | 核字节时别翻错目录（`~/.m2/repository` 可能是过期残留） |
 
@@ -67,10 +67,10 @@ cd <starter-目录> && mvn -o clean test
 `_template/pom.xml` 里已有这段，**不要删**。
 
 **② 版本形态必须 `x.y.z.RELEASE`**
-本仓历史版本形态。**发布目标默认内部 nexus thirdparty（保留）**，`deploy.repository.*`
-三个属性可 `-D` 覆盖到任意私服（含 GitHub Packages）；`release`/`snapshot` 两个
-repository 同 url 是有意的（release-only 仓库拒收 SNAPSHOT，与其莫名 400 不如写清楚）。
-注意**依赖解析不走 nexus**：`<repositories>` 不声明私有仓库，`mvn test/install` 不触碰它。
+本仓历史版本形态。发布目标由 `deploy.repository.id`、`deploy.repository.name`、
+`deploy.repository.url` 配置，默认 GitHub Packages，可用 `-Ddeploy.repository.*` 覆盖到其他 Maven 仓库。
+`release`/`snapshot` 两个 repository 同 url 是有意的（release-only 仓库拒收 SNAPSHOT，与其莫名 400 不如写清楚）。
+注意**依赖解析不走发布仓库**：`<repositories>` 不声明发布仓库，依赖从 Maven Central 解析。
 
 ## 自检与验证（写完必做）
 
@@ -116,7 +116,7 @@ unzip -l target/<artifactId>-<version>.jar | grep <你写的类名>
 | 用 JUnit 4 写测试却不引 `junit-vintage-engine` | Boot 2.4+ 的 starter-test 不再带 vintage，JUnit 4 测试**静默不执行**，测试数变少而全绿 | 显式引 vintage（版本交 BOM）；改测试框架后先数测试数 |
 | 用 `~/.m2/repository` 核字节 | 常是过期残留，会误判「字节没更新」 | 以 `settings.localRepository` 为准 |
 | 新增 `.ps1` 脚本用 LF 换行 | PS5.1 读「无 BOM + LF + 含中文」会吞换行，变量**静默为空**、脚本不报错地跑错 | 仓根 `.gitattributes` 已有 `*.ps1 text eol=crlf`，别改它 |
-| 忘了改 `spring.factories` 里的全限定类名 | 自动配置不生效，宿主引入后什么都没发生 | 拷贝改造第 4 步；改包名/类名后必须同步 |
+| 忘了改 `AutoConfiguration.imports` 里的全限定类名 | 自动配置不生效，宿主引入后什么都没发生 | 拷贝改造第 4 步；改包名/类名后必须同步 |
 | 提交截图/日志/压缩包/凭据文件 | pre-commit 钩子直接拦截提交 | 图片产物不入库（设计稿用 HTML）；放行须先在 `.gitignore` 加 `!` 负模式；新 clone 记得 `git config core.hooksPath .githooks` |
 
 ## 发布

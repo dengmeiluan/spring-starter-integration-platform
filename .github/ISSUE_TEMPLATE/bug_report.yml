@@ -17,7 +17,7 @@ body:
     attributes:
       label: 版本
       description: `infrastructure-spring-boot-starter` 的版本号（见 pom.xml 或依赖声明）
-      placeholder: 2.0.100.RELEASE
+      placeholder: 3.0.0.RELEASE
     validations:
       required: true
 
@@ -26,7 +26,7 @@ body:
     attributes:
       label: 运行环境
       description: Java 版本 / Spring Boot 版本 / 数据库（含 pg_search 扩展版本）
-      placeholder: Java 8 / Boot 2.7.18 / PolarDB PG 14 + pg_search 0.15
+      placeholder: Java 21 / Spring Boot 3.4.13 / PolarDB PG 16 + pg_search
     validations:
       required: true
 

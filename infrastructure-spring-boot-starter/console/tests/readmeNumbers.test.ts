@@ -41,7 +41,7 @@ const REPO = join(CONSOLE, '..', '..');
  * 这个常量变了说明**动态生成量变了**（有人改了 guardsBite 的循环规模），
  * 那时应当重新量一遍并更新这里，而不是无视。
  */
-const KNOWN_EXPANSION = 20;
+const KNOWN_EXPANSION = 27;
 
 /** 静态统计 console 测试文件里的 `test(` 调用数（排除注释与本文件）。 */
 function countStaticTests() {
@@ -69,9 +69,10 @@ function countStaticTests() {
  * 下限也不许低到失去意义（见 LOWER_BOUND_SLACK）。
  */
 function declaredCount(text) {
-  const zh = /console\s*(\d{3,5})(\+?)\s*个测试/.exec(text);
+  const normalizedText = text.replace(/(?<=\d),(?=\d{3}\b)/g, '');
+  const zh = /console\s*((?:\d{3,5}))(\+?)\s*个测试/.exec(normalizedText);
   if (zh) return { value: Number(zh[1]), lowerBound: zh[2] === '+' };
-  const en = /(\d{3,5})(\+?)\s*console contract tests/i.exec(text);
+  const en = /((?:\d{3,5}))(\+?)\s*console contract tests/i.exec(normalizedText);
   if (en) return { value: Number(en[1]), lowerBound: en[2] === '+' };
   return null;
 }

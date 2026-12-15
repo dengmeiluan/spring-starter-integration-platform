@@ -1,5 +1,7 @@
 # 新增 starter 的约定
 
+当前平台基线为 Java 21 与 Spring Boot 3.4.13。
+
 本仓采用**并列目录、互不引用**：仓根没有 Maven pom，每个 starter 一个顶层目录、
 各自的 pom 直接继承 **Spring Boot 官方父 POM**（`spring-boot-starter-parent`，
 只从 Maven Central 解析）。任何人 clone 下来都能构建，不需要任何私有仓库。
@@ -45,11 +47,12 @@ unzip -l target/<artifactId>-<version>.jar | grep -c "BOOT-INF/"
 
 ## 3. 版本形态 `x.y.z.RELEASE`
 
-本仓历史版本形态，`2.0.100.RELEASE` 这类。**发布目标默认是内部 nexus thirdparty（保留）**，
-但 `pom.xml` 里用属性 `deploy.repository.*` 参数化，所以换地方不用改 pom：
+本仓历史版本形态，版本示例为 `3.0.0.RELEASE`。发布目标由 `pom.xml` 的
+`deploy.repository.id`、`deploy.repository.name`、`deploy.repository.url` 属性配置，
+默认 GitHub Packages，目标仓库可以通过 `-D` 参数覆盖：
 
 ```bash
-# 发布到默认（内部 nexus thirdparty，~/.m2/settings.xml 里配 nexus server 凭据）
+# 发布到默认的 GitHub Packages 目标
 mvn clean deploy
 
 # 发布到 GitHub Packages（开源分发）
@@ -59,16 +62,15 @@ mvn clean deploy \
   -Ddeploy.repository.url=https://maven.pkg.github.com/<owner>/<repo>
 ```
 
-**依赖解析与发布通道是分开的两件事**：`<repositories>` 不再声明任何私有仓库（依赖全来自
-Maven Central，`mvn test` / `install` 完全不碰 nexus）；`distributionManagement` 只在
-`mvn deploy` 时才被读取。开源的可用性由前者决定，内部发布能力由后者保留。
+**依赖解析与发布通道是分开的两件事**：依赖来自 Maven Central，`mvn test` / `install` 不会连接发布仓库；
+`distributionManagement` 仅在 `mvn deploy` 时读取。
 
 `release` 与 `snapshot` 两个 repository 指向同一 url 是**有意**的：release-only
 仓库会拒收 SNAPSHOT，与其让上传时莫名 400，不如在两处都写清楚。
 
 ## 4. 测试依赖的 version 由 BOM 仲裁
 
-父 POM 是 `spring-boot-starter-parent:2.7.18`，`spring-boot-test`、`assertj-core`、
+父 POM 是 `spring-boot-starter-parent:3.4.13`，`spring-boot-test`、`assertj-core`、
 `h2`、`junit-jupiter` 的版本全部由它仲裁，**不写 version**。要写 version 的只有两类：
 
 1. 本仓刻意钉住的（例：`junit:junit:4.13.2`，以及 `h2.version=1.4.200` ——
@@ -78,7 +80,7 @@ Maven Central，`mvn test` / `install` 完全不碰 nexus）；`distributionMana
 `spring-boot-test` 把 assertj 声明为 optional 不会传递，用 `ApplicationContextRunner`
 时编译期必须显式补 `assertj-core`。
 
-**Boot 2.7 的一个陷阱**：`spring-boot-starter-test` 从 Boot 2.4 起**不再自动带
+**Boot 3.4 的一个陷阱**：`spring-boot-starter-test` 从 Boot 2.4 起**不再自动带
 junit-vintage-engine**。用 JUnit 4 写的测试不会报错，只会**静默不执行**——测试数
 变少而全绿，是最危险的假绿。仓库里有 17 个 JUnit 4 测试类，所以 pom 显式声明了
 `junit-vintage-engine`（版本由 BOM 仲裁）。改测试框架时先数测试数。
@@ -102,15 +104,10 @@ javac 默认平台编码（Windows 上是 GBK），中文注释会乱码编译�
 
 代价是 starter 从「引入即可用」变成「引入后需自备该栈」，README 必须写明。
 
-## 7. 自动配置用 `META-INF/spring.factories` 注册
+## 7. 自动配置用 `AutoConfiguration.imports` 注册
 
-```
-org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
-io.github.dengmeiluan.example.ExampleAutoConfiguration
-```
-
-不用 Boot 2.7+ 专有的 `META-INF/spring/...AutoConfiguration.imports` —— `spring.factories`
-在 Boot 2.3 / 2.7 都认，而接入方两个版本都有。
+自动配置的全限定类名写入 `src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`，
+每个类名独占一行。Spring Boot 3.4 通过该文件发现 starter 自动配置。
 
 ## 8. 前端结构债：三类问题、九条纪律
 

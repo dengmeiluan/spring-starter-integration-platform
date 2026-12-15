@@ -314,7 +314,6 @@ const EVERGREEN = new Set([
   'QUICKSTART.md',
   'SPI-CONTRACT.md',
   'MCP.md',
-  'FULL-STACK-AUDIT.md',
 ]);
 
 const mdFiles = (dir) => readdirSync(dir).filter((f) => f.endsWith('.md') && statSync(join(dir, f)).isFile());
@@ -493,8 +492,8 @@ test('package.json 里每个 verify/design-review 脚本都必须有对应文件
  * **原始需求逐条自检**（2026-11-14）。
  *
  * 这个仓的长期目标不是「测试全绿」，而是一组**具体承诺**：
- * 开源坐标、多源接入、匹配规则自定义、服务配置中心与多命名空间、六面页面、
- * MCP 生产写禁令、nexus 发布通道。每一条都可能在某次重构里被悄悄弄丢——
+ * 开源坐标、多源接入、匹配规则自定义、服务配置中心与多命名空间、七面页面、
+ * MCP 生产写禁令、可配置 Maven 发布目标。每一条都可能在某次重构里被悄悄弄丢——
  * 而单看三百多个测试文件的绿灯，看不出「某条承诺还在不在」。
  *
  * 所以这条测试直接跑 `scripts/verify-original-goal.mjs`，按承诺逐条核对**证据存在**：

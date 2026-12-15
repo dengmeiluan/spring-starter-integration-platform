@@ -64,17 +64,16 @@ pom.includes('<groupId>org.springframework.boot</groupId>')
   ? ok('无私有仓库声明', '依赖全部走 Maven Central')
   : fail('无私有仓库声明', `仍存在 <repositories>，其中声明了 ${((/<repositories>[\s\S]*?<\/repositories>/.exec(pom) || [''])[0].match(/<url>/g) || []).length} 个 <url>`);
 
-// 3) nexus 发布通道保留（用户明确要求）
-//
-// 2026-11-14 修正：此前是 `/nexus/i.test(pom)` —— nexus 出现在**注释里**也算过，
-// 而 pom 里恰好有一整段注释在讲 nexus。判据必须落在**属性标签**上。
+// 3) Maven 发布目标可配置，默认 GitHub Packages。
 const deployId = /<deploy\.repository\.id>([^<]+)<\/deploy\.repository\.id>/.exec(pom);
+const deployName = /<deploy\.repository\.name>([^<]+)<\/deploy\.repository\.name>/.exec(pom);
 const deployUrl = /<deploy\.repository\.url>([^<]+)<\/deploy\.repository\.url>/.exec(pom);
-deployId && /nexus/i.test(deployId[1]) && deployUrl && deployUrl[1].includes('nexus')
-  ? ok('nexus 发布通道保留', `id=${deployId[1]} url 指向 nexus thirdparty`)
+deployId && deployName && /GitHub Packages/i.test(deployName[1])
+    && deployUrl && /maven\.pkg\.github\.com/.test(deployUrl[1])
+  ? ok('可配置 Maven 发布目标', `id=${deployId[1]} name=${deployName[1]} URL 指向 GitHub Packages`)
   : fail(
-    'nexus 发布通道保留',
-    `deploy.repository.id=${deployId ? deployId[1] : '缺失'} url=${deployUrl ? deployUrl[1].trim() : '缺失'}`,
+    '可配置 Maven 发布目标',
+    `deploy.repository.id=${deployId ? deployId[1] : '缺失'} name=${deployName ? deployName[1] : '缺失'} url=${deployUrl ? deployUrl[1].trim() : '缺失'}`,
   );
 
 // 4) 版本形态 x.y.z.RELEASE

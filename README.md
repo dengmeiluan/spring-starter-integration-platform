@@ -7,15 +7,15 @@
 
 [![Release](https://img.shields.io/github/v/release/dengmeiluan/spring-starter-integration-platform?display_name=release)](https://github.com/dengmeiluan/spring-starter-integration-platform/releases)
 [![CI](https://github.com/dengmeiluan/spring-starter-integration-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/dengmeiluan/spring-starter-integration-platform/actions/workflows/ci.yml)
-[![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![PolarDB](https://img.shields.io/badge/PolarDB-pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](docs/MCP.md)
+[![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![PolarDB PG](https://img.shields.io/badge/PolarDB%20PG-16%20%7C%20pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![MCP](https://img.shields.io/badge/MCP-2025--06--18-6E56CF)](docs/MCP.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#-贡献)
 
 **[🎪 在线演示（合成数据，点开即玩）](https://dengmeiluan.github.io/spring-starter-integration-platform/)** ——
-同一份构建产物 + 浏览器内合成数据层，**不连接任何后端**，六个页面都可以直接点。
+同一份构建产物 + 浏览器内合成数据层，**不连接任何后端**，七个页面都可以直接点。
 
 **直达**：[5 分钟接入](#-5-分钟接入) · [接入指南](docs/QUICKSTART.md) · [自定义接入与匹配规则](docs/SPI-CONTRACT.md) · [MCP 接入](docs/MCP.md) · **[质量清单（改代码前先看）](docs/QUALITY-CHECKLIST.md)** · [English](README_EN.md)
 
@@ -29,11 +29,11 @@
 | **资源中心** | 九类资源的目录化定位、结构快照、跨源统一检索（PolarDB pg_search BM25 一条 SQL 出检索+筛选+排序+分页+分面） | 87 万行任意子串全形态 <200 ms；来源优先级合并时**重复资源只保留高优先级那一份** |
 | **服务配置中心** | 多命名空间 Nacos 配置原文浏览 + 跨环境差异对比（只读） | 未登记命名空间与「不存在」返回**同一个错误码**——不泄露「存在但你没权限」 |
 | **自定义接入** | 每来源一条声明式匹配规则（命中字段 / 关键字模式 / 命中条件），**约定优先** | 新增来源只写一个 Provider 加一个 Scanner；规则写错在**启动期** fail-fast 并列出可用值，不静默失效 |
-| **MCP 工具面** | `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：环境判定用 fail-closed 白名单（未知即生产），并有真实 HTTP 端到端证据 |
+| **MCP 工具面** | MCP 2025-06-18；13 工具 / 76 动作 / 14 提示词；`infra_diagnose` 六动作一跳排障中枢，Draft 2020-12 schema 零 `oneOf`；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：未知环境按生产处理，六类排障动作均给出权限内只读后续调用 |
 | **宿主优先** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` 等 SPI，`@ConditionalOnMissingBean` 装配；缺 SPI 且未显式关闭则 fail-fast | 不是「换个 logo 的伪嵌入」，控制台共享宿主登录态、路由与权限 |
-| **可验证交付** | 后端 3600+ / console 2600+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；七页**真实渲染** 42 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
+| **可验证交付** | 后端 5,550+ / console 2,630+ 个测试；七页真实渲染；Playwright + WCAG 2.1 AA 42/42；可达性 240/240；守卫自证 | 实现、交互与可达性均由自动化检查覆盖 |
 
-### 六个页面实际长什么样（合成数据，非示意图）
+### 七个页面实际长什么样（合成数据，非示意图）
 
 | 页面 | 首屏读数 | 关键交互 |
 |---|---|---|
@@ -42,26 +42,24 @@
 | 平台链接 | 9 链接 / 4 分组 / 5 含密码凭据 | 凭据加密存储、默认脱敏；「打开」直达内网平台 |
 | 接入与规则 | 4 来源 / 9 命中规则 / 8 匹配字段 / P10–P40 优先级跨度 | 右侧实时给出**可复制的 yml 约定**，接入方粘贴即用 |
 | 服务配置中心 | 3 命名空间 / 7 配置文件 / 3 分组 | 左栏切命名空间与分组；原文不做解释、不过滤，服务器有什么看什么 |
-| MCP 工具面 | 5 工具 / 3 API key / 5 写动作 | 三个含写工具逐个标「生产写禁止」；只读工具标「只读工具」 |
+| MCP 工具面 | 13 工具 / 76 动作 / 14 提示词 | `infra_diagnose` 含 `service`、`resource`、`connection`、`triage`、`env-diff`、`blast-radius` 六动作；生产写由代码禁止 |
+| 接入链路 | `#/pipeline` | 查看服务、配置、连接与资源间的依赖链路及排障入口 |
 
-## 🧭 控制台设计：微信级扁平 v3（WeChat Flat）
+## 🧭 控制台设计：精密控制面 v4（Precision Control Plane）
 
 产品的材料是**坐标与出处**：一个 Nacos Data ID / 实例地址 / 库表名，来自哪个来源、哪一刻的快照、是否已验证。
-2026-11-23 起界面按**微信级扁平**组织：白纸面 + 浅灰底盘 + 行动绿 + 圆角卡片 + 列表单元格，
-而不是后台模板的仪表盘。
+控制台以高密度操作、清晰来源与跨页面一致性为核心，采用 React 19、Ant Design 6、TanStack Query v5、
+CodeMirror 6 与 ECharts。亮暗主题共享语义令牌，交互组件与数据表保持单一实现。
 
 | 层 | 规则 |
 |---|---|
-| 壳层 | 208px 浅灰侧栏（≤1100 收成 72px 图标轨；≤640 换成底部标签栏），承担身份与导航 |
-| 页头 | 粘性白底：20px 标题 + 13px 副题；动作在右；统计不进页头 |
-| 指标 | 白底描边圆角胶囊：16px/600 值 + 11px 标签；手机横滑，不折两列 |
-| 工具栏 | 填充式搜索、无边框 Select、微信分段（灰轨 + 白 thumb + 绿字） |
-| 列表 | 白纸面 + 发丝行线 + 40px 表头 + 52/40px 行高；≤640 表格行变成卡片列表（名称是卡头，其余 label/value） |
-| 深色 | 令牌同源翻转（`data-theme`），浮层/表单/表头全部走语义令牌，无硬编码色 |
+| 壳层 | 冷灰语义表面与清晰的侧栏、页头、工作区层级 |
+| 技术栈 | React 19 + Ant Design 6 + TanStack Query v5 + CodeMirror 6 + ECharts |
+| 主题 | Light / Dark 共用语义令牌，表面、边框、状态、文字和焦点均有明暗映射 |
+| 组件 | 统一数据表、抽屉、搜索、读数带、语义标签与命令面板，避免页面各自维护一套行为 |
 
-设计**怎么验收**（不是只靠眼睛）：七面 × 3 档视口 × 亮暗 = 42 张实拍，任一张横向溢出即退出码 1；
-另有对比度 15/15、可达性 240/240、对齐 0 超差、交互 18/18、尺寸抖动全稳定；
-**2 秒预算 19/19**（六页 1440/390 首屏 + 详情抽屉 + MCP 工作台 + 筛选下拉，实测 9–596ms）。
+Playwright 覆盖 **WCAG 2.1 AA 42/42**；可达性守卫覆盖 **240/240**（12 条路由 × 4 档视口 × 5 项断言）。
+视觉取证覆盖七页、三档视口和亮暗主题，共 **42 张实拍**。
 
 ```bash
 cd infrastructure-spring-boot-starter/console
@@ -110,7 +108,8 @@ infrastructure:
 
 **结构约定：并列目录、互不引用。** 仓根没有 Maven pom，每个 starter 一个顶层目录、
 各自的 pom 直接继承 `org.springframework.boot:spring-boot-starter-parent`（**从 Maven Central 解析**）。
-改一个 starter 不会波及其他。发布通道默认指向团队 nexus，可用 `-Ddeploy.repository.*` 改到任意私服。
+改一个 starter 不会波及其他。发布目标由 `deploy.repository.id`、`deploy.repository.name` 与
+`deploy.repository.url` 配置，当前默认 GitHub Packages，并可用 `-Ddeploy.repository.*` 覆盖到其他 Maven 仓库。
 
 <details>
 <summary><b>版本沿革</b>（点开看每一版解决了什么真实故障）</summary>
@@ -129,7 +128,8 @@ infrastructure:
 | 2.0.4 | 连接韧性（共享 PG 杀长连接：`maxLifetime` 30→10min）+ suggest 分词修复 + MyBatis `BoundSql` 渲染级契约测试 |
 | 2.0.5 | 快照发布事务修正（发布链路绑宿主 `@Primary` 管理器致 PG autocommit，投影重写被打断无法回滚） |
 | 2.0.99 | 包名/坐标开源化 + 父 POM 改公共坐标 + 服务配置中心 + MCP 生产写禁令 |
-| **2.0.100** | **当前版本**：打包不再混入历代 console 产物（已发布 jar 曾白占 0.75MB 死文件）+ 宿主机模式去冲突（bean 全量命名空间化、MCP 端点路径可配置）+ 测试与 CI 提速 |
+| 2.0.100 | 打包不再混入历代 console 产物 + 宿主机模式去冲突（bean 全量命名空间化、MCP 端点路径可配置）+ 测试与 CI 提速 |
+| **3.0.0.RELEASE** | **当前版本**：Java 21 + Spring Boot 3.4.13 + Jakarta EE 10 + Flyway 10；MCP 2025-06-18（13 工具 / 76 动作 / 14 提示词）；React 19 / Ant Design 6 精密控制面 v4 + 七页控制台；开源发布与双语社区文档 |
 
 </details>
 
@@ -191,10 +191,10 @@ Flyway V31 会为配置内容索引尝试创建 `pg_trgm`；若部署账号无�
 
 ```bash
 cd infrastructure-spring-boot-starter
-mvn -o clean test                      # 后端（3600+ 个测试，surefire 并行）
+mvn clean test                         # 后端（5,550+ 个测试，surefire 并行）
 mvn clean package                      # 完整构建（含前端产物）
-cd console && npm test   # 控制台契约（2600+ 个，Node ≥ 22.6）
-cd ../mcp && node --test tests/toolContract.test.mjs   # MCP 工具 parity
+cd console && npm test                 # 控制台契约（2,630+ 个，Node ≥ 22.6）
+cd ../mcp && npm test                  # MCP 契约与客户端测试
 ```
 
 **推送前先跑一遍 CI 预演**（把 `.github/workflows/ci.yml` 的 8 个 job 在本机逐条跑一遍——
@@ -202,8 +202,8 @@ CI 在 Ubuntu 上，本机是 Windows，「本机能过」不等于「CI 能过�
 
 ```bash
 cd infrastructure-spring-boot-starter/console
-npm run preflight:ci          # 全部 7 项，含 backend（慢）
-npm run preflight:ci:fast     # 跳过 backend，只查 console/mcp/jar/产物卫生
+npm run preflight:ci          # 全部 8 个 job，含 backend（慢）
+npm run preflight:ci:fast     # 跳过 backend，运行其余 7 个 job
 ```
 
 > **仓根不能跑 `mvn`** —— 这里没有聚合 pom，是有意设计（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。

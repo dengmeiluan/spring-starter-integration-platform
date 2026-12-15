@@ -8,7 +8,7 @@
 ## 一、一句话概括
 
 一个 Spring Boot Starter：宿主引入依赖 + 实现一个 SecurityContext SPI，就在自己的门户里
-获得「连接中心 / 资源中心 / 服务配置中心 / 平台链接 / 接入与规则 / MCP 工具面」六个页面，
+获得「连接中心 / 资源中心 / 服务配置中心 / 平台链接 / 接入与规则 / MCP 工具面 / 接入链路」七个页面，
 外加一个只读的 MCP 工具面给外部 AI 客户端。
 
 **控制台是嵌进宿主的，不是独立服务。** 没有独立的登录、没有独立的部署单元。
@@ -50,6 +50,7 @@
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+**运行基线是 Java 21 与 Spring Boot 3.4.13**，自动配置通过 `AutoConfiguration.imports` 注册。
 **切分的依据是「谁会改它」**：①②③ 是产品逻辑，改动来自本项目；④ 是存储契约，改动跟着
 PG 版本走；⑤ 是接入扩展点，改动来自使用方；⑥ 是表现层，改动来自设计迭代。四类人改四块，
 互不牵连。
@@ -62,7 +63,7 @@ PG 版本走；⑤ 是接入扩展点，改动来自使用方；⑥ 是表现层
 
 ```
 浏览器
-  │  GET /quotehub/api/infrastructure/connections?keyword=nacos&page=1&size=100
+  │  GET /api/infrastructure/connections?keyword=nacos&page=1&size=100
   ▼
 ① Controller
   │  @PreAuthorize("hasAuthority('infra:connection:view')")   ← 宿主权限串
@@ -148,6 +149,7 @@ source-match-rules:        匹配规则（声明式）            决定「一�
 | **仓根没有 Maven 聚合 pom** | 每个 starter 一个目录、各自继承 `spring-boot-starter-parent`。改一个不影响另一个，也没有「升级父 POM 要全仓回归」的连锁。代价是不能在根目录一次构建全部——这个代价是主动选的。 |
 | **console 产物不入库，构建时生成** | 产物入库会让每次前端改动都变成二进制 diff，review 时看不见实际改了什么。代价是构建必须先 `npm ci && npm run build`，由 antrun 在 `process-resources` 阶段强制校验（缺产物直接构建失败，防打出空 jar）。 |
 | **检索强制 pg_search BM25** | 87 万行任意子串用 `LIKE` 全表扫，POC 实测慢到不可用。pg_search 一条 SQL 出检索+分面。代价是宿主 DBA 必须先 `CREATE EXTENSION pg_search`——启动期探针会 fail-fast 提示，而不是等到第一次查询才报错。 |
+| **V35 聚合与 SWR** | V35 为资源统计增加覆盖索引与来源计数 rollup；聚合读取使用 stale-while-revalidate，软过期先返最近健康值，再由单飞后台刷新。 |
 | **生产写禁令做进代码而不是配置** | 配置可以被改。这条约束是「绝不可以」，那它就不能是可改的东西。 |
 
 ---

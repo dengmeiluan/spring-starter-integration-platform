@@ -122,8 +122,8 @@ test('两份 README 的数字必须与 ci.yml / 权限串集合一致（中英�
   const enWords = { 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
   assert.ok(en.includes(`all ${enWords[jobs.length]} \`ci.yml\` jobs`) || en.includes(`${jobs.length} \`ci.yml\` jobs`),
     `README_EN.md 的 ci.yml 作业数没有跟上（应为 ${jobs.length}）`);
-  // 英文版同样不许把权限串说小（曾经是 four，中文版早已 11）
-  assert.ok(en.includes('11 `infra:*`'), 'README_EN.md 的权限串数量没有跟上（应为 11）');
+  // 英文版权限数与 Java 权限集合对齐（当前为 13）。
+  assert.ok(en.includes('13 `infra:*`'), 'README_EN.md 的权限串数量没有跟上（应为 13）');
 });
 
 test('README 的视觉取证矩阵数必须与取证器一致（面数会涨，写死的数会变成假话）', () => {

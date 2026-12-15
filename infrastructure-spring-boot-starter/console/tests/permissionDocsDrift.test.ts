@@ -78,4 +78,8 @@ test('各处接入文档的条数必须与真实集合一致（不许说小）',
       assert.ok(!content.includes(stale), `${name} 仍残留旧表述「${stale}」`);
     }
   }
+
+  const englishReadme = read('README_EN.md');
+  const missingEnglishPermissions = PERMISSIONS.filter((permission) => !englishReadme.includes('`' + permission + '`'));
+  assert.deepEqual(missingEnglishPermissions, [], `README_EN.md permission list is missing: ${missingEnglishPermissions.join(', ')}`);
 });

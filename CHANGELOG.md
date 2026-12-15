@@ -21,6 +21,12 @@
 ## [3.0.0.RELEASE] - 2026-12-15
 ### Java 21 + Spring Boot 3.4 + 高星开源底座全面重构、AI-Native MCP v3 与 React 19 / AntD 6 控制台现代化
 
+#### Round 3 交付（R3-B1 / R3-B2 / R3-U1 / R3-OSS1）
+
+- **R3-B1 / R3-B2**：完成 Java 21、Spring Boot 3.4.13、Flyway 10 与 MCP 2025-06-18 后端升级，新增 PG V35 来源计数 rollup 与覆盖索引。
+- **R3-U1**：交付 React 19 / Ant Design 6 精密控制面 v4、七页控制台、Playwright WCAG 2.1 AA 42/42 与可达性 240/240。
+- **R3-OSS1**：清理内部部署地址与审计产物引用，完善 Java / Boot / Maven 包发布配置、`AutoConfiguration.imports` 模板约定、双语 README、治理文件和 GitHub issue / PR 模板。
+
 - **后端现代化与高星开源底座（Java 21 + Spring Boot 3.4.13 + Jakarta EE 10 + Virtual Threads）**：
   - 全面迁移至 Java 21 LTS（隔离 JDK 21 运行，零影响既有 Java 8 宿主）与 Spring Boot 3.4.13，启用虚拟线程并发执行与 HikariCP 原生 `keepaliveTime=240000ms`；Flyway 升级至 10.20.1（`V31`–`V33`）。
   - 全面替换自研轮子为成熟开源库：Caffeine 3.1.8（根治 `authzKeysCache` 32 位 `hashCode()` 碰撞并替换全部泄漏锁 Map）、Resilience4j 2.3.0（Bulkhead + CircuitBreaker）、Bucket4j 8.11.0（平滑令牌桶限流 + `V33` 状态持久化）、ShedLock 6.3.0（`V32` 分布式定时任务锁）、`java-diff-utils 4.15`、SnakeYAML `LoaderOptions`、Google RE2J 1.7（抗 ReDoS）、Guava 33.4、`seancfoley/IPAddress 5.5.1`（IPv4/IPv6/CIDR/IPv4-mapped 抗 XFF 伪造）、Commons CSV 1.12（OWASP 公式防护）、`McpSecretCipher` v2（PBKDF2-HMAC-SHA256 + AES-GCM，兼容 v1）。
@@ -110,7 +116,7 @@
 ### 全站横向列头表格深度重构（零左侧 K-V、零挤压、零右缘裁切）与国内大宗 MySQL 同步双端口根治
 
 - **国内大宗（期货合约发布）MySQL 同步 `CommunicationsException` 根治**：
-  - 修复 `infrastructure-quotehub-host` 中 `MysqlConnectionSyncService` 直接原样透传带端口的 `detailFields.roHost`（如 `pc-uf6ege2ca34ul92n0.rwlb.rds.aliyuncs.com:3306`）导致下游 JDBC 拼出双端口 `host:3306:3306` 抛出 `CommunicationsException` 的缺陷；新增规范化 `splitEndpoint`（统一剥离协议头 / 尾随路径 / 多节点首节点 / IPv6 与嵌入端口），同步保护 UAT 与生产只读坐标并补齐回归单测（24/24 PASS）。
+  - 修复 `MysqlConnectionSyncService` 直接原样透传带端口的只读数据库地址，导致下游 JDBC 拼出双端口 `host:3306:3306` 并抛出 `CommunicationsException` 的缺陷；新增规范化 `splitEndpoint`（统一剥离协议头 / 尾随路径 / 多节点首节点 / IPv6 与嵌入端口），同步保护 UAT 与生产只读坐标并补齐回归单测（24/24 PASS）。
 - **全站彻底清零左侧 K-V 布局 + `ConsoleTable` 列宽引擎根治**：
   - `ConsoleTable` 将 `hasUserWidths` 严格限定为当前表自有列（彻底消除共享 `storageKey` 跨表污染），并在存在 `width: 'auto'` 列时以 `Math.max(containerWidth, fixedTotal + autoCount * 180)` 兜底，一举根治 `120px` 挤压与 `620px` 右侧大片空白。
   - 全站彻底退役旧左侧 K-V（`detail-drawer.css` 88/120/160px、`sources.css` 84px、`mcp-tools.css` 64px、`polish.css` 单列虚线），将 `KeyValueList`、资源抽屉 `资源概览 / 承载连接坐标 / 物理成员与发现位置 / 元信息 / 云实时信息`、连接抽屉 `连接坐标 / 客户端属性 / 来源与解析元信息 / 安全解析结果`、接入约定、MCP 客户端接入规格、安全审计展开行全部升级为统一的**横向列头表格**（英文原始属性名自动中文化、枚举中文化、净删 286 行旧 CSS）。
@@ -217,7 +223,7 @@
   - **唯一表格引擎 `ConsoleTable`**（全站 7 大页面、所有子表与抽屉表统一，删除 `ConsoleTableSurface`、消除全部手写 `<table>`、伪表 div 网格与 `mcp-key-card` 平行视图；内建表内查找/只看命中行/三态排序/列宽拖拽/分页/空态/错态）。
   - **共享原语全面合并并删除 18 份重复源码**：`ConsoleDrawer`（自动注入 `.infra-console-layer` portal 皮肤与拖拽调宽）、`KeyValueList`（全站零 `antd Descriptions`）、`SearchInput`、`ReadoutBand`、`SemanticTag`（收编 `EnvTag`/`ScanStatusBadge`/`DraftBadge`）、`CopyButton`、`confirmAction`/`ConfirmButton`、`SavedViewsMenu` + `useSavedViews`、`CommandPalette`/`QuickCommandPalette`、`ColumnSettingsPopover`、`useExpandedPreference`；新增 `componentSingleton.test.ts` 与强化 `tableSingleton.test.ts` 锁死零回潮。
 - **真实浏览器全链路验收与防线加固**：
-  - 修复 `index.html` 无域名限定的登录跳转（对齐 `hostLogin.ts`，仅在 `innodealing.com` / `*.innodealing.com` 自动跳登录，恢复开源宿主与 `dist/demo` 演示站 `6/6` 渲染）。
+  - 修复 `index.html` 登录跳转策略（对齐 `hostLogin.ts`，仅对受信任公司域及子域自动跳登录，恢复开源宿主与 `dist/demo` 演示站 `6/6` 渲染）。
   - 修复 `request.ts` 拦截非预期 `text/html` SPA 回落响应，并在 `commandPaletteView.ts` / `filterChipsView.ts` / `ConnectionsPage.tsx` / `ResourceDetailPanels.tsx` 补齐防御守卫，消除演示/异常响应下的 3 处白屏崩溃。
   - 修复 1024px 侧栏折叠瞬态与分组标题 1px 分割线、连接页「刷新来源」按钮边框间距、产品列宽裁切（`PolarDB PostgreSQL`）及 MCP 检查器 ≥80% 用量 warning 告警高亮。
 
@@ -250,16 +256,16 @@ char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry`
 
 ### 修复（2.0.433 会话过期自动跳门户登录 · 2026-12-03）
 
-用户实报：infra 独立域名（infra.innodealing.com）下 token 过期后只显示「会话已失效」横幅，
-必须回 quotehub 重新进入才能恢复。
+用户实报：控制台独立域名下 token 过期后只显示「会话已失效」横幅，
+必须回宿主门户重新进入才能恢复。
 
 - 新增 `utils/hostLogin.ts` 补**已进页面后**的失效链路：401 / WS 1008 统一经
-  `markSessionExpired` 跳 `quotehub /login?redirect=<当前地址>`（60s 防抖，回跳后仍 401
+  `markSessionExpired` 跳宿主门户登录地址并携带当前地址作为 redirect（60s 防抖，回跳后仍 401
   则停在横幅，不形成跨站死循环）；未识别宿主（本地 dev/预览/第三方宿主）不跳，保留横幅。
 - 分工保持单源：进入页面时的登录交接消费（`window.name = quotehub-auth:<token>`）与
   无 token 顶层跳转仍由 `index.html` 内联引导脚本负责，本次不重复实现。
 - 失效横幅补「去登录」手动入口（防抖期内/宿主不可识别时的出路）；不新增 localStorage 键。
-- 另修生产接入面：`infra.innodealing.com` 的 nginx server 块补 `location = /mcp` /
+- 另修生产接入面：MCP 服务的 nginx server 块补 `location = /mcp` /
   `location ^~ /mcp/` → `127.0.0.1:7791/quotehub/infra/mcp`（此前 `/mcp` 落入兜底
   `location /` 被 302 到控制台，外部 MCP 客户端连不上）。
 - 测试：console **2,836（2,835 pass / 1 skip，新增 hostLogin 6 条）**，`tsc` 0 错；
@@ -514,7 +520,7 @@ char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry`
   移除 `data-resizable` 必红）。
 - **接入链路页「已下线」作用域文案精确化**：开关 tooltip 与行详情明确
   「默认不参与**本页**链路匹配与视图；扫描/来源匹配规则不受影响」——与
-  `docs/audits/DECISION-OFFLINE-LIFECYCLE-20261130.md`（C2/C3 决策记录）同源。
+  与离线来源生命周期约定保持一致。
 - **表格一致性门禁扩面**：34 → 40 项。新增 platform-links 路由、抽屉「扫描状态」
   子表（表头/手柄/行内动作/预设色）、「配置定义」页；导出预检表在预览站无
   实时通道（诚实失败），改由生产实测取证（表头 12/600/#5f6368/36、手柄命中、
@@ -730,15 +736,11 @@ char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry`
   无则回退 database、SQL Server 仍取 database）。
 - 全量后端 **5173/0/0**。
 
-### 网络可达性实测（2026-11-29，用户问「本地是不是能打通」）
+### 网络可达性实测（2026-11-29）
 
-- 本机（DNS `10.65.2.99`）：`172.16.2.242:1521`、`172.16.100.185:1433` 全 FAIL（ICMP 也丢包）。
-- 宿主：**同段对照** `172.16.100.14` ping 通（0.24ms）、`172.16.50.186:8080` TCP 通，
-  还能解析内网域名 `nexus.innodealing.com → 172.16.13.115`；但
-  `172.16.100.185` ICMP 100% 丢包、1433/445/3389/8080 全 FAIL，
-  `172.16.2.242` 1521/22/80 全 FAIL。
-- **结论**：不是端口未放通，是**目标主机级隔离**（同段对照可达）；代码侧已全链就绪
-  （驱动 LOADED + `T4CConnection` 真跑 + 方言 SQL），需网络侧放通这两台主机或提供跳板。
+- 本机与宿主环境的目标数据库 TCP 探测均未连通；同环境的对照服务可达。
+- **结论**：问题位于目标数据库的网络路径；代码侧驱动、连接实现与方言查询均已就绪，
+  需由部署环境开放数据库访问或提供可用的网络路径。
 
 ### 修复（2.0.366 引了包却连不上：driverProperties 不认 Oracle/SQLServer 方言 · 2026-11-29）
 
@@ -2131,7 +2133,7 @@ char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry`
   执行器拒绝两路归还；契约测试 `McpBusyAdmissionTest`（第 9 个快速拒绝 + 收尾后恢复）。
 - 现场处置记录：`infra.infra_resource_catalog` 上两条 `CREATE INDEX CONCURRENTLY`
   被外部 3.9h 长事务挡住 7.3h，持有表级锁饿死实例；按 pid+query 核对后取消，
-  遗留无效索引待实例回落后重建（详见 docs/FULL-STACK-AUDIT.md §6.3）。
+  遗留无效索引待实例回落后重建。
 ### 修复（2.0.184 MCP 异步终态与错误可枚举 · 2026-11-26）
 
 - 用户实测缺陷：任务撞上共享 RDS 的 statement timeout 后，`tasks/get` 回 JSON-RPC error
@@ -2303,7 +2305,7 @@ char[] 2,295,031（284MB）、String 2,293,819（55MB）、`LinkedHashMap$Entry`
   只取示例里的测试域环境值，绝不冒充触发生产来源）。
   真实浏览器验收：1440/390 入口均在视口内、无横向溢出；点击 → 确认 → 200 → 提示文案齐全。
 - 文档守卫归位：`scanTimeline` 源码断言改为多行 JSX + `canRefresh` 权限装配；docs 顶层文档
-  11→10（清册快照迁入 `docs/audits/`，两处链接同改）；`docs/MCP.md` 动作列去 backticks
+11→10（清册快照并入常青文档）；`docs/MCP.md` 动作列去 backticks
   误判（`rows`/`environments` 是字段不是 action）。
 
 ### 增强（2.0.161 陈旧来源定向刷新 · 2026-11-25）
@@ -3227,8 +3229,8 @@ sha256(body)` 签名 → GET 导出 → 落盘；
 - **复核纠错（我上一版判断错了）**：曾把「topic → 全部消费组」记为未做缺口。实际上
   `infra_resources.detail-panels` 返回的**「关联消费组」段**就是该 topic 的全部关联组
   （列含 消费组/状态/成员/堆积/本 Topic 提交分区，超 50 组带截断说明），数据面
-  `describeTopicPanel` 在单个 Admin 会话内聚合。已在 `docs/FULL-STACK-AUDIT.md §2`
-  更正该条，并把正确路径写进 `infra_inspect_data_metadata` 提示词（先 `get` 拿 resourceKey
+  `describeTopicPanel` 在单个 Admin 会话内聚合。已更正该条，并把正确路径写进
+  `infra_inspect_data_metadata` 提示词（先 `get` 拿 resourceKey
   → `detail-panels`；单组明细再 `consumer-group-detail`）。
 - **验收**：后端 **4518 tests / 0 failures**（含探针用例改写为「生产放行 + 仍不读值」与
   「未知环境 fail-closed」两条负控）。

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 但没有连接指向的实例永远不入库**。用户要求「所有 topic/consumer 等元信息正确入库」，
  * 实例本身也必须能被枚举。
  *
- * <p>样例取自真实响应（docs/audits/CLOUD-CREDENTIAL-PROOF-20261128.md），
+ * <p>样例保留真实云响应的字段形态，不含真实地址或凭据。
  * 锁住 {@code data.instances[]} 这个包装层——它与其它产品的扁平列表不同，
  * 若照抄别的产品解析会静默得到 0 条。
  */

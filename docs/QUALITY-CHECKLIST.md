@@ -6,6 +6,7 @@
 >
 > **本文件的"守卫路径"列由 `console/tests/qualityChecklist.test.ts` 校验**：
 > 路径不存在、或清单条目数缩水，测试就红。所以这份清单不会悄悄过期。
+> 当前 starter 构建基线为 Java 21 / Spring Boot 3.4.13；Maven 命令需在 starter 目录执行。
 
 ## A. 每次提交前（本地，几十秒）
 
@@ -58,25 +59,25 @@
 | 设计系统断言条数与守卫一致 | 文档数字 ≠ 实际即红 | `console/tests/docsGuardListContracts.test.ts` |
 | 页面渲染可达 | 各视口每页不滚/不裁切 | `console/scripts/verify-pages-render.mjs` |
 
-## E. 发布（`quotehub-ops/deploy2.py` 三道硬闸门）
+## E. 开源发布与产物校验
 
 | # | 判据 | 拦什么 |
 |---|---|---|
-| 0 | 宿主 jar 的嵌套 starter jar 里有 `static/infrastructure-console/index.html` | 前端产物没进包 → 线上 404 |
-| 1 | 两个仓库 `git status --porcelain` 为空 | 把别人未提交的 WIP 一起发出去 |
-| 2 | `node scripts/run-tests.mjs` 退出码为 0 | 带着红测试发布 |
+| 0 | `cd <starter> && mvn clean package` 成功 | 发布构件未通过构建与测试 |
+| 1 | `jar tf target/<artifactId>-<version>.jar` 不含 `BOOT-INF/` | 库 jar 被重新打成可执行 fat jar |
+| 2 | `cd <starter>/console && npm run preflight:ci` 退出码为 0 | CI 检查与打包验证未通过 |
 
-## F. 生产巡检（每 10 分钟，cron）
+## F. 控制台交付检查
 
 | 项 | 判据 | 位置 |
 |---|---|---|
-| 13 项核心动作可用 | 每项"结果非空"，连续两次失败才判 FAIL | `/opt/app/quotehub/tools/health_probe.py` |
-| 失败留痕 | `logs/health_probe.log` 写完整输出 | 同上（包装器 `run_health_probe.sh`） |
-| 交互回归（12 项） | 前缀 chips / Ctrl+K / 右键菜单 / 空状态出口 / 三页复制链接 / YAML 高亮 / 超长值折叠 / 抽屉可拉伸 / 两页键盘 | `quotehub-ops/regression_probe.mjs` |
+| 七页渲染 | 每个路由的主体和可见内容均成功渲染 | `console/scripts/verify-pages-render.mjs` |
+| 可达性 | 12 条路由 × 4 档视口 × 5 项断言，共 240 条 | `console/scripts/verify-host-height.mjs` |
+| 视觉与无障碍 | Playwright 覆盖 WCAG 2.1 AA 与横向溢出 | `console/e2e/console-smoke-a11y.spec.ts` |
 
 ## 使用建议
 
 - **改界面** → A（全量） + B 中相关项；
-- **改后端** → 后端 `mvn test`（3,600+ 用例）+ C 中 MCP 相关项；
+- **改后端** → 后端 `mvn test`（5,550+ 用例）+ C 中 MCP 相关项；
 - **发布前** → E 三道闸门会自动跑，不要绕过；
 - **出事后** → 先看 `logs/health_probe.log` 与 `/api/app/version`，再决定是否回滚。
