@@ -118,7 +118,7 @@
     "write-excel-file": "^4.1.16",
     "yaml": "^2.9.1",
     "zod": "^4.6.7",
-    "zustand": "^5.0.9"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
