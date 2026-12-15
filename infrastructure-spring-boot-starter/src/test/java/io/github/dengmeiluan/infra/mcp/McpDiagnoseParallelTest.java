@@ -204,6 +204,35 @@ class McpDiagnoseParallelTest {
     }
 
     @Test
+    void parallelTriageAndConnectionDiagnoseDegradeBestEffortWhenSecondaryBranchThrows() {
+        InfrastructureConnectionScanFreshnessService freshness = mock(InfrastructureConnectionScanFreshnessService.class);
+        invoker.setTopologyQueryService(topology);
+        invoker.setConfigSnapshotStore(snapshots);
+        invoker.setScanFreshnessService(freshness);
+
+        // 1. triage preserves config hits when parallel appDependencies throws
+        when(snapshots.searchConfigCoordinates(eq("redis-alert"), any(), any(), anyInt()))
+                .thenReturn(List.of(hit("qa", "ns-qa", "DEFAULT_GROUP", "redis-alert.yaml")));
+        when(topology.appDependencies(eq("redis-alert"), any(), any()))
+                .thenThrow(new IllegalStateException("topology store down"));
+        McpDiagnoseResponse.Data triageResult = diagnose(principal, "triage", Map.of("query", "redis-alert"));
+        assertEquals(1, triageResult.dependencies().configurations().size());
+        assertValid("triage", triageResult);
+        verify(topology, times(1)).appDependencies(eq("redis-alert"), any(), any());
+
+        // 2. diagnoseConnection succeeds when parallel scanFreshnessService throws
+        InfrastructureConnectionVO row = connection("conn-fresh-err", "qa", "quotehub");
+        when(connections.findById("conn-fresh-err")).thenReturn(row);
+        when(topology.connectionReverseImpact(eq("conn-fresh-err"), any(), any()))
+                .thenReturn(Map.of("affectedApps", List.of("quotehub-api")));
+        when(freshness.freshnessByConnectionId(any(), eq(List.of("conn-fresh-err")), eq(true)))
+                .thenThrow(new IllegalStateException("freshness cache timeout"));
+        McpDiagnoseResponse.Data connResult = diagnose(principal, "connection", Map.of("connectionId", "conn-fresh-err"));
+        assertEquals(List.of("quotehub-api"), connResult.dependencies().services());
+        assertValid("connection", connResult);
+    }
+
+    @Test
     void serviceFallbackRunsInParallelAndIncludesOnlyAuthorizedCatalogHits() {
         CountDownLatch branches = new CountDownLatch(2);
         invoker.setConfigSnapshotStore(snapshots);

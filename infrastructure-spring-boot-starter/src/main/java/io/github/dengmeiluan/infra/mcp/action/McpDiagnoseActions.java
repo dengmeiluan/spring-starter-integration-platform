@@ -454,12 +454,21 @@ public final class McpDiagnoseActions {
 
         // Independent catalog and topology reads overlap when triage needs both.
         Map<String, Object> appTopo = null;
+        boolean topologyFetched = false;
         boolean findConfigs = canViewCfg && services.configSnapshotStore != null && configs.size() < limit;
         boolean findTopology = services.topologyQueryService != null && (canViewConn || canViewCfg) && !hydratedPrimary;
         if (findConfigs && findTopology) {
+            topologyFetched = true;
             List<Object> reads = parallelRead(
                     () -> findConfigSnapshots(query, envs, namespaces, limit - configs.size()),
-                    () -> services.topologyQueryService.appDependencies(query, envs, namespaces));
+                    () -> {
+                        try {
+                            return services.topologyQueryService.appDependencies(query, envs, namespaces);
+                        } catch (RuntimeException ignored) {
+                            rethrowCancellation(ignored);
+                            return null;
+                        }
+                    });
             List<McpDiagnoseResponse.Configuration> cfgHits = castConfigurationList(reads.get(0));
             addUniqueConfigs(configs, cfgHits, limit);
             @SuppressWarnings("unchecked")
@@ -482,7 +491,7 @@ public final class McpDiagnoseActions {
         // Hydrate service dependency topology when clue matches an application name.
         if (findTopology) {
             try {
-                if (appTopo == null) {
+                if (!topologyFetched && appTopo == null) {
                     appTopo = services.topologyQueryService.appDependencies(query, envs, namespaces);
                 }
                 if (appTopo != null) {
@@ -1942,10 +1951,19 @@ public final class McpDiagnoseActions {
             boolean loadFreshness = canViewRes && services.scanFreshnessService != null;
             List<Object> reads = parallelRead(
                     () -> topo.connectionReverseImpact(connectionId, envs, namespaces),
-                    () -> loadFreshness
-                            ? services.scanFreshnessService.freshnessByConnectionId(
-                                    row.getSnapshotVersion(), Collections.singletonList(connectionId), true)
-                            : Collections.emptyMap());
+                    () -> {
+                        if (!loadFreshness) {
+                            return Collections.emptyMap();
+                        }
+                        try {
+                            Map<String, Map<String, Object>> result = services.scanFreshnessService.freshnessByConnectionId(
+                                    row.getSnapshotVersion(), Collections.singletonList(connectionId), true);
+                            return result == null ? Collections.emptyMap() : result;
+                        } catch (RuntimeException ignored) {
+                            rethrowCancellation(ignored);
+                            return Collections.emptyMap();
+                        }
+                    });
             @SuppressWarnings("unchecked")
             Map<String, Object> impact = reads.get(0) instanceof Map ? (Map<String, Object>) reads.get(0) : null;
             if (reads.get(1) instanceof Map) {

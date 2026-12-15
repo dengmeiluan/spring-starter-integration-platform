@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v3.0.0)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -67,15 +72,25 @@ jobs:
         run: node build-exe.mjs --verify
       - name: Run executable end-to-end tests
         run: node --test tests/exeEndToEnd.test.mjs
+      - name: Stage platform-named executable
+        shell: bash
+        run: |
+          mkdir -p build/release
+          case "${{ matrix.os }}" in
+            windows-latest) cp build/infra-mcp.exe build/release/infra-mcp-windows-x64.exe ;;
+            ubuntu-latest)  cp build/infra-mcp build/release/infra-mcp-linux-x64 ;;
+            macos-latest)   cp build/infra-mcp build/release/infra-mcp-darwin-arm64 ;;
+          esac
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: infra-mcp-${{ matrix.os }}
-          path: infrastructure-spring-boot-starter/mcp/build/infra-mcp*
+          path: infrastructure-spring-boot-starter/mcp/build/release/infra-mcp-*
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
     needs: [build-starter, build-mcp-exe]
     runs-on: ubuntu-latest
     steps:
@@ -90,5 +105,6 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           files: release-assets/**/*

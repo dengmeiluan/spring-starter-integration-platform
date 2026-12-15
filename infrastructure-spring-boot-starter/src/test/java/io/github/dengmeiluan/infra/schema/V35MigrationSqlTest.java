@@ -32,6 +32,7 @@ class V35MigrationSqlTest {
         String sql = migrationSql();
         String normalized = sql.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
 
+        assertTrue(normalized.contains("set local lock_timeout = '10s'"));
         assertTrue(normalized.contains("add column if not exists source_count integer not null default 1"));
         assertTrue(normalized.contains("count(distinct source_key) as source_count"));
         assertTrue(normalized.contains("source_count is distinct from active_sources.source_count"));
@@ -39,8 +40,8 @@ class V35MigrationSqlTest {
         assertTrue(normalized.contains("d.source_count is distinct from g.source_count"));
         assertTrue(normalized.contains("create index if not exists idx_infra_resource_search_doc_stats_v35"));
         assertTrue(normalized.contains("(catalog_origin, product_type, source_count) include (logical_identity, member_count, structure_status)"));
-        assertTrue(normalized.contains("create index if not exists idx_infra_resource_catalog_active_missing"));
-        assertTrue(normalized.contains("where active = true and consecutive_missing_count > 0"));
+        assertFalse(normalized.contains("idx_infra_resource_catalog_active_missing"),
+                "V35 must not create unused partial index on 2M-row infra_resource_catalog");
         assertFalse(normalized.contains("using bm25"), "V35 must not add another BM25 index");
 
         for (String indexSql : normalized.split(";")) {

@@ -6208,6 +6208,9 @@ public class InfrastructureResourceLocatorServiceImpl
             rows = resourceReadCache.activeSourceRegistryRows(origin,
                     () -> catalogMapper.selectActiveSourceRegistryRows(origin));
         } catch (RuntimeException registryFailure) {
+            if (registryFailure instanceof java.util.concurrent.CancellationException) {
+                throw registryFailure;
+            }
             log.warn("[Infrastructure] active source registry lookup failed; retaining source filter: {}",
                     registryFailure.toString());
             return false;

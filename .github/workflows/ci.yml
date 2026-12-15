@@ -5,6 +5,9 @@
 # runner 上跑。此前这一层只能在内部跑，CI 只覆盖前端 + MCP parity——那是开源化的直接代价。
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ master, main ]

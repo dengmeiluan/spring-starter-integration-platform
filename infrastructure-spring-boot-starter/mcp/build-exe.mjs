@@ -117,8 +117,13 @@ console.log(`✓ blob 已生成（${blobKb.toFixed(1)} KB）`);
 console.log('→ 拷贝 node 基底 …');
 copyFileSync(process.execPath, exePath);
 
-// ④ 注入 blob（官方指定工具 postject；只写 PE 段，不引入运行时依赖）
-console.log('→ 注入 blob 到 PE …');
+if (process.platform === 'darwin') {
+  console.log('→ 移除 macOS 既有签名以便注入 SEA 段 …');
+  execFileSync('codesign', ['--remove-signature', exePath], { cwd: here, stdio: 'inherit' });
+}
+
+// ④ 注入 blob（官方指定工具 postject；只写 PE/ELF/Mach-O 段，不引入运行时依赖）
+console.log('→ 注入 blob 到二进制段 …');
 const postjectArgs = [
   '--no-install', 'postject', exePath, 'NODE_SEA_BLOB', blobPath,
   '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',
@@ -127,6 +132,10 @@ if (process.platform === 'darwin') {
   postjectArgs.push('--macho-segment-name', 'NODE_SEA');
 }
 execFileSync('npx', postjectArgs, { cwd: here, stdio: 'inherit', shell: true });
+if (process.platform === 'darwin') {
+  console.log('→ macOS arm64 重新 ad-hoc 签名 …');
+  execFileSync('codesign', ['--sign', '-', exePath], { cwd: here, stdio: 'inherit' });
+}
 if (!existsSync(exePath)) {
   fail('注入后产物缺失');
 }

@@ -20,7 +20,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const EXE = join(HERE, '..', 'build', 'infra-mcp.exe');
+const EXE = join(HERE, '..', 'build', process.platform === 'win32' ? 'infra-mcp.exe' : 'infra-mcp');
 
 const TOKEN = 'smoke-token-0123456789';
 const seenAuth = [];

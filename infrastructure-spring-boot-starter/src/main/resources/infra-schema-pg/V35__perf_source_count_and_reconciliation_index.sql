@@ -1,5 +1,8 @@
 -- Store the distinct active-source rollup used by catalog statistics. The migration is
 -- repeatable so an interrupted deployment can safely resume.
+-- Bound DDL lock waits so rolling deploys fail fast instead of queueing live traffic.
+SET LOCAL lock_timeout = '10s';
+
 ALTER TABLE IF EXISTS infra_resource_logical_group
     ADD COLUMN IF NOT EXISTS source_count INTEGER NOT NULL DEFAULT 1;
 
@@ -28,7 +31,3 @@ WHERE d.catalog_origin = g.catalog_origin
 CREATE INDEX IF NOT EXISTS idx_infra_resource_search_doc_stats_v35
     ON infra_resource_search_doc (catalog_origin, product_type, source_count)
     INCLUDE (logical_identity, member_count, structure_status);
-
-CREATE INDEX IF NOT EXISTS idx_infra_resource_catalog_active_missing
-    ON infra_resource_catalog (source_key)
-    WHERE active = TRUE AND consecutive_missing_count > 0;
