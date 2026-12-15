@@ -96,8 +96,17 @@ class McpStrictOutputSchemaContractTest {
         Map<String, Object> data = (Map<String, Object>) structured.get("data");
         assertFalse(data.containsKey("rows"));
         assertTrue(((List<?>) data.get("topIssues")).size() <= 15);
+        assertTrue(((List<?>) data.get("unknownResourceConnectionIds")).size() <= 15);
+        Map<String, Object> nextCall = (Map<String, Object>) data.get("nextCall");
+        assertEquals("census", ((Map<String, Object>) nextCall.get("arguments")).get("action"));
         int bytes = McpSchemaContracts.jsonNode(structured).toString().getBytes(StandardCharsets.UTF_8).length;
         assertTrue(bytes < 15_000, "summary census bytes should stay under 15KB, actual=" + bytes);
+
+        // Verify infra_diagnose async=true receipt passes strict Draft 2020-12 without oneOf
+        Map<String, Object> asyncReceipt = McpStructuredContentNormalizer.wrapSuccess(
+                "triage", Map.of("taskId", "task-123", "status", "RUNNING", "label", "triage"),
+                Map.of("nextHint", "poll infra_tasks"), true);
+        assertDoesNotThrow(() -> registry.validateOutput(McpToolRegistry.TOOL_DIAGNOSE, asyncReceipt));
 
         Map<String, Object> listRpc = callTool(handler, "tok-full", "infra_connections",
                 Map.of("action", "list", "compact", true, "pageSize", 5));
@@ -200,7 +209,7 @@ class McpStrictOutputSchemaContractTest {
                         "ns-uat", "uat", "DEFAULT_GROUP", "bond-service.yml", "md5-uat-2", true, 52, Instant.now())));
 
         Map<String, Object> reverseImpact = new LinkedHashMap<>();
-        reverseImpact.put("impactedApps", List.of("quote-service", "bond-gateway"));
+        reverseImpact.put("affectedApps", List.of("quote-service", "bond-gateway"));
         reverseImpact.put("definingConfigs", List.of());
         reverseImpact.put("referencingConfigs", List.of());
         when(topology.connectionReverseImpact(anyString(), any(), any())).thenReturn(reverseImpact);

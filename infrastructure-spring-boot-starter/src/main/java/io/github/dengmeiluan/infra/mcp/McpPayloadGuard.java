@@ -130,6 +130,36 @@ public final class McpPayloadGuard {
             }
         }
 
+        if (encodedBytes(copy) > limit && data.get("dependencies") instanceof Map) {
+            Map<String, Object> deps = copyStringKeyedMap((Map<?, ?>) data.get("dependencies"));
+            data.put("dependencies", deps);
+            for (String nestedKey : Arrays.asList("configurations", "connections", "resources", "scans", "services")) {
+                if (encodedBytes(copy) <= limit) {
+                    break;
+                }
+                Object nested = deps.get(nestedKey);
+                if (!(nested instanceof List) || ((List<?>) nested).isEmpty()) {
+                    continue;
+                }
+                List<?> original = (List<?>) nested;
+                meta.put("truncated", Boolean.TRUE);
+                meta.put("nextHint", "诊断明细超过 " + (limit / 1024) + " KB 上限已按需裁剪，请传 depth=summary 或缩小 environment");
+                deps.put(nestedKey, new ArrayList<Object>());
+                long available = Math.max(0L, limit - estimateJsonBytes(copy));
+                List<Object> retained = new ArrayList<Object>();
+                long retainedBytes = 0L;
+                for (Object item : original) {
+                    long itemBytes = estimateJsonBytes(item) + (retained.isEmpty() ? 0L : 1L);
+                    if (itemBytes > available - retainedBytes) {
+                        break;
+                    }
+                    retained.add(item);
+                    retainedBytes += itemBytes;
+                }
+                deps.put(nestedKey, retained);
+            }
+        }
+
         if (encodedBytes(copy) <= limit) {
             return copy;
         }

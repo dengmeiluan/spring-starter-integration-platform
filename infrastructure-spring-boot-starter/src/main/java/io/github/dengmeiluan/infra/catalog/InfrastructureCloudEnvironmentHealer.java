@@ -65,6 +65,12 @@ public class InfrastructureCloudEnvironmentHealer
     private final InfrastructureLogicalGroupMaintenanceService logicalGroupMaintenanceService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private TransactionTemplate transactionTemplate;
+    private InfrastructureResourceReadCache resourceReadCache;
+
+    @Autowired(required = false)
+    public void setResourceReadCache(InfrastructureResourceReadCache resourceReadCache) {
+        this.resourceReadCache = resourceReadCache;
+    }
 
     @Autowired
     public InfrastructureCloudEnvironmentHealer(
@@ -179,6 +185,9 @@ public class InfrastructureCloudEnvironmentHealer
             });
         } else {
             apply.run();
+        }
+        if (resourceReadCache != null) {
+            resourceReadCache.invalidateAll();
         }
 
         log.info("[CLOUD-ENV-HEAL] 存量云资源多环境自愈完成 origin={} healedSources={} "

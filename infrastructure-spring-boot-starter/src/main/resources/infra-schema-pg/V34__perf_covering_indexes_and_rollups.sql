@@ -3,7 +3,9 @@
 -- All B-tree keys stay deliberately narrow so UTF-8 rows never approach PostgreSQL's 2,704-byte index tuple ceiling.
 
 -- Config coordinates combine the Nacos namespace, group and dataId. Widen object_key BEFORE
--- creating new indexes that reference it so PostgreSQL performs a fast metadata-only update.
+-- creating new indexes. In PostgreSQL 16 this avoids a heap table rewrite and does not touch
+-- the V30 BM25 index (which excludes object_key), while briefly rebuilding the V31 expression
+-- indexes on lower(object_key) under an ACCESS EXCLUSIVE lock.
 ALTER TABLE IF EXISTS infra_unified_search_doc
     ALTER COLUMN object_key TYPE VARCHAR(768);
 
@@ -24,8 +26,9 @@ CREATE INDEX IF NOT EXISTS idx_infra_resource_search_doc_stats_cover
     ON infra_resource_search_doc
         (catalog_origin, active, product_type, structure_status, resource_type, member_count);
 
+-- Match lower(environment) SQL pushdown without packing VARCHAR(768) object_key into B-tree keys.
 CREATE INDEX IF NOT EXISTS idx_infra_unified_search_config_scope
-    ON infra_unified_search_doc (object_type, environment, namespace_id, object_key);
+    ON infra_unified_search_doc (object_type, lower(environment), namespace_id);
 
 CREATE INDEX IF NOT EXISTS idx_infra_unified_search_link_type
-    ON infra_unified_search_doc (object_type, environment, object_key);
+    ON infra_unified_search_doc (object_type, lower(environment));

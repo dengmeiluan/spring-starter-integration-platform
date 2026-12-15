@@ -85,12 +85,29 @@ public final class McpSchemaContracts {
             }
         }
 
+        Map<String, Object> openDataSchema = new LinkedHashMap<String, Object>();
+        openDataSchema.put("type", "object");
+        openDataSchema.put("additionalProperties", Boolean.TRUE);
+
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
         properties.put("action", stringSchema());
         properties.put("ok", booleanSchema());
         properties.put("async", booleanSchema());
-        properties.put("data", dataSchema);
+        properties.put("data", openDataSchema);
         properties.put("meta", metadataSchema());
+
+        // Strict Draft 2020-12 without oneOf: async=true task receipts carry {taskId,status,...},
+        // while synchronous diagnose responses must satisfy the full typed dataSchema.
+        Map<String, Object> asyncCondition = new LinkedHashMap<String, Object>();
+        asyncCondition.put("properties", java.util.Collections.<String, Object>singletonMap(
+                "async", java.util.Collections.<String, Object>singletonMap("const", Boolean.TRUE)));
+        asyncCondition.put("required", java.util.Collections.singletonList("async"));
+
+        Map<String, Object> asyncThen = new LinkedHashMap<String, Object>();
+        asyncThen.put("properties", java.util.Collections.<String, Object>singletonMap("data", openDataSchema));
+
+        Map<String, Object> syncElse = new LinkedHashMap<String, Object>();
+        syncElse.put("properties", java.util.Collections.<String, Object>singletonMap("data", dataSchema));
 
         Map<String, Object> schema = new LinkedHashMap<String, Object>();
         schema.put("$schema", DRAFT_2020_12);
@@ -98,6 +115,9 @@ public final class McpSchemaContracts {
         schema.put("properties", properties);
         schema.put("required", Arrays.asList("action", "ok", "data"));
         schema.put("additionalProperties", Boolean.FALSE);
+        schema.put("if", asyncCondition);
+        schema.put("then", asyncThen);
+        schema.put("else", syncElse);
         return schema;
     }
 

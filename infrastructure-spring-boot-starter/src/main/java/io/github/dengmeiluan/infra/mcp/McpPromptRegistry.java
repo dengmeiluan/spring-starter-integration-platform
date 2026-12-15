@@ -128,9 +128,11 @@ public final class McpPromptRegistry {
                     + "\"，rightEnvironment=\"" + value(args, "rightEnvironment", "{{rightEnvironment}}")
                     + "\")，仅返回授权范围内的存在性、MD5 与健康差异，凭据保持脱敏。";
         } else if (CHANGE_BLAST_RADIUS.equals(name)) {
+            String env = value(args, "environment", null);
             description = "变更爆炸半径评估";
             text = "调用 infra_diagnose(action=blast-radius, target=\"" + value(args, "target", "{{target}}")
-                    + "\") 汇总受影响服务、配置引用与环境分布，再决定是否需要人工变更评审。";
+                    + "\"" + (env == null ? "" : "，environment=\"" + env + "\"")
+                    + ") 汇总受影响服务、配置引用与环境分布，再决定是否需要人工变更评审。";
         } else if (CONNECTION_HEALTH_CHECK.equals(name)) {
             description = "连接健康检查";
             text = "调用 infra_connections(action=census, detail=\"summary\", onlyStale=true, limit=15"

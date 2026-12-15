@@ -587,20 +587,25 @@ public final class McpConnectionSupportActions {
         if ("full".equalsIgnoreCase(detail)) {
             List<Map<String, Object>> outputRows = onlyStale ? staleFullRows : rows;
             payload.put("rows", outputRows.size() > max ? new ArrayList<Map<String, Object>>(outputRows.subList(0, max)) : outputRows);
+            payload.put("zeroResourceConnectionIds", zeroResourceIds);
+            payload.put("unknownResourceConnectionIds", unknownResourceIds);
         } else {
             payload.put("topIssues", issueRows.subList(0, Math.min(requestedLimit, issueRows.size())));
             payload.put("topStale", staleRows.subList(0, Math.min(requestedLimit, staleRows.size())));
+            payload.put("zeroResourceConnectionIds",
+                    zeroResourceIds.subList(0, Math.min(requestedLimit, zeroResourceIds.size())));
+            payload.put("unknownResourceConnectionIds",
+                    unknownResourceIds.subList(0, Math.min(requestedLimit, unknownResourceIds.size())));
             Map<String, Object> nextArgs = new LinkedHashMap<String, Object>();
+            nextArgs.put("action", "census");
             nextArgs.put("detail", "full");
             nextArgs.put("limit", Integer.valueOf(Math.min(100, requestedLimit)));
-            payload.put("nextCall", new LinkedHashMap<String, Object>() {{
-                put("tool", McpToolRegistry.TOOL_CONNECTIONS);
-                put("arguments", nextArgs);
-                put("reason", "摘要已限制为异常与陈旧连接，按需下钻完整清册");
-            }});
+            Map<String, Object> nextCall = new LinkedHashMap<String, Object>();
+            nextCall.put("tool", McpToolRegistry.TOOL_CONNECTIONS);
+            nextCall.put("arguments", nextArgs);
+            nextCall.put("reason", "摘要已限制为异常与陈旧连接，按需下钻完整清册");
+            payload.put("nextCall", nextCall);
         }
-        payload.put("zeroResourceConnectionIds", zeroResourceIds);
-        payload.put("unknownResourceConnectionIds", unknownResourceIds);
         payload.put("snapshotVersion", snapshotVersion);
         payload.put("note", maySeeResources
                 ? "resourceCount=null 即 UNKNOWN（该源尚未入物化计数表），不是 0；"

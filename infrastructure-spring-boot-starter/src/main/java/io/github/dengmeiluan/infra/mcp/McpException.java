@@ -112,9 +112,13 @@ public class McpException extends RuntimeException {
                 + (suggestion == null ? "" : "; didYouMean=" + suggestion));
     }
 
+    private static final class ActionDirectoryHolder {
+        private static final McpToolRegistry REGISTRY = new McpToolRegistry();
+    }
+
     private static String closestAction(String tool, String action) {
         if (action == null) return null;
-        McpToolDefinition definition = new McpToolRegistry().find(tool);
+        McpToolDefinition definition = ActionDirectoryHolder.REGISTRY.find(tool);
         if (definition == null) return null;
         String best = null;
         int distance = Integer.MAX_VALUE;

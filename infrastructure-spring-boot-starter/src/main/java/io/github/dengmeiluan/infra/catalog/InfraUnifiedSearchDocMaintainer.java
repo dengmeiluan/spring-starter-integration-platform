@@ -257,11 +257,21 @@ public class InfraUnifiedSearchDocMaintainer {
      * INSERT...SELECT uses ON CONFLICT so simultaneous application instances converge.
      */
     public boolean backfillConfigDocsIfEmptyQuietly() {
+        return backfillConfigDocsIfUnderpopulatedQuietly(1L);
+    }
+
+    /**
+     * Repair a missing or underpopulated CONFIG partition (for example after an upgrade
+     * where a single live config write raced ahead of startup backfill).
+     */
+    public boolean backfillConfigDocsIfUnderpopulatedQuietly(long minExpectedCount) {
+        long threshold = Math.max(1L, minExpectedCount);
         try {
             Boolean rebuilt = transactionTemplate.execute(status -> {
-                if (docMapper.countByObjectType(CONFIG) > 0L) {
+                if (docMapper.countByObjectType(CONFIG) >= threshold) {
                     return Boolean.FALSE;
                 }
+                docMapper.setMaintenanceStatementTimeout();
                 docMapper.rebuildConfigDocsFromSnapshots();
                 return Boolean.TRUE;
             });

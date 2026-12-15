@@ -245,37 +245,38 @@ public class InfrastructureUnifiedSearchQueryService {
         if (pushdownTypes.isEmpty()) {
             return Collections.emptyList();
         }
+        boolean configRequested = pushdownTypes.contains("CONFIG");
+        boolean useConfigSnapshotSql = configRequested && hasConfigSnapshotData();
         ConfigSearchScope configScope = null;
-        if (pushdownTypes.contains("CONFIG") && hasConfigSnapshotData()) {
+        if (useConfigSnapshotSql) {
             configScope = resolveConfigSearchScope(null, null);
-            if (configScope == null || configScope.namespaceIds().isEmpty()) {
+            if (configScope == null || configScope.namespaceIds().isEmpty()
+                    || (configScope.environments() != null && configScope.environments().isEmpty())) {
                 pushdownTypes.remove("CONFIG");
+                configScope = null;
             }
         }
-        if (pushdownTypes.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
-                docMapper,
-                normalized,
-                InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
-                pushdownTypes,
-                clamped,
-                authzSourceKeys,
-                null,
-                configScope == null ? null : configScope.namespaceIds(),
-                configScope == null ? null : configScope.environments());
+        // Note: when !useConfigSnapshotSql, namespaceIds is passed as null so the SQL
+        // SearchAuthorizationFilter fail-closed predicate (object_type != 'CONFIG') drops
+        // any residual SQL CONFIG rows, preventing leaks or duplicates with the live bridge.
+        List<InfrastructureUnifiedSearchDoc> docs = pushdownTypes.isEmpty()
+                ? Collections.<InfrastructureUnifiedSearchDoc>emptyList()
+                : UnifiedSearchQueryPlanner.search(
+                        docMapper,
+                        normalized,
+                        InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
+                        pushdownTypes,
+                        clamped,
+                        authzSourceKeys,
+                        null,
+                        useConfigSnapshotSql && configScope != null ? configScope.namespaceIds() : null,
+                        useConfigSnapshotSql && configScope != null ? configScope.environments() : null);
         List<InfrastructureUnifiedSearchVO> vos = toVos(docs);
-        if (pushdownTypes.contains("CONFIG") && !hasConfigSnapshotData()) {
+        if (configRequested && !useConfigSnapshotSql) {
             // 活桥结果并入后统一分组：GROUP_ORDER 里 CONFIG 紧跟 CONNECTION，
             // groupByObjectType 自会把它放进正确的桶。doc 侧与活桥侧各自持 limit 预算
             // （doc 侧是 SQL LIMIT 的全局预算，活桥侧独立），两组分开渲染，互不挤占。
-            if (configScope == null) {
-                vos.addAll(searchConfigObjects(normalized, permissions, clamped));
-            } else {
-                vos.addAll(searchConfigObjects(normalized, permissions,
-                        configScope.environments(), configScope.namespaceIds(), clamped));
-            }
+            vos.addAll(searchConfigObjects(normalized, permissions, clamped));
         }
         if (pushdownTypes.contains("SOURCE")) {
             vos.addAll(searchSourceObjects(normalized, authzSourceKeys, clamped));
@@ -601,20 +602,9 @@ public class InfrastructureUnifiedSearchQueryService {
                 return null;
             }
             InfrastructureCatalogOrigin origin = catalogRuntime.origin();
-            List<String> keys = resourceReadCache.authorizedSourceKeys(
-                    origin, allowed,
-                    () -> catalogMapper.selectAuthorizedSourceKeys(origin, allowed));
-            if (keys.isEmpty()) {
-                return null;
-            }
-            List<String> safe = new ArrayList<String>(keys.size());
-            for (String key : keys) {
-                String trimmed = key == null ? null : key.trim();
-                if (trimmed != null && SOURCE_KEY_SHAPE.matcher(trimmed).matches()) {
-                    safe.add(trimmed);
-                }
-            }
-            return safe.isEmpty() ? null : Collections.unmodifiableList(safe);
+            List<String> safe = resourceReadCache.resolveAuthorizedSourceKeys(
+                    catalogMapper, origin, allowed);
+            return safe.isEmpty() ? null : safe;
         } catch (RuntimeException ex) {
             // 目录被禁用（requireCatalogEnabled 抛出）或解析链任何一步失败：判据缺席
             // 即不可见。整组降级而非整次搜索 500——命令面板还有连接/配置等其它分组。

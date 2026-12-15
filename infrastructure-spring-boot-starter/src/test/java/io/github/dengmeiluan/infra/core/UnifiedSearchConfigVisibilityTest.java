@@ -73,6 +73,46 @@ class UnifiedSearchConfigVisibilityTest {
         assertEquals(null, service.resolveConfigSearchScope(null, null));
     }
 
+    @Test
+    void emptyConfigScopeDoesNotBlackOutOtherObjectTypesInUnifiedSearch() {
+        InfrastructureUnifiedSearchDocMapper mapper = mock(InfrastructureUnifiedSearchDocMapper.class);
+        io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc connDoc =
+                new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+        connDoc.setObjectType("CONNECTION");
+        connDoc.setObjectKey("conn-1");
+        connDoc.setTitle("bond-mysql");
+        connDoc.setEnvironment("qa");
+        when(mapper.searchExact(org.mockito.ArgumentMatchers.eq("bond-mysql"),
+                org.mockito.ArgumentMatchers.eq(Collections.singletonList("CONNECTION")),
+                org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(Collections.singletonList(connDoc));
+
+        InfrastructureSecurityContext sec = mock(InfrastructureSecurityContext.class);
+        io.github.dengmeiluan.infra.spi.InfraUser user = new io.github.dengmeiluan.infra.spi.InfraUser(
+                1L, "tester", new java.util.LinkedHashSet<String>(
+                        Arrays.asList("infra:connection:view", "infra:config:view")));
+        when(sec.currentUser()).thenReturn(user);
+
+        InfrastructureConfigSnapshotStore store = mock(InfrastructureConfigSnapshotStore.class);
+        when(store.hasAnySnapshot()).thenReturn(true);
+        InfrastructureConfigCenterService configCenter = mock(InfrastructureConfigCenterService.class);
+        when(configCenter.listNamespaces()).thenReturn(Collections.emptyList());
+
+        InfrastructureUnifiedSearchQueryService service = new InfrastructureUnifiedSearchQueryService(mapper, sec);
+        service.setConfigSnapshotStore(store);
+        service.setConfigCenterService(configCenter);
+
+        List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
+                service.search("bond-mysql", 8);
+        assertEquals(1, groups.size());
+        assertEquals("CONNECTION", groups.get(0).getObjectType());
+        assertEquals("conn-1", groups.get(0).getItems().get(0).getObjectKey());
+    }
+
     private static InfrastructureConfigNamespaceVO namespace(String id, String environment) {
         return InfrastructureConfigNamespaceVO.builder()
                 .namespaceId(id)

@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### Round-2 极致打磨（PG V34 索引与全类型统一检索、MCP v3.5 一跳排障中枢、控制台 SSE/401 根治与 14 项终审加固）
+
+- **PolarDB PG 16.15 性能与统一搜索完整性（Flyway `V34`）**：
+  - 新增幂等迁移 `V34__perf_covering_indexes_and_rollups.sql`（`object_key` 扩容至 `VARCHAR(768)`、窄列覆盖索引避免 2,704 字节 B-tree 键上限并精准匹配 `lower(environment)` 过滤），保持 `V28`–`V33` 零修改。
+  - 打通 `CONFIG` / `PLATFORM_LINK` 统一搜索增量写入、删除同步与启动防抢跑自动补齐（`InfrastructureUnifiedSearchWarmup` + `setMaintenanceStatementTimeout`），并在 SQL `SearchAuthorizationFilter` 落实 `CONFIG` 按 `namespace_id` fail-closed（`META` 档走坐标活桥阻断主机反查侧信道）。
+  - 落地 `InfrastructureResourceReadCache` 3 秒写失效统一缓存（收敛 Exact/Wildcard 解析并接入 `InfrastructureCloudEnvironmentHealer` 失效）、Exact→Prefix→BM25 按需短路以及 Nacos Namespace 有界虚拟线程并发发现（上限 4）。
+- **AI-Native MCP v3.5（13 工具 / 76 动作）与严格 Draft 2020-12 零 `oneOf`/零 `null` 契约**：
+  - `infra_diagnose` 升级为 **6-Action 一跳排障中枢**：`service`/`resource`/`connection` 支持自然名自动解析 + `AMBIGUOUS` 候选 + `nextCall`；新增 `triage`（故障线索一跳分诊）、`env-diff`（跨环境连接/脱敏配置 MD5/资源结构漂移审计）与 `blast-radius`（爆炸半径 `LOW`/`MEDIUM`/`HIGH`/`CRITICAL` 风险评估，接入真实 `affectedApps` 拓扑键）。
+  - `infra_connections.census` 默认 `detail="summary"` 瘦身至 `< 15 KB`（95% Token 缩减，支持 `detail="full"` / `onlyStale` / `limit` 与带 `action:"census"` 的可行动 `nextCall`）；打通 `compact`/`fields` 白名单并按动作严格边界校验；`McpSchemaContracts` 以无 `oneOf` 的 `if/then/else` 兼容 `async=true` 回执；`McpPayloadGuard` 支持裁剪嵌套 `data.dependencies`；`McpException.actionUnsupported` 静态复用动作目录并给出 `didYouMean`。
+  - 置顶 `McpProtocol.INSTRUCTIONS`（v3.5），新增 4 套生产级 SRE Prompts（`sre-incident-triage` / `env-drift-audit` / `change-blast-radius` / `connection-health-check`），补齐 `McpStrictOutputSchemaContractTest` 全链路零 `null` + Draft 2020-12 强门禁。
+- **控制台 UX 根治与 MCP v3.5 工作台升级**：
+  - 根治 `#/resource-locator` 首跳 `401` 闪断与切页 SSE `net::ERR_ABORTED`（`infraStatusStream.ts` Token 就绪门控 + 400ms 路由切页宽限防抖 + 登出立即断开；`useResourceLocatorPage.tsx` `authReady` 门控）。
+  - 升级 MCP 工作台展示 13 工具 / 76 动作、6-Action `infra_diagnose` 快捷诊断预设、4 套 SRE Prompt 一键复制与客户端刷新工具列表指引；修复 `ReadoutBand` 窄屏横向滚动无障碍 `tabIndex={0}`（Playwright + `@axe-core/playwright` **41/41 PASS**、前端契约 **2,630/2,631 PASS**、`mcp npm test` **53/53 PASS**、Starter **5,531/5,531 PASS**、Host **35/35 PASS**）。
+
 ## [3.0.0.RELEASE] - 2026-12-15
 ### Java 21 + Spring Boot 3.4 + 高星开源底座全面重构、AI-Native MCP v3 与 React 19 / AntD 6 控制台现代化
 

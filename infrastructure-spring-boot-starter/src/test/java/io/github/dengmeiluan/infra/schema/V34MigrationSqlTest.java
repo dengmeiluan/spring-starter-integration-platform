@@ -27,14 +27,16 @@ class V34MigrationSqlTest {
         assertTrue(normalized.contains("create index if not exists idx_infra_source_registry_authz"));
         assertTrue(normalized.contains("create index if not exists idx_infra_logical_group_product_identity"));
         assertTrue(normalized.contains("create index if not exists idx_infra_resource_search_doc_stats_cover"));
-        assertTrue(normalized.contains("create index if not exists idx_infra_unified_search_config_scope"));
-        assertTrue(normalized.contains("create index if not exists idx_infra_unified_search_link_type"));
+        assertTrue(normalized.contains("create index if not exists idx_infra_unified_search_config_scope on infra_unified_search_doc (object_type, lower(environment), namespace_id)"));
+        assertTrue(normalized.contains("create index if not exists idx_infra_unified_search_link_type on infra_unified_search_doc (object_type, lower(environment))"));
         assertTrue(normalized.contains("alter table if exists infra_unified_search_doc alter column object_key type varchar(768)"));
         assertTrue(normalized.indexOf("alter table if exists infra_unified_search_doc")
                 < normalized.indexOf("idx_infra_unified_search_config_scope"),
                 "Widen object_key before creating indexes referencing it");
         assertFalse(normalized.contains("title, subtitle"),
                 "Avoid packing wide VARCHAR(512) title/subtitle into PG B-tree keys (2,704-byte tuple ceiling)");
+        assertFalse(normalized.contains("namespace_id, object_key)"),
+                "Avoid packing VARCHAR(768) object_key into PG B-tree keys (2,704-byte tuple ceiling)");
         assertFalse(normalized.contains("drop table"));
         assertFalse(normalized.contains("truncate "));
         assertFalse(normalized.contains("delete from"));

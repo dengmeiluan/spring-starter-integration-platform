@@ -73,10 +73,14 @@ public class McpConnectionHandler {
             norm.put("healthState", normalizedHealthStates);
         }
 
-        List<String> fields = McpArgumentValidator.strings(args, "fields");
-        boolean compact = Boolean.TRUE.equals(args.get("compact"));
-        norm.remove("compact");
-        norm.remove("fields");
+        List<String> fields = java.util.Collections.emptyList();
+        boolean compact = false;
+        if ("list".equals(action)) {
+            fields = McpArgumentValidator.strings(args, "fields");
+            compact = Boolean.TRUE.equals(args.get("compact"));
+            norm.remove("compact");
+            norm.remove("fields");
+        }
         norm.remove("healthStates");
         if (!"cloud-api".equals(action)) {
             norm.remove("db");

@@ -126,32 +126,41 @@ public final class McpSearchAndAuditActions {
                         principal, McpArgumentValidator.strings(args, "environments"));
                 List<String> searchNamespaces = McpScopeEnforcer.intersectNamespaces(
                         principal, McpArgumentValidator.strings(args, "namespaces"));
+                boolean configRequested = pushdownTypes.contains("CONFIG");
+                boolean metaCredentialScope = McpScopeEnforcer.policyOf(principal).getCredentialScope()
+                        == io.github.dengmeiluan.infra.mcp.key.McpCredentialScope.META;
+                boolean hasConfigSnapshots = services.unifiedSearchQueryService != null
+                        && services.unifiedSearchQueryService.hasConfigSnapshotData();
+                // META scope must not search referenced_hosts inside SQL CONFIG search_text;
+                // route META CONFIG hits through coordinate-only live bridge instead.
+                boolean useConfigSnapshotSql = configRequested && hasConfigSnapshots && !metaCredentialScope;
                 InfrastructureUnifiedSearchQueryService.ConfigSearchScope configScope = null;
-                if (pushdownTypes.contains("CONFIG")
-                        && services.unifiedSearchQueryService != null
-                        && services.unifiedSearchQueryService.hasConfigSnapshotData()) {
-                    configScope = services.unifiedSearchQueryService == null ? null
-                            : services.unifiedSearchQueryService.resolveConfigSearchScope(
-                                    searchEnvironments, searchNamespaces);
+                if (useConfigSnapshotSql) {
+                    configScope = services.unifiedSearchQueryService.resolveConfigSearchScope(
+                            searchEnvironments, searchNamespaces);
                     if (configScope == null || configScope.namespaceIds().isEmpty()
                             || (configScope.environments() != null
                             && configScope.environments().isEmpty())) {
                         pushdownTypes.remove("CONFIG");
+                        configScope = null;
                     }
                 }
-                if (pushdownTypes.isEmpty()) {
-                    return unifiedSearchEnvelope(Collections.<InfrastructureUnifiedSearchGroupVO>emptyList());
-                }
-                List<InfrastructureUnifiedSearchDoc> docs = UnifiedSearchQueryPlanner.search(
-                        services.unifiedSearchMapper,
-                        normalized,
-                        InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
-                        pushdownTypes,
-                        window,
-                        authzSourceKeys,
-                        searchEnvironments,
-                        configScope == null ? searchNamespaces : configScope.namespaceIds(),
-                        configScope == null ? null : configScope.environments());
+                // Note: when !useConfigSnapshotSql (live bridge or META scope), namespaceIds
+                // is passed as null so the SQL SearchAuthorizationFilter fail-closed predicate
+                // drops all SQL CONFIG rows (zero host-probing side-channel or duplicate hits).
+                boolean sqlIncludesConfig = useConfigSnapshotSql && pushdownTypes.contains("CONFIG") && configScope != null;
+                List<InfrastructureUnifiedSearchDoc> docs = pushdownTypes.isEmpty()
+                        ? Collections.<InfrastructureUnifiedSearchDoc>emptyList()
+                        : UnifiedSearchQueryPlanner.search(
+                                services.unifiedSearchMapper,
+                                normalized,
+                                InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
+                                pushdownTypes,
+                                window,
+                                authzSourceKeys,
+                                searchEnvironments,
+                                sqlIncludesConfig ? configScope.namespaceIds() : null,
+                                sqlIncludesConfig ? configScope.environments() : null);
                 // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
@@ -159,20 +168,10 @@ public final class McpSearchAndAuditActions {
                 List<InfrastructureUnifiedSearchVO> items =
                         unifiedSearchItems(slice(docs, offset, window));
                 /*
-                 * 2026-11-21 CONFIG 活桥（波7 K9）：CONFIG 不进 doc 表（Lead 裁决——配置坐标
-                 * 在 Nacos 数据面实时存在，物化投影成本/一致性不划算），白名单含 CONFIG 时
-                 * 经 QueryService#searchConfigObjects 直查数据面并组进同一信封。刻意调用
-                 * **public 入口**而不是本类自遍历：权限判定（infra:config:view fail-closed）、
-                 * 命中形态（title=dataId/subtitle=ns|group/objectKey 三段坐标）、预算与
-                 * 诚实降级全部收敛在那一个方法里，REST 与 MCP 两条入口同一份字节
-                 * （K9 测试已钉调用形态：显式传 key 权限串，不吃宿主会话）。活桥缺席
-                 * （QueryService 未装配）时 CONFIG 组静默空——doc 侧结果照常。
-                 * offset 同语义作用于活桥：取数请求 offset+clampedLimit 条再切片（桥内钳
-                 * [1,20]），前几页 CONFIG 组与 doc 侧一致连续翻页；超出桥上限即空组
-                 * ——「配置坐标命中已翻尽」，工具描述同步声明该上限（兵蚁 P3-1 修）。
+                 * 2026-11-21 CONFIG 活桥（波7 K9）：CONFIG 不进 doc 表或 META 档禁止主机反查时，
+                 * 经 QueryService#searchConfigObjects 仅按配置坐标检索并组进同一信封。
                  */
-                if (pushdownTypes.contains("CONFIG") && services.unifiedSearchQueryService != null
-                        && !services.unifiedSearchQueryService.hasConfigSnapshotData()) {
+                if (configRequested && services.unifiedSearchQueryService != null && !useConfigSnapshotSql) {
                     List<String> cfgEnvs = searchEnvironments;
                     List<String> cfgNs = searchNamespaces;
                     List<InfrastructureUnifiedSearchVO> cfgHits = (cfgEnvs == null && cfgNs == null)

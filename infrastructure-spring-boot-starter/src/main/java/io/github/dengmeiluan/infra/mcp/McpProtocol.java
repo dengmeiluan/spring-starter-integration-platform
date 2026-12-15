@@ -33,7 +33,7 @@ public final class McpProtocol {
 
     /** AI-First 极简操作指令：直指高频 1 轮工具入口，杜绝多轮绕路与生产误写。 */
     public static final String INSTRUCTIONS =
-            "QuoteHub Infrastructure MCP v2 (read/write split, PG-backed):\n"
+            "QuoteHub Infrastructure MCP v3.5 (read/write split, PG-backed):\n"
                     + "1. Recommended first hop for any incident: infra_diagnose(action=triage|service|resource|connection|env-diff|blast-radius, query/target=...). Natural names such as table, topic, index, host:port and service names are resolved within the principal's authorized environments.\n"
                     + "2. Keep inventory small: infra_connections.census(detail=summary, limit=15) is the default low-token summary. Use detail=full or onlyStale=true to drill down.\n"
                     + "3. Use compact=true or fields=[...] on infra_connections.list and infra_resources.search when only locator fields are needed.\n"

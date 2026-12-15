@@ -164,19 +164,19 @@ public final class McpDiagnoseActions {
     }
 
     private static boolean isEnvironmentWithinScope(McpPrincipal principal, String env) {
-        if (env == null || env.trim().isEmpty()) {
-            return true;
+        return McpScopeEnforcer.isEnvironmentAllowed(principal, env);
+    }
+
+    private static List<?> affectedAppsOf(Map<String, Object> impact) {
+        if (impact == null) {
+            return Collections.emptyList();
         }
-        List<String> allowed = McpScopeEnforcer.intersectEnvironments(principal, null);
-        if (allowed == null) {
-            return true;
+        Object apps = impact.get("affectedApps");
+        if (apps instanceof List) {
+            return (List<?>) apps;
         }
-        for (String item : allowed) {
-            if (item != null && item.equalsIgnoreCase(env.trim())) {
-                return true;
-            }
-        }
-        return false;
+        Object legacy = impact.get("impactedApps");
+        return legacy instanceof List ? (List<?>) legacy : Collections.emptyList();
     }
 
     private Resolution resolveResource(McpPrincipal principal, String value, String environment) {
@@ -206,8 +206,10 @@ public final class McpDiagnoseActions {
         if (effectiveEnvs != null) {
             query.setEnvironments(effectiveEnvs);
         }
-        PageResult<InfrastructureResourceGroupVO> page = services.resourceLocatorService.search(
-                query, resourceActions.resourceScope(principal));
+        @SuppressWarnings("unchecked")
+        PageResult<InfrastructureResourceGroupVO> page = (PageResult<InfrastructureResourceGroupVO>)
+                resourceActions.translateCatalogException(value, () -> services.resourceLocatorService.search(
+                        query, resourceActions.resourceScope(principal)));
         List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
         if (page != null && page.getRecords() != null) {
             for (InfrastructureResourceGroupVO row : page.getRecords()) {
@@ -442,7 +444,7 @@ public final class McpDiagnoseActions {
                             if (connections.size() >= limit) {
                                 break;
                             }
-                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item);
+                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item, "triage");
                             if (c != null) {
                                 connections.add(c);
                             }
@@ -790,7 +792,15 @@ public final class McpDiagnoseActions {
 
         // Auto-resolve target across connection -> resource -> service
         Resolution connRes = canViewConn ? resolveConnection(principal, target, environment) : Resolution.none();
-        Resolution resRes = connRes.target == null && canViewRes ? resolveResource(principal, target, environment) : Resolution.none();
+        Resolution resRes = connRes.target == null && !connRes.ambiguous && canViewRes
+                ? resolveResource(principal, target, environment) : Resolution.none();
+        if (connRes.ambiguous || resRes.ambiguous) {
+            List<Map<String, Object>> ambigCandidates = new ArrayList<Map<String, Object>>();
+            ambigCandidates.addAll(connRes.candidates);
+            ambigCandidates.addAll(resRes.candidates);
+            return resolutionData("blast-radius", target, environment, ambigCandidates,
+                    "AMBIGUOUS", "target 命中多个授权候选，请指定精确 connectionId / resourceKey 再评估爆炸半径");
+        }
         String resolvedTarget = connRes.target != null ? connRes.target : (resRes.target != null ? resRes.target : target);
         Set<String> upstreamConnIds = new LinkedHashSet<String>();
 
@@ -816,38 +826,41 @@ public final class McpDiagnoseActions {
                 if (r.environment() != null) {
                     impactedEnvs.add(r.environment());
                 }
-                for (String cid : r.upstreamConnections()) {
-                    if (upstreamConnIds.size() < 5) {
-                        upstreamConnIds.add(cid);
+                if (canViewConn) {
+                    for (String cid : r.upstreamConnections()) {
+                        if (upstreamConnIds.size() < 5) {
+                            upstreamConnIds.add(cid);
+                        }
                     }
-                }
-                for (McpDiagnoseResponse.Location loc : r.locations()) {
-                    if (loc.environment() != null) {
-                        impactedEnvs.add(loc.environment());
+                    for (McpDiagnoseResponse.Location loc : r.locations()) {
+                        if (loc.environment() != null) {
+                            impactedEnvs.add(loc.environment());
+                        }
+                        if (loc.connectionId() != null && upstreamConnIds.size() < 5) {
+                            upstreamConnIds.add(loc.connectionId());
+                        }
                     }
-                    if (loc.connectionId() != null && upstreamConnIds.size() < 5) {
-                        upstreamConnIds.add(loc.connectionId());
+                } else {
+                    for (McpDiagnoseResponse.Location loc : r.locations()) {
+                        if (loc.environment() != null) {
+                            impactedEnvs.add(loc.environment());
+                        }
                     }
                 }
             }
-        } else if (canViewConn) {
-            upstreamConnIds.add(target);
         }
 
-        // Fan out reverse topology impact across upstream connections
-        if (services.topologyQueryService != null && !upstreamConnIds.isEmpty()) {
+        // Fan out reverse topology impact across authorized upstream connections only
+        if (canViewConn && services.topologyQueryService != null && !upstreamConnIds.isEmpty()) {
             for (String connId : upstreamConnIds) {
                 try {
                     Map<String, Object> impact = services.topologyQueryService.connectionReverseImpact(connId, envs, namespaces);
                     if (impact == null) {
                         continue;
                     }
-                    Object apps = impact.get("impactedApps");
-                    if (apps instanceof List) {
-                        for (Object app : (List<?>) apps) {
-                            if (app != null && impactedServices.size() < limit) {
-                                impactedServices.add(String.valueOf(app));
-                            }
+                    for (Object app : affectedAppsOf(impact)) {
+                        if (app != null && impactedServices.size() < limit) {
+                            impactedServices.add(String.valueOf(app));
                         }
                     }
                     if (canViewCfg) {
@@ -870,7 +883,7 @@ public final class McpDiagnoseActions {
                     }
                     if (canViewConn && appTopo.get("connections") instanceof List) {
                         for (Object item : (List<?>) appTopo.get("connections")) {
-                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item);
+                            McpDiagnoseResponse.Connection c = toConnectionFromMap(principal, item, "blast-radius");
                             if (c != null) {
                                 connections.add(c);
                                 if (c.environment() != null) {
@@ -931,7 +944,7 @@ public final class McpDiagnoseActions {
             recommendations.add("变更前可按需通过 infra_topology.connection-impact 复核最新引用");
         }
 
-        if (!upstreamConnIds.isEmpty()) {
+        if (canViewConn && !upstreamConnIds.isEmpty()) {
             String firstConn = upstreamConnIds.iterator().next();
             Map<String, Object> topoArgs = new LinkedHashMap<String, Object>();
             topoArgs.put("action", "connection-impact");
@@ -980,8 +993,20 @@ public final class McpDiagnoseActions {
             return Collections.emptyList();
         }
         try {
+            List<String> effectiveEnvs = envs;
+            List<String> effectiveNamespaces = namespaces;
+            if (services.unifiedSearchQueryService != null) {
+                io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.ConfigSearchScope scope =
+                        services.unifiedSearchQueryService.resolveConfigSearchScope(envs, namespaces);
+                if (scope == null || scope.namespaceIds().isEmpty()
+                        || (scope.environments() != null && scope.environments().isEmpty())) {
+                    return Collections.emptyList();
+                }
+                effectiveEnvs = scope.environments();
+                effectiveNamespaces = scope.namespaceIds();
+            }
             List<InfrastructureConfigSnapshotStore.SnapshotHit> hits =
-                    services.configSnapshotStore.searchConfigCoordinates(keyword, envs, namespaces, limit);
+                    services.configSnapshotStore.searchConfigCoordinates(keyword, effectiveEnvs, effectiveNamespaces, limit);
             if (hits == null || hits.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -1081,8 +1106,10 @@ public final class McpDiagnoseActions {
         query.setEnvironments(Collections.singletonList(environment));
         query.setPageNum(1);
         query.setPageSize(limit);
-        PageResult<InfrastructureResourceGroupVO> page = services.resourceLocatorService.search(
-                query, resourceActions.resourceScope(principal));
+        @SuppressWarnings("unchecked")
+        PageResult<InfrastructureResourceGroupVO> page = (PageResult<InfrastructureResourceGroupVO>)
+                resourceActions.translateCatalogException(keyword, () -> services.resourceLocatorService.search(
+                        query, resourceActions.resourceScope(principal)));
         if (page != null && page.getRecords() != null) {
             for (InfrastructureResourceGroupVO row : page.getRecords()) {
                 if (row == null) {
@@ -1260,7 +1287,7 @@ public final class McpDiagnoseActions {
                         truncated = true;
                     }
                     for (int i = 0; i < Math.min(list.size(), limit); i++) {
-                        McpDiagnoseResponse.Connection conn = toConnectionFromMap(principal, list.get(i));
+                        McpDiagnoseResponse.Connection conn = toConnectionFromMap(principal, list.get(i), "service");
                         if (conn != null) {
                             connections.add(conn);
                         }
@@ -1350,7 +1377,7 @@ public final class McpDiagnoseActions {
                     continue;
                 }
                 Map<String, String> attrs = loc.getSafeAttributes();
-                String locConnId = attrs == null ? null : attrs.get("connectionId");
+                String locConnId = canViewConn && attrs != null ? attrs.get("connectionId") : null;
                 String locSourceKey = attrs == null ? null : attrs.get("sourceKey");
                 locations.add(new McpDiagnoseResponse.Location(
                         loc.getProviderType() == null ? null : loc.getProviderType().name(),
@@ -1359,7 +1386,7 @@ public final class McpDiagnoseActions {
                         loc.getInstanceName(),
                         loc.getParentPath(),
                         locConnId));
-                if (locConnId != null && !locConnId.isEmpty() && !upstreamConnIds.contains(locConnId)) {
+                if (canViewConn && locConnId != null && !locConnId.isEmpty() && !upstreamConnIds.contains(locConnId)) {
                     upstreamConnIds.add(locConnId);
                 }
                 if (locSourceKey != null && !locSourceKey.isEmpty()) {
@@ -1374,24 +1401,30 @@ public final class McpDiagnoseActions {
                 if (ref == null || ref.getId() == null || ref.getId().isEmpty()) {
                     continue;
                 }
-                if (!upstreamConnIds.contains(ref.getId())) {
-                    upstreamConnIds.add(ref.getId());
-                }
                 if (services.connectionService != null) {
                     try {
                         InfrastructureConnectionVO rawConn = services.connectionService.findById(ref.getId());
                         if (rawConn != null) {
+                            if (!policy.connectionVisible(rawConn)
+                                    || !McpScopeEnforcer.isEnvironmentAllowed(principal, rawConn.getEnvironment())) {
+                                continue;
+                            }
                             if (environment != null && rawConn.getEnvironment() != null
                                     && !environment.equalsIgnoreCase(rawConn.getEnvironment())) {
                                 continue;
+                            }
+                            if (!upstreamConnIds.contains(ref.getId())) {
+                                upstreamConnIds.add(ref.getId());
                             }
                             InfrastructureConnectionVO redacted = policy.applyTo(
                                     rawConn, McpToolRegistry.TOOL_DIAGNOSE, "resource");
                             connections.add(toConnection(redacted));
                         }
                     } catch (RuntimeException ignored) {
-                        // 单条连接不可读时保留上游 ID，不阻断资源诊断
+                        // 单条连接不可读时不阻断资源诊断
                     }
+                } else if (!upstreamConnIds.contains(ref.getId())) {
+                    upstreamConnIds.add(ref.getId());
                 }
             }
         } else if (!canViewConn) {
@@ -1498,11 +1531,9 @@ public final class McpDiagnoseActions {
                         "CONFIG_PERMISSION_OMITTED", "INFO",
                         "当前密钥缺少 infra:config:view，已按 fail-closed 省略关联配置"));
             }
-            if (impact != null && impact.get("impactedApps") instanceof List) {
-                for (Object app : (List<?>) impact.get("impactedApps")) {
-                    if (app != null && !String.valueOf(app).isEmpty()) {
-                        impactedServices.add(String.valueOf(app));
-                    }
+            for (Object app : affectedAppsOf(impact)) {
+                if (app != null && !String.valueOf(app).isEmpty()) {
+                    impactedServices.add(String.valueOf(app));
                 }
             }
             if (canViewRes && impact != null && impact.get("resources") instanceof List && !"summary".equals(depth)) {
@@ -1719,7 +1750,8 @@ public final class McpDiagnoseActions {
                 vo.getWarning());
     }
 
-    private static McpDiagnoseResponse.Connection toConnectionFromMap(McpPrincipal principal, Object raw) {
+    private static McpDiagnoseResponse.Connection toConnectionFromMap(McpPrincipal principal, Object raw,
+                                                                      String actionName) {
         if (!(raw instanceof Map)) {
             return null;
         }
@@ -1728,17 +1760,26 @@ public final class McpDiagnoseActions {
         if (connId == null || connId.isEmpty()) {
             return null;
         }
+        String env = strVal(m.get("environment"));
+        if (!McpScopeEnforcer.isEnvironmentAllowed(principal, env)) {
+            return null;
+        }
         InfrastructureConnectionVO probe = InfrastructureConnectionVO.builder()
                 .connectionId(connId)
                 .productType(strVal(m.get("productType")))
-                .environment(strVal(m.get("environment")))
+                .environment(env)
+                .namespace(strVal(m.get("namespaceId")))
                 .healthState(strVal(m.get("healthState")))
                 .connectivityStatus(strVal(m.get("connectivityStatus")))
                 .parseStatus(strVal(m.get("parseStatus")))
                 .endpointSummary(strVal(m.get("endpointSummary")))
                 .build();
-        InfrastructureConnectionVO redacted = McpScopeEnforcer.policyOf(principal)
-                .applyTo(probe, McpToolRegistry.TOOL_DIAGNOSE, "service");
+        McpCredentialPolicy policy = McpScopeEnforcer.policyOf(principal);
+        if (!policy.connectionVisible(probe)) {
+            return null;
+        }
+        InfrastructureConnectionVO redacted = policy.applyTo(
+                probe, McpToolRegistry.TOOL_DIAGNOSE, actionName);
         Instant verifiedAt = instantVal(m.get("lastVerifiedAt"));
         boolean stale = verifiedAt == null
                 || Instant.now().getEpochSecond() - verifiedAt.getEpochSecond() > STALE_VERIFY_SECONDS;

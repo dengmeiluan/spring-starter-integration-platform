@@ -574,20 +574,9 @@ public final class McpResourceActions {
             }
             io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin origin =
                     services.catalogRuntime.origin();
-            List<String> keys = services.resourceReadCache.authorizedSourceKeys(
-                    origin, allowed,
-                    () -> services.resourceCatalogMapper.selectAuthorizedSourceKeys(origin, allowed));
-            if (keys == null || keys.isEmpty()) {
-                return null;
-            }
-            List<String> safe = new ArrayList<String>(keys.size());
-            for (String key : keys) {
-                String trimmed = key == null ? null : key.trim();
-                if (trimmed != null && SOURCE_KEY_SHAPE.matcher(trimmed).matches()) {
-                    safe.add(trimmed);
-                }
-            }
-            return safe.isEmpty() ? null : Collections.unmodifiableList(safe);
+            List<String> safe = services.resourceReadCache.resolveAuthorizedSourceKeys(
+                    services.resourceCatalogMapper, origin, allowed);
+            return safe.isEmpty() ? null : safe;
         } catch (RuntimeException ex) {
             // 目录被禁用（requireCatalogEnabled 抛出）或解析链任何一步失败：判据缺席
             // 即不可见（fail-closed），不放大成整次搜索失败。

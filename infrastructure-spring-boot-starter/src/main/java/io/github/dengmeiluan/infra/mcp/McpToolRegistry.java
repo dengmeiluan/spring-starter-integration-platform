@@ -67,7 +67,7 @@ public class McpToolRegistry {
 
         Map<String, Object> diagnoseProperties = diagnoseInputProperties();
         registerReadOnlyWithSchema(TOOL_DIAGNOSE,
-                "One-call, permission-filtered, read-only diagnosis for a service, logical resource, or connection.",
+                "One-call, permission-filtered, read-only diagnosis hub: service/resource/connection (with natural-name resolution), triage, env-diff, and blast-radius.",
                 Arrays.asList("service", "resource", "connection", "triage", "env-diff", "blast-radius"),
                 diagnoseProperties,
                 McpSchemaContracts.diagnoseOutputSchema(McpDiagnoseResponse.Data.class));

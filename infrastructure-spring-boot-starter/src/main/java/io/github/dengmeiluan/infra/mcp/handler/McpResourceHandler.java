@@ -89,11 +89,16 @@ public class McpResourceHandler {
 
         boolean includeDdl = Boolean.TRUE.equals(args.get("includeDdl"));
         boolean includeClients = !Boolean.FALSE.equals(args.get("includeClients"));
-        List<String> fields = McpArgumentValidator.strings(args, "fields");
-        boolean compact = Boolean.TRUE.equals(args.get("compact"));
+        List<String> fields = Collections.emptyList();
+        boolean compact = false;
         norm.remove("includeDdl");
         norm.remove("includeClients");
-        norm.remove("compact");
+        if ("search".equals(action)) {
+            fields = McpArgumentValidator.strings(args, "fields");
+            compact = Boolean.TRUE.equals(args.get("compact"));
+            norm.remove("compact");
+            norm.remove("fields");
+        }
         if ("cloud-detail".equals(action) && norm.containsKey("cloudOperation") && !norm.containsKey("operation")) {
             norm.put("operation", norm.remove("cloudOperation"));
         }
