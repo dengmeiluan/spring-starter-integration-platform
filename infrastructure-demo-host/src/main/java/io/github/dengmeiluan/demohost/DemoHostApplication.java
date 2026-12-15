@@ -12,7 +12,7 @@ import io.github.dengmeiluan.infra.spi.InfrastructureCache;
  * 避免被 starter 自身的 {@code @ComponentScan("io.github.dengmeiluan.infra")} 扫到主类。
  *
  * <p>启动：{@code mvn spring-boot:run}（或 java -jar）。默认 mode=console + H2 + flyway 关闭，
- * 免 quotehub 亦可跑三中心控制台与 MCP（/mcp，key 见 application.yml）。
+ * 无需其他业务宿主即可跑基础设施控制台与 MCP（/mcp，key 见 application.yml）。
  */
 @SpringBootApplication
 @EnableWebSocket

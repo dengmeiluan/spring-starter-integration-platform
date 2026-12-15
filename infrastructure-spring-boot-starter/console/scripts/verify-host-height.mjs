@@ -311,7 +311,7 @@ const KNOWN_SCROLLERS = new Set([
   // ②页头右簇动作：手机/平板从 wrap 两行改一条横滑动作带；
   // ③连接页分段+动作：与类型分段同轨，避免独占第二行。
   // 三处都保证「每一项都可滑到」且无横向裁切（本脚本另一条断言仍在守）。
-  'mcp-rail',
+  'mcp-workbench-bar',
   'page-masthead-aside',
   // 来源目录 7 轨与契约代码块：数据网格/等宽命令，窄档保留横滚比压成竖排可读
   'sources-directory',
@@ -325,6 +325,9 @@ const KNOWN_SCROLLERS = new Set([
   'code.mcp-cell-mono',
   // 2026-12-02：统一 CodeBlock 的根类。mcp 客户端配置片段（390 实测 304/336）
   // 是等宽代码，横滚是语义本身；此前只登记了旧的 mcp 专属类名，收编后漏登。
+  // 2026-12-08：KeyValueList 横向列头规格表（role="table"，收编原 antd Descriptions）；
+  // 窄屏下 2~4 列保持列宽可读并横向自滚，与 console-table 同语义。
+  'infra-kv-band',
   'console-code-block',
   // （2026-11-19 这一天删掉两条、恢复一条，三次复核结论合起来是这一节的由来：
   //   ① mcp-key-list —— 我凭印象写成「列多的台账」，实为纵向卡片列表（390 实测 210/292，
@@ -385,7 +388,7 @@ for (const profile of PROFILES) {
     // 需要先进某个工作台再测：点 rail 后等它渲染完（否则测的还是默认那个）
     if (railIndex !== undefined) {
       await send('Runtime.evaluate', {
-        expression: `document.querySelectorAll('.mcp-rail-item')[${railIndex}]?.click()`,
+        expression: `document.querySelectorAll('.mcp-workbench-tab')[${railIndex}]?.click()`,
       });
       await wait(300);
       await waitForStable(send, wait);

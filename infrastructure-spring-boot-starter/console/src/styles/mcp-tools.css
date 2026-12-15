@@ -182,7 +182,7 @@ body .infra-console-shell .mcp-pager { position: sticky; bottom: 0; z-index: 1; 
 .mcp-v35-code-row .mcp-v35-label { margin: 4px 0 0; }
 .mcp-v35-code-pre, .mcp-v35-code-cli { min-width: 0; margin: 0; padding: 8px; border-radius: var(--infra-radius-md); background: var(--qh-bg-code); color: var(--qh-text); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.5; }
 .mcp-v35-code-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.mcp-v35-code-cli { display: block; overflow-x: auto; white-space: nowrap; }
+.mcp-v35-code-cli { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mcp-v35-code-row .ant-btn { justify-self: end; transition: color var(--infra-duration-feedback) var(--infra-ease-feedback), background-color var(--infra-duration-feedback) var(--infra-ease-feedback), transform var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-v35-code-row .ant-btn:active { transform: scale(0.98); }
 @media (max-width: 760px) {
@@ -513,4 +513,8 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
   .mcp-kpi-value { font-size: var(--infra-font-size-strong); overflow-wrap: anywhere; }
   .mcp-audit-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .mcp-audit-detail-cell.is-half { grid-column: 1 / -1; }
+  .mcp-auth-segmented { max-width: 100%; }
+  .mcp-auth-segmented .ant-segmented-group { flex-wrap: wrap; }
+  .mcp-auth-segmented .ant-segmented-item { max-width: 100%; }
+  .mcp-auth-segmented .ant-segmented-item-label { white-space: normal; line-height: 1.35; padding-block: 4px; }
 }

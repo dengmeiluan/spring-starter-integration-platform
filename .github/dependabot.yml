@@ -1,5 +1,23 @@
 version: 2
 updates:
+  - package-ecosystem: maven
+    directory: /infrastructure-spring-boot-starter
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [ dependencies, backend ]
+  - package-ecosystem: maven
+    directory: /infrastructure-demo-host
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [ dependencies, demo-host ]
+  - package-ecosystem: npm
+    directory: /infrastructure-spring-boot-starter/mcp
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [ dependencies, mcp ]
   - package-ecosystem: npm
     directory: /infrastructure-spring-boot-starter/console
     schedule:

@@ -1,6 +1,6 @@
 // **演示站无后端渲染守卫**（2026-11-14）
 //
-// 这个脚本回答一个问题：`dist/demo/` 在没有后端的纯静态环境下，六个页面**真的能看**吗？
+// 这个脚本回答一个问题：`dist/demo/` 在没有后端的纯静态环境下，七个页面**真的能看**吗？
 //
 // 为什么需要它：演示站的数据全部由浏览器内的合成数据层应答。这里最容易出的错
 // **不会让构建失败**——页面只是静静地停在骨架屏上。第一版实测就是这样：
@@ -11,7 +11,7 @@
 //   1. 六页 root 都有内容、文本量足够（>200 字符）；
 //   2. URL 落在被测路由上（防回退到连接页）；
 //   3. 演示横幅存在（诚实标注数据来源）；
-//   4. **没有任何 /quotehub/api/** 请求真的出网**——全部被前端拦截。
+//   4. **没有任何 /api/** 请求真的出网**——全部被前端拦截。
 //      这条是核心：一旦漏出去，静态服务器会返回 404，页面就残了。
 //
 // 前置：无头 Chrome 带 --remote-debugging-port=9333。
@@ -55,7 +55,7 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   // 控制台真实请求前缀是部署上下文 + /api（见 demo-backend 的同批注释）——
   // 两种前缀都要算「漏出网」，否则拦截失配时计数仍是 0，会把缺陷放过。
-  if (path.startsWith('/quotehub/infra/api/') || path.startsWith('/quotehub/api/')) {
+  if (path.includes('/api/')) {
     leakedApiRequests += 1;
     leakedPaths.push(path);
     res.writeHead(404);
@@ -161,7 +161,7 @@ await send('Emulation.setDeviceMetricsOverride', {
   width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
 });
 
-const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
+const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'pipeline', 'config-center', 'mcp'];
 const results = [];
 for (const route of ROUTES) {
   runtimeErrors.length = 0;

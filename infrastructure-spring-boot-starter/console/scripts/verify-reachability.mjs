@@ -14,6 +14,8 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { previewPort } from './previewPort.mjs';
@@ -66,7 +68,7 @@ async function main() {
     '--no-first-run',
     '--no-sandbox',
     '--disable-gpu',
-    `--user-data-dir=${process.env.CHROME_PROFILE || '/tmp/dsh-reachability-profile'}`,
+    `--user-data-dir=${process.env.CHROME_PROFILE || join(tmpdir(), 'infra-reachability-profile')}`,
   ], { stdio: 'ignore' });
 
   let code = 1;

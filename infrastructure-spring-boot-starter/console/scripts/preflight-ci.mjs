@@ -7,7 +7,7 @@
 // 覆盖 ci.yml 的 5 个 job：
 //   backend       → console 产物 + mvn test
 //   console       → node --test tests/*.test.ts + npm run build
-//   mcp-parity    → node --test tests/toolContract.test.mjs
+//   mcp-parity    → npm test（含 toolContract.test.mjs 等全部 54 项 MCP 契约与 CLI 测试）
 //   mcp-exe       → mcp/build-exe.mjs --verify（单文件 EXE 构建 + stdio 冒烟）
 //   jar-contract  → 无 BOOT-INF + 关键类/资源在包内
 //   verify-hooks  → 无禁止入库的二进制/凭据文件
@@ -66,8 +66,7 @@ run('console', 'npm test', process.execPath, ['scripts/run-tests.mjs'], CONSOLE)
 
 // ── mcp-parity ─────────────────────────────────────────────────────────────
 console.log('\n=== mcp-parity ===');
-run('mcp-parity', 'node --test tests/toolContract.test.mjs', process.execPath,
-  ['--test', 'tests/toolContract.test.mjs'], join(STARTER, 'mcp'));
+run('mcp-parity', 'npm test', npmBin, ['test'], join(STARTER, 'mcp'));
 
 // ── mcp-exe：单文件 EXE 构建 + stdio 冒烟（2026-11-23 v3.4）────────────────
 // 与 ci.yml 的 mcp-exe 作业同一条命令。CI 在 windows/ubuntu/macos 三平台各跑一次；
@@ -213,7 +212,7 @@ console.log('\n=== jar-contract ===');
     record('jar-contract', '无 BOOT-INF（不是 fat jar）', bootInf === 0, `BOOT-INF=${bootInf}`);
 
     const required = [
-      'META-INF/spring.factories',
+      'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports',
       'io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class',
       'io/github/dengmeiluan/infra/mcp/McpProductionGuard.class',
       'mapper/infrastructure/',

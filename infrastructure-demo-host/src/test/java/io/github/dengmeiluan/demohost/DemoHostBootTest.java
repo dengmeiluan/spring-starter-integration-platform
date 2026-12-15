@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 零接线启动冒烟 + MCP 真实 HTTP 端到端：
  * demo-host 只提供 main + application.yml + H2 + 一个 InfrastructureCache SPI，
- * starter 经 spring.factories 自动装配出控制台 + MCP 端点；用示例 key 走真实 socket 调 /mcp。
+ * starter 经 AutoConfiguration.imports 自动装配出控制台 + MCP 端点；用示例 key 走真实 socket 调 /mcp。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DemoHostBootTest {
@@ -50,7 +50,7 @@ class DemoHostBootTest {
                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
                                 + "\"params\":{\"protocolVersion\":\"2024-11-05\"}}", headers),
                 String.class);
-        assertEquals(200, init.getStatusCodeValue());
+        assertEquals(200, init.getStatusCode().value());
         assertTrue(init.getBody() != null && init.getBody().contains("infrastructure-console"),
                 "initialize 应返回 serverInfo.name=infrastructure-console");
 
@@ -58,7 +58,7 @@ class DemoHostBootTest {
                 new HttpEntity<String>(
                         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", headers),
                 String.class);
-        assertEquals(200, tools.getStatusCodeValue());
+        assertEquals(200, tools.getStatusCode().value());
         assertTrue(tools.getBody() != null && tools.getBody().contains("infra_connections"),
                 "tools/list 应含 infra_connections（三中心工具面）");
         assertTrue(tools.getBody().contains("infra_platform_links")

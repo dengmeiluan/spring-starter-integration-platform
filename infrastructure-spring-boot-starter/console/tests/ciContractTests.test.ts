@@ -164,13 +164,13 @@ test('预演里的关键命令与 ci.yml 一致（不能测别的东西）', () 
   assert.match(preflight, /run\('console',\s*'npm test'/);
   // 且都不能再各自写死测试文件清单（那正是「两边各测一套」的来源）
   assert.doesNotMatch(preflight, /--test-concurrency=1/, '预演不应再自带并发参数——应交给 run-tests.mjs');
-  // mcp-parity：两边都跑同一个 toolContract
-  assert.match(ci, /node --test tests\/toolContract\.test\.mjs/);
-  assert.match(preflight, /tests\/toolContract\.test\.mjs/);
+  // mcp-parity：两边都跑统一入口 `npm test`（涵盖 toolContract.test.mjs 与全部 MCP CLI/桥测试）
+  assert.match(ci, /mcp-parity:[\s\S]*?run: npm test\b/);
+  assert.match(preflight, /run\('mcp-parity',\s*'npm test'/);
 
   // jar-contract：同样的关键类清单
   for (const entry of [
-    'META-INF/spring.factories',
+    'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports',
     'io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class',
     'io/github/dengmeiluan/infra/mcp/McpProductionGuard.class',
     'static/infrastructure-console/index.html',

@@ -55,6 +55,7 @@ const TARGETS = [
   ['平台链接', '#/platform-links'],
   ['接入与规则', '#/sources'],
   ['服务配置', '#/config-center'],
+  ['流水线', '#/pipeline'],
   ['MCP 01 接入', '#/mcp'],
   ['MCP 02 工具', '#/mcp', 1],
   ['MCP 03 客户端', '#/mcp', 2],
@@ -129,7 +130,7 @@ try {
     await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html?t=${Date.now()}${hash}` });
     await sleep(4200);
     if (tab) {
-      await evaluate(`document.querySelectorAll('.mcp-rail-item')[${tab}]?.click()`);
+      await evaluate(`document.querySelectorAll('.mcp-workbench-tab')[${tab}]?.click()`);
       await sleep(1600);
     }
 

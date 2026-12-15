@@ -74,10 +74,34 @@ function resolveApi(pathname, search, method = 'GET', body = null) {
   if (pathname.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
   if (pathname.endsWith('/infrastructure/mcp/keys/calls')) return MCP_CALLS_MOCK;
   if (pathname.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
+  if (pathname.endsWith('/infrastructure/mcp/keys/usage-trend')) {
+    const days = Number(search.get('days') || 7);
+    return {
+      days,
+      keyId: search.get('keyId') || null,
+      scope: search.has('keyId') ? 'key' : 'global',
+      totalCalls: 1843,
+      failedCalls: 27,
+      daily: [],
+      dailyCounts: MCP_KEYS_MOCK.keys?.[0]?.dailyCounts || {},
+      toolCounts: { infra_connections: 1204, infra_resources: 512, infra_configs: 127 },
+      recentCalls: MCP_CALLS_MOCK.calls || [],
+      source: 'synthetic-demo',
+      durable: false,
+    };
+  }
   if (pathname.endsWith('/infrastructure/audit/events')) return securityAuditPageMock(search);
   if (pathname.endsWith('/infrastructure/audit/summary')) return securityAuditSummaryMock();
   if (pathname.endsWith('/infrastructure/audit/export.csv')) return securityAuditCsvMock(search);
   if (pathname.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
+  if (pathname.endsWith('/infrastructure/config-center/snapshot/status')) {
+    return {
+      enabled: true,
+      totalSnapshots: 3,
+      lastSyncedAt: minutesFromNow(-15),
+      namespaces: 3,
+    };
+  }
   if (pathname.endsWith('/infrastructure/config-center/configs')) {
     const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
     return { records, total: records.length };
@@ -121,6 +145,24 @@ function resolveApi(pathname, search, method = 'GET', body = null) {
   }
   if (pathname.endsWith('/infrastructure/connections/instances')) {
     return connectionInstancesMock(search);
+  }
+  if (pathname.endsWith('/infrastructure/connections/dbx-config/authorization')) {
+    return {
+      allowed: false,
+      ipAllowed: false,
+      reason: '演示环境未启用生产 DBX 导出授权',
+      productionExport: {
+        enabled: false,
+        permission: 'infra:connection:dbx-export:production',
+        permissionGranted: false,
+        ipAllowed: false,
+        allowedCidrCount: 0,
+        requireSignature: true,
+        trustedKeyCount: 0,
+        ticketTtlSeconds: 60,
+        allowMcpProductionExport: false,
+      },
+    };
   }
   if (pathname.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (pathname.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;

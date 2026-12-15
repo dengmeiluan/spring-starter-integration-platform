@@ -476,7 +476,7 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
           }))}
         />
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <Switch size="small" checked={onlyGaps} onChange={setOnlyGaps} /> 只看有缺口（{gapTotal}）
+          <Switch size="small" aria-label="只看有缺口" checked={onlyGaps} onChange={setOnlyGaps} /> 只看有缺口（{gapTotal}）
         </label>
         {USER_LISTS.map((item) => (
           <Button
@@ -490,7 +490,7 @@ const PipelinePage: React.FC<{ active?: boolean }> = ({ active = true }) => {
           </Button>
         ))}
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }} title="已下线=连通与扫描两条独立证据均失败；默认不参与本页的链路匹配与视图（扫描/来源匹配规则不受影响）">
-          <Switch size="small" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
+          <Switch size="small" aria-label="显示已下线" checked={includeOffline} onChange={setIncludeOffline} /> 显示已下线（{offlineTotal}）
         </label>
         {stageFilter ? (
           <SemanticTag tone="info" closable onClose={() => setStageFilter(null)}>

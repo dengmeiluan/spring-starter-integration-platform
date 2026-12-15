@@ -102,8 +102,16 @@ try {
   await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html#/mcp` });
   await sleep(5400);
 
+  // 若信号链默认收起，先展开以便读取信号带读数
+  await evaluate(`(() => {
+    if (!document.querySelector('.mcp-signal')) {
+      document.querySelector('.infra-chrome-toggle')?.click();
+    }
+  })()`);
+  await sleep(400);
+
   const readings = await evaluate(`(() => {
-    const rail = [...document.querySelectorAll('.mcp-rail-item')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim());
+    const tabText = (id) => (document.getElementById(id)?.innerText || '').replace(/\\s+/g, ' ').trim();
     const signals = [...document.querySelectorAll('.mcp-signal')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim());
     const num = (text) => {
       const hit = text.match(/(\\d+)\\s*(家|把|组|条)/);
@@ -111,52 +119,54 @@ try {
     };
     return {
       rail: {
-        clients: num(rail.find((row) => row.includes('03')) || ''),
-        keys: num(rail.find((row) => row.includes('04')) || ''),
-        tools: num(rail.find((row) => row.includes('02')) || ''),
-        calls: num(rail.find((row) => row.includes('05')) || ''),
+        clients: num(tabText('mcp-tab-clients')),
+        keys: num(tabText('mcp-tab-keys')),
+        tools: num(tabText('mcp-tab-tools')),
+        calls: num(tabText('mcp-tab-audit')),
       },
       signal: {
-        clients: num(signals.find((row) => row.startsWith('客户端')) || ''),
-        keys: num(signals.find((row) => row.startsWith('身份')) || ''),
-        calls: num(signals.find((row) => row.startsWith('留档')) || ''),
+        clients: num(signals.find((row) => row.includes('客户端')) || ''),
+        keys: num(signals.find((row) => row.includes('身份')) || ''),
+        calls: num(signals.find((row) => row.includes('留档')) || ''),
       },
     };
   })()`);
 
-  // 各工作台自己的读数：KPI 行与清单标题。它们和 rail/信号带是同源但不同路径算出来的。
+  // 各工作台自己的读数：ReadoutBand / KPI 行与清单标题。它们和 tab/信号带是同源但不同路径算出来的。
   const perTab = [];
   for (let index = 0; index < 5; index += 1) {
-    await evaluate(`document.querySelectorAll('.mcp-rail-item')[${index}]?.click()`);
+    await evaluate(`document.querySelectorAll('.mcp-workbench-tab')[${index}]?.click()`);
     await sleep(1600);
     perTab.push(await evaluate(`(() => {
       const stage = document.querySelector('.mcp-stage');
       if (!stage) return { tab: ${index} };
       const text = stage.innerText.replace(/\\s+/g, ' ');
       const kpi = [...stage.querySelectorAll('.mcp-kpi')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim());
-      // 清单标题：03 的「CLIENTS 客户端矩阵 16/16」、02 的「工具清单（5 组 · 13 动作）」
+      // 清单标题：03 的「客户端矩阵 33/33」、02 的「工具清单（13 组 · 76 动作）」、04 的「共 N 把」
       const matrix = text.match(/客户端矩阵 (\\d+)\\/(\\d+)/);
       const list = text.match(/工具清单（(\\d+) 组/);
+      const keyTotal = text.match(/共\\s*(\\d+)\\s*把/);
       return {
         tab: ${index},
         kpi,
         matrix: matrix ? Number(matrix[1]) : null,
         matrixTotal: matrix ? Number(matrix[2]) : null,
         toolGroups: list ? Number(list[1]) : null,
+        keyTotal: keyTotal ? Number(keyTotal[1]) : null,
       };
     })()`));
   }
 
   const tabOf = (index) => perTab.find((row) => row.tab === index) ?? {};
+  const tab4KeyCount = tabOf(3).keyTotal
+    ?? (Number((tabOf(3).kpi ?? [])[0]?.match(/(\d+)/)?.[1] ?? NaN) || null);
   const checks = [
     ['客户端家数（rail vs 信号带）', readings.rail.clients, readings.signal.clients],
     ['密钥把数（rail vs 信号带）', readings.rail.keys, readings.signal.keys],
     ['留档条数（rail vs 信号带）', readings.rail.calls, readings.signal.calls],
     ['客户端家数（rail vs 03 矩阵）', readings.rail.clients, tabOf(2).matrix],
     ['工具组数（rail vs 02 清单标题）', readings.rail.tools, tabOf(1).toolGroups],
-    // 04 的 KPI 首格是「3 共 N 把」——第一个数是把数
-    ['密钥把数（rail vs 04 KPI）', readings.rail.keys,
-      Number((tabOf(3).kpi ?? [])[0]?.match(/^(\d+)/)?.[1] ?? NaN) || null],
+    ['密钥把数（rail vs 04 KPI）', readings.rail.keys, tab4KeyCount],
   ];
 
   let mismatches = 0;

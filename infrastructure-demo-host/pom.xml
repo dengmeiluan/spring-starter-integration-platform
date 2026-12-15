@@ -8,7 +8,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>2.7.18</version>
+        <version>3.4.13</version>
         <relativePath/>
     </parent>
 
@@ -20,7 +20,9 @@
     <description>最小宿主示例：以 SPI 方式接入 infrastructure starter，并以 mode=console 独立运行（含 MCP 外部接入）。</description>
 
     <properties>
-        <java.version>1.8</java.version>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.release>21</maven.compiler.release>
         <!-- 由 spring-boot-starter-parent 自动绑定 repackage——本模块是**可运行 app**，
              与库 jar 的 skip=true 相反，这里刻意保留。 -->
     </properties>
@@ -29,7 +31,7 @@
         <dependency>
             <groupId>io.github.dengmeiluan.infra</groupId>
             <artifactId>infrastructure-spring-boot-starter</artifactId>
-            <version>2.0.118.RELEASE</version>
+            <version>3.0.0.RELEASE</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -54,16 +56,19 @@
         <dependency>
             <groupId>org.mybatis.spring.boot</groupId>
             <artifactId>mybatis-spring-boot-starter</artifactId>
-            <version>2.3.2</version>
+            <version>3.0.5</version>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
-            <version>8.0.33</version>
         </dependency>
         <dependency>
             <groupId>org.apache.kafka</groupId>
@@ -73,12 +78,10 @@
         <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>
-            <version>2.0.2</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-core</artifactId>
-            <version>5.7.11</version>
         </dependency>
         <dependency>
             <groupId>org.apache.rocketmq</groupId>
@@ -88,7 +91,6 @@
         <dependency>
             <groupId>io.lettuce</groupId>
             <artifactId>lettuce-core</artifactId>
-            <version>6.1.10.RELEASE</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.data</groupId>
@@ -144,16 +146,19 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>junit</groupId>
-            <artifactId>junit</artifactId>
-            <version>4.13.2</version>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>21</release>
+                    <parameters>true</parameters>
+                    <encoding>UTF-8</encoding>
+                </configuration>
+            </plugin>
             <!-- ⚠ 本模块是**可运行 app**，必须显式声明 spring-boot-maven-plugin。
                  这与库 jar 的约定**正好相反**：
                    - 库 jar（infrastructure-spring-boot-starter）：<skip>true</skip>，

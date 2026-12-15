@@ -1,7 +1,7 @@
 # CI —— 全绿的四层：后端测试 / 前端契约测试 + 生产构建 / MCP 工具契约 parity / 产物卫生
 #
 # 2026-11-13 开源化之后，后端 mvn 构建**不再依赖任何私有仓库**（父 POM 是
-# spring-boot-starter-parent:2.7.18，来自 Maven Central），因此后端测试也可以在公共
+# spring-boot-starter-parent:3.4.13，来自 Maven Central），因此后端测试也可以在公共
 # runner 上跑。此前这一层只能在内部跑，CI 只覆盖前端 + MCP parity——那是开源化的直接代价。
 name: CI
 
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: '21'
           cache: maven
       # 本作业**只跑测试、不打包**，所以不为「console 产物必须存在」这条 pom 校验
       # 先跑一遍 npm ci + vite build（实测白花 35-40 秒）：
@@ -83,6 +83,10 @@ jobs:
         run: npm run lint:guard
       - name: Production build
         run: npm run build
+      - name: Vitest unit tests
+        run: npx vitest run
+      - name: Knip unused files and dependencies guard
+        run: npx knip
       # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，
       # 不再各自 npm ci + vite build（每个省 20-25s）。
       - name: Share console assets with downstream jobs
@@ -145,7 +149,7 @@ jobs:
         with:
           node-version: '22'
       - name: Tool contract parity (declared == dispatchable == documented)
-        run: node --test tests/toolContract.test.mjs
+        run: npm test
 
   # 可达性：三档 × 六页（含 MCP 五个工作台）× 五项，共 150 条断言。
   #
@@ -197,7 +201,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: '21'
           cache: maven
       - name: Console assets from the console job
         uses: actions/download-artifact@v4
@@ -221,7 +225,7 @@ jobs:
           JAR=target/infrastructure-spring-boot-starter-*.jar
           unzip -l $JAR > /tmp/jar.txt
           for entry in \
-            "META-INF/spring.factories" \
+            "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports" \
             "io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class" \
             "io/github/dengmeiluan/infra/mcp/McpProductionGuard.class" \
             "mapper/infrastructure/" \
@@ -238,6 +242,11 @@ jobs:
         run: |
           if git ls-files | grep -Ei '\.(png|jpe?g|gif|zip|7z|pem|p12|jks)$'; then
             echo "::error::检出禁止入库的二进制/凭据文件（见 .gitignore 与 .githooks）"
+            exit 1
+          fi
+          FORBIDDEN_IP="139.196.51.46"
+          if git grep -n -F "$FORBIDDEN_IP" -- .; then
+            echo "::error::跟踪文件包含内部生产 IP"
             exit 1
           fi
 
@@ -258,7 +267,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: '21'
           cache: maven
       - uses: actions/setup-node@v4
         with:

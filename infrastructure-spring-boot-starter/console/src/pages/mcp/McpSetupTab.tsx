@@ -67,6 +67,7 @@ export const McpSetupTab = React.memo(function McpSetupTab({
         <div className="mcp-card-head">
           <span className="mcp-card-title">鉴权请求头 &amp; 零 Clone 快速探活</span>
           <Segmented<McpAuthMode>
+            className="mcp-auth-segmented"
             size="small"
             aria-label="切换 MCP 鉴权请求头"
             value={authMode}
