@@ -1,0 +1,836 @@
+.infrastructure-drawer .ant-drawer-body {
+  padding: 16px 24px 10px;
+  scrollbar-gutter: stable;
+}
+
+/* 坐标台（2026-11-13）：抽屉头 = 身份块。标题在左（等宽连接名 + 徽标行），关闭钮在右——
+   antd 6 的 header-title 是 close+title 的 flex，反向后关闭钮自然落到行尾。 */
+.infrastructure-drawer .ant-drawer-header {
+  padding: 16px 24px 12px;
+  border-bottom: 1px solid var(--qh-border);
+}
+.infrastructure-drawer .ant-drawer-header-title {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 12px;
+}
+.infrastructure-drawer .ant-drawer-close {
+  margin: 0;
+  color: var(--qh-text-tertiary);
+}
+
+.infrastructure-drawer .ant-drawer-content {
+  background: var(--infra-panel-bg);
+  border-left: 1px solid var(--infra-border);
+}
+
+.infrastructure-drawer .ant-drawer-header,
+.infrastructure-drawer .ant-drawer-body {
+  border-color: var(--qh-border);
+}
+
+.connection-drawer-title {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 连接名是抽屉的身份：13.5→15px 等宽，主行唯一的重元素；徽标行退为次级 */
+.connection-drawer-title > .ant-typography {
+  overflow: hidden;
+  color: var(--qh-text);
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-detail-alert {
+  border-color: var(--qh-border);
+}
+
+/* 抽屉内提示条：一条注记而不是一块横幅——左侧 2px 语义色 + 透明底，
+   三条并列时也不形成「横幅墙」。正文限宽 78ch：1080px 抽屉里整行文字会拉起长视线。 */
+.infrastructure-drawer .ant-alert {
+  padding: 6px 0 6px 12px;
+  border: 0;
+  border-left: 2px solid var(--qh-border-secondary);
+  border-radius: 0;
+  background: transparent;
+}
+.infrastructure-drawer .ant-alert-warning { border-left-color: var(--qh-warning); }
+.infrastructure-drawer .ant-alert-info { border-left-color: var(--qh-primary); }
+.infrastructure-drawer .ant-alert-error { border-left-color: var(--qh-error); }
+.infrastructure-drawer .ant-alert .ant-alert-title { font-size: var(--infra-font-size-group); }
+.infrastructure-drawer .ant-alert .ant-alert-description {
+  max-width: 78ch;
+  font-size: var(--infra-font-size-group);
+  line-height: 1.7;
+  color: var(--qh-text-secondary);
+}
+.infrastructure-drawer .ant-alert .ant-alert-icon { color: var(--qh-text-tertiary); }
+
+.infrastructure-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 抽屉顶部验证状态行：合并原 client/diagnostics 两处重复状态 alert。
+   坐标台：无框无底，只留一行文字与右侧动作。
+   扁平语言 v2（2026-11-17）：行下缘那条发丝归零——它紧贴抽屉头自己的
+   border-bottom 下方约 18px，两条平行线正是「分割线多」的典型形态；语义边界
+   只保留抽屉头/脚各一条，状态行的分组改由 0 0 12px 的留白承担（审计维度 4
+   分组 C 曾把它列为「抽屉状态行」保留项，本轮按「最多一条」判据收口）。 */
+.infra-connection-drawer-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--infra-font-size-group);
+}
+
+.infra-connection-drawer-status > .ant-typography {
+  min-width: 0;
+}
+
+/* 抽屉内的步骤条：20px 圆点 + 11px 序号（默认 24/14 在 1080px 抽屉里过于抢眼）；
+   宽度收到 560px——三步的进度不该横贯整个抽屉。 */
+.infrastructure-drawer .ant-steps {
+  max-width: 560px;
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-icon {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  line-height: 20px;
+  font-size: var(--infra-font-size-tag);
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-title {
+  font-size: var(--infra-font-size-group);
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-tail {
+  top: 10px;
+  padding: 0 6px;
+}
+
+/* 抽屉底部动作区：一条发丝与内容分开，动作右对齐（DrawerFooter 已右对齐） */
+.infrastructure-drawer .ant-drawer-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--qh-border);
+}
+
+/* 抽屉底部固定动作区（Drawer footer）：验证/查看资源/导出下一步。 */
+.infra-connection-drawer-nextstep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.infrastructure-detail-section {
+  min-width: 0;
+}
+
+/* 扁平语言 v2（2026-11-17）：小节之间的分割线归零（审计维度 4 分组 B 点名的
+   detail-drawer.css:140）——小节分组由 16px 上内边距 + 标题 10px 下边距承担，
+   线圈起来的「卡中卡」正是抽屉读成表单的主因。 */
+.infrastructure-detail-section + .infrastructure-detail-section {
+  padding-top: 16px;
+  border-top: 0;
+}
+
+.infrastructure-detail-section h5.ant-typography {
+  margin: 0 0 10px;
+  color: var(--qh-text);
+}
+
+/* 2026-12-08：连接抽屉/探活抽屉详情已全面收编为 KeyValueList 横向列头表格（列头在上、数值在下，
+   零左侧 K-V 窄列），旧 `.infrastructure-detail-grid/.infrastructure-detail-list` 的 88px/160px 左栏覆写已彻底退役。 */
+.infrastructure-detail-grid code,
+.infrastructure-detail-list code {
+  font-family: var(--qh-mono);
+}
+
+/* 2026-11-22 波14 W-A5 detail 数字档：纯数字形态的值（端口/超时毫秒/TTL 秒这类量值，
+   renderSafeDetailValue 出口 Number.isFinite(Number(v)) 判定后挂本类）染数值分类色
+   ——与 .infra-type-tag[data-tone='number']（polish.css）同一 token，量值在 kv 里
+   有了第三档（键灰 / 值亮 / 数值青）。克制边界：坐标类已走 code 等宽档不重复挂色，
+   "true"/"false"/"-"等非数字串不染（判定在页面出口，宁可少标不可错标）。 */
+.infra-kv-value .connection-detail-number {
+  color: var(--infra-type-number);
+}
+
+.infrastructure-drawer-content > .ant-tabs {
+  min-width: 0;
+}
+
+.infrastructure-drawer-content .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+
+.infrastructure-tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 扁平语言 v2（2026-11-17）：抽屉内的行/小块一律「柔底无描边」——下面四处
+   （空态块、验证历史加载块、历史条目、凭据行）本来就带 muted-bg，再各描一圈
+   1px 是把同一层分组画了两遍（审计 R1/R15：嵌套层只用底色差）。 */
+.connection-detail-empty {
+  padding: 12px;
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history {
+  display: grid;
+  gap: 10px;
+}
+
+.connection-verification-history-heading,
+.connection-verification-history-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connection-verification-history-heading > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-verification-history-heading h5.ant-typography {
+  margin-bottom: 0;
+}
+
+.connection-verification-history-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 12px;
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history-list {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 2026-11-22 波14 W-A5：280px 写死的展开出口（页面「显示全部/展开」钮切换 is-expanded，
+   偏好键 infra.conn.verificationHistoryExpanded.v1 跨会话记忆）——展开后不限高、
+   内滚交给抽屉 body，长历史整段可扫读。 */
+.connection-verification-history-list.is-expanded {
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
+}
+
+.connection-verification-history-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history-item dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(80px, 0.6fr) minmax(100px, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+
+.connection-verification-history-item dl > div {
+  min-width: 0;
+}
+
+/* 键灰值亮（2026-11-20，对齐同文件 detail-list 2026-11-19 判例）：dt 降次色只作定位，dd 主色+500 让值先跳出来。 */
+.connection-verification-history-item dt {
+  margin-bottom: 2px;
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-group);
+}
+
+.connection-verification-history-item dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--qh-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.infrastructure-secret-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.infrastructure-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+}
+
+.infrastructure-secret-row > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* reveal 失败原位持久显示（用户实测「点击显示也看不到」）：toast 转瞬即逝，
+   失败原因留在字段槽位内（红色 12px，跟随 grid 流） */
+.infrastructure-secret-failure {
+  font-size: var(--infra-font-size-group);
+  overflow-wrap: anywhere;
+}
+
+.infrastructure-secret-row .ant-typography code {
+  overflow-wrap: anywhere;
+}
+/* 2026-11-21 波9 W-F3 凭据双档（platform-links.css 同款，一次收口成全站两档）：
+   明文=警示档 warning 对（明文不是错误不用 error，与「允许显示的凭据字段」
+   SemanticTag tone="warning" 同族语义；此前明文与掩码同一裸 code，reveal 后的
+   TTL 敏感窗无识别档）；掩码=降权档 opacity .55（.cc-val.is-masked 判例）。 */
+.infrastructure-secret-row .ant-typography.infrastructure-secret-plain code{color:var(--qh-warning);background:var(--qh-warning-bg)}
+.infrastructure-secret-row .ant-typography.infrastructure-secret-masked{opacity:.55}
+
+@media (max-width: 1440px) {
+  /* 审计#7 原使命（1366 保单行）由二百九十六批承接：控件组并入查询行后，
+     收缩口径=搜索 basis 240（polish 权威规则同值，!important 防 antd
+     min-width:0 在合并序后位静默回涨——1920/1366/1280 三档实测），
+     Select 下限 120→104 对齐 296 收缩分配 */
+  .infra-connection-filter-row .infra-search-box {
+    flex-basis: 240px !important;
+  }
+
+  .infra-connection-filter-row .ant-select {
+    min-width: 104px !important;
+  }
+
+  .connection-batch-bar {
+    padding: 5px 10px;
+  }
+
+  .connection-batch-summary {
+    gap: 8px;
+  }
+
+  .connection-local-debug-heading > div:first-child {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .connection-local-debug-heading > div:first-child > .ant-typography:first-child {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .connection-local-debug-heading > div:first-child > .ant-typography:last-child {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .connection-local-debug-heading > .ant-space {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .connection-local-debug-step {
+    gap: 5px;
+    padding: 6px 8px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .connection-batch-bar {
+    flex-direction: column;
+  }
+
+  .connection-local-debug-actions {
+    flex: 1 1 auto;
+  }
+
+  .connection-local-debug-actions .ant-space-item,
+  .connection-local-debug-actions .ant-btn {
+    width: auto;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-local-debug-step:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 900px) {
+  .infrastructure-summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .connection-batch-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connection-local-debug-step:last-child {
+    grid-column: auto;
+  }
+
+  .connection-preflight-counts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .connection-preflight-dedup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts > div:nth-child(4n) {
+    border-right: 0;
+  }
+
+  .connection-preflight-counts > div:nth-child(-n + 4) {
+    /* 扁平语言 v2（2026-11-17）：换行后的行线归零（审计维度 4 分组 B 点名的
+       detail-drawer.css:450）——两行之间由单元格 8px 内边距 + 列分隔线分组，
+       不再叠一条横线（它与 :490 的窄档规则曾叠成双线风险）。 */
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .connection-job-outcome {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .connection-job-outcome > .ant-btn {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .connection-job-progress-heading,
+  .connection-job-progress-heading > div,
+  .connection-preflight-template,
+  .connection-local-debug-heading,
+  .connection-provider-breakdown,
+  .connection-preflight-items .infra-detail-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .connection-job-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts > div:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .connection-preflight-counts > div:nth-child(-n + 6) {
+    /* 扁平语言 v2（2026-11-17）：同上，窄档也不画换行线（审计维度 4 分组 B）。 */
+    border-bottom: 0;
+  }
+
+  .connection-preflight-reason {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .connection-preflight-reason > .ant-tag {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .connection-list-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-batch-bar > .ant-space {
+    width: 100%;
+  }
+
+  .connection-provider-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connection-batch-bar > .ant-space .ant-space-item,
+  .connection-batch-bar > .ant-space .ant-btn {
+    flex: 1 1 0;
+  }
+
+  .infrastructure-drawer {
+    max-width: 100vw;
+  }
+
+  .infrastructure-secret-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-field-copy-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 2.0.53 折叠头摘要：折叠区全收起时头部即带该区关键值（坐标/最近验证/资源数），
+   用户不必逐个展开扫值。hint 弱化、随头文字基线对齐。 */
+.connection-drawer-fold-head {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.connection-drawer-fold-hint {
+  overflow: hidden;
+  max-width: 380px;
+  color: var(--qh-text-tertiary);
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  /* 计数徽标等宽数字（对标 ES CollapsePanel #11）：「关联资源 1,234 项」/「最近验证
+     2026-11-19 10:00:00」四区一致，逐位对齐才能横向扫描比大小（比例字体 1 比 4 窄） */
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2026-11-19 弱化档（对标 ES SettingsGrid .sg-def #7）：值为空/未设置时渲染分支
+   落到兜底「-」且不挂复制钮（copyable=false）——以「无复制钮」为判据降权，
+   纯 CSS 不动渲染分支（ConnectionsPage 非本批所有权）；脱敏圆点同样无钮、同档弱化。 */
+.infrastructure-drawer-content .connection-detail-copy:not(:has(.ant-btn)) {
+  opacity: .55;
+}
+
+/* 2.0.53：抽屉 footer 共享规格（flex 右对齐 + 8 间距）——五抽屉一个动作区语言，
+   替代各处裸 div + marginLeft 内联。 */
+.infra-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 2026-09-04 元信息面板（ResourceDetailPanels 渲染器）：三型 section 紧凑规格 */
+.infra-panel-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.infra-panel-toolbar-meta, .infra-panel-toolbar-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+/* 折叠头布局在 FoldSection（.infra-fold-summary）；这里只留分节身份装饰，
+   右端 note 由内层 .infra-panel-section-head-inner 两端分布（caret 是 summary::before，
+   不能再让 summary 自身 space-between，否则标题会被挤到中间）。 */
+.infra-panel-section-head {
+  padding-left: 8px;
+  border-left: 2px solid var(--qh-primary);
+}
+.infra-panel-section-head-inner {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.infra-panel-note { font-size: var(--infra-font-size-group); }
+/* 抽屉键值区：坐标台（2026-11-13）——不再是一块灰底圆角卡（抽屉里每段都是卡，
+   整页读成表单）。改为「定义列表」：透明底、行间一道发丝、标签是 10.5px 标签板。
+   扁平语言 v2（2026-11-17）：那道行间发丝也归零（审计维度 4 分组 A 点名的
+   detail-drawer.css:614）——descriptions 是两列排布，斑马会把两列数据切成色带，
+   所以这里不接斑马，逐行分隔改由 .ant-descriptions-item 的 8px 纵向内边距承担。 */
+.infra-detail-kv {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.infra-panel-hint-icon { margin-left: 4px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
+.infra-panel-cell { font-variant-numeric: tabular-nums; }
+/* 第二十六轮：面板值/单元格点击复制（八面通用，onCopy 页面注入） */
+.infra-panel-copyable { cursor: copy; }
+.infra-panel-copyable:hover { text-decoration: underline dotted; }
+/* 第二十七轮：面板子表资源名点击跳转（联动性——面板内一键查该资源） */
+.infra-panel-navigable { cursor: pointer; color: var(--qh-primary); }
+.infra-panel-navigable:hover { text-decoration: underline; }
+/* 元信息指标三档层次（2026-11-19，对标 参考控制台 MetaStrip 范式）：值=15px/600
+   （JSX strong）+正文色+等宽数字（数字要竖读对比，一屏指标先扫值）；单位=三级灰
+   小字（是值的一部分但不抢值）；标签=三级灰（最暗，只作定位）。此前值/单位/标签
+   全按默认灰平铺，用户实报「扁平化不代表没有区分」——三档都在字号/字重/灰阶里
+   做，不加边框不加底色块（扁平 v2 纪律）。 */
+.infra-panel-metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 4px 0; }
+.infra-panel-metric-value { font-size: var(--infra-font-size-strong); line-height: 22px; font-variant-numeric: tabular-nums; }
+.infra-panel-metric-unit { margin-left: 2px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
+.infra-panel-metric-label { font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
+
+/* 第三十九轮（2026-09-06）：窄视口溢出防护——storage 记忆宽可能大于当前视口
+   （旋转屏/小窗），CSS 兜底钳到视口内（hook 侧读取时同样钳制回默认） */
+.infrastructure-drawer .ant-drawer-content-wrapper,
+.infrastructure-resource-locator .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+/* 第四十一轮（2026-09-07 可视化轴第一批）：面板堆积列内联条形——相对量级编码
+   （条宽=列内最大值归一化），品牌色低透明度层不压文字；hover 行内条加深。 */
+.infra-panel-bar-cell {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 4px 1px 2px;
+}
+.infra-panel-bar {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  bottom: 1px;
+  background: var(--qh-primary);
+  opacity: 0.14;
+  /* 扁平语言 v2（2026-11-17）：比例条是胶囊几何，走 pill（原 sm=2px 是越档，
+     2px 只留给「2px 宽的竖条」这类真几何件）。 */
+  border-radius: var(--infra-radius-pill);
+  pointer-events: none;
+}
+.infra-panel-bar-value {
+  position: relative;
+}
+.infra-panel-cell:hover .infra-panel-bar {
+  opacity: 0.3;
+}
+
+/* 第四十二轮（2026-09-07 可视化轴第二批）：堆积趋势 sparkline——KV 概览堆积条目
+   值旁内联 SVG 折线（TTL/手动刷新采样最近 N 次），品牌色与 41 轮同源；面积低透明
+   底+末端点标当前值，hover 面积微加深。纯展示层，复制/跳转语义不动。 */
+.infra-panel-kv-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.infra-panel-sparkline {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  line-height: 0;
+}
+
+/* 第四十四轮（2026-09-07 可视化轴第三批）：存储分布占比条——数据/索引双色
+   堆叠（数据=品牌青、索引=琥珀可关注语义），底槽用斑马色收容量；图例色点
+   与段同色，值用服务端格式化原文。 */
+.infra-storage-split {
+  margin-top: 6px;
+}
+.infra-storage-split-bar {
+  display: flex;
+  height: 8px;
+  /* 扁平语言 v2（2026-11-17）：堆叠条是胶囊轨道，走 pill（原 md=4px 是越档）。 */
+  border-radius: var(--infra-radius-pill);
+  overflow: hidden;
+  background: var(--qh-fill-quaternary);
+}
+.infra-storage-split-data {
+  background: var(--qh-primary);
+  opacity: 0.8;
+}
+.infra-storage-split-index {
+  background: var(--qh-warning);
+  opacity: 0.8;
+}
+/* 第四十七轮：面板子表列宽拖拽手柄——th 右缘 8px 热区（sticky 表头兼容，
+   伪元素随 th 定位），hover 显品牌色竖线。 */
+th[data-panel-resizable]::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  border-right: 2px solid transparent;
+}
+th[data-panel-resizable]:hover::after {
+  border-right-color: var(--qh-primary);
+}
+.infra-storage-split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 4px;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+}
+.infra-storage-split-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  /* 扁平语言 v2（2026-11-17）：圆点走 circle（原 sm 在 8px 方点上仍是方角）。 */
+  border-radius: var(--infra-radius-circle);
+  margin-right: 4px;
+}
+.infra-storage-split-dot-data {
+  background: var(--qh-primary);
+}
+.infra-storage-split-dot-index {
+  background: var(--qh-warning);
+}
+
+/* 2026-12-07：移除可视化元素 opacity:0→1 淡入闪屏（轮询/切换时频繁闪烁）；保留 reduced-motion 兜底。 */
+@media (prefers-reduced-motion: reduce) {
+  .infra-panel-bar,
+  .infra-storage-split-data,
+  .infra-storage-split-index {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* 2026-11-24（用户生产截图）：宿主全局 `code` 样式（白底 + 黑色 dashed 边框）穿透进
+   抽屉，把坐标等宽值画成一块块白砖。本仓 code 的语义只有「等宽标识」，在抽屉/面板
+   作用域内强制裸字，不与宿主的代码高亮装饰共用；!important 是对宿主未知全局规则的
+   防御（宿主规则若带 !important 也只能用同等力度压回）。 */
+.infrastructure-detail-list code,
+.infrastructure-detail-grid code,
+.infra-detail-kv code,
+.infra-panel-kv code,
+.infra-panel-section code,
+.infra-hosting-card code {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  color: inherit;
+  font-family: var(--qh-mono);
+}
+
+/* ── 2026-12-08 抽屉粘顶多环境上下文带 + 抽屉内钻取面包屑 + 承载连接速览 + KPI 指标带 + 云实时联动工作台 ── */
+.infra-drawer-sticky-ctx { position: sticky; top: -16px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; margin: -16px -16px 12px; background: var(--infra-panel-bg); border: 0; border-bottom: 1px solid var(--infra-border); border-left: 3px solid transparent; border-radius: 0; }
+.infra-drawer-sticky-ctx.is-env-prod { border-left-color: var(--infra-error); background: color-mix(in srgb, var(--infra-error-bg) 55%, var(--infra-panel-bg)); }
+.infra-drawer-sticky-ctx.is-env-uat { border-left-color: var(--infra-warning); }
+.infra-drawer-sticky-ctx.is-env-qa { border-left-color: var(--infra-primary); }
+.infra-drawer-breadcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--infra-border); }
+.infra-drawer-crumb-list { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; font-size: var(--infra-font-size-group); }
+.infra-drawer-crumb-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 240px; }
+.infra-drawer-crumb-item.is-current { font-weight: 600; color: var(--infra-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-drawer-crumb-btn { border: 0; background: transparent; padding: 2px 4px; border-radius: var(--infra-radius-sm); color: var(--infra-primary); font-size: var(--infra-font-size-group); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-drawer-crumb-btn:hover { background: var(--infra-primary-bg); }
+.infra-drawer-crumb-sep { color: var(--infra-text-tertiary); }
+.infra-drawer-env-ribbon { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.infra-drawer-env-controls, .infra-drawer-instance-ribbon { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.infra-drawer-env-caption { font-size: var(--infra-font-size-tag); font-weight: 500; color: var(--infra-text-tertiary); white-space: nowrap; }
+.infra-drawer-env-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-pill); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-group); font-weight: 500; cursor: pointer; transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback), background var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-drawer-env-pill.is-static { cursor: default; }
+.infra-drawer-env-pill:not(.is-static):hover { border-color: var(--infra-border-secondary); color: var(--infra-text); }
+.infra-drawer-env-pill.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); font-weight: 600; }
+.infra-drawer-env-pill.is-prod.is-active, .infra-drawer-env-pill.is-env-prod.is-active { border-color: var(--infra-error); background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-drawer-env-pill.is-env-uat.is-active { border-color: var(--infra-warning); background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-drawer-env-pill.is-env-qa.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-drawer-env-pill.is-env-dev.is-active { border-color: var(--infra-border-secondary); background: var(--infra-muted-bg); color: var(--infra-text); }
+.infra-drawer-env-count { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-tag); font-variant-numeric: tabular-nums; color: var(--infra-text-tertiary); }
+.infra-drawer-env-pill.is-active .infra-drawer-env-count { color: inherit; }
+.infra-drawer-env-shield { padding: 0 4px; border-radius: var(--infra-radius-sm); background: var(--infra-error-bg); color: var(--infra-error); font-size: var(--infra-font-size-tag); font-weight: 600; }
+.infra-drawer-active-scope { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; font-size: var(--infra-font-size-group); }
+.infra-drawer-scope-caption { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); white-space: nowrap; }
+.infra-drawer-scope-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: var(--infra-radius-md); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-tag); font-weight: 600; white-space: nowrap; }
+.infra-drawer-scope-badge.is-env-prod { background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-drawer-scope-badge.is-env-uat { background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-drawer-scope-badge.is-env-qa { background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-drawer-scope-instance { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); color: var(--infra-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+.infra-resource-env-tag--clickable { cursor: pointer; }
+.infra-resource-env-tag--clickable.is-active { outline: 2px solid var(--infra-primary); outline-offset: 1px; }
+.infra-hosting-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); background: var(--infra-muted-bg); }
+.infra-hosting-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.infra-hosting-card-title { font-size: var(--infra-font-size-muted); font-weight: 600; color: var(--infra-text); }
+.infra-panel-kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 0; margin-bottom: 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); overflow: hidden; background: var(--infra-muted-bg); }
+.infra-panel-kpi-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; border-right: 1px solid var(--infra-border); }
+.infra-panel-kpi-item:last-child { border-right: 0; }
+.infra-panel-kpi-label { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.infra-panel-kpi-value { font-size: var(--infra-font-size-strong); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--infra-text); line-height: 1.35; }
+.infra-panel-kpi-item.is-ok .infra-panel-kpi-value { color: var(--infra-success); }
+.infra-panel-kpi-item.is-warn .infra-panel-kpi-value { color: var(--infra-warning); }
+.infra-panel-kpi-item.is-err .infra-panel-kpi-value { color: var(--infra-error); }
+.infra-panel-kv-attr-label { color: var(--infra-text-secondary); font-weight: 500; }
+.infra-hkv-bands { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.infra-panel-kv-copy { flex: 0 0 auto; }
+@media (hover: hover) and (pointer: fine) {
+  .infra-panel-kv-copy { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
+  .console-table-row:hover .infra-panel-kv-copy, .console-table-row:focus-within .infra-panel-kv-copy { opacity: 1; }
+}
+.infra-cloud-head-count { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--infra-radius-pill); background: var(--infra-primary-bg); color: var(--infra-primary); font-size: var(--infra-font-size-tag); font-variant-numeric: tabular-nums; }
+.infra-cloud-head-count strong { font-weight: 600; }
+.infra-cloud-instance-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.infra-cloud-instance-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.infra-cloud-instance-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-lg); background: var(--infra-panel-bg); color: var(--infra-text-secondary); font-size: var(--infra-font-size-group); cursor: pointer; transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback), background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.infra-cloud-instance-pill:hover { border-color: var(--infra-border-secondary); color: var(--infra-text); }
+.infra-cloud-instance-pill.is-active { border-color: var(--infra-primary); background: var(--infra-primary-bg); color: var(--infra-primary); font-weight: 600; }
+.infra-env-mini { padding: 0 4px; border-radius: var(--infra-radius-sm); background: var(--infra-muted-bg); color: var(--infra-text-secondary); font-family: var(--infra-font-mono); font-size: var(--infra-font-size-tag); font-weight: 600; }
+.infra-env-mini.is-prod { background: var(--infra-error-bg); color: var(--infra-error); }
+.infra-env-mini.is-uat { background: var(--infra-warning-bg); color: var(--infra-warning); }
+.infra-env-mini.is-qa { background: var(--infra-primary-bg); color: var(--infra-primary); }
+.infra-cloud-instance-name { font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); }
+.infra-cloud-instance-provider { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); }
+.infra-cloud-kpi-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.infra-cloud-kpi-item { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 6px 10px; border: 1px solid var(--infra-border); border-radius: var(--infra-radius-md); background: var(--infra-muted-bg); }
+.infra-cloud-kpi-label { font-size: var(--infra-font-size-tag); color: var(--infra-text-tertiary); }
+.infra-cloud-kpi-value { display: inline-flex; align-items: center; gap: 4px; font-size: var(--infra-font-size-strong); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--infra-text); }
+.infra-cloud-kpi-item.is-ok .infra-cloud-kpi-value { color: var(--infra-success); }
+.infra-cloud-kpi-item.is-warn .infra-cloud-kpi-value { color: var(--infra-warning); }
+.infra-cloud-kpi-item.is-err .infra-cloud-kpi-value { color: var(--infra-error); }
+.infra-cloud-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.infra-lag-zero { display: inline-flex; align-items: center; gap: 4px; color: var(--infra-success); font-size: var(--infra-font-size-group); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.infra-lag-meter { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 68px; font-variant-numeric: tabular-nums; }
+.infra-lag-num { font-weight: 600; font-size: var(--infra-font-size-group); line-height: 1.2; }
+.infra-lag-meter.is-warn .infra-lag-num { color: var(--infra-warning); }
+.infra-lag-meter.is-err .infra-lag-num { color: var(--infra-error); }
+.infra-lag-bar { display: block; width: 64px; height: 4px; border-radius: var(--infra-radius-pill); background: var(--infra-fill); overflow: hidden; }
+.infra-lag-fill { display: block; height: 100%; border-radius: var(--infra-radius-pill); background: var(--infra-warning); }
+.infra-lag-meter.is-err .infra-lag-fill { background: var(--infra-error); }
+.infra-live-link-btn { border: 0; background: transparent; padding: 0; color: var(--infra-primary); font-family: var(--infra-font-mono); font-size: var(--infra-font-size-group); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.infra-live-filter-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 6px 10px; border: 1px solid var(--infra-primary); border-radius: var(--infra-radius-md); background: var(--infra-primary-bg); color: var(--infra-primary); font-size: var(--infra-font-size-group); }

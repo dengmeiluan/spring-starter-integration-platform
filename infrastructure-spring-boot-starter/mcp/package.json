@@ -1,0 +1,51 @@
+{
+  "name": "infrastructure-console-mcp",
+  "version": "3.0.0",
+  "type": "module",
+  "description": "Zero-dependency MCP stdio bridge + installer/probe CLI for the infrastructure console (连接中心/资源中心/平台链接).",
+  "license": "Apache-2.0",
+  "bin": {
+    "infra-mcp-stdio": "infra-mcp-stdio.mjs",
+    "infra-mcp": "infra-mcp-cli.mjs"
+  },
+  "files": [
+    "infra-mcp-stdio.mjs",
+    "infra-mcp-cli.mjs",
+    "callArgs.mjs",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "stdio-bridge",
+    "infrastructure",
+    "nacos",
+    "elasticsearch",
+    "kafka",
+    "config-center",
+    "spring-boot"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dengmeiluan/spring-starter-integration-platform.git",
+    "directory": "infrastructure-spring-boot-starter/mcp"
+  },
+  "homepage": "https://github.com/dengmeiluan/spring-starter-integration-platform/tree/master/infrastructure-spring-boot-starter/mcp",
+  "bugs": {
+    "url": "https://github.com/dengmeiluan/spring-starter-integration-platform/issues"
+  },
+  "scripts": {
+    "list": "node infra-mcp-cli.mjs list",
+    "detect": "node infra-mcp-cli.mjs detect --json",
+    "probe": "node infra-mcp-cli.mjs probe",
+    "install-config": "node infra-mcp-cli.mjs install",
+    "config": "node infra-mcp-cli.mjs config",
+    "test": "node --test",
+    "build:exe": "node build-exe.mjs",
+    "verify:exe": "node build-exe.mjs --verify"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

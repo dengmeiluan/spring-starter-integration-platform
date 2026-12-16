@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" aria-labelledby="title desc">
+  <title id="title">spring-starter-integration-platform 运行时架构</title>
+  <desc id="desc">宿主应用、本地 Demo Host 与 33+ AI Agent 通过声明式 SPI 与原生 MCP Streamable HTTP 进入瘦库控制面（BOOT-INF=0），底层由原生 PostgreSQL 16 V35 驱动多云八类基础设施只读观测与一跳排障。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090d12"/>
+      <stop offset="1" stop-color="#0f1720"/>
+    </linearGradient>
+    <linearGradient id="entryFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#142336" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#0b1118"/>
+    </linearGradient>
+    <linearGradient id="plateFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#113834" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#0b1218"/>
+    </linearGradient>
+    <linearGradient id="pgFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16293d" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#0b1118"/>
+    </linearGradient>
+    <linearGradient id="targetFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2a14" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#0b1118"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#eceae2" stroke-opacity=".04" stroke-width="1"/>
+    </pattern>
+    <marker id="arrowSlate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#7c8b99"/>
+    </marker>
+    <marker id="arrowTeal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#14c8b0"/>
+    </marker>
+    <marker id="arrowAmber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#f0a738"/>
+    </marker>
+    <style>
+      .display { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
+      .body { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="700" fill="url(#bg)"/>
+  <rect width="1200" height="700" fill="url(#grid)"/>
+  <circle cx="980" cy="90" r="220" fill="#14c8b0" opacity=".045"/>
+  <circle cx="190" cy="610" r="210" fill="#38bdf8" opacity=".035"/>
+
+  <text x="48" y="50" class="mono" fill="#14c8b0" font-size="11.5" letter-spacing="2.2">SPRING-STARTER-INTEGRATION-PLATFORM / RUNTIME ARCHITECTURE</text>
+  <text x="48" y="84" class="display" fill="#eceae2" font-size="27" letter-spacing="-0.4">一个嵌入式控制面 · 宿主掌控身份 · PG 16 驱动检索 · AI 原生 MCP 网关</text>
+  <text x="48" y="110" class="body" fill="#8d979f" font-size="13.5">Slim Spring Boot 3.4 Starter (BOOT-INF=0) · Java 21 Virtual Threads · PolarDB PG 16 V35 · AI-Native MCP Gateway (3.0.0.RELEASE)</text>
+
+  <!-- Left Entry Column -->
+  <g>
+    <rect x="48" y="148" width="236" height="142" rx="12" fill="url(#entryFill)" stroke="#2b4566"/>
+    <text x="68" y="176" class="mono" fill="#38bdf8" font-size="10.5" letter-spacing="1.4">01 · HOST APPLICATION</text>
+    <text x="68" y="202" class="display" fill="#eceae2" font-size="17">宿主 Spring Boot 3.4</text>
+    <text x="68" y="226" class="body" fill="#b2babf" font-size="12">共享登录态 · 路由 · 角色 · 审计</text>
+    <text x="68" y="248" class="mono" fill="#8d979f" font-size="10.5">InfrastructureSecurityContext</text>
+    <text x="68" y="268" class="mono" fill="#14c8b0" font-size="10.5">@ConditionalOnMissingBean</text>
+
+    <rect x="48" y="310" width="236" height="122" rx="12" fill="url(#entryFill)" stroke="#2b4566"/>
+    <text x="68" y="338" class="mono" fill="#38bdf8" font-size="10.5" letter-spacing="1.4">02 · LOCAL DEMO HOST</text>
+    <text x="68" y="364" class="display" fill="#eceae2" font-size="17">零外部依赖 Demo Host</text>
+    <text x="68" y="388" class="body" fill="#b2babf" font-size="12">内嵌 H2 · 60 秒本地启动</text>
+    <text x="68" y="410" class="mono" fill="#8d979f" font-size="10.5">:18080 · 7 页控制台 + /mcp</text>
+
+    <rect x="48" y="452" width="236" height="176" rx="12" fill="url(#entryFill)" stroke="#14c8b0" stroke-opacity=".48"/>
+    <text x="68" y="480" class="mono" fill="#14c8b0" font-size="10.5" letter-spacing="1.4">03 · AI AGENTS / MCP</text>
+    <text x="68" y="506" class="display" fill="#eceae2" font-size="17">33+ AI 客户端与 Agent</text>
+    <text x="68" y="530" class="body" fill="#b2babf" font-size="12">Claude Code · Cursor · Codex</text>
+    <text x="68" y="554" class="mono" fill="#eceae2" font-size="10.5">POST /mcp (Streamable HTTP)</text>
+    <text x="68" y="574" class="mono" fill="#eceae2" font-size="10.5">infra-mcp-{win,linux,darwin}</text>
+    <text x="68" y="598" class="mono" fill="#f0a738" font-size="10.5">X-MCP-Compact-Text (-51.9%)</text>
+  </g>
+
+  <!-- Left Arrows -->
+  <path d="M284 219H340" stroke="#7c8b99" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+  <text x="292" y="210" class="mono" fill="#8d979f" font-size="9.5">SPI</text>
+  <path d="M284 371H340" stroke="#7c8b99" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+  <text x="290" y="362" class="mono" fill="#8d979f" font-size="9.5">embed</text>
+  <path d="M284 540H340" stroke="#14c8b0" stroke-width="1.6" marker-end="url(#arrowTeal)"/>
+  <text x="288" y="531" class="mono" fill="#14c8b0" font-size="9.5">JSON-RPC</text>
+
+  <!-- Center Control Plane Container -->
+  <rect x="350" y="140" width="446" height="496" rx="16" fill="url(#plateFill)" stroke="#14c8b0" stroke-opacity=".5"/>
+  <text x="374" y="172" class="mono" fill="#14c8b0" font-size="11" letter-spacing="1.6">CONTROL PLANE · BOOT-INF=0 · 3.0.0.RELEASE</text>
+  <text x="374" y="200" class="display" fill="#eceae2" font-size="21">infrastructure-spring-boot-starter</text>
+  <text x="374" y="222" class="body" fill="#b2babf" font-size="12">AutoConfiguration.imports · Java 21 虚拟线程 · Caffeine 3 SWR</text>
+
+  <!-- Center Module Cards -->
+  <g>
+    <rect x="374" y="242" width="398" height="82" rx="10" fill="#0b131a" stroke="#f0a738" stroke-opacity=".48"/>
+    <text x="392" y="267" class="display" fill="#eceae2" font-size="14.5">权限门禁与生产写硬禁（Fail-Closed）</text>
+    <text x="392" y="289" class="body" fill="#b2babf" font-size="12">13 枚 infra:* 权限校验 · 全链路零明文凭据保护</text>
+    <text x="392" y="310" class="mono" fill="#f0a738" font-size="10.5">McpProductionGuard: 仅 dev/qa/uat/test/testing/sit 允许非生产写</text>
+
+    <rect x="374" y="338" width="398" height="86" rx="10" fill="#0b131a" stroke="#1f3b40"/>
+    <text x="392" y="363" class="display" fill="#eceae2" font-size="14.5">精密控制面 v4 · 内嵌七页控制台</text>
+    <text x="392" y="385" class="body" fill="#b2babf" font-size="12">React 19 + AntD 6 + Tailwind v4 + CodeMirror 6 + ECharts 6</text>
+    <text x="392" y="407" class="mono" fill="#14c8b0" font-size="9.5">连接 · 资源 · 配置 Diff · 规则 · 链路 · 平台链接 · MCP · Ctrl K</text>
+
+    <rect x="374" y="438" width="398" height="88" rx="10" fill="#0b131a" stroke="#14c8b0" stroke-opacity=".42"/>
+    <text x="392" y="463" class="display" fill="#eceae2" font-size="14.5">AI 原生 MCP 网关（Streamable HTTP · stdio）</text>
+    <text x="392" y="485" class="body" fill="#b2babf" font-size="12">13 读写分离工具 / 76 动作 · 14 套 SRE 提示词 · 6 资源/模板</text>
+    <text x="392" y="507" class="mono" fill="#14c8b0" font-size="9.5">Draft 2020-12 零 oneOf/null · nextCall 自愈 · Bucket4j 限流</text>
+
+    <rect x="374" y="540" width="398" height="76" rx="10" fill="#0b131a" stroke="#1f3b40"/>
+    <text x="392" y="565" class="display" fill="#eceae2" font-size="14.5">声明式 SPI · 匹配规则与多源发现引擎</text>
+    <text x="392" y="587" class="body" fill="#b2babf" font-size="12">Provider / Scanner 解耦扩展 · 规则写错启动期 fail-fast</text>
+    <text x="392" y="605" class="mono" fill="#8d979f" font-size="9.5">Resilience4j 2 · ShedLock 6 · java-diff-utils · RE2J · SSE</text>
+  </g>
+
+  <!-- Right Arrows -->
+  <path d="M796 290H850" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrowTeal)"/>
+  <path d="M796 510H850" stroke="#f0a738" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+  <text x="803" y="280" class="mono" fill="#14c8b0" font-size="9.5">PG V35</text>
+  <text x="802" y="500" class="mono" fill="#f0a738" font-size="9.5">RO Probe</text>
+
+  <!-- Right Data Plane & Targets -->
+  <g>
+    <rect x="860" y="148" width="292" height="252" rx="14" fill="url(#pgFill)" stroke="#38bdf8" stroke-opacity=".48"/>
+    <text x="882" y="178" class="mono" fill="#38bdf8" font-size="10.5" letter-spacing="1.4">NATIVE POSTGRESQL 16 / POLARDB</text>
+    <text x="882" y="205" class="display" fill="#eceae2" font-size="18">统一数据面（V28–V35）</text>
+    <rect x="882" y="222" width="248" height="44" rx="8" fill="#091119" stroke="#14c8b0" stroke-opacity=".45"/>
+    <text x="896" y="241" class="mono" fill="#14c8b0" font-size="11.5" font-weight="700">15.17 ms · Index-Only Scan</text>
+    <text x="896" y="257" class="body" fill="#b2babf" font-size="11">V35 覆盖索引 · 61,339 文档 (~36×)</text>
+
+    <text x="882" y="290" class="body" fill="#eceae2" font-size="12.5">• 三阶统一检索：EXACT / PREFIX / BM25</text>
+    <text x="882" y="313" class="body" fill="#eceae2" font-size="12.5">• 单趟 GROUP BY 跨表计数对账</text>
+    <text x="882" y="336" class="body" fill="#eceae2" font-size="12.5">• MCP 密钥 + Bucket4j 限流 + 安全审计</text>
+    <text x="882" y="359" class="body" fill="#eceae2" font-size="12.5">• 脱敏 Nacos 配置快照 + 依赖拓扑图</text>
+    <text x="882" y="384" class="mono" fill="#8d979f" font-size="10">pg_search · pg_trgm · lock_timeout=10s</text>
+
+    <rect x="860" y="422" width="292" height="206" rx="14" fill="url(#targetFill)" stroke="#f0a738" stroke-opacity=".48"/>
+    <text x="882" y="452" class="mono" fill="#f0a738" font-size="10.5" letter-spacing="1.4">MULTI-CLOUD INFRA TARGETS</text>
+    <text x="882" y="479" class="display" fill="#eceae2" font-size="18">八类纳管基础设施</text>
+
+    <g class="mono" font-size="11">
+      <rect x="882" y="496" width="76" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="920" y="514" text-anchor="middle" fill="#eceae2">Nacos</text>
+      <rect x="968" y="496" width="84" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="1010" y="514" text-anchor="middle" fill="#eceae2">PolarDB</text>
+      <rect x="1062" y="496" width="68" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="1096" y="514" text-anchor="middle" fill="#eceae2">MySQL</text>
+
+      <rect x="882" y="534" width="76" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="920" y="552" text-anchor="middle" fill="#eceae2">Redis</text>
+      <rect x="968" y="534" width="84" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="1010" y="552" text-anchor="middle" fill="#eceae2">Kafka</text>
+      <rect x="1062" y="534" width="68" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="1096" y="552" text-anchor="middle" fill="#eceae2">ES</text>
+
+      <rect x="882" y="572" width="114" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="939" y="590" text-anchor="middle" fill="#eceae2">RocketMQ</text>
+      <rect x="1006" y="572" width="124" height="28" rx="6" fill="#0d141c" stroke="#33424d"/>
+      <text x="1068" y="590" text-anchor="middle" fill="#eceae2">RabbitMQ / Milvus</text>
+    </g>
+  </g>
+
+  <!-- Bottom Legend -->
+  <line x1="48" y1="658" x2="1152" y2="658" stroke="#eceae2" stroke-opacity=".1"/>
+  <g class="mono" font-size="10.5" fill="#8d979f">
+    <line x1="48" y1="680" x2="80" y2="680" stroke="#14c8b0" stroke-width="1.6" marker-end="url(#arrowTeal)"/>
+    <text x="88" y="684">MCP JSON-RPC / PG V35 高速通路</text>
+    <line x1="340" y1="680" x2="372" y2="680" stroke="#7c8b99" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+    <text x="380" y="684">宿主 SPI / 自动装配边界</text>
+    <line x1="590" y1="680" x2="622" y2="680" stroke="#f0a738" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+    <text x="630" y="684">只读连通探活与结构元数据采集（零明文写回）</text>
+  </g>
+</svg>

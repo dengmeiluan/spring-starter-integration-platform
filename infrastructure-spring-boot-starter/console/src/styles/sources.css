@@ -1,0 +1,927 @@
+/* 接入与规则页（2026-11-13 坐标台）：来源目录 + 契约侧栏 + 接入指引。
+   与另三页同一条纸面口径（26/30 padding、自管滚动），不另造一套壳。 */
+.sources-page {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 32px 12px;
+}
+
+.sources-skeleton {
+  padding: 8px 0 16px;
+}
+
+/* 2026-11-23 密度收口：扫描态势从 227px 的说明墙收成一条 36px 态势条。
+   明细（逐源状态、失败优先、手动刷新快照）进 Popover——首屏只回答「现在健康吗」，
+   排障细节在点击后一次到位，而不是每次都摊在目录前面。 */
+.sources-posture {
+  margin: 0 0 12px;
+}
+.sources-posture-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 36px;
+  padding: 4px 10px;
+  background: var(--qh-panel-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+}
+.sources-posture-title {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  color: var(--qh-text);
+}
+.sources-posture-counts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+/* 覆盖全局 .infra-readout-band 的 nowrap + overflow-x:auto，防止宽读数项在态势条右缘被裁切 */
+body .infra-console-shell .sources-posture-bar .sources-posture-counts {
+  display: flex;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  flex: 1 1 auto;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+}
+body .infra-console-shell .sources-posture-bar .sources-posture-counts .infra-readout-band-scope {
+  margin-left: 0;
+  white-space: nowrap;
+}
+.sources-posture-counts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.sources-posture-counts .is-ok { color: var(--qh-success); }
+.sources-posture-counts .is-warn { color: var(--qh-warning); }
+.sources-posture-counts .is-err { color: var(--qh-error); }
+.sources-posture-note {
+  color: var(--qh-text-tertiary);
+}
+.sources-posture-updated {
+  margin-left: auto;
+  color: var(--qh-text-tertiary);
+  white-space: nowrap;
+}
+.sources-posture-more.ant-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--infra-font-size-group);
+}
+.sources-posture-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(460px, 82vw);
+}
+.sources-posture-detail-note {
+  margin: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
+  color: var(--qh-text-secondary);
+}
+.sources-posture-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sources-posture-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
+.sources-posture-source-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--infra-font-size-tag);
+}
+.sources-posture-source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sources-posture-source-time {
+  margin-left: auto;
+  color: var(--qh-text-tertiary);
+  white-space: nowrap;
+}
+.sources-posture-snapshot {
+  border-top: 1px solid var(--qh-border);
+  padding-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.sources-posture-snapshot-label {
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+}
+.sources-posture-snapshot-meta,
+.sources-posture-snapshot-stage {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.sources-posture-snapshot-stage,
+.sources-posture-outcomes,
+.sources-posture-empty-snapshot {
+  flex: 1 1 100%;
+}
+.sources-posture-outcomes {
+  display: grid;
+  gap: 2px;
+}
+.sources-posture-outcome {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+}
+
+/* 单源降级态：不是错误，是约定的另一条路径——所以用说明面而不是 Alert。
+   扁平语言 v2（2026-11-17）：下缘发丝线删除——它把「说明面」切成了独立区块，
+   而它本来就是读者读到的第一段（下面紧跟目录）；分组交给 18/20px 留白。 */
+.sources-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 0 16px;
+}
+
+.sources-empty .ant-typography {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.sources-empty code {
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-group);
+  padding: 0 4px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-bg-code);
+}
+
+/* 目录 + 契约：宽面两列（契约侧栏 sticky 跟随），窄面单列 */
+.sources-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 12px 24px;
+  align-items: start;
+}
+
+/* R185 W-F1 刀3：列宽变量默认值声明在目录容器（inline 变量盖过类默认，行/表头模板
+   继承——写在行类上会「看着动了、松手弹回去」）；overflow-x 兜拖宽后的超宽轨道。 */
+/* R185 W-F1 刀3：列宽变量默认值声明在目录容器（inline 变量盖过类默认，行/表头模板继承
+   ——写在行类上会「看着动了、松手弹回去」）；overflow-x 兜拖宽后的超宽轨道。
+   v3.3：1440 目录列 759px 装不下 56+140+170+88+68+56+150+6×12 → 常驻横滚条；
+   第三列 170→132、列间距 12→8 后轨道 759=容器宽。 */
+.sources-directory { min-width: 0; --sources-dir-col-2: 140px; --sources-dir-col-3: 132px; overflow-x: auto; }
+/* v3.3：列间距 12→8（与上面的列宽收口同批，见 .sources-directory 注释） */
+.sources-directory-head,
+.sources-row { column-gap: 8px; }
+
+/* 左列：目录 + 接入指引（指引贴在同一列的目录之后——右列契约是常驻侧栏，
+   让两列各自有内容，而不是把指引甩到整页底部形成一块空窗）。
+   2026-11-13：指引改 <details> 默认折叠后只有 36px，左列比右列（~756px）矮一大截，
+   下方会留一块空白。让折叠头**下沉到列底**（margin-top: auto）：
+   它变成一个「列脚」——既不悬在空白中间，也不占着目录下方的黄金位置。
+   ⚠ 不要用 justify-content: space-between 实现：本列只有两个子项时它与上一条等价，
+   但只要将来插入第三项（例如更丰富的目录说明），space-between 会把空白拆到两处，
+   而 margin-top:auto 永远只把「最后一个」推到底——意图更窄、更不可破。 */
+.sources-main {
+  display: flex;
+  flex-direction: column;
+  /* 本列必须**撑满** grid 行高，否则 margin-top:auto 无处可推——左列高度等于内容高度，
+     「把折叠头推到底部」就退化成了「没有下边距」。
+     2026-11-13 实测：不写这条时 guide.bottom == main.bottom（列高 = 内容高），
+     margin-top 的 auto 被解析成 0px。 */
+  align-self: stretch;
+  min-width: 0;
+}
+
+/* 两列底部对齐：左列 stretch，折叠头贴列底（margin-top:auto 需要 stretch 才有空间）。
+   2026-12-01：目录只有 4 行而右栏很长时，贴底会在中间留一大片空白（截图实报「页面丑」）——
+   改为「内容自然跟随 + 上限留白」：指引紧接目录，空白只出现在列尾且由 max-height 收口。 */
+.sources-main > .sources-guide {
+  margin-top: var(--infra-space-5);
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* R185 W-F1 刀3：列2（来源）/列3（匹配字段）minmax 下限吃容器变量（表头拖柄调它），
+   上限 fr 保留弹性（与 MCP 密钥表 minmax(var, fr) 同形态）。 */
+.sources-directory-head {
+  display: grid;
+  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px minmax(150px, 1.2fr);
+  gap: 12px;
+  min-height: 40px;
+  align-items: center;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--qh-border-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-secondary);
+}
+
+/* 表头格给列宽柄当定位锚；柄= mcp-audit-col-handle 同配方（右缘热区、2px 中线、
+   hover 显意图、焦点环，120ms feedback 过渡对齐全站手柄语言）。 */
+.sources-directory-head > span { position: relative; }
+/* 2026-11-26 修表头错行：`> span`(0,1,1) 压过柄的 absolute(0,1,0) → 柄回流内多占两格，
+   标签挤到第二行/整体右移。柄改回格内兄弟，7 标签与行 7 格一一对应。 */
+/* 选择器跟一步：手柄现由 ColumnResizeHandle 渲染在 .sources-head-cell 内（非 head 直子），
+   旧 `> span` 失配导致落成整条内联带。 */
+.sources-directory-head .sources-dir-col-handle { position: absolute; top: 0; right: -6px; bottom: 0; width: 12px; cursor: col-resize; z-index: 1; }
+.sources-directory-head > span.sources-head-cell { display: block; }
+.sources-dir-col-handle::before { content: ''; display: block; width: 2px; height: 100%; margin: 0 auto; background: var(--qh-border-secondary); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.sources-dir-col-handle:hover { background: var(--qh-border); }
+.sources-dir-col-handle:hover::before, .sources-dir-col-handle:focus-visible::before { background: var(--qh-primary); }
+.sources-dir-col-handle:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
+
+.sources-directory-head .is-num,
+.sources-row .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 来源行：目录条目——默认只有「记录本身」，选中才出现信号色短竖条。
+   扁平语言 v2（2026-11-17）：行线归零，分隔交给斑马底（与主表 polish.css 同一套
+   表格语言）；上一版的 `box-shadow: inset 2px 0 0 transparent` 是「用阴影预留一条
+   竖条槽位」——槽位是零宽度的伪元素职责，不是阴影。竖条改 ::before 独立短竖线，
+   因此本行需要定位上下文。 */
+/* 2026-12-01 收编：行已由统一表格引擎渲染成 antd <tr>——旧的 display:grid 七轨模板会
+   覆盖表格布局（列宽被压成内容宽、二次截断），故整段网格规则删除，只保留视觉：
+   定位上下文（选中短竖条）、底色过渡、内衬。列宽/间距由引擎的 th width 与单元格 padding 决定。 */
+.sources-row {
+  position: relative;
+  width: 100%;
+  padding: 12px 10px;
+  border: 0;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--qh-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+/* 关键字模式是短词（包含匹配/全匹配/正则匹配），不允许被 antd 压成省略。 */
+.sources-directory .sources-row-mode { display: inline-block; white-space: nowrap; }
+
+/* 斑马底：写在 hover / is-active 之前——同特异性（0,2,0）下后者胜，
+   否则选中行会被斑马条吞掉。 */
+.sources-row:nth-child(even) {
+  background: var(--qh-row-stripe-bg);
+}
+
+.sources-row:hover {
+  background: var(--qh-row-hover-bg);
+}
+
+/* 选中态：柔底（通道一）+ 2×16px 品牌短竖条（通道二），零投影。
+   竖条走 ::before 而不是 inset 阴影——2px 宽的独立竖线不该由「四面等宽内描边」
+   的阴影语法表达，且阴影版会随行高拉伸成一条通栏色带。 */
+.sources-row.is-active {
+  background: var(--qh-primary-bg);
+  box-shadow: none;
+}
+
+/* 竖条必须挂在首格 td 上：tr 上的 ::before 在表格布局里会生成一个匿名单元格，
+   把选中行整行挤右一列（2026-12-03 实拍：P10 落进「来源」轨、末格 0 宽）。 */
+.sources-row.is-active > td:first-child { position: relative; }
+
+.sources-row.is-active > td:first-child::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
+}
+
+.sources-row:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
+.sources-row-priority {
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+}
+
+/* 2026-11-19 视觉审计（1440 实拍）P2b：P10~P40 同色错失「数字小的先命中」的约定表达——只动文字色：P10 主色最显（与 info 同源）、P20/P30 走 color-mix 主色渐退、P40 退中性灰；不用 SemanticTag 的 warning/error，会把「低优先」误读成告警，且与本行扫描点（橙=部分成功/红=失败）撞语义。 */
+.sources-row-priority.is-p10 { color: var(--qh-primary); }
+.sources-row-priority.is-p20 { color: color-mix(in srgb, var(--qh-primary) 60%, var(--qh-text-secondary)); }
+.sources-row-priority.is-p30 { color: color-mix(in srgb, var(--qh-primary) 25%, var(--qh-text-secondary)); }
+.sources-row-priority.is-p40 { color: var(--qh-text-tertiary); }
+
+.sources-row-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  /* 2026-12-01 收编：列已由统一引擎给宽，但 antd 单元格自身继承 text-overflow:ellipsis——
+     内层 b/em 若按内容收缩就会被二次截断（列宽明明还有富余）。这里让块级盒撑满列宽。 */
+  width: 100%;
+}
+
+.sources-row-ident > b,
+.sources-row-ident > em { width: 100%; min-width: 0; box-sizing: border-box; }
+
+.sources-row-ident b {
+  /* 2026-12-01：inline-flex 下 text-overflow 不生效（截图实报来源名被硬切、没有省略号）。
+     block + nowrap + ellipsis 才会真正出「…」；行内图标随 inline 流排布不受影响。 */
+  display: block;
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2026-11-19 视觉审计 P2a：状态点只配色不配义，含义只能猜——图例必须给出对照表。
+   同日 R65 批接：扫描状态点（行内 + 图例）并入通用件 infra-dot（polish.css，
+   ok/warn/err/灰四色），页内私有 sources-row-dot 族随之退役——跨页状态点同径同色，
+   子项 inline-flex 保持点与文字基线对齐。 */
+.sources-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; padding-left: 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.sources-legend span { display: inline-flex; align-items: center; }
+/* 2026-12-02 目录工具行：图例（左）+ 可见快速筛选（右）。此前只能 Ctrl+F，
+   数据一多就没有可发现的定位入口；筛选只缩目录，读数带仍是全量口径。 */
+.sources-dir-toolbar { display:flex; align-items:center; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; margin-bottom:6px; }
+.sources-dir-toolbar .sources-legend { margin:0; }
+.sources-dir-find { display:flex; align-items:center; gap:8px; margin-left:auto; min-width:0; flex-wrap:wrap; }
+.sources-dir-find-count { font-size:var(--infra-font-size-tag); color:var(--qh-text-tertiary); font-variant-numeric:tabular-nums; white-space:nowrap; }
+@media (max-width:640px) { .sources-dir-find { width:100%; margin-left:0; } .sources-dir-find .ant-input { width:100% !important; } }
+
+/* 2026-11-20 板块打通：em 改 flex 以在行内承载「查连接」次级入口（hex id + 入口
+   同一行）；省略号职责移交内部文本 span——flex 容器上的 text-overflow 对匿名
+   flex item 不生效，直接留在 em 上会失效。 */
+.sources-row-ident em {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  /* 2026-11-15：此处底色是 primary-bg 淡绿（不是白纸面），text-tertiary 对它只有 4.36:1。
+     文字在**淡底**上时要再深一档——用 text-secondary（对淡底 6.4:1）。 */
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+
+.sources-row-ident em .sources-row-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 「查连接」次级入口（来源行 role=button 的 span 与规则项的真按钮共用同一套静链样式）：
+   常态三级色不与行内容抢注意力，悬停主色、焦点环可见。 */
+.sources-lookup{font:inherit;font-size:var(--infra-font-size-tag);line-height:1;padding:0;color:var(--qh-text-tertiary);background:transparent;border:0;cursor:pointer;white-space:nowrap;transition:color var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.sources-lookup:hover{color:var(--qh-primary)}
+.sources-lookup:focus-visible{outline:2px solid var(--qh-primary);outline-offset:1px}
+
+.sources-row-fields {
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+  /* 2026-12-01 收编：列已不做 antd 级 ellipsis（会二次截断内层），chip 自己撑满列宽单行省略。 */
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources-row-mode {
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+
+.sources-row-count {
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text);
+}
+
+/* 波14 W-F11 任务1：目录行「扫描概况」格（最近尝试相对时间 · 耗时 · 失败重试）。
+   三段缺席即整段不渲染（后端 null=未记录），全缺席时格子空着——不是 '—' 占位，
+   列头仍在（列是目录全局轨道，字段缺席是行级事实）。
+   2026-11-22 波15 W-B1：字号归 group 档——同排姊妹格 mode/count 均 group（12px），
+   本格原 tag（11px）行内低一档非对称；此格是常规读数不是徽标（tag 的语义位）。 */
+.sources-row-scan {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+.sources-scan-sep { font-style: normal; color: var(--qh-text-tertiary); }
+/* 失败退避的重试时刻是行动信号（排障者要等它），用琥珀告警族与常规读数区分——
+   与 213 批「生产身份=琥珀」同一克制口径（不占 error 红）。 */
+.sources-scan-retry { color: var(--qh-warning); }
+
+.sources-directory-note {
+  margin: 10px 0 0;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  /* 2026-11-15 排版秩序审计：实测该说明 1044px 宽 @11px → 95 字符/行，超过可读上限。
+     与 detail-drawer / mcp-tools 同口径（78ch）。 */
+  max-width: 78ch;
+}
+
+/* 契约侧栏：等宽骨架 + 规则 KV 列表——「约定」在这里是可读的原文，不是形容词 */
+.sources-contract {
+  position: sticky;
+  top: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--qh-border);
+  min-width: 0;
+  overflow-x: hidden;
+}
+.sources-contract .console-table {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 2026-11-19：拖宽手柄视觉（原 state+内联 hover 高亮入 CSS；键盘调宽需可见焦点） */
+.sources-rail-handle{align-self:stretch;cursor:ew-resize;background:transparent;transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.sources-rail-handle:hover,.sources-rail-handle:focus-visible{background:var(--qh-border)}
+.sources-rail-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
+
+.sources-contract-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+/* 2026-12-02：来源身份是栏里最重要的标签，此前被三个操作钮挤成「MySQL · qa · …」。
+   标题给 160px 起步、空间不足时动作换到第二行（右对齐），身份优先完整可读。 */
+.sources-contract-head > .ant-space { margin-left: auto; }
+
+.sources-contract-title {
+  flex: 1 1 160px;
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 视觉审计（2026-11-19 实拍）：契约代码块是全页唯一横滚区，但默认滚动条把手粗大、
+   与细线风格冲突（1440 实拍裸滚动条突兀）。细化到 8px 圆角通条。 */
+/* 基座（背景/边框/字号/行高/横滚）由共享 .console-code-block 提供，这里只留高度与展开态。 */
+.sources-contract-code { max-height: 300px; }
+
+/* 2026-11-22 波14 W-A4：高度展开出口——300px 内滚是「扫读档」，契约 yml 常数百行，
+   通读时只能逐段拖滚动条。展开档上限改视口相对（min(70vh, 100vh-128px)，CommandPalette
+   面板同式：70vh 是常态上限，100vh 减项兜壳头/页缘，防 sticky 侧栏把底行顶出视口）。
+   展开仍保留内滚（overflow:auto 不动）；modifier 挂类上，规则 yml 预览（同类名）自动
+   跟随，内容短于上限时无视觉差。开关记忆 infra.sources.contractExpanded.v1（'1'/'0'）。 */
+.sources-contract-code.is-expanded { max-height: min(70vh, calc(100vh - 128px)); }
+
+/* 2026-11-20 契约/草稿 yml 着色：行分类复用 config-center 的 classifyConfigLine
+   （跨 feature import，两页共用同一分词器）。键中性灰/分隔符与注释最弱/值主色——
+   色值与 config-center.css 的 cc-key/cc-eq/cc-val 同族 token（跨页同语言），
+   类名是本页私有 sources-code-*，不跨文件借用。行 span display:block 承担换行，
+   折行/横滚仍由 pre 的 white-space 决定，着色不改变折行行为。 */
+
+.sources-rule-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sources-rule {
+  display: grid;
+  /* 2026-11-20：第 4 列「查连接」次级动作（auto——按内容宽，不挤值列）。
+     2026-11-21 R161 B10 规则行对称：第 5 列「查资源」（与来源行同款次级出口，
+     同 auto——两个动作各自按内容宽，间距吃行级 gap 8px）。 */
+  grid-template-columns: 96px 48px minmax(0, 1fr) auto auto;
+  gap: 8px;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+}
+
+.sources-rule-field {
+  /* 2026-11-20：机器字段名显式等宽（目录行 sources-row-fields 同款）——li 上虽有
+     继承来源，显式声明防止未来父级改动悄悄丢掉等宽。 */
+  font-family: var(--qh-mono);
+  /* 2026-11-21 波9 W-F3 色阶倒挂修复：键降 secondary——value（核对重点）此前继承
+     li 的 secondary 灰最暗、field 反而最亮；键灰值亮与 sources-code-key/val 同向。 */
+  color: var(--qh-text-secondary);
+}
+
+.sources-rule-op {
+  color: var(--qh-primary);
+}
+
+.sources-rule-value {
+  /* 2026-11-21 波9 W-F3：值提到 --qh-text（核对重点最亮），op 维持 primary。 */
+  color: var(--qh-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2026-11-20 规则折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary 与接入
+   指引折叠同范式：键盘可达、无 JS 状态）。指示三角/焦点环沿用 guide 折叠的语言。 */
+/* 2026-12-02 折叠块单源：外观在 polish.css .infra-fold*；这里只留分节上距。 */
+.sources-rule-fold>summary.sources-rule-fold-summary{margin:12px 0 0}
+.sources-rule-fold>summary em{font-style:normal;font-weight:400;color:var(--qh-text-tertiary)}
+.sources-rule-fold>.sources-rule-list{margin-top:8px}
+
+/* ── 匹配规则：本页唯一可编辑的区块 ────────────────────────────────────────
+   规则是这份配置里唯一需要人反复调的东西，所以给它可编辑性；其余（优先级、条件、
+   契约骨架）保持只读。结构是定义列表 + 留白分组，与坐标台其它地方同源，
+   不新造卡片语言（扁平语言 v2 起也不再用「刻度行」——行线已归零）。 */
+.sources-rule-editor {
+  margin-top: var(--infra-space-5);
+}
+
+.sources-rule-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sources-rule-editor-title {
+  font-size: var(--infra-font-size-tag);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-editor-spacer {
+  flex: 1 1 auto;
+}
+
+/* 扁平语言 v2（2026-11-17）：小签去空心。上一版是 `border: 1px solid` + 变体改
+   `border-color`——空心小签墙，且状态靠描边色承载。现在语义全由柔底 + 词面承载：
+   已声明 = 品牌淡底 + 品牌词面，不参与检索 = 警示淡底 + 警示词面。
+   圆角走徽标档 md。 */
+.sources-rule-origin {
+  font-size: var(--infra-font-size-tag);
+  line-height: 1;
+  padding: 2px 6px;
+  color: var(--qh-text-tertiary);
+  background: var(--qh-muted-bg);
+  border-radius: var(--infra-radius-md);
+  white-space: nowrap;
+}
+
+/* 「已声明」用品牌柔底而不是实底：它是事实，不是状态告警 */
+.sources-rule-origin.is-declared {
+  color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+
+.sources-rule-origin.is-off {
+  color: var(--qh-warning);
+  background: var(--qh-warning-bg);
+}
+
+/* 2026-12-08：旧 .sources-rule-kv（84px 左侧 K-V 定义列表）已全面收编为 KeyValueList 横向列头表格。 */
+
+.sources-rule-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-form {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-rule-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sources-rule-form-label {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 芯片是**多选控件**：有选中态、有 focus 环、有「可选但不可检索」态，
+   但**不是**空心小签。扁平语言 v2（2026-11-17）：上一版 `border: 1px solid` +
+   hover/is-on 改 `border-color`，选中靠「换描边色」——与「柔底无描边」直接冲突。
+   现在语义全部由底色承担：未选 = 下沉柔底，选中 = 品牌淡底 + 品牌词面，
+   悬停 = 再深一档的中性底。圆角走徽标档 md。 */
+.sources-rule-chip {
+  font: inherit;
+  font-size: var(--infra-font-size-tag);
+  line-height: 1;
+  padding: 4px 8px;
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-md);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 「认识但不可检索」的字段：可选，但检索投影里不存在，选了也搜不到。
+   上一版用虚线边框表达（空心 + 装饰虚线，两重违反）；现在用**比同类更淡的底**
+   表达「这一格更弱」，为什么弱写在 title 与校验行里。
+   顺序在 hover / is-on 之前：它只是「更弱的静止态」，悬停反馈与选中态都必须能覆盖它
+   ——否则点完看不到任何变化。 */
+.sources-rule-chip.is-inert {
+  color: var(--qh-text-tertiary);
+  background: var(--qh-fill-quaternary);
+}
+
+.sources-rule-chip:hover {
+  color: var(--qh-text);
+  background: var(--qh-fill-secondary);
+}
+
+.sources-rule-chip.is-on {
+  color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+
+/* 容器内收环：焦点不能外扩（会被相邻芯片裁切），这条是审计明令保留的断言点 */
+.sources-rule-chip:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--qh-primary);
+}
+
+.sources-rule-error {
+  margin: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 1.6;
+  color: var(--qh-error);
+}
+
+.sources-contract-note {
+  margin: 10px 0 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 1.65;
+  color: var(--qh-text-tertiary);
+}
+
+/* 接入指引：四步是真正的序列，所以编号是信息而不是装饰。
+   扁平语言 v2（2026-11-17）：上缘发丝线删除——它在这里只切出一条「另一个区块」的
+   暗示，而指引本来就是目录列的一部分；分组交给 16px 留白。
+   ⚠ 这里**不写 margin-top**：它在上方 `.sources-main > .sources-guide { margin-top: auto }`
+   之后声明，会把那条同特异性（0,2,0）的 auto 覆盖成 0——折叠头就贴不回列底。
+   间距意图只保留一处，别在这儿写第二遍。 */
+.sources-guide {
+  padding-top: var(--infra-space-4);
+}
+
+/* 折叠态（已有来源时）：四步是「接新来源才用得上」的背景知识，默认收起。
+   用原生 <details>：键盘可达、无 JS 状态、打印时也能展开——不需要为它再写一个 useState。 */
+/* 2026-12-02 折叠块单源：折叠头（flex/› 指示符/focus 环）收进 FoldSection（polish.css
+   .infra-fold*），此处只留「四步」副句的弱化字阶。 */
+.sources-guide-fold > summary.sources-guide-title em {
+  font-size: var(--infra-font-size-tag);
+  font-weight: 400;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-guide-body {
+  margin-top: 16px;
+}
+
+.sources-guide-title {
+  margin: 0 0 16px;
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  color: var(--qh-text);
+}
+
+.sources-guide-steps {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  counter-reset: source-step;
+}
+
+.sources-guide-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 24px;
+  font-size: var(--infra-font-size-group);
+  line-height: 1.6;
+  color: var(--qh-text-secondary);
+}
+
+.sources-guide-steps li::before {
+  counter-increment: source-step;
+  content: "0" counter(source-step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  letter-spacing: 0.04em;
+  color: var(--qh-primary);
+}
+
+.sources-guide-steps b {
+  font-size: var(--infra-font-size-muted);
+  font-weight: 600;
+  color: var(--qh-text);
+}
+
+.sources-spi {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-spi-head {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-spi ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-spi li {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 1.6;
+  color: var(--qh-text-secondary);
+}
+
+.sources-spi code {
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 中宽：契约侧栏落到目录下方（并排会挤压字段列）。
+   2026-11-13 修正：此前 .sources-main（目录 + **四步接入指引**）与侧栏是同一个 grid 的两个格子，
+   收成一列后读序变成「目录 → 四步指引 → 侧栏」，1024 下侧栏起始位置被推到 ~1500px，
+   翻三屏才看到「匹配规则」——而它与目录是同一件事的两面。
+   现在整页成为单列流：目录 → 侧栏（相邻）→ 四步指引/约定（说明性内容排在最后）。
+   读序按「这是什么 → 怎么调 → 怎么新增」，不按 DOM 顺序。 */
+@media (max-width: 1180px) {
+  .sources-body {
+    display: flex;
+    flex-direction: column;
+    /* 2026-11-18 实测（768 宽）：基础样式是 grid + `align-items: start`，改成 flex 列时
+       没有重置它 —— 于是每张卡按**内容宽度**（658）而不是拉伸（635），整块溢出 23px。
+       flex 列下要的是「撑满行宽」，所以这里显式改回 stretch。 */
+    align-items: stretch;
+  }
+  .sources-directory,
+  .sources-contract,
+  .sources-guide {
+    min-width: 0;
+  }
+  /* 2026-11-18 实测（768 宽）：单列后可用宽度 635，而来源行栅格的列 2/3 带 140/170 两个
+     硬下限，最小合计约 638 —— 差 3px 就整块溢出 23px。中段让它们可收缩；两行制仍只在
+     ≤760 生效，768–900 保持表格式排布，不为一个 3px 的差把整档布局换掉。
+     2026-11-22 波15 W-B1：波14 加第 7 列「扫描概况」漏了本档——761–1180（表格式区间）
+     第 7 格掉隐式轨、表头/行错位（用户主诉「平铺后不对齐」）。裁决：补第 7 轨并收窄为
+     minmax(0, 1.2fr)（150px 下限归零，与列 2/3 在本档 minmax(var,…)→minmax(0,…) 同构），
+     不选隐藏——固定轨 268 + 6×12 gap ≈ 340，761px 最窄档弹性三轨仍有 ~288px，结构性
+     不溢出；内容超宽由 .sources-row-scan 自身 overflow:hidden 截断兜底，隐藏整列丢信息。 */
+  .sources-row,
+  .sources-directory-head {
+    grid-template-columns: 56px minmax(0, 1.1fr) minmax(0, 1.5fr) 88px 68px 56px minmax(0, 1.2fr);
+  }
+  .sources-main {
+    display: contents;
+  }
+  .sources-directory {
+    order: 1;
+  }
+  .sources-contract {
+    position: static;
+    order: 2;
+    padding-left: 0;
+    padding-top: var(--infra-space-4);
+    margin-top: var(--infra-space-5);
+    border-left: 0;
+  }
+  .sources-guide {
+    order: 3;
+  }
+}
+
+@media (max-width: 900px) {
+  .sources-guide-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sources-spi li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* 窄视口：表头退出，行改两行制（身份 + 出处）——横滚的目录不叫目录 */
+@media (max-width: 760px) {
+  .sources-page {
+    padding: 24px 16px 10px;
+  }
+  .sources-row > td:nth-child(1) { grid-area: priority; }
+  .sources-row > td:nth-child(2) { grid-area: ident; }
+  .sources-row > td:nth-child(3) { grid-area: fields; }
+  .sources-row > td:nth-child(4) { grid-area: mode; }
+  .sources-row > td:nth-child(5) { grid-area: items; }
+  .sources-row > td:nth-child(6) { grid-area: rules; }
+  .sources-row > td:nth-child(7) { grid-area: scan; }
+  .sources-row-fields {
+    /* 窄视口字段名很长（resourceName · logicalResourceName · parentPath），原先 nowrap 直接撑出
+       横向溢出，把父级的 overflow 语境改成了可滚动——正确的做法是让它换行，而不是整页横滚。 */
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sources-row-mode,
+  .sources-row-count {
+    font-size: var(--infra-font-size-tag);
+    color: var(--qh-text-tertiary);
+  }
+  /* 计数加分隔符语义：用「·」而不是裸空格（「11 2」会被读成一个数） */
+  .sources-row > td:nth-child(6)::before {
+    content: '· ';
+    color: var(--qh-text-tertiary);
+  }
+}
+
+/* 「约定」小节：四条硬约定（优先级合并/单源降级/只读面/白名单先行）。
+   扁平语言 v2（2026-11-17）：上缘发丝线删除，与上方契约块的分离交给 24+8px 留白
+   （总量与旧版 18+14px 一档：撤线不缩间距，只是不再用线分组）。 */
+.sources-conventions {
+  margin-top: var(--infra-space-5);
+  padding-top: var(--infra-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-conventions-head {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+
+/* v3.3：长 yml 横滚仍有意保留，滚动条改发丝细且仅悬停显现（灰条不常驻抢视线） */

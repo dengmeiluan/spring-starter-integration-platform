@@ -1,0 +1,15 @@
+spring-starter-integration-platform
+Copyright (c) 2026 Meiluan Deng (dengmeiluan)
+
+This product includes software developed by third parties under their respective licenses,
+including (non-exhaustively):
+- Spring Boot (Apache License 2.0)
+- MyBatis (Apache License 2.0)
+- React, antd (MIT License)
+- Vite (MIT License)
+- PolarDB pg_search (per its license)
+- IBM Plex Sans / IBM Plex Mono web fonts (SIL Open Font License 1.1; see site/assets/OFL.txt)
+- Newsreader web font (Copyright 2020 The Newsreader Project Authors, SIL Open Font License 1.1; see site/assets/OFL.txt)
+
+MCP designs referenced from the Model Context Protocol specification.
+See individual starter directories and dependency lockfiles for the full set.

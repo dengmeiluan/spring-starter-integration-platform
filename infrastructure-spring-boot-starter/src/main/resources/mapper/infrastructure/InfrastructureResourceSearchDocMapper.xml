@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType 会让 snake_case 列静默落 null——复杂实体全走显式 resultMap（包内先例
+         LogicalGroupMap）。environments TEXT[]→String[] 无默认 typeHandler（解析期即抛
+         No typehandler found），显式引用 StringArrayTypeHandler（Task 7 真库验证点）。 -->
+    <resultMap id="SearchDocMap" type="io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="logical_identity" property="logicalIdentity"/>
+        <result column="search_text" property="searchText"/>
+        <result column="name_exact" property="nameExact"/>
+        <result column="alias_text" property="aliasText"/>
+        <result column="product_type" property="productType"/>
+        <result column="resource_type" property="resourceType"/>
+        <result column="environments" property="environments"
+                typeHandler="io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler"/>
+        <result column="structure_status" property="structureStatus"/>
+        <result column="parent_path" property="parentPath"/>
+        <result column="active" property="active"/>
+        <result column="display_name" property="displayName"/>
+        <result column="member_count" property="memberCount"/>
+        <result column="source_count" property="sourceCount"/>
+        <result column="instance_count" property="instanceCount"/>
+        <result column="physical_shard_count" property="physicalShardCount"/>
+        <result column="shard_pattern" property="shardPattern"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, logical_identity, search_text, name_exact, alias_text,
+        product_type, resource_type, environments, structure_status, parent_path, active,
+        display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern,
+        last_seen_at, update_time
+    </sql>
+
+    <insert id="upsertBatch">
+        INSERT INTO infra_resource_search_doc
+            (catalog_origin, logical_identity, search_text, name_exact, alias_text,
+             product_type, resource_type, environments, structure_status, parent_path, active,
+             display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
+        VALUES
+        <foreach collection="docs" item="d" separator=",">
+            (#{d.catalogOrigin}, #{d.logicalIdentity}, #{d.searchText}, #{d.nameExact}, #{d.aliasText},
+             #{d.productType}, #{d.resourceType},
+             #{d.environments, typeHandler=io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler},
+             #{d.structureStatus}, #{d.parentPath},
+             #{d.active}, #{d.displayName}, #{d.memberCount}, #{d.sourceCount}, #{d.instanceCount},
+             #{d.physicalShardCount}, #{d.shardPattern}, #{d.lastSeenAt})
+        </foreach>
+        ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
+            search_text = EXCLUDED.search_text, name_exact = EXCLUDED.name_exact,
+            alias_text = EXCLUDED.alias_text, product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type, environments = EXCLUDED.environments,
+            structure_status = EXCLUDED.structure_status, parent_path = EXCLUDED.parent_path,
+            active = EXCLUDED.active, display_name = EXCLUDED.display_name,
+            member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
+            instance_count = EXCLUDED.instance_count,
+            physical_shard_count = EXCLUDED.physical_shard_count,
+            shard_pattern = EXCLUDED.shard_pattern, last_seen_at = EXCLUDED.last_seen_at,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- set-based 全量重灌（启动对账用）：SELECT 列口径与 V5__search_doc_projection.sql
+         存量初始化逐字一致（concat_ws/coalesce×2/string_to_array/NULL as alias_text/TRUE），
+         改动必须双写；DO UPDATE 与 upsertBatch 的 15+1 列对称。与 deleteByOrigin
+         同事务调用（InfraSearchDocMaintainer.rebuildProjection）消除中间空窗。 -->
+    <insert id="rebuildFromGroups">
+        INSERT INTO infra_resource_search_doc
+            (catalog_origin, logical_identity, search_text, name_exact, alias_text,
+             product_type, resource_type, environments, structure_status, parent_path, active,
+             display_name, member_count, source_count, instance_count, physical_shard_count, shard_pattern, last_seen_at)
+        SELECT g.catalog_origin, g.logical_identity,
+               concat_ws(' ', g.resource_name, g.logical_resource_name, g.parent_path_sample),
+               coalesce(g.logical_resource_name, g.resource_name),
+               NULL,
+               g.product_type, g.resource_type,
+               string_to_array(replace(g.environments, ' ', ''), ','),
+               g.structure_status, g.parent_path_sample, TRUE,
+               coalesce(g.logical_resource_name, g.resource_name),
+               g.member_count, g.source_count, g.instance_count, g.physical_shard_count,
+               g.shard_pattern, g.last_seen_at
+        FROM infra_resource_logical_group g
+        WHERE g.catalog_origin = #{origin}
+        ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
+            search_text = EXCLUDED.search_text, name_exact = EXCLUDED.name_exact,
+            alias_text = EXCLUDED.alias_text, product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type, environments = EXCLUDED.environments,
+            structure_status = EXCLUDED.structure_status, parent_path = EXCLUDED.parent_path,
+            active = EXCLUDED.active, display_name = EXCLUDED.display_name,
+            member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
+            instance_count = EXCLUDED.instance_count,
+            physical_shard_count = EXCLUDED.physical_shard_count,
+            shard_pattern = EXCLUDED.shard_pattern, last_seen_at = EXCLUDED.last_seen_at,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <update id="refreshSourceCountsFromGroups">
+        update infra_resource_search_doc d
+        set source_count = g.source_count
+        from infra_resource_logical_group g
+        where d.catalog_origin = #{origin}
+          and g.catalog_origin = d.catalog_origin
+          and g.logical_identity = d.logical_identity
+          and d.source_count is distinct from g.source_count
+    </update>
+
+    <!-- 维护路径超时豁免（2.0.0 修正）：SET LOCAL 仅当前事务生效（事务结束自动还原），
+         检索语句仍受连接级 5s 保护——最小特权。必须在 infrastructureTransactionManager
+         事务内首条执行：rebuildProjection 的单条 set-based 重灌（58k 行 × BM25 索引
+         维护）实测 5s+ 被连接级超时掐断，配合事务管理器修复「DELETE 已提交、INSERT
+         被掐、autocommit 无法回滚 → 投影表清空」事故（2026-08-19 本地实测 docRows
+         58328→0）。 -->
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
+    <select id="countByOrigin" resultType="long">
+        select count(1) from infra_resource_search_doc where catalog_origin = #{origin}
+    </select>
+
+    <delete id="deleteByOrigin">
+        delete from infra_resource_search_doc where catalog_origin = #{origin}
+    </delete>
+
+    <delete id="deleteByIdentities">
+        delete from infra_resource_search_doc
+        where catalog_origin = #{origin}
+          and logical_identity in
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+    </delete>
+
+    <!-- ============ 2.0.0 权限下推（性能终局）：source_key IN 数组半连接 ============
+         authzSourceKeys 由 V7 源注册表预解析（CatalogMapper.selectAuthorizedSourceKeys
+         对数百行 registry 评估 TrustedLocation 坐标谓词，毫秒级）；本 EXISTS 仅对
+         catalog 做 (origin, active, logical_identity) 索引探针 + 单列 IN 过滤。
+         替代旧「O(location 分支) × 95 万行行级坐标谓词评估」形态（实测 600-900ms
+         → 143ms）。坐标匹配语义等价：source_key = sha256(源坐标) 单射，同一 key
+         恒对应同一坐标组（见 V7__source_registry.sql 等价性说明）。
+         authzSourceKeys null=全开（省略 EXISTS）；空集合非法（调用侧短路）。
+         外层投影表别名由调用点 include <property name="doc"/> 注入（${doc} 为 XML
+         字面量替换非用户输入，无注入面）。 -->
+    <sql id="TrustedLocationExists">
+        <if test="authzSourceKeys != null">
+            and exists (
+                select 1
+                from infra_resource_catalog authz_c
+                where authz_c.catalog_origin = #{origin}
+                  and authz_c.active = true
+                  and authz_c.logical_identity = ${doc}.logical_identity
+                  and authz_c.source_key in
+                <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                    #{authzSourceKey}
+                </foreach>
+            )
+        </if>
+    </sql>
+
+    <!-- ============ 2026-11-21 波9 W-J3：列表级位置健康过滤（EXISTS 半连接） ============
+         语义：「只看挂在（不）健康来源上的资源」——组行只要有任一位置的任一 published
+         快照记录命中 health_state IN 即入选（组聚合语义，与 source_key 半连接同款形态）。
+         join 链与 detail 侧 locationHealth() 同源：catalog 行（logical_identity 关联外层
+         投影组）→ data_id → snapshot_record（PUBLISHED）→ health_state。
+         取舍声明（上近似）：detail 卡片对同一 dataId 的多条连接记录按「最坏态优先」
+         每位置只发一行；本过滤是发现口径，任一记录命中即入选——筛异常态（DEGRADED/
+         BLOCKED）时入选组点开只可能看到同态或更糟（安全方向）；筛 HEALTHY 时多记录
+         位置可能入选但展示更糟的态（宽松过滤，不漏报异常）。复刻「每位置最坏态」需
+         窗口去重，成本高于收益，刻意不做。
+         PG 42803 红线（2.0.109 事故判例）：本片段的 health_c.logical_identity 引用
+         外层 ${doc} 别名列——只进无 GROUP BY 的 selectPage/selectPageKeyset/count，
+         **不得** include 进 statsAggregate/facet 等带 GROUP BY 的查询（相关子查询引用
+         外层列必须进 GROUP BY，否则 42803）。
+         locationHealthStates 由服务层大写四态白名单归一（null/空=省略本段）；值全部
+         #{} 绑定，无拼接注入面。
+         ⚠ 性能前提（2026-11-21 波9 产线 EXPLAIN 实测判例）：catalog 大表环境（百万行级）
+         本半连接依赖 catalog(data_id) 索引从「健康态记录小集合」反向驱动——无索引时
+         优化器对 catalog 做 origin+active 全量回表（实测 20.3s，撞 5s statement_timeout）；
+         建 idx_infra_catalog_data_id + ANALYZE 后同一查询 264ms（降 77 倍）。该索引
+         不进启动迁移（大表建索引不可进启动事务=V19 判例），由 DBA 在启用健康过滤前
+         CREATE INDEX CONCURRENTLY 预建；小规模环境（万行级）无索引也在 timeout 内。 -->
+    <sql id="LocationHealthExists">
+        <if test="locationHealthStates != null and locationHealthStates.size() > 0">
+            and exists (
+                select 1
+                from infra_resource_catalog health_c
+                join infra_connection_snapshot_record health_r
+                  on health_r.data_id = health_c.data_id
+                join infra_connection_snapshot health_s
+                  on health_s.id = health_r.snapshot_id
+                where health_c.catalog_origin = #{origin}
+                  and health_c.active = true
+                  and health_c.logical_identity = ${doc}.logical_identity
+                  and health_s.status = 'PUBLISHED'
+                  and health_r.health_state in
+                <foreach collection="locationHealthStates" item="locationHealthState" open="(" separator="," close=")">
+                    #{locationHealthState}
+                </foreach>
+            )
+        </if>
+    </sql>
+
+    <!-- whereSql/orderBySql 仅来自 SearchQueryRouter 白名单产物（Task 5），非用户裸输入。
+         权限下推：authzLocations 非 null 时 EXISTS 半连接（2.0.0 重构，见 TrustedLocationExists）。
+         位置健康过滤（波9 W-J3）：locationHealthStates 非空时 EXISTS 半连接。 -->
+    <select id="selectPage" resultMap="SearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_search_doc
+        where catalog_origin = #{origin} ${whereSql}
+        <include refid="TrustedLocationExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+        <include refid="LocationHealthExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+        order by ${orderBySql}
+        offset #{offset} limit #{pageSize}
+    </select>
+
+    <!-- 2.0.13 keyset 分页：display_name > :cursor 恒定 O(1)（OFFSET 线性退化消除）。
+         仅支持字典序排序（默认模式）；前端翻页传上一页末条 display_name 作 cursor。 -->
+    <select id="selectPageKeyset" resultMap="SearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_search_doc
+        where catalog_origin = #{origin} ${whereSql}
+        <if test="authzSourceKeys != null">
+            <include refid="TrustedLocationExists">
+                <property name="doc" value="infra_resource_search_doc"/>
+            </include>
+        </if>
+        <include refid="LocationHealthExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+        and display_name > #{cursor}
+        order by display_name asc, id asc
+        limit #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        select count(1) from infra_resource_search_doc
+        where catalog_origin = #{origin} ${whereSql}
+        <include refid="TrustedLocationExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+        <include refid="LocationHealthExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+    </select>
+
+    <!-- Task 7 suggest 单查：BM25 phrase_prefix 相关性建议。authzSourceKeys 为权限
+         source_key IN 半连接下推（null=全开；空集合非法——调用侧短路不触本查询）。
+         prefixTokens 为调用侧切好的 token 数组（2.0.3：phrase_prefix 数组元素是单个
+         token，整串含分隔符关键词不命中——见 Locator.phrasePrefixTokens），#{}
+         绑定无 LIKE 转义面。无 active=true 过滤（与 DocActiveWhere
+         的差异）：投影行 active 由维护路径恒写 TRUE，BM25 建议无 active 语义。
+         2026-11-22 结构化收窄：environments/productTypes 可选过滤（null/空=省略本段，
+         SQL 与收窄前逐字一致——契约测试钉住零变化）。environments 是 TEXT[] 数组列，
+         过滤形态与主搜 SearchQueryRouter.anyEnvironments 同款（'v' = any(environments)
+         OR 语义，UI 环境多选）；productTypes 走 product_type IN。值域由服务层校验
+         收敛（环境四态白名单/产品枚举），全部 #{} 绑定无注入面。注意本查询无
+         GROUP BY，与 LocationHealthExists 的 42803 红线无关。 -->
+    <select id="suggest" resultMap="SearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_search_doc
+        where catalog_origin = #{origin}
+          and search_text @@@ pdb.phrase_prefix(
+          <foreach collection="prefixTokens" item="prefixToken" open="ARRAY[" separator="," close="]">
+              #{prefixToken}
+          </foreach>)
+        <if test="environments != null and environments.size() > 0">
+            and (
+            <foreach collection="environments" item="environment" separator=" or ">
+                #{environment} = any(environments)
+            </foreach>
+            )
+        </if>
+        <if test="productTypes != null and productTypes.size() > 0">
+            and product_type in
+            <foreach collection="productTypes" item="productType" open="(" separator="," close=")">
+                #{productType}
+            </foreach>
+        </if>
+        <include refid="TrustedLocationExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+        <!-- 2026-11-19：前缀分层。实测输入 "kafka" 时前三位**没有一个前缀命中**
+             （datasync_plus-ta-kafka-offset-… 之类词内命中排在前），打字建议明显不合直觉。
+             分层只影响同级内先后，不改变候选集：取首个 token 作前缀判据（单关键词输入时
+             即整串；token 为空时退回纯 BM25）。用 #{prefixTokens[0]} 而非新增参数，
+             是为了不动 mapper 签名——上一轮为此改 7 处 mock 反而把后端弄成编译不过。 -->
+        order by
+        <if test="prefixTokens != null and prefixTokens.size() > 0">
+            case
+                when lower(name_exact) = lower(#{prefixTokens[0]}) then 0
+                when lower(name_exact) like lower(#{prefixTokens[0]}) || '%' then 1
+                else 2
+            end,
+        </if>
+            pdb.score(id) desc
+        limit #{limit}
+    </select>
+
+    <!-- ============ Task 7：stats / options facets（投影唯一路径） ============
+         统一口径：catalog_origin + active=true + 可选权限 source_key EXISTS
+         半连接（authzSourceKeys null=全开；空集合非法——调用侧短路不触本查询）。 -->
+    <sql id="DocActiveWhere">
+        catalog_origin = #{origin}
+        and active = true
+        <include refid="TrustedLocationExists">
+            <property name="doc" value="infra_resource_search_doc"/>
+        </include>
+    </sql>
+
+    <!-- stats 聚合单查询（2.0.0 性能终局）：GROUPING SETS 一次扫描出全部统计
+         （旧 5 查询并行版 DB 侧竞争实测 900ms）。维度列判定分组：product_type 与
+         structure_status 均非空=产品×结构交叉行（第四十九轮健康热力格），resource_type
+         非空=TypeCount 行，structure_status 非空=StructureCount 行，product_type
+         非空=ProductCount 行，全空=总计行（logical_count=逻辑组数，member_sum=物理数）。
+         投影表三列均 NOT NULL，null 即分组占位，无冲突。排序由服务侧
+         （logicalCount desc）保证——SQL 各分组集无法统一排序。 -->
+    <select id="statsAggregate" resultType="io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO">
+        select resource_type as resourceType,
+               structure_status as structureStatus,
+               product_type as productType,
+               count(1) as logicalCount,
+               sum(member_count) as memberSum
+        from infra_resource_search_doc
+        where <include refid="DocActiveWhere"/>
+        group by grouping sets ((product_type, structure_status), (resource_type), (structure_status), (product_type), ())
+    </select>
+
+    <select id="selectAdoptedGroupTotal" resultType="java.lang.Long">
+        select case when count(1) = 0 then cast(null as bigint)
+                    else count(1) filter (where source_count &gt; 1)
+               end
+        from infra_resource_search_doc
+        where catalog_origin = #{origin}
+    </select>
+
+    <!-- environments TEXT[]：unnest 展开为单环境维度（GROUP BY 数组值本身不是环境粒度）。
+         逗号连接 = 对集合返回函数的隐式 LATERAL（CROSS JOIN 引用左侧列须显式 LATERAL，勿改写）。
+         权限下推：EXISTS 半连接（外层别名 d）。 -->
+    <select id="selectEnvironmentFacet" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select e as facetValue, count(1) as facetCount
+        from infra_resource_search_doc d, unnest(d.environments) as e
+        where d.catalog_origin = #{origin}
+          and d.active = true
+        <include refid="TrustedLocationExists">
+            <property name="doc" value="d"/>
+        </include>
+        group by e order by e asc
+    </select>
+
+    <select id="selectProductFacet" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select product_type as facetValue, count(1) as facetCount
+        from infra_resource_search_doc
+        where <include refid="DocActiveWhere"/>
+        group by product_type order by product_type asc
+    </select>
+
+    <select id="selectResourceTypeFacet" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select resource_type as facetValue, count(1) as facetCount
+        from infra_resource_search_doc
+        where <include refid="DocActiveWhere"/>
+        group by resource_type order by resource_type asc
+    </select>
+</mapper>

@@ -1,0 +1,43 @@
+-- ============================================================================
+-- V20__saved_view_resource_locator_scope.sql （PostgreSQL / PolarDB 方言）
+-- 常用视图域扩容：scope 取值域 connections → connections + resource-locator。
+-- 资源定位页（#/resource-locator）的 keyword + 8 维过滤组合（DEGRADED+BLOCKED、
+-- STRUCTURE_DRIFT 等排障组合）此前只能 URL 书签，现在可以命名保存/一键回到。
+--
+-- 【只写 PG 一侧，不建 MySQL 对应文件】
+--   裁定同 V13：默认 locations = classpath:infra-schema-pg，旧 infra-schema（MySQL 方言）
+--   废弃保留、不再被默认装配执行。由 SavedViewMigrationTest#
+--   deprecatedMysqlDirectoryGetsNoNewMigrationForThisTable 守卫（版本区间已扩到本文件）。
+--
+-- 【为什么是改约束而不是改 V13】
+--   InfrastructureSchemaScriptRunner 每次启动按文件名字典序重跑全部 V*.sql，
+--   V13 是历史迁移，已建表的存量库上 CREATE TABLE IF NOT EXISTS 会整段跳过——
+--   改 V13 的 CHECK 对存量库永远不生效。CHECK 的修正在迁移体系里只能走新版本号。
+--   字典序上 "V13" < "V20"（且 V20 落在 V1__/V2__ 之前也不依赖它们任何对象），
+--   本文件执行时 infra_saved_view 必已由 V13 建出。
+--
+-- 【幂等是硬要求，不是风格】
+--   runner 任一语句失败即抛启动异常（InfrastructureSchemaScriptRunner:34-38），
+--   所以不能用裸 ADD CONSTRAINT——第二次启动会撞「约束已存在」直接炸。
+--   先 DROP CONSTRAINT IF EXISTS 再 ADD：重复执行时先删掉同定义旧约束再重建，
+--   每次都成功，终态恒定。代价是重建瞬间约束短暂不存在（单语句间无 DML 并发面，
+--   启动期 runner 串行执行，无实际窗口）。
+--
+-- 【取值域必须与 InfrastructureSavedViewCodec.supportedScopes() 逐字一致】
+--   与 V13 头部注释同一条纪律：白名单的正本是编解码器（有 encode/decode 的域才有视图），
+--   CHECK 只是它在 DDL 上的影子。resource-locator 域的编解码器
+--   （encodeResource/decodeResource/resourceUrlFragment）与本文件在同一次变更里落地。
+--   由 SavedViewMigrationTest#checkConstraintValueDomainMatchesTheCodecScopesVerbatim
+--   机械比对（比对对象已扩为 V13+V20 的并集）。
+--
+-- 【权限下推不在 DDL 层】
+--   第二个页面域出现后，saved-views 端点的一刀切单权限串按
+--   InfrastructureSavedViewControllerTest 的预言守卫改为「粗门禁（两权之一）+
+--   按 scope 分权」，那是控制器层的事，本文件只管取值域。
+--
+-- 幂等：DROP CONSTRAINT IF EXISTS + 同名重建；无过程块、无 DO $$（行尾分号切分器要求）。
+-- ============================================================================
+
+ALTER TABLE infra_saved_view DROP CONSTRAINT IF EXISTS chk_infra_saved_view_scope;
+ALTER TABLE infra_saved_view ADD CONSTRAINT chk_infra_saved_view_scope
+    CHECK (scope IN ('connections', 'resource-locator'));

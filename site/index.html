@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="spring-starter-integration-platform (3.0.0.RELEASE)：AI 原生 MCP 基础设施控制面与瘦库 Spring Boot 3.4 Starter（BOOT-INF=0）。13 读写分离工具 / 76 动作 / 14 套 SRE 提示词，一跳并发诊断、省 51.9% Token、PG 16 V35 15.2ms 检索，生产写删硬禁。" />
+  <meta name="theme-color" content="#090d12" />
+  <title>InfraPlatform · AI 原生 MCP 基础设施控制面（Spring Boot 3.4 Starter）</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090d12'/%3E%3Cpath d='M8 11l8-5 8 5-8 5-8-5zm0 6l8 5 8-5m-16 6l8 5 8-5' fill='none' stroke='%2314c8b0' stroke-width='2.1' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <a class="skip-link" href="#main-content" data-i18n="nav.skip">跳到主要内容</a>
+
+  <header class="site-head">
+    <a class="brand" href="https://github.com/dengmeiluan/spring-starter-integration-platform" aria-label="InfraPlatform GitHub">
+      <svg class="brand-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <path d="M4 7.5 12 3l8 4.5-8 4.5-8-4.5Zm0 5L12 17l8-4.5M4 17l8 4.5 8-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="brand-name">InfraPlatform</span>
+      <span class="brand-tail">/ AI-NATIVE MCP STARTER</span>
+    </a>
+    <nav class="site-nav" aria-label="主导航">
+      <a href="#workbench" data-i18n="nav.workbench">控制面</a>
+      <a href="#mcp" data-i18n="nav.mcp">AI 原生 MCP</a>
+      <a href="#showcase" data-i18n="nav.showcase">11 张实拍</a>
+      <a href="#architecture" data-i18n="nav.architecture">PG 16 引擎</a>
+      <a href="#host" data-i18n="nav.host">宿主 SPI</a>
+      <button type="button" class="lang-toggle" data-language-toggle aria-label="切换中英文">EN</button>
+      <a class="nav-cta" href="./demo/">
+        <span data-i18n="nav.demo">打开演示</span>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </a>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <section class="hero" id="workbench">
+      <div class="hero-copy">
+        <p class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span data-i18n="hero.eyebrow">3.0.0.RELEASE · AI 原生 MCP 基础设施控制面 · 瘦库 BOOT-INF=0</span>
+        </p>
+        <h1 data-i18n-html="hero.title">AI 原生 MCP 控制面，<br /><em>一跳 SRE 诊断。</em></h1>
+        <p class="lede" data-i18n="hero.lede">
+          为 AI 时代 Spring Boot 3.4（Java 21）打造的嵌入式基础设施控制面。将 Nacos、PolarDB / PostgreSQL、MySQL、Redis、Kafka、RocketMQ、RabbitMQ、Elasticsearch、Milvus 统一收编至 PG 16 V35（15.2ms 聚合），向 33+ AI Agent 提供严格契约、极省 Token、生产写删硬禁的一跳 MCP 诊断网关。
+        </p>
+        <p class="hero-version">
+          <strong>13 Tools · 76 Ops · 14 Prompts</strong>
+          <span class="dot" aria-hidden="true"></span>
+          <span>Java 21 · Boot 3.4</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span>PG 16 V35 · 15.2ms</span>
+        </p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="./demo/#/mcp">
+            <span data-i18n="hero.ctaDemo">体验 MCP 演示</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M3.5 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+          <a class="button button-quiet" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/AGENT_SETUP.md" data-i18n="hero.ctaAgent">AI 一键搭建</a>
+          <a class="button button-ghost" href="https://github.com/dengmeiluan/spring-starter-integration-platform/releases" data-i18n="hero.ctaReleases">下载三端 EXE</a>
+        </div>
+        <p class="hero-note" data-i18n="hero.note">离线合成数据演示 · 7 个路由零后端直跑 · Fail-Closed 白名单生产写删永不可用</p>
+      </div>
+
+      <div class="workbench" aria-label="控制面六大核心模式交互预览">
+        <div class="workbench-top">
+          <span class="wb-dot" aria-hidden="true"></span>
+          <span>AI-NATIVE CONTROL PLANE TELEMETRY</span>
+          <span class="wb-top-right">BOOT-INF=0 · 3.0.0.RELEASE</span>
+        </div>
+        <div class="workbench-body">
+          <div class="mode-rail" role="tablist" aria-label="控制面模式">
+            <button type="button" class="mode is-active" role="tab" aria-selected="true" tabindex="0" data-workbench-tab="diagnose">
+              <span class="mode-idx">01</span><span data-i18n="wb.tab.diagnose">MCP 一跳诊断</span>
+            </button>
+            <button type="button" class="mode" role="tab" aria-selected="false" tabindex="-1" data-workbench-tab="tokens">
+              <span class="mode-idx">02</span><span data-i18n="wb.tab.tokens">省 Token · 33 客户端</span>
+            </button>
+            <button type="button" class="mode" role="tab" aria-selected="false" tabindex="-1" data-workbench-tab="spi">
+              <span class="mode-idx">03</span><span data-i18n="wb.tab.spi">四档凭据 · 生产硬禁</span>
+            </button>
+            <button type="button" class="mode" role="tab" aria-selected="false" tabindex="-1" data-workbench-tab="resources">
+              <span class="mode-idx">04</span><span data-i18n="wb.tab.resources">资源中心 · PG V35</span>
+            </button>
+            <button type="button" class="mode" role="tab" aria-selected="false" tabindex="-1" data-workbench-tab="connections">
+              <span class="mode-idx">05</span><span data-i18n="wb.tab.connections">连接中心</span>
+            </button>
+            <button type="button" class="mode" role="tab" aria-selected="false" tabindex="-1" data-workbench-tab="configs">
+              <span class="mode-idx">06</span><span data-i18n="wb.tab.configs">配置中心 · Diff</span>
+            </button>
+          </div>
+
+          <div class="query-desk">
+            <div class="query-head">
+              <span class="query-label" data-workbench-label>MCP ONE-HOP HUB / INFRA_DIAGNOSE</span>
+              <span class="query-state">
+                <span class="state-dot" aria-hidden="true"></span>
+                <span data-workbench-state>6 VIRTUAL-THREAD ACTIONS · 0 NULLS</span>
+              </span>
+            </div>
+            <pre class="query-code" aria-live="polite"><code data-workbench-code>{
+  "tool": "infra_diagnose",
+  "arguments": {
+    "action": "env-diff",
+    "target": "order-service",
+    "leftEnvironment": "qa",
+    "rightEnvironment": "uat"
+  }
+}</code></pre>
+            <div class="result-strip">
+              <div class="result-meta">
+                <span data-workbench-metric-label>ENV-DIFF</span>
+                <strong data-workbench-metric-value>297 ms</strong>
+                <span class="result-sub" data-workbench-metric-sub>6-WAY PARALLEL · DRAFT 2020-12</span>
+              </div>
+              <div class="result-badges" data-workbench-badges>
+                <span class="badge-chip is-teal">ONE-HOP SRE HUB</span>
+                <span class="badge-chip">0 ONEOF / 0 NULLS</span>
+                <span class="badge-chip is-amber">NEXTCALL SELF-HEAL</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="workbench-foot">
+          <span>VIRTUAL THREADS</span>
+          <span>DRAFT 2020-12 · 0 NULLS</span>
+          <span>KEYBOARD ← ↑ ↓ →</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="spec-rail" aria-label="可核验工程事实">
+      <div class="spec">
+        <span class="spec-value">13 Tools · 76 Ops</span>
+        <span class="spec-label" data-i18n="spec.s1.label">读写分离 · 权限自裁</span>
+        <span class="spec-sub" data-i18n="spec.s1.sub">只读 Key 自动裁剪为 9 工具 · 14 提示词 · 3 URI + 3 模板</span>
+      </div>
+      <div class="spec">
+        <span class="spec-value">-95% / -51.9%</span>
+        <span class="spec-label" data-i18n="spec.s2.label">双层 LLM Token 工程</span>
+        <span class="spec-sub" data-i18n="spec.s2.sub">census 摘要 + Compact-Text 无损 structuredContent</span>
+      </div>
+      <div class="spec">
+        <span class="spec-value">15.2 ms</span>
+        <span class="spec-label" data-i18n="spec.s3.label">PG 16 V35 索引仅扫描</span>
+        <span class="spec-sub" data-i18n="spec.s3.sub">61,339 逻辑资源聚合 · 提速 ~36×</span>
+      </div>
+      <div class="spec">
+        <span class="spec-value">33+ Clients</span>
+        <span class="spec-label" data-i18n="spec.s4.label">三端单文件 stdio 桥</span>
+        <span class="spec-sub" data-i18n="spec.s4.sub">Win / Linux / macOS ARM64 + 一键备份落盘 CLI</span>
+      </div>
+      <div class="spec">
+        <span class="spec-value">8,205+ Tests</span>
+        <span class="spec-label" data-i18n="spec.s5.label">全栈自动化门禁</span>
+        <span class="spec-sub" data-i18n="spec.s5.sub">5,574 Java · 2,631 契约 · 240 可达 · 42 AA</span>
+      </div>
+    </section>
+
+    <section class="section section-mcp" id="mcp">
+      <div class="mcp-head">
+        <div>
+          <h2 data-i18n-html="mcp.title">面向 AI 时代原生重构，<br /><em>而不是把 MCP 当附录。</em></h2>
+        </div>
+        <p class="section-lede" data-i18n="mcp.lede">
+          从多轮胶水盲查进化到一跳有界并发诊断：全量注册 13 读写分离工具 / 76 动作 / 14 套 SRE 提示词 / 6 资源与模板，严格遵循 JSON Schema Draft 2020-12（0 oneOf / 0 null），只读 Key 自动裁剪至 9 个安全工具（≤ 32 KB），配错凭据口径自动回落最严 meta 档，生产写删在代码层永久禁止。
+        </p>
+      </div>
+
+      <figure class="blueprint-frame mcp-blueprint">
+        <div class="frame-bar">
+          <div class="frame-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <em class="frame-route">AI-ERA MCP CLOSED LOOP · BEFORE vs. AFTER · 3.0.0.RELEASE</em>
+          <a class="frame-open" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/AGENT_SETUP.md">
+            <span data-i18n="mcp.agentLink">复制 AI 一键接入契约</span>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+        </div>
+        <div class="blueprint-viewport">
+          <img src="./assets/ai-mcp-workflow.svg" alt="从多轮查证到一跳诊断：传统 AI Agent 接入基础设施五大死穴与 InfraPlatform 原生 MCP 工程闭环对比" width="1200" height="680" loading="lazy" />
+        </div>
+      </figure>
+
+      <div class="playbook-strip" aria-label="可直接复制给 AI Agent 的 SRE 剧本">
+        <div class="playbook-head">
+          <span class="pillar-kicker">COPY-PASTE TO CLAUDE CODE · CURSOR · CODEX</span>
+          <h3 data-i18n="mcp.playbooks.title">三条真实 SRE 自然语言剧本（接入即可一跳触发）</h3>
+        </div>
+        <div class="playbook-grid">
+          <article class="playbook-card">
+            <div class="playbook-meta">
+              <span class="badge-chip is-teal">env-diff · 297ms</span>
+              <button type="button" class="copy-btn" data-copy-i18n="mcp.pb1.prompt" data-i18n="btn.copy">复制</button>
+            </div>
+            <p class="playbook-prompt" data-i18n="mcp.pb1.prompt">用 infra_diagnose 的 env-diff 对比 qa 与 uat 的 order-service，列出配置、连接和健康差异及证据。</p>
+          </article>
+          <article class="playbook-card">
+            <div class="playbook-meta">
+              <span class="badge-chip is-amber">blast-radius · 210ms</span>
+              <button type="button" class="copy-btn" data-copy-i18n="mcp.pb2.prompt" data-i18n="btn.copy">复制</button>
+            </div>
+            <p class="playbook-prompt" data-i18n="mcp.pb2.prompt">用 infra_diagnose 的 blast-radius 查 order-service 关联连接重启的影响范围，标明受影响服务、配置引用与证据。</p>
+          </article>
+          <article class="playbook-card">
+            <div class="playbook-meta">
+              <span class="badge-chip">triage + nextCall · 367ms</span>
+              <button type="button" class="copy-btn" data-copy-i18n="mcp.pb3.prompt" data-i18n="btn.copy">复制</button>
+            </div>
+            <p class="playbook-prompt" data-i18n="mcp.pb3.prompt">用 infra_diagnose 的 triage 排查 uat 订单服务超时线索，给出脱敏证据与下一步可执行只读建议。</p>
+          </article>
+        </div>
+      </div>
+
+      <div class="transport-grid">
+        <article class="transport">
+          <div class="transport-top">
+            <span class="transport-index">A</span>
+            <span class="transport-pill">HTTP 200 · -51.9% WIRE</span>
+          </div>
+          <h3>Streamable HTTP · POST /mcp</h3>
+          <p data-i18n="mcp.c1">无状态 JSON-RPC 与发现卡（server/discover + ?surface=compact），支持 Bearer / X-Mcp-Token、Batch 逐条审计配额、429/403 分层与 2s 异步真取消；发送 X-MCP-Compact-Text: true 再省 51.9% 流量并 100% 保留 structuredContent。</p>
+          <div class="code-row">
+            <code class="inline-code">X-MCP-Compact-Text: true</code>
+            <button type="button" class="copy-btn" data-copy="curl -sS -X POST http://127.0.0.1:18080/mcp -H 'Content-Type: application/json' -H 'Authorization: Bearer <TOKEN>' -H 'X-MCP-Compact-Text: true' -d '{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;tools/call&quot;,&quot;params&quot;:{&quot;name&quot;:&quot;infra_diagnose&quot;,&quot;arguments&quot;:{&quot;action&quot;:&quot;triage&quot;,&quot;query&quot;:&quot;orders&quot;}}}'" data-i18n="btn.copy">复制</button>
+          </div>
+        </article>
+
+        <article class="transport">
+          <div class="transport-top">
+            <span class="transport-index">B</span>
+            <span class="transport-pill">WIN · LINUX · MACOS ARM64</span>
+          </div>
+          <h3 data-i18n="mcp.c2.title">三端单文件 stdio 可执行桥</h3>
+          <p data-i18n="mcp.c2">基于 Node SEA 构建的零依赖单文件二进制（Windows x64 / Linux x64 / macOS ARM64），凭据仅经环境变量注入、永不进二进制，Release 同步附带 SHA256SUMS 与三端真机 E2E 冒烟。</p>
+          <div class="code-row">
+            <code class="inline-code">infra-mcp-windows-x64.exe</code>
+            <button type="button" class="copy-btn" data-copy="INFRA_MCP_URL=http://127.0.0.1:18080/mcp INFRA_MCP_TOKEN=<TOKEN> ./infra-mcp-linux-x64" data-i18n="btn.copy">复制</button>
+          </div>
+        </article>
+
+        <article class="transport">
+          <div class="transport-top">
+            <span class="transport-index">C</span>
+            <span class="transport-pill">33+ AI CLIENTS</span>
+          </div>
+          <h3 data-i18n="mcp.c3.title">一键探测与安全落盘 CLI</h3>
+          <p data-i18n="mcp.c3">内置 33+ 主流 AI 客户端单源模板生成器，支持 detect / probe / install --write / call，拒绝写入占位符 token，合并写入前自动备份原配置，配合 AGENT_SETUP.md 实现零人工闭环。</p>
+          <div class="code-row">
+            <code class="inline-code">infra-mcp install cursor --write</code>
+            <button type="button" class="copy-btn" data-copy="node infrastructure-spring-boot-starter/mcp/infra-mcp-cli.mjs install cursor --url http://127.0.0.1:18080/mcp --token <TOKEN> --write" data-i18n="btn.copy">复制</button>
+          </div>
+        </article>
+      </div>
+
+      <div class="mcp-bottom">
+        <div class="client-line" aria-label="支持一键生成配置的 AI 客户端">
+          <span>Claude Code</span><span>Cursor</span><span>Codex</span><span>VS Code</span><span>Windsurf</span><span>OpenCode</span><span>Cline</span><span>Zed</span><span>Kiro</span><span>TRAE</span><span>Copilot CLI</span><span>+22</span>
+        </div>
+        <a class="text-link" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/MCP.md">
+          <span data-i18n="mcp.docLink">阅读完整 MCP 协议与权限契约</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section section-showcase" id="showcase">
+      <div class="section-head">
+        <h2 data-i18n-html="showcase.title">十一张真实控制台画面，<br /><em>四联 MCP 专题，所见即演示。</em></h2>
+        <p class="section-lede" data-i18n-html="showcase.lede">
+          全部 11 张画面均由当前源码构建的 React 19 + Ant Design 6 + Tailwind v4 控制台在真实无头 Chromium（1440×860）中拍摄，涵盖 4 张 MCP 专题（工具目录 / 33 家客户端 / 分级密钥与趋势 / HMAC 统一安全审计）与全七页亮暗双主题，与 <a class="inline-link" href="./demo/">/demo/ 在线演示站</a> 完全同源。
+        </p>
+      </div>
+
+      <div class="gallery-bar" role="tablist" aria-label="控制台真机画面切换">
+        <button type="button" class="gallery-tab is-active" role="tab" aria-selected="true" tabindex="0" data-gallery-tab="mcp-workbench">
+          <span>01</span><span data-i18n="gal.t1">MCP 工具目录</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="mcp-clients">
+          <span>02</span><span data-i18n="gal.t2">MCP 33 客户端</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="mcp-keys">
+          <span>03</span><span data-i18n="gal.t3">MCP 密钥配额</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="mcp-audit">
+          <span>04</span><span data-i18n="gal.t4">HMAC 安全审计</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="hero-console">
+          <span>05</span><span data-i18n="gal.t5">连接中心</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="connections-dark">
+          <span>06</span><span data-i18n="gal.t6">暗色主题</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="resource-locator">
+          <span>07</span><span data-i18n="gal.t7">资源中心</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="config-center">
+          <span>08</span><span data-i18n="gal.t8">配置中心</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="sources-rules">
+          <span>09</span><span data-i18n="gal.t9">接入与规则</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="pipeline-topology">
+          <span>10</span><span data-i18n="gal.t10">接入链路</span>
+        </button>
+        <button type="button" class="gallery-tab" role="tab" aria-selected="false" tabindex="-1" data-gallery-tab="platform-links">
+          <span>11</span><span data-i18n="gal.t11">平台链接</span>
+        </button>
+      </div>
+
+      <figure class="screenshot-frame">
+        <div class="frame-bar">
+          <div class="frame-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <em class="frame-route" data-gallery-route>#/mcp · TOOLS · REAL CHROMIUM 1440×860 · SYNTHETIC DATA</em>
+          <a class="frame-open" data-gallery-link href="./demo/#/mcp">
+            <span data-i18n="gal.open">在演示站打开此页</span>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+        </div>
+        <div class="frame-viewport">
+          <img
+            data-gallery-image
+            src="./assets/mcp-workbench.png"
+            alt="MCP 工具目录真实控制台截图：AI 一跳快捷诊断、13 工具 / 76 动作 / 14 提示词与无截断 JSON-RPC / CLI 双层预览"
+            width="1440"
+            height="860"
+            loading="eager"
+          />
+        </div>
+        <figcaption class="frame-caption" data-gallery-caption>
+          MCP 工具目录：内置 infra_diagnose 六动作一跳排障预设、13 工具 / 76 动作 / 14 套 SRE 提示词、无截断双层 JSON-RPC / CLI 命令预览与权限矩阵。
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="section-head">
+        <h2 data-i18n-html="arch.title">不是拼凑的运维脚本，<br /><em>是原生 PG 16 驱动的现代引擎。</em></h2>
+        <p class="section-lede" data-i18n="arch.lede">
+          全部运行时底座告别脆弱手搓实现：MCP 密钥、Bucket4j 限流桶、HMAC 防篡改审计、脱敏 Nacos 配置快照、依赖拓扑与三阶统一检索（EXACT / PREFIX / BM25）原生收编至 PostgreSQL 16，配合 Java 21 虚拟线程并发读与 Caffeine 3 长尾 SWR 缓存，做到冷热一致、毫秒响应。
+        </p>
+      </div>
+
+      <div class="pillar-grid">
+        <article class="pillar">
+          <span class="pillar-kicker">PG 16 · V28–V35</span>
+          <h3 data-i18n="arch.p1.title">覆盖索引与单趟对账</h3>
+          <p data-i18n="arch.p1.body">V35 物化 source_count 并建立覆盖索引 idx_infra_resource_search_doc_stats_v35（带 lock_timeout=10s），61,339 文档聚合降至 15.2ms；计数对账由 2N 子查询重写为单趟 GROUP BY。</p>
+        </article>
+        <article class="pillar">
+          <span class="pillar-kicker">JDK 21 · VIRTUAL THREADS</span>
+          <h3 data-i18n="arch.p2.title">有界并发与 30m SWR</h3>
+          <p data-i18n="arch.p2.body">infra_diagnose 的 env-diff（6 路并行，297ms）、triage、分面聚合与收养审计全跑在有界虚拟线程上；Caffeine 3 SWR 修复 60 秒过早逐出，全源授权自动走零子查询短路。</p>
+        </article>
+        <article class="pillar">
+          <span class="pillar-kicker">LIBRARY CONTRACT</span>
+          <h3 data-i18n="arch.p3.title">瘦库零胖包 · 宿主优先</h3>
+          <p data-i18n="arch.p3.body">spring-boot-maven-plugin 硬锁 skip=true，CI 断言 BOOT-INF=0 与 AutoConfiguration.imports；认证、审计、缓存、连接提供方与匹配规则全部声明式 SPI，缺核心 SPI 启动期 fail-fast。</p>
+        </article>
+        <article class="pillar">
+          <span class="pillar-kicker">FAIL-CLOSED GUARD</span>
+          <h3 data-i18n="arch.p4.title">生产写删永不可用</h3>
+          <p data-i18n="arch.p4.body">环境判定走 fail-closed 白名单（仅 dev / qa / uat / test / testing / sit 归类测试域，空值与未知环境一律按生产处理），McpProductionGuard 从协议层锁死生产写删，且经反向破坏测试自证必咬。</p>
+        </article>
+      </div>
+
+      <div class="compare-block">
+        <div class="compare-head">
+          <h3 data-i18n="compare.title">和常见零散方案的实质区别</h3>
+          <span class="compare-tag">ARCHITECTURE BENCHMARK</span>
+        </div>
+        <div class="compare-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="compare.col1">工程维度</th>
+                <th data-i18n="compare.col2">零散脚本 / 独立运维台 / 自建 MCP 桥</th>
+                <th data-i18n="compare.col3">spring-starter-integration-platform 3.0.0.RELEASE</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="compare.r1.k">接入与交付形态</td>
+                <td data-i18n="compare.r1.old">额外维护一套独立系统与登录账号，菜单与权限割裂</td>
+                <td data-i18n="compare.r1.now">单 Maven 依赖瘦库嵌入（BOOT-INF=0），无缝复用宿主登录态与权限 SPI</td>
+              </tr>
+              <tr>
+                <td data-i18n="compare.r2.k">检索与目录统计性能</td>
+                <td data-i18n="compare.r2.old">实时扫 Nacos / 中间件或 2N 相关子查询，动辄秒级超时</td>
+                <td data-i18n="compare.r2.now">原生 PG 16 V35 覆盖索引 15.2ms Index-Only Scan + 三阶 BM25 / Trigram 统一检索</td>
+              </tr>
+              <tr>
+                <td data-i18n="compare.r3.k">AI Agent 排障体验</td>
+                <td data-i18n="compare.r3.old">手写多轮胶水调用、schema 含 oneOf/null 导致严格客户端拒收、payload 270KB 爆上下文</td>
+                <td data-i18n="compare.r3.now">13 工具 / 76 动作 / 14 提示词 + infra_diagnose 一跳 6 路并发 + Draft 2020-12 零 null + Compact-Text 省 51.9%</td>
+              </tr>
+              <tr>
+                <td data-i18n="compare.r4.k">生产安全红线</td>
+                <td data-i18n="compare.r4.old">靠前端隐藏按钮或口头约定，凭据明文滞留在日志/配置导出中</td>
+                <td data-i18n="compare.r4.now">McpProductionGuard fail-closed 生产写删硬禁 + 四档凭据配错回落 meta + HMAC 防篡改审计</td>
+              </tr>
+              <tr>
+                <td data-i18n="compare.r5.k">开源交付与供应链</td>
+                <td data-i18n="compare.r5.old">仅放几张设计稿，缺离线演示、跨平台分发与可复现校验</td>
+                <td data-i18n="compare.r5.now">真机无后端 7 页演示 + GitHub Packages + Sources/Javadoc/CycloneDX SBOM + 三端单文件 EXE + SHA256SUMS</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <figure class="blueprint-frame">
+        <div class="frame-bar">
+          <div class="frame-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <em class="frame-route">RUNTIME ARCHITECTURE · SLIM STARTER (BOOT-INF=0) · PG 16 V35 · AI-NATIVE MCP</em>
+          <a class="frame-open" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/ARCHITECTURE.md">
+            <span data-i18n="arch.docLink">阅读完整架构文档</span>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+        </div>
+        <div class="blueprint-viewport">
+          <img src="./assets/architecture.svg" alt="spring-starter-integration-platform 全栈运行时架构蓝图" width="1200" height="700" loading="lazy" />
+        </div>
+      </figure>
+    </section>
+
+    <section class="section section-host" id="host">
+      <div class="host-copy">
+        <h2 data-i18n-html="host.title">三步嵌进宿主应用，<br /><em>或 60 秒本地起 Demo Host。</em></h2>
+        <p class="section-lede" data-i18n="host.lede">
+          引入单个瘦库依赖、提供一个 InfrastructureSecurityContext Bean 即可接入现有系统（多 MCP Starter 共存可自定义 infrastructure.mcp.path）；想先体验？仓内自带零外部依赖（内嵌 H2）的 infrastructure-demo-host，开箱即起七页控制台与 /mcp 端点。
+        </p>
+        <div class="host-links">
+          <a class="text-link" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/AGENT_SETUP.md">
+            <span data-i18n="host.agentSetup">AI 一键搭建契约 (AGENT_SETUP)</span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a class="text-link" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/QUICKSTART.md">
+            <span data-i18n="host.quickstart">完整 5 分钟上手</span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a class="text-link" href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/SPI-CONTRACT.md">
+            <span data-i18n="host.spi">声明式 SPI 契约</span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="host-panel">
+        <div class="host-tabs" role="tablist" aria-label="接入代码片段">
+          <button type="button" class="host-tab is-active" role="tab" aria-selected="true" data-host-tab="agent">AI 一键接入</button>
+          <button type="button" class="host-tab" role="tab" aria-selected="false" data-host-tab="maven">Maven</button>
+          <button type="button" class="host-tab" role="tab" aria-selected="false" data-host-tab="spi">SecurityContext SPI</button>
+          <button type="button" class="host-tab" role="tab" aria-selected="false" data-host-tab="demo">Demo Host (H2)</button>
+          <button type="button" class="copy-btn host-copy-btn" data-copy-host data-i18n="btn.copySnippet">复制代码</button>
+        </div>
+        <pre class="host-code"><code data-host-code># 1. Paste AGENT_SETUP.md into Claude Code / Cursor / Codex</code></pre>
+      </div>
+    </section>
+
+    <section class="star-cta">
+      <div class="star-copy">
+        <h2 data-i18n-html="cta.title">把企业基础设施安全交给 AI 时代，<br /><em>用一个可验证控制面收口。</em></h2>
+        <p data-i18n="cta.body">
+          如果它让你的 AI Agent 排障从 6 轮缩成 1 跳、帮你省下了一套独立运维台，或者第一次把生产基础设施安全接入 Claude Code / Cursor / Codex——欢迎在 GitHub 点亮 Star。
+        </p>
+      </div>
+      <div class="star-actions">
+        <a class="button button-primary" href="https://github.com/dengmeiluan/spring-starter-integration-platform">
+          <span>Star on GitHub</span>
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </a>
+        <a class="button button-quiet" href="./demo/#/mcp" data-i18n="cta.demo">先玩 MCP 演示</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="foot-brand">
+      <svg class="brand-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path d="M4 7.5 12 3l8 4.5-8 4.5-8-4.5Zm0 5L12 17l8-4.5M4 17l8 4.5 8-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <strong>spring-starter-integration-platform</strong>
+      <span data-i18n="foot.sub">3.0.0.RELEASE · Java 21 · Spring Boot 3.4 · PolarDB PG 16 · AI-Native MCP</span>
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform">GitHub</a>
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform/releases">Release</a>
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/AGENT_SETUP.md">AGENT_SETUP</a>
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/README_EN.md">English</a>
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/README.md">Docs</a>
+      <a href="https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/LICENSE">Apache-2.0</a>
+    </div>
+  </footer>
+
+  <script src="./main.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,378 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（Task 3 C1 教训，
+         包内先例 SearchDocMap / LogicalGroupMap）。本表九列全部显式声明。 -->
+    <resultMap id="UnifiedSearchDocMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc">
+        <id column="id" property="id"/>
+        <result column="object_type" property="objectType"/>
+        <result column="object_key" property="objectKey"/>
+        <result column="title" property="title"/>
+        <result column="subtitle" property="subtitle"/>
+        <result column="search_text" property="searchText"/>
+        <result column="environment" property="environment"/>
+        <result column="product_type" property="productType"/>
+        <result column="health_state" property="healthState"/>
+        <result column="namespace_id" property="namespaceId"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, object_type, object_key, title, subtitle, search_text,
+        environment, product_type, health_state, namespace_id, update_time
+    </sql>
+
+    <!-- Search rows deliberately omit search_text and source_keys. They can be large and
+         are only needed by the index predicate, never by REST/MCP response assembly. -->
+    <sql id="SearchResultColumns">
+        id, object_type, object_key, title, subtitle,
+        environment, product_type, health_state, namespace_id, update_time
+    </sql>
+
+    <!-- 整行重写 upsert。update_time 显式推进：V11 文件头写明 PG 无
+         ON UPDATE CURRENT_TIMESTAMP 的列级语法，而本表**会真的 UPDATE 单行**，
+         不显式写就会停在插入时刻、与 MySQL 侧行为分叉。三条写路径（本 upsert +
+         下面两条 set-based 重算）必须一致地推进它。
+         source_keys（V19）：仅 RESOURCE 语义上有值，但 upsert 是整行重写、
+         CONNECTION 路径恒写 null——显式落列而非省略，避免与 rebuildResourceDocs
+         的写入口径分叉（省略列=依赖 DEFAULT NULL，语义等价但两处形态不一致）。 -->
+    <insert id="upsertBatch">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, source_keys, namespace_id, update_time)
+        VALUES
+        <foreach collection="docs" item="d" separator=",">
+            (#{d.objectType}, #{d.objectKey}, #{d.title}, #{d.subtitle}, #{d.searchText},
+             #{d.environment}, #{d.productType}, #{d.healthState},
+             #{d.sourceKeys, typeHandler=io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler},
+             #{d.namespaceId},
+             CURRENT_TIMESTAMP)
+        </foreach>
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
+            namespace_id = EXCLUDED.namespace_id,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <select id="findObjectKeysByType" resultType="string">
+        select object_key
+        from infra_unified_search_doc
+        where object_type = #{objectType}
+    </select>
+
+    <delete id="deleteByObjectKeys">
+        delete from infra_unified_search_doc
+        where object_type = #{objectType}
+          and object_key in
+        <foreach collection="objectKeys" item="objectKey" open="(" separator="," close=")">
+            #{objectKey}
+        </foreach>
+    </delete>
+
+    <!-- 2.0.218 增量镜像（资源对账逐批调用）：与 rebuildResourceDocs 同一 SELECT 口径，
+         只加 identity 过滤 + ON CONFLICT。此前 RESOURCE 分区只在启动对账时全量重灌，
+         扫描持续新增/下线的资源在两次启动之间不会反映到统一检索（克隆库实测
+         unified=48343 落后 docs=48348 且随扫描继续拉大）。 -->
+    <insert id="upsertResourceDocsByIdentities">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, source_keys, update_time)
+        SELECT 'RESOURCE',
+               d.logical_identity,
+               d.display_name,
+               d.parent_path,
+               d.search_text,
+               CASE WHEN array_length(d.environments, 1) = 1
+                    THEN d.environments[1] ELSE NULL END,
+               d.product_type,
+               NULL,
+               (SELECT array_agg(DISTINCT c.source_key::text)
+                FROM infra_resource_catalog c
+                WHERE c.catalog_origin = d.catalog_origin
+                  AND c.active = true
+                  AND c.logical_identity = d.logical_identity),
+               CURRENT_TIMESTAMP
+        FROM infra_resource_search_doc d
+        WHERE d.catalog_origin = #{origin}
+          AND d.active = true
+          AND d.logical_identity IN
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="deleteResourceDocsByIdentities">
+        delete from infra_unified_search_doc
+        where object_type = 'RESOURCE'
+          and object_key in
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+    </delete>
+
+    <delete id="deleteByObjectType">
+        delete from infra_unified_search_doc where object_type = #{objectType}
+    </delete>
+
+    <select id="countByObjectType" resultType="long">
+        select count(1) from infra_unified_search_doc where object_type = #{objectType}
+    </select>
+
+    <!-- Startup repair for a missing CONFIG partition. The source table stores only masked
+         config content and credential-free host coordinates. ON CONFLICT makes concurrent
+         multi-instance warmup idempotent. -->
+    <insert id="rebuildConfigDocsFromSnapshots">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text, environment,
+             product_type, health_state, source_keys, namespace_id, update_time)
+        SELECT 'CONFIG',
+               namespace_id || '|' || group_name || '|' || data_id,
+               data_id,
+               namespace_id || ' / ' || group_name,
+               concat_ws(' ', data_id, group_name, namespace_id, environment,
+                         referenced_hosts, search_text),
+               environment,
+               NULL,
+               NULL,
+               NULL,
+               namespace_id,
+               CURRENT_TIMESTAMP
+        FROM infra_config_snapshot
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            namespace_id = EXCLUDED.namespace_id,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- set-based 资源分区重算：从 V5 资源检索投影整表推导，83 万行不进 Java。
+         environment 的取值是有意的降级而非截断：资源逻辑组的 environments 是
+         TEXT[]（一个组可能横跨 dev/qa/prod），而本表 environment 是单值 VARCHAR(32)。
+         跨多环境时写 NULL——写 environments[1] 会给一个横跨三环境的组贴上
+         「dev」的标签，那是**错的**而不只是少的；array_to_string 则可能超出 32 长度
+         被静默截断。宁可让这类组在环境维上不可筛，也不给错误的环境归属。
+         health_state 恒 NULL：V11 定义为仅连接有值。
+         source_keys（V19，2026-11-21 波8 R166 B4）：按 logical_identity 关联子查询聚合
+         该逻辑组全部活跃位置的 source_key（distinct + ::text 归一 char(64)→text）。
+         一个组可横跨多个来源位置，行级可见性=「任一位置的 source_key 被授权」，
+         故必须聚合全集而非任取其一。无活跃位置的组写 NULL——查询侧按 fail-closed
+         丢弃该行（旧行/孤儿行的诚实形态，不编造空数组冒充「判据存在但无授权」）。 -->
+    <insert id="rebuildResourceDocs">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, source_keys, update_time)
+        SELECT 'RESOURCE',
+               d.logical_identity,
+               d.display_name,
+               d.parent_path,
+               d.search_text,
+               CASE WHEN array_length(d.environments, 1) = 1
+                    THEN d.environments[1] ELSE NULL END,
+               d.product_type,
+               NULL,
+               (SELECT array_agg(DISTINCT c.source_key::text)
+                FROM infra_resource_catalog c
+                WHERE c.catalog_origin = d.catalog_origin
+                  AND c.active = true
+                  AND c.logical_identity = d.logical_identity),
+               CURRENT_TIMESTAMP
+        FROM infra_resource_search_doc d
+        WHERE d.catalog_origin = #{origin}
+          AND d.active = true
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- set-based 平台链接分区重算。deleted = false：软删的链接必须同步从命令面板消失。
+         search_text 只拼 link_name / platform_group / remark ——**刻意不含 url 与
+         account**：secret_cipher 自不必说，url 与 account 虽然本就随 selectAllActive
+         直出给同权限用户，但检索正文是另一个暴露面（命中片段会出现在候选列表里，
+         且本表的读者权限由 objectTypes 白名单控制、与链接详情接口不是同一道门）。
+         按最小暴露面取舍：用户按链接名/分组/备注找链接，不按主机名找。
+         product_type / health_state 恒 NULL：平台链接无这两个语义。 -->
+    <insert id="rebuildPlatformLinkDocs">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, update_time)
+        SELECT 'PLATFORM_LINK',
+               cast(l.id as varchar),
+               l.link_name,
+               l.platform_group,
+               concat_ws(' ', l.link_name, l.platform_group, l.remark),
+               l.environment,
+               NULL,
+               NULL,
+               CURRENT_TIMESTAMP
+        FROM infra_platform_link l
+        WHERE l.deleted = false
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- 维护路径超时豁免：SET LOCAL 仅当前事务生效，检索语句仍受连接级 5s 保护
+         （最小特权）。必须在维护事务内首条执行——资源分区重算是 83 万行 × BM25
+         索引维护，与 V5 rebuildProjection 同一量级，实测会被连接级超时掐断。 -->
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
+    <!-- Shared type and row-level authorization for all search tiers.
+         RESOURCE/SOURCE require explicit authzSourceKeys; CONFIG requires explicit
+         visible namespaceIds (fail-closed at the SQL layer even if a caller passes null). -->
+    <sql id="SearchAuthorizationFilter">
+        and (
+            object_type not in ('RESOURCE', 'SOURCE')
+            <if test="authzSourceKeys != null and authzSourceKeys.size() > 0">
+                or (object_type = 'RESOURCE'
+                    and source_keys is not null
+                    and source_keys &amp;&amp; ARRAY
+                    <foreach collection="authzSourceKeys" item="authzSourceKey" open="[" separator="," close="]::text[]">
+                        #{authzSourceKey}
+                    </foreach>)
+                or (object_type = 'SOURCE'
+                    and object_key in
+                    <foreach collection="authzSourceKeys" item="authzSourceKey2" open="(" separator="," close=")">
+                        #{authzSourceKey2}
+                    </foreach>)
+            </if>
+        )
+        and (
+            object_type != 'CONFIG'
+            <if test="namespaceIds != null and namespaceIds.size() > 0">
+                or namespace_id in
+                <foreach collection="namespaceIds" item="authzNamespaceId" open="(" separator="," close=")">
+                    #{authzNamespaceId}
+                </foreach>
+            </if>
+        )
+    </sql>
+
+    <!-- MCP scope is enforced in SQL. CONFIG namespaces are checked here and again on the
+         snapshot coordinate path, while other object types retain their existing semantics. -->
+    <sql id="SearchOptionalScopes">
+        <if test="environments != null and environments.size() > 0">
+            and lower(environment) in
+            <foreach collection="environments" item="environment" open="(" separator="," close=")">
+                lower(#{environment})
+            </foreach>
+        </if>
+        <if test="namespaceIds != null and namespaceIds.size() > 0">
+            and (object_type != 'CONFIG' or namespace_id in
+            <foreach collection="namespaceIds" item="namespaceId" open="(" separator="," close=")">
+                #{namespaceId}
+            </foreach>)
+        </if>
+    </sql>
+
+    <sql id="SearchConfigEnvironmentScope">
+        <if test="configEnvironments != null and configEnvironments.size() > 0">
+            and (object_type != 'CONFIG' or lower(environment) in
+            <foreach collection="configEnvironments" item="configEnvironment"
+                     open="(" separator="," close=")">
+                lower(#{configEnvironment})
+            </foreach>)
+        </if>
+    </sql>
+
+    <!-- Exact tier uses the V31 lower(object_key/title) expression indexes. -->
+    <select id="searchExact" resultMap="UnifiedSearchDocMap">
+        select <include refid="SearchResultColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        and (lower(object_key) = lower(#{keyword}) or lower(title) = lower(#{keyword}))
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by case when lower(object_key) = lower(#{keyword}) then 0 else 1 end asc,
+                 lower(title) asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <!-- Prefix tier binds a literal escaped prefix, so user '%' and '_' stay data. -->
+    <select id="searchPrefix" resultMap="UnifiedSearchDocMap">
+        select <include refid="SearchResultColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        and (lower(object_key) like #{keywordPrefix} escape '!'
+             or lower(title) like #{keywordPrefix} escape '!')
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by lower(title) asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <!-- BM25 recall remains bounded and score-ordered as the third tier. -->
+    <select id="search" resultMap="UnifiedSearchDocMap">
+        select <include refid="SearchResultColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
+            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
+        </foreach>
+        <include refid="SearchConfigEnvironmentScope"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by pdb.score(id) desc, title asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+
+    <select id="searchScoped" resultMap="UnifiedSearchDocMap">
+        select <include refid="SearchResultColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
+            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
+        </foreach>
+        <include refid="SearchOptionalScopes"/>
+        <include refid="SearchConfigEnvironmentScope"/>
+        <include refid="SearchAuthorizationFilter"/>
+        order by pdb.score(id) desc, title asc, object_type asc, object_key asc
+        limit #{limit}
+    </select>
+</mapper>

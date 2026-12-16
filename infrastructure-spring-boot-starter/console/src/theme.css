@@ -1,0 +1,119 @@
+/* 基础设施控制台 · 精密控制面 v4 全局基座样式（2026-12-07）
+   设计令牌唯一来源：src/design/tokens.ts → src/design/tokens.css（npm run tokens）。
+   本文件只管文档根、浏览器原生表面（选区/光标/滚动条/焦点环）与壳层主骨架。 */
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+i,
+em {
+  font-style: normal;
+}
+
+/* 浏览器原生表面同源化：选区、输入光标、焦点环、细滚动条都走设计令牌 */
+::selection {
+  background: var(--infra-primary-bg);
+  color: var(--infra-text);
+}
+
+input,
+textarea {
+  caret-color: var(--infra-primary);
+}
+
+:where(a, button, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--infra-primary);
+  outline-offset: 2px;
+}
+
+/* 细滚动条：全站统一，亮暗双主题自动随令牌切换 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--infra-border-secondary) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--infra-border-secondary);
+  border-radius: var(--infra-radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--infra-text-tertiary);
+}
+
+body {
+  background: var(--infra-shell-bg);
+  color: var(--infra-text);
+  font-family: var(--infra-font-sans);
+  font-size: var(--infra-font-size-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+:root {
+  --infra-shell-budget: 0px;
+}
+
+.page-panel {
+  min-height: calc(100vh - var(--infra-shell-budget));
+  padding: 20px 24px 12px;
+  background: var(--infra-panel-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.toolbar-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 精密控制面壳层：冷灰侧栏 + 工作区主面 */
+.infra-console-shell {
+  display: flex;
+  flex-direction: row;
+  height: 100vh;
+  background: var(--infra-shell-bg);
+}
+
+.infra-console-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100vh;
+  background: var(--infra-panel-bg);
+}
+
+.infra-console-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}

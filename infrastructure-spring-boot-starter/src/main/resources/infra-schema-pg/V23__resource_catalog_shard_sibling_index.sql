@@ -1,0 +1,7 @@
+-- 2026-11-26（2.0.173）：跨源收养查询索引——改为应用就绪后异步在线构建。
+--
+-- 历史：2.0.172 曾在此直接 CREATE INDEX（1.3M 行）；宿主 PG 会话 statement_timeout
+-- 取消构建导致 Flyway 迁移失败、实例启动失败（已回滚 2.0.171 恢复）。
+-- 现在由 InfrastructureCatalogIndexInitializer 在 ApplicationReadyEvent 后以
+-- CREATE INDEX CONCURRENTLY 幂等构建（失败只告警、下次启动重试，不拦启动）。
+-- 本迁移保留为空占位：已分配的版本号不复用，也不再把重 DDL 放进启动链。

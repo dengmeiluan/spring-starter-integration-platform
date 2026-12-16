@@ -1,0 +1,2030 @@
+.infrastructure-connections-page.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  /* 1.0.18：固定高——iframe 嵌入形态（100vh 即 iframe 视口高）与独立页同构；
+     表格区高度由 region flex:1 精确接管（分页器永不被挤出）；
+     overflow-y:auto 为极矮视口兜底（顶部 chrome 总高超限时页面可纵滚，正常视口不触发）。
+     2.0.15：min-height 400px 兜底——宿主 iframe 高度异常小（嵌入形态实测踩坑）时
+     100vh-136px 可能为负或极小值，导致表格区被压缩到不可见/不可滚。 */
+  /* 2.0.46:136→74 对齐真实边距(48 头+20 上+6 下)——面板真正撑满到壳底,
+     此前 62px 差值使分页器悬空(用户实测连接中心未沉底) */
+  height: max(calc(100vh - var(--infra-shell-budget)), 400px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+}
+
+.infrastructure-connections-page.page-panel.is-instances-view {
+  overflow-y: hidden;
+}
+
+/* 1.0.18：连接中心表格区 flex 链——表体 flex:1 自适应，分页器自然占位（替代删掉的 JS 量高）。
+   2.0.53：无作用域的旧 `.connection-table-region` 块（flex:1 0 240px + overflow:clip）并入——
+   其 flex 恒打不过本规则，唯一生效的 overflow:clip 是防表格把面板撑破的关键，一并收编 */
+.infrastructure-connections-page .connection-table-region {
+  flex: 1 1 auto;
+  /* 2026-11-16 修「短视口分页器悬空 / 末行被拦腰裁断」：原来写死 240px，而页面是固定高
+     （=100vh）flex 列，顶部 chrome 实测 384px + 分页器 ~46px，560/606 视口下 384+240+46
+     超页面高度 → 页面溢出 74/28px、分页器被推出视口（portal iframe 内高恰为 606，必现）。
+     改为与 15vh 取小：正常视口仍 240px 下限，短视口按比例收缩（560→84、606→91）。 */
+  min-height: min(240px, 15vh);
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  /* 2.0.19：回到顶部悬浮钮的定位锚（absolute 右下角） */
+  position: relative;
+}
+
+/* 回到顶部悬浮钮：表区右下角、独立分页器上方（分页器高 ~46px + 间距），
+   深滚超一屏才渲染。首版 bottom:12px 会与页长选择器重叠（点击互吞，实测踩坑）。 */
+.infra-back-to-top {
+  position: absolute;
+  right: 16px;
+  bottom: 62px;
+  z-index: 20;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--infra-radius-circle);
+  border: 1px solid var(--qh-border);
+  background: var(--qh-card-bg);
+  color: var(--qh-text);
+  box-shadow: var(--infra-shadow-overlay);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--infra-font-size-body);
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.infra-back-to-top:hover {
+  background: var(--qh-card-bg-hover);
+}
+
+/* 68 轮：窗口占位行（撑滚动条高度）不承载任何交互语义。
+   overflow-anchor:none 把占位行排除出滚动锚定候选——占位行高度随窗口滑移变化，
+   若它当选锚节点，锚定会朝错误方向大幅调整（69 轮用户实证：拖滚动条「自动滚到
+   顶/到底」）。容器保持默认锚定，锚落在真实数据行上。 */
+.connection-table-region .infra-window-spacer {
+  cursor: default;
+  overflow-anchor: none;
+}
+.connection-table-region .infra-window-spacer > td {
+  background: transparent !important;
+  overflow-anchor: none;
+}
+
+/* ===== W3 服务端分页：密度自控 / 独立分页器 / 首载骨架 / 列设置 ===== */
+
+/* 密度三档规则（规格 D6）：二百六十六批迁入共享切片 polish.css——双页（连接/资源）
+   共用的跨页规则不应住在单页切片（架构错位：资源页密度曾因切片归属被误判「失效」）。 */
+
+/* 独立分页器：表区 flex 末尾自然占位（表体 flex:1 吃掉剩余高度），任何视口/
+   iframe 高度下都可见——Task 10「Table 内嵌分页器被挤出视口」根因的架构级规避。 */
+/* 布局由共享 ConsolePager 承包；这里只保留页面位置性差异（flex 末位 + 分隔线）。 */
+.connection-table-pager {
+  flex: 0 0 auto;
+  padding: 6px 12px 4px;
+  border-top: 1px solid var(--qh-border-secondary);
+}
+
+/* 首载骨架：emptyText 槽位渲染 Skeleton 行×8（可感知加载态，不遮分页器/工具栏）；
+   padding 对齐表格单元节奏，避免骨架贴边。 */
+.connection-table-loading {
+  padding: 12px 16px 16px;
+}
+
+/* 列设置弹层：Checkbox 纵列 + 重置动作；冻结列项 disabled（不可隐藏）。
+   固定宽度避免长列名把弹层撑得过宽。 */
+.connection-column-settings {
+  display: grid;
+  gap: 8px;
+  max-width: 220px;
+}
+
+.connection-column-settings .ant-checkbox-group {
+  display: grid;
+  gap: 4px;
+}
+
+.connection-column-settings .ant-checkbox-wrapper {
+  margin-inline-start: 0;
+  margin-inline-end: 0;
+}
+
+.infrastructure-summary {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  /* 2026-09-03 行节奏压缩：min-height 收紧、margin 8→6 */
+  min-height: 0;
+  margin-bottom: 6px;
+  padding-top: 2px;
+}
+
+.infrastructure-summary .ant-typography {
+  margin: 0;
+}
+
+.infrastructure-summary h4.ant-typography {
+  margin-bottom: 2px;
+  color: var(--qh-text);
+}
+
+.infrastructure-heading-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-source-health-detail {
+  margin-bottom: 10px;
+}
+
+.connection-source-health-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection-source-health-list li {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0;
+  line-height: 1.5;
+}
+
+.connection-overview-scope {
+  margin-inline-end: 0;
+}
+
+/* 首屏健康带：读数带右半——来源状态、快照标识、验证覆盖与「待验证」展开入口。
+   坐标台（2026-11-13）：无底色无圆角，靠左侧一道发丝与读数区分开；字号退到 12px。 */
+.infra-connection-health-band {
+  /* 左侧发丝分隔的缩进量。**必须只在这里定义一次**：
+     它同时决定 padding-left、margin-left 和「留出它之后的最大宽度」——
+     过去这三处各写一遍，两次上线后就漂成 24 / 24 / 22，于是每次窄档都多出 2px 溢出。 */
+  --health-band-inset: 24px;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 0;
+  padding: 12px 0 12px var(--health-band-inset);
+  margin-left: var(--health-band-inset);
+  background: transparent;
+  border-left: 1px solid var(--qh-border);
+  border-radius: 0;
+  font-size: var(--infra-font-size-muted);
+  /* 2026-11-18 实测（768 宽）：margin-left 22px 把这条 100% 宽的带子顶出所在行右边界
+     22px（client 650 / right 672），整行随之溢出。把左边距算进上限即可——
+     左侧那道发丝分隔照旧保留，只是不再撑破容器。 */
+  max-width: calc(100% - var(--health-band-inset));
+  min-width: 0;
+}
+
+.infra-filter-chip-row > .infra-connection-health-band { flex: 1 0 100%; margin-left: 0; padding: 4px 0; border-left: 0; max-width: 100%; }
+
+/* 跨页跳转来源条：标识「来自哪个资源」，提供返回来源页入口。 */
+.infra-connection-from-banner {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+}
+
+.infra-connection-health-snapshot {
+  overflow: hidden;
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 快照标识是一长串（版本/有效期/含旧数据来源），单行截断而不是把整条读数带撑宽 */
+  max-width: 240px;
+}
+
+.infra-connection-health-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-muted);
+}
+
+/* 213 批审计#13：验证构成三段堆积条（可达=绿/失败=红/待验证=轨道灰），
+   替代单色 percent——失败占比从 Tooltip 提到一眼可辨；三态互斥可堆叠 */
+.infra-health-meter-bar {
+  display: inline-flex;
+  overflow: hidden;
+  width: 96px;
+  height: 6px;
+  background: var(--qh-fill-secondary);
+  /* 扁平语言 v2（2026-11-17）：轨道属控件/面板族，圆角归口 lg（sm 是拿小档当小圆角） */
+  border-radius: var(--infra-radius-lg);
+}
+
+.infra-health-meter-bar i {
+  display: block;
+  height: 100%;
+}
+
+.infra-health-meter-bar .is-reachable {
+  background: var(--qh-success);
+}
+
+.infra-health-meter-bar .is-failed {
+  background: var(--qh-error);
+}
+
+.infra-health-meter-bar .is-pending {
+  background: transparent;
+}
+
+.infra-connection-health-pending {
+  appearance: none;
+  /* 波15 W-B4：高度档归一 24px 小控件档（同带 resource-lookup/refresh 两钮同批对齐，
+     同容器可点元素高度差 ≤2px）——inline-flex 居中，高度由 min-height 承担 */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 6px;
+  color: var(--qh-primary);
+  font-size: var(--infra-font-size-group);
+  background: transparent;
+  border: 0;
+  /* 扁平语言 v2（2026-11-17）：这是控件（内联按钮），圆角归口 lg */
+  border-radius: var(--infra-radius-lg);
+  cursor: pointer;
+}
+
+/* 失败计数从 tooltip 提到可见位：不可达/认证失败是健康带里最该被一眼看到的信号。
+   底/边走 color-mix 随 --qh-error 切主题——此前写死暗色板衍生色 rgba(255,120,117)，
+   亮色态吃暗色 error 值，同组件文字与底色两套来源。 */
+.infra-connection-health-failed {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  color: var(--qh-error);
+  font-size: var(--infra-font-size-group);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--qh-error) 10%, transparent);
+  border-radius: var(--infra-radius-lg);
+  white-space: nowrap;
+}
+
+.infra-connection-health-pending:hover {
+  background: var(--qh-panel-bg);
+}
+
+/* 焦点环不再抹掉：hover 同款浅底在低对比下找不到焦点，给主色 2px 环（quick-action-guard 同款） */
+.infra-connection-health-pending:focus-visible {
+  background: var(--qh-panel-bg);
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+
+.infra-connection-health-refresh {
+  appearance: none;
+  /* 波15 W-B4：高度档归一 24px 小控件档（同带 pending/resource-lookup 两钮同批对齐） */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 10px;
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-group);
+  background: var(--qh-card-bg);
+  border: 1px solid var(--qh-border-secondary);
+  border-radius: var(--infra-radius-lg);
+  cursor: pointer;
+}
+
+.infra-connection-health-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* 禁用归因的守卫 span 进 tab 序后给可见焦点环（disabled 钮本身无环可借） */
+.infra-refresh-guard:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+  /* 扁平语言 v2（2026-11-17）：焦点环跟随承载元素（守卫 span 包着按钮）→ 控件档 lg */
+  border-radius: var(--infra-radius-lg);
+}
+
+/* 2026-12-08：验证面板锚定在 ConnectionHealthBand 正下方，定宽 Progress 不挤出操作按钮。 */
+.infra-connection-verify-panel {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.infra-connection-verify-panel .ant-progress.ant-progress {
+  width: 160px;
+  flex: 0 0 160px;
+  margin: 0;
+}
+
+.infra-connection-verify-panel > .ant-typography {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.infra-connection-verify-panel-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 面板动作（含禁用解释的包装 span）不收缩，进度条定宽不挤出按钮。 */
+.infra-connection-verify-panel .connection-quick-action-guard,
+.infra-connection-verify-panel-actions > .ant-btn,
+.infra-connection-verify-panel > .ant-btn {
+  flex: 0 0 auto;
+}
+
+/* 验证失败行的行内诊断：来源类型 + 最近错误摘要 + 抽屉诊断入口，一行内换行排布。 */
+/* 2.0.53：展开行诊断进场淡入（antd 表格展开行无内置 motion，display 硬切） */
+@keyframes infra-diagnosis-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.infra-connection-row-diagnosis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 4px 8px;
+  /* 2.0.53：展开行进场淡入（antd 表格展开行无内置 motion） */
+  animation: infra-diagnosis-in var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.infra-connection-row-diagnosis-reason {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.infra-connection-family-segmented {
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-bottom: 8px;
+  overflow-x: auto;
+}
+
+.infra-connection-filter-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  /* 2026-09-03 行节奏压缩：10→6 */
+  margin-bottom: 6px;
+}
+
+/* 二百九十六批：控件组并入查询行尾——余量右锚（放不下时整组随 flex wrap
+   换行兜底），工具区从「摘要带+查询行+控件行」三层压回两层 */
+.infra-connection-filter-row > .infra-connection-controls-row {
+  margin-left: auto;
+}
+
+/* 二百五十八批（两行工具栏统一）：视图/动作控件行（密度/列设置/导出/自动刷新）
+   从查询行拆出独立成行——查询行只承载筛选，控件行只承载视图与动作 */
+.infra-connection-controls-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+/* ux7 A2 + W3：max-width 280 → 400——placeholder「搜索名称 / Data ID / 实例 / Namespace（按 / 聚焦）」
+   实测 325px，文本区需 ≥325px（框 400 - 搜索按钮 ~46 - padding ~25 ≈ 329）；行预算充足
+   （1440/1280 视口不换行），窄视口 shrink 时 input title 同文兜底。
+   W3：Input.Search 退役为 SearchBox（Task 12），框宽承诺迁到 .infra-search-box。 */
+
+.infra-connection-filter-overflow {
+  display: grid;
+  gap: 8px;
+  min-width: 240px;
+}
+
+.infra-connection-filter-overflow .ant-select {
+  width: 100%;
+}
+
+/* ===== W3 SearchBox（Task 12 组件 / 本任务 CSS 落地）===== */
+
+/* 外层：输入框 + 语法模式 Tag 并排；框宽承诺由上方 filter-row 规则约束 */
+.infra-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.infra-search-box .infra-search-box-input {
+  flex: 1 1 auto;
+  /* 2.0.107 用户实报「搜索框很短，输入文本看不全」：此前 min-width:0 允许被工具栏右侧控件挤成窄条。组件层保底 220px——
+     空间充足时仍按 flex 拉伸占满；不足时工具栏换行而不是把输入框挤睛。 */
+  min-width: 220px;
+}
+
+/* 语法模式 Tag（~/* 前缀识别后仅展示，后端自行解析语义）：贴输入框右侧，不参与伸缩 */
+.infra-search-mode-tag {
+  flex: 0 0 auto;
+  margin-inline-end: 0;
+  user-select: none;
+}
+
+/* 建议下拉选项：名称高亮 + 附加信息（extra）右对齐，超长省略不撑爆下拉宽 */
+.infra-search-suggest-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.infra-search-suggest-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.infra-search-suggest-option-extra {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-group);
+}
+
+.connection-job-outcome {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-job-outcome[data-tone='error'] {
+  box-shadow: inset 3px 0 var(--qh-error);
+}
+
+.connection-job-outcome-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-job-outcome-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-job-outcome > .ant-btn {
+  flex: 0 0 auto;
+}
+
+.connection-list-load-error {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+  border-color: var(--qh-border);
+}
+
+.connection-list-load-error .ant-alert-action {
+  align-self: center;
+}
+
+.connection-job-progress {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-job-progress-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connection-job-progress-heading > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.connection-job-stages {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* 扁平语言 v2（2026-11-17）：阶段签去空心——未到 = 中性柔底（0.6 弱化）、已到 = 品牌柔底，
+   语义只由底色承载（上一版 1px 描边 + 到达态换 border-color 是五枚空心环）。 */
+.connection-job-stages span {
+  overflow: hidden;
+  padding: 2px 8px;
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--qh-fill-secondary);
+  border: 0;
+  border-radius: var(--infra-radius-md);
+  opacity: 0.6;
+}
+
+.connection-job-stages span.is-reached {
+  color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+  opacity: 1;
+}
+
+.connection-selection-focus {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-selection-focus-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-selection-focus-copy > .ant-typography:last-child {
+  min-width: 0;
+}
+
+.connection-selection-focus > .ant-btn {
+  flex: 0 0 auto;
+}
+
+.connection-list-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  /* 2026-09-03 行节奏压缩 8→6，并入筛选行行尾：margin 归零+右对齐（margin-left:auto
+     让「密度/列设置」贴到筛选行行尾，不再独占一行） */
+  margin-bottom: 0;
+  margin-left: auto;
+}
+
+/* 2026-11-23 密度收口：动作组改图标钮后统一 32px 方档；自动刷新开时只加一枚
+   tabular 秒数徽标，不再用「自动刷新 · 30s」整段文字把查询行挤到第二行。 */
+.connection-controls-cluster {
+  align-items: center;
+  min-width: 0;
+}
+/* 凭据状态：单行标签（说明句走 Tooltip）。inline-flex 让 td 不再被第二行撑高。 */
+.connection-credential-tag {
+  display: inline-flex;
+  align-items: center;
+}
+
+.connection-controls-cluster .ant-btn {
+  min-width: 32px;
+  padding: 0 8px;
+  /* 文字标签保留在 DOM/无障碍名里（按钮名可读），视觉只出图标——窄档横排五钮。 */
+  font-size: 0 !important;
+}
+.connection-controls-cluster .ant-btn .anticon {
+  font-size: var(--infra-font-size-body) !important;
+}
+.connection-controls-cluster .ant-btn.is-active {
+  color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+.connection-controls-badge {
+  margin-left: 2px;
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-batch-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 132px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+/* 2026-11-20 W3：批量栏收起态——常驻 132px 最小高在收起时归零，只剩一行摘要；
+   收起只藏控件不动勾选（selection 在宿主页）。 */
+.connection-batch-bar.is-collapsed {
+  min-height: 0;
+  padding: 4px 8px;
+}
+
+.connection-batch-collapsed {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-batch-collapsed .ant-btn {
+  margin-left: auto;
+}
+
+.connection-batch-summary {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-width: 0;
+}
+
+.connection-local-debug-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-local-debug-heading > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-local-debug-heading > .ant-space {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.connection-local-debug-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.35fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-local-debug-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--qh-panel-bg) 68%, transparent);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-local-debug-step > .ant-typography:last-child {
+  min-height: 34px;
+  font-size: var(--infra-font-size-group);
+  line-height: 17px;
+}
+
+.connection-provider-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.connection-local-debug-actions {
+  align-content: center;
+  /* R159-C5：死宽 176px 改弹性——basis 176 不放大、可收缩，窄容器下与左侧
+    summary 协商分宽（Space wrap 已有，压缩时按钮自动换行）；
+    min-width 148 保住「批量复制」按钮两字短语的可读底。 */
+  flex: 0 1 176px;
+  min-width: 148px;
+  justify-content: flex-end;
+}
+
+.connection-local-debug-actions .ant-space-item,
+.connection-local-debug-actions .ant-btn {
+  width: 100%;
+}
+
+.connection-batch-summary .ant-checkbox-wrapper {
+  flex: 0 0 auto;
+  color: var(--qh-text);
+}
+
+.connection-batch-summary .ant-tag {
+  max-width: 260px;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-preflight {
+  display: grid;
+  gap: 12px;
+}
+
+.connection-preflight-template {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.connection-preflight-counts {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  overflow: hidden;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-preflight-dedup {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+  gap: 1px;
+  background: var(--qh-border);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-preflight-dedup > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px;
+  background: var(--qh-muted-bg);
+}
+
+.connection-preflight-dedup strong {
+  overflow: hidden;
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 2026-11-22 波14 W-A5：去重预览七格计数等宽对齐（同 .infra-panel-cell 判例）——
+     比例数字 1 比 4 窄，预检重跑/轮询时两位变三位会横向抖动 */
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-preflight-counts > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border-right: 1px solid var(--qh-border);
+}
+
+.connection-preflight-counts > div:last-child {
+  border-right: 0;
+}
+
+.connection-preflight-counts .ant-typography {
+  overflow: hidden;
+  font-size: var(--infra-font-size-group);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-preflight-counts strong {
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-strong);
+  line-height: 24px;
+  /* 2026-11-22 波14 W-A5：分类计数格同款 tabular-nums（与上面 dedup 七格同一判例） */
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-provider-breakdown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-provider-breakdown > .ant-typography {
+  flex: 0 0 auto;
+}
+
+.connection-preflight-items {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-preflight-reasons {
+  display: grid;
+  gap: 8px;
+}
+
+.connection-preflight-reasons > div {
+  display: grid;
+  gap: 6px;
+}
+
+.connection-preflight-reason {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-preflight-reason > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-preflight-reason > strong {
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-strong);
+}
+
+.infrastructure-table {
+  min-width: 0;
+}
+
+.connection-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 16px;
+}
+
+/* 1.0.19：位置组内来源配置穷举（同位置被多连接配置声明——每配置一行+独立查找连接） */
+.infra-location-sources {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--qh-border);
+}
+
+.infra-location-sources-heading {
+  font-size: var(--infra-font-size-group);
+}
+
+.infra-location-source-row {
+  /* 2026-11-24 用户实报「类列表格式不对齐」：原 flex + space-between 把 4 个
+     可变宽子项摊满整行——复制钮/查看配置/查找连接 三列起位随行内容漂移。
+     改为固定四轨（dataId 弹性 + 三枚动作定宽），跨行动作列同一竖线。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px 96px 96px;
+  align-items: center;
+  gap: 8px;
+}
+.infra-location-source-row > .infra-location-source-slot { justify-self: end; }
+.infra-location-source-row > .infra-location-source-slot .ant-btn { padding-inline: 4px; }
+
+.infra-location-source-dataid {
+  font-size: var(--infra-font-size-group);
+  word-break: break-all;
+}
+
+/* Nacos 实例列副行地址的 hover 复制钮：平时隐藏，行悬停/键盘聚焦时出现。 */
+.connection-address-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-address-line > .ant-typography {
+  min-width: 0;
+}
+
+.connection-address-copy {
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.infrastructure-table-row:hover .connection-address-copy,
+.connection-address-line:focus-within .connection-address-copy {
+  opacity: 1;
+}
+
+.connection-empty-state .ant-typography {
+  max-width: 560px;
+  color: var(--qh-text);
+  text-align: center;
+}
+
+/* 双行堆叠曾把行高抬到 67px（1920x900 可视仅 5 行）——水平单行排布压回 ~46px。 */
+.connection-compact-cell {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.connection-cell-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connection-compact-cell > .ant-typography {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* 2.0.53：两段文本（值+溯源/区域）上下堆叠——水平 flex 里两段互挤是
+   「阿里云 …/cn-shan…」双截断的根源（DOM 实测 63px 可用 vs 73px 需求）。
+   2026-11-14 v3：保留双行结构（它解决的是真实截断问题），但收紧行距——
+   实测双行 cell 把行高撑到 72px，一屏只能看 10 行，偏高。
+   收紧手段不是缩小字号（14px 是 v3 的正文基线），而是把第二行的行高压到 1.35。 */
+.connection-compact-cell-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  /* 2026-11-15 密度审计修正：原 gap 2px + line-height 1.35 双重压缩，
+     实测双行内的实际间隙是 **0px**（48 处 <4px 间距全部来自这里）——
+     两行文字肉眼贴在一起，是「挤」的直接来源。
+     gap 回到 4px（4px 网格值），line-height 保持 1.35（行高靠它控制，不用再压 gap）。 */
+  gap: 4px;
+  line-height: 1.35;
+}
+.connection-compact-cell-stacked > .ant-typography {
+  width: 100%;
+  line-height: 1.35;
+}
+/* 2.0.53：stacked 内的非直系子元素（实例坐标的地址行）同样要限宽——地址行块宽
+   =内容宽时 Typography ellipsis 永不触发，长域名穿出列界压到健康列（DOM 实测
+   溢出约 110px）。 */
+.connection-compact-cell-stacked > .connection-address-line {
+  width: 100%;
+  min-width: 0;
+}
+
+.connection-compact-cell .ant-tag {
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 坐标台：行内徽标压到 10.5px / 16px 行高——第二行是「出处」，不是第二行正文 */
+  font-size: var(--infra-font-size-group);
+  line-height: 16px;
+  padding-inline: 4px;
+}
+
+.connection-compact-cell .ant-typography {
+  min-width: 0;
+}
+
+/* 坐标台：产品是分类字段，用文字不用胶囊（徽标只留给有状态的字段） */
+.connection-product {
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 坐标台：堆叠单元格的第二行统一 11px/16px（目录节奏：行是刻度，不是卡片） */
+.connection-compact-cell-stacked > .ant-typography:not(:first-child) {
+  font-size: var(--infra-font-size-tag);
+  line-height: 16px;
+}
+
+/* 2.0.53：两钮（复制配置/更多）各收 24px、gap 0——64px 列内容区仅 48px，
+   三个 28px 钮曾撑出隐形溢出，是表底恒驻横向滚动条的直接元凶
+ （DOM 实测 scrollWidth 1190 > clientWidth 1183）；「查看详情」钮与点行重复，已砍。 */
+/* 2.0.53：width 64→100%——td 内容区仅 49px，写死 64px 的容器自身就硬溢出 15px，
+   是表底恒驻横向滚动条的直接元凶（DOM 实测 scrollWidth 1190 > clientWidth 1183）。 */
+.connection-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.connection-quick-actions .ant-btn,
+.connection-quick-actions .connection-quick-action-guard,
+.connection-quick-actions .connection-quick-action-hint {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+/* Keeps the action column width stable when a row has no client config, and gives the
+   reason a focusable target so it is reachable without a mouse. */
+.connection-quick-action-hint {
+  display: inline-flex;
+  flex: 0 0 26px;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--infra-radius-lg);
+  color: var(--qh-info);
+  cursor: help;
+}
+
+.connection-quick-action-hint:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+
+.connection-quick-action-guard {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--infra-radius-lg);
+}
+
+/* A disabled button swallows hover, so the wrapper has to receive it for the tooltip. */
+.connection-quick-action-guard:has(.ant-btn:disabled) {
+  cursor: help;
+}
+
+.connection-quick-action-guard .ant-btn:disabled {
+  pointer-events: none;
+}
+
+.connection-quick-action-guard:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+
+.infrastructure-table-row {
+  cursor: pointer;
+}
+
+.infrastructure-table-row:focus-visible > td {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
+.connection-field-copy-dialog {
+  display: grid;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.connection-redis-probe-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 2026-11-29：string 键取值展示（测试域 key-value 查询）。等宽 + 限高内滚——
+   长 value 不得把抽屉撑开或挤出可视区；值本身已由服务端截断/打码。
+   样式只走既有令牌（--qh-mono / --qh-bg-code / --infra-radius-md /
+   --infra-type-* 等），不新增 CSS 变量、不写裸圆角与裸字号。 */
+.infra-redis-value {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-bg-code);
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-muted);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.connection-field-copy-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.connection-field-copy-options .ant-checkbox-wrapper {
+  min-width: 0;
+  margin-inline-start: 0;
+  padding: 8px 8px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-detail-copy {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 扁平语言 v2（2026-11-17）：主操作区下缘线归零（抽屉里最密的一条横条）——
+   分组交留白：padding-bottom 12 → 16。 */
+.connection-detail-primary-action {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding-bottom: 16px;
+  border-bottom: 0;
+}
+
+.connection-detail-blocked-reason {
+  margin-bottom: 12px;
+}
+
+.connection-detail-copy .ant-typography {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.connection-detail-copy .ant-btn {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--qh-info);
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.connection-detail-copy:hover .ant-btn,
+.connection-detail-copy:focus-within .ant-btn {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .connection-detail-copy .ant-btn {
+    opacity: 1;
+  }
+}
+
+.connection-health-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.connection-health-cell > .ant-typography {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.connection-health-cell > .ant-btn {
+  flex: 0 0 auto;
+}
+/* 2.0.53 降噪三档：UNKNOWN 主导状态缩为弱化徽标（不染色），逐行验证入口 hover 才显形——
+   不与 DEGRADED/BLOCKED 的常显按钮抢注意力；键盘可达（focus-within 同样显形）。 */
+.connection-health-cell.is-quiet { gap: 6px; }
+/* 扁平语言 v2（2026-11-17）：UNKNOWN 徽标改柔底（--qh-muted-bg）、无描边——
+   弱化靠色阶不靠虚线空环。 */
+.connection-health-quiet-tag {
+  color: var(--qh-text-tertiary);
+  background: var(--qh-muted-bg);
+  border: 0;
+  font-weight: 400;
+}
+.connection-row-quiet-action { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
+/* 触屏无 hover：显形控件退化为常显（与抽屉复制钮兜底同款） */
+@media (hover: none) {
+  .connection-row-quiet-action,
+  .connection-address-copy {
+    opacity: 1;
+  }
+}
+/* Plan2-C2 filter chips 行：生效条件可单独摘除；「+ 加条件」吃 suggest-facets 值域。
+   坐标台（2026-11-13 第三轮）：这一行不再是「带边框的状态条」——读数带搬到它上方
+   独立成带（.infra-readout-band），chips 退回一行安静的条件标签，无底色无边框。 */
+.infra-filter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--infra-font-size-group);
+  scrollbar-width: thin;
+  /* 2026-11-18 实测：本行里的 antd Segmented（家族筛选）不换行也不收缩——
+     390 宽时它自己要 552px（行只有 257），整页内容被撑到 584，
+     而 page-panel 是 overflow:hidden，于是右侧按钮被静默裁掉。
+     Segmented 是「一排互斥选项」，换行会破坏语义，所以让它**自己横向滚**。 */
+  min-width: 0;
+}
+/* 双写类名提高特异性：antd v6 是运行时注入 CSS-in-JS，它的 `.ant-segmented` 规则
+   排在我们的样式表之后，单类名压不过（实测第一次加 overflow-x 完全没生效）。
+   仓里有 !important 守卫，所以按惯例用特异性而不是 !important。 */
+.infra-filter-chip-row .ant-segmented.ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.infra-filter-chip-row .ant-segmented-group.ant-segmented-group {
+  flex-wrap: nowrap;
+}
+/* 2.0.53：受控摘除的离场动画（preventDefault 杀了 Tag 自卸载 motion 的补偿） */
+.infra-filter-chip-row .ant-tag.is-leaving {
+  opacity: 0;
+  transform: scale(0.85);
+}
+@keyframes infra-chip-in {
+  from { opacity: 0.35; transform: scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+.infra-filter-chip-row .ant-tag {
+  margin-inline-end: 0;
+  animation: infra-chip-in var(--infra-duration-feedback) var(--infra-ease-feedback);
+  transition: opacity var(--infra-duration-panel) var(--infra-ease-panel), transform var(--infra-duration-panel) var(--infra-ease-panel);
+  /* 审计#6：粘一段长关键词会把 nowrap 带撑出数百 px、尾部控件推得更远——
+     单 chip 钳宽+截断，全量值走 Tooltip（ToolbarFilters 已包） */
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  /* 波15 W-B4：chip 行高度档归一——antd Tag 基线 22px（line-height 20 + 边框 2）与
+     同行 small 控件 24px 混档；统一 24px 小控件档（inline-flex 居中，closable x
+     随之垂直居中），同容器可点元素高度差 ≤2px 的验收线 */
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+}
+/* 波15 W-B4：chip 行直接子按钮高度归一——CopyViewLinkButton 不带 size（默认
+   middle 32px），与同行 small 24px 混档差 8px；统一压 24 小控件档（已是 small
+   的命令面板/常用视图钮零变化）。横向内距取 8px 标尺档（antd small 原生 7px
+   离标尺，1px 差肉眼不可辨；间距标尺守卫禁 7）。双写 .ant-btn 提特异性压
+   antd v6 运行时注入（分段器横滚同判例）。 */
+.infra-filter-chip-row > .ant-btn.ant-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--infra-font-size-group);
+}
+.infra-filter-chip-add {
+  flex: 0 1 260px;
+  min-width: 180px;
+}
+.infra-filter-chip-suggest {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.infra-filter-chip-count {
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 常用视图下拉：空态文案是一整行长句，锚在条带右缘时会把面板撑出视口被裁；
+   宽度收口 300px 并允许换行。暗色用抬升面，与页面面板拉开边界。 */
+.infra-saved-view-menu {
+  width: 300px;
+  max-width: min(300px, calc(100vw - 24px));
+  background: var(--qh-card-bg);
+  border-radius: var(--infra-radius-lg);
+  box-shadow: var(--infra-shadow-overlay);
+  overflow: hidden;
+}
+.infra-saved-view-menu-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.infra-saved-view-menu-hint {
+  display: block;
+  padding: 8px 12px;
+  white-space: normal;
+}
+/* 扁平语言 v2（2026-11-17）：菜单页脚的上缘线归零——页脚与列表项的分隔改由留白承担
+   （padding 8 → 12/8/8）。页脚与列表同色，边界由「距离」而不是「线」表达。 */
+.infra-saved-view-menu-foot {
+  display: flex;
+  gap: 6px;
+  padding: 12px 8px 8px;
+  border-top: 0;
+}
+.infra-saved-view-menu-foot .ant-input {
+  flex: 1;
+}
+html[data-theme='dark'] .infra-saved-view-menu {
+  background: var(--qh-muted-bg);
+  /* 2026-11-15：原为硬编码 `0 8px 24px rgba(0,0,0,.45), inset ...`，与
+     --infra-shadow-overlay 完全同值——硬编码副本会随令牌调整而脱节，改用令牌。 */
+  box-shadow: var(--infra-shadow-overlay), inset 0 0 0 1px var(--qh-border-secondary);
+}
+
+/* Plan2-C3 命令面板（四态呈现，逻辑在 commandPaletteView）。2.0.53 浮卡化：
+   全宽白板贴顶 → 居中卡片（宽度收口+圆角投影+遮罩压暗），键盘高亮项与 kbd 底栏
+   让 ↑↓/↵ 导航可被发现。!important 压过 antd Drawer 顶挂 placement 的内联宽高。 */
+/* 2.0.53：antd 6.5.4 Drawer 新增 .ant-drawer-section 层，command-palette-drawer
+   类随之下移到 section——content-wrapper 需用 :has() 从子级反选（旧后代选择器
+   父子方向颠倒后整体失效，面板回退全宽贴顶）。 */
+.ant-drawer-content-wrapper:has(> .command-palette-drawer) {
+  width: min(680px, calc(100vw - 48px)) !important;
+  height: auto !important;
+  max-height: min(480px, calc(100vh - 128px));
+  /* top 定位替代 margin-top：antd top-drawer 隐藏态是 translateY(-100%)，
+     margin 方案会让面板底部 64px 残留视口内（进场先露残边=弹跳感，实测） */
+  top: 64px !important;
+  margin: 0 auto;
+  border-radius: var(--infra-radius-lg);
+  overflow: hidden;
+  box-shadow: var(--infra-shadow-drawer);
+  /* antd6 top-drawer motion 的 translateY 起始帧在此结构下会残留（面板悬停视口外），
+     浮卡改用纯 opacity 淡入避开位移动画 */
+  transform: none !important;
+}
+.command-palette-drawer .ant-drawer-header { display: none; }
+/* 审计#7：body 从滚动容器改为 flex 列容器——滚动下沉到 .command-palette-scroll，
+   kbd 底栏固定面板底不再随结果滚走（二级态 Esc 提示最需要常驻）。
+   padding-bottom !important 实测必需：antd6 自身 .ant-drawer-body 同 specificity
+   后序 12px 会把底栏顶离面板底 12px（footer 贴底断言抓出） */
+.command-palette-drawer .ant-drawer-body {
+  padding: 0 !important;
+  overflow: hidden;
+}
+.command-palette-panel-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.command-palette-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 10px;
+  /* 坐标台：底缘 16px 渐隐——结果被容器边界切断时，渐隐表达「还有更多」而不是渲染事故 */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+.command-palette-drawer .ant-drawer-mask { background: rgba(15, 23, 42, 0.45); }
+.command-palette-hints { display: flex; gap: 12px; align-items: center; margin: 6px 0 10px; }
+.command-palette-hint { font-size: var(--infra-font-size-tag); }
+.command-palette-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--infra-border-secondary);
+  border-radius: var(--infra-radius-lg);
+  background: var(--infra-bg-container);
+  color: var(--infra-text);
+  font: inherit;
+  font-size: var(--infra-font-size-strong);
+}
+.command-palette-input:focus-visible { outline: 3px solid var(--infra-primary); outline-offset: 2px; }
+.command-palette-list { outline: none; }
+.command-palette-section { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-bottom: 6px; }
+.command-palette-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border: none; border-radius: var(--infra-radius-lg); background: transparent;
+  cursor: pointer; text-align: left; font-size: var(--infra-font-size-muted); color: inherit;
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.command-palette-item:hover { background: var(--qh-row-hover-bg); }
+/* 扁平语言 v2（2026-11-17）：键盘选中态收敛到「导航/目录类」唯一符号——透明底 +
+   2×16px 品牌短竖线 + 品牌词面，box-shadow 归零（上一版是品牌软底 + `inset 2px 0 0`
+   阴影冒充竖条，与左轨/来源目录的伪元素竖线不是一套几何）。软底只留给同屏并排的选项。 */
+.command-palette-item.is-active,
+.command-palette-item[data-selected='true'] {
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+  color: var(--qh-primary);
+}
+.command-palette-item.is-active::before,
+.command-palette-item[data-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
+}
+.command-palette-hints .command-palette-hint {
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-muted-bg);
+  font-size: var(--infra-font-size-tag);
+}
+.command-palette-section > .ant-typography {
+  margin: 0 2px 2px;
+  font-size: var(--infra-font-size-tag);
+  letter-spacing: 0.04em;
+  color: var(--qh-text-tertiary);
+}
+.command-palette-section [cmdk-group-heading] {
+  margin: 0 2px 2px;
+  font-size: var(--infra-font-size-tag);
+  letter-spacing: 0.04em;
+  color: var(--qh-text-tertiary);
+}
+.command-palette-match {
+  border-radius: var(--infra-radius-sm);
+  background: var(--infra-mark-bg);
+  color: var(--infra-mark-text);
+}
+.command-palette-empty {
+  padding: 16px 10px;
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-muted);
+}
+.command-palette-footer {
+  display: flex; gap: 16px; align-items: center;
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  /* 扁平语言 v2（2026-11-17）：页脚是保留的语义边界，但全站只许一条 var(--qh-border)——
+     上一版用 border-secondary，比表头/分页器的分区线深一档，读起来像第二层边框。 */
+  border-top: 1px solid var(--qh-border);
+  background: var(--qh-fill-quaternary);
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-tag);
+}
+.command-palette-footer kbd {
+  display: inline-block; min-width: 16px; margin-right: 2px; padding: 0 4px;
+  border: 1px solid var(--qh-border-secondary);
+  border-bottom-width: 2px; border-radius: var(--infra-radius-md);
+  background: var(--qh-bg-container);
+  font-family: inherit; font-size: var(--infra-font-size-tag); line-height: 15px; text-align: center;
+}
+
+/* Plan2-D1 抽屉两态：受阻态三步进度与「现在就能做的」；折叠区替代 tab */
+/* 连接抽屉折叠区去框（2026-11-12）：antd 默认是一整圈描边 + 行间线，与资源抽屉的
+   无框软底分区不一致；改为一张张软底卡，折叠头 hover 用统一行悬停底。 */
+.connection-drawer-folds.ant-collapse {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* 坐标台（2026-11-13）：折叠区不再是一张张软底卡——四条横条读起来像按钮列表。
+   改为「分段行」：透明底 + 40px 行高，标签左、摘要右，展开内容无内缩背景。
+   扁平语言 v2（2026-11-17）：上缘线归零（审计原话：保留线只解决了观感一半），
+   分段改由行距分组——折叠头 padding 12 → 16（见下一条规则）。 */
+.connection-drawer-folds .ant-collapse-item {
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.connection-drawer-folds .ant-collapse-item:last-child { margin-bottom: 0; }
+.connection-drawer-folds .ant-collapse-header {
+  /* 扁平语言 v2（2026-11-17）：上缘线归零后的间距补偿（12 → 16），靠行距分组 */
+  padding: 16px 2px !important;
+  border-radius: 0;
+  color: var(--qh-text);
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.connection-drawer-folds .ant-collapse-header:hover { background: var(--qh-row-hover-bg); }
+.connection-drawer-folds .ant-collapse-content {
+  border-top: 0;
+  background: transparent;
+}
+.connection-drawer-folds .ant-collapse-content-box { padding: 0 2px 16px; }
+
+.connection-drawer-blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.connection-drawer-now-possible {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 2.0.53 更多筛选弹层：补一行说明位——三个低频维度为什么放在二级（同一范围内收窄），
+   弹层不再是三只来历不明的裸下拉。 */
+.infra-connection-filter-overflow-title {
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 400;
+}
+
+/* 2.0.53：连接名槽的 tag 行（环境/生产·禁止写入/旧快照）独立一行，名称不再被挤压。
+   坐标台：tag 行自身也不换行——被 nowrap 父级挤压时换行会把行高从 2 行涨到 3 行。 */
+.connection-name-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+/* 质感轮：行身份先行——名称 650 主位，徽标与区域退为第二行；行高从三行降到两行 */
+/* 坐标台：行身份先行——名称 13px 等宽/600（机器可读标识），环境与命名空间退第二行 */
+.connection-name-primary {
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-muted);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--qh-text);
+}
+.connection-name-meta {
+  display: flex;
+  /* 坐标台：第二行永不换行（换行＝行高从 54 涨到 78，是长表滚动的直接成本）；
+     超长时按顺序截断，全量值在 tooltip 里。 */
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+  gap: 2px 8px;
+  width: 100%;
+  min-width: 0;
+}
+.connection-name-meta > .ant-typography { flex: 0 1 auto; min-width: 0; }
+
+/* 行 hover 快捷动作：名称右侧浮现「复制连接名」，绝对定位不改行高/列宽 */
+.connection-name-cell { position: relative; padding-right: 24px; }
+.connection-name-hover-actions { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--qh-card-bg); transition: opacity 120ms var(--infra-ease-feedback, ease-out); }
+@media (hover: none) { .connection-name-hover-actions { display: none; } }
+
+/* 2026-09-02 空表格不占主视觉：0 行时区域封顶（Empty 卡成为主视觉），
+   不再渲染 800px 的表头+空白壳（主次分明）。:has 需 Chrome 105+（控制台目标浏览器）。 */
+.connection-table-region.is-empty {
+  flex: 0 0 auto;
+  max-height: 420px;
+  overflow: auto;
+}
+
+/* 2026-09-03 密度优化：全部控件自然靠左紧凑排列（margin-left:auto 的大留白
+   是用户圈红的「无意义空白」）；margin-bottom 清零——独立行 8px 撑高遗留。
+   空间不足时分段器收缩+内部横滚（尾部 pill 不被面板裁切、保持可点） */
+.infra-filter-chip-row .infra-connection-family-segmented {
+  margin-bottom: 0;
+  flex: 0 1 auto;
+  min-width: 160px;
+  overflow-x: auto;
+  /* 2026-09-03 扁平化：容器去灰底（选中 pill 自身高亮已足够） */
+  background: transparent;
+}
+
+/* 2026-11-13 坐标台：chips 行内的「窄版 KPI + 健康带」覆盖规则全部退役——读数已搬进
+   .infra-readout-band（polish.css 单点定义量级），这里只保留键盘焦点环。 */
+/* 审计#3：KPI 卡与健康计数位键盘可达后的焦点环（同 .infra-column-title 范式） */
+.infra-filter-chip-row .connection-kpi-card:focus-visible,
+.infra-connection-health-band span:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+  /* 扁平语言 v2（2026-11-17）：焦点环跟随卡片/读数格（控件档 lg），不再用 sm 档 */
+  border-radius: var(--infra-radius-lg);
+}
+
+/* 2026-12-07：移除批量条/任务结果横幅的 translateY(12px) 弹跳进场动画，避免勾选/切换抖动 */
+
+/* ===== 2026-09-03 审计轮：响应式与对比度 ===== */
+
+/* 审计#1：单行带总宽 ~1780px 以 1920 为基准——可用宽 <1780（视口 ≤1866=1780+82
+   页边距）即溢出，尾部命令面板/常用视图沉入横滚区且无任何「右侧还有内容」线索；
+   且 nowrap+overflow:auto 的横滚滚动条会把 32px 带撑到 47px（1681-1919 实测）。
+   断点取 1866 而非 1680：装不下就 wrap，横滚降级路径整体废除（1366 下约 400px
+   不可见、分段器嵌套横滚悬停陷阱随之消失） */
+@media (max-width: 1866px) {
+  .infra-filter-chip-row {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .infra-filter-chip-row .infra-connection-family-segmented {
+    overflow-x: visible;
+    flex: 0 0 auto;
+  }
+}
+
+/* 视图动作组右锚：1024 换行时「命令面板/常用视图」不再孤悬行首，1440 也贴齐
+   条带右缘；窄档还原左对齐（390 右锚会制造中间大洞） */
+.infra-filter-chip-row > .infra-palette-trigger {
+  margin-left: auto;
+}
+
+/* 窄档：KPI/健康带按满行块堆叠并在块内换行（377/452px 在 310px 容器里会被裁切），
+   分段器独占一行，命令面板与常用视图成对落到下一行 */
+@media (max-width: 600px) {
+  .infra-filter-chip-row > .infra-palette-trigger {
+    margin-left: 0;
+  }
+  .connection-name-cell { padding-right: 0; }
+  .infra-filter-chip-row .connection-kpi-row,
+  .infra-filter-chip-row .infra-connection-health-band {
+    flex: 1 1 100%;
+  }
+  .infra-filter-chip-row .infra-connection-health-band {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .infra-filter-chip-row .infra-connection-family-segmented {
+    flex: 0 0 100%;
+  }
+  /* 视图/动作控件组内部换行：组是 flex 项且按 Space 的 max-content 撑到 466px，
+     外层 wrap 管不到组内，390 实测尾部「自动刷新」被裁掉——钳满宽让内部换行 */
+  .infra-connection-controls-row {
+    width: 100%;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .connection-list-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+    margin-left: 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .connection-list-controls .ant-space {
+    width: 100%;
+  }
+}
+
+/* 审计#7 的筛选行降级并入 detail-drawer.css 既有 1440 断点（契约测试锚定第一个
+   1440 块，在此另起会劫持切片）——见该文件「审计#7」注释 */
+
+/* 审计#4 的三条亮色 KPI 高对比色值已退役（2026-11-13 坐标台）：
+   它们是给 12px 紧凑档数字补 AA 的（青墨 4.06:1 / 成功 2.8:1），现在读数是 32px
+   大号文本（AA 阈值 3:1），且设计上五格统一吃墨色——只留「待验证」一格琥珀。
+   留着它们会让读数在失败态露出蓝/绿/琥珀色的短划线（值本身是「—」）。 */
+/* 同族：UNKNOWN 弱化徽标 12px tertiary 亮色≈3.4:1——升 secondary 档 */
+[data-theme='light'] .connection-health-quiet-tag {
+  color: var(--qh-text-secondary);
+}
+
+/* 第四十五轮（2026-09-07 可视化轴第四批）：KPI 卡内迷你占比条——与五卡同源
+   同门槛；⚠ 状态计数维度相互重叠（产线 156+271>301 实锤），堆叠会视觉撒谎，
+   故每卡独立编码「占总量百分比」（复用=绿/待验证=琥珀/仅元数据=蓝，production
+   是环境维度不编码）。轨道=斑马色，填充=卡色系。 */
+.connection-kpi-share {
+  display: inline-block;
+  align-self: center;
+  width: 36px;
+  height: 3px;
+  /* 扁平语言 v2（2026-11-17）：轨道与填充同档 lg（与分布条/健康条一致），去掉 sm 越档 */
+  border-radius: var(--infra-radius-lg);
+  overflow: hidden;
+  background: var(--qh-fill-quaternary);
+}
+.connection-kpi-share-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--infra-radius-lg);
+}
+.connection-kpi-share.is-usable .connection-kpi-share-fill {
+  background: var(--qh-success);
+}
+.connection-kpi-share.is-pending .connection-kpi-share-fill {
+  background: var(--qh-warning);
+}
+.connection-kpi-share.is-meta .connection-kpi-share-fill {
+  background: var(--qh-info);
+}
+
+/* 第五十轮（2026-09-07 微动效第二批）：行 hover 背景柔和过渡（antd 默认瞬变
+   刺眼）——transition 并入 2.0.19 行指针块（守卫禁同选择器重复）；prefers-
+   reduced-motion 用户禁用。 */
+
+/* 214 批审计#13b：批量选择分布堆叠条——维度互斥（环境/产品）可堆叠；
+   品牌色 4 档阶梯段色（不引彩虹板），图例进 Tooltip 行内只留维度+总数 */
+.infra-distribution-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.infra-distribution-bar-dimension {
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-tag);
+  white-space: nowrap;
+}
+
+.infra-distribution-bar-track {
+  display: inline-flex;
+  overflow: hidden;
+  width: 96px;
+  height: 8px;
+  background: var(--qh-fill-secondary);
+  /* 扁平语言 v2（2026-11-17）：与健康条/占比条同档（lg），不再用 md 越档 */
+  border-radius: var(--infra-radius-lg);
+  cursor: default;
+}
+
+.infra-distribution-bar-track:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+
+.infra-distribution-bar-track i {
+  display: block;
+  height: 100%;
+}
+
+.infra-distribution-bar-track .is-seg-1 {
+  background: color-mix(in srgb, var(--qh-primary) 88%, transparent);
+}
+
+.infra-distribution-bar-track .is-seg-2 {
+  background: color-mix(in srgb, var(--qh-primary) 58%, transparent);
+}
+
+.infra-distribution-bar-track .is-seg-3 {
+  background: color-mix(in srgb, var(--qh-primary) 34%, transparent);
+}
+
+.infra-distribution-bar-track .is-seg-4 {
+  background: color-mix(in srgb, var(--qh-primary) 16%, transparent);
+}
+
+/* 坐标台（2026-11-13）：凭据列收成一枚徽标——行级说明（「默认脱敏，点击后…」）
+   在每一行重复一遍，把状态挤成了噪音；说明进 tooltip（可聚焦，键盘可达）。
+   扁平语言 v2（2026-11-17）：它是徽标载体（内含 .ant-tag），圆角归口 md——
+   上一版 lg 让同一枚徽标出现两道圆角。 */
+.connection-credential-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--infra-radius-md);
+}
+.connection-credential-chip:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+.connection-credential-chip .ant-tag {
+  margin-inline-end: 0;
+}
+
+.infra-distribution-bar-total {
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-group);
+  /* 650 不在系统字重档内（中文栈没有，浏览器按 700 落）——标题族统一 600。 */
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 214 批审计#8：页身份标题嵌 KPI 行首——KeepAlive 双页切换时连接页此前只能
+   靠 KPI 数字「猜」自己在哪（资源中心有独立页头标题）。零高度成本（28px
+   行预算内），mock 渲染确认后落地（mock-page-title.png）。 */
+
+/* 2026-11-22 跨页域布局残余清零：机器值等宽档——实例坐标（endpoint 摘要）/
+   Namespace / Data ID 这类可逐字符核对的标识走等宽 + tabular-nums
+   （.connection-name-primary 同款 --infra-font-mono 先例），与散文列（健康/
+   凭据描述）拉开字体区分；判据在 connectionColumnRenderers.tsx 的
+   machineValueKeyOf（同构判例：components/ResourceDetailPanels.tsx），键名
+   漂移时静默降级回正文字体。 */
+.connection-cell-machine {
+  font-family: var(--infra-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 连接实例视图（2026-11-25）──────────────────────────────────────────────
+   身份条下的「连接 / 实例」切换 + 去重实例卡片。零新增垂直留白纪律：
+   切换条 30px 与工具栏同基线；卡片一行一实例，展开才出现孩子行。 */
+.connection-view-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.connection-instances-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.connection-instances-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+.connection-instances-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.connection-instances-filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+}
+.connection-instances-search {
+  flex: 0 1 260px;
+  min-width: 150px;
+}
+body .infra-console-shell .connection-instances-search .infra-search-box {
+  flex: 1 1 auto;
+  max-width: none;
+  min-width: 0;
+}
+.connection-instances-search .infra-search-box-input {
+  min-width: 0;
+}
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-select-content,
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-input-affix-wrapper {
+  min-height: 24px;
+  height: 24px;
+  padding-block: 0;
+  font-size: var(--infra-font-size-group);
+}
+body .infra-console-shell .connection-instances-search .infra-search-box .ant-input {
+  font-size: var(--infra-font-size-group);
+  line-height: 22px;
+}
+.connection-instances-select {
+  min-width: 104px;
+  max-width: 180px;
+}
+.connection-instances-error,
+.connection-instances-empty {
+  border-radius: var(--infra-radius-lg);
+}
+.connection-instances-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--qh-border);
+}
+.connection-instance-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.connection-instance-name,
+.connection-instance-endpoint {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connection-instances-empty-cell {
+  color: var(--qh-text-tertiary);
+}
+.connection-instance-envs {
+  display: inline-flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.connection-instance-count {
+  display: block;
+  text-align: right;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.connection-instance-children {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 8px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.connection-instance-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--qh-border);
+  min-width: 0;
+}
+.connection-instance-child-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.connection-instance-child-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--qh-text);
+}
+.connection-instance-child-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.connection-instance-child-tags {
+  display: inline-flex;
+  gap: 4px;
+}
+.connection-instance-child-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 900px) {
+  .connection-instances-filters {
+    justify-content: flex-start;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .connection-instances-filters > * {
+    flex: 0 0 auto;
+  }
+  .connection-instances-search {
+    flex: 1 1 200px;
+  }
+}
+@media (max-width: 640px) {
+  .connection-instance-children {
+    padding-left: 10px;
+  }
+  .connection-instance-child {
+    flex-wrap: wrap;
+  }
+  .connection-instance-child-main {
+    flex: 1 1 100%;
+  }
+  .connection-instance-child-actions {
+    margin-left: auto;
+  }
+}
+
+/* 2026-12-01：流水线「连通」单元格单行截断（reasonCode 与 label 组合过长时
+   不允许软折行——实测把该行从 34px 拉到 56px，节奏被破坏）。悬停 tooltip 有全文。 */
+.pipeline-parse-tag.ant-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+.pipeline-connectivity-cell {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

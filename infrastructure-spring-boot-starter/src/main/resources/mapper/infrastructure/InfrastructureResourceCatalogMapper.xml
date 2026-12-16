@@ -1,0 +1,899 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper">
+
+    <resultMap id="InfrastructureResourceCatalogMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="resource_key" property="resourceKey"/>
+        <result column="source_key" property="sourceKey"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="environment" property="environment"/>
+        <result column="region_id" property="regionId"/>
+        <result column="product_type" property="productType"/>
+        <result column="resource_type" property="resourceType"/>
+        <result column="resource_name" property="resourceName"/>
+        <result column="logical_resource_name" property="logicalResourceName"/>
+        <result column="logical_family_key" property="logicalFamilyKey"/>
+        <result column="structure_fingerprint" property="structureFingerprint"/>
+        <result column="shard_pattern" property="shardPattern"/>
+        <result column="parent_path" property="parentPath"/>
+        <result column="registration_alias" property="registrationAlias"/>
+        <result column="instance_id" property="instanceId"/>
+        <result column="instance_name" property="instanceName"/>
+        <result column="namespace_id" property="namespaceId"/>
+        <result column="namespace_name" property="namespaceName"/>
+        <result column="config_group" property="configGroup"/>
+        <result column="data_id" property="dataId"/>
+        <result column="safe_attributes" property="safeAttributes"/>
+        <result column="active" property="active"/>
+        <result column="consecutive_missing_count" property="consecutiveMissingCount"/>
+        <result column="first_seen_at" property="firstSeenAt"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="last_verified_at" property="lastVerifiedAt"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, resource_key, source_key, provider_type, environment, region_id,
+        product_type, resource_type, resource_name, logical_resource_name, logical_family_key,
+        structure_fingerprint, shard_pattern, parent_path, registration_alias,
+        instance_id, instance_name, namespace_id, namespace_name, config_group, data_id,
+        safe_attributes, active, consecutive_missing_count, first_seen_at, last_seen_at,
+        last_verified_at, create_time, update_time
+    </sql>
+
+    <sql id="TrustedLocationFilter">
+        <choose>
+            <when test="query.allowedCatalogLocations != null and query.allowedCatalogLocations.size > 0">
+                and (
+                <foreach collection="query.allowedCatalogLocations" item="location" separator=" or ">
+                    (provider_type = #{location.providerType}
+                    and environment = #{location.environment}
+                    and ((region_id = #{location.regionId})
+                         or (region_id is null and #{location.regionId} is null))
+                    and product_type = #{location.productType}
+                    and ((registration_alias = #{location.registrationAlias})
+                         or (registration_alias is null and #{location.registrationAlias} is null))
+                    and ((instance_id = #{location.instanceId})
+                         or (instance_id is null and #{location.instanceId} is null))
+                    and ((namespace_id = #{location.namespaceId})
+                         or (namespace_id is null and #{location.namespaceId} is null))
+                    and ((namespace_name = #{location.namespaceName})
+                         or (namespace_name is null and #{location.namespaceName} is null))
+                    <if test="location.connectionDataIds == false or location.group != &quot;*&quot;">
+                        and ((config_group = #{location.group})
+                             or (config_group is null and #{location.group} is null))
+                    </if>
+                    <choose>
+                        <when test="location.connectionDataIds">
+                            <!-- 1.0.17 PG 方言：~ POSIX 正则匹配（MySQL regexp 等价） -->
+                            and data_id ~
+                                '^[A-Za-z0-9._-]+_conn\.(properties|yaml|yml|json)$'
+                        </when>
+                        <otherwise>
+                            and ((data_id = #{location.dataId})
+                                 or (data_id is null and #{location.dataId} is null))
+                        </otherwise>
+                    </choose>
+                    <choose>
+                        <when test="location.allowedResourceTypes != null and location.allowedResourceTypes.size > 0">
+                            and resource_type in
+                            <foreach collection="location.allowedResourceTypes" item="allowedResourceType"
+                                     open="(" separator="," close=")">
+                                #{allowedResourceType}
+                            </foreach>
+                        </when>
+                        <otherwise>
+                            and 1 = 0
+                        </otherwise>
+                    </choose>)
+                </foreach>
+                )
+            </when>
+            <otherwise>
+                and 1 = 0
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!-- 2.0.0：收敛为纯 scope 过滤——catalog_origin + active + TrustedLocationFilter 权限白名单。
+         环境/产品/资源类型过滤分支已随物理表检索退役删除（检索过滤由投影表 Router whereSql 承载）。 -->
+    <sql id="ScopeWhere">
+        catalog_origin = #{query.catalogOrigin}
+        and active = true
+        <include refid="TrustedLocationFilter"/>
+    </sql>
+
+    <sql id="SearchWhere">
+        <where>
+            <include refid="ScopeWhere"/>
+            <!-- 2.0.0：检索过滤（keyword/parentPath/LIKE 路径）改投影表 Router whereSql 承载；
+                 本片段仅剩 selectLatestSeenAt（origin+权限）消费，与 ScopeWhere 同语义收敛。 -->
+        </where>
+    </sql>
+
+    <insert id="upsertBatch">
+        INSERT INTO infra_resource_catalog
+            (catalog_origin, resource_key, source_key, provider_type, environment, region_id,
+             product_type, resource_type, resource_name, logical_resource_name, logical_family_key,
+             structure_fingerprint, shard_pattern, parent_path, registration_alias,
+             instance_id, instance_name, namespace_id, namespace_name, config_group, data_id,
+             safe_attributes, active, consecutive_missing_count, first_seen_at, last_seen_at,
+             last_verified_at, create_time, update_time)
+        VALUES
+        <foreach collection="records" item="record" separator=",">
+            (#{record.catalogOrigin}, #{record.resourceKey}, #{record.sourceKey},
+             #{record.providerType}, #{record.environment},
+             #{record.regionId}, #{record.productType}, #{record.resourceType}, #{record.resourceName},
+             #{record.logicalResourceName}, #{record.logicalFamilyKey}, #{record.structureFingerprint},
+             #{record.shardPattern}, #{record.parentPath}, #{record.registrationAlias},
+             #{record.instanceId}, #{record.instanceName},
+             #{record.namespaceId}, #{record.namespaceName}, #{record.configGroup}, #{record.dataId},
+             #{record.safeAttributes}::jsonb, #{record.active}, #{record.consecutiveMissingCount},
+             #{record.firstSeenAt}, #{record.lastSeenAt}, #{record.lastVerifiedAt},
+             #{record.createTime}, #{record.updateTime})
+        </foreach>
+        ON CONFLICT (catalog_origin, resource_key) DO UPDATE SET
+            provider_type = EXCLUDED.provider_type,
+            environment = EXCLUDED.environment,
+            region_id = EXCLUDED.region_id,
+            product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type,
+            resource_name = EXCLUDED.resource_name,
+            logical_resource_name = EXCLUDED.logical_resource_name,
+            logical_family_key = EXCLUDED.logical_family_key,
+            structure_fingerprint = EXCLUDED.structure_fingerprint,
+            shard_pattern = EXCLUDED.shard_pattern,
+            parent_path = EXCLUDED.parent_path,
+            registration_alias = EXCLUDED.registration_alias,
+            instance_id = EXCLUDED.instance_id,
+            instance_name = EXCLUDED.instance_name,
+            namespace_id = EXCLUDED.namespace_id,
+            namespace_name = EXCLUDED.namespace_name,
+            config_group = EXCLUDED.config_group,
+            data_id = EXCLUDED.data_id,
+            safe_attributes = EXCLUDED.safe_attributes,
+            last_seen_at = EXCLUDED.last_seen_at,
+            last_verified_at = COALESCE(EXCLUDED.last_verified_at, infra_resource_catalog.last_verified_at),
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <!-- ============ V7 源注册表（2.0.0 性能终局）============
+         坐标匹配分支与 SearchDocMapper.TrustedLocationExists 的历史坐标形态逐字
+         同源（两处必须同步演进），差异：registry 为源粒度——无 logical_identity
+         关联、无 active 条件（坐标超集语义，外层 catalog.active 兑底）。 -->
+    <sql id="TrustedLocationMatch">
+        and (
+        <foreach collection="authzLocations" item="location" separator=" or ">
+            (provider_type = #{location.providerType}
+            and environment = #{location.environment}
+            and ((region_id = #{location.regionId})
+                 or (region_id is null and #{location.regionId} is null))
+            and product_type = #{location.productType}
+            and ((registration_alias = #{location.registrationAlias})
+                 or (registration_alias is null and #{location.registrationAlias} is null))
+            and ((instance_id = #{location.instanceId})
+                 or (instance_id is null and #{location.instanceId} is null))
+            and ((namespace_id = #{location.namespaceId})
+                 or (namespace_id is null and #{location.namespaceId} is null))
+            and ((namespace_name = #{location.namespaceName})
+                 or (namespace_name is null and #{location.namespaceName} is null))
+            <if test="location.connectionDataIds == false or location.group != &quot;*&quot;">
+                and ((config_group = #{location.group})
+                     or (config_group is null and #{location.group} is null))
+            </if>
+            <choose>
+                <when test="location.connectionDataIds">
+                    and data_id ~
+                        '^[A-Za-z0-9._-]+_conn\.(properties|yaml|yml|json)$'
+                </when>
+                <otherwise>
+                    and ((data_id = #{location.dataId})
+                         or (data_id is null and #{location.dataId} is null))
+                </otherwise>
+            </choose>
+            <choose>
+                <when test="location.allowedResourceTypes != null and location.allowedResourceTypes.size > 0">
+                    and resource_type in
+                    <foreach collection="location.allowedResourceTypes" item="allowedResourceType"
+                             open="(" separator="," close=")">
+                        #{allowedResourceType}
+                    </foreach>
+                </when>
+                <otherwise>
+                    and 1 = 0
+                </otherwise>
+            </choose>)
+        </foreach>
+        )
+    </sql>
+
+    <!-- 源注册表同步：与 upsertBatch 同批同事务，坐标列取自同一批 catalog 行。
+         ON CONFLICT DO UPDATE 刷新坐标（源坐标漂移以最新写入为准）。 -->
+    <insert id="upsertSourceRegistry">
+        INSERT INTO infra_resource_source_registry
+            (catalog_origin, source_key, provider_type, environment, region_id,
+             registration_alias, product_type, instance_id, namespace_id, namespace_name,
+             config_group, data_id, resource_type, update_time)
+        VALUES
+        <foreach collection="records" item="record" separator=",">
+            (#{record.catalogOrigin}, #{record.sourceKey}, #{record.providerType},
+             #{record.environment}, #{record.regionId}, #{record.registrationAlias},
+             #{record.productType}, #{record.instanceId}, #{record.namespaceId},
+             #{record.namespaceName}, #{record.configGroup}, #{record.dataId},
+             #{record.resourceType}, CURRENT_TIMESTAMP)
+        </foreach>
+        ON CONFLICT (catalog_origin, source_key, resource_type) DO UPDATE SET
+            provider_type = EXCLUDED.provider_type,
+            environment = EXCLUDED.environment,
+            region_id = EXCLUDED.region_id,
+            registration_alias = EXCLUDED.registration_alias,
+            product_type = EXCLUDED.product_type,
+            instance_id = EXCLUDED.instance_id,
+            namespace_id = EXCLUDED.namespace_id,
+            namespace_name = EXCLUDED.namespace_name,
+            config_group = EXCLUDED.config_group,
+            data_id = EXCLUDED.data_id,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <!-- 授权 source_key 预解析：对数百行 registry 评估坐标谓词（毫秒级），
+         结果作为数组下推检索侧 EXISTS——见 SearchDocMapper.TrustedLocationExists。 -->
+    <select id="selectAuthorizedSourceKeys" resultType="string">
+        select distinct source_key from infra_resource_source_registry
+        where catalog_origin = #{origin}
+        <include refid="TrustedLocationMatch"/>
+    </select>
+
+    <!-- 2026-11-29 2.0.374：ALIYUN「纳管全部实例」（instance-ids: []）的授权来源键。
+         与 TrustedLocationMatch 分开：通配坐标不限定 instance_id/namespace/group/data_id，
+         避免在参数化 SQL 里引入「? is null」导致 PG 无法推断参数类型的 500。
+         仅由 locator 对 instanceId=null 的 ALIYUN 坐标调用。 -->
+    <select id="selectAuthorizedSourceKeysForWildcard" resultType="string">
+        select distinct source_key from infra_resource_source_registry
+        where catalog_origin = #{origin}
+        and (
+        <foreach collection="authzLocations" item="location" separator=" or ">
+            (provider_type = #{location.providerType}
+            and environment = #{location.environment}
+            and region_id = #{location.regionId}
+            and product_type = #{location.productType}
+            and registration_alias = #{location.registrationAlias}
+            <choose>
+                <when test="location.allowedResourceTypes != null and location.allowedResourceTypes.size > 0">
+                    and resource_type in
+                    <foreach collection="location.allowedResourceTypes" item="allowedResourceType"
+                             open="(" separator="," close=")">
+                        #{allowedResourceType}
+                    </foreach>
+                </when>
+                <otherwise>
+                    and 1 = 0
+                </otherwise>
+            </choose>)
+        </foreach>
+        )
+    </select>
+
+    <select id="selectActiveBySourceKey" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true and source_key = #{sourceKey}
+        order by id asc
+    </select>
+
+    <!-- 来源声明（/sources）：注册表按来源 × 资源类型一行；服务层聚合出标签与规则 -->
+    <resultMap id="InfrastructureSourceRegistryRowMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow">
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="source_key" property="sourceKey"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="environment" property="environment"/>
+        <result column="region_id" property="regionId"/>
+        <result column="registration_alias" property="registrationAlias"/>
+        <result column="product_type" property="productType"/>
+        <result column="instance_id" property="instanceId"/>
+        <result column="namespace_id" property="namespaceId"/>
+        <result column="namespace_name" property="namespaceName"/>
+        <result column="config_group" property="configGroup"/>
+        <result column="data_id" property="dataId"/>
+        <result column="resource_type" property="resourceType"/>
+    </resultMap>
+
+    <select id="selectSourceRegistryRows" resultMap="InfrastructureSourceRegistryRowMap">
+        select catalog_origin, source_key, provider_type, environment, region_id,
+               registration_alias, product_type, instance_id, namespace_id, namespace_name,
+               config_group, data_id, resource_type
+        from infra_resource_source_registry
+        where catalog_origin = #{origin}
+          and source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+        order by source_key asc, resource_type asc
+    </select>
+
+    <select id="selectActiveSourceRegistryRows" resultMap="InfrastructureSourceRegistryRowMap">
+        select distinct active_c.catalog_origin, active_c.source_key, r.provider_type, r.environment, r.region_id,
+               r.registration_alias, r.product_type, r.instance_id, r.namespace_id, r.namespace_name,
+               r.config_group, r.data_id, r.resource_type
+        from (
+            select distinct catalog_origin, source_key
+            from infra_resource_catalog
+            where catalog_origin = #{origin}
+              and active = true
+        ) active_c
+        left join infra_resource_source_registry r
+               on r.catalog_origin = active_c.catalog_origin
+              and r.source_key = active_c.source_key
+        order by active_c.source_key asc, r.resource_type asc
+    </select>
+
+    <!-- 2.0.229 登记对账：退役作用域内本轮未发现的孤儿注册行。
+         四重闸门：作用域精确匹配、update_time < staleBefore（年龄阈值）、
+         source_key NOT IN 本轮发现集（调用侧保证非空）、只删本库登记行。
+         源回归后重扫 upsert ON CONFLICT 会重新登记，删除可自愈。 -->
+    <!-- 2.0.229 登记对账第一步：选出作用域内本轮未发现且过龄的孤儿 source_key（去重）。
+         四重闸门：作用域精确匹配、update_time < staleBefore（年龄阈值）、
+         source_key NOT IN 本轮发现集（调用侧保证非空）、catalog_origin 常量绑定。 -->
+    <select id="selectSourceRegistryOrphanKeys" resultType="string">
+        select distinct source_key from infra_resource_source_registry
+        where catalog_origin = #{origin}
+          and environment = #{environment}
+          and provider_type = #{providerType}
+          and product_type = #{productType}
+          and update_time &lt; #{staleBefore}
+          and source_key not in
+        <foreach collection="discoveredKeys" item="discoveredKey" open="(" separator="," close=")">
+            #{discoveredKey}
+        </foreach>
+    </select>
+
+    <!-- 2.0.229 登记对账第二步：按键删除，删除时再校验年龄（并发刚 upsert 的行不误删）。
+         源回归后重扫 upsert ON CONFLICT 会重新登记，删除可自愈。 -->
+    <delete id="deleteSourceRegistryRows">
+        delete from infra_resource_source_registry
+        where catalog_origin = #{origin}
+          and update_time &lt; #{staleBefore}
+          and source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+    </delete>
+
+    <select id="selectActiveKeysBySourceKey" resultType="io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalogKeyProjection">
+        select resource_key AS resourceKey, logical_family_key AS logicalFamilyKey
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true and source_key = #{sourceKey}
+        order by id asc
+    </select>
+
+    <!-- 2.0.21 列表装配去重：同物理位置被多连接配置重复声明时（分片合并组实测 11×）
+         只取首行——页查询 100 组曾拉 8 万行目录致 8.6s。dedupe 键 = physicalIdentity 列
+         + structure_fingerprint（不同指纹各自存活，结构漂移判定不失真）。
+         source_key IN 半连接与检索投影同款（V7 等价性：source_key=sha256(源坐标) 单射），
+         调用侧因此可安全跳过 Java matchesAllowed 复核。detail 路径仍走全量行。 -->
+    <select id="selectActivePositionsByIdentities" resultMap="InfrastructureResourceCatalogMap">
+        <!-- 2.0.197：子查询内 OFFSET 0 防止扁平化——先按 (origin, active, logical_identity)
+             索引取 18 个 identity 的成员，再在外层按授权 source_key 过滤；
+             否则统计缺失期规划器会把 300+ 个 source_key 当成扫描入口（生产实测 >4s）。 -->
+        select distinct on (logical_identity, environment, provider_type, region_id,
+            registration_alias, instance_id, namespace_id, parent_path, resource_name,
+            structure_fingerprint)
+        <include refid="BaseColumns"/>
+        from (
+            <!-- 2026-11-26 生产首跑修复（克隆库切换后首次真实执行）：外层 distinct on
+                 引用了 logical_identity，但 BaseColumns 不含它——子查询必须显式投影，
+                 否则 PostgreSQL 报 column "logical_identity" does not exist
+                 （旧库期该 SQL 一直被冻结窗口挡住，从未真正跑到）。 -->
+            select <include refid="BaseColumns"/>, logical_identity
+            from infra_resource_catalog
+            where catalog_origin = #{origin}
+              and active = true
+              and logical_identity in
+              <foreach collection="identities" item="identity" open="(" separator="," close=")">
+                  #{identity}
+              </foreach>
+            offset 0
+        ) infra_resource_catalog
+        where infra_resource_catalog.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        order by logical_identity, environment, provider_type, region_id,
+            registration_alias, instance_id, namespace_id, parent_path, resource_name,
+            structure_fingerprint, id
+    </select>
+
+    <select id="selectActiveByLogicalIdentities" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and logical_identity in
+          <foreach collection="identities" item="identity" open="(" separator="," close=")">
+              #{identity}
+          </foreach>
+    </select>
+
+    <select id="selectDistinctActiveIdentities" resultType="string">
+        select distinct logical_identity
+        from infra_resource_catalog
+        where catalog_origin = #{origin} and active = true
+    </select>
+
+    <!-- selectAuthorizedIdentities（distinct identity 全集拉取）随 2.0.0 权限下推重构
+         退役：应用侧物化 35k 行跨网络拉取实测 8.6s（超 5s statement_timeout），改由
+         SearchDocMapper.xml TrustedLocationExists 半连接在服务端过滤（语义等价）。 -->
+
+    <update id="incrementMissing">
+        update infra_resource_catalog
+        set consecutive_missing_count = consecutive_missing_count + 1,
+            update_time = #{updateTime}
+        where catalog_origin = #{origin}
+          and active = true
+        <choose>
+            <when test="resourceKeys != null and resourceKeys.size > 0">
+                and resource_key in
+                <foreach collection="resourceKeys" item="resourceKey" open="(" separator="," close=")">
+                    #{resourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                and 1 = 0
+            </otherwise>
+        </choose>
+    </update>
+
+    <update id="resetMissing">
+        update infra_resource_catalog
+        set consecutive_missing_count = 0,
+            active = true,
+            last_seen_at = #{updateTime},
+            update_time = #{updateTime}
+        where catalog_origin = #{origin}
+          and
+        <choose>
+            <when test="resourceKeys != null and resourceKeys.size > 0">
+                resource_key in
+                <foreach collection="resourceKeys" item="resourceKey" open="(" separator="," close=")">
+                    #{resourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                1 = 0
+            </otherwise>
+        </choose>
+    </update>
+
+    <update id="markInactive">
+        update infra_resource_catalog
+        set active = false,
+            update_time = #{updateTime}
+        where catalog_origin = #{origin}
+          and active = true
+          and consecutive_missing_count &gt;= #{threshold}
+        <choose>
+            <when test="resourceKeys != null and resourceKeys.size > 0">
+                and resource_key in
+                <foreach collection="resourceKeys" item="resourceKey" open="(" separator="," close=")">
+                    #{resourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                and 1 = 0
+            </otherwise>
+        </choose>
+    </update>
+
+    <select id="selectLatestSeenAt" resultType="java.time.LocalDateTime">
+        select max(last_seen_at)
+        from infra_resource_catalog
+        <include refid="SearchWhere"/>
+    </select>
+
+    <select id="selectByResourceKey" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true and resource_key = #{resourceKey}
+    </select>
+
+    <select id="selectLogicalFamilyLocations" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          <choose>
+              <when test="logicalFamilyKey != null">
+                  and logical_family_key = #{logicalFamilyKey}
+              </when>
+              <otherwise>
+                  and resource_key = #{resourceKey}
+              </otherwise>
+          </choose>
+        order by environment asc, region_id asc, instance_name asc, id asc
+    </select>
+
+    <select id="selectLogicalFamilyLocationsByEnvironments" resultMap="InfrastructureResourceCatalogMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and environment in
+          <foreach collection="environments" item="environment" open="(" separator="," close=")">
+              #{environment}
+          </foreach>
+          <choose>
+              <when test="logicalFamilyKey != null">
+                  and logical_family_key = #{logicalFamilyKey}
+              </when>
+              <otherwise>
+                  and resource_key = #{resourceKey}
+              </otherwise>
+          </choose>
+        order by environment asc, region_id asc, instance_name asc, id asc
+    </select>
+
+    <!-- 2026-09-24 stale 失活批：源整体下线/失联后 markInactive 无人触发（它只覆盖
+         「本轮被扫描的源」的缺失行），其目录行永久 active 污染目录与检索——按
+         last_seen_at 全局扫尾。可自愈：源回归后重扫 upsertBatch ON CONFLICT 刷回
+         active=true + last_seen_at=now。消费方 InfrastructureStaleCatalogRowMaintainer 同事务内
+         跟 logical_group 重建与检索投影重灌。 -->
+    <update id="deactivateStaleRows">
+        update infra_resource_catalog
+        set active = false,
+            update_time = #{updateTime}
+        where catalog_origin = #{origin}
+          and active = true
+          and last_seen_at &lt; #{staleBefore}
+    </update>
+
+    <update id="markOneInactive">
+        update infra_resource_catalog
+        set active = false,
+            last_verified_at = #{updateTime},
+            update_time = #{updateTime}
+        where catalog_origin = #{origin}
+          and resource_key = #{resourceKey}
+    </update>
+
+    <update id="touchVerified">
+        update infra_resource_catalog
+        set last_verified_at = #{verifiedAt},
+            update_time = #{verifiedAt}
+        where catalog_origin = #{origin}
+          and active = true
+        <choose>
+            <when test="resourceKeys != null and resourceKeys.size > 0">
+                and resource_key in
+                <foreach collection="resourceKeys" item="resourceKey" open="(" separator="," close=")">
+                    #{resourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                and 1 = 0
+            </otherwise>
+        </choose>
+    </update>
+    <update id="setReconcileStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+    <!-- GC 治理（2026-09-14）：表级结构指纹投影（结构签名恢复用，免重枚举重组资源） -->
+    <resultMap id="InfrastructureTableFingerprintShaMap"
+               type="io.github.dengmeiluan.infra.vo.InfrastructureTableFingerprintSha">
+        <result column="parent_path" property="parentPath"/>
+        <result column="resource_name" property="resourceName"/>
+        <result column="structure_fingerprint" property="structureFingerprint"/>
+    </resultMap>
+
+    <select id="selectTableFingerprintShas" resultMap="InfrastructureTableFingerprintShaMap">
+        select parent_path, resource_name, structure_fingerprint
+        from infra_resource_catalog
+        where catalog_origin = #{catalogOrigin}
+          and source_key = #{sourceKey}
+          and resource_type = 'TABLE'
+          and active = true
+          and structure_fingerprint is not null
+    </select>
+
+    <!-- ============ 跨源收养（2026-09-23 审计缺口②）============
+         sec_indicator_supplement_1 在 A 实例、_2 在 B 实例：各源扫描桶内候选 <2
+         永远拦在「≥2 才确认」外。reconcile 时对孤行做两级确认（均排除本源、
+         parent_path 相等、product_type 相等——跨产品不收养，保守）。 -->
+    <!-- tier a：其他源已确认族兄弟计数（同名 logical、非 PHYSICAL_ONLY）> 0 即收养。 -->
+    <select id="countConfirmedShardSiblings" resultType="int">
+        select count(*)
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and resource_type = 'TABLE'
+          and shard_pattern &lt;&gt; 'PHYSICAL_ONLY'
+          and logical_resource_name = #{logicalName}
+          and source_key &lt;&gt; #{sourceKey}
+          and product_type = #{productType}
+          and ((parent_path = #{parentPath})
+               or (parent_path is null and #{parentPath} is null))
+    </select>
+
+    <!-- tier b：其他源同样未确认的孤悬同伴（logical = 物理、LIKE 前缀；
+         logicalName 含下划线，Java 侧已转义 `\_`，PG LIKE 默认转义符即反斜杠，无需显式 escape）。LIMIT 50 防失控。 -->
+    <select id="findIsolatedShardPeers" resultType="string">
+        select resource_name
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and resource_type = 'TABLE'
+          and shard_pattern = 'PHYSICAL_ONLY'
+          and logical_resource_name = resource_name
+          and resource_name like #{namePrefix}
+          and source_key &lt;&gt; #{sourceKey}
+          and product_type = #{productType}
+          and ((parent_path = #{parentPath})
+               or (parent_path is null and #{parentPath} is null))
+        limit 50
+    </select>
+
+    <!-- ══ 2026-11-21 波7 K4：实例×类型矩阵 + 跨源收养审计（只读聚合）═══
+         授权下推统一为 source_key IN（authzSourceKeys 由 V7 源注册表预解析，
+         调用侧保证非空；本表自带 source_key 列，直连 IN 无需 EXISTS 包一层）。
+         列别名 camelCase 沿 statsAggregate 的 resultType 别名自动映射先例
+         （sqlSessionFactory 未开 mapUnderscoreToCamelCase）。 -->
+    <select id="selectInstanceTypeMatrix"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO$Cell">
+        select instance_id as instanceId,
+               max(instance_name) as instanceName,
+               resource_type as resourceType,
+               count(1) as count
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and instance_id is not null
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by instance_id, resource_type
+        order by instance_id asc, resource_type asc
+    </select>
+
+    <!-- ══ 2026-11-28：来源 → 真实实例名集合（批量）═══
+         控制台「接入链路」按 产品+环境+实例名 匹配连接。来源注册表只有 instance_id
+         （mse-* / 云实例 id），别名是 tencent-qa，都对不上连接的 instanceName
+         （qa2-config-nacos）。本查询用**已入库资源行**的 instance_name 反推：
+         每个 source_key 下出现过哪些实例名（active 行，空名不计）。 -->
+    <select id="selectInstanceNamesBySourceKeys" resultType="map">
+        select source_key as "sourceKey", instance_name as "instanceName"
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and instance_name is not null
+          and instance_name &lt;&gt; ''
+          and source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+        group by source_key, instance_name
+        order by source_key asc, instance_name asc
+    </select>
+
+    <!-- 跨源组第一步：组清单（limit 由服务层传 上限+1 用于 truncated 判定）。
+         HAVING count(distinct source_key)>1 走 idx_infra_resource_logical_identity
+         分组（(catalog_origin, active, logical_identity) 索引前缀）；displayName
+         由逻辑组表 LEFT JOIN 补（无行=null，维护链滞后时如实给 null）。
+         2026-11-22 翻页补缺：OFFSET offset 与 200 上限配合真翻页；排序双键
+         （sourceCount desc + logical_identity asc）稳定，offset 翻页跨请求数据
+         漂移的重/漏由前端按 logicalKey 去重兜底。 -->
+    <select id="selectAdoptionGroups"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow">
+        select c.logical_identity as logicalIdentity,
+               count(distinct c.source_key) as sourceCount,
+               min(coalesce(g.logical_resource_name, g.resource_name)) as displayName
+        from infra_resource_catalog c
+        left join infra_resource_logical_group g
+          on g.catalog_origin = c.catalog_origin and g.logical_identity = c.logical_identity
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by c.logical_identity
+        having count(distinct c.source_key) &gt; 1
+        order by count(distinct c.source_key) desc, c.logical_identity asc
+        limit #{limit} offset #{offset}
+    </select>
+
+    <!-- 2026-11-22 RocketMQ INSTANCE 面板：同实例名下资源类型计数聚合（只读）。
+         类型集合写死 TOPIC/CONSUMER_GROUP（面板专用——RocketMQ 深扫只有这两类
+         物理资源行，INSTANCE 行本身不计数）；走 (catalog_origin, product_type,
+         instance_id) 等值过滤 + active 位。 -->
+    <select id="selectInstanceResourceCounts"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select resource_type as facetValue,
+               count(1) as facetCount
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and product_type = #{productType}
+          and instance_id = #{instanceId}
+          and resource_type in ('TOPIC', 'CONSUMER_GROUP')
+        group by resource_type
+    </select>
+
+    <!-- 跨源组第二步：组内单来源明细（identities ≤ 上限+1 个，IN 列表有界）。
+         同一 source_key 单射同源坐标（provider/environment 恒单值），min() 仅收敛
+         join 语义不引入选择歧义。 -->
+    <select id="selectAdoptionSources"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow">
+        select logical_identity as logicalIdentity,
+               source_key as sourceKey,
+               min(provider_type) as providerType,
+               min(environment) as environment,
+               count(1) as memberCount,
+               max(last_seen_at) as lastSeenAt
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+          and logical_identity in
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+        group by logical_identity, source_key
+        order by logical_identity asc, source_key asc
+    </select>
+
+    <!-- ══ 2026-11-21 波8 B3：聚合准确度观测 + catalog-stats 扩维（只读聚合）═══ -->
+
+    <!-- 未确认分片候选计数（findIsolatedShardPeers 的反向统计）：活跃 TABLE 孤行
+         （PHYSICAL_ONLY 且 logical=physical——扫描期两级确认的入围前提），名字带
+         分片后缀形态（数字后缀涵盖日期 20240501/月 202405/数字槽 01；p/w 为
+         pg_partman 分区后缀）。后缀正则是对 LogicalTableNameClassifier 的**近似**：
+         不校验日期合法性、不校验 base 字符集/长度——因此本计数是候选规模的
+         **上界口径**（真实可确认数 ≤ 本值），用于回答「还有多少潜在可收养的
+         没被收养」。授权下推：source_key IN（调用侧保证非空）。 -->
+    <select id="selectUnconfirmedShardCandidates" resultType="long">
+        select count(1)
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and resource_type = 'TABLE'
+          and shard_pattern = 'PHYSICAL_ONLY'
+          and logical_resource_name = resource_name
+          and (resource_name ~ '.+_[0-9]{1,8}$'
+               or resource_name ~ '.+_[pw][0-9]{1,4}$')
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+    </select>
+
+    <!-- 多源组全量计数（adoptedGroupTotal）：与 selectAdoptionGroups 同判据
+         （HAVING count(distinct source_key) > 1）但只数总数不取明细——审计抽屉
+         的 200 组是截断视图，本计数回答「截断前到底有多少组」。外层包一层
+         COUNT 是 PG 对「GROUP BY+HAVING 的组数」的标准形态（窗口函数
+         count(*) over () 同义但多一层语义）。 -->
+    <select id="selectAdoptedGroupTotal" resultType="long">
+        select count(1) from (
+            select c.logical_identity
+            from infra_resource_catalog c
+            where c.catalog_origin = #{origin}
+              and c.active = true
+              and c.source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+            group by c.logical_identity
+            having count(distinct c.source_key) &gt; 1
+        ) t
+    </select>
+
+    <!-- 配置→资源位置反查（2026-11-22）：dataId 精确匹配反查活跃目录行。授权下推
+         同 selectInstanceTypeMatrix（source_key IN 半连接）；uk(catalog_origin,
+         resource_key) 唯一约束保证 resource_key 天然去重。locationHealth：catalog
+         行没有健康列，按行 dataId 关联 PUBLISHED 快照记录取最坏态（ORDER BY 严重度
+         + LIMIT 1，selectPublishedRecordsByDataIds 同判例——健康兄弟行不掩盖真故障）。
+         本查询所有行共享同一 dataId，health 是该配置连接的健康结论。namespaceId /
+         group 可空 = 不过滤该维；limit 由调用侧传「上限+1」做 truncated 判定。 -->
+    <select id="selectReferencingResources"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO$Item">
+        select c.resource_key as resourceKey,
+               c.resource_name as resourceName,
+               c.resource_type as resourceType,
+               c.environment as environment,
+               c.product_type as productType,
+               c.logical_family_key as logicalFamilyKey,
+               h.health_state as locationHealth
+        from infra_resource_catalog c
+        left join lateral (
+            select r.health_state
+            from infra_connection_snapshot_record r
+            inner join infra_connection_snapshot s on s.id = r.snapshot_id
+            where s.status = 'PUBLISHED'
+              and r.data_id = c.data_id
+            order by case r.health_state
+                         when 'BLOCKED' then 0
+                         when 'DEGRADED' then 1
+                         when 'UNKNOWN' then 2
+                         else 3
+                     end,
+                     r.data_id, r.connection_id
+            limit 1
+        ) h on true
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.data_id = #{dataId}
+          <if test="namespaceId != null and namespaceId != ''">
+          and c.namespace_id = #{namespaceId}
+          </if>
+          <if test="group != null and group != ''">
+          and c.config_group = #{group}
+          </if>
+          and c.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        order by c.resource_name asc, c.resource_key asc
+        limit #{limit}
+    </select>
+
+    <!-- ══ 云资源多环境存量自愈（PostgreSQL 方言，幂等毫秒级）═══
+         先从源注册表（百行级）定位云厂商 source_key，再走 (catalog_origin, source_key)
+         索引探查 environment='prod' 的活跃行，避免扫描大表海量 NACOS prod 行。 -->
+    <select id="selectActiveCloudSourcesForEnvHeal" resultType="map">
+        select distinct on (c.source_key)
+               c.source_key as "sourceKey",
+               c.instance_name as "instanceName",
+               c.safe_attributes::text as "safeAttributes"
+        from infra_resource_catalog c
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.provider_type in ('ALIYUN', 'TENCENT')
+          and c.environment = 'prod'
+          and c.source_key in (
+              select distinct r.source_key
+              from infra_resource_source_registry r
+              where r.catalog_origin = #{origin}
+                and r.provider_type in ('ALIYUN', 'TENCENT')
+          )
+        order by c.source_key asc,
+                 case when c.resource_type = 'INSTANCE' then 0 else 1 end asc,
+                 c.id asc
+    </select>
+
+    <update id="updateCloudSourceEnvironment">
+        update infra_resource_catalog
+        set environment = #{targetEnv},
+            safe_attributes = coalesce(safe_attributes, '{}'::jsonb)
+                || jsonb_build_object('cloudAccountEnv', cast(#{accountEnv} as text)),
+            update_time = CURRENT_TIMESTAMP
+        where catalog_origin = #{origin}
+          and source_key = #{sourceKey}
+    </update>
+
+    <update id="updateSourceRegistryEnvironment">
+        update infra_resource_source_registry
+        set environment = #{targetEnv},
+            update_time = CURRENT_TIMESTAMP
+        where catalog_origin = #{origin}
+          and source_key = #{sourceKey}
+    </update>
+
+    <select id="selectActiveIdentitiesBySourceKey" resultType="string">
+        select distinct logical_identity
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and source_key = #{sourceKey}
+    </select>
+</mapper>

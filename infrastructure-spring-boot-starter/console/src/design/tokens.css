@@ -1,0 +1,237 @@
+/* 本文件由 src/design/tokens.ts 生成 —— 请勿手工编辑。
+   重新生成：npm run tokens
+   一致性由 tests/designTokens.test.ts 机械守卫（手改本文件会让测试变红）。 */
+
+:root {
+  /* 色板 · 亮 */
+  --infra-primary: #1d4ed8;
+  --infra-brand: #2563eb;
+  --infra-info: #1d4ed8;
+  --infra-link: #1d4ed8;
+  --infra-sidebar-bg: #f1f5f9;
+  --infra-header-bg: #ffffff;
+  --infra-shell-bg: #f8fafc;
+  --infra-panel-bg: #ffffff;
+  --infra-table-fixed-bg: #ffffff;
+  --infra-border: #e2e8f0;
+  --infra-control-border: #8896a8;
+  --infra-text: #0f172a;
+  --infra-muted-bg: #f1f5f9;
+  --infra-row-hover-bg: #f1f5f9;
+  --infra-row-stripe-bg: #fafcff;
+  --infra-warning: #9a4e00;
+  --infra-warning-bg: #fff8eb;
+  --infra-warning-border: rgba(154, 78, 0, 0.28);
+  --infra-nav-text: #475569;
+  --infra-nav-text-hover: #0f172a;
+  --infra-nav-text-active: #1d4ed8;
+  --infra-text-secondary: #475569;
+  --infra-text-tertiary: #596779;
+  --infra-border-secondary: #cbd5e1;
+  --infra-card-bg: #ffffff;
+  --infra-card-bg-hover: #f8fafc;
+  --infra-bg-container: #ffffff;
+  --infra-fill: rgba(15, 23, 42, 0.04);
+  --infra-fill-secondary: rgba(15, 23, 42, 0.075);
+  --infra-fill-quaternary: rgba(15, 23, 42, 0.024);
+  --infra-bg-code: #f1f5f9;
+  --infra-primary-bg: #eff6ff;
+  --infra-success-bg: #ecfdf5;
+  --infra-error-bg: #fff1f2;
+  --infra-code-type: #1d4ed8;
+  --infra-code-string: #854d0e;
+  --infra-success: #0f766e;
+  --infra-error: #be185d;
+  --infra-mark-bg: #fde68a;
+  --infra-mark-text: #0f172a;
+  --infra-cyan: #0e647c;
+  --infra-cyan-bg: #ecfeff;
+  --infra-violet: #5b21b6;
+  --infra-violet-bg: #f5f3ff;
+  --infra-purple: #86198f;
+  --infra-purple-bg: #fdf4ff;
+  --infra-type-string: #854d0e;
+  --infra-type-string-bg: #fff8eb;
+  --infra-type-number: #0e647c;
+  --infra-type-number-bg: #ecfeff;
+  --infra-type-datetime: #5b21b6;
+  --infra-type-datetime-bg: #f5f3ff;
+  --infra-type-boolean: #86198f;
+  --infra-type-boolean-bg: #fdf4ff;
+
+  /* 字阶 7 级 */
+  --infra-font-size-hero: 28px;
+  --infra-font-weight-hero: 600;
+  --infra-font-size-display: 18px;
+  --infra-font-weight-display: 600;
+  --infra-font-size-strong: 15px;
+  --infra-font-weight-strong: 600;
+  --infra-font-size-body: 14px;
+  --infra-font-weight-body: 400;
+  --infra-font-size-muted: 13px;
+  --infra-font-weight-muted: 400;
+  --infra-font-size-group: 12px;
+  --infra-font-weight-group: 500;
+  --infra-font-size-tag: 11px;
+  --infra-font-weight-tag: 500;
+
+  /* 间距 7 档 */
+  --infra-space-1: 4px;
+  --infra-space-2: 8px;
+  --infra-space-3: 12px;
+  --infra-space-4: 16px;
+  --infra-space-5: 24px;
+  --infra-space-6: 32px;
+  --infra-space-7: 40px;
+
+  /* 动效 */
+  --infra-ease-feedback: cubic-bezier(0.23, 1, 0.32, 1);
+  --infra-duration-feedback: 150ms;
+  --infra-ease-panel: cubic-bezier(0.23, 1, 0.32, 1);
+  --infra-duration-panel: 220ms;
+  --infra-ease-highlight: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* 密度双档 */
+  --infra-row-height-standard: 44px;
+  --infra-row-height-compact: 36px;
+
+  /* Radius 6 档 */
+  --infra-radius-none: 0;
+  --infra-radius-sm: 2px;
+  --infra-radius-md: 4px;
+  --infra-radius-lg: 8px;
+  --infra-radius-pill: 999px;
+  --infra-radius-circle: 50%;
+
+  /* Shadow 3 档（投影只归浮层） */
+  --infra-shadow-none: none;
+  --infra-shadow-overlay: 0 10px 28px -4px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+  --infra-shadow-drawer: -8px 0 28px -4px rgba(15, 23, 42, 0.12), -1px 0 4px rgba(15, 23, 42, 0.05);
+
+  /* 等宽字体 */
+  --infra-font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace;
+  /* 正文字体族 */
+  --infra-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  /* 色板 · 暗 */
+  --infra-primary: #60a5fa;
+  --infra-brand: #3b82f6;
+  --infra-info: #60a5fa;
+  --infra-link: #93c5fd;
+  --infra-sidebar-bg: #0b111c;
+  --infra-header-bg: #111827;
+  --infra-shell-bg: #0b111c;
+  --infra-panel-bg: #111827;
+  --infra-table-fixed-bg: #111827;
+  --infra-border: #243049;
+  --infra-control-border: rgba(148, 163, 184, 0.45);
+  --infra-text: #f1f5f9;
+  --infra-muted-bg: #1a2438;
+  --infra-row-hover-bg: #1e2a42;
+  --infra-row-stripe-bg: #161f33;
+  --infra-warning: #fbbf24;
+  --infra-warning-bg: rgba(251, 191, 36, 0.14);
+  --infra-warning-border: rgba(251, 191, 36, 0.45);
+  --infra-nav-text: #94a3b8;
+  --infra-nav-text-hover: #f1f5f9;
+  --infra-nav-text-active: #60a5fa;
+  --infra-text-secondary: #cbd5e1;
+  --infra-text-tertiary: #94a3b8;
+  --infra-border-secondary: #334155;
+  --infra-card-bg: #111827;
+  --infra-card-bg-hover: #1a2438;
+  --infra-bg-container: #111827;
+  --infra-fill: rgba(241, 245, 249, 0.05);
+  --infra-fill-secondary: rgba(241, 245, 249, 0.09);
+  --infra-fill-quaternary: rgba(241, 245, 249, 0.03);
+  --infra-bg-code: #1a2438;
+  --infra-primary-bg: rgba(59, 130, 246, 0.16);
+  --infra-success-bg: rgba(52, 211, 153, 0.14);
+  --infra-error-bg: rgba(251, 113, 133, 0.15);
+  --infra-code-type: #93c5fd;
+  --infra-code-string: #fbbf24;
+  --infra-success: #34d399;
+  --infra-error: #fb7185;
+  --infra-mark-bg: #f59e0b;
+  --infra-mark-text: #0f172a;
+  --infra-cyan: #67e8f9;
+  --infra-cyan-bg: rgba(103, 232, 249, 0.14);
+  --infra-violet: #c4b5fd;
+  --infra-violet-bg: rgba(196, 181, 253, 0.14);
+  --infra-purple: #f0abfc;
+  --infra-purple-bg: rgba(240, 171, 252, 0.14);
+  --infra-type-string: #fbbf24;
+  --infra-type-string-bg: rgba(251, 191, 36, 0.14);
+  --infra-type-number: #67e8f9;
+  --infra-type-number-bg: rgba(103, 232, 249, 0.14);
+  --infra-type-datetime: #c4b5fd;
+  --infra-type-datetime-bg: rgba(196, 181, 253, 0.14);
+  --infra-type-boolean: #f0abfc;
+  --infra-type-boolean-bg: rgba(240, 171, 252, 0.14);
+  color-scheme: dark;
+}
+
+/* --qh-* 兼容别名：只声明一次，暗色由 data-theme 覆盖 --infra-* 后自动解析。 */
+:root {
+  --qh-primary: var(--infra-primary);
+  --qh-brand: var(--infra-brand);
+  --qh-info: var(--infra-info);
+  --qh-link: var(--infra-link);
+  --qh-sidebar-bg: var(--infra-sidebar-bg);
+  --qh-header-bg: var(--infra-header-bg);
+  --qh-shell-bg: var(--infra-shell-bg);
+  --qh-panel-bg: var(--infra-panel-bg);
+  --qh-table-fixed-bg: var(--infra-table-fixed-bg);
+  --qh-border: var(--infra-border);
+  --qh-control-border: var(--infra-control-border);
+  --qh-text: var(--infra-text);
+  --qh-muted-bg: var(--infra-muted-bg);
+  --qh-row-hover-bg: var(--infra-row-hover-bg);
+  --qh-row-stripe-bg: var(--infra-row-stripe-bg);
+  --qh-warning: var(--infra-warning);
+  --qh-warning-bg: var(--infra-warning-bg);
+  --qh-warning-border: var(--infra-warning-border);
+  --qh-nav-text: var(--infra-nav-text);
+  --qh-nav-text-hover: var(--infra-nav-text-hover);
+  --qh-nav-text-active: var(--infra-nav-text-active);
+  --qh-text-secondary: var(--infra-text-secondary);
+  --qh-text-tertiary: var(--infra-text-tertiary);
+  --qh-border-secondary: var(--infra-border-secondary);
+  --qh-card-bg: var(--infra-card-bg);
+  --qh-card-bg-hover: var(--infra-card-bg-hover);
+  --qh-bg-container: var(--infra-bg-container);
+  --qh-fill: var(--infra-fill);
+  --qh-fill-secondary: var(--infra-fill-secondary);
+  --qh-fill-quaternary: var(--infra-fill-quaternary);
+  --qh-bg-code: var(--infra-bg-code);
+  --qh-primary-bg: var(--infra-primary-bg);
+  --qh-success-bg: var(--infra-success-bg);
+  --qh-error-bg: var(--infra-error-bg);
+  --qh-code-type: var(--infra-code-type);
+  --qh-code-string: var(--infra-code-string);
+  --qh-success: var(--infra-success);
+  --qh-error: var(--infra-error);
+  --qh-mark-bg: var(--infra-mark-bg);
+  --qh-mark-text: var(--infra-mark-text);
+  --qh-cyan: var(--infra-cyan);
+  --qh-cyan-bg: var(--infra-cyan-bg);
+  --qh-violet: var(--infra-violet);
+  --qh-violet-bg: var(--infra-violet-bg);
+  --qh-purple: var(--infra-purple);
+  --qh-purple-bg: var(--infra-purple-bg);
+  --qh-type-string: var(--infra-type-string);
+  --qh-type-string-bg: var(--infra-type-string-bg);
+  --qh-type-number: var(--infra-type-number);
+  --qh-type-number-bg: var(--infra-type-number-bg);
+  --qh-type-datetime: var(--infra-type-datetime);
+  --qh-type-datetime-bg: var(--infra-type-datetime-bg);
+  --qh-type-boolean: var(--infra-type-boolean);
+  --qh-type-boolean-bg: var(--infra-type-boolean-bg);
+  --qh-mono: var(--infra-font-mono);
+}

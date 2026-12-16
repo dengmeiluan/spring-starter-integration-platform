@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceStructureSnapshotMapper">
+
+    <resultMap id="StructureSnapshotMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureResourceStructureSnapshot">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="resource_key" property="resourceKey"/>
+        <result column="environment" property="environment"/>
+        <result column="structure_fingerprint" property="structureFingerprint"/>
+        <result column="schema_version" property="schemaVersion"/>
+        <result column="ddl" property="ddl"/>
+        <result column="columns_json" property="columnsJson"/>
+        <result column="indexes_json" property="indexesJson"/>
+        <result column="table_comment" property="tableComment"/>
+        <result column="materialized_view_text" property="materializedViewText"/>
+        <result column="captured_at" property="capturedAt"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <insert id="upsertBatch">
+        INSERT INTO infra_resource_structure_snapshot
+            (catalog_origin, resource_key, environment, structure_fingerprint,
+             schema_version, ddl, columns_json, indexes_json, table_comment,
+             materialized_view_text, captured_at)
+        VALUES
+        <foreach collection="records" item="record" separator=",">
+            (#{record.catalogOrigin}, #{record.resourceKey}, #{record.environment},
+             #{record.structureFingerprint}, #{record.schemaVersion},
+             #{record.ddl}, #{record.columnsJson}::jsonb, #{record.indexesJson}::jsonb, #{record.tableComment},
+             #{record.materializedViewText}, #{record.capturedAt})
+        </foreach>
+        ON CONFLICT (catalog_origin, resource_key, schema_version) DO UPDATE SET
+            environment = EXCLUDED.environment,
+            structure_fingerprint = EXCLUDED.structure_fingerprint,
+            ddl = EXCLUDED.ddl,
+            columns_json = EXCLUDED.columns_json,
+            indexes_json = EXCLUDED.indexes_json,
+            table_comment = EXCLUDED.table_comment,
+            materialized_view_text = EXCLUDED.materialized_view_text,
+            captured_at = EXCLUDED.captured_at,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <select id="selectByResourceKey" resultMap="StructureSnapshotMap">
+        select id, catalog_origin, resource_key, environment, structure_fingerprint,
+               schema_version, ddl, columns_json, indexes_json, table_comment,
+               materialized_view_text, captured_at, create_time, update_time
+        from infra_resource_structure_snapshot
+        where catalog_origin = #{catalogOrigin}
+          and resource_key = #{resourceKey}
+        order by schema_version desc
+    </select>
+
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
+    <select id="selectObsoleteStructureIds" resultType="long">
+        select id from (
+            select id,
+                   row_number() over (partition by catalog_origin, resource_key
+                       order by schema_version desc) as rn
+            from infra_resource_structure_snapshot
+        ) ranked
+        where rn &gt; #{keepVersions}
+        limit #{batchSize}
+    </select>
+
+    <delete id="deleteStructureByIds">
+        delete from infra_resource_structure_snapshot where id in
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+</mapper>

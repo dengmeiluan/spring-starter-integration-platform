@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper">
+
+    <!-- 显式列映射（Task 3 C1 教训）：infrastructureSqlSessionFactory 未开启
+         mapUnderscoreToCamelCase，resultType 会让 snapshot_version / update_time
+         静默落 null——9 列全显式映射，绝不用 resultType + select *。 -->
+    <resultMap id="FacetValueMap" type="io.github.dengmeiluan.infra.entity.InfrastructureFacetValue">
+        <id column="id" property="id"/>
+        <result column="snapshot_version" property="snapshotVersion"/>
+        <result column="dimension" property="dimension"/>
+        <result column="value" property="value"/>
+        <result column="label" property="label"/>
+        <result column="label_lower" property="labelLower"/>
+        <result column="value_lower" property="valueLower"/>
+        <result column="count" property="count"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, snapshot_version, dimension, value, label, label_lower, value_lower, count, update_time
+    </sql>
+
+    <delete id="deleteBySnapshotVersions">
+        delete from infra_facet_value
+        where snapshot_version in
+        <foreach collection="versions" item="version" open="(" separator="," close=")">#{version}</foreach>
+    </delete>
+
+    <delete id="deleteBySnapshotVersion">
+        DELETE FROM infra_facet_value WHERE snapshot_version = #{snapshotVersion}
+    </delete>
+
+    <!-- 列清单与值清单必须一一对应（Task 4 的教训）：
+         snapshot_version, dimension, value, label, label_lower, value_lower, count -->
+    <insert id="batchInsert">
+        INSERT INTO infra_facet_value (snapshot_version, dimension, value, label, label_lower, value_lower, count)
+        VALUES
+        <foreach collection="rows" item="item" separator=",">
+            (#{item.snapshotVersion}, #{item.dimension}, #{item.value}, #{item.label}, #{item.labelLower}, #{item.valueLower}, #{item.count})
+        </foreach>
+    </insert>
+
+    <!-- suggest 主查询：label（中文）与 value（原值）双路前缀匹配，两列各有索引。
+         CONCAT 而非 || ：双方言通用（MySQL 的 || 默认是逻辑或，不是拼接）。
+         ESCAPE '!' ：keyword 由 InfrastructureSuggestService.likePattern 小写化并转义过
+         （%、_ 与 ! 自身前置 !），否则用户敲一个 % 就会把整个值域当通配符捞回来。
+         转义符选 ! 而非反斜杠——MySQL 字面量里反斜杠自身要再转义，同一份静态 SQL
+         就无法双方言共用；! 在 PG 与 MySQL 的字面量里都无特殊含义。
+         比的是 label_lower / value_lower 而非 label / value：LIKE 的大小写敏感性
+         取决于宿主库 collation（MySQL 默认不敏感、PG 默认敏感），比原列等于让
+         「敲 PROD 能否命中 prod」随宿主漂移。比规范化列则两侧行为逐字一致，
+         且索引仍然可用（不同于 LOWER(label) LIKE ... 那种函数包裹）。 -->
+    <select id="searchByLabelPrefix" resultMap="FacetValueMap">
+        SELECT <include refid="BaseColumns"/>
+        FROM infra_facet_value
+        WHERE snapshot_version = #{snapshotVersion}
+          AND (label_lower LIKE CONCAT(#{keyword}, '%') ESCAPE '!'
+               OR value_lower LIKE CONCAT(#{keyword}, '%') ESCAPE '!')
+        ORDER BY count DESC, label ASC
+        LIMIT #{limit}
+    </select>
+</mapper>

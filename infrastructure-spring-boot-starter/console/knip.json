@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/ConsoleApp.tsx",
+    "e2e/**/*.ts",
+    "src/__tests__/**/*"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,css}",
+    "e2e/**/*.ts",
+    "*.config.{ts,js}",
+    "tests/**/*.{ts,tsx}"
+  ],
+  "ignore": [
+    "scripts/**",
+    "tests/**"
+  ],
+  "include": [
+    "files",
+    "dependencies",
+    "devDependencies",
+    "unlisted",
+    "unresolved",
+    "binaries"
+  ],
+  "ignoreFiles": [
+    "src/features/table-align/searchDebounce.ts",
+    "src/pages/resourceStructurePreview.ts",
+    "src/utils/columnResizeYield.ts",
+    "src/utils/panelColumnYield.ts"
+  ]
+}

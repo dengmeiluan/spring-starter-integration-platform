@@ -1,0 +1,108 @@
+### Maven 产物 ###
+target/
+**/target/
+
+### 依赖缓存：禁入库。业务仓曾因缺此条，通配 git add 把
+### node_modules/.vite/vitest/**/results.json 漏入库，每跑一次测试就制造脏 diff ###
+node_modules/
+
+### console 前端构建产物不入库：产物由构建链（vite build）本地生成；
+### 打包时由各 starter pom 的 antrun 校验 index.html 存在，防止打出无控制台 UI 的空 jar ###
+*/src/main/resources/static/console/
+*/src/main/resources/static/infrastructure-console/
+
+### e2e 验证的截图与中间产物不入库；脚本（*.js / *.sh）必须入库 ###
+*/.e2e/*.png
+*/.e2e/*.json
+*/.e2e/*.txt
+*/.e2e/ux-audit/
+
+### 浏览器实测工作区：截图/探针脚本/登录 token 副本均为会话产物，不入库 ###
+browser-verify/
+
+### 设计评审取证产物（npm run design-review）：截图与 manifest 是会话产物，不入库；
+### 取证脚本本身（console/scripts/capture-design-review.mjs）必须入库 ###
+.design-review/
+*/.design-review/
+.design-review-quick/
+*/.design-review-quick/
+.tmp-backup/
+*/.tmp-backup/
+
+### IDE ###
+.idea/
+*.iml
+.vscode/
+
+### 注意：此处刻意不写 docs/ —— 业务仓 .gitignore 有 docs/ 规则，
+### 导致 starter 的设计文档从未入库。新仓要让设计文档与代码同仓。 ###
+
+### 本地 AI 辅助工具缓存目录（不入库）###
+.superpowers/
+
+### 日志与 JVM 崩溃转储（本地调试产物，任何目录深度均不入库）###
+*.log
+hs_err_pid*.log
+replay_pid*.log
+
+### 发布/门禁验证记录（本地证据，不入库）###
+.gate-*
+
+### 一次性临时验证脚本与 Python 缓存 ###
+.e2e-tmp-*.cjs
+__pycache__/
+
+### 截图/媒体/压缩包产物全库不入库（设计稿用 HTML，证据文本走显式负模式白名单）；
+### .githooks/pre-commit 同步拦截；确需入库的文件在此加 ! 负模式放行 ###
+*.png
+!docs/screenshots/*.png
+!site/assets/*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.mp4
+*.zip
+*.tar.gz
+*.7z
+restart-7790.bat
+restart-7790.log
+
+### 基础设施控制台验证阶段（68-73 轮）切割：活跃 token/截图/一次性诊断不入库 ###
+infra-w3-audit/local-token.txt
+infra-w3-audit/perf/*.png
+
+### 构建/验证临时产物切割（224 批 git 卫生） ###
+.playwright-cli/
+logs/
+
+# 工具侧忽略清单（非本仓内容，不随源码分发）
+.zcodeignore
+
+# 内部运维台账：含生产连接地址、内网 IP 与内部提交哈希，不属于开源交付物
+infrastructure-spring-boot-starter/docs/MIDDLEWARE-CONN-OPS-*.md
+
+# 生产环境探针/审计脚本：含真实内网地址、生产诊断入口与抓包证据。
+# 它们是内部工作过程，不属于开源交付物，也不应随源码分发。
+# 注意：此规则必须在文件末尾——前面有针对该目录内 png/json/log 的细粒度规则，
+# 若被它们抢先匹配，整目录排除就失效（实测发生过一次）。
+infra-w3-audit/
+
+### 在线演示站产物（npm run build:demo）：纯静态目录，CI 重新构建，不入库
+dist/
+### 演示站验证时临时启动的 Chrome 用户目录
+.demo-chrome/
+
+### 守卫自检的破坏改写互斥锁（tests/guardsBite.test.ts）：运行时创建、跑完即删
+*.mutation.lock
+
+### 设计验收脚本临时启动的 Chrome 用户目录
+.tmp-chrome*
+.tmp-partner-pull/
+
+### 排查/取证临时产物（.recon）：只在本地使用，不入库（docs/MCP.md 里说明它可复现、可复原）
+.recon/
+
+# MCP 单文件 EXE 构建产物（85MB 二进制，不入库；用 mcp/build-exe.mjs 可复现构建）
+infrastructure-spring-boot-starter/mcp/build/

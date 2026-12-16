@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">从多轮查证到一跳诊断 · 原生 MCP 基础设施控制面对比</title>
+  <desc id="desc">对比传统 AI Agent 接入企业基础设施的五大死穴与 spring-starter-integration-platform 3.0.0.RELEASE 的原生 MCP 工程闭环：13 工具 / 76 动作 / 14 套 SRE 提示词、一跳虚拟线程并发诊断、省 51.9% Token、Draft 2020-12 零 null 零 oneOf、Fail-Closed 生产写删硬禁与 33+ 客户端零依赖分发。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090d12"/>
+      <stop offset="1" stop-color="#0f1720"/>
+    </linearGradient>
+    <linearGradient id="leftGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ef6b56" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#0d131a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rightGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14c8b0" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#0b131b" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#eceae2" stroke-opacity=".04" stroke-width="1"/>
+    </pattern>
+    <marker id="arrowTeal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#14c8b0"/>
+    </marker>
+    <style>
+      .display { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
+      .body { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="680" fill="url(#bg)"/>
+  <rect width="1200" height="680" fill="url(#grid)"/>
+  <circle cx="1010" cy="86" r="220" fill="#14c8b0" opacity=".05"/>
+  <circle cx="180" cy="600" r="180" fill="#ef6b56" opacity=".04"/>
+
+  <!-- Header -->
+  <text x="48" y="46" class="mono" fill="#14c8b0" font-size="11.5" letter-spacing="2.2">AI-ERA MCP INFRASTRUCTURE CONTROL PLANE · BEFORE vs. AFTER</text>
+  <text x="48" y="82" class="display" fill="#eceae2" font-size="29">从多轮查证到一跳诊断</text>
+  <text x="48" y="108" class="body" fill="#9aa5ae" font-size="14">原生 MCP · 有界并发 · 生产护栏 ｜ 为什么 AI 时代基础设施不能只靠胶水脚本与手搓桥</text>
+
+  <rect x="960" y="34" width="192" height="30" rx="15" fill="#102b2a" stroke="#14c8b0" stroke-opacity=".5"/>
+  <text x="1056" y="54" text-anchor="middle" class="mono" fill="#2ee0c7" font-size="11" font-weight="700">3.0.0.RELEASE</text>
+
+  <!-- LEFT PANEL: Traditional Ad-hoc AI Agent -->
+  <rect x="48" y="132" width="516" height="456" rx="16" fill="#0d131a" stroke="#5b3430"/>
+  <rect x="48" y="132" width="516" height="92" rx="16" fill="url(#leftGlow)"/>
+  <text x="72" y="162" class="mono" fill="#f08370" font-size="11" letter-spacing="1.5">BEFORE · 传统 AI AGENT + 胶水脚本 / 泛用桥</text>
+  <text x="72" y="188" class="display" fill="#eceae2" font-size="19">五大高频死穴（慢 · 爆 · 拒 · 险 · 碎）</text>
+
+  <!-- 5 Pain Rows -->
+  <g>
+    <rect x="72" y="206" width="468" height="64" rx="10" fill="#121820" stroke="#3c2627"/>
+    <text x="88" y="229" class="display" fill="#f28b79" font-size="13.5">01 · 串行 5–8 跳盲查，线索易幻觉</text>
+    <text x="88" y="253" class="body" fill="#a7b0b7" font-size="12">手翻 Nacos / 云控制台 / 库表逐条拼接，跨环境对比动辄数分钟</text>
+
+    <rect x="72" y="280" width="468" height="64" rx="10" fill="#121820" stroke="#3c2627"/>
+    <text x="88" y="303" class="display" fill="#f28b79" font-size="13.5">02 · 原始响应 270 KB+ 挤爆上下文窗口</text>
+    <text x="88" y="327" class="body" fill="#a7b0b7" font-size="12">整表直塞 LLM 烧光 Token，关键故障字段被长文本淹没</text>
+
+    <rect x="72" y="354" width="468" height="64" rx="10" fill="#121820" stroke="#3c2627"/>
+    <text x="88" y="377" class="display" fill="#f28b79" font-size="13.5">03 · 契约漂移含 oneOf / null，严格客户端拒收</text>
+    <text x="88" y="401" class="body" fill="#a7b0b7" font-size="12">结构化输出校验直接报 MCP_INVALID_RESULT，对话卡死</text>
+
+    <rect x="72" y="428" width="468" height="64" rx="10" fill="#121820" stroke="#3c2627"/>
+    <text x="88" y="451" class="display" fill="#f28b79" font-size="13.5">04 · 生产误写与凭据明文过曝风险</text>
+    <text x="88" y="475" class="body" fill="#a7b0b7" font-size="12">仅靠 Prompt 叮嘱或黑名单猜测；配错权限静默放大为全量可见</text>
+
+    <rect x="72" y="502" width="468" height="64" rx="10" fill="#121820" stroke="#3c2627"/>
+    <text x="88" y="525" class="display" fill="#f28b79" font-size="13.5">05 · 批量绕限、长任务占死连接、接入碎片化</text>
+    <text x="88" y="549" class="body" fill="#a7b0b7" font-size="12">429/403 混码、慢查询不可取消、数十家 AI IDE 各自手抄配置</text>
+  </g>
+
+  <!-- Center Transition Arrows -->
+  <g stroke="#14c8b0" stroke-width="1.8" marker-end="url(#arrowTeal)">
+    <line x1="572" y1="238" x2="626" y2="238"/>
+    <line x1="572" y1="312" x2="626" y2="312"/>
+    <line x1="572" y1="386" x2="626" y2="386"/>
+    <line x1="572" y1="460" x2="626" y2="460"/>
+    <line x1="572" y1="534" x2="626" y2="534"/>
+  </g>
+  <rect x="578" y="344" width="44" height="22" rx="11" fill="#102b2a" stroke="#14c8b0" stroke-opacity=".5"/>
+  <text x="600" y="359" text-anchor="middle" class="mono" fill="#2ee0c7" font-size="10" font-weight="700">MCP</text>
+
+  <!-- RIGHT PANEL: InfraPlatform Native MCP Closed Loop -->
+  <rect x="636" y="132" width="516" height="456" rx="16" fill="#0b141c" stroke="#14c8b0" stroke-opacity=".55"/>
+  <rect x="636" y="132" width="516" height="92" rx="16" fill="url(#rightGlow)"/>
+  <text x="660" y="162" class="mono" fill="#14c8b0" font-size="11" letter-spacing="1.5">AFTER · INFRAPLATFORM 原生 MCP 工程闭环</text>
+  <text x="660" y="188" class="display" fill="#eceae2" font-size="19">五维硬核工程解（快 · 省 · 严 · 稳 · 通）</text>
+
+  <!-- 5 Engineering Solution Rows -->
+  <g>
+    <rect x="660" y="206" width="468" height="64" rx="10" fill="#0e1b24" stroke="#1e4648"/>
+    <text x="676" y="229" class="display" fill="#2ee0c7" font-size="13.5">01 · 1 跳 6 虚线程并发诊断 + nextCall 自愈</text>
+    <text x="676" y="253" class="body" fill="#d5dce0" font-size="12">env-diff 297ms · service 40ms 消歧 · app-dependencies 全栈依赖</text>
+
+    <rect x="660" y="280" width="468" height="64" rx="10" fill="#0e1b24" stroke="#1e4648"/>
+    <text x="676" y="303" class="display" fill="#2ee0c7" font-size="13.5">02 · 双层 Token 工程：census -95% + Compact -51.9%</text>
+    <text x="676" y="327" class="body" fill="#d5dce0" font-size="12">X-MCP-Compact-Text (24.7KB→11.9KB) 100% 保留 structuredContent</text>
+
+    <rect x="660" y="354" width="468" height="64" rx="10" fill="#0e1b24" stroke="#1e4648"/>
+    <text x="676" y="377" class="display" fill="#2ee0c7" font-size="13.5">03 · 严格 Draft 2020-12（0 oneOf · 0 null）</text>
+    <text x="676" y="401" class="body" fill="#d5dce0" font-size="12">统一信封递归剥离 null · 只读 Key 自裁为 9 工具（清单 ≤ 32 KB）</text>
+
+    <rect x="660" y="428" width="468" height="64" rx="10" fill="#151713" stroke="#7c5d28"/>
+    <text x="676" y="451" class="display" fill="#f0a738" font-size="13.5">04 · Fail-Closed 生产写删硬禁 + 凭据口径回落 meta</text>
+    <text x="676" y="475" class="body" fill="#d5dce0" font-size="12">仅 6 测试环境可写（生产返回 -32003）；四档凭据与字段白名单收窄</text>
+
+    <rect x="660" y="502" width="468" height="64" rx="10" fill="#0e1b24" stroke="#1e4648"/>
+    <text x="676" y="525" class="display" fill="#38bdf8" font-size="13.5">05 · 批审计配额 · 2s 异步真取消 · 33+ 客户端一键通</text>
+    <text x="676" y="549" class="body" fill="#d5dce0" font-size="12">429/403 分层 · 3m 硬顶 · X-Request-Id 追踪 · 三端单文件 EXE + CLI</text>
+  </g>
+
+  <!-- Bottom Verified Metrics Strip -->
+  <rect x="48" y="608" width="1104" height="48" rx="10" fill="#0d161f" stroke="#223745"/>
+  <text x="72" y="637" class="mono" fill="#2ee0c7" font-size="11.5" font-weight="700">VERIFIED</text>
+  <text x="156" y="637" class="mono" fill="#eceae2" font-size="11.5">13 Tools / 76 Actions (9 RO) · 14 SRE Prompts · 6 Resources/Templates · PG V35 15.2ms · 33+ AI Clients</text>
+  <rect x="996" y="619" width="136" height="26" rx="13" fill="#3b2b12" stroke="#f0a738" stroke-opacity=".6"/>
+  <text x="1064" y="636" text-anchor="middle" class="mono" fill="#f0a738" font-size="10.5" font-weight="700">PROD WRITE = 0</text>
+</svg>

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureConnectionResourceCountMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（Task 3 C1 教训，
+         包内先例 UserRecentMap / UnifiedSearchDocMap）。
+         注意 resource_count 是 snake_case——正是会静默落 null 的那一类列名，
+         少了这行 resultMap，抽屉里的数字会永远是空的而不是报错。 -->
+    <resultMap id="ConnectionResourceCountProjectionMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionResourceCountProjection">
+        <result column="connection_id" property="connectionId"/>
+        <result column="resource_count" property="resourceCount"/>
+    </resultMap>
+
+    <!-- 重算「本批涉及且仍有活跃资源」的源。
+         GROUP BY 带 catalog_origin：事实表按 origin 分区（REAL / E2E），
+         漏掉它会把 E2E 夹具的资源并进生产计数。
+         update_time 显式写 CURRENT_TIMESTAMP(3)：PG 无 ON UPDATE CURRENT_TIMESTAMP
+         的列级语法，不显式写就会停在插入时刻，「上次算的是什么时候」永远失真。
+         全部 #{} 绑定，无拼接注入面。 -->
+    <insert id="recomputeBySourceKeys">
+        INSERT INTO infra_connection_resource_count
+            (catalog_origin, connection_source_key, resource_count, update_time)
+        SELECT catalog_origin, source_key, COUNT(*), CURRENT_TIMESTAMP(3)
+        FROM infra_resource_catalog
+        WHERE catalog_origin = #{catalogOrigin}
+          AND active = true
+          AND source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+        GROUP BY catalog_origin, source_key
+        ON CONFLICT (catalog_origin, connection_source_key) DO UPDATE SET
+            resource_count = EXCLUDED.resource_count,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <!-- 把本批涉及、但已无任何活跃资源的源归零。
+         上面的聚合 INSERT 对这类源不产生行（COUNT 没有可数的东西），
+         少了这条语句，一个源的资源全部下线后计数会永久停在下线前的数字——
+         抽屉说「38 项」，点进资源中心一个也没有。
+         置 0 而不是 DELETE：读侧分不清「删了」和「没扫过」，两者都是 null。 -->
+    <update id="zeroOutSourceKeysWithoutActiveResources">
+        UPDATE infra_connection_resource_count
+        SET resource_count = 0, update_time = CURRENT_TIMESTAMP(3)
+        WHERE catalog_origin = #{catalogOrigin}
+          AND resource_count &lt;&gt; 0
+          AND connection_source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+          AND NOT EXISTS (
+            SELECT 1 FROM infra_resource_catalog c
+            WHERE c.catalog_origin = infra_connection_resource_count.catalog_origin
+              AND c.source_key = infra_connection_resource_count.connection_source_key
+              AND c.active = true)
+    </update>
+
+    <!-- 连接列表读侧：按快照代际把 connectionId 映射到计数。
+         三个条件各自对应一个口径，缺一不可：
+           c.catalog_origin  —— origin 隔离（漏掉则 E2E 与 REAL 的计数互相串台）
+           s.snapshot_version—— 快照代际（漏掉则 connection_id 上无索引、退化全表扫描，
+                                且会读到已 SUPERSEDED 代际里同名连接的旧源坐标）
+           r.connection_id   —— 本页的连接（由调用侧按页传入，非空契约）
+         内连接而非左连接：没有计数行的连接直接不出现在结果里，
+         调用侧据此把该连接的 resourceCount 留成 null（「不知道」而非「0 项」）。 -->
+    <select id="selectByConnectionIds" resultMap="ConnectionResourceCountProjectionMap">
+        SELECT r.connection_id AS connection_id, c.resource_count AS resource_count
+        FROM infra_connection_snapshot_record r
+        JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        JOIN infra_connection_resource_count c
+          ON c.catalog_origin = #{catalogOrigin}
+         AND c.connection_source_key = r.connection_source_key
+        WHERE s.snapshot_version = #{snapshotVersion}
+          AND r.connection_id in
+        <foreach collection="connectionIds" item="connectionId" open="(" separator="," close=")">
+            #{connectionId}
+        </foreach>
+    </select>
+</mapper>

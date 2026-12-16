@@ -1,0 +1,705 @@
+/* ============================================================================
+ * 精密控制面 v4 · 全局界面与交互语言层（2026-12-07）
+ *
+ * 彻底取代旧 wechat-flat.css（1,820 行微信绿补丁栈）。
+ * 职责边界：
+ *   - 侧栏与底栏归 shell.css
+ *   - 全部数据表格、分页与共享 KV 原语归 console-table.css
+ *   - 本文件只负责：页面纸面/52px 粘顶页头、紧凑指标读数带、34px 控件与单层焦点环、
+ *     抽屉/弹窗/浮层统一表面、共享 Console 原语（PanelSkeleton / ShowMoreRow /
+ *     CodeBlock）以及平板/手机响应式收口。
+ * ============================================================================ */
+
+/* ── 页面纸面与 52px 粘顶身份条（PageMasthead） ── */
+body .infra-console-shell .page-panel {
+  padding: 0 24px 16px;
+  background: var(--infra-shell-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body .infra-console-shell .page-masthead {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px 16px;
+  margin: 0 -24px 8px;
+  padding: 6px 24px 8px;
+  min-height: 44px;
+  background: var(--infra-header-bg);
+  border-bottom: 1px solid var(--infra-border);
+}
+
+body .infra-console-shell .page-masthead-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+body .infra-console-shell .page-masthead-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+body .infra-console-shell .page-masthead-title,
+body .infra-console-shell .page-masthead-title.ant-typography,
+body .infra-console-shell .page-masthead-title.ant-typography.ant-typography {
+  margin: 0;
+  font-size: var(--infra-font-size-display) !important;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.015em;
+  color: var(--infra-text);
+}
+
+body .infra-console-shell .page-masthead-subtitle {
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+  color: var(--infra-text-secondary);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body .infra-console-shell .page-masthead-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+body .infra-console-shell .page-masthead-aside {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding-bottom: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+body .infra-console-shell .infra-heading-info {
+  font-size: var(--infra-font-size-tag);
+  color: var(--infra-text-tertiary);
+}
+
+body .infra-console-shell .infra-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--infra-border);
+  border-radius: var(--infra-radius-pill);
+  background: var(--infra-panel-bg);
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+body .infra-console-shell .infra-live-pill.is-busy {
+  border-color: var(--infra-primary);
+  background: var(--infra-primary-bg);
+  color: var(--infra-primary);
+}
+body .infra-console-shell .infra-live-pill.is-warn { border-color: var(--infra-warning); background: var(--infra-warning-bg); color: var(--infra-warning); }
+body .infra-console-shell .infra-live-pill.is-offline { color: var(--infra-text-tertiary); }
+
+/* ── 紧凑指标读数带（ReadoutBand / ReadoutCell） ── */
+body .infra-console-shell .infra-readout-band,
+body .infra-console-shell .connection-kpi-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  margin: 0 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body .infra-console-shell .connection-kpi-row::-webkit-scrollbar,
+body .infra-console-shell .infra-readout-band::-webkit-scrollbar {
+  display: none;
+}
+
+body .infra-console-shell .infra-readout-cell,
+body .infra-console-shell .connection-kpi-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--infra-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--infra-panel-bg);
+  transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+body .infra-console-shell .infra-readout-cell.is-clickable:hover,
+body .infra-console-shell .connection-kpi-card:hover {
+  border-color: var(--infra-border-secondary);
+  background: var(--infra-card-bg-hover);
+}
+
+body .infra-console-shell .infra-readout-value,
+body .infra-console-shell .connection-kpi-value {
+  font-size: var(--infra-font-size-strong) !important;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--infra-text);
+  font-variant-numeric: tabular-nums;
+}
+
+body .infra-console-shell .infra-readout-label,
+body .infra-console-shell .connection-kpi-label {
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  color: var(--infra-text-secondary);
+  white-space: nowrap;
+}
+
+body .infra-console-shell .infra-readout-note {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--infra-text-tertiary);
+}
+
+body .infra-console-shell .connection-kpi-card.is-warning .connection-kpi-value,
+body .infra-console-shell .infra-readout-cell.is-warning .infra-readout-value {
+  color: var(--infra-warning);
+}
+
+body .infra-console-shell .infra-readout-cell.is-danger .infra-readout-value {
+  color: var(--infra-error);
+}
+
+body .infra-console-shell .config-center-readout {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  min-width: 0;
+}
+
+body .infra-console-shell .config-center-readout > * {
+  min-width: 0;
+}
+
+body .infra-console-shell .config-center-readout-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 2px 0;
+  min-width: 0;
+}
+
+/* ── 筛选带、搜索框与控件统一语言（34px 精密控制面） ── */
+body .infra-console-shell .infra-filter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+body .infra-console-shell .infra-filter-chip-row > .infra-readout-band {
+  flex: 1 0 100%;
+  margin-bottom: 0;
+}
+
+body .infra-console-shell .infra-filter-chip-row .ant-segmented,
+body .infra-console-shell .connection-list-controls .ant-segmented {
+  background: var(--infra-fill);
+  border-radius: var(--infra-radius-lg);
+  padding: 2px;
+}
+
+body .infra-console-shell .infra-filter-chip-row .ant-segmented-item,
+body .infra-console-shell .connection-list-controls .ant-segmented-item {
+  border-radius: var(--infra-radius-md);
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-group);
+}
+
+body .infra-console-shell .infra-filter-chip-row .ant-segmented-item-selected,
+body .infra-console-shell .connection-list-controls .ant-segmented-item-selected {
+  background: var(--infra-panel-bg);
+  color: var(--infra-primary);
+  box-shadow: none;
+}
+
+body .infra-console-shell .infra-connection-filter-row {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+body .infra-console-shell .infra-connection-filter-row .ant-select,
+body .infra-console-shell .infra-resource-filters .ant-select {
+  min-width: 112px;
+}
+
+body .infra-console-shell .infra-search-box {
+  flex: 1 1 240px;
+  max-width: 420px;
+  min-width: 0;
+}
+
+body .infra-console-shell .infra-search-box input {
+  text-overflow: ellipsis;
+}
+
+/* 单层边界纪律：affix 外壳画唯一 1px 边，内层 input/select 全部透明无框 */
+body .infra-console-shell .infra-search-box .ant-input,
+body .infra-console-shell .infra-search-box .ant-select-selector,
+body .infra-console-shell .infra-search-box .ant-select-content,
+body .ant-input-affix-wrapper > .ant-input {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body .infra-console-shell :is(
+  .ant-input,
+  .ant-input-affix-wrapper,
+  .ant-input-number,
+  .ant-picker,
+  .ant-select-selector,
+  .ant-checkbox,
+  .ant-radio,
+  .ant-pagination-item
+) {
+  border-color: var(--qh-control-border);
+}
+
+/* 全站唯一控件焦点环（含 Portal 抽屉/弹窗）：边转钴蓝 + 1px 外环 = 2px 锐利环，零双框 */
+body :is(
+  .ant-input-affix-wrapper,
+  .ant-select:not(:has(.ant-input-affix-wrapper)),
+  .ant-picker,
+  .ant-input-number
+):not([class*='-status-error']):not([class*='-status-warning']):is(:focus, :focus-within) {
+  border-color: var(--qh-primary) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
+}
+
+body .ant-input:not(.ant-input-affix-wrapper .ant-input):not([class*='-status-error']):not([class*='-status-warning']):is(:focus, :focus-within) {
+  border-color: var(--qh-primary) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
+}
+
+body :is(.ant-input-affix-wrapper, .ant-select, .ant-picker, .ant-input-number, .ant-input):is(:focus, :focus-within) {
+  transition-duration: 0s !important;
+}
+
+body :is(.ant-select, .ant-picker, .ant-input-number) {
+  box-shadow: none !important;
+}
+
+/* 按钮体系：主=实心钴蓝 / 次=面板底 + 1px 清晰边界 / 文本=透明；统一微按压反馈 */
+body .infra-console-shell .ant-btn {
+  border-radius: var(--infra-radius-lg);
+  font-size: var(--infra-font-size-muted);
+  font-weight: 500;
+  box-shadow: none;
+  transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback),
+    background-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    border-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+body .infra-console-shell .ant-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+body .infra-console-shell .ant-btn-default:not(:disabled) {
+  background: var(--infra-panel-bg);
+  border-color: var(--infra-border-secondary);
+  color: var(--infra-text);
+}
+
+body .infra-console-shell .ant-btn-default:not(:disabled):hover {
+  background: var(--infra-fill);
+  border-color: var(--qh-control-border);
+  color: var(--infra-text);
+}
+
+body .infra-console-shell .ant-btn-default.ant-btn-dangerous:not(:disabled) {
+  background: var(--infra-panel-bg);
+  border-color: var(--infra-error);
+  color: var(--infra-error);
+}
+
+body .infra-console-shell .ant-btn-default.ant-btn-dangerous:not(:disabled):hover {
+  background: var(--infra-error-bg);
+  border-color: var(--infra-error);
+  color: var(--infra-error);
+}
+
+/* 主色链接悬停统一收敛至「正文深色 + 透明底」，text 按钮保持「浅填充 + 正文色」次级动作档 */
+body .infra-console-shell .ant-btn-link:not(:disabled):hover,
+body .infra-console-shell a.ant-typography:hover {
+  color: var(--infra-text);
+  background: transparent;
+}
+
+body .infra-console-shell .ant-btn-text:hover {
+  background: var(--infra-fill);
+  color: var(--infra-text);
+}
+
+/* ── 抽屉 / 弹窗 / 浮层统一表面（兼容 antd v6 Portal 容器） ── */
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content,
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-section {
+  background: var(--infra-panel-bg);
+  color: var(--infra-text);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--infra-border);
+  background: var(--infra-panel-bg);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  color: var(--infra-text);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--infra-border);
+  background: var(--infra-panel-bg);
+}
+
+body .ant-modal .ant-modal-container,
+body .ant-modal .ant-modal-content {
+  padding: 24px;
+  border-radius: var(--infra-radius-lg);
+  box-shadow: var(--infra-shadow-overlay);
+}
+
+body .ant-modal .ant-modal-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+}
+
+body .ant-modal-root .ant-modal-mask,
+body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-mask {
+  background: rgba(11, 15, 25, 0.42);
+}
+
+body .ant-dropdown-menu,
+body .ant-select-dropdown,
+body .ant-popover-inner,
+body .ant-popover-container {
+  border-radius: var(--infra-radius-lg);
+  box-shadow: var(--infra-shadow-overlay);
+}
+
+/* ── 共享 Console 原语：PanelSkeleton / ShowMoreRow / CodeBlock ── */
+body :is(.infra-console-shell, .infra-console-layer) .console-panel-skeleton {
+  padding: 16px 4px;
+}
+
+body :is(.infra-console-shell, .infra-console-layer, .ant-dropdown, .ant-select-dropdown, .ant-popover, .ant-modal) .console-inline-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--infra-text-secondary);
+  font-size: var(--infra-font-size-group);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--infra-border);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--infra-font-size-group);
+  line-height: 1.6;
+  color: var(--infra-text-secondary);
+  transition: color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:hover:not(:disabled) {
+  color: var(--infra-primary);
+  background: var(--infra-fill);
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:focus-visible {
+  color: var(--infra-text);
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more.is-inline {
+  width: auto;
+  padding: 2px 0;
+  border-top: 0;
+}
+
+body .infra-console-shell .console-code-block {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--qh-bg-code);
+  border: 1px solid var(--infra-border);
+  border-radius: var(--infra-radius-lg);
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-group);
+  line-height: 1.6;
+  color: var(--infra-text-secondary);
+  overflow: auto;
+  max-width: 100%;
+}
+
+body .infra-console-shell .console-code-block.is-wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body .infra-console-shell .console-code-line {
+  display: block;
+}
+
+body .infra-console-shell .console-code-line.is-comment {
+  color: var(--infra-text-tertiary);
+}
+
+body .infra-console-shell .infra-ddl-token-key {
+  color: var(--infra-text-secondary);
+}
+
+body .infra-console-shell .infra-ddl-token-punct {
+  color: var(--infra-text-tertiary);
+}
+
+body .infra-console-shell .infra-ddl-token-val {
+  color: var(--infra-primary);
+}
+
+/* ── 响应式断点收口 ── */
+@media (max-width: 1240px) {
+  body .infra-console-shell .page-masthead-subtitle {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) and (min-width: 641px) {
+  body .infra-console-shell .page-panel {
+    padding: 0 16px 16px;
+  }
+  body .infra-console-shell .page-masthead {
+    margin: 0 -16px 8px;
+    padding: 8px 16px;
+  }
+  body .infra-console-shell .page-masthead-main {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .page-masthead-aside {
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  body .infra-console-shell .infra-filter-chip-row .ant-segmented {
+    flex: 0 1 360px;
+    min-width: 0;
+  }
+  body .infra-console-shell .mcp-endpoint-chip {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  body .infra-console-shell .platform-links-group-handle {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  body .infra-console-shell {
+    height: 100dvh;
+    flex-direction: row;
+  }
+  body .infra-console-shell .infra-console-main {
+    height: 100dvh;
+    width: 100%;
+  }
+  body .infra-console-shell .infra-console-body {
+    overflow-y: auto !important;
+    scrollbar-gutter: stable;
+    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+  body .infra-console-shell .page-panel {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow: visible !important;
+    padding: 0 12px 16px;
+  }
+  body .infra-console-shell .page-masthead {
+    margin: 0 -12px 8px;
+    padding: 8px 12px;
+    min-height: 0;
+    gap: 8px;
+  }
+  body .infra-console-shell .page-masthead-main {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .page-masthead-aside {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  body .infra-console-shell .page-masthead-aside::-webkit-scrollbar {
+    display: none;
+  }
+  body .infra-console-shell .page-masthead-aside > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .config-center-readout {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .infra-connection-filter-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+  body .infra-console-shell .infra-connection-filter-row .infra-search-box {
+    grid-column: span 4;
+    max-width: none;
+  }
+  body .infra-console-shell .infra-connection-filter-row > .ant-select,
+  body .infra-console-shell .infra-connection-filter-row > .ant-btn {
+    grid-column: span 2;
+    min-width: 0;
+    width: 100%;
+  }
+  body .infra-console-shell .infra-connection-controls-row {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  body .infra-console-shell .infra-resource-filters {
+    flex: 1 1 100%;
+    max-width: none;
+    flex-wrap: wrap;
+  }
+  body .infra-console-shell .infra-resource-filters .infra-locator-search {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+    flex-wrap: nowrap;
+  }
+  body .infra-console-shell .infra-resource-filters .infra-locator-search .infra-search-box {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  body .infra-console-shell .infra-heading-chip-row {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region,
+  body .infra-console-shell .infra-resource-table-wrap,
+  body .infra-console-shell .config-center-body,
+  body .infra-console-shell .sources-body,
+  body .infra-console-shell .mcp-workbench,
+  body .infra-console-shell .platform-links-groups {
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body .infra-console-shell .config-center-body,
+  body .infra-console-shell .mcp-workbench,
+  body .infra-console-shell .sources-body,
+  body .infra-console-shell .platform-links-groups {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  body .infra-console-shell .mcp-workbench-tab-badge,
+  body .infra-console-shell .mcp-stage-desc {
+    display: none;
+  }
+  body :is(.infra-console-shell, .infra-console-layer) .ant-drawer-content-wrapper {
+    width: 100vw !important;
+    max-width: 100vw !important;
+  }
+  body .ant-modal {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px);
+    margin: 12px auto;
+  }
+  body .ant-modal .ant-modal-container,
+  body .ant-modal .ant-modal-content {
+    padding: 16px;
+  }
+  /* iOS 防自动放大：窄屏输入控件字号强制不低于 1rem (16px)，同时走字阶令牌 */
+  body .infra-console-shell input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  body .infra-console-shell textarea,
+  body .infra-console-shell select {
+    font-size: max(var(--infra-font-size-strong), 1rem);
+  }
+}
+
+@media (max-width: 560px) {
+  body .infra-console-shell .connection-kpi-row,
+  body .infra-console-shell .infra-readout-band {
+    scroll-snap-type: x proximity;
+    scroll-padding-right: 16px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+  }
+  body .infra-console-shell .connection-kpi-card,
+  body .infra-console-shell .infra-readout-cell {
+    scroll-snap-align: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body .infra-console-shell .ant-btn:not(:disabled):active {
+    transform: none;
+  }
+}

@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper">
+
+    <resultMap id="InfrastructureResourceScanStateMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="source_key" property="sourceKey"/>
+        <result column="locator_connection_id" property="locatorConnectionId"/>
+        <result column="locator_source_key" property="locatorSourceKey"/>
+        <result column="locator_config_format" property="locatorConfigFormat"/>
+        <result column="locator_category" property="locatorCategory"/>
+        <result column="status" property="status"/>
+        <result column="error_code" property="errorCode"/>
+        <result column="error_summary" property="errorSummary"/>
+        <result column="last_attempt_at" property="lastAttemptAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="duration_millis" property="durationMillis"/>
+        <result column="resource_count" property="resourceCount"/>
+        <result column="consecutive_failures" property="consecutiveFailures"/>
+        <result column="next_attempt_after" property="nextAttemptAfter"/>
+        <result column="structure_signature" property="structureSignature"/>
+        <result column="structure_signature_millis" property="structureSignatureMillis"/>
+        <result column="reconcile_digest" property="reconcileDigest"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, source_key, locator_connection_id, locator_source_key,
+        locator_config_format, locator_category, status, error_code, error_summary,
+        last_attempt_at, last_success_at, duration_millis, resource_count,
+        consecutive_failures, next_attempt_after, reconcile_digest,
+        create_time, update_time
+    </sql>
+
+    <insert id="upsert">
+        INSERT INTO infra_resource_scan_state
+            (catalog_origin, source_key, locator_connection_id, locator_source_key,
+             locator_config_format, locator_category, status, error_code, error_summary,
+             last_attempt_at, last_success_at, duration_millis, resource_count,
+             consecutive_failures, next_attempt_after, reconcile_digest,
+             create_time, update_time)
+        VALUES
+            (#{state.catalogOrigin}, #{state.sourceKey},
+             #{state.locatorConnectionId}, #{state.locatorSourceKey},
+             #{state.locatorConfigFormat}, #{state.locatorCategory},
+             #{state.status}, #{state.errorCode}, #{state.errorSummary},
+             #{state.lastAttemptAt}, #{state.lastSuccessAt}, #{state.durationMillis},
+             #{state.resourceCount}, #{state.consecutiveFailures}, #{state.nextAttemptAfter},
+             #{state.reconcileDigest}, #{state.createTime}, #{state.updateTime})
+        ON CONFLICT (catalog_origin, source_key) DO UPDATE SET
+            locator_connection_id = COALESCE(EXCLUDED.locator_connection_id, infra_resource_scan_state.locator_connection_id),
+            locator_source_key = COALESCE(EXCLUDED.locator_source_key, infra_resource_scan_state.locator_source_key),
+            locator_config_format = COALESCE(EXCLUDED.locator_config_format, infra_resource_scan_state.locator_config_format),
+            locator_category = COALESCE(EXCLUDED.locator_category, infra_resource_scan_state.locator_category),
+            status = EXCLUDED.status,
+            error_code = EXCLUDED.error_code,
+            error_summary = EXCLUDED.error_summary,
+            last_attempt_at = EXCLUDED.last_attempt_at,
+            last_success_at = COALESCE(EXCLUDED.last_success_at, infra_resource_scan_state.last_success_at),
+            duration_millis = EXCLUDED.duration_millis,
+            resource_count = EXCLUDED.resource_count,
+            consecutive_failures = EXCLUDED.consecutive_failures,
+            next_attempt_after = EXCLUDED.next_attempt_after,
+            reconcile_digest = COALESCE(EXCLUDED.reconcile_digest, infra_resource_scan_state.reconcile_digest),
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <!-- 2.0.180：只更新内容摘要（行必存在——扫描成功后状态已写入）。 -->
+    <update id="updateReconcileDigest">
+        UPDATE infra_resource_scan_state
+        SET reconcile_digest = #{digest}, update_time = CURRENT_TIMESTAMP
+        WHERE catalog_origin = #{origin}
+          AND source_key = #{sourceKey}
+    </update>
+
+    <select id="selectBackoffBlockedSourceKeys" resultType="string">
+        select source_key
+        from infra_resource_scan_state
+        where catalog_origin = #{origin}
+          and next_attempt_after is not null
+          and next_attempt_after &gt; #{now}
+    </select>
+
+    <!-- GC 治理（2026-09-14）：结构签名幂等落库——有行只动签名两列，无行插占位行（状态列随后被协调器回写） -->
+    <insert id="upsertStructureSignature">
+        INSERT INTO infra_resource_scan_state
+            (catalog_origin, source_key, status,
+             structure_signature, structure_signature_millis, create_time, update_time)
+        VALUES
+            (#{catalogOrigin}, #{sourceKey}, 'SUCCESS',
+             #{signature}, #{signatureMillis}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (catalog_origin, source_key) DO UPDATE SET
+            structure_signature = EXCLUDED.structure_signature,
+            structure_signature_millis = EXCLUDED.structure_signature_millis,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <select id="selectStructureSignature" resultMap="InfrastructureResourceScanStateMap">
+        select structure_signature, structure_signature_millis
+        from infra_resource_scan_state
+        where catalog_origin = #{catalogOrigin}
+          and source_key = #{sourceKey}
+    </select>
+
+    <select id="selectBySourceKeys" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        order by source_key asc
+    </select>
+
+    <!-- 全量扫描状态行（2026-11-25 2.0.159）：陈旧来源刷新选源。
+         行数与来源数同阶（数百行），一次取回内存判新旧，不按来源逐个点查。 -->
+    <select id="selectAllByOrigin" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        where catalog_origin = #{origin}
+        order by source_key asc
+    </select>
+
+    <!-- 失败来源行（连续失败降序封顶 20）——凭据失败清单；空授权集 fail-closed 1=0 -->
+    <select id="selectFailureRowsBySourceKeys" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and status != 'SUCCESS'
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        order by consecutive_failures desc nulls last
+        limit 20
+    </select>
+
+    <select id="aggregateStatusCounts" resultType="io.github.dengmeiluan.infra.catalog.InfrastructureScanCoverage$StatusCount">
+        select status, count(*) as count
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        group by status
+    </select>
+
+    <!-- 2026-11-21 波7 K4（adoption-audit）：孤儿嫌疑行。判据写死（勿改单边）：
+         ① status='FAILED'（上次扫描失败）；
+         ② consecutive_failures >= 3（连续失败 3 次起疑——单次抖动不算）；
+         ③ last_attempt_at 为 null（占位行从未被调度）或落后 staleBefore（调用侧
+            固定传 now-24h：超过一个调度日没有任何尝试=扫描停滞）。
+         三者 OR 命中后还须 active_resources > 0——源正常下线（资源已被 stale 失活
+         批清掉）不是孤儿，只是历史。provider_type 由源注册表 LEFT JOIN 补（注册表
+         每 source_key × resource_type 一行，min() 收敛 join 重复；无注册行=null）。
+         授权下推：authzSourceKeys（V7 预解析，调用侧保证非空）。
+         2026-11-21 R168 判例：SELECT 列表的相关子查询不得引用非分组列
+         s.catalog_origin（PG 42803——GROUP BY 无该列，产线共享 PolarDB 严查）；
+         子查询 origin 条件走绑定常量 #{origin}（与外层 WHERE 等值），勿改回 s. 列引用。 -->
+    <select id="selectOrphanSuspects"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow">
+        select t.source_key as sourceKey,
+               t.provider_type as providerType,
+               t.scan_status as scanStatus,
+               t.last_attempt_at as lastAttemptAt,
+               t.active_resources as activeResources
+        from (
+            select s.source_key,
+                   min(r.provider_type) as provider_type,
+                   s.status as scan_status,
+                   s.last_attempt_at,
+                   (select count(1)
+                    from infra_resource_catalog c
+                    where c.catalog_origin = #{origin}
+                      and c.source_key = s.source_key
+                      and c.active = true) as active_resources
+            from infra_resource_scan_state s
+            left join infra_resource_source_registry r
+              on r.catalog_origin = s.catalog_origin and r.source_key = s.source_key
+            where s.catalog_origin = #{origin}
+              and s.source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+              and (s.status = 'FAILED'
+                   or s.consecutive_failures &gt;= 3
+                   or s.last_attempt_at is null
+                   or s.last_attempt_at &lt; #{staleBefore})
+            group by s.source_key, s.status, s.last_attempt_at
+        ) t
+        where t.active_resources &gt; 0
+        order by t.source_key asc
+    </select>
+
+    <!-- 2026-11-21 波8 B3（扫描计数一致性对账）：每个来源的扫描计数与活跃目录计数。
+         catalog 先按 source_key 聚合一次，再与扫描态连接，避免每个来源执行两次相关计数。
+         授权下推：authzSourceKeys（调用侧保证非空）。 -->
+    <select id="selectCountReconciliation"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow">
+        select s.source_key as sourceKey,
+               min(r.provider_type) as providerType,
+               min(r.environment) as environment,
+               min(r.product_type) as productType,
+               min(r.registration_alias) as registrationAlias,
+               s.status as scanStatus,
+               s.error_code as errorCode,
+               coalesce(s.resource_count, 0) as scannedCount,
+               coalesce(agg.catalog_active_count, 0) as catalogActiveCount,
+               coalesce(agg.grace_retained_count, 0) as graceRetainedCount
+        from infra_resource_scan_state s
+        left join infra_resource_source_registry r
+          on r.catalog_origin = s.catalog_origin and r.source_key = s.source_key
+        left join (
+            select catalog_origin,
+                   source_key,
+                   count(1) as catalog_active_count,
+                   sum(case when consecutive_missing_count &gt; 0 then 1 else 0 end)
+                       as grace_retained_count
+            from infra_resource_catalog
+            where catalog_origin = #{origin}
+              and active = true
+              and source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+            group by catalog_origin, source_key
+        ) agg
+          on agg.catalog_origin = s.catalog_origin
+         and agg.source_key = s.source_key
+        where s.catalog_origin = #{origin}
+          and s.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by s.source_key, s.resource_count, s.status, s.error_code,
+                 agg.catalog_active_count, agg.grace_retained_count
+        order by s.source_key asc
+    </select>
+
+    <!-- 2.0.229 登记对账：注册行已被本轮退役后，删除随之失去事实依托的扫描状态行。
+         双护栏：update_time 早于 staleBefore（刚被扫过的来源即使资源为 0 也不删——
+         注册行只在有资源写出时刷新，状态行才是「最近真的扫过」的信号）；
+         NOT EXISTS 注册行（同一 source_key 若仍在其它作用域存活则不删）。 -->
+    <delete id="deleteScanStatesWithoutRegistry">
+        delete from infra_resource_scan_state s
+        where s.catalog_origin = #{origin}
+          and s.update_time &lt; #{staleBefore}
+          and s.source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+          and not exists (
+              select 1 from infra_resource_source_registry r
+              where r.catalog_origin = s.catalog_origin
+                and r.source_key = s.source_key)
+    </delete>
+</mapper>

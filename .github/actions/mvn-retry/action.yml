@@ -1,0 +1,102 @@
+name: Maven Retry with Mirror Fallback
+description: >-
+  Run a Maven command with bounded retries and automatic fallback to the
+  official public Google Maven Central mirror on transient Maven Central 429
+  or network failures, while preserving any existing ~/.m2/settings.xml servers.
+
+inputs:
+  command:
+    description: Shell command to execute (e.g. mvn -B clean test ...)
+    required: true
+  working-directory:
+    description: Working directory relative to the repository root
+    required: false
+    default: '.'
+  attempts:
+    description: Maximum number of attempts before failing
+    required: false
+    default: '4'
+  delay-seconds:
+    description: Delay in seconds between failed attempts
+    required: false
+    default: '15'
+
+runs:
+  using: composite
+  steps:
+    - name: Execute with Maven Central mirror fallback
+      shell: bash
+      env:
+        MVN_CMD: ${{ inputs.command }}
+        WORK_DIR: ${{ inputs.working-directory }}
+        MAX_ATTEMPTS: ${{ inputs.attempts }}
+        DELAY_SECONDS: ${{ inputs.delay-seconds }}
+      run: |
+        set -uo pipefail
+
+        enable_google_mirror() {
+          python3 - <<'PY'
+        import os
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        m2_dir = Path.home() / ".m2"
+        m2_dir.mkdir(parents=True, exist_ok=True)
+        settings_path = m2_dir / "settings.xml"
+
+        mirror_id = "google-maven-central"
+        mirror_url = "https://maven-central.storage-download.googleapis.com/maven2"
+
+        if settings_path.exists() and settings_path.read_text(encoding="utf-8").strip():
+            tree = ET.parse(settings_path)
+            root = tree.getroot()
+        else:
+            root = ET.Element("settings")
+            tree = ET.ElementTree(root)
+
+        ns = ""
+        if root.tag.startswith("{"):
+            ns = root.tag.split("}")[0] + "}"
+            ET.register_namespace("", ns[1:-1])
+
+        mirrors = root.find(f"{ns}mirrors")
+        if mirrors is None:
+            mirrors = ET.SubElement(root, f"{ns}mirrors")
+
+        exists = any(
+            (m.findtext(f"{ns}id") or "").strip() == mirror_id
+            for m in mirrors.findall(f"{ns}mirror")
+        )
+        if not exists:
+            mirror = ET.SubElement(mirrors, f"{ns}mirror")
+            ET.SubElement(mirror, f"{ns}id").text = mirror_id
+            ET.SubElement(mirror, f"{ns}name").text = "Google Maven Central Mirror"
+            ET.SubElement(mirror, f"{ns}url").text = mirror_url
+            ET.SubElement(mirror, f"{ns}mirrorOf").text = "central"
+            ET.indent(tree, space="  ")
+            tree.write(settings_path, encoding="utf-8", xml_declaration=True)
+            print(f"[mvn-retry] Configured {mirror_id} mirror in {settings_path}")
+        PY
+        }
+
+        attempt=1
+        while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
+          if [ "$attempt" -ge 2 ]; then
+            enable_google_mirror
+          fi
+          echo "[mvn-retry] Attempt ${attempt}/${MAX_ATTEMPTS} in ${WORK_DIR}: ${MVN_CMD}"
+          if (cd "$WORK_DIR" && bash -euo pipefail -c "$MVN_CMD"); then
+            exit 0
+          fi
+          status=$?
+          if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+            echo "::error::Command failed after ${MAX_ATTEMPTS} attempts (exit ${status}): ${MVN_CMD}"
+            exit "$status"
+          fi
+          echo "::warning::Attempt ${attempt}/${MAX_ATTEMPTS} failed (exit ${status}); retrying in ${DELAY_SECONDS}s with Google Maven Central mirror..."
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "- \`mvn-retry\`: attempt ${attempt}/${MAX_ATTEMPTS} failed (exit ${status}); retrying in ${DELAY_SECONDS}s with Google Maven Central mirror" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          sleep "$DELAY_SECONDS"
+          attempt=$((attempt + 1))
+        done

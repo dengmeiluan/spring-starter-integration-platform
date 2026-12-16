@@ -1,0 +1,1582 @@
+/* ===== 2.0.21 产品化视觉打磨（用户反馈：检索布局拥挤、可视化信息层级弱） ===== */
+
+/* 1) 筛选行：控件等宽对齐、呼吸间距——替代原先随内容伸缩的拥挤形态 */
+.infrastructure-connections-page .infra-connection-filter-row {
+  gap: 10px;
+  row-gap: 10px;
+}
+
+/* 二百九十六批：150 等宽演进为可收缩口径（basis 110/min 104）——控件组并入
+   查询行后 1280 视口需单行容纳，等宽 150 不可收缩是 wrap 主因 */
+.infrastructure-connections-page .infra-connection-filter-row .ant-select {
+  min-width: 104px;
+  flex: 0 1 110px;
+}
+
+/* 2) 名称等宽：连接名/资源名/坐标类标识统一 monospace——长表名可扫读、可对比。
+   W20（斥候G 双证审计 TOP5-1）：名称列叠 code-chip 底——配方即下方 .infra-code-chip
+   原语（一处改、连接表/资源表两页受益）。antd 的 strong 是包在 .ant-typography
+   span 内部的裸 inline 元素，chip 底天然贴内容，不与外层的截断链路冲突。
+   W21（2026-11-20 防御收窄）：资源表侧 .ant-table-cell → td——antd v6 表头 th 同挂
+   .ant-table-cell，宽选择器会把表头里的 strong 误染 chip 底；td 只挂数据格。
+   .connection-compact-cell 不收：挂点全查（connectionColumnRenderers 六处 +
+   ExportDrawer 导出确认表一处）均为表格数据格，无非表格挂点。 */
+.connection-compact-cell strong,
+.infra-resource-table td strong {
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-group);
+  letter-spacing: 0.2px;
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
+}
+
+/* W20 跨页原语 .infra-code-chip：等宽坐标 chip，配方照抄 mcp-tools.css 的
+   .mcp-card code（bg-code 底 + 1px 6px 内距 + md 圆角 + mono）。只用于列密集处的
+   标识读法（来源 hex/匹配字段/链接地址），行卡标题不套——防满屏胶囊。
+   收缩包裹用 inline-block 而非 width:fit-content——2.0.103 产线实报「点击搜索框
+   疯狂抖动」防御修（2.0.104）：fit-content 在 Windows DPI 缩放（125%/150%）下
+   内容测量↔像素取整可能循环震荡（实测三环境 headless 均不可复现，属真机缩放态
+   布局病）；inline-block 同样收缩贴内容且无测量循环。挂点在 flex/grid 子项时由
+   挂点自理（align-self: start 等），chip 不再承诺抗拉伸。 */
+.infra-code-chip {
+  display: inline-block;
+  font-family: var(--qh-mono);
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
+  max-width: 100%;
+}
+
+/* 5) 分页栏：与表体明确分区 */
+.connection-table-pager,
+.infra-resource-table-pager {
+  border-top: 1px solid var(--qh-border-secondary);
+  padding-top: 8px;
+}
+
+/* 6) 抽屉小节标题：标题在左、计数在右。坐标台（2026-11-13）去掉左侧 3px 强调条；
+      扁平语言 v2（2026-11-17）：上缘发丝也归零——多小节抽屉里每节一条满宽横线读起来
+      就是「一排按钮」，层级只由「字重 600 + padding-top 12px」表达，小节靠留白分组。 */
+.infra-detail-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 12px;
+}
+
+.infra-detail-section-heading .ant-typography {
+  margin: 0;
+}
+
+.infrastructure-detail-section .infra-detail-section-heading > span:first-child,
+.infra-detail-section-heading > span:first-child {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--qh-text);
+}
+
+/* 右侧计数/说明：弱色等宽，与标题同一基线 */
+.infra-detail-section-heading > span:last-child {
+  color: var(--qh-text-tertiary);
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  white-space: nowrap;
+}
+
+/* 7) 徽标圆角统一 */
+.infrastructure-connections-page .ant-tag,
+.infra-resource-table .ant-tag {
+  border-radius: var(--infra-radius-md);
+}
+
+/* ===== 坐标台（2026-11-13 第三轮）：读数带 = 全页唯一的大号元素 =====
+   二轮的 KPI 是「五个小方盒」；这一轮是**一条连续的刻度窗**：单元格之间只有 1px 竖发丝，
+   没有边框、圆角、投影与底色。数字 40px/300 tabular，标签 12px 弱色。
+   扁平语言 v2（2026-11-17）：上下两条满宽线归零——连同带内健康带上缘线与读数格下缘线，
+   一条带曾有四重线。分隔改由 28px 外边距承担：40px 的读数本身就是这条带的名字。 */
+.infra-readout-band {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  min-width: 0;
+  margin: 0 0 24px;
+}
+
+/* 连接页把读数带塞进工具区（chips 行）作为首行：此时它必须独占整行宽度 */
+.infra-filter-chip-row > .infra-readout-band {
+  flex: 1 0 100%;
+  margin-bottom: 8px;
+}
+
+.infra-readout-band > .connection-kpi-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+/* 出处簇（来源/快照/验证/刷新）必须可收缩：它此前 flex:0 0 auto，
+   在 1024 视口按 max-content 占满整条带，把读数压成一列（实测：KPI 竖排、带高 440px）。 */
+.infra-readout-band > .infra-connection-health-band {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 1280 以下：一条带放不下「五格读数 + 出处簇」，改为两行——读数在上、出处在下（扁平语言 v2：
+   两行之间不画线，上下各 10px 留白分组；宁可多一行，也不要窄成竖排的数字）。 */
+@media (max-width: 1280px) {
+  .infra-readout-band:has(.connection-kpi-row) {
+    flex-direction: column;
+  }
+  .infra-readout-band:has(.connection-kpi-row) > .infra-connection-health-band {
+    margin-left: 0;
+    padding-left: 0;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    border-left: 0;
+  }
+}
+
+/* 读数格（跨页原语）—— **2026-11-14 v3 重制**。
+   旧版：数字 32px/600 + 10.5px 标签，格间 24px + 1px 发丝，padding 14px。
+   问题：数字不够大、字重太重（600 的大数字是仪表盘套路）、格间距太紧、标签太小读不清。
+   新版：40px/**300**（细体大数字才有「读数」的冷静感）、12px 标签、
+   格间距 32px、上下留白 20px——它是页面上唯一的大号元素，必须真的撑起来。
+   波15 W-B4 修正：旧版 padding-right 32 **加** margin-right 32，格间实效 64px，
+   与本注释自称的「格间距 32px」不符——去 margin 保 padding，实效 32 与注释对齐；
+   末格分隔线悬空（后面是 note 出处位不是格子）一并修（见下条规则）。 */
+.infra-readout-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 16px 32px 16px 0;
+}
+.infra-readout-value {
+  font-size: var(--infra-font-size-hero);
+  /* 300 而不是 600：细体 + 大字 = 读数；粗体 + 大字 = 仪表盘。
+     这是本轮唯一允许「大胆」的地方，其余全部安静。 */
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--qh-text);
+  white-space: nowrap;
+}
+.infra-readout-label {
+  font-size: var(--infra-font-size-group);
+  font-weight: 400;
+  letter-spacing: 0;
+  /* v3：从 tertiary 提到 secondary。40px 的细体数字旁边配一档太浅的灰，
+     标签会「飘」——不像读数的说明，像残留的注释。 */
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+/* 单一信号纪律：需要人处理的那一格才带色（结构漂移 / 待验证 = 琥珀） */
+.infra-readout-cell.is-warn .infra-readout-value {
+  color: var(--qh-warning);
+}
+/* 2026-12-02 收编：占比微条 / 词语型读数 / 可点读数，均由 components/ReadoutCell 唯一渲染。
+   此前占比条只存在于连接页私有实现（.connection-kpi-share），另两页的读数没有这条能力。 */
+.infra-readout-share { order: 3; margin-top: 8px; width: 44px; height: 2px; border-radius: var(--infra-radius-sm); background: var(--qh-fill-secondary); overflow: hidden; }
+.infra-readout-share-fill { display: block; height: 100%; background: var(--qh-text-tertiary); }
+/* 词语型读数（「全部/登记」）降一档，但行高借用 hero 档把词立在数字带中线——
+   否则词悬在 40px 数字顶部，值基线差 25px、下方标签跟着漂（R113 几何审计实证）。 */
+.infra-readout-cell.is-textual .infra-readout-value { font-size: var(--infra-font-size-strong); line-height: var(--infra-font-size-hero); color: var(--qh-primary); }
+.infra-readout-cell.is-interactive { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; transition: color 120ms var(--infra-ease-feedback); }
+.infra-readout-cell.is-interactive.is-pressed .infra-readout-label { color: var(--qh-primary); text-decoration: underline; }
+.infra-readout-cell.is-interactive:hover .infra-readout-value, .infra-readout-cell.is-interactive:focus-visible .infra-readout-value { color: var(--qh-primary); }
+.infra-readout-cell.is-interactive:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
+/* 右端读数的「出处」位：机器可读时间，弱色等宽，与数字同基线但不抢量级 */
+.infra-readout-note {
+  align-self: center;
+  margin-left: auto;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-muted);
+  color: var(--qh-text-tertiary);
+  white-space: nowrap;
+}
+
+.connection-kpi-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  flex: 1 0 100%;
+  margin: 0 0 4px;
+  padding: 0;
+}
+
+.connection-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  min-width: 0;
+  flex: 0 0 auto;
+  /* W20：横向格距对齐 .infra-readout-cell 的 32px 档——同为读数带的格间距必须同径。
+     波15 W-B4 修正：去 margin-right（32+32 实效 64 的同款漂移，与 infra-readout-cell
+     一并修），实效 32 与注释对齐；末卡右线悬空见下条规则。 */
+  padding: 12px 32px 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: default;
+}
+/* 末卡不画右线：kpi-row 的行尾还有 .connection-kpi-scope（范围 tag 槽），card 的
+   :last-of-type 够不到（scope 也是 div）——:has 相邻选择器锚「紧邻 scope 的卡」。
+   :has 需 Chrome 105+（仓内 1280 断点已用，同目标浏览器）。 */
+
+.connection-kpi-value {
+  font-size: var(--infra-font-size-hero) !important;
+  /* 字重由下方 300 规则接管（2026-11-15 一致性修正） */
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--qh-text);
+}
+
+.connection-kpi-label {
+  margin-top: 8px;
+  font-size: var(--infra-font-size-group);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+  white-space: nowrap;
+}
+
+/* 单一信号纪律：整条带只有「需要人处理」的那一格带色（待验证 = 琥珀），
+   其余全部让位给墨色。二轮把五格各染一色，等于没有重点。 */
+.connection-kpi-card.is-total .connection-kpi-value,
+.connection-kpi-card.is-success .connection-kpi-value,
+.connection-kpi-card.is-prod .connection-kpi-value {
+  color: var(--qh-text);
+}
+
+.connection-kpi-card.is-warning .connection-kpi-value {
+  color: var(--qh-warning);
+}
+
+/* 占比微条：数字下 2px 刻度，只做「相对总量」的弱编码，不参与主读数 */
+.connection-kpi-card .connection-kpi-share {
+  order: 3;
+  margin-top: 8px;
+  width: 44px;
+  height: 2px;
+  border-radius: var(--infra-radius-sm); /* 扁平语言 v2：2px 微条是几何件，走 sm 档（旧值 1px 裸字面量） */
+  background: var(--qh-fill-secondary);
+  overflow: hidden;
+}
+
+.connection-kpi-card .connection-kpi-share-fill {
+  display: block;
+  height: 100%;
+  background: var(--qh-text-tertiary);
+}
+
+.connection-kpi-scope {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  margin-left: auto;
+  align-items: flex-end;
+}
+
+/* 范围标签退成安静的文字注脚：读数带里只该有数字与出处，胶囊是第三层噪音 */
+.connection-kpi-scope .ant-tag {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-tag);
+}
+
+/* 2026-11-13 坐标台：`.infra-heading-stats` 内联统计退役——它把「大号数字」摊成
+   一行小字，与读数带抢同一套语义。资源中心的四个读数改走 .infra-readout-cell，
+   与连接中心同一条带、同一套量级（见上）。 */
+
+/* 2.0.28 工具栏控件等高纪律：2.0.23 为"搜索框加大"加的 min-height 38/字号 15 造成
+   搜索框(~52px)与筛选下拉(32px)高度失衡——用户要的"大"是宽度(占位符不截断，已由
+   flex 宽度规则解决)，不是高度。统一回 32px middle 档，宽度仍是弹性主项。 */
+/* 匹配模式下拉是常规 v6 Select（.ant-select-selector 真实存在）；搜索框内部的
+   AutoComplete 走 .ant-select-content 链（见下方 2.0.22b/2.0.29 规则），
+   不在此列——v5 时代的 search-box .ant-select-selector 三条腿已删（DOM 上不存在） */
+.infra-locator-search .ant-select-selector {
+  min-height: 32px;
+  font-size: var(--infra-font-size-body);
+}
+
+.infra-search-box .ant-select-selection-search-input {
+  font-size: var(--infra-font-size-body);
+}
+
+/* 2.0.22b 补：antd v6 输入链真实类名（.ant-select-content > .ant-input-affix-wrapper
+   > .ant-input）——v5 的 .ant-select-selector 规则打不中 */
+.infra-search-box .ant-select-content,
+.infra-connection-filter-row .infra-search-box .ant-select-content,
+.infra-resource-filters .infra-search-box .ant-select-content {
+  min-height: 32px;
+  font-size: var(--infra-font-size-body);
+}
+
+.infra-search-box .ant-input-affix-wrapper {
+  min-height: 32px;
+  font-size: var(--infra-font-size-body);
+}
+
+.infra-search-box .ant-input {
+  font-size: var(--infra-font-size-body);
+}
+
+/* ===== 2.0.28 工具栏单行化（用户实测反馈"还有优化空间"） =====
+   2.0.23b 的"检索组独占一整行"把 4 个筛选下拉全挤到第二行——搜索的主入口地位
+   由"弹性分宽的最大项"承担即可（窄时收缩、宽时至多 860/920px），工具栏整体一行。 */
+.infra-resource-filters .infra-locator-search {
+  display: flex;
+  gap: 8px;
+  /* 2026-09-01 工具栏一行式重排：搜索组定宽不 grow（grow 会把筛选挤换行），
+     行内剩余宽度由四个筛选 select 弹性均分 */
+  /* 2026-11-22 波10 热修二批（用户 00:18 发版后真机实拍「更多筛选×到链接叠印」）：
+     matchMode(96)+SearchBox(min-width 280 保底·2.0.107)+复制视图链接(138)+gap 内容总宽
+     ≈530 > 旧上限 480——2.0.107 提保底时没同步抬上限，shrink:0 时尾部按钮溢出容器
+     叠印右邻。改内容自适应宽（basis auto）+可收缩+内部 wrap（窄档 640px 既有同款
+     语义上提基础态）+上限 600（≥530 让一行装得下；空间不足时链接钮换容器内第二行，
+     永不叠印；行内剩余宽度仍归筛选 select 均分——不 grow）。 */
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 600px;
+  min-width: 0;
+}
+
+/* 2.0.28 的 `.infra-locator-search .infra-search-box { flex: 1 1 auto }` 与 Task 14 基础块
+   （1600 一带）逐字重复，按「无重复选择器」纪律并入基础块后删除 */
+
+/* 2.0.28：2.0.24 的"再升一档 44px/16px"废弃——工具栏等高纪律统一 32px（规则在
+   2642 一带），搜索框的"主入口"地位由宽度承担（flex 主项），不再靠高度 */
+
+/* 页头瘦身：标题降一档并与元信息同行，min-height 48→34、间距收紧 */
+/* 连接页搜索框：工具栏弹性主项（同上单行化决策） */
+/* 二百九十六批：控件组并入查询行后，搜索框 240~620 弹性（240=可聚焦可用宽，
+   620=1920 旧观感上限）——480 basis 不可收缩是 1280 无法单行的主因 */
+.infra-connection-filter-row .infra-search-box {
+  flex: 1 1 240px;
+  min-width: 240px;
+  max-width: 620px;
+}
+
+/* ===== 2.0.25 根治三连（用户实测反馈：搜索框小/文案截断/横幅墙） ===== */
+
+/* ① 真·输入框伸缩——2.0.29 修正类名：AutoComplete 的自定义类在 DOM 上渲染为
+   .ant-select.infra-search-box-input（实测 className 佐证，且渲染两遍），此前 2.0.25
+   写的选择器在 DOM 上不存在、从未生效——"搜索框还是小"三轮反馈的真根因。
+   同时防连坐：连接页 .infra-connection-filter-row .ant-select 与资源页
+   .infra-locator-search .ant-select 的定宽规则会命中内部 AutoComplete，须显式压回。 */
+.infra-search-box .ant-select.infra-search-box-input,
+.infra-connection-filter-row .ant-select.infra-search-box-input,
+.infra-resource-filters .ant-select.infra-search-box-input,
+.infra-locator-search .ant-select.infra-search-box-input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.infra-search-box .infra-search-box-input .ant-select-content,
+.infra-search-box .infra-search-box-input .ant-input-affix-wrapper,
+.infra-search-box .infra-search-box-input .ant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+/* ② 单行细横幅：错误态是稳态（会话过期工作时段必现），不该吞工作区 */
+.infra-slim-alert,
+.infra-session-expired-notice {
+  padding: 2px 8px;
+}
+/* 用户截图圈红（2026-09-04）：稳态横幅 icon/字级偏大让 34px 条两两竖堆成 74px。
+   压成 26px 微条——icon 13px、文案 12px，Alert 视觉降级为「通知条」 */
+.infra-slim-alert .ant-alert-icon,
+.infra-session-expired-notice .ant-alert-icon {
+  font-size: var(--infra-font-size-muted);
+  line-height: 1;
+}
+.infra-slim-alert .ant-alert-title,
+.infra-session-expired-notice .ant-alert-title {
+  font-size: var(--infra-font-size-group);
+}
+.infra-slim-alert .ant-alert-close-icon {
+  font-size: var(--infra-font-size-tag);
+  /* 2026-12-02：原 line-height:22px 把按钮压成 11×22 命中区，低于 24px 可点下限
+     （键盘/触控审计实报）。撑成 24×24 正方形热区，图标视觉不变。 */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 深色下的横幅底色（2026-11-14 补）：
+   实测深色模式下 `infra-slim-alert` 系列横幅仍是浅色底 + 深色字——与整页深色画面割裂。
+   Ant Design 暗色算法由 ConfigProvider 供给；这些根级 Alert 仍需令牌化语义底色。
+   这里按语义令牌显式给出暗色底/边/字，**不硬编码颜色**（值取自 tokens.css 的暗色语义层）。 */
+html[data-theme='dark'] .infra-slim-alert.ant-alert-warning,
+html[data-theme='dark'] .infra-session-expired-notice.ant-alert-warning {
+  background: var(--qh-warning-bg);
+  border-color: var(--qh-warning-border);
+}
+html[data-theme='dark'] .infra-slim-alert.ant-alert-error,
+html[data-theme='dark'] .infra-session-expired-notice.ant-alert-error {
+  /* 没有 --qh-error-bg 令牌，用 color-mix 从统一的 error 色派生 14% 底色
+     （与亮色侧 alert 的视觉权重对齐，且暗色下不会过艳）。 */
+  background: color-mix(in srgb, var(--qh-error) 14%, var(--qh-panel-bg));
+  border-color: color-mix(in srgb, var(--qh-error) 42%, var(--qh-border));
+}
+html[data-theme='dark'] .infra-slim-alert.ant-alert-info,
+html[data-theme='dark'] .infra-session-expired-notice.ant-alert-info {
+  background: var(--qh-muted-bg);
+  border-color: var(--qh-border);
+}
+html[data-theme='dark'] .infra-slim-alert .ant-alert-title,
+html[data-theme='dark'] .infra-slim-alert .ant-alert-description,
+html[data-theme='dark'] .infra-session-expired-notice .ant-alert-title,
+html[data-theme='dark'] .infra-session-expired-notice .ant-alert-description {
+  color: var(--qh-text);
+}
+html[data-theme='dark'] .infra-slim-alert .ant-alert-close-icon,
+html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
+  color: var(--qh-text-tertiary);
+}
+
+/* 会话过期收起态（2026-09-04「不允许弹横幅无法关闭」）：关闭后原位降为可重开
+   小徽标——阻断根因的可发现性保住（悬停看全文/点击展开）。strip 的 flex:1 1 480px
+   会把徽标拉伸成整行，显式排除并居中 */
+.infra-session-expired-chip {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  /* 扁平语言 v2（2026-11-17）：空心红环改柔底——危险语义由 --qh-error-bg + 字色承担，可点击性不变 */
+  border: 0;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-error-bg);
+  color: var(--qh-error);
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+  cursor: pointer;
+}
+.infra-session-expired-chip:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+
+/* 2.0.51 预留横幅插槽 + 2026-09-02 空态归零（用户「中间空一行不合适」）：
+   无横幅时插槽高度归零（不再是无意义的 30px 空行）；横幅出现时恢复 30px
+   预留并向下生长——出现的瞬间有一次 30px 内的推入，是「有信息进来」的
+   合理代价，换来常态下表格区上移 30px。flex-shrink 纪律保留。
+   2026-09-04 用户再反馈「始终挤占篇幅」：插槽 column 竖堆使双横幅页（目录
+   错误+选项失败 / 快照降级+不可用来源）吃 74px——改 row 并排（各 flex:1 1 480px，
+   窄视口自动换行），双条高度 74→26px；单条占满整行行为不变。 */
+.infra-notice-strip {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 0;
+  /* 2.0.53 第八轮：禁 shrink——窄/矮视口下页面 flex 列空间不足时插槽曾被压至
+     min-height 30px，多行内容（横幅+健康带）溢出叠压 KPI 行（实测截图） */
+  flex-shrink: 0;
+}
+.infra-notice-strip:has(> *) {
+  min-height: 30px;
+}
+
+/* 常驻健康带移出插槽后同样禁 shrink：信息带非瞬态横幅，空间不足让表格区收缩 */
+.infrastructure-connections-page > .infra-connection-health-band {
+  flex-shrink: 0;
+}
+
+/* 插槽内间距由 gap 统一，清掉各类横幅自带的 margin-bottom（10px）防叠加 */
+.infra-notice-strip > * {
+  margin-bottom: 0;
+  flex: 1 1 480px;
+  min-width: 0;
+}
+
+/* 2.0.51 刷新按钮宽度锁定：loading 图标↔普通图标切换、disabled 态都不改变
+   按钮宽度，工具行零水平抖动（健康带刷新钮为静态文字无图标换位，不在此列） */
+.infra-refresh-btn {
+  min-width: 96px;
+  justify-content: center;
+}
+
+.infra-slim-alert .ant-alert-content,
+.infra-session-expired-notice .ant-alert-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.infra-slim-alert .ant-alert-title {
+  font-size: var(--infra-font-size-muted);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 页面身份区（三页统一）：20px 标题 + 12px 副题，右侧统计/动作为同级 aside。
+   标题是页面身份不是海报，行高跟内容走。 */
+.page-masthead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 24px;
+  flex-wrap: wrap;
+  /* 2026-11-14 v3：16px → 32px。页头与下方内容之间的留白是「大气」的主要来源——
+     上一版这里只有 16px，页头几乎贴着读数带，整页显得挤。
+     同时把底部细线去掉：留白已经足够分区，再加一条线就是双重分隔。 */
+  margin: 0 0 32px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 身份先行：页头永远排在横幅之前。横幅回答「刚发生了什么」，页头回答「你在看什么」——
+   反过来读，首屏第一眼就是一片提示条（1024 实测），像在替代页面标题。
+   面板是 flex 列（连接/资源两页），order 是这里唯一的排序手段，不必动 JSX。 */
+.page-panel > .page-masthead {
+  order: -1;
+}
+.page-masthead-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.page-masthead-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* 页标题（2026-11-14 v3）：
+   上一版写的是 `var(--infra-font-size-display)` + `!important`，但实测渲染成 14px——
+   因为 antd 的 `Typography.Title` 用 `.ant-typography.ant-typography`（双类）压过了单类选择器，
+   `!important` 只在**同一选择器优先级**内比，救不了。
+   现在把选择器提到 `.ant-typography` 双写，并显式声明 24px / 600。
+   页标题是一个页面的身份，必须显著大于正文（14px）与标签（12px）。 */
+.page-masthead-title,
+.page-masthead-title.ant-typography,
+.page-masthead-title.ant-typography.ant-typography {
+  margin: 0 !important;
+  font-size: var(--infra-font-size-display) !important;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--qh-text);
+}
+.page-masthead-subtitle {
+  font-size: var(--infra-font-size-muted);
+  line-height: 20px;
+  color: var(--qh-text-secondary);
+}
+/* 副标题 + 附加项同行（PageMasthead 原语 subtitleExtra 插槽；无附加项时不产生额外包裹层）。 */
+.page-masthead-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.page-masthead-aside {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-bottom: 2px;
+}
+
+.infra-page-heading .ant-tag {
+  margin-inline-end: 0;
+}
+
+/* 2.0.28：标题行政策收纳入口（信息图标 + "目录口径"短标）与 Tooltip 内排版 */
+.infra-heading-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--infra-font-size-group);
+  cursor: help;
+}
+
+.infra-policy-tooltip > div + div {
+  margin-top: 4px;
+}
+
+/* 窄视口筛选下拉收窄，4 个并排放进一行 */
+@media (max-width: 960px) {
+  .infra-resource-filters > .ant-select {
+    min-width: 104px;
+    flex: 1 1 104px;
+  }
+}
+
+/* 2.0.25 连坐修复（类名已在上方 2.0.29 块统一修正为 infra-search-box-input）：
+   .infra-locator-search .ant-select { flex:0 0 96px }（为匹配模式下拉而写）与连接页
+   .infra-connection-filter-row .ant-select 的通用规则都会连坐 SearchBox 内部同为
+   .ant-select 的 AutoComplete——由上方四选择器统一救回。 */
+
+/* 2.0.25 终改：AutoComplete 真实类名是 infra-search-box-input（此前误读为 -in，
+   两条救场规则空匹配）。三类选择器稳定压过 .infra-locator-search .ant-select 的
+   96px 连坐规则。 */
+.infra-locator-search .ant-select.infra-search-box-input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.infra-locator-search .ant-select.infra-search-box-input .ant-select-content,
+.infra-locator-search .ant-select.infra-search-box-input .ant-input-affix-wrapper,
+.infra-locator-search .ant-select.infra-search-box-input .ant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+/* ===== 2.0.30 列头字段含义（ColumnTitle：? 图标 + Tooltip）===== */
+.infra-column-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: help;
+}
+
+/* 2.0.53 第六轮：页头一级标题三页统一瘦身档（资源侧 --infra-font-size-display
+   17px/650 已实证；连接/平台此前 20px 默认档，切页标题肉眼跳变） */
+.infrastructure-summary h4.ant-typography,
+.platform-links-header h4.ant-typography {
+  font-size: var(--infra-font-size-display);
+  font-weight: 600;
+}
+
+/* 2.0.53：提示位可聚焦后给可见焦点环（th 内 outline 不被裁剪，offset 内收防溢出表头）。
+   扁平语言 v2（2026-11-17）：焦点环圆角跟着「小签」档走 md（旧值 sm 是越档的 2px）。 */
+.infra-column-title:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -1px;
+  border-radius: var(--infra-radius-md);
+}
+
+.infra-column-title-icon {
+  font-size: var(--infra-font-size-tag);
+  /* 审计#8：固定 opacity 0.45 在暗色表头底（#15142a）上对比度趋近 1——「此处有解释」
+     的唯一 affordance 暗色下不可见。改 tertiary token 随主题解析，可见性两态保底 */
+  color: var(--qh-text-tertiary);
+  flex: 0 0 auto;
+}
+
+/* ===== 2.0.31 实时交互 ===== */
+
+/* ① 后台在途细进度条：2px 滑动光条（不定进度），数据到达即消失 */
+.infra-load-topline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 6;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+}
+
+.infra-load-topline::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40%;
+  height: 100%;
+  /* 扁平语言 v2：上一版是「中间亮、两头透」的渐变色光条（装饰渐变，引用项目明令
+     主按钮/进度条不许用渐变模拟质感）。改成**纯实心品牌条** + 位移，仍然表达「在途」，
+     但不再是一团光晕。 */
+  background: var(--qh-primary);
+  animation: infra-topline-sweep 1.1s ease-in-out infinite;
+}
+
+@keyframes infra-topline-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+
+/* ② 行进场：2.0.53 第七轮删除——翻页/筛选到 1000 行页会同时启动 1000 个动画对象
+   （合成器压力造成首帧掉帧），且换新反馈已由 LoadingTopline 承担；页面级淡入保留 */
+
+/* ③ 抽屉/面板加载占位：2026-11-27 收进 PanelSkeleton(.console-panel-skeleton)，原 .page-loading 规则删除 */
+
+/* 资源表所在区块同为 topline 定位锚（光条贴表格区顶部） */
+.infra-resource-table-wrap {
+  position: relative;
+}
+
+/* ===== 微信扁平化（2026-11-12）：面板去投影去描边 ===== */
+/* r364-flat：卡片/面板不出投影，层级靠 canvas(壳底) 与 surface(面板) 的色阶建立。
+   原 250 批两级投影退役——玻璃感的主要残留面。 */
+.page-panel {
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+  box-shadow: none;
+}
+
+/* 筛选行选择器统一弹性宽度：flex-basis 钳制后换行成等宽栅格，
+   消灭孤儿选择器独占整行的拉伸（1280 实测「结构状态」占满一行）。
+   搜索组（.infra-locator-search）不受影响，仍吃行内余量。 */
+.infrastructure-resource-locator .infra-resource-filters > .ant-select {
+  flex: 0 1 170px;
+  min-width: 132px;
+}
+
+/* 二百八十六批架构修正：.infra-kbd-hint 从 connections.css 迁入——消费者是
+   资源中心命令面板钮与全局 HotkeyPanel（跨页组件，266 裁决：跨页共用规则住
+   共享切片）。2.0.53：快捷键角标——aria 承诺了 Ctrl+K，界面也要可发现 */
+.infra-kbd-hint {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--qh-border-secondary);
+  border-bottom-width: 2px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-card-bg);
+  color: var(--qh-text-tertiary);
+  font-family: inherit;
+  font-size: var(--infra-font-size-tag);
+  line-height: 16px;
+}
+
+/* ===== 微信扁平暗色：antd 覆盖层/表单表面跟随自研令牌 ===== */
+/* 暗色覆盖层与表单表面走同一套设计令牌，表格冻结列由 .infrastructure-table 规则管理。
+   html 前缀用于确保主题令牌优先于 Ant Design 运行时样式。 */
+html[data-theme='dark'] .ant-modal-content,
+html[data-theme='dark'] .ant-modal-container,
+html[data-theme='dark'] .ant-drawer-content,
+/* antd 6.5.4 抽屉表面从 .ant-drawer-content 下移到 .ant-drawer-section（命令面板实测
+   整面旧紫 rgba(40,38,66,.95)）；两代结构同钉，浮层表面才由令牌直管 */
+html[data-theme='dark'] .ant-drawer-section {
+  background: var(--qh-panel-bg);
+}
+/* 无遮罩浮层（下拉/气泡）比页面面板亮一档：暗色层级 = 壳 < 面板 < 抬升面，
+   否则下拉与页面同色，边界只剩旧暗表的白 alpha 阴影（几乎不可见） */
+html[data-theme='dark'] .ant-select-dropdown,
+/* antd 6.5 气泡表面迁到 .ant-popover-container（同抽屉 -section 的换层）；
+   旧 -inner 保留给 6.4 及以下，两代同钉 */
+html[data-theme='dark'] .ant-popover-container,
+html[data-theme='dark'] .ant-popover-inner,
+html[data-theme='dark'] .ant-dropdown-menu {
+  background: var(--qh-muted-bg);
+}
+html[data-theme='dark'] .ant-popover-arrow::before {
+  background: var(--qh-muted-bg);
+}
+/* 抽屉内文本色同样吃 antd 半透明白，改由令牌直管（面板内条目 background:transparent
+   继承容器色，不改则与扁平正文色不一致） */
+html[data-theme='dark'] .ant-drawer-section {
+  color: var(--qh-text);
+}
+html[data-theme='dark'] .ant-input,
+html[data-theme='dark'] .ant-input-affix-wrapper,
+html[data-theme='dark'] .ant-select .ant-select-selector {
+  background: var(--qh-muted-bg);
+  border-color: var(--qh-control-border);
+  color: var(--qh-text);
+}
+/* 暗色主色：antd 主色令牌仍是旧紫（主按钮/开关/链接可见为紫）；以自研品牌蓝令牌直管可见主色面。 */
+html[data-theme='dark'] .ant-btn-primary:not(:disabled) {
+  background: var(--qh-primary);
+  border-color: var(--qh-primary);
+  /* 暗色品牌蓝是亮蓝（#6da8ff），白字仅 ~2.2:1；实心主按钮改深墨字 ~8:1 */
+  color: var(--qh-shell-bg);
+}
+html[data-theme='dark'] .ant-btn-primary:not(:disabled):hover,
+html[data-theme='dark'] .ant-btn-primary:not(:disabled):active {
+  color: var(--qh-shell-bg);
+}
+html[data-theme='dark'] .ant-switch.ant-switch-checked {
+  background: var(--qh-primary);
+}
+html[data-theme='dark'] .ant-btn-link:not(:disabled) {
+  color: var(--qh-primary);
+}
+/* antd6 tooltip 内容层是 .ant-tooltip-container，暗色吃 --ant-color-bg-spotlight——
+   重映射后等于条带底色，浮层与背景融为一体；改面板色 + 发丝描边兜住 */
+html[data-theme='dark'] .ant-tooltip-container {
+  background: var(--qh-panel-bg);
+  color: var(--qh-text);
+  box-shadow: var(--infra-shadow-overlay), inset 0 0 0 1px var(--qh-border-secondary);
+}
+html[data-theme='dark'] .ant-tooltip-arrow::before {
+  background: var(--qh-panel-bg);
+}
+/* 暗色无遮罩浮层（下拉/气泡）与页面同底色，旧暗表阴影是白 alpha 几乎不可见——
+   统一发丝描边 + 暗投影，浮层边界才成立 */
+html[data-theme='dark'] .ant-dropdown-menu,
+html[data-theme='dark'] .ant-select-dropdown,
+html[data-theme='dark'] .ant-popover-container,
+html[data-theme='dark'] .ant-popover-inner {
+  box-shadow: var(--infra-shadow-overlay), inset 0 0 0 1px var(--qh-border-secondary);
+}
+
+/* ===== 微信扁平质感：antd 按钮去阴影统一圆角，三级 pill（2026-11-20 W11 对齐标杆）=====
+   圆角档与全站一致走 --infra-radius-lg(6px)（tokens 唯一圆角令牌族，不造第二套）。
+   三级语言：主=品牌实心白字 / 次=纸面底 1px 结构线描边 / 危险=纸面底红描边红字。
+   此前 default 是 muted 柔底无边——「按钮」与「小签」用了同一种皮肤，扫读分不清
+   哪些可点；控件边界交还 1px 结构线（F5 只禁**小签**描边，控件不在此列）。 */
+.ant-btn {
+  box-shadow: none;
+  border-radius: var(--infra-radius-lg);
+  text-decoration: none;
+}
+.ant-btn:not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-dashed):not(.ant-btn-default) {
+  border-color: transparent;
+}
+.ant-btn-default:not(:disabled) {
+  background: var(--qh-panel-bg);
+  color: var(--qh-text);
+  border-color: transparent;
+}
+.ant-btn-default:not(:disabled):hover {
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+.ant-btn-default.ant-btn-dangerous:not(:disabled) {
+  background: var(--qh-panel-bg);
+  color: var(--qh-error);
+  border-color: var(--qh-error);
+}
+.ant-btn-default.ant-btn-dangerous:not(:disabled):hover {
+  background: color-mix(in srgb, var(--qh-error) 12%, transparent);
+  color: var(--qh-error);
+  border-color: var(--qh-error);
+}
+.ant-btn-primary:not(:disabled) {
+  background: var(--qh-primary);
+  color: rgb(255, 255, 255);
+}
+.ant-btn-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--qh-primary) 88%, rgb(255, 255, 255));
+  color: rgb(255, 255, 255);
+}
+
+/* antd Empty 的 SIMPLE 图是亮色硬编码 SVG（#f5f5f5 椭圆 + #d9d9d9 描边），
+   暗色下成了一块发白的光斑——压暗成幽灵图，和亮色弱化观感对齐 */
+html[data-theme='dark'] .ant-empty-image {
+  opacity: 0.22;
+}
+
+/* 标签：去边框软底（暗色下 antd 的 --ant-tag 描边是旧紫，令牌直管）。
+   圆角走**徽标档** md(4px)：徽标族统一一档，别让同一屏出现 2/4/6/999 四种角。 */
+.ant-tag {
+  border: 0;
+  border-radius: var(--infra-radius-md);
+}
+
+/* ===== 坐标台：空态与失败态（antd Result / Empty）=====
+   72px 状态插画 + 居中大标题是「模板空态」的签名，在数据控制台里比内容还响。
+   这里只保留一句话标题 + 一句解释 + 动作：眼睛先看到「发生了什么」，再看到「怎么办」。 */
+.ant-result {
+  padding: 24px 16px 16px;
+}
+.ant-result .ant-result-icon {
+  display: none;
+}
+.ant-result .ant-result-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  color: var(--qh-text);
+}
+.ant-result .ant-result-subtitle {
+  max-width: 62ch;
+  margin: 6px auto 0;
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-group);
+  line-height: 1.7;
+}
+.ant-result .ant-result-extra {
+  margin-top: 12px;
+}
+
+/* 权限/会话状态未知时的加载面：2026-12-02 收编 components/console/PanelSkeleton
+   （原 .infra-state-loading 包裹已无宿主使用）。 */
+
+.ant-empty {
+  margin: 24px 0;
+}
+.ant-empty .ant-empty-image {
+  display: none;
+}
+.ant-empty .ant-empty-description {
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-group);
+}
+.ant-empty .ant-empty-footer {
+  margin-top: 10px;
+}
+
+/* ===== 坐标台：行动作悬停显现 =====
+   目录行默认只呈现「记录本身」；动作是行被关注之后才出现的东西。
+   键盘通道由 :focus-within 承接，触屏（hover:none）常显——不牺牲可发现性。 */
+.connection-quick-actions,
+.infra-resource-row-action {
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+/* 行内动作统一 28px（资源表 30→28；连接表图标钮已是 28）——同表内不再两种节奏。 */
+.infra-resource-row-action.ant-btn, .infra-resource-name-cell .ant-btn { height: 28px; }
+.infra-resource-name-cell .ant-btn { width: 28px; }
+@media (hover: none) {
+  .connection-quick-actions,
+  .infra-resource-row-action { opacity: 1; }
+}
+
+/* ===== 微信扁平：表单控件统一（无边框软底 + 聚焦软蓝环），与搜索框一致 ===== */
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-picker,
+.ant-select .ant-select-selector {
+  background: var(--qh-muted-bg);
+  /* 控件边界是承载「这里有输入」的信息性非文本（1.4.11 → ≥3:1）；软底本身对白仅 1.04 */
+  border-color: var(--qh-control-border);
+  box-shadow: none;
+  border-radius: var(--infra-radius-lg);
+}
+.ant-input:hover,
+.ant-input-affix-wrapper:hover,
+.ant-picker:hover,
+.ant-select:not(.ant-select-disabled):hover .ant-select-selector {
+  border-color: var(--qh-control-border);
+}
+.ant-input:focus,
+.ant-input-focused,
+.ant-input-affix-wrapper-focused,
+.ant-picker-focused,
+.ant-select-focused .ant-select-selector {
+  background: var(--qh-card-bg);
+  border-color: var(--qh-primary);
+  /* 2026-11-26：3px 实色淡晕 + 1px 边 = 两个圆角框；1px 同色外环与边合成一条 2px 边。 */
+  box-shadow: 0 0 0 1px var(--qh-primary);
+}
+
+/* ===== 微信扁平：提示条软化（去边框、软底、9px 圆角）===== */
+.ant-alert {
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+  box-shadow: none;
+}
+/* 可横滚容器的键盘焦点（2026-11-25 实测）：Chromium 把 overflow-x:auto 的容器纳入 Tab 序列
+   （tabIndex 仍报 -1），默认只画 1px auto outline。这里给显式 2px 环，与全站焦点语言一致。 */
+body :is(.mcp-kpi-row, .mcp-filter-row, .infra-filter-chip-row, .infra-heading-chip-row,
+  .infra-connection-filter-overflow, .infra-readout-band, .connection-table-region):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+/* 折叠分节单源（2026-12-02）：components/FoldSection 的唯一外观。
+   此前 MCP（无指示符）/Sources（› 自绘）/资源面板（DownOutlined caret）三族各一套，
+   同一交互三种指示语言。这里统一：› 指示符（open 转 90°）、次级色 600 字重、
+   focus-visible 内描边；body 只留 min-width 清障，间距由 host 的 bodyClassName 承担。 */
+.infra-fold { min-width: 0; }
+.infra-fold > summary.infra-fold-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0;
+  font-size: var(--infra-font-size-tag);
+  font-weight: 600;
+  color: var(--qh-text-secondary);
+}
+.infra-fold > summary.infra-fold-summary::-webkit-details-marker { display: none; }
+.infra-fold > summary.infra-fold-summary::before {
+  content: '›';
+  display: inline-block;
+  width: 10px;
+  flex: 0 0 auto;
+  color: var(--qh-text-tertiary);
+  transform: rotate(0deg);
+  transition: transform .15s;
+}
+.infra-fold[open] > summary.infra-fold-summary::before { transform: rotate(90deg); }
+.infra-fold-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-fold-body { min-width: 0; }
+/* 其余可聚焦的非按钮元素（2026-11-25 逐页焦点扫描）：<summary> 折叠头 tabIndex=0、
+   可横滚的 <pre>/<code> 被浏览器纳入 Tab 序列，但都没有焦点环。 */
+/* <summary> 的 tabIndex=0 是隐式的、没有 [tabindex] 属性——按类精确匹配。 */
+body :is(summary.infra-fold-summary, summary.sources-guide-title, .mcp-details-summary, pre.sources-contract-code, code.mcp-command-code):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+  border-radius: var(--infra-radius-sm);
+}
+
+/* WCAG 2.5.8 目标尺寸（2026-11-25「所有元素都是范围内」）：视觉尺寸保持扁平紧凑，
+   命中盒用伪元素扩到 ≥24×24（AA 允许，且不改变排版）。
+   覆盖实测不足的三族：链接钮 12.6px、筛选 chip 17.8px、20px 的勾选/开关/展开钮。
+   ⚠ 2026-11-27 antd6 回归修正：checkbox/radio 的勾号与圆点已从 `-inner` 移到
+   **根元素 ::after**（Checkbox 源码注释 "Styles moved from inner"）。原先对
+   `.ant-checkbox/.ant-radio` 用 ::after 铺命中盒会把勾号/圆点整块替换掉——
+   实拍就是「选中态变成实心黑块」。两者移出列表，命中区改用透明 input 对称外扩。 */
+body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
+  .infra-resource-summary-chip, .ant-switch-small,
+  .mcp-sort-button,
+  .config-center-row-diff,
+  .config-center-list-head > button, .config-center-list-head [aria-sort],
+  .ant-tag[role='button'], .ant-tag[tabindex]) {
+  position: relative;
+}
+body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
+  .infra-resource-summary-chip, .ant-switch-small,
+  .mcp-sort-button,
+  .config-center-row-diff,
+  .config-center-list-head > button, .config-center-list-head [aria-sort],
+  .ant-tag[role='button'], .ant-tag[tabindex])::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+}
+/* antd6 勾选/单选命中区：input 本就 absolute+透明；宿主盒 20px 含 1px 描边，
+   定位包含块是 18px 的 padding box → inset -3px 恰好 24px 命中，零布局位移。 */
+body .infra-console-shell :is(.ant-checkbox-input, .ant-radio-input) { inset: -3px; }
+
+/* 320px 重排（WCAG 1.4.10，2026-11-25）：横幅标题是长句，单行 nowrap 会把整块
+   顶出视口 7px。允许换行，容器已由 .ant-alert-content 提供 min-width:0。 */
+.ant-alert .ant-alert-title,
+.ant-alert .ant-alert-description { overflow-wrap: anywhere; white-space: normal; }
+.ant-alert-warning { background: var(--qh-warning-bg); }
+.ant-alert-info { background: var(--qh-primary-bg); }
+.ant-alert-error { background: color-mix(in srgb, var(--qh-error) 10%, transparent); }
+.ant-alert-success { background: color-mix(in srgb, var(--qh-success) 10%, transparent); }
+
+/* ===== 坐标台：窄视口的读数带重排 =====
+   ≤760px 时横向带放不下（读数 + 出处簇总宽 > 视口），改为：读数 3 列栅格在上、
+   出处簇在下。窄视口不做「横滚的仪表」——那是把桌面布局裁掉一半的假响应式。 */
+@media (max-width: 760px) {
+  .infra-readout-band {
+    flex-direction: column;
+    gap: 0;
+    padding-top: 4px;
+  }
+  .connection-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 0 0 auto;
+    margin-bottom: 0;
+  }
+  /* 无 KPI 行包裹的纯读数带（资源中心四格 / 接入与规则四格）：同样三列栅格。
+     :has 是这里唯一的判据——两条解剖共用 .infra-readout-band，靠内容结构分流。 */
+  .infra-readout-band:not(:has(.connection-kpi-row)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* 只有 3 格的读数带（平台链接）：三列正好；4 格的（资源/接入）在三列里会留一个
+     空位并让末格孤零零占第二行——改两列，栅格读起来就是满的。用 :nth-child(4)
+     判「有第四格」，不需要给页面加类。 */
+  .infra-readout-band:has(> .infra-readout-cell:nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .infra-readout-band:not(:has(.connection-kpi-row)) > .infra-readout-note {
+    grid-column: 1 / -1;
+  }
+  .connection-kpi-card,
+  .infra-readout-cell {
+    padding: 10px 10px var(--infra-space-3) 0; /* 扁平语言 v2：栅格行间不画线，12px 下留白分组 */
+    margin-right: 0;
+    border-right: 0;
+  }
+  .connection-kpi-row > .connection-kpi-card:nth-child(3n + 2),
+  .infra-readout-band > .infra-readout-cell:nth-child(3n + 2) {
+    padding-left: 12px;
+    border-left: 1px solid var(--qh-border);
+  }
+  .infra-readout-band > .infra-readout-cell:nth-child(3n) {
+    padding-left: 12px;
+    border-left: 1px solid var(--qh-border);
+  }
+  .infra-connection-health-band {
+    margin-left: 0;
+    padding: 10px 0 8px;
+    border-left: 0;
+    border-top: 0;
+    gap: 8px;
+  }
+  .infra-readout-note {
+    margin: 8px 0 0;
+    align-self: flex-start;
+  }
+  /* 范围标签在窄视口退出：第一格标签本身就说「当前范围连接」，标签+副标已足够编码 */
+  .connection-kpi-scope {
+    display: none;
+  }
+  /* 读数在窄视口降一档：32px 在 3 列栅格里会互相挤压 */
+  .connection-kpi-value,
+  .infra-readout-value {
+    font-size: var(--infra-font-size-display) !important;
+  }
+}
+
+/* 手机档（≤480）：读数一律两列——三列在 390 放不下（区间读数 P10–P40 会压缩、
+   第三格掉行）。两列在四个面上都成立：五格 = 2+2+1，四格 = 2+2，三格 = 2+1。 */
+@media (max-width: 480px) {
+  .connection-kpi-row,
+  .infra-readout-band:not(:has(.connection-kpi-row)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* 两列分界：栅格只有两列（第 3n 条竖线已不存在），奇偶改为 2n+2——
+     否则第三格会带一条不属于任何分界的左竖线（390 实测：读数带出现悬空切线）。 */
+  .connection-kpi-row > .connection-kpi-card:nth-child(3n + 2),
+  .infra-readout-band > .infra-readout-cell:nth-child(3n + 2),
+  .infra-readout-band > .infra-readout-cell:nth-child(3n) {
+    padding-left: 10px;
+    border-left: 0;
+  }
+  .connection-kpi-row > .connection-kpi-card:nth-child(2n),
+  .infra-readout-band > .infra-readout-cell:nth-child(2n) {
+    padding-left: 12px;
+    border-left: 1px solid var(--qh-border);
+  }
+}
+/* ══ 超宽屏：内容铺满，不再收束（2026-11-26 用户实拍）════════════════════
+   2026-11-14 曾把 ≥1680 的内容收到 1440 居中「留空气」；用户在 2K/4K 主屏上
+   看到的是两侧大片空白（对比他自己的 ES 项目是铺满的）。数据控制台的扫读靠
+   表格列与行，不靠行宽上限——恢复流体：左右只保留 .page-panel 的 24px 内衬。
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* 语义徽标（v3，跨页共用）：替代 <Tag color="gold|red|blue"> 这类 antd 预设色名。
+   实测那几处会引入 antd 调色板色值（gold 浅底 rgb(255,251,230)），与墨绿体系割裂。
+   这里统一成「描边 + 淡底」两档，色值全部走 --qh-* 变量，亮暗自动跟随。 */
+.infra-tag-warn.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
+  color: var(--qh-warning);
+  background: var(--qh-warning-bg);
+  border: 0;
+}
+.infra-tag-danger.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
+  color: var(--qh-error);
+  border: 0;
+  /* 扁平语言 v2：小签不许空心。上一版用 inset 1px 环冒充描边（透明底 + 红环），
+     一屏里 6 个这样的空环就成「小签墙」。危险语义由柔底 + 字重承担。 */
+  background: var(--qh-error-bg);
+  border-radius: var(--infra-radius-md);
+}
+.infra-tag-neutral.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
+  color: var(--qh-text-tertiary);
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-md);
+}
+
+/* ══ 全元素非文本对比度收口（2026-11-25，用户令「所有元素都是范围内」）════════
+   ① 焦点环：theme.css 的 :where(...) 兜底被 antd 6 的 `.ant-btn` 等组件规则
+     （outline:none，特异性更高）压掉——键盘用户整页只有少数自定义控件看得到焦点。
+     这里用 body 前缀把特异性抬到组件之上，只给 outline 不给布局，零回归。
+   ② 状态点：状态点旁边必须有文字（同宿主内的文本 ≥2 字）；点本身加 1px 描边，
+     保证在任意底色上都能看出「这里有个点」而不只靠填充色（色盲可辨）。      */
+body :is(button, a, [role='button'], [role='tab'], [role='menuitem'],
+         input:not(.ant-input):not(.ant-select-input):not(.ant-picker input),
+         textarea:not(.ant-input), select,
+         .ant-checkbox-input, .ant-radio-input, .ant-switch,
+         .ant-pagination-item, .ant-segmented-item, .ant-slider-handle, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+/* 宿主 flex/grid 已有 gap 时不再叠加右外边距（点与文字的距离由容器负责）。 */
+.infra-dot.is-tight { margin-right: 0; }
+/* antd6：选择框/单选的边界画在根元素上（不再有 -inner 内部盒） */
+body .ant-checkbox:not(.ant-checkbox-checked), body .ant-radio:not(.ant-radio-checked) { border-color: var(--qh-control-border); }
+body .infra-console-shell .ant-btn-primary:disabled, body .infra-console-shell .ant-btn-primary.ant-btn-disabled { --ant-button-solid-text-color: var(--qh-text-tertiary); background: var(--qh-fill-secondary); border-color: var(--qh-control-border); color: var(--qh-text-tertiary); }
+/* 选中态的非文本边界：分页当前页/分段选中块靠软色底（1.0–1.1:1）无法辨识，补 3:1 边界 */
+/* 特异性须高于 antd 的 :where(.css-x).ant-pagination .ant-pagination-item{outline:0}（0,2,0）与本站扁平规则 .ant-pagination-item{border:0}——故用 shell 作用域（0,2,1）并置于其后 */
+body .infra-console-shell .ant-pagination-item-active,
+body .infra-console-shell .ant-segmented-item-selected,
+body .infra-console-shell .ant-segmented-thumb { outline: 1px solid var(--qh-control-border); outline-offset: -1px; }
+
+/* ══ 减少动效的全局兜底（2026-11-14 v3）══════════════════════════════════
+   全站有 34 处 transition / 12 处 animation，但有 reduced-motion 保护块的只有 5 处
+   （各自绑在某个具体选择器上）。本轮新增的 4 处 hover 过渡就不在保护范围内——
+   **逐选择器加保护必然漏**，所以这里补一条全局兜底。
+
+   这不是「礼貌性」的可访问性：前庭功能敏感的用户在系统里开了「减少动态效果」后，
+   任何位移/缩放/渐变都可能引起不适。属于「顶级产品必须做」而不是「有空再说」。
+
+   注意用 :where() 包住选择器把特异性降到 0——否则它会压过所有正常动效规则，
+   等于全站永久关闭动效（实测过：不加 :where 会让 detail-drawer 的 180ms 淡入也失效）。
+   ──────────────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  :where(*, *::before, *::after) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 弹层根必须豁免上面这条（2026-11-25 复现定位）。只给 duration 不给
+     transition-property，浏览器按默认 all 生效——rc-trigger 的 onAlign 会
+     把弹层复位到 left=0/top=0 再量尺寸，0.01ms 也让这次复位成为过渡，
+     读到的仍是旧坐标，offset 反复累加后弹层停在 inset:-4850/-7640（实测）。
+     这里只留 opacity：定位属性瞬时生效，入场退化为纯淡入——正是
+     「减少动效」想要的；opacity 过渡也能让 rc-motion 收到 transitionend。 */
+  :where(.ant-select-dropdown, .ant-dropdown, .ant-dropdown-menu,
+         .ant-popover, .ant-tooltip, .ant-picker-dropdown, .ant-cascader-dropdown,
+         .ant-select-tree-dropdown, .ant-message-notice, .ant-notification-notice) {
+    transition-property: opacity !important;
+    transition-duration: 0.2s !important;
+  }
+}
+
+/* 环境徽标（v3，跨页唯一口径）：旧实现用 antd 预设色名 warning/processing，
+   量化审计实测其真实对比度仅 2.67:1（WCAG AA 要求 4.5:1）——低视力用户读不清
+   「QA / 生产」这两个最关键的判断依据。改用不透明淡底 + 深一档文字：
+   生产 #8a5a00 on #fdf4e3 = 5.43:1；测试 #4d5a5a on #fbfcfc = 7.18:1。
+
+   2026-11-15 视觉层次修正：实测该徽标是 **11px / 字重 400 / 高 18px**，
+   而表头是 12px / 600——**用户首先要看的信息比表头还轻**，这是层次倒置。
+   环境徽标是「这个连接能不能动」的第一判断依据，必须比表头重：
+   字重 400→600、高 18→20px、生产态加描边（「注意」语义需要被看见）。 */
+.infra-env-tag.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  font-weight: 600;
+  line-height: 20px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--infra-radius-md);
+}
+.infra-env-tag--production.ant-tag {
+  color: var(--qh-warning);
+  background: var(--qh-warning-bg);
+  /* 扁平语言 v2：生产态不再加环。上一版用 inset 1px 琥珀环「让它在表格行里先被看见」，
+     但「被看见」应由**底色 + 字重 600**承担；环在小签上就是空心边框，一屏多个即成噪点。 */
+}
+.infra-env-tag--test.ant-tag {
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}
+
+/* 语义徽标（v3）：替代 <Tag color="warning|success|error|processing">。
+   antd 预设色的背景是「主色 10% 透明」，叠到表格行底后成浑浊灰，配深色文字
+   实测只有 2.68:1 / 3.45:1 —— 低于 WCAG AA 的 4.5:1。
+   这里改成**不透明淡底**，实测：success 4.90:1 · warning 5.43:1 · error 6.15:1 · info 5.59:1。
+
+   2026-11-15 层次修正：字重 400→600、高 18→20px，与环境徽标同口径。
+   理由一致：这些徽标承载的是「能不能用 / 是否异常」这类判断，比表头更需要被看见。 */
+.infra-semantic-tag.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  font-weight: 600;
+  line-height: 20px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--infra-radius-md);
+}
+.infra-semantic-tag--success.ant-tag {
+  color: var(--qh-success);
+  background: var(--qh-success-bg);
+}
+.infra-semantic-tag--warning.ant-tag {
+  color: var(--qh-warning);
+  background: var(--qh-warning-bg);
+}
+.infra-semantic-tag--error.ant-tag {
+  color: var(--qh-error);
+  background: var(--qh-error-bg);
+}
+.infra-semantic-tag--info.ant-tag {
+  color: var(--qh-primary) !important;
+  background: var(--qh-primary-bg);
+}
+.infra-semantic-tag--neutral.ant-tag {
+  color: var(--qh-text) !important;
+  background: var(--qh-muted-bg);
+}
+/* 刀1 分类色三档（2026-11-19）：与语义五档同形态（柔底 + 字色，字重/圆角继承基类），
+   承载「身份」（产品族/资源类型）而非「状态」——只配 productFamilyTone / resourceTypeTone
+   稳定映射的输出，不得拿去做状态色（「生产」红线仍由 warning 琥珀独占，分类色不参与）。
+   色值走亮暗成对的 --infra-* 新 token（暗色由 data-theme 翻转变量，规则无需重写）；
+   AA 实测：亮 6.16/6.64/6.61，暗（叠纸面后）6.63/5.72/5.53（wcagContrast 钉住）。 */
+.infra-semantic-tag--cyan.ant-tag { color: var(--infra-cyan); background: var(--infra-cyan-bg); }
+.infra-semantic-tag--violet.ant-tag { color: var(--infra-violet); background: var(--infra-violet-bg); }
+.infra-semantic-tag--purple.ant-tag { color: var(--infra-purple); background: var(--infra-purple-bg); }
+/* 暗色：淡底改用低透明叠加（深色下不透明浅底会刺眼），文字提亮保证对比度 */
+[data-theme='dark'] .infra-semantic-tag--success.ant-tag {
+  color: var(--qh-success);
+  background: var(--qh-success-bg);
+}
+[data-theme='dark'] .infra-semantic-tag--error.ant-tag {
+  color: var(--qh-error);
+  background: var(--qh-error-bg);
+}
+
+/* 通用状态圆点（2026-11-19，对标 参考控制台状态点）：WARN/ERROR 这类状态语义
+   此前只靠文字色承载，红绿色盲用户两态不可辨——7px 圆点做冗余色标（色块 +
+   「有无圆点」双通道），色值与文字同走 --qh-* token，亮暗主题自动适配。
+   基础类=灰（tertiary，无修饰即 grey 档），修饰类覆盖三态色；类名动态拼接
+   `infra-dot-${tone}` 消费（与 infra-semantic-tag--${tone} 同范式）。跨页通用
+   件住共享切片（266 架构裁决），首个消费点=资源面板 WARN/ERROR 值，其余页
+   后续批接。 */
+.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); border: 1px solid var(--qh-border-secondary); }
+.infra-dot-ok { background: var(--qh-success); }
+.infra-dot-warn { background: var(--qh-warning); }
+.infra-dot-err { background: var(--qh-error); }
+
+/* 类型色卡档（2026-11-21 R160 视觉分层，对标 参考控制台 .mft-type[data-t] 范式）：
+   「类型=身份，同类型跨页恒同色」——属性定义/元数据/键值配置里的数据类型小签
+   （string/int/date/bool…）唯一视觉来源。与语义五档（状态）、分类三族（产品身份）
+   正交：这里只回答「这是什么类型的值」。档位由 typeTone() 纯函数稳定映射
+   （src/features/shared/typeTone.ts 单源，消费方式见其文件头）；色值走 token
+   --infra-type-* 四对（tokens.ts 亮暗成对、取值不新造色相）；neutral 档给未知
+   类型（不占彩色档，防随手给新类型塞颜色）。形态=mono 小签（类型词是技术词汇，
+   与 sans 的语义徽标分层），11px/500/20px 高与徽标族同量级、md 圆角同族。 */
+.infra-type-tag {
+  display: inline-block;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: var(--infra-radius-md);
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}
+.infra-type-tag[data-tone='string'] { color: var(--infra-type-string); background: var(--infra-type-string-bg); }
+.infra-type-tag[data-tone='number'] { color: var(--infra-type-number); background: var(--infra-type-number-bg); }
+.infra-type-tag[data-tone='datetime'] { color: var(--infra-type-datetime); background: var(--infra-type-datetime-bg); }
+.infra-type-tag[data-tone='boolean'] { color: var(--infra-type-boolean); background: var(--infra-type-boolean-bg); }
+
+/* ══ LocatorHero 计数档（2026-11-21 R186 扁平高亮）═══════════════════════
+   标题「搜索 N 个逻辑资源 · N 个物理成员」与 chip 计数是数值读法——比例字宽下
+   轮询/统计变化会横向跳字（tabular-nums 基线判例的页面级补点）；chip 计数
+   降权 secondary（infra-source-filter-count 同档判例）。基础样式住
+   resource-locator.css（W-F1 文件锁），本波只在此补计数属性、不动彼文件。 */
+.infra-locator-hero-title,
+.infra-locator-hero-chip .infra-locator-hero-count {
+  font-variant-numeric: tabular-nums;
+}
+.infra-locator-hero-chip .infra-locator-hero-count {
+  color: var(--qh-text-secondary);
+}
+
+/* ── 全局等宽数字基线（高频数值容器统一防跳字） ── */
+.infra-readout-value,
+.infra-readout-note,
+.connection-kpi-value,
+.infra-panel-cell,
+.infra-panel-metric-value,
+.infra-tsb-count,
+.infra-code-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 裸 <mark> 全站兜底（2026-11-21 R160）：mark 是检索命中词的唯一视觉信号，
+   浏览器 UA 默认黄底黑字各浏览器不一。此前两处组件级各自重置
+   （config-center-content / infrastructure-table，刀1 已统一取值），未覆盖的
+   新消费点仍会吃 UA 默认——此条兜底后组件级规则语义等价、可由归属域逐步退役。 */
+mark {
+  padding: 0 1px;
+  color: var(--qh-mark-text);
+  background: var(--qh-mark-bg);
+}
+
+/* 复制诊断步骤键值行（2026-11-21 R160 P0）：tone 此前采集后被丢弃、全灰纯文本，
+   八步插桩「哪步失败」只能逐字读值猜。键=secondary 档、值=500 字重，tone 分色
+   走 data-tone（ok=success / bad=error / info=中性，结构与 .infra-type-tag 同范式）；
+   行文本仍 `${label}: ${value}` + \n 文本节点，原生选中复制产物不变（221 批
+   .infra-copy-diag-report 容器形态与 user-select 不动）。 */
+.infra-copy-diag-key { color: var(--qh-text-secondary); }
+.infra-copy-diag-val { font-weight: 500; }
+.infra-copy-diag-line[data-tone='ok'] .infra-copy-diag-val { color: var(--qh-success); }
+.infra-copy-diag-line[data-tone='bad'] .infra-copy-diag-val { color: var(--qh-error); }
+
+/* 2026-12-08：抽屉键值已全面升级为 KeyValueList 横向列头表格（带分带分隔线），旧单列长 kv 链虚线豁免随之退役（行线归零彻底收口）。 */
+
+/* ══ 窄视口（≤900px）换行兜底（2026-11-15）════════════════════════════════
+   768px 实测发现两处溢出：
+     连接页 .infra-connection-health-band 超出 113px（来源/快照/刷新 一行放不下）
+     MCP 页 .infra-readout-note 超出 182px（white-space: nowrap）
+   设计上不承诺移动端，但**平板竖屏（768）会真的溢出**——那不叫「不支持」，
+   叫「坏了」。这里让它们在该断点换行即可，不改变宽度语义。 */
+@media (max-width: 900px) {
+  /* 出处簇：改为可换行，别把「刷新来源」按钮挤出视口。
+     ⚠ flex 子项的 min-width 默认是 auto ——只加 flex-wrap 不够：
+     实测该元素内容宽 771px、父容器仅 650px，flex-wrap:wrap 生效了但它自己
+     不肯收缩（min-width:auto 撑住），于是整块仍溢出 113px。
+     必须同时 min-width: 0，让它能在容器内收缩后再换行。 */
+  .infra-connection-health-band {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    min-width: 0;
+    /* 这里原先写 max-width: 100%，但这条带子自己带左侧缩进（发丝分隔）——
+       100% 加上那段外边距会把右边界顶出行。缩进量统一由 --health-band-inset 提供
+       （定义在 connections.css 的基类上），避免两处各写一遍再漂开：
+       2026-11-18 实测就漂成 24 / 24 / 22，窄档多出 2px。 */
+    max-width: calc(100% - var(--health-band-inset, 24px));
+  }
+  .infra-connection-health-band > * {
+    min-width: 0;
+  }
+  /* 读数带右侧的等宽说明：允许换行并让出宽度 */
+  .infra-readout-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+}
+
+/* 行宽上限（2026-11-15 排版秩序审计）：
+   实测连接页告警条 1396px 宽 @13px → 107 字符/行，接入与规则页说明 1044px @11px → 95 字符/行。
+   中文虽比拉丁文耐受更宽，但超过 ~80 字符后眼睛换行会找不到下一行开头。
+   项目里已有先例（detail-drawer/mcp-tools 78ch、sources 68ch），这两处漏了。
+   **行宽是排版的可读性红线，不是审美偏好。**
+   （.sources-directory-note 的限宽写在 sources.css 自己的规则块里，此处不重复声明。） */
+.infra-slim-alert.ant-alert .ant-alert-title,
+.infra-slim-alert.ant-alert .ant-alert-description,
+.connection-list-load-error .ant-alert-title,
+.connection-list-load-error .ant-alert-description {
+  max-width: 78ch;
+}
+/* 2026-11-18：筛选下拉的选项名看不全。
+   antd 下拉默认与触发框等宽（popupMatchSelectWidth 未设即「等宽」），而筛选框本身很窄
+   （环境/产品/状态这类），于是「生产-只读接入（禁止写入）」这种名字必然被 ellipsis 截掉。
+   全仓 15 处 Select 逐个加 popupMatchSelectWidth 既易漏又难维护，这里用浮层宽度兜住：
+   `min-width` 优先于 antd 写在内联 style 上的 width（同属性 min-width 胜出），
+   选项文本改为可换行——再长的名字也完整可见，不会撑破窗口（有 max-width）。 */
+.ant-select-dropdown {
+  min-width: 240px;
+  max-width: min(560px, calc(100vw - 32px));
+}
+.ant-select-dropdown .ant-select-item-option-content {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  line-height: 1.45;
+}
+/* 2026-11-18 对比度修正：浅色主题漏了 antd 次级文字色覆盖（实测 11px 2.69:1），改用审计令牌 */
+/* 2026-11-18：只在 html 上改 --ant-color-text-secondary 无效——antd 把它定义在组件作用域
+   （元素上读到 rgba(0,0,0,0.65)），局部值盖住 html 级。改覆盖类规则；antd 用 :where()
+   包裹（特异性 0），html[data-theme]+类 必胜，无需 !important。 */
+html[data-theme='light'] .ant-typography.ant-typography-secondary,
+html[data-theme='light'] .ant-typography-secondary {
+  color: var(--qh-text-tertiary);
+}
+html[data-theme='dark'] .ant-typography.ant-typography-secondary,
+html[data-theme='dark'] .ant-typography-secondary {
+  color: var(--qh-text-secondary) !important;
+}
+/* 占位符同病：antd 默认灰 1.83:1，是审计里最差的一处 */
+html[data-theme='light'] .ant-select-placeholder,
+html[data-theme='light'] .ant-input::placeholder {
+  color: var(--qh-text-tertiary);
+}
+/* ===== 空态三件套（斥候C #14，对标 ES EmptyState.vue）：柔光圆底接替扁平 v2 藏的 SIMPLE 图；
+   -footer 钮位不写规则（间距归容器 gap）；暗档只调配比：暗 --qh-primary-bg 仅 13% α→光晕收满+描边加浓 */
+.infra-empty-state { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 16px; text-align: center; }
+.infra-empty-state-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 4px; border-radius: var(--infra-radius-pill); background: radial-gradient(circle at 50% 38%, var(--qh-primary-bg), transparent 72%); border: 1px solid color-mix(in srgb, var(--qh-primary) 20%, transparent); color: var(--qh-primary); font-size: var(--infra-font-size-display); }
+.infra-empty-state-description { color: var(--qh-text-secondary); font-size: var(--infra-font-size-body); }
+.infra-empty-state-hint { max-width: 56ch; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-group); }
+.infra-empty-state.infra-empty-state-compact { gap: 2px; padding: 12px 8px; }
+.infra-empty-state-compact .infra-empty-state-icon { width: 36px; height: 36px; font-size: var(--infra-font-size-body); }
+html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(circle at 50% 38%, var(--qh-primary-bg), transparent 100%); border-color: color-mix(in srgb, var(--qh-primary) 30%, transparent); }
+
+/* ══ P0 防抖（2026-11-20 W21）：滚动条槽位稳定化 ═══════════════════════════
+   产线 2.0.103/2.0.104 真机三处抖动（搜索框 focus/「全部分组」下拉/连接表列头
+   hover）三环境 headless rAF 几何对比零复现=真机特有：Windows 经典滚动条 17px
+   进出引发 reflow 震荡循环（出现→内容宽缩→重排变矮→消失→再重排）。stable 让
+   槽位常驻，滚动条进出不再改内容宽。overlay 滚动条环境（headless/mac）槽位宽 0，
+   几何零变化（探针/对齐审计不受影响）。覆盖=全部纵向 overflow:auto 容器（页面
+   主滚动区+面板内滚列表/抽屉/代码块）。刻意不加的：纯横向容器（mcp-key-table/
+   mcp 代码格/segmented 条）——横滚条出现是列宽超限的稳态条件而非临界震荡，
+   both-edges 反而常驻吃 2×17px；资源表 .ant-table-body 由 antd scroll.y 内联
+   overflow-y:scroll 槽位天然常驻，不重复接。 */
+:where(
+  .ant-drawer-body,
+  .infrastructure-connections-page.page-panel,
+  .sources-page,
+  .platform-links-page,
+  .infra-ddl-text,
+  .sources-contract-code,
+  .mcp-stage,
+  .mcp-tool-list,
+  .mcp-client-grid,
+  .mcp-check-grid,
+  .mcp-key-list,
+  .connection-verification-history-list,
+  .command-palette-scroll,
+  .infra-refresh-outcomes,
+  .infra-copy-diag-report,
+  .infrastructure-resource-locator.page-panel,
+  .infrastructure-config-center-page.page-panel,
+  .config-center-tree,
+  .config-center-list,
+  .config-center-content,
+  .config-center-diff-body,
+  .cc-groupdiff-body
+) {
+  scrollbar-gutter: stable;
+}
+
+/* ===== 共享列表页布局契约（2026-11-27）=====
+   固定高页面 → 表区内部纵向滚动 → 粘性不透明表头 → 表尾常驻分页/口径。
+   不套契约的列表页，超出视口的内容会被 .page-panel 的 overflow:hidden **静默裁掉**
+   （接入链路页 2.0.277 实测：翻页器与口径说明整块不可达，滚动鼠标毫无反应）。
+   连接/资源/配置中心的既有切片是同一契约的历史实现；新页面一律用这一组类，
+   布局普查门禁 verify:table-scroll 按此契约逐路由实测。 */
+body .infra-console-shell .infra-list-page.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: max(calc(100vh - var(--infra-shell-budget)), 400px);
+  overflow: hidden;
+}
+.infra-list-page > .page-masthead,
+.infra-list-page > .ant-alert { flex: 0 0 auto; }
+.infra-list-region {
+  flex: 1 1 auto;
+  min-height: min(240px, 15vh);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: clip;
+}
+.infra-list-page > .infra-list-footnote {
+  flex: 0 0 auto;
+  margin: 4px 0 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 16px;
+}
+
+html[data-theme='dark'] .infra-detail-kv .ant-input,
+html[data-theme='dark'] .infra-detail-kv .ant-input-affix-wrapper,
+html[data-theme='dark'] .infra-detail-kv .ant-select-selector {
+  background: var(--qh-muted-bg); border-color: var(--qh-control-border); color: var(--qh-text);
+}
+html[data-theme='dark'] .infra-detail-kv .ant-input::placeholder { color: var(--qh-text-tertiary); }

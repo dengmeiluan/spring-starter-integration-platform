@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: spring-starter-integration-platform
+message: >-
+  If you use this software, please cite it using the metadata below.
+type: software
+authors:
+  - name: dengmeiluan
+version: 3.0.0.RELEASE
+date-released: 2026-12-15
+license: Apache-2.0
+repository-code: https://github.com/dengmeiluan/spring-starter-integration-platform
+abstract: >-
+  Pluggable Spring Boot starters that embed a connection center, resource catalog and
+  service config center into a host service. Sources are declared through SPI plus yml
+  allow-lists, the console is read-only and merges by priority, and an MCP endpoint
+  exposes the same capabilities to external AI clients — with reads allowed everywhere
+  and writes hard-banned from production.
+keywords:
+  - spring-boot-starter
+  - infrastructure
+  - mcp
+  - infrastructure-console
+  - nacos
+  - spi

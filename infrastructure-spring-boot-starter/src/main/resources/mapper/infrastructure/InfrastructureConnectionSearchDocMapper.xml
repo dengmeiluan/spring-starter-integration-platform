@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSearchDocMapper">
+
+    <!-- 显式列映射（Task 3 C1 教训）：infrastructureSqlSessionFactory 未开启
+         mapUnderscoreToCamelCase，resultType 会让 snake_case 列静默落 null——
+         29 列全显式映射，绝不用 resultType + select *。连接投影无数组列，
+         无需 StringArrayTypeHandler；detail_json JSONB 以字符串载体读回（PG 驱动
+         getString 对 jsonb 返回 JSON 文本）。四个 health_* 列（V15）漏映射的后果
+         正是本次要修的缺陷：列表 VO 的健康五字段恒为 null，且没有任何报错。 -->
+    <resultMap id="ConnSearchDocMap" type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="connection_id" property="connectionId"/>
+        <result column="snapshot_version" property="snapshotVersion"/>
+        <result column="search_text" property="searchText"/>
+        <result column="name_exact" property="nameExact"/>
+        <result column="display_name" property="displayName"/>
+        <result column="namespace" property="namespace"/>
+        <result column="environment" property="environment"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="product_type" property="productType"/>
+        <result column="category" property="category"/>
+        <result column="parse_status" property="parseStatus"/>
+        <result column="connectivity_status" property="connectivityStatus"/>
+        <result column="credential_status" property="credentialStatus"/>
+        <result column="architecture" property="architecture"/>
+        <result column="last_verified_at" property="lastVerifiedAt"/>
+        <result column="latency_ms" property="latencyMs"/>
+        <result column="detail_json" property="detailJson"/>
+        <result column="health_state" property="healthState"/>
+        <result column="health_reason_code" property="healthReasonCode"/>
+        <result column="health_reason_text" property="healthReasonText"/>
+        <result column="health_next_action" property="healthNextAction"/>
+        <!-- Plan2-C0：六个 scope 提升列（V16），scopeSummary 聚合下推的数据基础 -->
+        <result column="stale" property="stale"/>
+        <result column="access_mode" property="accessMode"/>
+        <result column="permission_proof_status" property="permissionProofStatus"/>
+        <result column="allowed_actions_csv" property="allowedActionsCsv"/>
+        <result column="has_copyable" property="hasCopyable"/>
+        <result column="has_revealable" property="hasRevealable"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, connection_id, snapshot_version, search_text, name_exact,
+        display_name, namespace, environment, provider_type, product_type, category, parse_status,
+        connectivity_status, credential_status, architecture, last_verified_at, latency_ms,
+        detail_json, health_state, health_reason_code, health_reason_text, health_next_action,
+        stale, access_mode, permission_proof_status, allowed_actions_csv, has_copyable, has_revealable,
+        update_time
+    </sql>
+
+    <insert id="upsertBatch">
+        INSERT INTO infra_connection_search_doc
+            (catalog_origin, connection_id, snapshot_version, search_text, name_exact, display_name,
+             namespace, environment, provider_type, product_type, category, parse_status, connectivity_status,
+             credential_status, architecture, last_verified_at, latency_ms, detail_json,
+             health_state, health_reason_code, health_reason_text, health_next_action,
+             stale, access_mode, permission_proof_status, allowed_actions_csv,
+             has_copyable, has_revealable)
+        VALUES
+        <foreach collection="docs" item="d" separator=",">
+            (#{d.catalogOrigin}, #{d.connectionId}, #{d.snapshotVersion}, #{d.searchText},
+             #{d.nameExact}, #{d.displayName}, #{d.namespace}, #{d.environment}, #{d.providerType},
+             #{d.productType}, #{d.category}, #{d.parseStatus}, #{d.connectivityStatus},
+             #{d.credentialStatus}, #{d.architecture}, #{d.lastVerifiedAt}, #{d.latencyMs},
+             #{d.detailJson}::jsonb,
+             #{d.healthState}, #{d.healthReasonCode}, #{d.healthReasonText}, #{d.healthNextAction},
+             #{d.stale}, #{d.accessMode}, #{d.permissionProofStatus}, #{d.allowedActionsCsv},
+             #{d.hasCopyable}, #{d.hasRevealable})
+        </foreach>
+        ON CONFLICT (catalog_origin, connection_id) DO UPDATE SET
+            snapshot_version = EXCLUDED.snapshot_version, search_text = EXCLUDED.search_text,
+            name_exact = EXCLUDED.name_exact, display_name = EXCLUDED.display_name,
+            namespace = EXCLUDED.namespace,
+            environment = EXCLUDED.environment, provider_type = EXCLUDED.provider_type,
+            product_type = EXCLUDED.product_type, category = EXCLUDED.category,
+            parse_status = EXCLUDED.parse_status, connectivity_status = EXCLUDED.connectivity_status,
+            credential_status = EXCLUDED.credential_status, architecture = EXCLUDED.architecture,
+            last_verified_at = EXCLUDED.last_verified_at, latency_ms = EXCLUDED.latency_ms,
+            detail_json = EXCLUDED.detail_json,
+            health_state = EXCLUDED.health_state,
+            health_reason_code = EXCLUDED.health_reason_code,
+            health_reason_text = EXCLUDED.health_reason_text,
+            health_next_action = EXCLUDED.health_next_action,
+            stale = EXCLUDED.stale, access_mode = EXCLUDED.access_mode,
+            permission_proof_status = EXCLUDED.permission_proof_status,
+            allowed_actions_csv = EXCLUDED.allowed_actions_csv,
+            has_copyable = EXCLUDED.has_copyable, has_revealable = EXCLUDED.has_revealable,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- Plan2-C0：scopeSummary 聚合下推——一条 SQL 替代「整范围 selectPage 读回逐行解
+         detail_json」（性能可验证边界 §2.3(a)：LRU 键含 where，chips 交互会线性放大冷读）。
+         谓词与 connectionsView.summarizeConnectionWorkbench / 原 isScopeDirectlyUsable 镜像；
+         NULL 口径：stale/has_* 为 NULL 按 false（旧投影行=证据不足），environment 为 NULL
+         按非生产——与逐行复算的 VO null 语义逐字同形，由 ScopeSummaryPushdownTest 钉死。
+         <constructor> 承接 @Value 不可变 VO；sum 聚合零行时为 NULL，必须 coalesce 成 0。 -->
+    <resultMap id="ScopeSummaryMap" type="io.github.dengmeiluan.infra.vo.InfrastructureConnectionScopeSummaryVO">
+        <constructor>
+            <arg column="total_records" javaType="_long"/>
+            <arg column="directly_usable" javaType="_long"/>
+            <arg column="not_verified" javaType="_long"/>
+            <arg column="metadata_only" javaType="_long"/>
+            <arg column="production" javaType="_long"/>
+        </constructor>
+    </resultMap>
+    <select id="selectScopeSummary" resultMap="ScopeSummaryMap">
+        select count(1) as total_records,
+            coalesce(sum(case when coalesce(stale, false) = false
+                and parse_status = 'SUCCESS'
+                and access_mode in ('READ_WRITE', 'READ_ONLY', 'QUERY_ONLY')
+                and (connectivity_status is null or connectivity_status not in
+                    ('AUTH_FAILED', 'PERMISSION_LIMITED', 'UNREACHABLE', 'POLICY_BLOCKED', 'UNSUPPORTED'))
+                and (lower(trim(coalesce(environment, ''))) not in ('prd', 'prod', 'production')
+                    or permission_proof_status = 'PROVEN_OBSERVE_ONLY')
+                and (coalesce(has_copyable, false) = true or coalesce(has_revealable, false) = true)
+                then 1 else 0 end), 0) as directly_usable,
+            coalesce(sum(case when connectivity_status = 'NOT_VERIFIED'
+                and coalesce(stale, false) = false
+                and parse_status = 'SUCCESS'
+                and (',' || coalesce(allowed_actions_csv, '') || ',') like '%,VERIFY_CONNECTION,%'
+                then 1 else 0 end), 0) as not_verified,
+            coalesce(sum(case when access_mode = 'METADATA_ONLY'
+                then 1 else 0 end), 0) as metadata_only,
+            coalesce(sum(case when lower(trim(coalesce(environment, ''))) in ('prd', 'prod', 'production')
+                then 1 else 0 end), 0) as production
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion} ${whereSql}
+    </select>
+
+    <delete id="deleteByOrigin">
+        delete from infra_connection_search_doc where catalog_origin = #{origin}
+    </delete>
+
+    <!-- whereSql/orderBySql 仅来自 SearchQueryRouter 白名单产物（Task 5），非用户裸输入 -->
+    <select id="selectByConnectionId" resultMap="ConnSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and connection_id = #{connectionId}
+        order by update_time desc nulls last
+        limit 1
+    </select>
+
+    <select id="selectPage" resultMap="ConnSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion} ${whereSql}
+        order by ${orderBySql}
+        offset #{offset} limit #{pageSize}
+    </select>
+
+    <select id="count" resultType="long">
+        select count(1) from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion} ${whereSql}
+    </select>
+
+    <!-- facets（Task 8 list 服务端分页新契约）：五维轻 GROUP BY，参数绑定，锁 origin+snapshot_version
+         口径与 selectPage/count 一致；可空列（credential_status/architecture 及各提升列）过滤 null
+         ——null 不是可筛选维度值。连接投影无资源侧 location 白名单，不需要 identities 下推。
+         列别名 facetValue/facetCount 由 InfrastructureFacetCountVO 显式承载（Task 7 先例）。 -->
+    <select id="environmentFacets" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select environment as facetValue, count(1) as facetCount
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion}
+          and environment is not null
+        group by environment order by environment
+    </select>
+
+    <select id="productTypeFacets" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select product_type as facetValue, count(1) as facetCount
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion}
+          and product_type is not null
+        group by product_type order by product_type
+    </select>
+
+    <select id="parseStatusFacets" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select parse_status as facetValue, count(1) as facetCount
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion}
+          and parse_status is not null
+        group by parse_status order by parse_status
+    </select>
+
+    <select id="credentialStatusFacets" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select credential_status as facetValue, count(1) as facetCount
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion}
+          and credential_status is not null
+        group by credential_status order by credential_status
+    </select>
+
+    <select id="architectureFacets" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select architecture as facetValue, count(1) as facetCount
+        from infra_connection_search_doc
+        where catalog_origin = #{origin} and snapshot_version = #{snapshotVersion}
+          and architecture is not null
+        group by architecture order by architecture
+    </select>
+
+    <!-- LIVE 验证结论对称写回投影提升列（I-3）：记录表 updatePublishedRecordVerification
+         的投影侧同款。origin+connectionId+snapshotVersion 锁当前 PUBLISHED 代际行——
+         代际轮换竞争下 where 不命中即自然 no-op；detail_json 时点值不动（列表读提升列
+         已是新值）。失败由调用侧 log.warn 吸收，不阻断验证主流程。
+         健康四列同批写回（V15）：健康结论是 connectivity_status 的**派生值**，只改
+         connectivity 不改健康，列表就会把「可达」和「未验证」并排显示。四个值由调用侧
+         用同一个纯函数重算（不是复制上一代的值——复制陈旧结论比 null 更坏）。 -->
+    <update id="updateVerificationColumns">
+        update infra_connection_search_doc
+        set connectivity_status = #{connectivityStatus}, latency_ms = #{latencyMs},
+            last_verified_at = #{lastVerifiedAt}
+            <if test="healthState != null">
+            , health_state = #{healthState}, health_reason_code = #{healthReasonCode}
+            , health_reason_text = #{healthReasonText}, health_next_action = #{healthNextAction}
+            </if>
+            , update_time = CURRENT_TIMESTAMP
+        where catalog_origin = #{origin} and connection_id = #{connectionId}
+          and snapshot_version = #{snapshotVersion}
+    </update>
+</mapper>

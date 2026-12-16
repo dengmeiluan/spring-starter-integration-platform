@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" role="img" aria-labelledby="title desc">
+  <title id="title">spring-starter-integration-platform 三种交付形态</title>
+  <desc id="desc">嵌入式瘦库 Starter（BOOT-INF=0）、零外部依赖 H2 Demo Host、三端单文件 MCP stdio 可执行桥与零后端 GitHub Pages 演示站，共用同一套代码与契约。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090d12"/>
+      <stop offset="1" stop-color="#0f1720"/>
+    </linearGradient>
+    <linearGradient id="glowA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14c8b0" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#14c8b0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glowB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glowC" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0a738" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#f0a738" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#eceae2" stroke-opacity=".04" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#7c8b99"/>
+    </marker>
+    <style>
+      .display { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
+      .body { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="660" fill="url(#bg)"/>
+  <rect width="1200" height="660" fill="url(#grid)"/>
+
+  <text x="48" y="48" class="mono" fill="#14c8b0" font-size="11.5" letter-spacing="2.2">THREE DELIVERY SHAPES · SINGLE SOURCE OF TRUTH</text>
+  <text x="48" y="82" class="display" fill="#eceae2" font-size="28">三种交付形态 · 一套源码与契约</text>
+  <text x="48" y="108" class="body" fill="#8d979f" font-size="13.5">按需选择嵌入生产宿主、60 秒本机零依赖试用，或用单文件 MCP 桥与零后端在线演示即插即用</text>
+
+  <!-- Column A -->
+  <g>
+    <rect x="48" y="136" width="352" height="476" rx="16" fill="#0e161f" stroke="#1f3240"/>
+    <rect x="48" y="136" width="352" height="140" rx="16" fill="url(#glowA)"/>
+    <rect x="72" y="160" width="34" height="34" rx="8" fill="#113834" stroke="#14c8b0" stroke-opacity=".6"/>
+    <text x="89" y="183" text-anchor="middle" class="mono" fill="#14c8b0" font-size="16" font-weight="700">A</text>
+    <text x="120" y="176" class="display" fill="#eceae2" font-size="19">嵌入式瘦库 Starter</text>
+    <text x="120" y="196" class="mono" fill="#8d979f" font-size="11">BOOT-INF=0 · 生产主力形态</text>
+
+    <rect x="72" y="222" width="304" height="148" rx="12" fill="#090f16" stroke="#14c8b0" stroke-opacity=".38"/>
+    <text x="88" y="247" class="mono" fill="#14c8b0" font-size="11">infrastructure-spring-boot-starter</text>
+    <text x="88" y="271" class="body" fill="#eceae2" font-size="13">• Java 21 + Spring Boot 3.4.13 自动装配</text>
+    <text x="88" y="294" class="body" fill="#eceae2" font-size="13">• 共享宿主登录态 / 路由 / 13 枚权限</text>
+    <text x="88" y="317" class="body" fill="#eceae2" font-size="13">• 内嵌 7 页控制台 + /mcp 端点</text>
+    <text x="88" y="346" class="mono" fill="#8d979f" font-size="10.5">GitHub Packages · Sources · Javadoc · SBOM</text>
+
+    <line x1="224" y1="370" x2="224" y2="404" stroke="#7c8b99" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="86" y="410" width="276" height="58" rx="10" fill="#090f16" stroke="#223442"/>
+    <text x="104" y="434" class="body" fill="#eceae2" font-size="12.5" font-weight="600">PolarDB PG 16 · V35 覆盖索引</text>
+    <text x="104" y="454" class="mono" fill="#14c8b0" font-size="10.5">15.2ms 索引仅扫描 · 生产写永久禁止</text>
+
+    <rect x="72" y="492" width="304" height="96" rx="10" fill="#0b121a" stroke="#1f2d38"/>
+    <text x="88" y="516" class="mono" fill="#14c8b0" font-size="10.5">BEST FOR / 适用场景</text>
+    <text x="88" y="540" class="body" fill="#eceae2" font-size="12.5">已有 Spring Boot 3.4 内部门户 / 平台</text>
+    <text x="88" y="562" class="body" fill="#b2babf" font-size="11.5">不另起独立运维台，1 个 SPI 立即嵌进现有体系</text>
+  </g>
+
+  <!-- Column B -->
+  <g>
+    <rect x="424" y="136" width="352" height="476" rx="16" fill="#0e161f" stroke="#1f3240"/>
+    <rect x="424" y="136" width="352" height="140" rx="16" fill="url(#glowB)"/>
+    <rect x="448" y="160" width="34" height="34" rx="8" fill="#122740" stroke="#38bdf8" stroke-opacity=".6"/>
+    <text x="465" y="183" text-anchor="middle" class="mono" fill="#38bdf8" font-size="16" font-weight="700">B</text>
+    <text x="496" y="176" class="display" fill="#eceae2" font-size="19">零依赖 Demo Host</text>
+    <text x="496" y="196" class="mono" fill="#8d979f" font-size="11">内嵌 H2 · 60 秒本地全功能体验</text>
+
+    <rect x="448" y="222" width="304" height="148" rx="12" fill="#090f16" stroke="#38bdf8" stroke-opacity=".38"/>
+    <text x="464" y="247" class="mono" fill="#38bdf8" font-size="11">infrastructure-demo-host</text>
+    <text x="464" y="271" class="body" fill="#eceae2" font-size="13">• 无需安装 PostgreSQL 或 Nacos</text>
+    <text x="464" y="294" class="body" fill="#eceae2" font-size="13">• mvn spring-boot:run 开箱即跑 :18080</text>
+    <text x="464" y="317" class="body" fill="#eceae2" font-size="13">• 真实后端 API + 完整控制台 + /mcp</text>
+    <text x="464" y="346" class="mono" fill="#8d979f" font-size="10.5">CI 每次提交均真机拉起并跑通 7/7 路由</text>
+
+    <line x1="600" y1="370" x2="600" y2="404" stroke="#7c8b99" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="462" y="410" width="276" height="58" rx="10" fill="#090f16" stroke="#223442"/>
+    <text x="480" y="434" class="body" fill="#eceae2" font-size="12.5" font-weight="600">预置示例 SecurityContext + 合成数据</text>
+    <text x="480" y="454" class="mono" fill="#38bdf8" font-size="10.5">直接照抄改造成你的宿主接入参考实现</text>
+
+    <rect x="448" y="492" width="304" height="96" rx="10" fill="#0b121a" stroke="#1f2d38"/>
+    <text x="464" y="516" class="mono" fill="#38bdf8" font-size="10.5">BEST FOR / 适用场景</text>
+    <text x="464" y="540" class="body" fill="#eceae2" font-size="12.5">本地评估、SPI 对照开发与 MCP 联调</text>
+    <text x="464" y="562" class="body" fill="#b2babf" font-size="11.5">配合 AGENT_SETUP.md 一键启动并完成自检</text>
+  </g>
+
+  <!-- Column C -->
+  <g>
+    <rect x="800" y="136" width="352" height="476" rx="16" fill="#0e161f" stroke="#1f3240"/>
+    <rect x="800" y="136" width="352" height="140" rx="16" fill="url(#glowC)"/>
+    <rect x="824" y="160" width="34" height="34" rx="8" fill="#3b2b12" stroke="#f0a738" stroke-opacity=".6"/>
+    <text x="841" y="183" text-anchor="middle" class="mono" fill="#f0a738" font-size="16" font-weight="700">C</text>
+    <text x="872" y="176" class="display" fill="#eceae2" font-size="19">单文件 MCP 桥 &amp; 静态演示</text>
+    <text x="872" y="196" class="mono" fill="#8d979f" font-size="11">零运行时依赖 · 开箱即连</text>
+
+    <rect x="824" y="222" width="304" height="148" rx="12" fill="#090f16" stroke="#f0a738" stroke-opacity=".42"/>
+    <text x="840" y="247" class="mono" fill="#f0a738" font-size="11">Node SEA 单文件可执行 + GitHub Pages</text>
+    <text x="840" y="271" class="mono" fill="#eceae2" font-size="11.5">• infra-mcp-windows-x64.exe</text>
+    <text x="840" y="294" class="mono" fill="#eceae2" font-size="11.5">• infra-mcp-linux-x64 / darwin-arm64</text>
+    <text x="840" y="317" class="body" fill="#eceae2" font-size="13">• 33+ AI 客户端一键探测与落盘 CLI</text>
+    <text x="840" y="346" class="mono" fill="#8d979f" font-size="10.5">凭据仅走环境变量 · 全资产附 SHA256SUMS</text>
+
+    <line x1="976" y1="370" x2="976" y2="404" stroke="#7c8b99" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="838" y="410" width="276" height="58" rx="10" fill="#090f16" stroke="#223442"/>
+    <text x="856" y="434" class="body" fill="#eceae2" font-size="12.5" font-weight="600">GitHub Pages 官网 + /demo/ 七页控制台</text>
+    <text x="856" y="454" class="mono" fill="#f0a738" font-size="10.5">同源构建 · 0 后端请求 · 5 视口自动门禁</text>
+
+    <rect x="824" y="492" width="304" height="96" rx="10" fill="#0b121a" stroke="#1f2d38"/>
+    <text x="840" y="516" class="mono" fill="#f0a738" font-size="10.5">BEST FOR / 适用场景</text>
+    <text x="840" y="540" class="body" fill="#eceae2" font-size="12.5">免装 Node 的 AI IDE 接入与零门槛试用</text>
+    <text x="840" y="562" class="body" fill="#b2babf" font-size="11.5">点开浏览器即可先体验真实控制台，再决定接入</text>
+  </g>
+
+  <text x="48" y="642" class="mono" fill="#8d979f" font-size="10.5">CONTRACT: 全部三种形态由同一份源码构建并经 CI 10/10 + Release 6/6 + Pages 2/2 自动化验证。</text>
+</svg>

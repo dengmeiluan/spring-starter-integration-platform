@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="310" viewBox="0 0 1200 310" role="img" aria-labelledby="title desc">
+  <title id="title">spring-starter-integration-platform · AI 原生 MCP 基础设施控制面</title>
+  <desc id="desc">AI 原生 MCP 基础设施控制面（3.0.0.RELEASE）。一跳 SRE 诊断，生产写删硬禁。Java 21、Spring Boot 3.4.13、PolarDB PG 16 V35 15.2ms。13 个读写分离工具、76 个动作、14 套 SRE 提示词、Draft 2020-12 零 null、省 51.9% Token、33+ AI 客户端。</desc>
+  <defs>
+    <linearGradient id="ground" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#090d12"/>
+      <stop offset="1" stop-color="#0f1720"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="75%" cy="35%" r="65%">
+      <stop stop-color="#14c8b0" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#14c8b0" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#eceae2" stroke-opacity=".045"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="310" fill="url(#ground)"/>
+  <rect width="1200" height="310" fill="url(#glow)"/>
+  <rect width="1200" height="310" fill="url(#grid)"/>
+  <path d="M0 1H1200M0 309H1200" stroke="#eceae2" stroke-opacity=".15"/>
+  <path d="M40 39V25H54M1146 285H1160V271" fill="none" stroke="#14c8b0" stroke-opacity=".65"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <g transform="translate(42 42)" fill="none" stroke="#14c8b0" stroke-width="1.6">
+      <path d="M0 5 8 0 16 5 8 10ZM0 11 8 16 16 11M0 17 8 22 16 17"/>
+    </g>
+    <text x="71" y="58" fill="#14c8b0" font-size="11.5" letter-spacing="2.2" font-family="ui-monospace, 'Cascadia Code', Consolas, monospace">SPRING-STARTER-INTEGRATION-PLATFORM · 3.0.0.RELEASE</text>
+    <text x="40" y="106" fill="#eceae2" font-size="34" font-weight="700" letter-spacing="-.4">AI 原生 MCP 基础设施控制面</text>
+    <text x="41" y="144" fill="#d6dde2" font-size="19.5">一跳 SRE 诊断，生产写删硬禁</text>
+    <text x="41" y="176" fill="#9aa5ae" font-size="14.5">瘦库嵌入 Spring Boot 3.4（BOOT-INF=0）· 统一连接 / 配置 / PG 16 资源中心 · 33+ AI 客户端即连</text>
+    <g font-size="12" font-family="ui-monospace, 'Cascadia Code', Consolas, monospace">
+      <rect x="41" y="214" width="218" height="32" rx="4" fill="#141c24" stroke="#33424d"/>
+      <text x="53" y="234" fill="#eceae2">Java 21 · Spring Boot 3.4.13</text>
+      <rect x="270" y="214" width="206" height="32" rx="4" fill="#141c24" stroke="#224c48"/>
+      <text x="282" y="234" fill="#14c8b0">PolarDB PG16 · V35 15.2ms</text>
+      <rect x="487" y="214" width="256" height="32" rx="4" fill="#181511" stroke="#6f5329"/>
+      <text x="499" y="234" fill="#f0a738">Streamable HTTP · 生产写删硬禁</text>
+    </g>
+    <text x="41" y="274" fill="#8d979f" font-size="11.5" font-family="ui-monospace, 'Cascadia Code', Consolas, monospace">Draft 2020-12 (0 oneOf / 0 null) · X-MCP-Compact-Text (-51.9%) · Fail-Closed 6-Env Allowlist · Apache-2.0</text>
+  </g>
+
+  <path d="M776 34V276" stroke="#eceae2" stroke-opacity=".12"/>
+
+  <g font-family="ui-monospace, 'Cascadia Code', Consolas, monospace">
+    <rect x="802" y="32" width="358" height="246" rx="6" fill="#0b1218" stroke="#34424b"/>
+    <path d="M802 74H1160M824 148H1138M824 192H1138M824 234H1138" stroke="#eceae2" stroke-opacity=".12"/>
+    <circle cx="826" cy="53" r="3.5" fill="#14c8b0"/>
+    <text x="840" y="58" fill="#eceae2" font-size="14.5" font-weight="700">infra_diagnose</text>
+    <text x="1138" y="57" fill="#14c8b0" font-size="10.5" text-anchor="end">ONE-HOP SRE</text>
+
+    <text x="824" y="114" fill="#eceae2" font-size="31" font-weight="700">13<tspan dx="6" font-size="12.5" fill="#9aa5ae" font-weight="400">Tools</tspan></text>
+    <text x="944" y="114" fill="#eceae2" font-size="31" font-weight="700">76<tspan dx="6" font-size="12.5" fill="#9aa5ae" font-weight="400">Ops</tspan></text>
+    <text x="1054" y="114" fill="#14c8b0" font-size="31" font-weight="700">14<tspan dx="5" font-size="12" fill="#9aa5ae" font-weight="400">Prompts</tspan></text>
+    <text x="824" y="137" fill="#8d979f" font-size="10.2">RO KEYS TRIM TO 9 TOOLS · 3 URIS + 3 TEMPLATES</text>
+
+    <text x="824" y="175" fill="#a7b0b7" font-size="12">Token Saving</text>
+    <text x="1138" y="175" fill="#14c8b0" font-size="12" text-anchor="end">census -95% / compact -51.9%</text>
+
+    <text x="824" y="218" fill="#a7b0b7" font-size="12">Schema Contract</text>
+    <text x="1138" y="218" fill="#2ee0c7" font-size="12" text-anchor="end">Draft 2020-12 · 0 nulls</text>
+
+    <text x="824" y="260" fill="#f0a738" font-size="12" font-weight="700">PROD WRITE = 0</text>
+    <text x="1138" y="260" fill="#eceae2" font-size="12" text-anchor="end">33+ AI Clients · BOOT-INF=0</text>
+  </g>
+</svg>

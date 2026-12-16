@@ -1,0 +1,398 @@
+/* 平台链接页：壳 body 定高 overflow:hidden，页面根自管纵向滚动并封住横向溢出。 */
+.platform-links-page {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 32px 12px;
+}
+.platform-links-search {
+  width: 280px;
+  max-width: 100%;
+}
+.platform-links-search .ant-select {
+  width: 100%;
+}
+.platform-links-search .ant-select-selector {
+  background: var(--qh-muted-bg) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+.platform-links-header .platform-links-search .ant-input-affix-wrapper {
+  height: 34px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.platform-links-search .ant-select-focused .ant-select-selector,
+.platform-links-search .ant-select-open .ant-select-selector {
+  background: var(--qh-card-bg) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
+}
+.platform-links-subtitle {
+  font-size: var(--infra-font-size-muted) !important;
+  margin-bottom: 0 !important;
+}
+.platform-links-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.platform-links-header .ant-space { flex-wrap: wrap; gap: 6px; }
+.platform-links-header .ant-space-item { min-width: 0; }
+
+/* 顶部分组胶囊筛选条（替代旧 148px 左侧分组标签列，释放整行全宽给横向列头表格） */
+.platform-links-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 10px;
+  padding: 4px 6px;
+  background: var(--qh-muted-bg);
+  border-radius: var(--infra-radius-lg);
+}
+.platform-links-group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--infra-radius-md);
+  background: transparent;
+  color: var(--qh-text-secondary);
+  font: inherit;
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+  cursor: pointer;
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.platform-links-group-pill:hover {
+  background: var(--qh-row-hover-bg);
+  color: var(--qh-text);
+}
+.platform-links-group-pill.is-active {
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  font-weight: 600;
+}
+.platform-links-group-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.platform-links-group-pill-count {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+  color: var(--qh-text);
+  opacity: 1;
+}
+
+.platform-links-table-wrap {
+  margin-top: 8px;
+  min-width: 0;
+}
+.platform-link-match-count {
+  display: block;
+  margin: 6px 0 0;
+}
+.platform-link-title-text {
+  display: block;
+  max-width: 100%;
+}
+
+/* 访问地址列：完整可读等宽坐标 + 悬停复制钮 */
+.platform-link-url-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.platform-link-url-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--qh-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.platform-link-url-icon {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-url {
+  word-break: normal;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text);
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
+}
+.platform-link-url-link:hover .platform-link-url {
+  color: var(--qh-primary);
+}
+.platform-link-url-copy {
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.platform-link-row:hover .platform-link-url-copy,
+.platform-link-row:focus-within .platform-link-url-copy,
+.platform-link-url-cell:hover .platform-link-url-copy {
+  opacity: 1;
+}
+@media (hover: none) {
+  .platform-link-url-copy { opacity: 1; }
+}
+
+/* 账号 / 凭据列：账号 + 密文双档语言（明文 warning 对 / 掩码 opacity .55） */
+.platform-link-credential-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+}
+.platform-link-account,
+.platform-link-secret {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.platform-link-secret {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.platform-link-cred-label {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-account-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.platform-link-secret-row {
+  max-width: 100%;
+}
+.platform-link-secret-value {
+  white-space: normal;
+  word-break: break-all;
+}
+.platform-link-field .ant-typography.platform-link-secret-value code{color:var(--qh-warning);background:var(--qh-warning-bg)}
+.platform-link-field .ant-typography.platform-link-secret-masked{opacity:.55}
+.platform-link-secret-countdown {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-field .ant-typography code {
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
+}
+
+/* 备注 / 更新信息 / 操作列 */
+.platform-link-remark-text {
+  margin-bottom: 0;
+  display: block;
+  max-width: 100%;
+  font-size: var(--infra-font-size-group);
+  line-height: 18px;
+}
+.platform-link-updated {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 18px;
+}
+.platform-link-updated-time {
+  font-size: var(--infra-font-size-group);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+.platform-link-updated-by {
+  max-width: 100%;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.platform-link-actions-primary,
+.platform-link-actions-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+.platform-link-action-btn.ant-btn {
+  padding-inline: 4px;
+  height: 22px;
+  font-size: var(--infra-font-size-group);
+}
+.platform-link-nav-btn.ant-btn {
+  padding-inline: 4px;
+  height: 20px;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.platform-link-nav-btn.ant-btn:hover {
+  color: var(--qh-primary);
+}
+
+/* 窄档页头收缩链：单行保持标题 + 搜索 + 新增钮不溢出视口 */
+@media (max-width: 640px) {
+  .platform-links-header { min-width: 0; flex-direction: row; align-items: center; gap: 8px; }
+  .platform-links-header > * { min-width: 0; }
+  body .infra-console-shell .platform-links-header .page-masthead-aside {
+    width: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  body .infra-console-shell .platform-links-header .page-masthead-aside > .ant-space {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
+  .platform-links-header .platform-links-reset-quiet {
+    display: none;
+  }
+  body .infra-console-shell .platform-links-header .platform-links-search {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .platform-links-header .infra-search-box {
+    flex: 1 1 auto;
+    max-width: none;
+    min-width: 0;
+  }
+  .platform-links-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .platform-links-add.ant-btn {
+    flex: 0 0 40px;
+    width: 40px;
+    padding: 0;
+  }
+  .platform-links-add-label {
+    display: none;
+  }
+  body .infra-console-shell .platform-links-add.ant-btn .anticon {
+    font-size: var(--infra-font-size-body);
+  }
+  .platform-links-header .ant-space { flex-wrap: nowrap; gap: 6px; }
+  body .infra-console-shell .platform-links-header .ant-space .ant-space-item {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .platform-links-header .ant-space .ant-space-item:last-child {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .platform-links-header .platform-links-search,
+  body .infra-console-shell .platform-links-header .platform-links-search .ant-input-affix-wrapper,
+  body .infra-console-shell .platform-links-header .platform-links-search .ant-input {
+    min-width: 0;
+  }
+}
+
+/* 1.0.5 DDL 卡片：等宽高亮块（全站 DDL 预览共用） */
+.infra-ddl-card {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.infra-ddl-text {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--qh-bg-code);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  font-family: var(--infra-font-mono);
+  font-size: var(--infra-font-size-group);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-x: hidden;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.infra-ddl-text.is-expanded {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.infra-ddl-token-keyword { color: var(--qh-primary); font-weight: 600; }
+.infra-ddl-token-type { color: var(--qh-code-type); }
+.infra-ddl-token-string { color: var(--qh-code-string); }
+.infra-ddl-token-comment { color: var(--qh-text-tertiary); font-style: italic; }
+.infra-ddl-token-identifier { color: var(--qh-info); }
+.infra-ddl-token-number { color: var(--qh-warning); }
+
+.infra-ddl-sections {
+  display: grid;
+  gap: 8px;
+}
+
+/* 环境徽标（v3 / W20 统一：production 琥珀对，test/uat/neutral 中性对） */
+.platform-link-env.ant-tag {
+  margin-inline-end: 0;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
+  padding-inline: 6px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-muted-bg);
+  box-shadow: none;
+}
+.platform-link-env--production.ant-tag {
+  color: var(--qh-warning);
+  background: var(--qh-warning-bg);
+}
+.platform-link-env--test.ant-tag {
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}
+.platform-link-env--uat.ant-tag {
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}
+.platform-link-env--neutral.ant-tag {
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}

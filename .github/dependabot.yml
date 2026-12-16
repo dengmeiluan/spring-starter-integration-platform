@@ -1,0 +1,66 @@
+# Version-update PRs are paused for the 3.x rolling release train so the repository stays
+# clean; Dependabot security alerts and security updates remain enabled at the repository level.
+# Re-enable with a non-zero open-pull-requests-limit when a planned dependency batch is scheduled.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: "/infrastructure-spring-boot-starter"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+    open-pull-requests-limit: 0
+    groups:
+      maven-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: maven
+    directory: "/infrastructure-demo-host"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:05"
+    open-pull-requests-limit: 0
+    groups:
+      demo-host-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: "/infrastructure-spring-boot-starter/console"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:15"
+    open-pull-requests-limit: 0
+    groups:
+      console-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: "/infrastructure-spring-boot-starter/mcp"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:20"
+    open-pull-requests-limit: 0
+    groups:
+      mcp-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:30"
+    open-pull-requests-limit: 0
+    groups:
+      actions:
+        patterns: ["*"]

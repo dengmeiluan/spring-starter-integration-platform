@@ -1,0 +1,354 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper">
+
+    <resultMap id="LogicalGroupMap" type="io.github.dengmeiluan.infra.entity.InfrastructureResourceLogicalGroup">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="logical_identity" property="logicalIdentity"/>
+        <result column="resource_name" property="resourceName"/>
+        <result column="logical_resource_name" property="logicalResourceName"/>
+        <result column="product_type" property="productType"/>
+        <result column="resource_type" property="resourceType"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="environments" property="environments"/>
+        <result column="member_count" property="memberCount"/>
+        <result column="source_count" property="sourceCount"/>
+        <result column="instance_count" property="instanceCount"/>
+        <result column="database_count" property="databaseCount"/>
+        <result column="structure_status" property="structureStatus"/>
+        <result column="shard_pattern" property="shardPattern"/>
+        <result column="physical_shard_count" property="physicalShardCount"/>
+        <result column="parent_path_sample" property="parentPathSample"/>
+        <result column="first_seen_at" property="firstSeenAt"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, logical_identity, resource_name, logical_resource_name,
+        product_type, resource_type, provider_type, environments,
+        member_count, source_count, instance_count, database_count, structure_status,
+        shard_pattern, physical_shard_count, parent_path_sample,
+        first_seen_at, last_seen_at, create_time, update_time
+    </sql>
+
+    <select id="selectAllByOrigin" resultMap="LogicalGroupMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_logical_group
+        where catalog_origin = #{origin}
+        order by id asc
+    </select>
+
+    <select id="selectByIdentity" resultMap="LogicalGroupMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_logical_group
+        where catalog_origin = #{origin} and logical_identity = #{logicalIdentity}
+    </select>
+
+    <!-- 2.0.0：检索分页/计数改投影表直查（infra_resource_search_doc），
+         本表仅作投影维护的事实来源（GroupSearchWhere 快路径已随检索迁移退役）。 -->
+
+    <select id="selectMaxLastSeenAt" resultType="java.time.LocalDateTime">
+        select max(last_seen_at)
+        from infra_resource_logical_group
+        where catalog_origin = #{origin}
+    </select>
+
+    <insert id="upsert" parameterType="io.github.dengmeiluan.infra.entity.InfrastructureResourceLogicalGroup">
+        INSERT INTO infra_resource_logical_group
+            (catalog_origin, logical_identity, resource_name, logical_resource_name,
+             product_type, resource_type, provider_type, environments,
+             member_count, source_count, instance_count, database_count, structure_status,
+             shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
+        VALUES
+            (#{catalogOrigin}, #{logicalIdentity}, #{resourceName}, #{logicalResourceName},
+             #{productType}, #{resourceType}, #{providerType}, #{environments},
+             #{memberCount}, #{sourceCount}, #{instanceCount}, #{databaseCount}, #{structureStatus},
+             #{shardPattern}, #{physicalShardCount}, #{parentPathSample},
+             #{firstSeenAt}, #{lastSeenAt})
+        ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
+            resource_name = EXCLUDED.resource_name,
+            logical_resource_name = EXCLUDED.logical_resource_name,
+            product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type,
+            provider_type = EXCLUDED.provider_type,
+            environments = EXCLUDED.environments,
+            member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
+            instance_count = EXCLUDED.instance_count,
+            database_count = EXCLUDED.database_count,
+            structure_status = EXCLUDED.structure_status,
+            shard_pattern = EXCLUDED.shard_pattern,
+            physical_shard_count = EXCLUDED.physical_shard_count,
+            parent_path_sample = EXCLUDED.parent_path_sample,
+            first_seen_at = EXCLUDED.first_seen_at,
+            last_seen_at = EXCLUDED.last_seen_at
+    </insert>
+
+    <insert id="upsertBatch">
+        INSERT INTO infra_resource_logical_group
+            (catalog_origin, logical_identity, resource_name, logical_resource_name,
+             product_type, resource_type, provider_type, environments,
+             member_count, source_count, instance_count, database_count, structure_status,
+             shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
+        VALUES
+        <foreach collection="groups" item="g" separator=",">
+            (#{g.catalogOrigin}, #{g.logicalIdentity}, #{g.resourceName}, #{g.logicalResourceName},
+             #{g.productType}, #{g.resourceType}, #{g.providerType}, #{g.environments},
+             #{g.memberCount}, #{g.sourceCount}, #{g.instanceCount}, #{g.databaseCount}, #{g.structureStatus},
+             #{g.shardPattern}, #{g.physicalShardCount}, #{g.parentPathSample},
+             #{g.firstSeenAt}, #{g.lastSeenAt})
+        </foreach>
+        ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
+            resource_name = EXCLUDED.resource_name,
+            logical_resource_name = EXCLUDED.logical_resource_name,
+            product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type,
+            provider_type = EXCLUDED.provider_type,
+            environments = EXCLUDED.environments,
+            member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
+            instance_count = EXCLUDED.instance_count,
+            database_count = EXCLUDED.database_count,
+            structure_status = EXCLUDED.structure_status,
+            shard_pattern = EXCLUDED.shard_pattern,
+            physical_shard_count = EXCLUDED.physical_shard_count,
+            parent_path_sample = EXCLUDED.parent_path_sample,
+            first_seen_at = EXCLUDED.first_seen_at,
+            last_seen_at = EXCLUDED.last_seen_at
+    </insert>
+
+    <!-- 维护路径超时豁免（2.0.0 修正，与 SearchDocMapper 同款）：rebuildAllBySql
+         全量聚合（85 万行级顺序扫描）实测逼近 5s 连接级超时；与 deleteOrphanGroupsBySql
+         同事务原子执行 + SET LOCAL 120s 豁免。SET LOCAL 仅当前事务生效，检索语句仍
+         受连接级 5s 保护——最小特权。 -->
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
+    <insert id="rebuildAllBySql">
+        INSERT INTO infra_resource_logical_group
+            (catalog_origin, logical_identity, resource_name, logical_resource_name,
+             product_type, resource_type, provider_type, environments,
+             member_count, source_count, instance_count, database_count, structure_status,
+             shard_pattern, physical_shard_count, parent_path_sample, first_seen_at, last_seen_at)
+        SELECT
+            #{origin},
+            logical_identity,
+            min(resource_name),
+            min(logical_resource_name),
+            min(product_type),
+            min(resource_type),
+            min(provider_type),
+            string_agg(distinct environment, ',' order by environment),
+            count(1),
+            count(distinct source_key),
+            count(distinct instance_id),
+            count(distinct parent_path),
+            CASE
+                WHEN MIN(resource_type) &lt;&gt; 'TABLE' THEN 'NOT_APPLICABLE'
+                WHEN SUM(CASE WHEN structure_fingerprint IS NULL THEN 1 ELSE 0 END) &gt; 0
+                    THEN 'UNFINGERPRINTED'
+                WHEN COUNT(DISTINCT structure_fingerprint) &gt; 1 THEN 'STRUCTURE_DRIFT'
+                ELSE 'CONSISTENT'
+            END,
+            min(shard_pattern),
+            count(*) FILTER (WHERE shard_pattern IS NOT NULL),
+            min(parent_path),
+            min(first_seen_at),
+            max(last_seen_at)
+        FROM infra_resource_catalog
+        WHERE catalog_origin = #{origin} AND active = true
+        GROUP BY logical_identity
+        ON CONFLICT (catalog_origin, logical_identity) DO UPDATE SET
+            resource_name = EXCLUDED.resource_name,
+            logical_resource_name = EXCLUDED.logical_resource_name,
+            product_type = EXCLUDED.product_type,
+            resource_type = EXCLUDED.resource_type,
+            provider_type = EXCLUDED.provider_type,
+            environments = EXCLUDED.environments,
+            member_count = EXCLUDED.member_count,
+            source_count = EXCLUDED.source_count,
+            instance_count = EXCLUDED.instance_count,
+            database_count = EXCLUDED.database_count,
+            structure_status = EXCLUDED.structure_status,
+            shard_pattern = EXCLUDED.shard_pattern,
+            physical_shard_count = EXCLUDED.physical_shard_count,
+            parent_path_sample = EXCLUDED.parent_path_sample,
+            first_seen_at = EXCLUDED.first_seen_at,
+            last_seen_at = EXCLUDED.last_seen_at
+    </insert>
+
+    <delete id="deleteOrphanGroupsBySql">
+        DELETE FROM infra_resource_logical_group g
+        WHERE g.catalog_origin = #{origin}
+          AND NOT EXISTS (
+              SELECT 1 FROM infra_resource_catalog c
+              WHERE c.catalog_origin = #{origin}
+                AND c.active = true
+                AND c.logical_identity = g.logical_identity
+          )
+    </delete>
+
+    <delete id="deleteByIdentity">
+        delete from infra_resource_logical_group
+        where catalog_origin = #{origin} and logical_identity = #{logicalIdentity}
+    </delete>
+
+    <delete id="deleteByIdentities">
+        delete from infra_resource_logical_group
+        where catalog_origin = #{origin}
+          and logical_identity in
+        <foreach collection="logicalIdentities" item="logicalIdentity" open="(" separator="," close=")">
+            #{logicalIdentity}
+        </foreach>
+    </delete>
+
+    <select id="countByOrigin" resultType="long">
+        select count(1) from infra_resource_logical_group where catalog_origin = #{origin}
+    </select>
+
+    <select id="selectIdentitiesByOrigin" resultType="string">
+        select logical_identity from infra_resource_logical_group where catalog_origin = #{origin}
+    </select>
+
+    <delete id="deleteAllByOrigin">
+        delete from infra_resource_logical_group where catalog_origin = #{origin}
+    </delete>
+
+    <!-- ══ 2026-11-21 波7 K4：catalog-stats 扩维两聚合（逻辑组表路径）═══
+         两查询刻意走本表（约 5 万行）而非投影表 unnest——环境维曾在 /options 的
+         投影表 unnest 上撞 statement timeout（9 万行全表展开，见 optionFacets 降级注释）。
+         授权下推与 SearchDocMapper.TrustedLocationExists 同款 EXISTS 半连接，此处
+         内联而不跨 namespace include：XML mapper 装配顺序不保证 SearchDoc 先解析，
+         跨文件 refid 会在装配期炸（Could not find SQL fragment）。
+         authzSourceKeys 调用侧保证非空（空集=无授权源，服务层短路不触本查询）。 -->
+    <select id="selectEnvironmentGroupCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select e as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g, unnest(string_to_array(g.environments, ',')) as e
+        where g.catalog_origin = #{origin}
+          and e &lt;&gt; ''
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
+        group by e
+        order by e asc
+    </select>
+
+    <!-- 桶序固定（bucket=1 起序号即排序键）：1=1 / 2=2-4 / 3=5-16 / 4=17-64 / 5=65-256 / 6=257+；
+         member_count 生成列恒≥1（rollup count(1)），bucket&lt;=1 分支兜住历史 0 值行。 -->
+    <select id="selectMemberHistogram" resultType="io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow">
+        select case
+                   when g.member_count &lt;= 1 then 1
+                   when g.member_count &lt;= 4 then 2
+                   when g.member_count &lt;= 16 then 3
+                   when g.member_count &lt;= 64 then 4
+                   when g.member_count &lt;= 256 then 5
+                   else 6
+               end as bucket,
+               count(1) as groupCount,
+               sum(g.member_count) as memberSum
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
+        group by 1
+        order by 1
+    </select>
+
+    <!-- ══ 2026-11-21 波8 B3：catalog-stats provider 维 + adoption-audit 分片模式分布 ══ -->
+
+    <!-- provider 维全量计数（providerCounts）：逻辑组表 GROUP BY provider_type，
+         与 selectEnvironmentGroupCounts 同表同款 EXISTS 授权下推（约 5 万行单表
+         GROUP BY，与 countByOrigin 同量级）。facetValue 复用 InfrastructureFacetCountVO
+         （providerType / 计数二元组，语义同 facet）。 -->
+    <select id="selectProviderGroupCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select g.provider_type as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+        <if test="authzSourceKeys != null">
+          <choose>
+            <when test="authzSourceKeys.size() > 0">
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+            </when>
+            <otherwise>
+          and 1 = 0
+            </otherwise>
+          </choose>
+        </if>
+        group by g.provider_type
+        order by g.provider_type asc
+    </select>
+
+    <!-- 分片模式分布（adoption-audit 观测）：逻辑组表 GROUP BY shard_pattern——
+         null 归 'NONE'（非分片资源，coalesce 保证 facetValue 非空、分布条可排序）。
+         模式值域见 catalog 侧 InfrastructureShardPattern（HASH/RANGE/LIST/...），
+         逻辑组表的 shard_pattern 是组内 min()。同款 EXISTS 授权下推。 -->
+    <select id="selectShardPatternCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select coalesce(g.shard_pattern, 'NONE') as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+        group by 1
+        order by 2 desc, 1 asc
+    </select>
+
+</mapper>

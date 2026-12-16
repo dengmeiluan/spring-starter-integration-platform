@@ -1,0 +1,65 @@
+#!/bin/sh
+# pre-commit 红线拦截：只拦 .gitignore 注释里写明的「绝不入库」类型，其余一律放行。
+# 本仓约定：日志/编译产物/截图不入库；设计稿用 HTML；审计证据类文本走显式负模式白名单。
+# 钩子原则：任何自身异常都不阻塞提交（fail 只在明确命中红线时置位）。
+
+fail=0
+
+# 遍历本次暂存的新增/修改/重命名文件
+for f in $(git diff --cached --name-only --diff-filter=ACMR); do
+  case "$f" in
+    *.log|*.out|*.class)
+      echo "BLOCK  $f" >&2
+      echo "  日志/编译产物不入库（.gitignore 约定）。确需留存请移入 docs/ 并在提交说明里写明理由后 --no-verify。" >&2
+      fail=1
+      ;;
+    *.png)
+      case "$f" in
+        docs/screenshots/*.png|site/assets/*.png)
+          case "$f" in
+            docs/screenshots/*/*|site/assets/*/*)
+              echo "BLOCK  $f" >&2
+              echo "  允许 PNG 只在 docs/screenshots/ 与 site/assets/ 的直属文件。" >&2
+              fail=1
+              ;;
+            *)
+              ;;
+          esac
+          ;;
+        *)
+          echo "BLOCK  $f" >&2
+          echo "  PNG 仅允许 docs/screenshots/ 与 site/assets/；其他 PNG、截图、媒体和压缩包不入库。" >&2
+          fail=1
+          ;;
+      esac
+      ;;
+    *.jpg|*.jpeg|*.gif|*.webp|*.bmp|*.mp4|*.zip|*.tar.gz|*.7z)
+      echo "BLOCK  $f" >&2
+      echo "  截图/媒体/压缩包不入库。设计稿用 HTML；确需图片在 .gitignore 加 !负模式放行后重试。" >&2
+      fail=1
+      ;;
+    *-token.txt|*token.txt|local.env|*.env)
+      case "$f" in
+        *.env.example|*.env.sample)
+          ;; # 配置模板合法，放行
+        *)
+          echo "BLOCK  $f" >&2
+          echo "  凭据快照/环境文件绝不入库。模板请用 *.env.example 命名。" >&2
+          fail=1
+          ;;
+      esac
+      ;;
+  esac
+done
+
+# 超大文件提醒（>300KB 只警告不拦截——大测试源码是合法的）
+for f in $(git diff --cached --name-only --diff-filter=ACMR); do
+  if [ -f "$f" ]; then
+    sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+    if [ "$sz" -gt 307200 ]; then
+      echo "WARN   $f (${sz}B > 300KB)——确认是否应入库或拆分" >&2
+    fi
+  fi
+done
+
+exit $fail
